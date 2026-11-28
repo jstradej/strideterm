@@ -972,6 +972,8 @@ export const REMOTE_BLOCKED_TOP_LEVEL_FIELDS: ReadonlyArray<string> = [
   "externalPathOpener",
   "externalEditor",
   "terminalFontSizeLocal",
+  // Whether usage is checked and recorded on this machine is the desktop user's choice, not a remote viewer's.
+  "agentUsage",
   // `isolateNewWorkspaces` is the default of the isolation switch: a remote client must never move it,
   // in either direction, because the consequences land on the desktop that runs the agents.
   "isolateNewWorkspaces",

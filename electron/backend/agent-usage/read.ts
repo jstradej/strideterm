@@ -1,13 +1,21 @@
 import os from "node:os";
 import path from "node:path";
-import type { AgentUsage, UsageAccountReading, UsageAccountSnapshot } from "../../shared/agent-usage.js";
+import type {
+  AgentUsage,
+  UsageAccountReading,
+  UsageAccountSnapshot,
+  UsageSample,
+  UsageWindow,
+} from "../../shared/agent-usage.js";
+import type { UsageHistoryEntry } from "./history-store.js";
 import { isUsageProfileDirectory } from "./account-store.js";
 import { readClaudeAccountUsage } from "./claude.js";
 import { readCodexAccountUsage } from "./codex.js";
 import { discoverUsageProfiles } from "./discover-profiles.js";
 import { UsageUnavailable } from "./unavailable.js";
 
-const CACHE_MS = 60_000;
+// Shorter than the shortest check interval, so a 1-minute check is never answered from the previous one.
+const DEFAULT_CACHE_MS = 45_000;
 const MAX_CONCURRENT_PROBES = 3;
 
 type Provider = "claude" | "codex";
@@ -17,6 +25,11 @@ type UsageStore = {
   listProfiles(): RegisteredProfile[];
   history(provider: Provider): UsageAccountSnapshot[];
   observe(provider: Provider, reading: AgentUsage): void;
+};
+export type UsageHistoryRecorder = {
+  isRecording(): boolean;
+  record(entries: UsageHistoryEntry[]): void;
+  samplesForWindow(provider: Provider, accountKey: string, window: UsageWindow): UsageSample[];
 };
 const readers: Record<Provider, Reader> = {
   claude: readClaudeAccountUsage,
@@ -93,7 +106,7 @@ function defaultEntry(
 async function readProfile(
   profile: RegisteredProfile,
   store?: UsageStore,
-): Promise<{ snapshot: UsageAccountSnapshot; identityKey?: string }> {
+): Promise<{ snapshot: UsageAccountSnapshot; identityKey?: string; resetCredits?: number }> {
   const fallbackLabel =
     typeof profile.directory === "string" ? path.basename(profile.directory) || profile.provider : profile.provider;
   let directoryValid = false;
@@ -132,6 +145,7 @@ async function readProfile(
     }
     return {
       identityKey: identityVerified ? reading.account!.key : undefined,
+      ...(reading.resetCredits ? { resetCredits: reading.resetCredits.available } : {}),
       snapshot: {
         id: profile.id,
         label: identityVerified ? reading.account!.label : `${fallbackLabel} · account identity unknown`,
@@ -171,7 +185,58 @@ async function mapBounded<T, R>(values: T[], limit: number, fn: (value: T) => Pr
   return results;
 }
 
-export function createAgentUsageReader(store?: UsageStore) {
+// Runs once per fresh read, so every window sharing the cached result shares one set of rows and curves.
+function recordHistory(
+  recorder: UsageHistoryRecorder,
+  active: Map<Provider, AgentUsage>,
+  liveProfiles: Map<Provider, { snapshot: UsageAccountSnapshot; identityKey?: string; resetCredits?: number }[]>,
+): void {
+  try {
+    const entries: UsageHistoryEntry[] = [];
+    for (const [provider, entry] of active) {
+      if (entry.account?.key && entry.windows.length) {
+        entries.push({
+          provider,
+          account: entry.account,
+          windows: entry.windows,
+          resetCredits: entry.resetCredits?.available ?? null,
+          checkedAt: entry.checkedAt,
+        });
+      }
+      const seen = new Set(entry.account?.key ? [entry.account.key] : []);
+      for (const { snapshot, identityKey, resetCredits } of liveProfiles.get(provider) ?? []) {
+        if (!identityKey || seen.has(identityKey) || !snapshot.windows?.length || snapshot.checkedAt === undefined)
+          continue;
+        seen.add(identityKey);
+        entries.push({
+          provider,
+          account: { key: identityKey, label: snapshot.label },
+          windows: snapshot.windows,
+          resetCredits: resetCredits ?? null,
+          checkedAt: snapshot.checkedAt,
+        });
+      }
+    }
+    recorder.record(entries);
+    for (const [provider, entry] of active) {
+      const key = entry.account?.key;
+      if (!key) continue;
+      entry.windows = entry.windows.map((window) => {
+        const samples = recorder.samplesForWindow(provider, key, window);
+        return samples.length ? { ...window, samples } : window;
+      });
+    }
+  } catch {
+    // History is optional; the live reading stands without it.
+  }
+}
+
+export function createAgentUsageReader(
+  store?: UsageStore,
+  options: { history?: UsageHistoryRecorder; cacheMs?: () => number } = {},
+) {
+  const { history: recorder } = options;
+  const cacheMs = options.cacheMs ?? (() => DEFAULT_CACHE_MS);
   let accounts: Promise<AgentUsage[]> | undefined;
   let expiresAt = 0;
 
@@ -182,7 +247,7 @@ export function createAgentUsageReader(store?: UsageStore) {
     expiresAt = Infinity;
     accounts = (async () => {
       let profiles: RegisteredProfile[] = [];
-      const history = new Map<Provider, UsageAccountSnapshot[]>();
+      const archive = new Map<Provider, UsageAccountSnapshot[]>();
       try {
         profiles = store?.listProfiles() ?? [];
       } catch {
@@ -190,7 +255,7 @@ export function createAgentUsageReader(store?: UsageStore) {
       }
       for (const provider of ["claude", "codex"] as const) {
         try {
-          history.set(provider, store?.history(provider) ?? []);
+          archive.set(provider, store?.history(provider) ?? []);
         } catch {
           // A damaged optional history store must not hide current usage.
         }
@@ -223,7 +288,10 @@ export function createAgentUsageReader(store?: UsageStore) {
       });
 
       const active = new Map<Provider, AgentUsage>();
-      const liveProfiles = new Map<Provider, { snapshot: UsageAccountSnapshot; identityKey?: string }[]>();
+      const liveProfiles = new Map<
+        Provider,
+        { snapshot: UsageAccountSnapshot; identityKey?: string; resetCredits?: number }[]
+      >();
       for (const result of completed) {
         if (result.kind === "active") {
           const entry = defaultEntry(
@@ -242,7 +310,11 @@ export function createAgentUsageReader(store?: UsageStore) {
           }
         } else {
           const list = liveProfiles.get(result.profile.provider) ?? [];
-          list.push({ snapshot: result.snapshot, identityKey: result.identityKey });
+          list.push({
+            snapshot: result.snapshot,
+            identityKey: result.identityKey,
+            resetCredits: result.resetCredits,
+          });
           liveProfiles.set(result.profile.provider, list);
         }
       }
@@ -254,7 +326,7 @@ export function createAgentUsageReader(store?: UsageStore) {
         const liveKeys = new Set(live.flatMap(({ identityKey }) => (identityKey ? [identityKey] : [])));
         // Keep a row for every registered folder, including one that currently
         // uses the default login, so the user can remove that registration.
-        const archived = (history.get(provider) ?? [])
+        const archived = (archive.get(provider) ?? [])
           .filter((snapshot) => snapshot.id !== currentKey && !liveKeys.has(snapshot.id))
           .filter((snapshot) => snapshot.status === "last-seen")
           .map((snapshot) => ({ ...snapshot, removable: true }));
@@ -269,7 +341,9 @@ export function createAgentUsageReader(store?: UsageStore) {
         ];
       }
 
-      expiresAt = Date.now() + CACHE_MS;
+      if (recorder?.isRecording()) recordHistory(recorder, active, liveProfiles);
+
+      expiresAt = Date.now() + cacheMs();
       for (const entry of active.values()) {
         for (const window of entry.windows) {
           if (window.resetsAt !== undefined) expiresAt = Math.min(expiresAt, window.resetsAt);

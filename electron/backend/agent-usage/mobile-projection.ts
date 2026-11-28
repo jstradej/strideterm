@@ -1,4 +1,10 @@
-import type { AgentUsage, UsageAccountSnapshot, UsageResetCredits, UsageWindow } from "../../shared/agent-usage.js";
+import type {
+  AgentUsage,
+  UsageAccountSnapshot,
+  UsageResetCredits,
+  UsageSample,
+  UsageWindow,
+} from "../../shared/agent-usage.js";
 
 function displayText(value: unknown, maxLength = 72): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -10,6 +16,16 @@ function displayText(value: unknown, maxLength = 72): string | undefined {
   return text || undefined;
 }
 
+function projectSamples(value: unknown): UsageSample[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 120).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const { t, used } = item as Record<string, unknown>;
+    if (typeof t !== "number" || !Number.isFinite(t) || typeof used !== "number" || !Number.isFinite(used)) return [];
+    return [{ t, used: Math.max(0, Math.min(100, used)) }];
+  });
+}
+
 function projectWindows(windows: unknown): UsageWindow[] {
   if (!Array.isArray(windows)) return [];
   return windows.slice(0, 16).flatMap((value) => {
@@ -19,6 +35,7 @@ function projectWindows(windows: unknown): UsageWindow[] {
     const label = displayText(source.label, 48);
     if (!label) return [];
     const scope = displayText(source.scope, 48);
+    const samples = projectSamples(source.samples);
     return [
       {
         label,
@@ -33,6 +50,7 @@ function projectWindows(windows: unknown): UsageWindow[] {
         ...(typeof source.resetsAt === "number" && Number.isFinite(source.resetsAt)
           ? { resetsAt: source.resetsAt }
           : {}),
+        ...(samples.length ? { samples } : {}),
       },
     ];
   });

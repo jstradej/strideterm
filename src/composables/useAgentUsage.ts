@@ -1,9 +1,10 @@
 import { computed, inject, onMounted, onUnmounted, ref, watch } from "vue";
 import { apiKey } from "../types/keys.js";
 import { useAppStore } from "../stores/app.js";
+import { useAgentUsageSettings } from "./useAgentUsageSettings.js";
 import type { AgentUsage } from "../../electron/shared/agent-usage.js";
 
-const REFRESH_MS = 5 * 60_000;
+let refreshMs = 5 * 60_000;
 const entries = ref<AgentUsage[]>([]);
 const loading = ref(false);
 const error = ref("");
@@ -63,18 +64,28 @@ function scheduleReset(snapshot: AgentUsage[]): void {
     ),
   ]);
   const untilReset = Math.min(...liveWindows.map((window) => window.resetsAt ?? Infinity)) - Date.now();
-  if (Number.isFinite(untilReset) && untilReset > 0 && untilReset < REFRESH_MS) {
+  if (Number.isFinite(untilReset) && untilReset > 0 && untilReset < refreshMs) {
     resetTimer = setTimeout(() => void activeRefresh?.(false), untilReset + 1);
   }
 }
 
+function armInterval(): void {
+  if (interval) clearInterval(interval);
+  interval = undefined;
+  if (refreshers.size === 0) return;
+  interval = setInterval(() => void activeRefresh?.(false), refreshMs);
+  scheduleReset(entries.value);
+}
+
 export function useAgentUsage() {
   const appStore = useAppStore();
+  const usageSettings = useAgentUsageSettings();
   const transport = inject(apiKey, null);
   const sessionId = () => appStore.activeSessionId || undefined;
 
   const refresh = async (force = true): Promise<void> => {
     if (refreshers.size === 0 || document.visibilityState === "hidden") return;
+    if (!usageSettings.value.enabled) return;
     const requestedSession = sessionId();
     if (inFlight && requestedSession === currentSession) return inFlight;
     const requestGeneration = ++generation;
@@ -130,18 +141,39 @@ export function useAgentUsage() {
     },
     { flush: "sync" },
   );
+  // Separate sources: every state broadcast rebuilds the settings object, and only a real change may re-arm the timer.
+  const stopSettingsWatch = watch(
+    [() => usageSettings.value.enabled, () => usageSettings.value.intervalMinutes],
+    ([enabled, minutes], [wasEnabled]) => {
+      refreshMs = minutes * 60_000;
+      if (refreshers.size === 0) return;
+      if (!enabled) {
+        generation++;
+        inFlight = undefined;
+        loading.value = false;
+        entries.value = [];
+        error.value = "";
+        clearTimers();
+        return;
+      }
+      armInterval();
+      if (!wasEnabled) void activeRefresh?.(false);
+    },
+  );
   onMounted(() => {
     refreshers.add(refresh);
     activeRefresh = refresh;
     if (refreshers.size === 1) {
       currentSession = sessionId();
-      interval = setInterval(() => void activeRefresh?.(false), REFRESH_MS);
+      refreshMs = usageSettings.value.intervalMinutes * 60_000;
+      if (usageSettings.value.enabled) armInterval();
       document.addEventListener("visibilitychange", onVisibilityChange);
       void refresh(false);
     }
   });
   onUnmounted(() => {
     stopSessionWatch();
+    stopSettingsWatch();
     refreshers.delete(refresh);
     activeRefresh = Array.from(refreshers).at(-1);
     if (refreshers.size === 0) {

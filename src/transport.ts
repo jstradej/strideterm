@@ -134,7 +134,13 @@ import {
 } from "../electron/shared/performance.js";
 import { rlog } from "./lib/renderer-log.js";
 import type { JiraSmartFilterId } from "../electron/shared/jira-smart-filters.js";
-import type { AgentUsage } from "../electron/shared/agent-usage.js";
+import type {
+  AgentUsage,
+  AgentUsageSettings,
+  UsageHistoryPoint,
+  UsageHistoryQuery,
+  UsageHistorySeries,
+} from "../electron/shared/agent-usage.js";
 import {
   normalizeAttachmentList,
   parseAttachmentRead,
@@ -900,6 +906,10 @@ function bindElectronTransport(): Transport {
       : undefined,
     addUsageAccountProfile: window.strideterm.addUsageAccountProfile,
     removeUsageAccountProfile: window.strideterm.removeUsageAccountProfile,
+    updateAgentUsageSettings: window.strideterm.updateAgentUsageSettings,
+    listUsageHistorySeries: window.strideterm.listUsageHistorySeries,
+    queryUsageHistory: window.strideterm.queryUsageHistory,
+    openUsageHistory: window.strideterm.openUsageHistory,
     // Performance diagnostics: validate the main-process response at the IPC
     // boundary so a malformed snapshot surfaces as a controlled error instead
     // of a runtime crash deep in the panel's chart code.

@@ -69,6 +69,7 @@ export default defineConfig({
         popout: resolve(__dirname, "src/popout.html"),
         "jira-popout": resolve(__dirname, "src/jira-popout.html"),
         "note-popout": resolve(__dirname, "src/note-popout.html"),
+        "usage-history": resolve(__dirname, "src/usage-history.html"),
       },
       output: {
         // In watch mode, drop content hashes from chunk names so a rebuild

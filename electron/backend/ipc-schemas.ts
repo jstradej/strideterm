@@ -4,6 +4,7 @@ import { EFFORT_LEVELS } from "../shared/agent-provider-catalog.js";
 import { JIRA_SMART_FILTER_IDS } from "../shared/jira-smart-filters.js";
 import { REMOTE_CWD_MAX_LENGTH } from "../shared/ssh-remote-cwd.js";
 import { normalizeSshTmuxName } from "../shared/ssh-tmux.js";
+import { USAGE_INTERVAL_OPTIONS } from "../shared/agent-usage.js";
 import {
   JIRA_CONNECTION_HEALTH_STATES,
   JIRA_REQUEST_ERROR_CODES,
@@ -210,6 +211,29 @@ export const settingsSchema = z
   })
   .passthrough();
 export type SettingsPayload = z.infer<typeof settingsSchema>;
+
+export const agentUsageSettingsPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    intervalMinutes: z
+      .number()
+      .refine((value) => (USAGE_INTERVAL_OPTIONS as readonly number[]).includes(value), "Unsupported interval.")
+      .optional(),
+    recordHistory: z.boolean().optional(),
+  })
+  .strict();
+
+export const usageHistoryQuerySchema = z
+  .object({
+    provider: z.enum(["claude", "codex"]),
+    accountKey: z.string().min(1).max(256),
+    windowLabel: z.string().min(1).max(128),
+    scope: z.string().max(128),
+    from: z.number().finite(),
+    to: z.number().finite(),
+    maxPoints: z.number().int().min(1).max(2000),
+  })
+  .strict();
 
 export const azureConnectionSchema = z
   .object({

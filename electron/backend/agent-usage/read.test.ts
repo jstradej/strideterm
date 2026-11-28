@@ -321,4 +321,79 @@ describe("desktop account usage", () => {
     await createAgentUsageReader({ listProfiles: () => profiles, history: () => [], observe: vi.fn() })();
     expect(maximumInFlight).toBe(3);
   });
+
+  describe("history recording", () => {
+    const recorder = (recording: boolean) => ({
+      isRecording: vi.fn(() => recording),
+      record: vi.fn(),
+      samplesForWindow: vi.fn(() => [
+        { t: 1, used: 10 },
+        { t: 2, used: 27 },
+      ]),
+    });
+
+    it("records once per fresh read and attaches samples to the default account's windows", async () => {
+      const history = recorder(true);
+      const read = createAgentUsageReader(undefined, { history });
+      const [first, second] = await Promise.all([read(), read()]);
+      await read();
+      expect(history.record).toHaveBeenCalledTimes(1);
+      expect(history.record.mock.calls[0]![0]).toEqual([
+        expect.objectContaining({ provider: "claude", account: account("claude-default"), resetCredits: null }),
+        expect.objectContaining({ provider: "codex", account: account("codex-default") }),
+      ]);
+      expect(first).toBe(second);
+      expect(first[0]?.windows[0]?.samples).toEqual([
+        { t: 1, used: 10 },
+        { t: 2, used: 27 },
+      ]);
+      await read(true);
+      expect(history.record).toHaveBeenCalledTimes(2);
+    });
+
+    it("writes and attaches nothing while recording is off", async () => {
+      const history = recorder(false);
+      const rows = await createAgentUsageReader(undefined, { history })();
+      expect(history.record).not.toHaveBeenCalled();
+      expect(history.samplesForWindow).not.toHaveBeenCalled();
+      expect(rows[0]?.windows[0]).not.toHaveProperty("samples");
+    });
+
+    it("records separate-login accounts once and skips ones that share the default identity", async () => {
+      vi.mocked(readClaudeAccountUsage).mockImplementation(async (env) =>
+        reading(
+          env?.CLAUDE_CONFIG_DIR
+            ? env.CLAUDE_CONFIG_DIR.endsWith("same")
+              ? "claude-default"
+              : "claude-other"
+            : "claude-default",
+          30,
+        ),
+      );
+      const profiles = [
+        { id: "p1", provider: "claude" as const, directory: path.join("profiles", "same") },
+        { id: "p2", provider: "claude" as const, directory: path.join("profiles", "other") },
+      ];
+      const history = recorder(true);
+      const store = { listProfiles: () => profiles, history: () => [], observe: vi.fn() };
+      const rows = await createAgentUsageReader(store, { history })();
+      const entries = history.record.mock.calls[0]![0] as Array<{ account: { key: string } }>;
+      expect(entries.map((entry) => entry.account.key).sort()).toEqual([
+        "claude-default",
+        "claude-other",
+        "codex-default",
+      ]);
+      expect(rows[0]?.otherAccounts?.find((item) => item.id === "p2")?.windows?.[0]).not.toHaveProperty("samples");
+    });
+
+    it("keeps the live reading when the history store throws", async () => {
+      const history = recorder(true);
+      history.record.mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      const rows = await createAgentUsageReader(undefined, { history })();
+      expect(rows[0]?.windows[0]?.usedPercent).toBe(27);
+      expect(rows[0]?.windows[0]).not.toHaveProperty("samples");
+    });
+  });
 });

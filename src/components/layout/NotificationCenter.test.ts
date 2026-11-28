@@ -1139,8 +1139,8 @@ describe("NotificationCenter — Usage tab availability", () => {
       .find((tab) => tab.text().includes("Usage"))!
       .trigger("click");
     await nextTick();
-    await wrapper.get(".notification-center__usage-pin input").setValue(true);
-    await wrapper.get(".notification-center__usage-pin input").setValue(false);
+    await wrapper.get("input.notification-center__usage-pin-checkbox").setValue(true);
+    await wrapper.get("input.notification-center__usage-pin-checkbox").setValue(false);
 
     expect(wrapper.emitted("usage-status-bar-visibility")).toEqual([[true], [false]]);
     wrapper.unmount();

@@ -408,6 +408,12 @@ import type {
 import { createGeminiUsageObserver } from "./agent-usage/gemini.js";
 import { createUsageAccountStore } from "./agent-usage/account-store.js";
 import { createAgentUsageReader } from "./agent-usage/read.js";
+import { createUsageHistoryStore } from "./agent-usage/history-store.js";
+import {
+  DEFAULT_AGENT_USAGE_SETTINGS,
+  type AgentUsageSettings,
+  type UsageHistoryQuery,
+} from "../shared/agent-usage.js";
 import { readGeminiKnownAccounts } from "./agent-usage/gemini-accounts.js";
 import { carryOverSourceBaseline, prePrSourceIdentityKey } from "../shared/review-source-identity.js";
 import { reviewAgentPreparationStopSchema } from "./ipc-schemas.js";
@@ -6575,7 +6581,42 @@ export async function createRuntime({
   // window. Also covers redrawn TUIs (Claude's prompt-limit dialog repaints).
   const geminiUsage = createGeminiUsageObserver();
   const usageAccounts = createUsageAccountStore(userDataPath);
-  let readAccountUsage = createAgentUsageReader(usageAccounts);
+  const agentUsageSettings = (): AgentUsageSettings => getState().settings.agentUsage ?? DEFAULT_AGENT_USAGE_SETTINGS;
+  const usageIntervalMs = () => agentUsageSettings().intervalMinutes * 60_000;
+  // Same rule as the history window's gap detection: a longer silence starts a new row instead of stretching one.
+  const usageHistory = createUsageHistoryStore(path.join(userDataPath, "usage-history.sqlite"), {
+    extendWithinMs: () => Math.max(3 * usageIntervalMs(), 30 * 60_000),
+  });
+  const createUsageReader = () =>
+    createAgentUsageReader(usageAccounts, {
+      // The runtime's recording clock and each window's poll run out of phase; a reading that lasts until just
+      // before the next scheduled check keeps them at one CLI probe per interval. Refresh still forces a read.
+      cacheMs: () => Math.max(45_000, usageIntervalMs() - 15_000),
+      history: {
+        isRecording: () => agentUsageSettings().enabled && agentUsageSettings().recordHistory,
+        record: usageHistory.record,
+        samplesForWindow: usageHistory.samplesForWindow,
+      },
+    });
+  let readAccountUsage = createUsageReader();
+  const USAGE_HISTORY_FIRST_CHECK_MS = 15_000;
+  let usageHistoryTimer: NodeJS.Timeout | undefined;
+  let usageHistoryKick: NodeJS.Timeout | undefined;
+  // History must keep filling while no window shows Usage, so the runtime reads on its own clock.
+  function armUsageHistoryTimer(firstCheckMs: number): void {
+    clearInterval(usageHistoryTimer);
+    clearTimeout(usageHistoryKick);
+    usageHistoryTimer = undefined;
+    usageHistoryKick = undefined;
+    const settings = agentUsageSettings();
+    if (!settings.enabled || !settings.recordHistory) return;
+    const check = () => void readAccountUsage(false).catch(() => undefined);
+    usageHistoryKick = setTimeout(check, firstCheckMs);
+    usageHistoryKick.unref?.();
+    usageHistoryTimer = setInterval(check, settings.intervalMinutes * 60_000);
+    usageHistoryTimer.unref?.();
+  }
+  armUsageHistoryTimer(USAGE_HISTORY_FIRST_CHECK_MS);
   const lastRateLimitAlertAt = new Map<string, number>();
   const RATE_LIMIT_ALERT_DEDUP_MS = 60_000;
 
@@ -13107,9 +13148,24 @@ export async function createRuntime({
     readGeminiUsage: geminiUsage.readGeminiUsage,
     usageAccounts,
     invalidateUsageAccounts() {
-      readAccountUsage = createAgentUsageReader(usageAccounts);
+      readAccountUsage = createUsageReader();
+    },
+    async updateAgentUsageSettings(patch: Partial<AgentUsageSettings>): Promise<AgentUsageSettings> {
+      await store.mutate((draft: AppState) => {
+        draft.settings.agentUsage = { ...(draft.settings.agentUsage ?? DEFAULT_AGENT_USAGE_SETTINGS), ...patch };
+      });
+      broadcastState();
+      armUsageHistoryTimer(0);
+      return agentUsageSettings();
+    },
+    listUsageHistorySeries() {
+      return usageHistory.listSeries();
+    },
+    queryUsageHistory(query: UsageHistoryQuery) {
+      return usageHistory.query(query);
     },
     async readAgentUsage(sessionId?: string, forceRefresh = false) {
+      if (!agentUsageSettings().enabled) return [];
       const [accounts, listed] = await Promise.all([readAccountUsage(forceRefresh), readGeminiKnownAccounts()]);
       // Gemini's metadata may describe a different login from the selected terminal.
       const terminal = geminiUsage.readGeminiUsage(sessionId);
@@ -15810,6 +15866,9 @@ export async function createRuntime({
         throw new Error(MOBILE_SECURE_STORAGE_REQUIRED_MESSAGE);
       }
       const settingsToSave = { ...settings };
+      // Usage checking and history recording change only through `updateAgentUsageSettings`, so a client holding
+      // a stale settings object cannot switch a user's opt-out back.
+      delete settingsToSave.agentUsage;
       if (settingsToSave.git?.ui) {
         settingsToSave.git = { ...settingsToSave.git, ui: { ...settingsToSave.git.ui } };
         delete settingsToSave.git.ui.newView;
@@ -17091,6 +17150,9 @@ export async function createRuntime({
       mobileAuditLogStore.close?.();
       mobileAuditFileLogger.close();
       mobileIdempotencyStore.close?.();
+      clearInterval(usageHistoryTimer);
+      clearTimeout(usageHistoryKick);
+      usageHistory.close();
       // State is already persisted on each mutate/replace operation.
       // Avoid rewriting the file on shutdown, which can overwrite newer
       // on-disk state if another instance touched it more recently.

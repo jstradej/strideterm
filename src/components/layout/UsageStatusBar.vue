@@ -3,17 +3,22 @@
     type="button"
     class="usage-status-bar"
     :aria-label="accessibleSummary"
-    title="Open full usage details"
     @click="$emit('open')"
+    @focus="onFocus"
+    @blur="focusedProvider = ''"
   >
-    <span class="usage-status-bar__label"> Usage<Spinner v-if="loading && displayRows.length" label="" /> </span>
+    <UsageStatusTooltip legend :now="now" class="usage-status-bar__label">
+      Usage<Spinner v-if="loading && displayRows.length" label="" />
+    </UsageStatusTooltip>
     <span v-if="displayRows.length" class="usage-status-bar__providers">
-      <span
+      <UsageStatusTooltip
         v-for="row in displayRows"
         :key="row.provider"
         class="usage-status-bar__provider"
         :style="{ '--c': toneColor(row.tone) }"
-        :title="row.chartLabel"
+        :info="row.tooltip"
+        :now="now"
+        :force-open="focusedProvider === row.provider"
       >
         <span class="usage-status-bar__heading">
           <span class="usage-status-bar__name">{{ row.name }}</span>
@@ -41,11 +46,14 @@
           <span v-if="row.resetsAt !== undefined" class="usage-status-bar__reset" title="Resets in">{{
             countdown(row.resetsAt, now)
           }}</span>
-          <span v-if="row.credits" class="usage-status-bar__credits" :title="resetCreditHeadline(row.credits)"
+          <span
+            v-if="row.credits"
+            class="usage-status-bar__credits"
+            :class="{ 'usage-status-bar__credits--soon': soonestCreditExpiry({ expiresAt: row.creditExpiries }, now) }"
             >{{ row.credits }}× reset</span
           >
         </span>
-      </span>
+      </UsageStatusTooltip>
     </span>
     <span v-else class="usage-status-bar__empty" role="status">
       <Spinner v-if="loading" label="" />
@@ -58,6 +66,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import Spinner from "../common/Spinner.vue";
+import UsageStatusTooltip from "./usage/UsageStatusTooltip.vue";
 import { useAgentUsage } from "../../composables/useAgentUsage.js";
 import type { AgentUsage } from "../../../electron/shared/agent-usage.js";
 import {
@@ -65,9 +74,11 @@ import {
   clampPercent,
   countdown,
   resetCreditHeadline,
+  soonestCreditExpiry,
   toneColor,
   toneForState,
   type UsageTone,
+  type UsageTooltipInfo,
 } from "../../lib/usage-advice.js";
 import { formatQuotaPercent, recommendNextUsageAccount, selectPacingWindow } from "../../lib/usage-pace.js";
 
@@ -85,13 +96,16 @@ interface BarRow {
   projectedEnd?: number;
   resetsAt?: number;
   credits?: number;
+  creditExpiries: number[];
   hasAlternate?: boolean;
   chartLabel: string;
+  tooltip: UsageTooltipInfo;
 }
 
 defineEmits<{ open: [] }>();
 const { entries, loading } = useAgentUsage();
 const now = ref(Date.now());
+const focusedProvider = ref("");
 let countdownTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   countdownTimer = setInterval(() => {
@@ -101,6 +115,16 @@ onMounted(() => {
 onUnmounted(() => {
   if (countdownTimer) clearInterval(countdownTimer);
 });
+
+function onFocus(event: FocusEvent): void {
+  let keyboard: boolean;
+  try {
+    keyboard = (event.target as HTMLElement).matches(":focus-visible");
+  } catch {
+    keyboard = false;
+  }
+  if (keyboard) focusedProvider.value = displayRows.value[0]?.provider ?? "";
+}
 
 const displayRows = computed<BarRow[]>(() => {
   if (!entries.value.length) return [];
@@ -113,6 +137,9 @@ const displayRows = computed<BarRow[]>(() => {
       const hasAlternate = entry?.otherAccounts?.some(
         (account) => account.status === "separate-login" && !account.identityUnknown && account.windows?.length,
       );
+      const chartLabel = hasAlternate
+        ? `${name} usage is available for another login.`
+        : entry?.unavailable || `${name} usage unavailable.`;
       return {
         provider,
         name,
@@ -120,9 +147,9 @@ const displayRows = computed<BarRow[]>(() => {
         intent: hasAlternate ? "See other logins" : "Unavailable",
         hasAlternate,
         tone: "neutral",
-        chartLabel: hasAlternate
-          ? `${name} usage is available for another login.`
-          : entry?.unavailable || `${name} usage unavailable.`,
+        creditExpiries: [],
+        chartLabel,
+        tooltip: { title: name, tone: "neutral", note: chartLabel },
       };
     }
     const { window, pace } = selected;
@@ -134,6 +161,9 @@ const displayRows = computed<BarRow[]>(() => {
     const target = pace.elapsedPercent;
     const evenPace = target === undefined ? "Even pace unavailable." : `Even pace now ${Math.round(target)}%.`;
     const credits = entry?.resetCredits?.available || undefined;
+    const creditExpiries = entry?.resetCredits?.expiresAt ?? [];
+    const creditSoon = credits ? soonestCreditExpiry({ expiresAt: creditExpiries }, now.value) : undefined;
+    const projectedEnd = pace.projectedUsedPercent !== undefined ? clampPercent(pace.projectedUsedPercent) : undefined;
     return {
       provider,
       name,
@@ -143,10 +173,22 @@ const displayRows = computed<BarRow[]>(() => {
       tone: toneForState(pace.state),
       used: window.usedPercent,
       pace: target,
-      ...(pace.projectedUsedPercent !== undefined ? { projectedEnd: clampPercent(pace.projectedUsedPercent) } : {}),
+      ...(projectedEnd !== undefined ? { projectedEnd } : {}),
       ...(window.resetsAt !== undefined ? { resetsAt: window.resetsAt } : {}),
       ...(credits ? { credits } : {}),
-      chartLabel: `${name} ${period}, ${percent} used. ${evenPace}${credits ? ` ${resetCreditHeadline(credits)}.` : ""}`,
+      creditExpiries,
+      chartLabel: `${name} ${period}, ${percent} used. ${evenPace}${credits ? ` ${resetCreditHeadline(credits)}.` : ""}${creditSoon ? ` ${creditSoon.count} expires in ${countdown(creditSoon.at, now.value)}.` : ""}`,
+      tooltip: {
+        title: `${name} · ${period}`,
+        tone: toneForState(pace.state),
+        used: window.usedPercent,
+        ...(projectedEnd !== undefined ? { projectedEnd } : {}),
+        ...(target !== undefined ? { pace: target } : {}),
+        state: pace.state,
+        statusLabel: intent,
+        ...(window.resetsAt !== undefined ? { resetsAt: window.resetsAt } : {}),
+        ...(credits && entry?.resetCredits ? { credits: entry.resetCredits } : {}),
+      },
     };
   });
   if (accounts.some((row) => row.used !== undefined)) return accounts;
@@ -162,7 +204,13 @@ const displayRows = computed<BarRow[]>(() => {
       used: gemini.usedPercent,
       intent: "Observed",
       tone: "neutral",
+      creditExpiries: [],
       chartLabel: `Gemini ${gemini.label}, approximately ${formatQuotaPercent(gemini.usedPercent)} used.`,
+      tooltip: {
+        title: `Gemini · ${gemini.label}`,
+        tone: "neutral",
+        note: `Approximately ${formatQuotaPercent(gemini.usedPercent)} used, rounded from the selected Gemini terminal. Gemini has no pace forecast.`,
+      },
     },
   ];
 });
@@ -232,6 +280,12 @@ const accessibleSummary = computed(() => {
 .usage-status-bar__providers {
   flex: 1;
 }
+.usage-status-bar__provider,
+.usage-status-bar__heading,
+.usage-status-bar__status,
+.usage-status-bar__meta {
+  align-items: baseline;
+}
 .usage-status-bar__provider {
   gap: 7px;
 }
@@ -282,6 +336,7 @@ const accessibleSummary = computed(() => {
 }
 .usage-status-bar__dot {
   flex: none;
+  align-self: center;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -296,8 +351,14 @@ const accessibleSummary = computed(() => {
   border-radius: 99px;
   font-size: 10px;
 }
+.usage-status-bar__credits--soon {
+  border-color: var(--status-paused);
+  background: color-mix(in srgb, var(--status-paused) 18%, transparent);
+  font-weight: 600;
+}
 .usage-status-bar__chart {
   position: relative;
+  align-self: center;
   flex: none;
   width: 72px;
   height: 6px;

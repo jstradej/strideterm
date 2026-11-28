@@ -9,6 +9,15 @@ export interface UsageWindow {
   scope?: string;
   /** Unix timestamp in milliseconds. */
   resetsAt?: number;
+  /** Locally recorded readings of the current cycle, oldest first; present only while history recording is on. */
+  samples?: UsageSample[];
+}
+
+export interface UsageSample {
+  /** Unix ms. */
+  t: number;
+  /** Percent used, 0..100. */
+  used: number;
 }
 
 /** Provider-granted credits that each reset the account's quota once. */
@@ -45,4 +54,56 @@ export interface AgentUsage extends UsageAccountReading {
   checkedAt: number;
   otherAccounts?: UsageAccountSnapshot[];
   unavailable?: string;
+}
+
+export const USAGE_INTERVAL_OPTIONS = [1, 2, 5, 10, 15, 30, 60] as const;
+
+/** Desktop-owned preferences for checking and locally recording agent quota. */
+export interface AgentUsageSettings {
+  enabled: boolean;
+  intervalMinutes: number;
+  recordHistory: boolean;
+}
+
+export const DEFAULT_AGENT_USAGE_SETTINGS: AgentUsageSettings = {
+  enabled: true,
+  intervalMinutes: 5,
+  recordHistory: false,
+};
+
+export type UsageHistoryProvider = "claude" | "codex";
+
+export interface UsageHistorySeries {
+  provider: UsageHistoryProvider;
+  accountKey: string;
+  accountLabel: string;
+  windowLabel: string;
+  /** Empty when the window is account-wide. */
+  scope: string;
+  durationMinutes?: number;
+  /** Unix ms of the first and the last recorded check. */
+  firstCheckedAt: number;
+  lastCheckedAt: number;
+  /** Stored rows, not checks: unchanged readings share one row. */
+  count: number;
+}
+
+export interface UsageHistoryQuery {
+  provider: UsageHistoryProvider;
+  accountKey: string;
+  windowLabel: string;
+  scope: string;
+  from: number;
+  to: number;
+  maxPoints: number;
+}
+
+export interface UsageHistoryPoint {
+  /** Unix ms of the first check this point stands for. */
+  t: number;
+  /** Unix ms of the last check with the same reading; at least `t`. */
+  until: number;
+  used: number;
+  resetsAt: number | null;
+  credits: number | null;
 }

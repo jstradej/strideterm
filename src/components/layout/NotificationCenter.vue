@@ -828,15 +828,11 @@
         v-if="activeTab === 'usage' && showUsageTab"
         class="notification-center__body notification-center__body--usage"
       >
-        <label class="notification-center__usage-pin">
-          <input
-            class="notification-center__usage-pin-checkbox"
-            type="checkbox"
-            :checked="usageStatusBarVisible"
-            @change="emit('usage-status-bar-visibility', ($event.target as HTMLInputElement).checked)"
-          />
-          Pin usage to bottom bar
-        </label>
+        <UsageSettings
+          :usage-status-bar-visible="usageStatusBarVisible"
+          @usage-status-bar-visibility="emit('usage-status-bar-visibility', $event)"
+          @open-history="openUsageHistory"
+        />
         <AgentUsagePanel />
       </div>
       <div v-if="activeTab === 'notes'" ref="notesHost" class="notification-center__body--notes"></div>
@@ -867,6 +863,7 @@ import type { StatePayload, WorkspaceState } from "../../../electron/shared/type
 import type { OperationFinished } from "../../../electron/shared/operation-events.js";
 import PerformancePanel from "./PerformancePanel.vue";
 import AgentUsagePanel from "./AgentUsagePanel.vue";
+import UsageSettings from "./usage/UsageSettings.vue";
 import SidebarNotesPanel from "./SidebarNotesPanel.vue";
 import ApprovalsPanel from "./ApprovalsPanel.vue";
 import AutomationsPanel from "./AutomationsPanel.vue";
@@ -1073,6 +1070,15 @@ const performanceTabTitle = computed(() =>
 // second WebSocket on the remote client. Only the Approvals list uses it: it
 // reads the audit log and deletes from it.
 const api = inject<Transport>(apiKey) ?? null;
+async function openUsageHistory(): Promise<void> {
+  const transport = api ?? appStore.getApi?.();
+  if (typeof transport?.openUsageHistory !== "function") return;
+  try {
+    await transport.openUsageHistory();
+  } catch (cause) {
+    notifStore.showError("Could not open usage history", cause);
+  }
+}
 const isPairedUsage = computed(
   () => activeTab.value === "usage" && Boolean(api?.isRemote || appStore.isRemoteTransport),
 );

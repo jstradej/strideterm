@@ -239,3 +239,58 @@ export function resetAdviceText(advice: ResetCreditAdvice, window: UsageWindow, 
         : "";
   return `${verdict}${expiry}`;
 }
+
+export const PACE_MEANING: Record<UsagePaceState, string> = {
+  exhausted: "The quota is used up; wait for the reset.",
+  "slow-down": "At this pace the quota runs out before it resets.",
+  "use-more": "Use is well below an even pace, so there is room to spend more.",
+  "on-track": "Use is close to an even pace and should last until the reset.",
+  early: "Too early in the window for a steady forecast.",
+  unknown: "No forecast is available for this window.",
+};
+
+export type UsageHelpMark = "used" | "projected" | "even" | "limit" | "credit";
+
+/** Plain explanatory text for the usage hover card, with optional chart-style marks. */
+export interface UsageHelp {
+  title: string;
+  tone?: UsageTone;
+  lines?: string[];
+  items?: Array<{ mark: UsageHelpMark; text: string }>;
+}
+
+export const PACE_BASIS =
+  "Pace compares your average use since the window began with an even pace that would use the whole quota by the reset.";
+
+export function paceHelp(provider: UsageProvider, state: UsagePaceState, scope?: string, tone?: UsageTone): UsageHelp {
+  return {
+    title: verdictText(provider, state, scope),
+    ...(tone ? { tone } : {}),
+    lines: [PACE_MEANING[state], PACE_BASIS],
+  };
+}
+
+/** What the status bar's hover card explains for one provider. */
+export interface UsageTooltipInfo {
+  title: string;
+  tone: UsageTone;
+  /** Plain explanation for providers without a pace chart. */
+  note?: string;
+  used?: number;
+  projectedEnd?: number;
+  pace?: number;
+  state?: UsagePaceState;
+  statusLabel?: string;
+  resetsAt?: number;
+  credits?: { available: number; expiresAt: number[] };
+}
+
+/** The reset credits that expire within `withinMs`: how many, and the first of them. */
+export function soonestCreditExpiry(
+  credits: { expiresAt: number[] } | undefined,
+  now: number,
+  withinMs = DAY,
+): { count: number; at: number } | undefined {
+  const soon = (credits?.expiresAt ?? []).filter((at) => at > now && at - now <= withinMs).sort((a, b) => a - b);
+  return soon.length ? { count: soon.length, at: soon[0]! } : undefined;
+}

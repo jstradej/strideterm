@@ -8286,4 +8286,14 @@ describe("closed-PR cleanup over the remote server", () => {
       await server.close();
     }
   });
+
+  describe("agent usage settings from a remote viewer", () => {
+    test("sanitizeSettingsFromRemote drops agentUsage and keeps sibling settings", () => {
+      const settings = { agentUsage: { enabled: false, recordHistory: true }, terminalFontSizeRemote: 14 };
+      const removed = sanitizeSettingsFromRemote(settings as unknown as Record<string, unknown>);
+      expect(removed).toContain("agentUsage");
+      expect(settings).toEqual({ terminalFontSizeRemote: 14 });
+      expect(REMOTE_BLOCKED_TOP_LEVEL_FIELDS).toContain("agentUsage");
+    });
+  });
 });

@@ -212,4 +212,73 @@ describe("useAgentUsage", () => {
       wrapper.unmount();
     }
   });
+
+  describe("usage settings", () => {
+    const setSettings = (agentUsage?: Record<string, unknown>) => {
+      (reactiveState as Record<string, unknown>).payload = { appState: { settings: { agentUsage } } };
+    };
+    afterEach(() => {
+      (reactiveState as Record<string, unknown>).payload = undefined;
+    });
+
+    it("polls at the configured interval and re-arms when it changes", async () => {
+      setSettings({ enabled: true, intervalMinutes: 10, recordHistory: false });
+      readAgentUsage.mockResolvedValue([]);
+      const wrapper = mount(Consumer);
+      await flushPromises();
+      expect(readAgentUsage).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      expect(readAgentUsage).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readAgentUsage).toHaveBeenCalledTimes(2);
+
+      setSettings({ enabled: true, intervalMinutes: 1, recordHistory: false });
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readAgentUsage).toHaveBeenCalledTimes(3);
+      wrapper.unmount();
+    });
+
+    it("keeps its timer when a state broadcast carries the same settings", async () => {
+      setSettings({ enabled: true, intervalMinutes: 5, recordHistory: false });
+      readAgentUsage.mockResolvedValue([]);
+      const wrapper = mount(Consumer);
+      await flushPromises();
+      for (let minute = 0; minute < 5; minute++) {
+        await vi.advanceTimersByTimeAsync(60_000);
+        setSettings({ enabled: true, intervalMinutes: 5, recordHistory: false });
+        await nextTick();
+      }
+      expect(readAgentUsage).toHaveBeenCalledTimes(2);
+      wrapper.unmount();
+    });
+
+    it("does not poll while disabled, clears its entries, and resumes when enabled again", async () => {
+      setSettings({ enabled: true, intervalMinutes: 1, recordHistory: false });
+      readAgentUsage.mockResolvedValue([{ provider: "codex", windows: [], checkedAt: Date.now() }]);
+      const wrapper = mount(Consumer);
+      await flushPromises();
+      expect(wrapper.text()).toBe("1");
+
+      setSettings({ enabled: false, intervalMinutes: 1, recordHistory: false });
+      await flushPromises();
+      expect(wrapper.text()).toBe("0");
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(readAgentUsage).toHaveBeenCalledTimes(1);
+
+      setSettings({ enabled: true, intervalMinutes: 1, recordHistory: false });
+      await flushPromises();
+      expect(readAgentUsage).toHaveBeenCalledTimes(2);
+      expect(wrapper.text()).toBe("1");
+      wrapper.unmount();
+    });
+
+    it("never reads usage when it is disabled from the start", async () => {
+      setSettings({ enabled: false, intervalMinutes: 5, recordHistory: false });
+      const wrapper = mount(Consumer);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(readAgentUsage).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+  });
 });

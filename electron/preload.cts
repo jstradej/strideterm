@@ -559,6 +559,10 @@ contextBridge.exposeInMainWorld("strideterm", {
   addUsageAccountProfile: (provider, candidateId) =>
     ipcRenderer.invoke("agent-usage:add-profile", provider, candidateId),
   removeUsageAccountProfile: (id) => ipcRenderer.invoke("agent-usage:remove-profile", id),
+  updateAgentUsageSettings: (patch) => ipcRenderer.invoke("agent-usage:settings:update", patch),
+  listUsageHistorySeries: () => ipcRenderer.invoke("agent-usage:history:series"),
+  queryUsageHistory: (query) => ipcRenderer.invoke("agent-usage:history:query", query),
+  openUsageHistory: () => ipcRenderer.invoke("agent-usage:history:open"),
   getPerformanceSnapshot: () => ipcRenderer.invoke("perf:get-snapshot"),
   captureRendererCpuProfile: () => ipcRenderer.invoke("perf:capture-cpu-profile"),
   revealCpuProfile: (filePath) => ipcRenderer.invoke("perf:reveal-cpu-profile", filePath),

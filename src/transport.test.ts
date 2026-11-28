@@ -162,6 +162,14 @@ describe("remote transport endpoint routing", () => {
     expect(typeof transport.readAgentUsage).toBe("function");
     expect(transport.addUsageAccountProfile).toBeUndefined();
     expect(transport.removeUsageAccountProfile).toBeUndefined();
+    for (const method of [
+      "updateAgentUsageSettings",
+      "listUsageHistorySeries",
+      "queryUsageHistory",
+      "openUsageHistory",
+    ]) {
+      expect(transport[method]).toBeUndefined();
+    }
 
     await (transport.readAgentUsage as (sessionId?: string) => Promise<unknown>)("workspace:gemini-panel");
     expect(capturedUrls.at(-1)).toBe("/api/agent-usage/read");
@@ -173,6 +181,14 @@ describe("remote transport endpoint routing", () => {
     expect(typeof transport.readAgentUsage).toBe("function");
     expect(transport.addUsageAccountProfile).toBeUndefined();
     expect(transport.removeUsageAccountProfile).toBeUndefined();
+    for (const method of [
+      "updateAgentUsageSettings",
+      "listUsageHistorySeries",
+      "queryUsageHistory",
+      "openUsageHistory",
+    ]) {
+      expect(transport[method]).toBeUndefined();
+    }
 
     await (transport.readAgentUsage as () => Promise<unknown>)();
     expect(capturedUrls.at(-1)).toBe("/api/agent-usage/read");
@@ -3009,6 +3025,11 @@ describe("remote transport API parity — no method silently missing its remote 
     "getPerformanceSnapshot",
     "addUsageAccountProfile",
     "removeUsageAccountProfile",
+    // Usage checking and the local history it records are the desktop user's decisions about this machine.
+    "updateAgentUsageSettings",
+    "listUsageHistorySeries",
+    "queryUsageHistory",
+    "openUsageHistory",
     "captureRendererCpuProfile",
     "revealCpuProfile",
     // Mobile pairing/device management (plan §10.5): Electron/desktop-only.

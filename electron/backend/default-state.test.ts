@@ -2851,4 +2851,32 @@ describe("workspace groups", () => {
     });
     expect(state.activeWorkspaceId).toBe("m");
   });
+
+  test("usage settings default to checking every 5 minutes without recording history", () => {
+    expect(createDefaultState().settings.agentUsage).toEqual({
+      enabled: true,
+      intervalMinutes: 5,
+      recordHistory: false,
+    });
+    expect(normalizeState({ settings: {} }).settings.agentUsage).toEqual({
+      enabled: true,
+      intervalMinutes: 5,
+      recordHistory: false,
+    });
+  });
+
+  test("usage settings coerce invalid values and keep a user's opt-out across normalization rounds", () => {
+    const coerced = normalizeState({
+      settings: { agentUsage: { enabled: "yes", intervalMinutes: 3, recordHistory: 1 } },
+    }).settings.agentUsage;
+    expect(coerced).toEqual({ enabled: true, intervalMinutes: 5, recordHistory: false });
+
+    const optedOut = normalizeState({
+      settings: { agentUsage: { enabled: false, intervalMinutes: 30, recordHistory: true } },
+    });
+    const twice = normalizeState(JSON.parse(JSON.stringify(optedOut)));
+    for (const state of [optedOut, twice]) {
+      expect(state.settings.agentUsage).toEqual({ enabled: false, intervalMinutes: 30, recordHistory: true });
+    }
+  });
 });

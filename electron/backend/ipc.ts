@@ -62,6 +62,8 @@ import {
   workspaceUIStateSchema,
   projectSchema,
   settingsSchema,
+  agentUsageSettingsPatchSchema,
+  usageHistoryQuerySchema,
   remoteSessionRevokeSchema,
   azureConnectionSchema,
   jiraConnectionIdSchema,
@@ -866,6 +868,13 @@ export function registerIpc(
 
   handle("agent-usage:read", (_event, sessionId: unknown, forceRefresh: unknown) =>
     runtime.readAgentUsage(typeof sessionId === "string" ? sessionId : undefined, forceRefresh === true),
+  );
+  handle("agent-usage:settings:update", (_event, patch: unknown) =>
+    runtime.updateAgentUsageSettings(validateIpc(agentUsageSettingsPatchSchema, patch, "agent-usage:settings:update")),
+  );
+  handle("agent-usage:history:series", () => runtime.listUsageHistorySeries());
+  handle("agent-usage:history:query", (_event, query: unknown) =>
+    runtime.queryUsageHistory(validateIpc(usageHistoryQuerySchema, query, "agent-usage:history:query")),
   );
   handle("agent-usage:add-profile", async (event, provider: unknown, candidateId: unknown) => {
     if (provider !== "claude" && provider !== "codex") throw new Error("Unsupported account provider.");

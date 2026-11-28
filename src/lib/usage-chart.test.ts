@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { burnChartLayout } from "./usage-chart.js";
 import { assessUsagePace } from "./usage-pace.js";
-import type { UsageWindow } from "../../electron/shared/agent-usage.js";
+import type { UsageResetCredits, UsageWindow } from "../../electron/shared/agent-usage.js";
 
 const DAY = 24 * 60 * 60_000;
 const NOW = Date.parse("2030-01-01T12:00:00Z");
@@ -56,5 +56,68 @@ describe("burnChartLayout", () => {
   it("has no chart without timing", () => {
     const window: UsageWindow = { label: "Daily", usedPercent: 5 };
     expect(burnChartLayout(window, assessUsagePace(window, NOW))).toBeUndefined();
+  });
+});
+
+describe("burnChartLayout recorded readings and reset credits", () => {
+  const duration = 7 * DAY;
+  const startAt = NOW - 2 * DAY;
+  const build = (extra: Partial<UsageWindow>, credits?: UsageResetCredits) => {
+    const window: UsageWindow = {
+      label: "Weekly",
+      usedPercent: 30,
+      durationMinutes: duration / 60_000,
+      resetsAt: startAt + duration,
+      ...extra,
+    };
+    return burnChartLayout(window, assessUsagePace(window, NOW), credits)!;
+  };
+
+  it("draws a straight line without enough recorded readings", () => {
+    const straight = [
+      { x: 0, y: 100 },
+      { x: (2 / 7) * 100, y: 70 },
+    ];
+    expect(build({}).curve).toEqual(straight);
+    expect(build({ samples: [{ t: startAt + DAY, used: 10 }] }).curve).toEqual(straight);
+    expect(
+      build({
+        samples: [
+          { t: startAt - DAY, used: 1 },
+          { t: NOW + DAY, used: 90 },
+        ],
+      }).curve,
+    ).toEqual(straight);
+  });
+
+  it("bends the line through sorted readings that fall inside the window", () => {
+    const { curve } = build({
+      samples: [
+        { t: startAt + 1.4 * DAY, used: 25 },
+        { t: startAt - DAY, used: 99 },
+        { t: startAt + 0.7 * DAY, used: 150 },
+        { t: Number.NaN, used: 5 },
+      ],
+    });
+    expect(curve).toHaveLength(4);
+    expect(curve[0]).toEqual({ x: 0, y: 100 });
+    expect(curve[1]?.x).toBeCloseTo(10, 5);
+    expect(curve[1]?.y).toBe(0);
+    expect(curve[2]?.x).toBeCloseTo(20, 5);
+    expect(curve[2]?.y).toBe(75);
+    expect(curve[3]).toEqual({ x: (2 / 7) * 100, y: 70 });
+  });
+
+  it("marks reset credits expiring between now and the reset", () => {
+    const { creditMarkers } = build(
+      {},
+      {
+        available: 5,
+        expiresAt: [NOW - DAY, startAt + 4.5 * DAY, startAt + 4.5 * DAY, startAt + 3 * DAY, startAt + duration + DAY],
+      },
+    );
+    expect(creditMarkers.map((marker) => marker.at)).toEqual([startAt + 3 * DAY, startAt + 4.5 * DAY]);
+    expect(creditMarkers[0]?.x).toBeCloseTo((3 / 7) * 100, 5);
+    expect(build({}).creditMarkers).toEqual([]);
   });
 });

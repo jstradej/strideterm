@@ -8,39 +8,53 @@
       <span v-if="!entry.unavailable && entry.windows.length && entry.provider === 'gemini'" class="usage-card__acct"
         >Observed {{ formatTime(entry.checkedAt) }}</span
       >
-      <span class="usage-card__pill" :style="{ '--c': toneColor(pill.tone) }" :title="pill.title">{{ pill.text }}</span>
+      <UsageStatusTooltip
+        class="usage-card__pill"
+        :style="{ '--c': toneColor(pill.tone) }"
+        :tabindex="pill.help ? 0 : undefined"
+        :help="pill.help"
+        :now="now"
+        >{{ pill.text }}</UsageStatusTooltip
+      >
     </div>
 
     <p v-if="entry.unavailable" class="usage-card__note" role="status">{{ entry.unavailable }}</p>
     <p v-else-if="!selected" class="usage-card__note" role="status">No usage windows were returned.</p>
     <template v-else>
       <div class="usage-card__stats">
-        <div class="usage-stat">
+        <UsageStatusTooltip class="usage-stat" tabindex="0" :help="statHelp.used" :now="now">
           <span class="usage-stat__v"
             >{{ approx }}{{ percentNumber(selected.window.usedPercent) }}<small>%</small></span
           >
-          <span class="usage-stat__l" :title="`${selected.displayName} used`">{{ selected.displayName }} used</span>
-        </div>
-        <div class="usage-stat">
+          <span class="usage-stat__l">{{ selected.displayName }} used</span>
+        </UsageStatusTooltip>
+        <UsageStatusTooltip class="usage-stat" tabindex="0" :help="statHelp.left" :now="now">
           <span class="usage-stat__v"
             >{{ approx }}{{ percentNumber(Math.max(0, 100 - selected.window.usedPercent)) }}<small>%</small></span
           >
           <span class="usage-stat__l">Left</span>
-        </div>
-        <div class="usage-stat">
+        </UsageStatusTooltip>
+        <UsageStatusTooltip class="usage-stat" tabindex="0" :help="statHelp.reset" :now="now">
           <span class="usage-stat__v">{{
             selected.window.resetsAt ? countdown(selected.window.resetsAt, now) : "—"
           }}</span>
-          <span
-            class="usage-stat__l"
-            :title="selected.window.resetsAt ? formatTime(selected.window.resetsAt) : undefined"
-            >Until reset</span
-          >
-        </div>
+          <span class="usage-stat__l">Until reset</span>
+          <span v-if="selected.window.resetsAt" class="usage-stat__sub">{{
+            formatMoment(selected.window.resetsAt, now)
+          }}</span>
+        </UsageStatusTooltip>
       </div>
 
       <template v-if="showChart && selected.pace">
-        <UsageBurnChart :window="selected.window" :pace="selected.pace" :tone="selected.tone" :label="chartLabel" />
+        <UsageStatusTooltip class="usage-card__chart" tabindex="0" :help="chartHelp" :now="now">
+          <UsageBurnChart
+            :window="selected.window"
+            :pace="selected.pace"
+            :tone="selected.tone"
+            :label="chartLabel"
+            :reset-credits="entry.resetCredits"
+          />
+        </UsageStatusTooltip>
         <div class="usage-legend" :style="{ '--c': toneColor(selected.tone) }">
           <span><i />used</span>
           <span v-if="hasProjection"><i class="usage-legend__dash" />projected</span>
@@ -70,13 +84,17 @@
 
       <details v-if="secondary.length" class="usage-card__more" open>
         <summary>Other windows ({{ secondary.length }})</summary>
-        <div
+        <UsageStatusTooltip
           v-for="item in secondary"
           :key="`${entry.provider}-${item.displayName}`"
           class="usage-row"
+          tabindex="0"
           :style="{ '--c': toneColor(item.tone) }"
+          :info="rowInfo(item)"
+          :now="now"
+          foot=""
         >
-          <span class="usage-row__name" :title="item.displayName">{{ item.displayName }}</span>
+          <span class="usage-row__name">{{ item.displayName }}</span>
           <UsageMeter
             :used="item.window.usedPercent"
             :tick="item.pace?.elapsedPercent"
@@ -84,12 +102,8 @@
             :label="item.ariaLabel"
           />
           <span class="usage-row__v">{{ approx }}{{ formatQuotaPercent(item.window.usedPercent) }}</span>
-          <span
-            class="usage-row__rs"
-            :title="item.window.resetsAt ? `Resets ${formatTime(item.window.resetsAt)}` : undefined"
-            >{{ item.window.resetsAt ? countdown(item.window.resetsAt, now) : "" }}</span
-          >
-        </div>
+          <span class="usage-row__rs">{{ item.window.resetsAt ? countdown(item.window.resetsAt, now) : "" }}</span>
+        </UsageStatusTooltip>
       </details>
     </template>
 
@@ -103,20 +117,25 @@ import type { AgentUsage } from "../../../../electron/shared/agent-usage.js";
 import {
   PACE_LABEL,
   adviceText,
+  clampPercent,
   countdown,
   formatMoment,
   formatTime,
+  paceHelp,
   presentProvider,
   providerName,
   toneColor,
-  verdictText,
+  type PresentedWindow,
+  type UsageHelp,
   type UsageTone,
+  type UsageTooltipInfo,
 } from "../../../lib/usage-advice.js";
 import { formatQuotaPercent } from "../../../lib/usage-pace.js";
 import UsageAccounts from "./UsageAccounts.vue";
 import UsageBurnChart from "./UsageBurnChart.vue";
 import UsageMeter from "./UsageMeter.vue";
 import UsageResetCredits from "./UsageResetCredits.vue";
+import UsageStatusTooltip from "./UsageStatusTooltip.vue";
 
 const props = defineProps<{ entry: AgentUsage; now: number; geminiSourceText: string }>();
 
@@ -137,18 +156,82 @@ const chartLabel = computed(() => {
       : "";
   return `${item.ariaLabel}${runout}`;
 });
-const pill = computed<{ text: string; tone: UsageTone; title?: string }>(() => {
+const GEMINI_NOTE = "Rounded usage from the selected Gemini terminal. Gemini has no pace forecast.";
+const pill = computed<{ text: string; tone: UsageTone; help?: UsageHelp }>(() => {
   if (props.entry.unavailable) return { text: "Unavailable", tone: "neutral" };
   const item = selected.value;
   if (!item) return { text: "No data", tone: "neutral" };
-  if (props.entry.provider === "gemini") return { text: "Approximate", tone: "neutral" };
+  if (props.entry.provider === "gemini")
+    return { text: "Approximate", tone: "neutral", help: { title: "Approximate usage", lines: [GEMINI_NOTE] } };
   const state = item.pace?.state ?? "unknown";
   return {
     text: PACE_LABEL[state],
     tone: item.tone,
-    title: verdictText(props.entry.provider, state, item.window.scope),
+    help: paceHelp(props.entry.provider, state, item.window.scope, item.tone),
   };
 });
+const statHelp = computed(() => {
+  const item = selected.value;
+  const resetsAt = item?.window.resetsAt;
+  return {
+    used: {
+      title: `${item?.displayName ?? ""} used`,
+      lines: ["The share of this window's quota used so far, as of the last check."],
+    },
+    left: { title: "Left", lines: ["What remains of this window's quota: 100% minus the share used."] },
+    reset: {
+      title: "Until reset",
+      lines:
+        resetsAt == null
+          ? ["This window has no known reset time."]
+          : [`The window resets ${formatTime(resetsAt)}.`, "Usage drops back to 0% then."],
+    },
+  } satisfies Record<string, UsageHelp>;
+});
+const creditExpiresInWindow = computed(() => {
+  const resetsAt = selected.value?.window.resetsAt;
+  return (
+    resetsAt != null &&
+    (props.entry.resetCredits?.expiresAt ?? []).some((at) => at > props.entry.checkedAt && at < resetsAt)
+  );
+});
+const chartHelp = computed<UsageHelp>(() => {
+  const pace = selected.value?.pace;
+  const runsOut = pace?.state === "slow-down" && pace.reachesLimitAt != null;
+  return {
+    title: "How to read the chart",
+    ...(selected.value ? { tone: selected.value.tone } : {}),
+    items: [
+      {
+        mark: "used",
+        text: "Used so far. With local history it follows the recorded checks, otherwise it is a straight line from the window start.",
+      },
+      ...(hasProjection.value
+        ? [{ mark: "projected" as const, text: "Projected use until the reset if you keep the current pace." }]
+        : []),
+      { mark: "even", text: "Even pace: the line that would use the whole quota exactly at the reset." },
+      ...(runsOut
+        ? [{ mark: "limit" as const, text: "Red zone and dot: where the quota is projected to run out." }]
+        : []),
+      ...(creditExpiresInWindow.value
+        ? [{ mark: "credit" as const, text: "A reset credit expires at this point." }]
+        : []),
+    ],
+  };
+});
+function rowInfo(item: PresentedWindow): UsageTooltipInfo {
+  const { window, pace } = item;
+  const projectedEnd = pace?.projectedUsedPercent !== undefined ? clampPercent(pace.projectedUsedPercent) : undefined;
+  return {
+    title: `${providerName(props.entry.provider)} · ${item.displayName}`,
+    tone: item.tone,
+    used: window.usedPercent,
+    ...(projectedEnd !== undefined ? { projectedEnd } : {}),
+    ...(pace?.elapsedPercent !== undefined ? { pace: pace.elapsedPercent } : {}),
+    ...(pace ? { state: pace.state, statusLabel: PACE_LABEL[pace.state] } : { note: GEMINI_NOTE }),
+    ...(window.resetsAt !== undefined ? { resetsAt: window.resetsAt } : {}),
+  };
+}
 
 function percentNumber(value: number): string {
   return formatQuotaPercent(value).slice(0, -1);
@@ -242,6 +325,16 @@ function percentNumber(value: number): string {
   text-overflow: ellipsis;
   text-transform: uppercase;
   white-space: nowrap;
+}
+.usage-stat__sub {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-card__chart {
+  display: block;
 }
 .usage-legend {
   display: flex;

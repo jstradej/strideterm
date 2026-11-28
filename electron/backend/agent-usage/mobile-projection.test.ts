@@ -101,4 +101,24 @@ describe("mobile provider usage projection", () => {
     ]);
     expect(projected[0]?.otherAccounts).toBeUndefined();
   });
+
+  it("projects only bounded finite history samples", () => {
+    const samples = [
+      { t: 1, used: -5 },
+      { t: 2, used: 140 },
+      { t: Number.NaN, used: 5 },
+      { t: 3, used: "7", extra: "private" },
+      ...Array.from({ length: 200 }, (_, index) => ({ t: 10 + index, used: 50 })),
+    ];
+    const [row] = projectMobileAgentUsage([
+      { provider: "claude", checkedAt: 1000, windows: [{ label: "Weekly", usedPercent: 3, samples }] },
+    ] as never);
+    const projected = row?.windows[0]?.samples;
+    expect(projected).toHaveLength(118);
+    expect(projected?.slice(0, 2)).toEqual([
+      { t: 1, used: 0 },
+      { t: 2, used: 100 },
+    ]);
+    expect(JSON.stringify(projected)).not.toContain("private");
+  });
 });

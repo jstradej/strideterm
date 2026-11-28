@@ -131,6 +131,7 @@ import {
   azureClosedPrCleanupFinishedSchema,
 } from "../shared/azure-closed-pr-cleanup-events.js";
 import type { JiraWorkspaceViewsState } from "../shared/types/jira-workspace-views.js";
+import type { AgentUsageSettings } from "../shared/agent-usage.js";
 import { readFileSync } from "node:fs";
 import { PEER_WINDOW_ALLOWED_CHANNELS, PEER_WINDOW_REFUSED_MESSAGE } from "../shared/peer-window-channels.js";
 import { defaultPeerSettings } from "../shared/peers.js";
@@ -709,6 +710,35 @@ describe("agent usage profile IPC", () => {
       expect(runtime.readAgentUsage).toHaveBeenNthCalledWith(1, "session-1", false);
       expect(runtime.readAgentUsage).toHaveBeenNthCalledWith(2, undefined, true);
       expect(runtime.readAgentUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("usage settings and history channels validate before reaching the runtime", async () => {
+    const runtime = makeUsageRuntime();
+    runtime.updateAgentUsageSettings = vi.fn(async (patch: Partial<AgentUsageSettings>) => patch as AgentUsageSettings);
+    runtime.listUsageHistorySeries = vi.fn(() => []);
+    runtime.queryUsageHistory = vi.fn(() => []);
+    const dispose = registerIpc(runtime, () => {});
+    const event = { sender: { id: 1 } };
+    const update = handleRegistry.get("agent-usage:settings:update") as (e: unknown, p: unknown) => Promise<unknown>;
+    const series = handleRegistry.get("agent-usage:history:series") as (e: unknown) => Promise<unknown>;
+    const query = handleRegistry.get("agent-usage:history:query") as (e: unknown, q: unknown) => Promise<unknown>;
+    try {
+      await expect(update(event, { intervalMinutes: 10 })).resolves.toEqual({ intervalMinutes: 10 });
+      await expect(update(event, { intervalMinutes: 7 })).rejects.toThrow();
+      await expect(update(event, { unknown: true })).rejects.toThrow();
+      expect(runtime.updateAgentUsageSettings).toHaveBeenCalledTimes(1);
+      await expect(series(event)).resolves.toEqual([]);
+      await expect(
+        query(event, { provider: "codex", accountKey: "a", windowLabel: "w", scope: "", from: 0 }),
+      ).rejects.toThrow();
+      expect(runtime.queryUsageHistory).not.toHaveBeenCalled();
+      await expect(
+        query(event, { provider: "codex", accountKey: "a", windowLabel: "w", scope: "", from: 0, to: 1, maxPoints: 5 }),
+      ).resolves.toEqual([]);
+      expect(runtime.queryUsageHistory).toHaveBeenCalledTimes(1);
     } finally {
       dispose();
     }

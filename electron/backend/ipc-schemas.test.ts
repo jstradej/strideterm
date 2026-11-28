@@ -73,6 +73,8 @@ import {
   jiraOwnIdentitySchema,
   jiraCommentAttributionSchema,
   jiraOwnIssuesQuerySchema,
+  agentUsageSettingsPatchSchema,
+  usageHistoryQuerySchema,
 } from "./ipc-schemas.js";
 
 describe("ipc-schemas", () => {
@@ -1385,6 +1387,48 @@ describe("credentialRemoveSchema", () => {
     });
     for (const bad of [{}, { ref: "" }, { ref: 1 }, { ref: "cred:a", all: true }, "cred:a", null]) {
       expect(() => validateIpc(credentialRemoveSchema, bad, "credentials:remove")).toThrow();
+    }
+  });
+});
+
+describe("usage settings and history schemas", () => {
+  test("settings patch accepts a partial of the three fields and nothing else", () => {
+    const parse = (value: unknown) => validateIpc(agentUsageSettingsPatchSchema, value, "agent-usage:settings:update");
+    expect(parse({})).toEqual({});
+    expect(parse({ enabled: false, intervalMinutes: 15, recordHistory: true })).toEqual({
+      enabled: false,
+      intervalMinutes: 15,
+      recordHistory: true,
+    });
+    for (const bad of [{ intervalMinutes: 3 }, { intervalMinutes: "5" }, { enabled: 1 }, { extra: true }, null, []]) {
+      expect(() => parse(bad)).toThrow();
+    }
+  });
+
+  test("history query is bounded", () => {
+    const good = {
+      provider: "claude",
+      accountKey: "acct",
+      windowLabel: "7-day",
+      scope: "",
+      from: 1,
+      to: 2,
+      maxPoints: 2000,
+    };
+    const parse = (value: unknown) => validateIpc(usageHistoryQuerySchema, value, "agent-usage:history:query");
+    expect(parse(good)).toEqual(good);
+    for (const bad of [
+      { ...good, provider: "gemini" },
+      { ...good, accountKey: "" },
+      { ...good, accountKey: "x".repeat(257) },
+      { ...good, from: Number.NaN },
+      { ...good, to: Infinity },
+      { ...good, maxPoints: 2001 },
+      { ...good, maxPoints: 1.5 },
+      { ...good, maxPoints: 0 },
+      { ...good, extra: 1 },
+    ]) {
+      expect(() => parse(bad)).toThrow();
     }
   });
 });

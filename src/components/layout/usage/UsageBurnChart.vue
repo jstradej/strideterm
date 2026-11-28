@@ -14,8 +14,17 @@
           height="100"
         />
         <line class="usage-chart__even" x1="0" y1="100" x2="100" y2="0" />
-        <path class="usage-chart__area" :d="`M0 100 L${layout.nowX} ${layout.usedY} L${layout.nowX} 100 Z`" />
-        <line class="usage-chart__used" x1="0" y1="100" :x2="layout.nowX" :y2="layout.usedY" />
+        <line
+          v-for="marker in layout.creditMarkers"
+          :key="marker.at"
+          class="usage-chart__credit-line"
+          :x1="marker.x"
+          y1="0"
+          :x2="marker.x"
+          y2="100"
+        />
+        <path class="usage-chart__area" :d="areaPath" />
+        <polyline class="usage-chart__used" :points="linePoints" />
         <line
           v-if="layout.projection"
           class="usage-chart__projection"
@@ -46,6 +55,16 @@
       >
         {{ usedText }}
       </span>
+      <span
+        v-for="marker in layout.creditMarkers"
+        :key="marker.at"
+        class="usage-chart__credit-badge"
+        role="img"
+        :style="{ left: `${marker.x}%` }"
+        :title="creditTitle(marker.at)"
+        :aria-label="creditTitle(marker.at)"
+        >↻</span
+      >
       <span class="usage-chart__ylab">100%</span>
     </div>
     <div class="usage-chart__axis" aria-hidden="true">
@@ -58,7 +77,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { UsageWindow } from "../../../../electron/shared/agent-usage.js";
+import type { UsageResetCredits, UsageWindow } from "../../../../electron/shared/agent-usage.js";
 import { formatMoment, toneColor, type UsageTone } from "../../../lib/usage-advice.js";
 import { burnChartLayout } from "../../../lib/usage-chart.js";
 import { formatQuotaPercent, type UsagePace } from "../../../lib/usage-pace.js";
@@ -68,9 +87,18 @@ const props = defineProps<{
   pace: UsagePace;
   tone: UsageTone;
   label: string;
+  resetCredits?: UsageResetCredits;
 }>();
 
-const layout = computed(() => burnChartLayout(props.window, props.pace)!);
+const layout = computed(() => burnChartLayout(props.window, props.pace, props.resetCredits)!);
+const linePoints = computed(() => layout.value.curve.map((point) => `${point.x},${point.y}`).join(" "));
+const areaPath = computed(() => {
+  const { curve } = layout.value;
+  return `M${curve.map((point) => `${point.x} ${point.y}`).join(" L")} L${layout.value.nowX} 100 L0 100 Z`;
+});
+function creditTitle(at: number): string {
+  return `Reset credit expires ${formatMoment(at, layout.value.nowAt)}`;
+}
 const usedText = computed(() => formatQuotaPercent(props.window.usedPercent));
 const shortWindow = computed(() => (props.window.durationMinutes ?? 0) <= 36 * 60);
 function axisTime(value: number): string {
@@ -96,7 +124,8 @@ function axisTime(value: number): string {
   overflow: visible;
 }
 .usage-chart line,
-.usage-chart path {
+.usage-chart path,
+.usage-chart polyline {
   vector-effect: non-scaling-stroke;
 }
 .usage-chart__grid {
@@ -114,9 +143,34 @@ function axisTime(value: number): string {
   stroke-width: 1.5;
   stroke-dasharray: 3 3;
 }
+.usage-chart__credit-line {
+  stroke: var(--accent);
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.8;
+  stroke-width: 1.5;
+}
+.usage-chart__credit-badge {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--surface-pane);
+  font-size: 9px;
+  line-height: 1;
+  transform: translate(-50%, 3px);
+  cursor: default;
+}
 .usage-chart__area {
   fill: var(--c);
   fill-opacity: 0.14;
+}
+.usage-chart__used {
+  fill: none;
+  stroke-linejoin: round;
 }
 .usage-chart__used,
 .usage-chart__projection {

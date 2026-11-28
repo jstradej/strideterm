@@ -11,6 +11,7 @@ import type { PeerAttachmentCopiesState } from "../peer-attachment-copy-events.j
 import type { ReviewTrustState } from "../pull-request-review.js";
 import type { ReviewPrActionsState } from "../review-pr-actions.js";
 import type { AppDistribution, MicrosoftStoreUpdateStatus } from "../app-distribution.js";
+import type { AgentUsageSettings } from "../agent-usage.js";
 import type { JiraWorkspaceViewsSnapshot } from "./jira-workspace-views.js";
 import type { JiraConnectionHealthState } from "../jira-error-codes.js";
 
@@ -404,6 +405,11 @@ export interface Settings {
   taskDefaults: TaskDefaults;
   /** Installation-wide automation pause. */
   automations: { paused: boolean };
+  /**
+   * Whether and how often agent quota is checked, and whether readings are kept locally.
+   * Desktop-only to change, through its own channel; `settings:update` and remote saves keep the stored value.
+   */
+  agentUsage?: AgentUsageSettings;
   integrations: IntegrationSettings;
   git: GitSettings;
   /**

@@ -26,6 +26,7 @@ const REFUSED_IN_PEER_WINDOW = [
   "file:popout:get-init",
   "notes:popout:open",
   "notes:popout:get-init",
+  "agent-usage:history:open",
 ];
 
 const registeredChannels = (): string[] => {

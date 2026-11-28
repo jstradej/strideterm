@@ -177,11 +177,10 @@ export function adviseResetCredit(
   return { state: "keep", ...base };
 }
 
-const percentFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-
+/** Whole percent; a quota that is touched never reads 0 %, one that is not exhausted never reads 100 %. */
 export function formatQuotaPercent(value: number): string {
-  const rounded = Number(value.toFixed(2));
-  if (value > 0 && rounded === 0) return "<0.01%";
-  if (value < 100 && rounded === 100) return ">99.99%";
-  return `${percentFormatter.format(value)}%`;
+  const rounded = Math.round(value);
+  if (value > 0 && rounded === 0) return "<1%";
+  if (value < 100 && rounded === 100) return ">99%";
+  return `${rounded}%`;
 }

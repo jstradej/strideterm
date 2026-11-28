@@ -1,6 +1,7 @@
 <template>
   <section class="agent-usage" aria-label="Agent account usage">
-    <header class="agent-usage__header">
+    <p v-if="!usageSettings.enabled" class="agent-usage__message" role="status">Usage checks are off.</p>
+    <header v-else class="agent-usage__header">
       <div class="agent-usage__intro">
         <h2>Usage pace</h2>
         <p>{{ usageSourceText }}</p>
@@ -13,18 +14,18 @@
       </button>
     </header>
 
-    <p v-if="error" class="agent-usage__message" role="alert">{{ error }}</p>
-    <div v-if="loading && entries.length === 0" class="agent-usage__empty" role="status">
+    <p v-if="usageSettings.enabled && error" class="agent-usage__message" role="alert">{{ error }}</p>
+    <div v-if="usageSettings.enabled && loading && entries.length === 0" class="agent-usage__empty" role="status">
       <Spinner size="md" label="" />
       Checking provider usage…
     </div>
-    <p v-else-if="!loading && entries.length === 0 && !error" class="agent-usage__message">
+    <p v-else-if="usageSettings.enabled && !loading && entries.length === 0 && !error" class="agent-usage__message">
       No provider usage data is available.
     </p>
 
     <section v-if="nextTaskAdvice" class="agent-usage__next-task" aria-live="polite">
       <span class="agent-usage__next-icon" aria-hidden="true">→</span>
-      <span>
+      <UsageStatusTooltip tabindex="0" :help="nextTaskHelp" :now="now">
         <strong>Use {{ providerName(nextTaskAdvice.provider) }} for the next task</strong>
         ·
         <template v-if="nextTaskAdvice.exhausted">
@@ -33,7 +34,7 @@
         <template v-else>
           {{ providerName(nextTaskAdvice.otherProvider) }} is pacing above its {{ nextTaskAdvice.window.label }} budget.
         </template>
-      </span>
+      </UsageStatusTooltip>
     </section>
 
     <ul v-if="entries.length" class="agent-usage__providers">
@@ -53,13 +54,16 @@
 import { computed, inject, onMounted, onUnmounted, ref } from "vue";
 import Spinner from "../common/Spinner.vue";
 import UsageProviderCard from "./usage/UsageProviderCard.vue";
+import UsageStatusTooltip from "./usage/UsageStatusTooltip.vue";
 import { useAgentUsage } from "../../composables/useAgentUsage.js";
+import { useAgentUsageSettings } from "../../composables/useAgentUsageSettings.js";
 import { useAppStore } from "../../stores/app.js";
 import { apiKey } from "../../types/keys.js";
-import { formatTime, providerName } from "../../lib/usage-advice.js";
+import { formatTime, providerName, type UsageHelp } from "../../lib/usage-advice.js";
 import { assessUsagePace, recommendNextUsageAccount } from "../../lib/usage-pace.js";
 
 const { entries, loading, error, accountCheckedAt, refresh } = useAgentUsage();
+const usageSettings = useAgentUsageSettings();
 const appStore = useAppStore();
 const injectedApi = inject(apiKey, null);
 const isRemote = computed(() => (injectedApi ?? appStore.getApi())?.isRemote);
@@ -83,6 +87,21 @@ const hasForecast = computed(() =>
   ),
 );
 const nextTaskAdvice = computed(() => recommendNextUsageAccount(entries.value));
+const nextTaskHelp = computed<UsageHelp | undefined>(() => {
+  const advice = nextTaskAdvice.value;
+  if (!advice) return undefined;
+  const other = providerName(advice.otherProvider);
+  return {
+    title: `Why ${providerName(advice.provider)}?`,
+    tone: "good",
+    lines: [
+      advice.exhausted
+        ? `${other} has used up its ${advice.window.label} quota until it resets.`
+        : `${other} is using its ${advice.window.label} quota faster than an even pace, so it would run out before it resets.`,
+      `${providerName(advice.provider)} is well below an even pace and has room to spare.`,
+    ],
+  };
+});
 
 onMounted(() => {
   countdownTimer = setInterval(() => {

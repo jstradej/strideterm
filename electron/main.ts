@@ -583,6 +583,14 @@ interface NotePopout {
 const notePopoutsByKey = new Map<string, NotePopout>();
 const notePopoutsByWebContentsId = new Map<number, NotePopout>();
 
+// --- Usage history window ---
+// One for the whole app, borrowing the opener's windowId and closed with it. Local windows only.
+interface UsageHistoryWindow {
+  win: BrowserWindow;
+  openerWindowId: string;
+}
+let usageHistoryWindow: UsageHistoryWindow | null = null;
+
 /**
  * Return the window that had focus most recently (non-minimized preferred). `localOnly` skips windows attached to
  * another desktop, for callers that act on THIS machine's data (a screenshot sent to a chat).
@@ -1336,6 +1344,7 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>): void {
     windowRegistry.delete(id);
     closeJiraIssuePopoutsOf(id);
     closeNotePopoutsOf(id);
+    closeUsageHistoryWindowOf(id);
     webContentsToWindowId.delete(webContentsId);
     windowFocusedAt.delete(id);
     windowAttentionCount.delete(id);
@@ -1835,6 +1844,83 @@ function openNotePopoutWindow(target: NotePopoutTarget, openerWindowId: string):
   return { focused: false };
 }
 
+function closeUsageHistoryWindowOf(openerWindowId: string): void {
+  if (usageHistoryWindow?.openerWindowId !== openerWindowId || usageHistoryWindow.win.isDestroyed()) return;
+  usageHistoryWindow.win.close();
+}
+
+/** One window for the whole app: asking again brings it forward. */
+function openUsageHistoryWindow(openerWindowId: string): { focused: boolean } {
+  const existing = usageHistoryWindow;
+  if (existing && !existing.win.isDestroyed()) {
+    if (existing.win.isMinimized()) existing.win.restore();
+    existing.win.show();
+    existing.win.focus();
+    return { focused: true };
+  }
+  const windowIconPath =
+    process.platform === "win32"
+      ? path.join(app.getAppPath(), "assets", "icon.ico")
+      : path.join(app.getAppPath(), "assets", "icon.png");
+  const win = new BrowserWindow({
+    width: 1100,
+    height: 720,
+    minWidth: 640,
+    minHeight: 420,
+    title: "Usage history",
+    icon: windowIconPath,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? APP_CONFIG.electron.backgroundColor : "#f6f7f9",
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(app.getAppPath(), "dist-electron", "electron", "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      spellcheck: false,
+      additionalArguments: [
+        ...(webglDisabled ? ["--strideterm-disable-webgl"] : []),
+        "--strideterm-popout=usage-history",
+        `--strideterm-window-id=${openerWindowId}`,
+      ],
+    },
+  });
+  const webContentsId = win.webContents.id;
+  const entry: UsageHistoryWindow = { win, openerWindowId };
+  usageHistoryWindow = entry;
+  webContentsToWindowId.set(webContentsId, openerWindowId);
+  win.once("ready-to-show", () => win.show());
+  win.on("closed", () => {
+    if (usageHistoryWindow === entry) usageHistoryWindow = null;
+    webContentsToWindowId.delete(webContentsId);
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isRendererOrigin(url)) {
+      log.warn("blocked usage-history navigation away from renderer origin", { url: url.slice(0, 200) });
+      event.preventDefault();
+    }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
+  const distUsageHistoryPath = path.join(app.getAppPath(), "dist", "usage-history.html");
+  const usageHistoryDevUrl = new URL("usage-history.html", rendererUrl).href;
+  if (isDev) {
+    let fellBackToDist = false;
+    win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
+      if (!isMainFrame || fellBackToDist || validatedUrl !== usageHistoryDevUrl) return;
+      fellBackToDist = true;
+      log.warn("usage-history: dev renderer failed, falling back to dist", { errorCode, errorDescription });
+      win.loadFile(distUsageHistoryPath);
+    });
+    win.loadURL(usageHistoryDevUrl);
+  } else {
+    win.loadFile(distUsageHistoryPath);
+  }
+  log.info("usage-history window created", { webContentsId, openerWindowId });
+  return { focused: false };
+}
+
 function persistWindowSlot(windowId: string, win: BrowserWindow): void {
   if (!runtimeState.runtimeInteractive || !runtimeState.runtime || win.isDestroyed()) return;
   if (win.isMinimized() || win.isMaximized()) return;
@@ -1886,6 +1972,14 @@ function emitToRenderer(channel: string, payload: unknown): void {
   if (channel === "state:updated") broadcastToJiraIssuePopouts(channel, payload);
   if (channel === "state:updated" || channel === PEER_HOST_NOTE_CHANGED_CHANNEL)
     broadcastToNotePopouts(channel, payload);
+  if (channel === "state:updated" && usageHistoryWindow && !usageHistoryWindow.win.isDestroyed()) {
+    try {
+      usageHistoryWindow.win.webContents.send(channel, payload);
+    } catch (error: unknown) {
+      const err = error as { code?: string; message?: string };
+      if (err?.code !== "EPIPE" && !err?.message?.includes("EPIPE")) throw error;
+    }
+  }
   const peerEvent = isEventAllowedInPeerWindow(channel);
   for (const [windowId, win] of windowRegistry) {
     if (win.isDestroyed()) continue;
@@ -2569,6 +2663,13 @@ if (mcpMode) {
     if (!openerWindowId || isPeerWindowId(openerWindowId))
       throw new Error("Note pop-out is only available in the desktop app.");
     return openNotePopoutWindow(target, openerWindowId);
+  });
+
+  handleIpc("agent-usage:history:open", (event) => {
+    const openerWindowId = webContentsToWindowId.get(event.sender.id);
+    if (!openerWindowId || isPeerWindowId(openerWindowId))
+      throw new Error("Usage history is only available in the desktop app.");
+    return openUsageHistoryWindow(openerWindowId);
   });
 
   handleIpc("notes:popout:get-init", (event) => notePopoutsByWebContentsId.get(event.sender.id)?.target ?? null);

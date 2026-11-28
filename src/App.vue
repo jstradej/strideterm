@@ -386,6 +386,7 @@ import { apiKey, appUpdateStatusKey } from "./types/keys.js";
 import { useAppStore } from "./stores/app.js";
 import { useGlobalEvents } from "./composables/useGlobalEvents.js";
 import { useAttentionSync } from "./composables/useAttentionSync.js";
+import { useAgentUsageSettings } from "./composables/useAgentUsageSettings.js";
 import { useKeyboardShortcuts } from "./composables/useKeyboardShortcuts.js";
 import { useSidebarResize } from "./composables/useSidebarResize.js";
 import { useNotificationDockResize } from "./composables/useNotificationDockResize.js";
@@ -481,7 +482,10 @@ if (reviewCommentRequest) {
 
 const notifStore = useNotificationStore();
 const usageStatusBarVisible = ref(readUsageStatusBarVisible());
-const showUsageStatusBar = computed(() => usageStatusBarVisible.value && typeof api?.readAgentUsage === "function");
+const agentUsageSettings = useAgentUsageSettings();
+const showUsageStatusBar = computed(
+  () => usageStatusBarVisible.value && agentUsageSettings.value.enabled && typeof api?.readAgentUsage === "function",
+);
 
 function setUsageStatusBarVisible(value: boolean): void {
   usageStatusBarVisible.value = value;

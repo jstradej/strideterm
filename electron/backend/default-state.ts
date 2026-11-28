@@ -40,6 +40,7 @@ import {
 import { clampJiraPollSeconds, JIRA_POLL_DEFAULT_SECONDS } from "../shared/jira-poll-interval.js";
 import { normalizeSidebarNotes } from "./sidebar-notes.js";
 import { hasKindSpecificParent } from "../shared/workspace-tree.js";
+import { DEFAULT_AGENT_USAGE_SETTINGS, USAGE_INTERVAL_OPTIONS } from "../shared/agent-usage.js";
 
 const UTF8_DECODER = (() => {
   try {
@@ -827,6 +828,7 @@ export function createDefaultState(): AppState & { activeProjectId: string; proj
       },
       terminalFontSizeLocal: 13,
       terminalFontSizeRemote: 13,
+      agentUsage: { ...DEFAULT_AGENT_USAGE_SETTINGS },
       isolateNewWorkspaces: false,
       clipboardImagePasteEnabled: true,
       clipboardImagePasteDir: "",
@@ -1944,6 +1946,17 @@ export function normalizeState(
     terminalFontSizeRemote: (() => {
       const raw = rawSettings.terminalFontSizeRemote;
       return typeof raw === "number" && isFinite(raw) ? Math.min(32, Math.max(8, Math.round(raw))) : 13;
+    })(),
+    agentUsage: (() => {
+      const raw = rawSettings.agentUsage ?? {};
+      const fallback = DEFAULT_AGENT_USAGE_SETTINGS;
+      return {
+        enabled: typeof raw.enabled === "boolean" ? raw.enabled : fallback.enabled,
+        intervalMinutes: (USAGE_INTERVAL_OPTIONS as readonly unknown[]).includes(raw.intervalMinutes)
+          ? (raw.intervalMinutes as number)
+          : fallback.intervalMinutes,
+        recordHistory: typeof raw.recordHistory === "boolean" ? raw.recordHistory : fallback.recordHistory,
+      };
     })(),
     isolateNewWorkspaces: rawSettings.isolateNewWorkspaces === true,
     clipboardImagePasteEnabled: (() => {

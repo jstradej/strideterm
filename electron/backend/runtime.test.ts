@@ -7340,6 +7340,43 @@ describe("runtime integration", () => {
     expect(fixture.runtime.getNotifyServerInfo().port).toBeGreaterThan(0);
   });
 
+  test("usage settings change only through their own method and survive a generic settings save", async () => {
+    const fixture = await createFixture();
+    fixtures.push(fixture);
+    const read = () => fixture.runtime.getPayload().appState.settings.agentUsage;
+
+    expect(read()).toEqual({ enabled: true, intervalMinutes: 5, recordHistory: false });
+    await fixture.runtime.updateAgentUsageSettings({ enabled: false, intervalMinutes: 30, recordHistory: true });
+    expect(read()).toEqual({ enabled: false, intervalMinutes: 30, recordHistory: true });
+
+    await fixture.runtime.updateSettings({
+      palette: "forest",
+      agentUsage: { enabled: true, intervalMinutes: 1, recordHistory: false },
+    });
+    expect(read()).toEqual({ enabled: false, intervalMinutes: 30, recordHistory: true });
+    expect(fixture.runtime.getPayload().appState.settings.palette).toBe("forest");
+
+    await fixture.runtime.updateAgentUsageSettings({ enabled: true });
+    expect(read()).toEqual({ enabled: true, intervalMinutes: 30, recordHistory: true });
+  });
+
+  test("a usage settings change is broadcast to every window", async () => {
+    const fixture = await createFixture();
+    fixtures.push(fixture);
+    const updates: Array<{ appState: { settings: { agentUsage?: unknown } } }> = [];
+    fixture.runtime.on("state:updated", (payload: (typeof updates)[number]) => updates.push(payload));
+    await fixture.runtime.updateAgentUsageSettings({ recordHistory: true });
+    await new Promise((resolve) => queueMicrotask(() => resolve(undefined)));
+    expect(updates.at(-1)?.appState.settings.agentUsage).toMatchObject({ recordHistory: true });
+  });
+
+  test("readAgentUsage returns nothing without probing a CLI while usage checks are off", async () => {
+    const fixture = await createFixture();
+    fixtures.push(fixture);
+    await fixture.runtime.updateAgentUsageSettings({ enabled: false });
+    await expect(fixture.runtime.readAgentUsage(undefined, true)).resolves.toEqual([]);
+  });
+
   test("updateSettings ignores the retired Git shell setting while preserving other Git UI settings", async () => {
     const fixture = await createFixture();
     fixtures.push(fixture);

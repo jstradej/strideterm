@@ -184,4 +184,78 @@ describe("UsageStatusBar", () => {
     expect(wrapper.attributes("aria-label")).toContain("Codex Weekly, 2% used");
     wrapper.unmount();
   });
+
+  it("explains the bar colours in a hover card with the projected and even-pace percentages", async () => {
+    const now = Date.now();
+    state.entries = [
+      {
+        provider: "claude",
+        checkedAt: now,
+        windows: [{ label: "Weekly", usedPercent: 5, durationMinutes: 7 * 1440, resetsAt: now + 3.5 * 86_400_000 }],
+      },
+    ];
+    state.loading = false;
+    const wrapper = mount(UsageStatusBar, { attachTo: document.body });
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+    await wrapper.get(".usage-status-bar__provider").trigger("mouseenter");
+    const tip = document.body.querySelector('[role="tooltip"]')!;
+    expect(tip.textContent).toContain("Claude · Weekly");
+    expect(tip.textContent).toContain("Used so far 5%");
+    expect(tip.textContent).toContain("about 10%");
+    expect(tip.textContent).toContain("Even pace now 50%");
+    expect(tip.textContent).toContain("Room to use");
+    expect(tip.textContent).toContain("Resets");
+    expect(tip.textContent).toContain("in 3d 12h");
+    expect(tip.querySelectorAll(".usage-tip__swatch").length).toBeGreaterThanOrEqual(4);
+    await wrapper.get(".usage-status-bar__provider").trigger("mouseleave");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("explains the legend once from the Usage label", async () => {
+    state.entries = [{ provider: "claude", checkedAt: Date.now(), windows: [{ label: "Weekly", usedPercent: 30 }] }];
+    const wrapper = mount(UsageStatusBar, { attachTo: document.body });
+    await wrapper.get(".usage-status-bar__label").trigger("mouseenter");
+    const text = document.body.querySelector('[role="tooltip"]')!.textContent;
+    expect(text).toContain("Solid: used so far");
+    expect(text).toContain("Faint:");
+    expect(text).toContain("Tick: where an even pace would be");
+    wrapper.unmount();
+  });
+
+  it("lists reset credit expiries and flags one that expires within a day", async () => {
+    const now = Date.now();
+    state.entries = [
+      {
+        provider: "codex",
+        checkedAt: now,
+        windows: [{ label: "Weekly", usedPercent: 20, durationMinutes: 7 * 1440, resetsAt: now + 3.5 * 86_400_000 }],
+        resetCredits: { available: 2, expiresAt: [now + 5 * 3_600_000 + 60_000, now + 2 * 86_400_000] },
+      },
+    ];
+    const wrapper = mount(UsageStatusBar, { attachTo: document.body });
+    expect(wrapper.get(".usage-status-bar__credits").classes()).toContain("usage-status-bar__credits--soon");
+    expect(wrapper.attributes("aria-label")).toContain("1 expires in 5h");
+    await wrapper.findAll(".usage-status-bar__provider")[1]!.trigger("mouseenter");
+    const tip = document.body.querySelector('[role="tooltip"]')!;
+    expect(tip.textContent).toContain("1 expires in 5h");
+    expect(tip.querySelectorAll(".usage-tip__expiries li")).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  it("does not flag reset credits that expire later than a day", () => {
+    const now = Date.now();
+    state.entries = [
+      {
+        provider: "codex",
+        checkedAt: now,
+        windows: [{ label: "Weekly", usedPercent: 20, durationMinutes: 7 * 1440, resetsAt: now + 3.5 * 86_400_000 }],
+        resetCredits: { available: 1, expiresAt: [now + 3 * 86_400_000] },
+      },
+    ];
+    const wrapper = mount(UsageStatusBar);
+    expect(wrapper.get(".usage-status-bar__credits").classes()).not.toContain("usage-status-bar__credits--soon");
+    wrapper.unmount();
+  });
 });
