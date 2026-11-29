@@ -228,6 +228,16 @@ export const usePeersStore = defineStore("peers", () => {
     return done;
   }
 
+  async function acceptVersion(hostId: string, hostAppVersion: string): Promise<boolean> {
+    const call = bridge()?.acceptPeerHostVersion;
+    if (!call) return false;
+    const done = await notifications.runWithToast("Could not open the desktop", async () => {
+      await call({ hostId, hostAppVersion });
+    });
+    await load();
+    return done;
+  }
+
   async function openWindow(hostId: string, profileId: string): Promise<boolean> {
     const call = bridge()?.openPeerWindow;
     if (!call) return false;
@@ -345,6 +355,7 @@ export const usePeersStore = defineStore("peers", () => {
     removeHost,
     updateAddress,
     renameHost,
+    acceptVersion,
     openWindow,
     activateProfile,
     activateLocalProfile,

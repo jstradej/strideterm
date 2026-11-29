@@ -7972,6 +7972,7 @@ describe("runtime integration", () => {
         "removePeerHost",
         "updatePeerHostAddress",
         "renamePeerHost",
+        "acceptPeerHostVersion",
         "getWindowBackend",
         "getLocalProfilesOverview",
         "createPeerWindowSlot",

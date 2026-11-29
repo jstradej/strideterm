@@ -6,6 +6,7 @@ import { setTimeout as realSleep } from "node:timers/promises";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import {
+  PEER_API_VERSION,
   PEER_PAIRING_TTL_MS,
   defaultPeerSettings,
   peerPairBeginSchema,
@@ -42,7 +43,7 @@ interface HostFixture {
   requests: SeenRequest[];
   upgradeUrls: string[];
   secureConnections: { count: number; refused: number };
-  helloOverride: { hostInstanceId?: string };
+  helloOverride: { hostInstanceId?: string; apiVersion?: number; appVersion?: string };
   statusOverride: { current: { status: number; headers?: Record<string, string> } | null };
   pause(): Promise<void>;
   resume(): Promise<void>;
@@ -139,7 +140,8 @@ async function createHostFixture(): Promise<HostFixture> {
           protocolVersion: 1,
           hostInstanceId: helloOverride.hostInstanceId ?? instanceId,
           hostName: "Host PC",
-          appVersion: HOST_VERSION,
+          appVersion: helloOverride.appVersion ?? HOST_VERSION,
+          ...(helloOverride.apiVersion !== undefined ? { apiVersion: helloOverride.apiVersion } : {}),
           profiles: [{ id: "p1", name: "Work", color: "#fff", workspaceCount: 2 }],
         });
       } else if (url.startsWith("/api/status/")) {
@@ -959,6 +961,48 @@ describe("peer client link", () => {
     expect(updates()).toBe(before + 1);
     await device.client.refreshHost(hostId);
     expect(updates()).toBe(before + 1);
+  });
+
+  test("the same apiVersion makes different app versions online; a different or missing one does not", async () => {
+    const fixture = await createHostFixture();
+    const device = createDevice({ appVersion: "9.9.9" });
+    const hostId = await pairDevice(fixture, device);
+    fixture.helloOverride.apiVersion = PEER_API_VERSION;
+    expect(await device.client.refreshHost(hostId, { force: true })).toMatchObject({
+      state: "online",
+      hostAppVersion: HOST_VERSION,
+    });
+    fixture.helloOverride.apiVersion = PEER_API_VERSION + 1;
+    expect((await device.client.refreshHost(hostId, { force: true })).state).toBe("version-mismatch");
+    delete fixture.helloOverride.apiVersion;
+    expect((await device.client.refreshHost(hostId, { force: true })).state).toBe("version-mismatch");
+  });
+
+  test("acceptHostVersion is refused unless the host is in version-mismatch with that version", async () => {
+    const fixture = await createHostFixture();
+    const device = createDevice({ appVersion: "9.9.9" });
+    const hostId = await pairDevice(fixture, device);
+    await expect(device.client.acceptHostVersion(hostId, HOST_VERSION)).rejects.toThrow("does not run a different");
+    await device.client.refreshHost(hostId, { force: true });
+    await expect(device.client.acceptHostVersion(hostId, "1.2.3")).rejects.toThrow("does not run a different");
+    expect(device.client.listHosts()[0]!.acceptedHostAppVersion).toBeUndefined();
+    expect(await device.client.acceptHostVersion("nobody-here", HOST_VERSION)).toBe(false);
+    expect(await device.client.acceptHostVersion(hostId, HOST_VERSION)).toBe(true);
+    expect(device.client.listHosts()[0]!.acceptedHostAppVersion).toBe(HOST_VERSION);
+    expect(device.client.getHostStatus(hostId)).toMatchObject({ state: "online", hostAppVersion: HOST_VERSION });
+  });
+
+  test("an accepted version applies only to that version of the host", async () => {
+    const fixture = await createHostFixture();
+    const device = createDevice({ appVersion: "9.9.9" });
+    const hostId = await pairDevice(fixture, device);
+    await device.client.refreshHost(hostId, { force: true });
+    await device.client.acceptHostVersion(hostId, HOST_VERSION);
+    expect((await device.client.refreshHost(hostId, { force: true })).state).toBe("online");
+    fixture.helloOverride.appVersion = "8.8.8";
+    expect((await device.client.refreshHost(hostId, { force: true })).state).toBe("version-mismatch");
+    fixture.helloOverride.appVersion = HOST_VERSION;
+    expect((await device.client.refreshHost(hostId, { force: true })).state).toBe("online");
   });
 
   test("a host that answers as another installation is wrong-host", async () => {

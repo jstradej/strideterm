@@ -180,6 +180,7 @@ contextBridge.exposeInMainWorld("strideterm", {
   removePeerHost: (hostId) => invokePeer("peers:client:remove", { hostId }),
   updatePeerHostAddress: (input) => invokePeer("peers:client:update-address", input),
   renamePeerHost: (input) => invokePeer("peers:client:rename", input),
+  acceptPeerHostVersion: (input) => invokePeer("peers:client:accept-version", input),
   getWindowBackend: () => ipcRenderer.invoke("window:get-backend"),
   getLocalProfilesOverview: () => ipcRenderer.invoke("peers:local-profiles"),
   openPeerWindow: (input) => ipcRenderer.invoke("peers:window:open", input),

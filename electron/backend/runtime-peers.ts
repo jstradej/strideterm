@@ -4,6 +4,7 @@ import {
   PEER_GLOBAL_NOTE_ROUTE,
   PEER_GLOBAL_NOTE_SAVE_ROUTE,
   PEER_GLOBAL_NOTE_UNDO_ROUTE,
+  PEER_API_VERSION,
   PEER_PROTOCOL_VERSION,
   peerAttachmentItemSchema,
   peerAttachmentListEnvelopeSchema,
@@ -150,7 +151,7 @@ export function createRuntimePeers(deps: RuntimePeersDeps) {
     if (host.state === "online") return host;
     if (host.state === "version-mismatch") {
       throw new Error(
-        `${host.label} runs strIDEterm ${host.hostAppVersion || "of another version"}, this desktop runs ${host.localAppVersion}. Both must run the same version.`,
+        `${host.label} runs strIDEterm ${host.hostAppVersion || "of another version"}, this desktop runs ${host.localAppVersion}. Open it anyway from Profiles, or update the older desktop.`,
       );
     }
     if (host.state === "not-paired") throw new Error(`${host.label} no longer accepts this desktop. Pair it again.`);
@@ -270,6 +271,9 @@ export function createRuntimePeers(deps: RuntimePeersDeps) {
 
     renameHost: (input: { hostId: string; label: string }): Promise<boolean> =>
       peerClient.renameHost(input.hostId, input.label),
+
+    acceptHostVersion: (input: { hostId: string; hostAppVersion: string }): Promise<boolean> =>
+      peerClient.acceptHostVersion(input.hostId, input.hostAppVersion),
 
     getWindowBackend(windowId: string): WindowBackend {
       const slot = peerWindows().find((entry) => entry.id === windowId);
@@ -454,6 +458,7 @@ export function createRuntimePeers(deps: RuntimePeersDeps) {
         hostInstanceId: settings().instanceId,
         hostName: peerHostName(),
         appVersion: deps.appVersion,
+        apiVersion: PEER_API_VERSION,
         profiles: state.profiles.map((profile) => ({
           id: profile.id,
           name: profile.name,

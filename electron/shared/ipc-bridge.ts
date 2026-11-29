@@ -470,6 +470,8 @@ export interface StridetermAPI {
   removePeerHost: (hostId: string) => Promise<boolean>;
   updatePeerHostAddress: (input: { hostId: string; address: string; port: number }) => Promise<boolean>;
   renamePeerHost: (input: { hostId: string; label: string }) => Promise<boolean>;
+  /** Lets this desktop open a host that runs `hostAppVersion` although it differs from this desktop's version. */
+  acceptPeerHostVersion: (input: { hostId: string; hostAppVersion: string }) => Promise<boolean>;
   getWindowBackend: () => Promise<import("./peers.js").WindowBackend>;
   getLocalProfilesOverview: () => Promise<import("./peers.js").LocalProfileOverview[]>;
   openPeerWindow: (input: { hostId: string; profileId: string }) => Promise<import("./peers.js").PeerWindowOpenResult>;

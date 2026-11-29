@@ -15,6 +15,8 @@ export interface PeerFailure {
   reason: PeerFailureReason;
   title: string;
   message: string;
+  /** The host's version, when "Open anyway" can accept it. */
+  hostAppVersion?: string;
   /** Set when the host could not be reached and the check classified why. */
   network?: { reason: PeerNetworkFailureReason; target: { address: string; port: number } };
 }
@@ -54,6 +56,7 @@ export function peerFailureFrom(
         message: `${hostLabel} runs ${host?.hostAppVersion || "an unknown version"} and this desktop runs ${
           host?.localAppVersion || "an unknown version"
         }. Update the older one so that both match.`,
+        ...(host?.hostAppVersion ? { hostAppVersion: host.hostAppVersion } : {}),
       };
     default:
       if (fallback === "offline" && host?.reason && host.address && host.port) {

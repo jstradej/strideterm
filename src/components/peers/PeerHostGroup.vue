@@ -131,6 +131,22 @@
       </p>
     </form>
 
+    <div v-if="host.state === 'version-mismatch'" class="peer-group__failure" data-testid="peer-version-mismatch">
+      <p class="peer-group__failure-text">Some features may not work. Updating the older desktop is safer.</p>
+      <button
+        type="button"
+        class="button button--ghost"
+        :class="{ 'button--pending': headerAction === 'accept' }"
+        :aria-busy="headerAction === 'accept' ? 'true' : undefined"
+        data-testid="peer-open-anyway"
+        :disabled="headerBusy || !host.hostAppVersion"
+        title="Open this desktop although its version differs. Applies only to this version."
+        @click="openAnyway"
+      >
+        Open anyway
+      </button>
+    </div>
+
     <div v-if="offlineReason" class="peer-group__failure" data-testid="peer-offline-reason">
       <p class="peer-group__failure-text">{{ offlineText }}</p>
       <PeerFailureHelp :reason="offlineReason" :target="{ address: host.address, port: host.port }" />
@@ -218,7 +234,7 @@ const emit = defineEmits<{ activate: [profileId: string]; "new-window": [profile
 const peers = usePeersStore();
 const app = useAppStore();
 
-const headerAction = ref<"reconnect" | "save" | "rename" | "disconnect" | null>(null);
+const headerAction = ref<"reconnect" | "save" | "rename" | "disconnect" | "accept" | null>(null);
 const headerBusy = computed(() => headerAction.value !== null);
 const editing = ref(false);
 const editAddress = ref("");
@@ -238,7 +254,9 @@ const editParsed = computed(() => parsePeerAddress(editAddress.value, editPort.v
 const chipText = computed(() => {
   switch (props.host.state) {
     case "online":
-      return "Online";
+      return props.host.hostAppVersion && props.host.hostAppVersion !== props.host.localAppVersion
+        ? `Online · host ${props.host.hostAppVersion}`
+        : "Online";
     case "offline":
       return "Offline";
     case "not-paired":
@@ -260,7 +278,7 @@ const disabledReason = computed(() => {
     case "not-paired":
       return `${label} no longer accepts this desktop. Disconnect it and connect again.`;
     case "version-mismatch":
-      return `Both desktops must run the same version (${label} runs ${props.host.hostAppVersion || "?"}, this one ${props.host.localAppVersion || "?"}). Update the older one.`;
+      return `${label} runs ${props.host.hostAppVersion || "?"}, this desktop ${props.host.localAppVersion || "?"}. Use Open anyway or update the older one.`;
     case "wrong-host":
       return `Another strIDEterm answers at ${props.host.address}:${props.host.port}, not ${label}. Edit the address.`;
     default:
@@ -281,7 +299,7 @@ function isCurrent(profileId: string): boolean {
 }
 
 async function withHeader(
-  action: "reconnect" | "save" | "rename" | "disconnect",
+  action: "reconnect" | "save" | "rename" | "disconnect" | "accept",
   fn: () => Promise<unknown>,
 ): Promise<void> {
   if (headerBusy.value) return;
@@ -295,6 +313,12 @@ async function withHeader(
 
 async function reconnect(): Promise<void> {
   await withHeader("reconnect", () => peers.refresh(props.host.id, true));
+}
+
+async function openAnyway(): Promise<void> {
+  const version = props.host.hostAppVersion;
+  if (!version) return;
+  await withHeader("accept", () => peers.acceptVersion(props.host.id, version));
 }
 
 function startEdit(): void {

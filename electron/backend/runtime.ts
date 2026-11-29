@@ -17281,6 +17281,7 @@ export async function createRuntime({
     updatePeerHostAddress: (target: { hostId: string; address: string; port: number }) =>
       runtimePeers.updateHostAddress(target),
     renamePeerHost: (input: { hostId: string; label: string }) => runtimePeers.renameHost(input),
+    acceptPeerHostVersion: (input: { hostId: string; hostAppVersion: string }) => runtimePeers.acceptHostVersion(input),
     getWindowBackend: (windowId: string) => runtimePeers.getWindowBackend(windowId),
     isPeerWindow: (windowId: string) => runtimePeers.isPeerWindow(windowId),
     getLocalProfilesOverview: () => runtimePeers.getLocalProfilesOverview(),

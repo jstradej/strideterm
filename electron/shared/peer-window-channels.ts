@@ -15,6 +15,7 @@ export const PEER_WINDOW_ALLOWED_CHANNELS: ReadonlySet<string> = new Set([
   "peers:client:remove",
   "peers:client:update-address",
   "peers:client:rename",
+  "peers:client:accept-version",
   "peers:local-profiles",
   "peers:window:open",
   "peers:window:activate",

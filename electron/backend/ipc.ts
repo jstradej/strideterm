@@ -290,6 +290,7 @@ import {
   peerRefreshSchema,
   peerUpdateAddressSchema,
   peerRenameHostSchema,
+  peerAcceptHostVersionSchema,
   peerRenameDeviceSchema,
   peerWindowAttentionSchema,
   peerWindowFontSizeSchema,
@@ -1179,6 +1180,9 @@ export function registerIpc(
   );
   handle("peers:client:rename", async (_event, payload) =>
     runtime.renamePeerHost(validateIpc(peerRenameHostSchema, payload, "peers:client:rename")),
+  );
+  handle("peers:client:accept-version", async (_event, payload) =>
+    runtime.acceptPeerHostVersion(validateIpc(peerAcceptHostVersionSchema, payload, "peers:client:accept-version")),
   );
   handle("window:get-backend", async (event) =>
     runtime.getWindowBackend(getWindowIdByWebContentsId?.(event.sender.id) ?? ""),

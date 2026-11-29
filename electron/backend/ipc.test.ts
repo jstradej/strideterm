@@ -2206,6 +2206,7 @@ describe("registerIpc — windows attached to another desktop", () => {
         removePeerHost: vi.fn(async () => true),
         updatePeerHostAddress: vi.fn(async () => true),
         renamePeerHost: vi.fn(async () => true),
+        acceptPeerHostVersion: vi.fn(async () => true),
         getLocalProfilesOverview: vi.fn(() => []),
       };
       const { call, dispose } = setup({ peer });
@@ -2225,6 +2226,8 @@ describe("registerIpc — windows attached to another desktop", () => {
       expect(peer.updatePeerHostAddress).toHaveBeenCalledWith(update);
       await call("peers:client:rename", { hostId: "host-aaaaaaaa", label: "  Office  " }, LOCAL_SENDER);
       expect(peer.renamePeerHost).toHaveBeenCalledWith({ hostId: "host-aaaaaaaa", label: "Office" });
+      await call("peers:client:accept-version", { hostId: "host-aaaaaaaa", hostAppVersion: " 3.4.5 " }, LOCAL_SENDER);
+      expect(peer.acceptPeerHostVersion).toHaveBeenCalledWith({ hostId: "host-aaaaaaaa", hostAppVersion: "3.4.5" });
       await call("peers:local-profiles", undefined, LOCAL_SENDER);
       expect(peer.getLocalProfilesOverview).toHaveBeenCalledTimes(1);
 
@@ -2239,6 +2242,9 @@ describe("registerIpc — windows attached to another desktop", () => {
         ["peers:client:rename", { hostId: "host-aaaaaaaa", label: "   " }],
         ["peers:client:rename", { hostId: "host-aaaaaaaa", label: "x".repeat(65) }],
         ["peers:client:rename", { hostId: "host-aaaaaaaa", label: "ok", extra: 1 }],
+        ["peers:client:accept-version", { hostId: "host-aaaaaaaa" }],
+        ["peers:client:accept-version", { hostId: "host-aaaaaaaa", hostAppVersion: "x".repeat(33) }],
+        ["peers:client:accept-version", { hostId: "host-aaaaaaaa", hostAppVersion: "1", extra: 1 }],
       ] as const) {
         await expect(call(channel, bad, LOCAL_SENDER), channel).rejects.toThrow("IPC validation failed");
       }

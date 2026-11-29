@@ -5,7 +5,23 @@
       <h1 data-testid="peer-failure-title">{{ failure.title }}</h1>
       <p class="boot-copy" data-testid="peer-failure-message">{{ failure.message }}</p>
       <PeerFailureHelp v-if="failure.network" :reason="failure.network.reason" :target="failure.network.target" />
+      <p v-if="failure.hostAppVersion" class="boot-copy" data-testid="peer-failure-version-warning">
+        Some features may not work. Updating the older desktop is safer.
+      </p>
       <div class="peer-failure__actions">
+        <button
+          v-if="failure.hostAppVersion"
+          type="button"
+          class="button"
+          :class="{ 'button--pending': action === 'accept' }"
+          :aria-busy="action === 'accept' ? 'true' : undefined"
+          data-testid="peer-failure-open-anyway"
+          :disabled="busy"
+          title="Open this desktop although its version differs. Applies only to this version."
+          @click="openAnyway(failure.hostAppVersion)"
+        >
+          Open anyway
+        </button>
         <button
           type="button"
           class="button"
@@ -77,6 +93,7 @@ type WindowApi = {
   getLocalProfilesOverview?: () => Promise<LocalProfileOverview[]>;
   activateLocalProfile?: (profileId: string) => Promise<unknown>;
   closeWindow?: () => Promise<void>;
+  acceptPeerHostVersion?: (input: { hostId: string; hostAppVersion: string }) => Promise<boolean>;
 };
 
 const store = useAppStore();
@@ -101,6 +118,17 @@ async function run(key: string, title: string, task: () => Promise<unknown>): Pr
 
 async function reconnect(): Promise<void> {
   await run("reconnect", "Could not reconnect", () => store.reconnectPeerHost());
+}
+
+async function openAnyway(hostAppVersion: string): Promise<void> {
+  const backend = windowBackend.value;
+  if (backend.kind !== "peer") return;
+  await run("accept", "Could not open the desktop", async () => {
+    const accept = windowApi().acceptPeerHostVersion;
+    if (!accept) throw new Error("Opening anyway is not available in this window.");
+    await accept({ hostId: backend.hostId, hostAppVersion });
+    await store.reconnectPeerHost();
+  });
 }
 
 async function activateLocal(profileId: string, key = profileId): Promise<void> {

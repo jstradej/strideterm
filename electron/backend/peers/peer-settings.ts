@@ -62,6 +62,7 @@ function normalizeHosts(raw: unknown): PeerHostRecord[] {
     if (!isCanonicalKey(entry.hostPublicKey)) continue;
     if (typeof entry.address !== "string" || !ADDRESS_PATTERN.test(entry.address) || !validPort(entry.port)) continue;
     seen.add(entry.id);
+    const accepted = text(entry.acceptedHostAppVersion, 32);
     out.push({
       id: entry.id,
       label: text(entry.label, 64) || entry.address.slice(0, 64),
@@ -69,6 +70,7 @@ function normalizeHosts(raw: unknown): PeerHostRecord[] {
       port: entry.port,
       hostPublicKey: entry.hostPublicKey,
       pairedAt: count(entry.pairedAt),
+      ...(accepted ? { acceptedHostAppVersion: accepted } : {}),
     });
   }
   return out;

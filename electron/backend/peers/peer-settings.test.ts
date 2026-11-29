@@ -104,6 +104,19 @@ describe("normalizePeerSettings", () => {
     expect(out[2]!.label).toBe("L".repeat(64));
   });
 
+  test("keeps an accepted host version but never mints one", () => {
+    const out = normalizePeerSettings({
+      hosts: [
+        host({ acceptedHostAppVersion: "3.4.5" }),
+        host({ id: "host-0002" }),
+        host({ id: "host-0003", acceptedHostAppVersion: 5 }),
+        host({ id: "host-0004", acceptedHostAppVersion: "  " }),
+      ],
+    }).hosts;
+    expect(out[0]!.acceptedHostAppVersion).toBe("3.4.5");
+    for (const entry of out.slice(1)) expect("acceptedHostAppVersion" in entry).toBe(false);
+  });
+
   test("is idempotent", () => {
     const once = normalizePeerSettings({
       instanceId: "abcd1234",

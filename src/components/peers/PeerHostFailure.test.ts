@@ -132,6 +132,44 @@ describe("PeerHostFailure", () => {
     expect(errorTitles()).toContain("Could not close the window");
   });
 
+  it("Open anyway accepts the host's version for this window's host, then reconnects", async () => {
+    const accept = vi.fn().mockResolvedValue(true);
+    (window as unknown as Record<string, unknown>).strideterm = { ...preload, acceptPeerHostVersion: accept };
+    const reconnect = vi.spyOn(useAppStore(), "reconnectPeerHost").mockResolvedValue(undefined);
+    const mismatch = peerFailureFrom(
+      { state: "version-mismatch", hostAppVersion: "2.1.0", localAppVersion: "2.0.0" },
+      "Studio Mac",
+      "offline",
+    );
+    const wrapper = mount(PeerHostFailure, { props: { failure: mismatch } });
+
+    await wrapper.get('[data-testid="peer-failure-open-anyway"]').trigger("click");
+    await flushPromises();
+
+    expect(accept).toHaveBeenCalledWith({ hostId: "host-0001", hostAppVersion: "2.1.0" });
+    expect(reconnect).toHaveBeenCalledOnce();
+  });
+
+  it("Open anyway is offered only for a version mismatch, and a refusal becomes a toast", async () => {
+    expect(
+      mount(PeerHostFailure, { props: { failure } }).find('[data-testid="peer-failure-open-anyway"]').exists(),
+    ).toBe(false);
+
+    (window as unknown as Record<string, unknown>).strideterm = {
+      ...preload,
+      acceptPeerHostVersion: vi.fn().mockRejectedValue(new Error("version changed")),
+    };
+    const mismatch = peerFailureFrom(
+      { state: "version-mismatch", hostAppVersion: "2.1.0", localAppVersion: "2.0.0" },
+      "Studio Mac",
+      "offline",
+    );
+    const wrapper = mount(PeerHostFailure, { props: { failure: mismatch } });
+    await wrapper.get('[data-testid="peer-failure-open-anyway"]').trigger("click");
+    await flushPromises();
+    expect(errorTitles()).toContain("Could not open the desktop");
+  });
+
   it("is what BootstrapError shows in a peer window: no token form, no reload", () => {
     const wrapper = mount(BootstrapError, { props: { message: "Cannot reach the other computer right now." } });
 

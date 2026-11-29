@@ -3,6 +3,7 @@ import https from "node:https";
 import { WebSocket } from "ws";
 import {
   PEER_PAIRING_TTL_MS,
+  PEER_API_VERSION,
   PEER_PROTOCOL_VERSION,
   type PeerFailureReason,
   type PeerHello,
@@ -151,6 +152,8 @@ export interface PeerClient {
   removeHost(hostId: string): Promise<boolean>;
   updateHostAddress(hostId: string, target: { address: string; port: number }): Promise<boolean>;
   renameHost(hostId: string, label: string): Promise<boolean>;
+  /** Lets the host open while it runs `hostAppVersion`, which it must be doing now and differ from this desktop. */
+  acceptHostVersion(hostId: string, hostAppVersion: string): Promise<boolean>;
   hello(hostId: string): Promise<PeerHello>;
   request(hostId: string, request: PeerRequest): Promise<PeerResponse>;
   openSocket(hostId: string, query: Record<string, string>): PeerClientSocket;
@@ -560,8 +563,12 @@ export function createPeerClient(deps: PeerClientDeps): PeerClient {
     let next: Omit<PeerHostStatus, "checkedAt">;
     try {
       const answer = await hello(hostId);
+      const compatible =
+        answer.appVersion === deps.appVersion ||
+        answer.apiVersion === PEER_API_VERSION ||
+        findHost(hostId)?.acceptedHostAppVersion === answer.appVersion;
       next = {
-        state: answer.appVersion === deps.appVersion ? "online" : "version-mismatch",
+        state: compatible ? "online" : "version-mismatch",
         hostAppVersion: answer.appVersion,
         profiles: answer.profiles,
       };
@@ -933,6 +940,24 @@ export function createPeerClient(deps: PeerClientDeps): PeerClient {
       });
       log.info("host renamed", { hostId });
       deps.emit("peers:updated", {});
+      return true;
+    },
+
+    async acceptHostVersion(hostId, hostAppVersion) {
+      const host = findHost(hostId);
+      if (!host) return false;
+      const status = getHostStatus(hostId);
+      if (status.state !== "version-mismatch" || status.hostAppVersion !== hostAppVersion) {
+        throw new Error(
+          `${host.label} does not run a different version (${hostAppVersion}) right now. Reconnect and try again.`,
+        );
+      }
+      await deps.updateSettings("peers:host-version-accepted", (draft) => {
+        const entry = draft.hosts.find((candidate) => candidate.id === hostId);
+        if (entry) entry.acceptedHostAppVersion = hostAppVersion;
+      });
+      log.info("host version accepted", { hostId, hostAppVersion });
+      await runRefresh(hostId);
       return true;
     },
 

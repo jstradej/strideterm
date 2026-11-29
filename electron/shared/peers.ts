@@ -11,6 +11,16 @@ import type { WindowSlotBounds } from "./types/state.js";
 
 export const PEER_DEFAULT_PORT = 43124;
 export const PEER_PROTOCOL_VERSION = 1;
+/**
+ * What a paired desktop needs from the other one to work: the routes and `window.strideterm` methods it calls, and
+ * the shape of the payloads it parses. Two desktops of different app versions work together while this is equal.
+ * Bump it when a route or a remote-transport method is removed or renamed, or a payload field the renderer reads is
+ * removed, renamed or changes meaning. Adding routes, methods and optional fields needs no bump.
+ * `src/peer-api-contract.test.ts` fails when a route or method disappears while this is unchanged. It cannot see payload
+ * shapes (they are only TypeScript types), so those need a manual bump. After a bump, regenerate the snapshot
+ * `electron/shared/peer-api-contract.json` with `STRIDETERM_UPDATE_PEER_API_CONTRACT=1 npx vitest run --config vite.config.ts src/peer-api-contract.test.ts`.
+ */
+export const PEER_API_VERSION = 1;
 export const PEER_SAS_DIGITS = 8;
 export const PEER_PAIRING_TTL_MS = 10 * 60_000;
 
@@ -38,6 +48,8 @@ export interface PeerHostRecord {
   port: number;
   hostPublicKey: string;
   pairedAt: number;
+  /** The one host app version the user chose to open although it differs from this desktop's. Never minted. */
+  acceptedHostAppVersion?: string;
 }
 
 export interface PeerIntegrationSettings {
@@ -98,6 +110,8 @@ export interface PeerHello {
   hostInstanceId: string;
   hostName: string;
   appVersion: string;
+  /** `PEER_API_VERSION` of the host; absent from hosts that predate it. */
+  apiVersion?: number;
   profiles: Array<{ id: string; name: string; color: string; workspaceCount: number }>;
 }
 
@@ -152,6 +166,9 @@ export const peerConnectSchema = z
 export const peerUpdateAddressSchema = peerConnectSchema.extend({ hostId: peerId }).strict();
 const peerDisplayName = z.string().trim().min(1, "Enter a name.").max(64, "Use at most 64 characters.");
 export const peerRenameHostSchema = z.object({ hostId: peerId, label: peerDisplayName }).strict();
+export const peerAcceptHostVersionSchema = z
+  .object({ hostId: peerId, hostAppVersion: z.string().trim().min(1).max(32) })
+  .strict();
 export const peerRenameDeviceSchema = z.object({ deviceId: peerId, name: peerDisplayName }).strict();
 
 export type PeerPairingEndState = "approved" | "rejected" | "expired" | "cancelled" | "failed";

@@ -128,7 +128,7 @@ These are the reasons behind behaviour that may look like a bug.
 - **Re-pairing with a new key revokes the old connections**, because re-pairing is how a leaked key is rotated.
 - **Pairing polls every 4 s and tolerates 2 min of network failure.** A 2 s poll used to exhaust the limit of 20 requests a minute while the user typed the code.
 - **Restored windows are not gated on the host being online.** A host that is down shows the failure screen instead of losing the window.
-- **Host and device must run the same build**, because the local renderer parses the host's payloads. Pairing only warns about a mismatch.
+- **Compatibility is decided by `PEER_API_VERSION` (`electron/shared/peers.ts`), not by the app version.** The host reports it in its hello; the device treats a host as online when the app versions or the API versions are equal, because the local renderer parses the host's payloads and calls its routes. Bump it when a route or remote-transport method is removed or renamed, or a payload field the renderer reads is removed, renamed or changes meaning. Additions need no bump. `src/peer-api-contract.test.ts` catches removed routes and methods; payload shapes are only types, so those need a manual bump. A host older than the field reports no API version and is compared by app version. The user may accept one specific host version ("Open anyway", `acceptedHostAppVersion`); a new host version asks again.
 - **Use `isPeerWindow()` for anything that runs on this machine.** It means this window shows a host's data. Examples: popouts, the native folder picker, the Docker shell tab, the font size and the window title.
 - **Desktop-class uploads accept any file type**, because the caller already has a terminal on that machine.
 
