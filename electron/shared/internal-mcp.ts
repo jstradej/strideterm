@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { EFFORT_LEVELS, PROVIDER_CHOICES } from "./agent-provider-catalog.js";
+import {
+  EFFORT_LEVELS,
+  MODEL_ID_MAX_LENGTH,
+  MODEL_ID_RULE,
+  PROVIDER_CHOICES,
+  isValidModelId,
+} from "./agent-provider-catalog.js";
 import { parseAgentCommand, type AgentCliProvider } from "./agent-ssh.js";
 import {
   automationRunNowSchema,
@@ -54,10 +60,7 @@ export type InternalMcpErrorCode = (typeof INTERNAL_MCP_ERROR_CODES)[number];
 const providerIdSchema = z
   .string()
   .refine((id) => PROVIDER_CHOICES.some((choice) => choice.id === id), "Unknown provider id.");
-const modelIdSchema = z
-  .string()
-  .max(100)
-  .regex(/^[A-Za-z0-9._:/@+-]*$/u, "Model ids contain letters, digits and . _ : / @ + - only.");
+const modelIdSchema = z.string().trim().max(MODEL_ID_MAX_LENGTH).refine(isValidModelId, MODEL_ID_RULE);
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/u);
 
 export const internalMcpSourceSchema = z

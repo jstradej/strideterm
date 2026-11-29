@@ -2,7 +2,12 @@
   <div class="agent-config-section">
     <div class="agent-config-section__header">
       <span class="agent-config-section__label">{{ sectionLabel }}</span>
-      <button type="button" class="button button--ghost agent-config-section__advanced-btn" @click="toggleOverride">
+      <button
+        v-if="!compact"
+        type="button"
+        class="button button--ghost agent-config-section__advanced-btn"
+        @click="toggleOverride"
+      >
         {{ commandOverride ? "Use provider picker" : "Advanced: custom command" }}
       </button>
     </div>
@@ -16,15 +21,7 @@
           title="Leave empty for the CLI's own default, pick from the suggestion list, or type any model ID your CLI version supports — Codex and Gemini change their model catalog often and we don't want a rebuild every time."
         >
           <span>Model</span>
-          <input v-model="model" :list="modelListId" placeholder="Default" maxlength="100" />
-          <datalist :id="modelListId">
-            <option
-              v-for="m in modelChoices"
-              :key="m.id || 'default'"
-              :value="m.id"
-              :label="m.name + (m.suggestedRole === role ? ' (suggested)' : '')"
-            />
-          </datalist>
+          <ModelCombobox v-model="model" :options="modelOptions" @commit="emit('commit')" />
         </label>
         <label
           v-if="effortOptions.length"
@@ -49,6 +46,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import CustomSelect from "../common/CustomSelect.vue";
+import ModelCombobox from "../common/ModelCombobox.vue";
 import { PROVIDER_CHOICES, buildProviderCommand, type ProviderConfig } from "../../lib/agent-providers.js";
 
 interface Props {
@@ -56,6 +54,8 @@ interface Props {
   provider: ProviderConfig;
   panelCommand: string;
   commandOverride: boolean;
+  /** No "Advanced: custom command" switch: the provider picker is the only way to set the agent. */
+  compact?: boolean;
   providerOptions: Array<{ value: string; label: string; disabled?: boolean }>;
 }
 
@@ -64,6 +64,8 @@ const emit = defineEmits<{
   "update:provider": [provider: ProviderConfig];
   "update:panelCommand": [command: string];
   "update:commandOverride": [value: boolean];
+  /** The user finished a change (picked, toggled, or left the model field), so the parent may save it. */
+  commit: [];
 }>();
 
 const sectionLabel = computed(() => (props.role === "worker" ? "Worker agent" : "Judge agent"));
@@ -81,11 +83,12 @@ const commandPlaceholder = computed(() =>
     ? "claude --dangerously-skip-permissions --model sonnet"
     : "claude --dangerously-skip-permissions --model opus",
 );
-const modelListId = computed(() => `${props.role}-model-list-${props.provider.providerId}`);
-
-const modelChoices = computed(() => {
+const modelOptions = computed(() => {
   const p = PROVIDER_CHOICES.find((c) => c.id === props.provider.providerId);
-  return p?.models || [];
+  return (p?.models || []).map((m) => ({
+    id: m.id,
+    name: m.name + (m.suggestedRole === props.role ? " (suggested)" : ""),
+  }));
 });
 
 const effortOptions = computed(() => {
@@ -112,6 +115,7 @@ const providerId = computed({
       effort: suggested?.suggestedEffort ?? "",
       skipPermissions: p ? (p.defaultSkipPermissions ?? false) : props.provider.skipPermissions,
     });
+    emit("commit");
   },
 });
 const model = computed({
@@ -120,11 +124,17 @@ const model = computed({
 });
 const effort = computed({
   get: () => props.provider.effort ?? "",
-  set: (v: string) => emit("update:provider", { ...props.provider, effort: v }),
+  set: (v: string) => {
+    emit("update:provider", { ...props.provider, effort: v });
+    emit("commit");
+  },
 });
 const skipPermissions = computed({
   get: () => props.provider.skipPermissions,
-  set: (v: boolean) => emit("update:provider", { ...props.provider, skipPermissions: v }),
+  set: (v: boolean) => {
+    emit("update:provider", { ...props.provider, skipPermissions: v });
+    emit("commit");
+  },
 });
 const panelCommandModel = computed({
   get: () => props.panelCommand,

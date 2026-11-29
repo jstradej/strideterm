@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from "pinia";
 import TaskDashboardPane from "./TaskDashboardPane.vue";
 import { apiKey } from "../../types/keys.js";
 import TaskDashboardStatusTab from "./TaskDashboardStatusTab.vue";
+import AgentProviderConfig from "../dialogs/AgentProviderConfig.vue";
 import TaskDashboardCompanionStatusTab from "./TaskDashboardCompanionStatusTab.vue";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
@@ -32,6 +33,9 @@ interface TaskOverride {
   totalPausedMs?: number;
   currentRound?: number;
   maxRounds?: number;
+  parentWorkspaceId?: string;
+  worktreeBase?: string;
+  worktreeBranch?: string;
   jiraIssueRefs?: Array<{ provider: "jira"; connectionId: string; issueId: string; issueKey: string }>;
   jiraIssueSnapshots?: Array<{
     ref: { connectionId: string; issueId: string; issueKey: string };
@@ -384,7 +388,7 @@ describe("TaskDashboardPane — Jira task context and comment drafts", () => {
     expect(wrapper.find(".td__jira-context").exists()).toBe(true);
     await wrapper
       .findAll(".td__tab")
-      .find((tab) => tab.text() === "Config")!
+      .find((tab) => tab.text() === "Log")!
       .trigger("click");
     expect(wrapper.find(".td__jira-context").exists()).toBe(false);
   });
@@ -552,10 +556,10 @@ describe("TaskDashboardPane — tab bar", () => {
     expect(activeTab.text()).toBe("Status");
   });
 
-  test("renders all five top-level tabs in the documented order", () => {
+  test("renders the four top-level tabs in the documented order, with no Config tab", () => {
     const wrapper = mountDashboard();
     const labels = wrapper.findAll(".td__tab").map((t) => t.text());
-    expect(labels).toEqual(["Status", "Assignment", "Config", "Log", "Help"]);
+    expect(labels).toEqual(["Status", "Assignment", "Log", "Help"]);
   });
 
   test("clicking the Assignment tab makes it the active one", async () => {
@@ -565,17 +569,160 @@ describe("TaskDashboardPane — tab bar", () => {
     await assignment.trigger("click");
     expect(wrapper.find(".td__tab--active").text()).toBe("Assignment");
   });
+});
 
-  test("clicking the Config tab reveals the inline config section", async () => {
-    const wrapper = mountDashboard();
-    expect(wrapper.find(".td__section").exists()).toBe(false);
-    const config = wrapper.findAll(".td__tab").find((t) => t.text() === "Config")!;
-    await config.trigger("click");
-    expect(wrapper.find(".td__section").exists()).toBe(true);
-    // Description and rounds copy through into the config view from task state.
-    const sectionText = wrapper.find(".td__section").text();
-    expect(sectionText).toContain("Refactor the authentication module");
-    expect(sectionText).toContain("8"); // maxRounds default we passed in
+describe("TaskDashboardPane — task settings on the Status tab", () => {
+  const updateTaskSettings = vi.fn();
+  const settingsApi = () => ({ updateTaskSettings });
+
+  function statusTab(wrapper: ReturnType<typeof mountDashboard>) {
+    return wrapper.findComponent(TaskDashboardStatusTab) as unknown as {
+      props: (name: string) => unknown;
+      vm: { $emit: (event: string, ...args: unknown[]) => void };
+    };
+  }
+
+  beforeEach(() => {
+    updateTaskSettings.mockReset();
+    updateTaskSettings.mockResolvedValue({ ok: true });
+  });
+
+  test("an idle standard task on the desktop offers editable agents and max rounds", () => {
+    const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
+    expect(statusTab(wrapper).props("settingsEditable")).toBe(true);
+    expect(wrapper.findAll(".agent-config-section")).toHaveLength(2);
+    expect(wrapper.find(".td__settings-rounds input").exists()).toBe(true);
+  });
+
+  test("changing the worker's model saves just that role", async () => {
+    const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
+    const worker = wrapper.findAllComponents(AgentProviderConfig)[0];
+    worker.vm.$emit("update:provider", { providerId: "claude", model: "opus", effort: "", skipPermissions: false });
+    worker.vm.$emit("commit");
+    await flushPromises();
+    expect(updateTaskSettings).toHaveBeenCalledTimes(1);
+    expect(updateTaskSettings).toHaveBeenCalledWith({
+      workspaceId: "ws-task",
+      workerProvider: { providerId: "claude", model: "opus", effort: "", skipPermissions: false },
+    });
+  });
+
+  test("an invalid model id is not saved", async () => {
+    const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
+    const worker = wrapper.findAllComponents(AgentProviderConfig)[0];
+    worker.vm.$emit("update:provider", { providerId: "claude", model: "opus[1m]", effort: "", skipPermissions: false });
+    worker.vm.$emit("commit");
+    await flushPromises();
+    expect(updateTaskSettings).not.toHaveBeenCalled();
+  });
+
+  test("max rounds saves on change and refuses a value outside 1 to 100", async () => {
+    const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
+    const input = wrapper.find(".td__settings-rounds input");
+    await input.setValue("150");
+    await input.trigger("change");
+    await flushPromises();
+    expect(updateTaskSettings).not.toHaveBeenCalled();
+    expect(wrapper.find(".td__settings-error").exists()).toBe(true);
+    await input.setValue("12");
+    await input.trigger("change");
+    await flushPromises();
+    expect(updateTaskSettings).toHaveBeenCalledWith({ workspaceId: "ws-task", maxRounds: 12 });
+  });
+
+  test("saves run one after another in the order they were made", async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    updateTaskSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => {
+            order.push("first done");
+            resolve({ ok: true });
+          };
+        }),
+    );
+    updateTaskSettings.mockImplementationOnce(async () => {
+      order.push("second started");
+      return { ok: true };
+    });
+    const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
+    const pane = statusTab(wrapper);
+    pane.vm.$emit("update-settings", { maxRounds: 3 });
+    pane.vm.$emit("update-settings", { maxRounds: 4 });
+    await flushPromises();
+    expect(updateTaskSettings).toHaveBeenCalledTimes(1);
+    release();
+    await flushPromises();
+    expect(order).toEqual(["first done", "second started"]);
+  });
+
+  test("a failed save is shown to the user and the editor falls back to what is stored", async () => {
+    updateTaskSettings.mockRejectedValue(new Error("Claude Code is not available on this machine."));
+    const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
+    const toastSpy = vi.spyOn(useNotificationStore(), "pushEphemeralToast");
+    const worker = wrapper.findAllComponents(AgentProviderConfig)[0];
+    worker.vm.$emit("update:provider", { providerId: "claude", model: "opus", effort: "", skipPermissions: false });
+    worker.vm.$emit("commit");
+    await flushPromises();
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+    expect(toastSpy.mock.calls[0][0].body).toContain("not available");
+    expect((worker.props() as { provider: { model: string } }).provider.model).toBe("sonnet");
+  });
+
+  test.each([["paused"], ["running"], ["completed"]])("a %s task shows the settings as read-only text", (state) => {
+    const wrapper = mountDashboard({ state, currentRound: 1 }, { full: true, apiOverrides: settingsApi() });
+    expect(statusTab(wrapper).props("settingsEditable")).toBe(false);
+    expect(wrapper.findAll(".agent-config-section")).toHaveLength(0);
+    const summary = wrapper.find(".td__summary").text();
+    expect(summary).toContain("Claude Code (sonnet)");
+    expect(summary).toContain("Claude Code (opus)");
+    expect(summary).toContain("/home/user/projects/myapp");
+  });
+
+  test("a remote client has no editor even for an idle task", () => {
+    const wrapper = mountDashboard({ state: "idle" }, { full: true, apiOverrides: settingsApi() });
+    useAppStore().isRemoteTransport = true;
+    return wrapper.vm.$nextTick().then(() => {
+      expect(statusTab(wrapper).props("settingsEditable")).toBe(false);
+    });
+  });
+
+  test("a transport without the method (browser, phone, paired desktop) has no editor", () => {
+    const wrapper = mountDashboard({ state: "idle" }, { full: true });
+    expect(statusTab(wrapper).props("settingsEditable")).toBe(false);
+    expect(wrapper.findAll(".agent-config-section")).toHaveLength(0);
+    expect(wrapper.find(".td__hero-meta").text()).toContain("Claude Code (sonnet)");
+  });
+
+  test("a task run by an automation is read-only and says where to change it", () => {
+    const wrapper = mountDashboard(
+      { state: "idle", parentWorkspaceId: "ws-auto" },
+      { full: true, apiOverrides: settingsApi() },
+    );
+    expect(statusTab(wrapper).props("settingsEditable")).toBe(true);
+    const appStore = useAppStore();
+    const current = appStore.payload as unknown as { appState: { workspaces: unknown[] } };
+    appStore.payload = {
+      ...current,
+      appState: {
+        ...current.appState,
+        workspaces: [...current.appState.workspaces, { id: "ws-auto", kind: "automation", profileId: "default" }],
+      },
+    } as unknown as StatePayload;
+    return wrapper.vm.$nextTick().then(() => {
+      expect(statusTab(wrapper).props("settingsEditable")).toBe(false);
+      expect(statusTab(wrapper).props("settingsLockedHint")).toContain("automation");
+    });
+  });
+
+  test("shows the worktree branch and its base where the Config tab used to", () => {
+    const wrapper = mountDashboard(
+      { state: "idle", worktreeBase: "main", worktreeBranch: "task/auth" } as TaskOverride,
+      { full: true, apiOverrides: settingsApi() },
+    );
+    expect(wrapper.find(".td__settings-where").text()).toContain("task/auth");
+    expect(wrapper.find(".td__settings-where").text()).toContain("main");
   });
 });
 
@@ -833,11 +980,10 @@ describe("TaskDashboardPane — attached mode (Companion loop) labels", () => {
     expect(labels).not.toContain("Start");
   });
 
-  test("Config tab shows Primary/Judge role/Evaluator instead of Worker/Judge agent fields", async () => {
+  test("Status tab shows Primary/Judge role/Evaluator instead of Worker/Judge agent fields", async () => {
     const wrapper = mountAttached({ state: "running" });
-    const config = wrapper.findAll(".td__tab").find((t) => t.text() === "Config")!;
-    await config.trigger("click");
-    const text = wrapper.find(".td__section").text();
+    expect(wrapper.findAll(".td__tab").some((t) => t.text() === "Config")).toBe(false);
+    const text = wrapper.find(".tdc__facts").text();
     expect(text).toContain("Primary");
     expect(text).toContain("Judge role");
     expect(text).toContain("Evaluator");
@@ -849,14 +995,12 @@ describe("TaskDashboardPane — attached mode (Companion loop) labels", () => {
     expect(text).toContain("Permission prompts on");
   });
 
-  test("Config tab reports a bypassed judge as running unattended", async () => {
+  test("Status tab reports a bypassed judge as running unattended", async () => {
     const wrapper = mountAttached({
       state: "running",
       judgeProviderConfig: { providerId: "codex", model: "gpt-5.6-terra", skipPermissions: true },
     });
-    const config = wrapper.findAll(".td__tab").find((t) => t.text() === "Config")!;
-    await config.trigger("click");
-    expect(wrapper.find(".td__section").text()).toContain("Permission prompts bypassed");
+    expect(wrapper.find(".tdc__facts").text()).toContain("Permission prompts bypassed");
   });
 
   // Judge round-4 finding (item 68): the attached Assignment tab never showed

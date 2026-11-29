@@ -376,6 +376,7 @@ contextBridge.exposeInMainWorld("strideterm", {
   rejectTaskVerdict: (payload) => ipcRenderer.invoke("task:reject-verdict", payload),
   resendTaskInstruction: (payload) => ipcRenderer.invoke("task:resend-instruction", payload),
   updateTaskDescription: (payload) => ipcRenderer.invoke("task:update-description", payload),
+  updateTaskSettings: (payload) => ipcRenderer.invoke("task:update-settings", payload),
   resolveTaskRecovery: (decisions) => ipcRenderer.invoke("task-recovery:resolve", decisions),
   getTaskStatus: (workspaceId) => ipcRenderer.invoke("task:status", workspaceId),
   createCompanionTask: (payload) => ipcRenderer.invoke("task:create-companion", payload),

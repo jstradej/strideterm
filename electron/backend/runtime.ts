@@ -247,7 +247,8 @@ import {
 } from "./opencode-hook-config.js";
 import { AgentTaskRunner, COMPANION_ROLE_DISPLAY_NAMES } from "./agent-task-runner.js";
 import type { RecoveryCandidate } from "../shared/types/state.js";
-import { getProvider, getProviderChoices } from "./providers/provider-registry.js";
+import { getProvider } from "./providers/provider-registry.js";
+import { swapTaskAgent } from "./task-agent-swap.js";
 import { classifyHookEvent } from "./notifications/classifier.js";
 import { CodexTerminalNotifications } from "./notifications/codex-terminal-notifications.js";
 import { decideAutoApprove, summarizePermissionRequestParts } from "./notifications/auto-approve.js";
@@ -6138,23 +6139,16 @@ export async function createRuntime({
                 (task.profileId || "default") !== (parent.profileId || "default")
               )
                 throw new Error("Automation changed while resetting its task");
-              const workerPanel = task.panels.find((panel) => panel.id === task.task!.workerPanelId);
-              const judgePanel = task.panels.find((panel) => panel.id === task.task!.judgePanelId);
-              if (!workerPanel || !judgePanel) throw new Error("The previous task panels are unavailable");
+              if (
+                !task.panels.some((panel) => panel.id === task.task!.workerPanelId) ||
+                !task.panels.some((panel) => panel.id === task.task!.judgePanelId)
+              )
+                throw new Error("The previous task panels are unavailable");
               task.task.description = description;
               task.task.maxRounds =
                 definition.executor.type === "task" ? definition.executor.maxRounds : task.task.maxRounds;
-              task.task.workerProviderConfig = structuredClone(worker);
-              task.task.judgeProviderConfig = structuredClone(judge);
-              workerPanel.command = getProvider(worker.providerId).buildCommand({ ...worker, role: "worker" });
-              judgePanel.command = getProvider(judge.providerId).buildCommand({ ...judge, role: "judge" });
-              workerPanel.launch = null;
-              judgePanel.launch = null;
-              workerPanel.shell = true;
-              judgePanel.shell = true;
-              const providers = getProviderChoices();
-              workerPanel.title = `Worker (${providers.find((provider) => provider.id === worker.providerId)?.name || worker.providerId} ${worker.model})`;
-              judgePanel.title = `Judge (${providers.find((provider) => provider.id === judge.providerId)?.name || judge.providerId} ${judge.model})`;
+              swapTaskAgent(task, "worker", worker);
+              swapTaskAgent(task, "judge", judge);
               task.jiraMcpEnabled = parent.jiraMcpEnabled === true;
               task.sandboxEnabled = true;
             });
@@ -8964,6 +8958,7 @@ export async function createRuntime({
     assertNoConflictingActiveTask,
     worktreeTreePath,
     ensureWorktree,
+    restartChangedTaskAgents: (workspaceId) => restartChangedTaskAgents(workspaceId),
     getRecoveryCandidates: () => _recoveryCandidates,
     setRecoveryCandidates: (next) => {
       _recoveryCandidates = next;
@@ -8977,33 +8972,82 @@ export async function createRuntime({
   // Worker/Judge PTYs yet, and the runner's first prompt would be written into
   // a session that does not exist. Bring both up and wait until the Worker's
   // agent has drawn its prompt and gone quiet before the prompt is typed in.
+  async function spawnAndAwaitWorkerQuiet(
+    workspaceId: string,
+    workerSessionId: string,
+    spawn: () => Promise<void>,
+    timeoutMs = taskAgentReadiness.timeoutMs,
+  ) {
+    let lastOutputAt = 0;
+    const onData = (payload: { sessionId?: string }) => {
+      if (payload?.sessionId === workerSessionId) lastOutputAt = Date.now();
+    };
+    sessions.on("terminal:data", onData);
+    try {
+      await spawn();
+      const deadline = Date.now() + timeoutMs;
+      while (!(lastOutputAt > 0 && Date.now() - lastOutputAt >= taskAgentReadiness.quietMs)) {
+        if (Date.now() >= deadline) {
+          log.warn("task start: Worker agent did not settle in time, sending the prompt anyway", {
+            workspaceId,
+            sawOutput: lastOutputAt > 0,
+          });
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    } finally {
+      sessions.off("terminal:data", onData);
+    }
+  }
+
+  // The Dashboard can change an idle task's agents while their processes already run. Before the first prompt
+  // the changed ones are restarted, so the prompt reaches the new agent and not the old CLI.
+  async function restartChangedTaskAgents(workspaceId: string) {
+    const task = findWorkspace(getState(), workspaceId)?.task;
+    const roles: Array<"worker" | "judge"> | undefined = task?.agentsChanged;
+    if (!task || !roles?.length) return;
+    const taskId = task.taskId;
+    const workerSessionId = createSessionId(workspaceId, task.workerPanelId);
+    const sessionIds = roles.map((role) =>
+      role === "worker" ? workerSessionId : createSessionId(workspaceId, task.judgePanelId),
+    );
+    const restart = async () => {
+      for (const sessionId of sessionIds) {
+        const session = await sessions.restartSession(getState, sessionId);
+        if (!session || session.status !== "running") throw new Error("The new agent could not start.");
+      }
+    };
+    // Start can come over the mobile relay, which cancels a response not started within 30 s
+    // (RELAY_HTTP_REQUEST_TIMEOUT_MS), so this wait stays well below it.
+    if (roles.includes("worker"))
+      await spawnAndAwaitWorkerQuiet(
+        workspaceId,
+        workerSessionId,
+        restart,
+        Math.min(taskAgentReadiness.timeoutMs, 20_000),
+      );
+    else await restart();
+    await store.mutate((draft: AppState) => {
+      const current = draft.workspaces.find((item) => item.id === workspaceId)?.task;
+      if (!current || current.taskId !== taskId) return;
+      const pending = current.agentsChanged?.filter((role) => !roles.includes(role));
+      if (pending?.length) current.agentsChanged = pending;
+      else delete current.agentsChanged;
+      // A freshly started process has no conversation to clear.
+      if (roles.length === 2) current.needsContextClear = false;
+    });
+  }
+
   async function startTaskWithAgents(workspaceId: string, shouldStart?: () => Promise<boolean>) {
     const task = findWorkspace(getState(), workspaceId)?.task;
     if (task?.workerPanelId && task.judgePanelId) {
       const workerSessionId = createSessionId(workspaceId, task.workerPanelId);
       const judgeSessionId = createSessionId(workspaceId, task.judgePanelId);
-      let lastOutputAt = 0;
-      const onData = (payload: { sessionId?: string }) => {
-        if (payload?.sessionId === workerSessionId) lastOutputAt = Date.now();
-      };
-      sessions.on("terminal:data", onData);
-      try {
+      await spawnAndAwaitWorkerQuiet(workspaceId, workerSessionId, async () => {
         await sessions.ensureSession(getState(), workerSessionId);
         await sessions.ensureSession(getState(), judgeSessionId);
-        const deadline = Date.now() + taskAgentReadiness.timeoutMs;
-        while (!(lastOutputAt > 0 && Date.now() - lastOutputAt >= taskAgentReadiness.quietMs)) {
-          if (Date.now() >= deadline) {
-            log.warn("internal MCP task start: Worker agent did not settle in time, sending the prompt anyway", {
-              workspaceId,
-              sawOutput: lastOutputAt > 0,
-            });
-            break;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 200));
-        }
-      } finally {
-        sessions.off("terminal:data", onData);
-      }
+      });
     }
     if (shouldStart && !(await shouldStart())) return { ok: false, payload: getPayload() };
     return taskHandlers.startTask(workspaceId);

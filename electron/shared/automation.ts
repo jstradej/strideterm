@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { EFFORT_LEVELS, PROVIDER_CHOICES } from "./agent-provider-catalog.js";
+import {
+  EFFORT_LEVELS,
+  MODEL_ID_MAX_LENGTH,
+  MODEL_ID_RULE,
+  PROVIDER_CHOICES,
+  isValidModelId,
+} from "./agent-provider-catalog.js";
 import { AUTOMATION_EVENT_CATALOG, AUTOMATION_EVENT_KINDS } from "./automation-events.js";
 import { isValidAutomationCron } from "./automation-schedule.js";
 
@@ -10,10 +16,7 @@ const timestamp = z.iso.datetime({ offset: true });
 const agentRoleSchema = z
   .object({
     providerId: z.string().refine((id) => PROVIDER_CHOICES.some((provider) => provider.id === id)),
-    model: z
-      .string()
-      .max(100)
-      .refine((value) => value === "" || (/^[A-Za-z0-9]/u.test(value) && /^[A-Za-z0-9._:/@+-]+$/u.test(value))),
+    model: z.string().trim().max(MODEL_ID_MAX_LENGTH).refine(isValidModelId, MODEL_ID_RULE),
     effort: z.enum(EFFORT_LEVELS).optional(),
     skipPermissions: z.boolean(),
   })

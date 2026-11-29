@@ -116,7 +116,7 @@ import { computed, reactive, ref, useAttrs } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import CustomSelect from "../common/CustomSelect.vue";
 import AgentProviderConfig from "./AgentProviderConfig.vue";
-import { PROVIDER_CHOICES, type ProviderConfig } from "../../lib/agent-providers.js";
+import { PROVIDER_CHOICES, isValidModelId, type ProviderConfig } from "../../lib/agent-providers.js";
 
 interface Props {
   sourceSessionId: string;
@@ -192,7 +192,9 @@ const sourceCwd = computed(() => sourcePanel.value?.cwd || sourceWorkspace.value
 
 function extractModelFromCommand(cmd: string): string {
   const m = cmd.match(/(?:--model|-m)\s+(\S+)/);
-  return m?.[1] || "";
+  // A quoted or bracketed value from the Primary's own command would fail the IPC model id rule and block
+  // the Companion, though the Primary's model is only a label here.
+  return m?.[1] && isValidModelId(m[1]) ? m[1] : "";
 }
 
 // Mirrors electron/backend/providers/provider-registry.ts:parseProviderFromCommand
@@ -250,7 +252,10 @@ function defaultSkipPermissionsFor(providerId: string): boolean {
 
 const companionProvider = reactive<ProviderConfig>({
   providerId: taskDefaults.value.judgeProvider?.providerId || "codex",
-  model: taskDefaults.value.judgeProvider?.model || "gpt-6.1-sol",
+  model:
+    taskDefaults.value.judgeProvider?.model ||
+    PROVIDER_CHOICES.find((c) => c.id === "codex")?.models.find((m) => m.suggestedRole === "judge")?.id ||
+    "",
   effort: taskDefaults.value.judgeProvider?.effort ?? "",
   skipPermissions:
     taskDefaults.value.judgeProvider?.skipPermissions ??

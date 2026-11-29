@@ -8,7 +8,13 @@
 // (see buildProviderCommandString in app-dialog-actions.ts) — that's a
 // pre-existing, intentionally separate copy and out of scope here.
 
-import { PROVIDER_CHOICES, effortArgs } from "../../electron/shared/agent-provider-catalog.js";
+import {
+  PROVIDER_CHOICES,
+  effortArgs,
+  isValidModelId,
+  MODEL_ID_RULE,
+  MODEL_ID_MAX_LENGTH,
+} from "../../electron/shared/agent-provider-catalog.js";
 import type { ProviderChoice, ProviderModelChoice } from "../../electron/shared/agent-provider-catalog.js";
 
 export interface ProviderConfig {
@@ -18,7 +24,7 @@ export interface ProviderConfig {
   skipPermissions?: boolean;
 }
 
-export { PROVIDER_CHOICES };
+export { PROVIDER_CHOICES, isValidModelId, MODEL_ID_RULE, MODEL_ID_MAX_LENGTH };
 export type { ProviderChoice, ProviderModelChoice };
 
 export function buildProviderCommand({ providerId, model, effort, skipPermissions }: ProviderConfig): string {

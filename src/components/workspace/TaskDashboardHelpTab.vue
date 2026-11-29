@@ -7,8 +7,8 @@
         control files and detects verification commands from your project.
       </li>
       <li>
-        <strong>Worker</strong> (Claude Code, Codex, Gemini CLI, or GitHub Copilot) executes the task in its terminal
-        panel.
+        <strong>Worker</strong> (Claude Code, Codex, Gemini CLI, GitHub Copilot, or OpenCode) executes the task in its
+        terminal panel.
       </li>
       <li>
         When the Worker goes idle, the <strong>Task Runner</strong> kicks in automatically and runs
@@ -120,7 +120,14 @@ and `currentPage` in the response. Add integration tests.
         Open the <strong>Assignment</strong> tab and refine the <strong>Task</strong> brief (including the verification
         checklist) or tweak the <strong>Judge</strong> instructions.
       </li>
-      <li>Press <strong>Start</strong> to run the task again with your updated inputs.</li>
+      <li>
+        Optionally change the Worker or Judge agent (provider, model, effort, permissions) or the max rounds on the
+        <strong>Status</strong> tab. This is possible only while the task is idle, from the desktop app.
+      </li>
+      <li>
+        Press <strong>Start</strong> to run the task again with your updated inputs. A changed agent is started fresh at
+        this point.
+      </li>
     </ol>
     <p class="td__help-intro">
       The workspace is fully reusable: create once, then reset and re-run as many times as you need.
@@ -160,7 +167,7 @@ and `currentPage` in the response. Add integration tests.
       <li>
         You can type into Worker or Judge terminals at any time &mdash; the task runner auto-pauses during evaluation.
       </li>
-      <li>Use the <strong>Pause/Resume</strong> buttons to take manual control.</li>
+      <li>Use the <strong>Pause/Continue</strong> buttons to take manual control.</li>
       <li>Verification commands run in the project directory, not inside the agent's terminal.</li>
       <li>
         Edit the <strong>Task</strong> brief in the Assignment tab before pressing Start to refine the description, or

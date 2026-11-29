@@ -262,11 +262,13 @@
           :task-id="taskState?.taskId || ''"
           :worker-provider-label="workerProviderLabel"
           :judge-provider-label="judgeProviderLabel"
+          :settings-editable="settingsEditable"
+          :settings-locked-hint="settingsLockedHint"
           @start="onStartWithBrief"
           @start-new="onStartNewRun"
           @reject-verdict="onRejectVerdict"
           @open-assignment="openAssignment"
-          @open-config="activeTab = 'config'"
+          @update-settings="onUpdateSettings"
         />
 
         <TaskDashboardCompanionStatusTab
@@ -276,6 +278,9 @@
           :task-id="taskState?.taskId || ''"
           :source-workspace-available="sourceWorkspaceAvailable"
           :primary-visible="primaryVisible"
+          :primary-label="workerProviderLabel"
+          :evaluator-label="judgeProviderLabel"
+          :judge-permissions-label="judgePermissionsLabel"
           @open-primary="onOpenPrimary"
           @open-assignment="openAssignment"
           @start="onStart"
@@ -308,95 +313,6 @@
           :workspace-cwd="workspace?.cwd || ''"
           :task-id="taskState?.taskId || ''"
         />
-
-        <!-- CONFIG tab (small — stays inline) -->
-        <div v-if="activeTab === 'config' && !isAttached" class="td__section">
-          <label class="td__field">
-            <span>Task description</span>
-            <div class="td__value">{{ taskState?.description || "(none — instruct the Worker directly)" }}</div>
-          </label>
-          <label class="td__field">
-            <span>Max rounds</span>
-            <div class="td__value">{{ taskState?.maxRounds || 10 }}</div>
-          </label>
-          <label v-if="taskState?.worktreeBase" class="td__field">
-            <span>Git worktree</span>
-            <div class="td__value">
-              Branch <code>{{ taskState.worktreeBranch }}</code> from
-              <code>{{ taskState.worktreeBase }}</code>
-            </div>
-          </label>
-          <label class="td__field">
-            <span>Worker agent</span>
-            <div class="td__value">{{ workerProviderLabel }}</div>
-          </label>
-          <label class="td__field">
-            <span>Judge agent</span>
-            <div class="td__value">{{ judgeProviderLabel }}</div>
-          </label>
-          <label class="td__field">
-            <span>Verification</span>
-            <div class="td__value">
-              Defined in the &ldquo;Verification before completion&rdquo; section of the <strong>Task</strong> brief
-              &mdash;
-              <button
-                class="td__link-btn"
-                @click="
-                  activeTab = 'files';
-                  files.switchFile('TASK.md');
-                "
-              >
-                edit in Assignment tab
-              </button>
-            </div>
-          </label>
-        </div>
-
-        <!-- CONFIG tab — attached mode (plan §3.5) -->
-        <div v-if="activeTab === 'config' && isAttached" class="td__section">
-          <label class="td__field">
-            <span>Primary</span>
-            <div class="td__value">
-              {{ workerProviderLabel }} (existing conversation)
-              <template v-if="sourceWorkspaceAvailable">
-                &mdash;
-                <button class="td__link-btn" @click="onOpenPrimary">Open conversation</button>
-              </template>
-              <span v-else class="tdp__source-missing"> — no longer available in this profile</span>
-            </div>
-          </label>
-          <label class="td__field">
-            <span>Judge role</span>
-            <div class="td__value">{{ companionRoleLabel }}</div>
-          </label>
-          <label class="td__field">
-            <span>Evaluator</span>
-            <div class="td__value">{{ judgeProviderLabel }}</div>
-          </label>
-          <label class="td__field">
-            <span>Working directory</span>
-            <div class="td__value">
-              <code>{{ workspace?.cwd || "" }}</code>
-            </div>
-          </label>
-          <label class="td__field">
-            <span>Max rounds</span>
-            <div class="td__value">{{ taskState?.maxRounds || 10 }}</div>
-          </label>
-          <label
-            class="td__field"
-            title="Chosen when the loop was created. Independent of the evaluator's prompt, which restricts it to read-only inspection plus its own verdict files."
-          >
-            <span>Judge permissions</span>
-            <div class="td__value">{{ judgePermissionsLabel }}</div>
-          </label>
-          <label class="td__field">
-            <span>Primary permissions</span>
-            <div class="td__value">
-              Unchanged — this loop never modifies the Primary panel's command or permissions.
-            </div>
-          </label>
-        </div>
       </div>
     </div>
   </div>
@@ -677,7 +593,6 @@ async function deleteJiraDraft(draftId: string) {
 const tabs = [
   { id: "status", label: "Status" },
   { id: "files", label: "Assignment" },
-  { id: "config", label: "Config" },
   { id: "log", label: "Log" },
   { id: "help", label: "Help" },
 ];
@@ -741,6 +656,30 @@ const judgePermissionsLabel = computed(() =>
 // Attached mode (Companion loop) — plan §3.5/§9: Dashboard uses Primary/role
 // labels, never Worker/Judge, and adds three states standard tasks never see.
 const isAttached = computed(() => taskState.value?.mode === "attached");
+
+// The agents and round limit are edited on the Status tab of an idle standard task, from the desktop only: a
+// browser, phone or paired desktop has no way to change them. An automation re-applies its own definition on
+// every run, so its task is read-only here too.
+const isAutomationTask = computed(() => {
+  const parentId = taskState.value?.parentWorkspaceId;
+  if (!parentId) return false;
+  const workspaces = ((store.payload as { appState?: { workspaces?: Array<{ id: string; kind?: string }> } } | null)
+    ?.appState?.workspaces || []) as Array<{ id: string; kind?: string }>;
+  return workspaces.find((item) => item.id === parentId)?.kind === "automation";
+});
+const canEditSettingsHere = computed(
+  () => !store.isRemoteTransport && typeof api?.updateTaskSettings === "function" && !isAutomationTask.value,
+);
+const settingsEditable = computed(
+  () => canEditSettingsHere.value && !isAttached.value && taskState.value?.state === "idle",
+);
+const settingsLockedHint = computed(() => {
+  if (isAttached.value || store.isRemoteTransport) return "";
+  if (isAutomationTask.value) return "Run by an automation: change its agents in the automation.";
+  return ["paused", "completed", "failed"].includes(taskState.value?.state)
+    ? "Reset the task to change the agents or max rounds."
+    : "";
+});
 const COMPANION_ROLE_LABELS: Record<string, string> = {
   reviewer: "Reviewer",
   planner: "Planner",
@@ -1050,6 +989,26 @@ async function onResend(role: "worker" | "judge") {
   } catch (err) {
     console.error("[task-dashboard] resend failed:", err);
     await taskToast("Resend failed", (err as Error)?.message || "Unknown error");
+  }
+}
+
+// Saves are chained so two quick changes reach the runtime in the order they were made. A failure is shown and the
+// editor falls back to what is stored.
+let settingsSave: Promise<void> = Promise.resolve();
+function onUpdateSettings(patch: object): Promise<void> {
+  settingsSave = settingsSave.then(() => saveSettings(patch));
+  return settingsSave;
+}
+async function saveSettings(patch: object) {
+  const id = wsId();
+  if (!api?.updateTaskSettings || !id) return;
+  try {
+    const r = await api.updateTaskSettings({ workspaceId: id, ...patch });
+    if (r?.payload) store.handleBroadcastPayload(r.payload);
+  } catch (err) {
+    console.error("[task-dashboard] update settings failed:", err);
+    statusTabRef.value?.resetSettingsDraft();
+    await taskToast("Could not save task settings", (err as Error)?.message || "Unknown error");
   }
 }
 

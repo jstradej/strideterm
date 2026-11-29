@@ -41,26 +41,52 @@
         </div>
       </div>
 
-      <div class="td__hero-meta">
-        <div class="td__hero-meta-item" title="Worker agent — runs the task. Change in the Config tab.">
+      <div v-if="settingsEditable" class="td__settings">
+        <AgentProviderConfig
+          v-model:provider="workerDraft"
+          role="worker"
+          compact
+          panel-command=""
+          :command-override="false"
+          :provider-options="providerOptions"
+          @commit="commitAgent('worker')"
+        />
+        <AgentProviderConfig
+          v-model:provider="judgeDraft"
+          role="judge"
+          compact
+          panel-command=""
+          :command-override="false"
+          :provider-options="providerOptions"
+          @commit="commitAgent('judge')"
+        />
+        <label class="td__settings-rounds" title="Maximum loop iterations before the task auto-fails.">
+          <span>Max rounds</span>
+          <input v-model.number="roundsDraft" type="number" min="1" max="100" step="1" @change="commitRounds" />
+        </label>
+        <p v-if="roundsInvalid" class="td__settings-error" role="alert">Max rounds is a whole number from 1 to 100.</p>
+        <p class="td__settings-note">Saved as you change it. A changed agent starts fresh when you press Start.</p>
+      </div>
+      <div v-else class="td__hero-meta">
+        <div class="td__hero-meta-item" title="Worker agent — runs the task.">
           <span class="td__hero-meta-label">Worker</span>
           <span class="td__hero-meta-value">{{ workerProviderLabel }}</span>
         </div>
-        <div
-          class="td__hero-meta-item"
-          title="Judge agent — independently verifies completion. Change in the Config tab."
-        >
+        <div class="td__hero-meta-item" title="Judge agent — independently verifies completion.">
           <span class="td__hero-meta-label">Judge</span>
           <span class="td__hero-meta-value">{{ judgeProviderLabel }}</span>
         </div>
-        <div
-          class="td__hero-meta-item"
-          title="Maximum loop iterations before the task auto-fails. Change in the Config tab."
-        >
+        <div class="td__hero-meta-item" title="Maximum loop iterations before the task auto-fails.">
           <span class="td__hero-meta-label">Max rounds</span>
           <span class="td__hero-meta-value">{{ taskState?.maxRounds || 10 }}</span>
         </div>
       </div>
+      <p class="td__settings-where">
+        <template v-if="taskState?.worktreeBase">
+          Branch <code>{{ taskState.worktreeBranch }}</code> from <code>{{ taskState.worktreeBase }}</code> ·
+        </template>
+        <code>{{ workspaceCwd }}</code>
+      </p>
 
       <button
         type="button"
@@ -86,15 +112,6 @@
           @click="$emit('open-assignment')"
         >
           Open Task tab
-        </button>
-        <span class="td__hero-sep">&middot;</span>
-        <button
-          type="button"
-          class="td__link-btn"
-          title="Open the Config tab to change Worker/Judge agents or max rounds"
-          @click="$emit('open-config')"
-        >
-          Adjust config
         </button>
       </div>
     </div>
@@ -166,16 +183,28 @@
         >
           Open Task tab
         </button>
-        <span class="td__hero-sep">&middot;</span>
-        <button
-          type="button"
-          class="td__link-btn"
-          title="Open the Config tab to change Worker/Judge agents or max rounds"
-          @click="$emit('open-config')"
-        >
-          Adjust config
-        </button>
       </div>
+    </div>
+
+    <!-- Task settings, read-only once the task has started -->
+    <div v-if="!showIdleHero" class="td__summary">
+      <span class="td__summary-item" title="Worker agent — runs the task.">
+        <span class="td__summary-label">Worker</span>{{ workerProviderLabel }}
+      </span>
+      <span class="td__summary-item" title="Judge agent — independently verifies completion.">
+        <span class="td__summary-label">Judge</span>{{ judgeProviderLabel }}
+      </span>
+      <span class="td__summary-item" title="Maximum loop iterations before the task auto-fails.">
+        <span class="td__summary-label">Max rounds</span>{{ taskState?.maxRounds || 10 }}
+      </span>
+      <span v-if="taskState?.worktreeBase" class="td__summary-item">
+        <span class="td__summary-label">Branch</span><code>{{ taskState.worktreeBranch }}</code> from
+        <code>{{ taskState.worktreeBase }}</code>
+      </span>
+      <span class="td__summary-item"
+        ><span class="td__summary-label">Directory</span><code>{{ workspaceCwd }}</code></span
+      >
+      <span v-if="settingsLockedHint" class="td__summary-hint">{{ settingsLockedHint }}</span>
     </div>
 
     <!-- Pipeline flow — horizontal -->
@@ -294,6 +323,9 @@ import { TASK_BRIEF_MAX_CHARS, TASK_BRIEF_HINT, formatBriefCounter } from "../..
 import { vHeartbeat } from "../../app/heartbeat-directive.js";
 import { useTaskLog, formatTime } from "../../composables/useTaskLog.js";
 import { eventLabel, eventCategory } from "../../lib/task-log-labels.js";
+import { PROVIDER_CHOICES, isValidModelId, type ProviderConfig } from "../../lib/agent-providers.js";
+import { rlog } from "../../lib/renderer-log.js";
+import AgentProviderConfig from "../dialogs/AgentProviderConfig.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -303,8 +335,20 @@ const props = withDefaults(
     taskId?: string;
     workerProviderLabel?: string;
     judgeProviderLabel?: string;
+    /** The agents and round limit may be edited here: desktop only, standard idle task the user owns. */
+    settingsEditable?: boolean;
+    /** Why the settings cannot be changed any more, when that is worth saying. */
+    settingsLockedHint?: string;
   }>(),
-  { taskState: null, workspaceCwd: "", taskId: "", workerProviderLabel: "", judgeProviderLabel: "" },
+  {
+    taskState: null,
+    workspaceCwd: "",
+    taskId: "",
+    workerProviderLabel: "",
+    judgeProviderLabel: "",
+    settingsEditable: false,
+    settingsLockedHint: "",
+  },
 );
 
 const emit = defineEmits<{
@@ -312,8 +356,14 @@ const emit = defineEmits<{
   (e: "start-new", brief?: string): void;
   (e: "reject-verdict"): void;
   (e: "open-assignment"): void;
-  (e: "open-config"): void;
+  (e: "update-settings", patch: SettingsPatch): void;
 }>();
+
+interface SettingsPatch {
+  workerProvider?: ProviderConfig;
+  judgeProvider?: ProviderConfig;
+  maxRounds?: number;
+}
 
 // Hero textarea is always editable so the user can rewrite the brief from
 // the idle screen — including after Reset, where the existing description is
@@ -331,7 +381,7 @@ watch(
   },
 );
 
-defineExpose({ briefDraft });
+defineExpose({ briefDraft, resetSettingsDraft });
 
 function onStart() {
   const draft = briefDraft.value.trim();
@@ -354,6 +404,94 @@ function onStartNew() {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const api = inject<any>(apiKey);
 const selectedRound = ref<number | null>(null);
+
+// ── Editable agents and round limit (idle, desktop) ────────────────
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toDraft(config: Record<string, any> | null | undefined): ProviderConfig {
+  const choice = PROVIDER_CHOICES.find((c) => c.id === config?.providerId);
+  return {
+    providerId: config?.providerId ?? "claude",
+    model: config?.model ?? "",
+    effort: config?.effort ?? "",
+    skipPermissions: config?.skipPermissions ?? choice?.defaultSkipPermissions ?? false,
+  };
+}
+const workerDraft = ref<ProviderConfig>(toDraft(props.taskState?.workerProviderConfig));
+const judgeDraft = ref<ProviderConfig>(toDraft(props.taskState?.judgeProviderConfig));
+const roundsDraft = ref<number | string>(props.taskState?.maxRounds || 10);
+const roundsInvalid = computed(() => !isValidRounds(roundsDraft.value));
+
+function isValidRounds(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100;
+}
+function sameConfig(a: ProviderConfig, b: ProviderConfig): boolean {
+  return (
+    a.providerId === b.providerId &&
+    a.model === b.model &&
+    (a.effort ?? "") === (b.effort ?? "") &&
+    Boolean(a.skipPermissions) === Boolean(b.skipPermissions)
+  );
+}
+function resetSettingsDraft() {
+  workerDraft.value = toDraft(props.taskState?.workerProviderConfig);
+  judgeDraft.value = toDraft(props.taskState?.judgeProviderConfig);
+  roundsDraft.value = props.taskState?.maxRounds || 10;
+}
+// A broadcast that changes what is stored replaces the matching draft only, so typing in the other role survives.
+watch(
+  () => JSON.stringify(props.taskState?.workerProviderConfig ?? null),
+  () => (workerDraft.value = toDraft(props.taskState?.workerProviderConfig)),
+);
+watch(
+  () => JSON.stringify(props.taskState?.judgeProviderConfig ?? null),
+  () => (judgeDraft.value = toDraft(props.taskState?.judgeProviderConfig)),
+);
+watch(
+  () => props.taskState?.maxRounds,
+  (rounds) => (roundsDraft.value = rounds || 10),
+);
+
+function commitAgent(role: "worker" | "judge") {
+  const draft = role === "worker" ? workerDraft.value : judgeDraft.value;
+  const stored = toDraft(
+    role === "worker" ? props.taskState?.workerProviderConfig : props.taskState?.judgeProviderConfig,
+  );
+  // The field shows its own error for an invalid id; nothing is saved until it is fixed.
+  if (!isValidModelId(draft.model) || sameConfig(draft, stored)) return;
+  emit("update-settings", role === "worker" ? { workerProvider: { ...draft } } : { judgeProvider: { ...draft } });
+}
+function commitRounds() {
+  if (!isValidRounds(roundsDraft.value) || roundsDraft.value === (props.taskState?.maxRounds || 10)) return;
+  emit("update-settings", { maxRounds: roundsDraft.value });
+}
+
+const providerAvailability = ref<Record<string, { available?: boolean }>>({});
+const providerOptions = computed(() =>
+  PROVIDER_CHOICES.map((p) => ({
+    value: p.id,
+    label: `${p.name}${providerAvailability.value[p.id]?.available === false ? " (not found)" : ""}`,
+    disabled: providerAvailability.value[p.id]?.available === false,
+  })),
+);
+async function loadProviderAvailability() {
+  if (!api?.checkProviders) return;
+  try {
+    const result = (await api.checkProviders()) as Record<string, { available?: boolean }> | undefined;
+    if (result) providerAvailability.value = result;
+  } catch (err) {
+    rlog("warn", "TaskDashboardStatusTab: checkProviders failed, provider availability may be stale", {
+      err: (err as Error)?.message || String(err),
+    });
+  }
+}
+// Background lookup: the pickers work without it, so a failure is only logged.
+watch(
+  () => props.settingsEditable,
+  (editable) => {
+    if (editable) void loadProviderAvailability();
+  },
+  { immediate: true },
+);
 
 // ── Rounds ────────────────────────────────────────────────────────
 const roundsChronological = computed(() => props.taskState?.rounds || []);
@@ -676,6 +814,55 @@ function showOlderActivity(): void {
 }
 .td__hero-editor-counter--near-limit {
   color: var(--accent, #ffa424);
+}
+.td__settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 560px;
+  margin: 4px auto;
+  text-align: left;
+}
+.td__settings-rounds {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.td__settings-rounds input {
+  width: 80px;
+}
+.td__settings-error {
+  margin: 0;
+  font-size: 11px;
+  color: var(--danger, #e5534b);
+}
+.td__settings-note,
+.td__settings-where {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted, #888);
+  text-align: center;
+}
+.td__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+.td__summary-label {
+  margin-right: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted, #888);
+}
+.td__summary-hint {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--muted, #888);
 }
 .td__hero-meta {
   display: flex;

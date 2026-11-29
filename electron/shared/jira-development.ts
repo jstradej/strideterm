@@ -1,6 +1,13 @@
 import { z } from "zod";
 import type { OperationFinished } from "./operation-events.js";
-import { EFFORT_LEVELS, PROVIDER_CHOICES, effortArgs } from "./agent-provider-catalog.js";
+import {
+  EFFORT_LEVELS,
+  MODEL_ID_MAX_LENGTH,
+  MODEL_ID_RULE,
+  PROVIDER_CHOICES,
+  effortArgs,
+  isValidModelId,
+} from "./agent-provider-catalog.js";
 import { parseAgentCommand, tokenizeCommand } from "./agent-ssh.js";
 
 const id = z.string().trim().min(1).max(500);
@@ -46,13 +53,7 @@ export const startJiraDevelopmentSchema = z
     /** Which default instructions apply when `task` is absent: analyse and specify first, or implement straight away. */
     mode: z.enum(["analyze", "implement"]).optional(),
     /** Overrides the model of the agent's tab template; absent keeps the template's own. */
-    model: z
-      .string()
-      .trim()
-      .min(1)
-      .max(100)
-      .regex(/^[A-Za-z0-9._:/@+-]+$/u, "Model ids contain letters, digits and . _ : / @ + - only.")
-      .optional(),
+    model: z.string().trim().min(1).max(MODEL_ID_MAX_LENGTH).refine(isValidModelId, MODEL_ID_RULE).optional(),
     /** One of the agent's catalog effort levels; absent keeps the template's own. */
     effort: z.enum(EFFORT_LEVELS).optional(),
     /** The instructions as the user left them in the dialog; absent means the default text. */

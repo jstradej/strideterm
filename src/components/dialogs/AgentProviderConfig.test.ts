@@ -112,7 +112,7 @@ describe("AgentProviderConfig", () => {
     await selectProvider(wrapper, "codex");
     const updated = lastEmitted<{ providerId: string; model: string; effort: string }>(wrapper, "update:provider");
     expect(updated.providerId).toBe("codex");
-    expect(updated.model).toBe("gpt-6.1-sol");
+    expect(updated.model).toBe("gpt-6.2-astra");
     expect(updated.effort).toBe("xhigh");
   });
 

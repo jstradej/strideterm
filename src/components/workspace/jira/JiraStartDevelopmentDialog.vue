@@ -88,20 +88,8 @@
         <label
           v-if="branchAgent"
           title="Leave empty to keep the model of the agent's tab template, pick a suggestion, or type any model id your CLI supports."
-          >Model<input
-            v-model="branchModel"
-            list="jira-branch-model-choices"
-            placeholder="Template default"
-            maxlength="100"
-            spellcheck="false" />
-          <datalist id="jira-branch-model-choices">
-            <option
-              v-for="model in branchModelChoices"
-              :key="model.id"
-              :value="model.id"
-              :label="model.name"
-            /></datalist
-        ></label>
+          >Model<ModelCombobox v-model="branchModel" :options="branchModelChoices" empty-label="Template default"
+        /></label>
         <label
           v-if="branchAgent && branchEffortOptions.length"
           title="Reasoning effort passed to the agent. Template default keeps whatever its tab template sets."
@@ -186,6 +174,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import CustomSelect from "../../common/CustomSelect.vue";
+import ModelCombobox from "../../common/ModelCombobox.vue";
 import JiraBusyButton from "./JiraBusyButton.vue";
 import {
   jiraDevelopmentRelativeDir,

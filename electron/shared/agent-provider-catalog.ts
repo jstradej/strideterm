@@ -38,13 +38,13 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     effortLevels: ["low", "medium", "high", "xhigh", "max"],
     models: [
       // Aliases follow Claude Code's own latest per tier (code.claude.com/docs/en/model-config,
-      // checked 2026-11-11: fable = Fable 5.2, opus = Opus 5.5, sonnet = Sonnet 5.5, haiku = Haiku 5.5;
-      // best = Fable where the account has it, else Opus).
+      // checked 2026-11-29: fable = Fable 5.2, opus = Opus 5.5, sonnet = Sonnet 5.5, haiku = Haiku 5.5;
+      // the alias table says best "uses the same model as opus").
       { id: "", name: "Default", suggestedRole: null },
       { id: "sonnet", name: "Sonnet", suggestedRole: "worker" },
       { id: "opus", name: "Opus", suggestedRole: "judge" },
       { id: "fable", name: "Fable", suggestedRole: null },
-      { id: "best", name: "Best (Fable, else Opus)", suggestedRole: null },
+      { id: "best", name: "Best (same as Opus)", suggestedRole: null },
       { id: "haiku", name: "Haiku", suggestedRole: null },
     ],
   },
@@ -53,16 +53,18 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     name: "Codex CLI",
     defaultSkipPermissions: true,
     inspectionIsolation: "permission-gated",
-    // The levels current models list in Codex 0.166's model catalog; `ultra` runs the turn with subagents
+    // The levels current models list in Codex 0.172's model catalog; `ultra` runs the turn with subagents
     // (not on GPT-6 Luna). The CLI still parses `minimal`, but no current model offers it.
     effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
-    // Catalog per developers.openai.com/codex/models and Codex 0.166's own model list (checked 2026-11-05).
-    // Dropped: gpt-5.3-codex-spark (retired 2026-09-14), gpt-5.5 (retired
-    // 2026-10-14) and the older GPT-5.6 family. The worker keeps "Default":
-    // Codex then runs its own recommended model.
+    // Catalog per `codex debug models` of Codex 0.172 (visibility "list") and learn.chatgpt.com/docs/models,
+    // which recommends GPT-6.2 Astra for demanding work (checked 2026-11-29). Dropped: the GPT-5.6 family
+    // (Codex itself upgrades 5.6 Sol / Terra to 6.2 Sol / 6.1 Terra). The worker keeps "Default": Codex then
+    // runs its own recommended model.
     models: [
       { id: "", name: "Default", suggestedRole: null },
-      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: "judge", suggestedEffort: "xhigh" },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", suggestedRole: "judge", suggestedEffort: "xhigh" },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", suggestedRole: null },
+      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", suggestedRole: null },
       { id: "gpt-6-astra", name: "GPT-6 Astra", suggestedRole: null },
       { id: "gpt-6-sol", name: "GPT-6 Sol", suggestedRole: null },
@@ -75,8 +77,8 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     defaultSkipPermissions: false,
     inspectionIsolation: "permission-gated",
     effortLevels: [],
-    // Per ai.google.dev/gemini-api/docs/models (checked 2026-11-05). Gemini 4
-    // Argon is left out: Google steers it to Antigravity CLI, not Gemini CLI.
+    // Per ai.google.dev/gemini-api/docs/models (checked 2026-11-29). Gemini 4 is
+    // left out: geminicli.com says Gemini CLI is not optimized for Gemini 4 Argon.
     // Dropped: 2.5 Pro (deprecated; routed to 3.8 Flash from 2026-12-01).
     models: [
       { id: "", name: "Default", suggestedRole: null },
@@ -94,13 +96,16 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     effortLevels: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
     // Per GitHub's supported-models reference and `copilot help config` (checked 2026-11-05). Fable needs an
     // enterprise administrator to enable it. Fable 5.2 (checked 2026-11-11): GitHub names no CLI id; this one
-    // is models.dev's github-copilot entry, in the same form as the others.
+    // is models.dev's github-copilot entry, in the same form as the others. GPT-6.2 Astra / Sol: GitHub's
+    // reference lists them, ids per models.dev's github-copilot entry (checked 2026-11-29).
     models: [
       { id: "", name: "Default", suggestedRole: null },
       { id: "claude-opus-5.5", name: "Claude Opus 5.5", suggestedRole: "judge" },
       { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", suggestedRole: "worker" },
       { id: "claude-fable-5.2", name: "Claude Fable 5.2", suggestedRole: null },
       { id: "claude-fable-5.1", name: "Claude Fable 5.1", suggestedRole: null },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", suggestedRole: null },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", suggestedRole: null },
       { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "gpt-6-astra", name: "GPT-6 Astra", suggestedRole: null },
       { id: "gpt-6-luna", name: "GPT-6 Luna", suggestedRole: null },
@@ -116,11 +121,13 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     effortLevels: [],
     models: [
       { id: "default", name: "Default", suggestedRole: null },
-      // Ids per models.dev, the catalog OpenCode reads (checked 2026-11-11).
+      // Ids per models.dev, the catalog OpenCode reads (checked 2026-11-29).
       { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", suggestedRole: "judge" },
       { id: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5", suggestedRole: "worker" },
       { id: "anthropic/claude-fable-5-2", name: "Claude Fable 5.2", suggestedRole: null },
       { id: "anthropic/claude-fable-5-1", name: "Claude Fable 5.1", suggestedRole: null },
+      { id: "openai/gpt-6.2-astra", name: "GPT-6.2 Astra", suggestedRole: null },
+      { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol", suggestedRole: null },
       { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "openai/gpt-6.1-terra", name: "GPT-6.1 Terra", suggestedRole: null },
       { id: "openai/gpt-6-astra", name: "GPT-6 Astra", suggestedRole: null },
@@ -130,6 +137,20 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
 ];
 
 export const EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+
+export const MODEL_ID_MAX_LENGTH = 100;
+export const MODEL_ID_RULE =
+  "Model ids start with a letter or digit and contain only letters, digits and . _ : / @ + -.";
+const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/u;
+
+/**
+ * Any id the user's CLI accepts, not only the catalog's: the list above is a suggestion. Empty means the CLI's
+ * own default. The id is joined unquoted into the launch command after `--model`, so it may not start with a
+ * flag-like character and may not carry whitespace, quotes or glob characters (which rules out `opus[1m]`).
+ */
+export function isValidModelId(id: string): boolean {
+  return id === "" || (id.length <= MODEL_ID_MAX_LENGTH && MODEL_ID_PATTERN.test(id));
+}
 
 /**
  * Launch arguments that set the reasoning effort. An effort the provider does

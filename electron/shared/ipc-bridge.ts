@@ -125,6 +125,7 @@ import type {
   TaskRejectVerdict,
   TaskResendInstruction,
   TaskUpdateDescription,
+  TaskUpdateSettings,
   TaskRecoveryResolve,
   TaskCompanionCreate,
   TaskCompanionAnswer,
@@ -884,6 +885,7 @@ export interface StridetermAPI {
   rejectTaskVerdict: (payload: TaskRejectVerdict) => Promise<unknown>;
   resendTaskInstruction: (payload: TaskResendInstruction) => Promise<unknown>;
   updateTaskDescription: (payload: TaskUpdateDescription) => Promise<unknown>;
+  updateTaskSettings: (payload: TaskUpdateSettings) => Promise<unknown>;
   /**
    * The recovery batch is one of the few calls whose RESULT the renderer
    * reasons about rather than just re-applying — which candidate settled and

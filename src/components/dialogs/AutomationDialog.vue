@@ -259,10 +259,12 @@
             /></label>
             <label v-if="triggerType !== 'event' || location !== 'pr-review'"
               ><span>Model</span
-              ><input
+              ><ModelCombobox
                 v-model="agentRole.value.model"
-                placeholder="Provider default"
+                aria-label="Model"
                 title="A model identifier supported by this provider. Blank uses its default."
+                :options="modelChoices(agentRole.value.providerId)"
+                empty-label="Provider default"
             /></label>
             <label
               v-if="(triggerType !== 'event' || location !== 'pr-review') && efforts(agentRole.value.providerId).length"
@@ -437,6 +439,7 @@ import { EFFORT_LEVELS, PROVIDER_CHOICES } from "../../../electron/shared/agent-
 import WorkspaceSandboxSection from "./WorkspaceSandboxSection.vue";
 import HelpTooltip from "../common/HelpTooltip.vue";
 import CustomSelect from "../common/CustomSelect.vue";
+import ModelCombobox from "../common/ModelCombobox.vue";
 import AutomationEventContext from "./AutomationEventContext.vue";
 
 const eventPromptHelp = `Event data
@@ -608,6 +611,7 @@ const visibleRoles = computed(() =>
       ],
 );
 const providers = PROVIDER_CHOICES;
+const modelChoices = (id: string) => providers.find((provider) => provider.id === id)?.models || [];
 const efforts = (id: string) => providers.find((provider) => provider.id === id)?.effortLevels || [];
 const providerOptions = providers.map((provider) => ({ value: provider.id, label: provider.name }));
 const effortOptions = (id: string) => [

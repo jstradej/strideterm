@@ -312,6 +312,9 @@ export interface TaskState {
   // Cleared after the clears fire so Resume / mid-task starts don't wipe
   // running context.
   needsContextClear?: boolean;
+  // Roles whose agent was changed on the idle Dashboard while their CLI process was already running. The next
+  // Start restarts those processes so the prompt reaches the new agent, then drops the marker.
+  agentsChanged?: Array<"worker" | "judge">;
   // ISO timestamp of workspace creation (NOT first start). Used by the sidebar
   // card to render a "2m / 1h / 3d" relative-age chip so multiple agents on
   // the same parent can be told apart at a glance. Optional for backward

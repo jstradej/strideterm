@@ -227,6 +227,7 @@ import {
   taskRejectVerdictSchema,
   taskResendInstructionSchema,
   taskUpdateDescriptionSchema,
+  taskUpdateSettingsSchema,
   taskRecoveryResolveSchema,
   taskCompanionCreateSchema,
   taskCompanionAnswerSchema,
@@ -2824,6 +2825,13 @@ export function registerIpc(
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ workspaceId: p.workspaceId, opId: "task:update-description" }, () =>
       runtime.updateTaskDescription(p.workspaceId, p.description, windowId),
+    );
+  });
+  handle("task:update-settings", async (event, payload) => {
+    const p = validateIpc(taskUpdateSettingsSchema, payload, "task:update-settings");
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ workspaceId: p.workspaceId, opId: "task:update-settings" }, () =>
+      runtime.updateTaskSettings(p.workspaceId, p, windowId),
     );
   });
   handle("task:status", async (_event, workspaceId) =>

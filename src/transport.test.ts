@@ -2900,6 +2900,8 @@ describe("remote transport API parity — no method silently missing its remote 
     "saveRegistryConnection",
     "deleteRegistryConnection",
     "testRegistryConnection",
+    // Re-points an idle task's Worker/Judge at another agent: choosing what runs on the machine is decided there.
+    "updateTaskSettings",
     // Credentials held for external systems: listing and removing them is a decision for the desktop user only.
     "listCredentials",
     "removeCredential",

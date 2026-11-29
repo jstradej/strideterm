@@ -164,6 +164,43 @@
         </div>
       </div>
     </template>
+
+    <!-- What this loop is attached to and how it runs. Fixed when the loop was created. -->
+    <dl class="tdc__facts">
+      <div class="tdc__fact">
+        <dt>Primary</dt>
+        <dd>{{ primaryLabel }} (existing conversation)</dd>
+      </div>
+      <div class="tdc__fact">
+        <dt>Judge role</dt>
+        <dd>{{ companionRoleLabel }}</dd>
+      </div>
+      <div class="tdc__fact">
+        <dt>Evaluator</dt>
+        <dd>{{ evaluatorLabel }}</dd>
+      </div>
+      <div class="tdc__fact">
+        <dt>Working directory</dt>
+        <dd>
+          <code>{{ workspaceCwd }}</code>
+        </dd>
+      </div>
+      <div class="tdc__fact">
+        <dt>Max rounds</dt>
+        <dd>{{ taskState?.maxRounds || 10 }}</dd>
+      </div>
+      <div
+        class="tdc__fact"
+        title="Chosen when the loop was created. Independent of the evaluator's prompt, which restricts it to read-only inspection plus its own verdict files."
+      >
+        <dt>Judge permissions</dt>
+        <dd>{{ judgePermissionsLabel }}</dd>
+      </div>
+      <div class="tdc__fact">
+        <dt>Primary permissions</dt>
+        <dd>Unchanged — this loop never modifies the Primary panel's command or permissions.</dd>
+      </div>
+    </dl>
   </div>
 </template>
 
@@ -182,8 +219,20 @@ const props = withDefaults(
     sourceWorkspaceAvailable?: boolean;
     /** The Primary is already a pane on screen, so prompts to go open it are noise. */
     primaryVisible?: boolean;
+    primaryLabel?: string;
+    evaluatorLabel?: string;
+    judgePermissionsLabel?: string;
   }>(),
-  { taskState: null, workspaceCwd: "", taskId: "", sourceWorkspaceAvailable: true, primaryVisible: false },
+  {
+    taskState: null,
+    workspaceCwd: "",
+    taskId: "",
+    sourceWorkspaceAvailable: true,
+    primaryVisible: false,
+    primaryLabel: "",
+    evaluatorLabel: "",
+    judgePermissionsLabel: "",
+  },
 );
 
 const emit = defineEmits<{
@@ -584,6 +633,32 @@ const completionEvidenceWithheld = computed(() => {
 </script>
 
 <style scoped>
+.tdc__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border, #333);
+  font-size: 12px;
+}
+.tdc__fact {
+  display: flex;
+  gap: 8px;
+}
+.tdc__fact dt {
+  flex: 0 0 140px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted, #888);
+}
+.tdc__fact dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .tdc__lead {
   margin: 0 0 12px;
   font-size: 13px;

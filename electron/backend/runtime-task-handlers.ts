@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import { getAllProviders } from "./providers/provider-registry.js";
+import { getAllProviders, getProvider } from "./providers/provider-registry.js";
+import type { ParsedProviderConfig } from "./providers/provider-registry.js";
+import { swapTaskAgent } from "./task-agent-swap.js";
+import type { TaskAgentRole } from "./task-agent-swap.js";
+import { PROVIDER_CHOICES } from "../shared/agent-provider-catalog.js";
 import { findWorkspace } from "./runtime-utils.js";
 import {
   buildRecoveryPrompt,
@@ -26,6 +30,7 @@ import type { JiraIssue } from "./jira/jira-workspace-context.js";
 import type { Logger } from "./logger.js";
 import type {
   AppState,
+  PanelState,
   RecoveryCandidate,
   RecoveryOrigin,
   RecoveryOutcome,
@@ -128,6 +133,8 @@ interface TaskHandlerCtx<Payload> {
     branchOrName: string,
     options?: { richErrorHandling?: boolean },
   ) => Promise<string>;
+  /** Restarts the CLI processes of the roles whose agent was changed while idle, before the first prompt. */
+  restartChangedTaskAgents?: (workspaceId: string) => Promise<void>;
   getRecoveryCandidates: () => RecoveryCandidate[];
   setRecoveryCandidates: (next: RecoveryCandidate[]) => void;
   /**
@@ -303,10 +310,32 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
     assertNoConflictingActiveTask,
     worktreeTreePath,
     ensureWorktree,
+    restartChangedTaskAgents,
     getRecoveryCandidates,
     setRecoveryCandidates,
     finalizeWorkspaceRemoval,
   } = ctx;
+
+  /**
+   * Only an idle standard task the user owns has settings to edit: an attached task keeps its Primary, and an
+   * automation re-applies its own definition on every run.
+   */
+  function storedConfig(task: NonNullable<AppState["workspaces"][number]["task"]>, role: TaskAgentRole) {
+    return (role === "worker" ? task.workerProviderConfig : task.judgeProviderConfig) as
+      (ParsedProviderConfig & { extra?: Record<string, unknown> }) | null;
+  }
+
+  function assertTaskSettingsEditable(state: AppState, workspaceId: string, taskId?: string) {
+    const workspace = findWorkspace(state, workspaceId);
+    const task = workspace?.task;
+    if (workspace?.kind !== "task" || !task) throw new Error("Not a task workspace.");
+    if (taskId !== undefined && task.taskId !== taskId) throw new Error("The task changed. Try again.");
+    if (task.mode === "attached") throw new Error("An attached task has no agents to change.");
+    if (findWorkspace(state, task.parentWorkspaceId)?.kind === "automation")
+      throw new Error("This task is run by an automation. Change the automation instead.");
+    if (task.state !== "idle") throw new Error("Agents can be changed only before the task starts. Reset it first.");
+    return workspace;
+  }
 
   /**
    * Bring up one PTY session for a recovery candidate.
@@ -1541,6 +1570,8 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       if (current?.kind === "task" && current.cwd) {
         assertNoConflictingActiveTask(state, current.cwd, current.profileId || "default", current.id);
       }
+      if (current?.task?.state === "idle" && current.task.agentsChanged?.length)
+        await restartChangedTaskAgents?.(String(workspaceId));
       const result = await taskRunner.startTask(workspaceId);
       // Starting a task IS work — but only when the runner accepted it.
       if (result) await recordWorkspaceWork(String(workspaceId), windowId);
@@ -1630,6 +1661,59 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       const result = await taskRunner.resetTask(workspaceId);
       if (result) await recordWorkspaceWork(id, windowId);
       return { ok: !!result, payload: getPayload() };
+    },
+    /**
+     * Desktop-only: rewrites the agents and the round limit of an idle standard task. The panels are swapped in
+     * state only; a CLI that is already running keeps its process until the next Start restarts it.
+     */
+    async updateTaskSettings(
+      workspaceId: string,
+      patch: {
+        workerProvider?: ParsedProviderConfig & { extra?: Record<string, unknown> };
+        judgeProvider?: ParsedProviderConfig & { extra?: Record<string, unknown> };
+        maxRounds?: number;
+      },
+      windowId?: string,
+    ) {
+      assertWorkspaceInViewerProfile(workspaceId, windowId);
+      const before = assertTaskSettingsEditable(getState(), workspaceId);
+      const taskId = before.task!.taskId;
+      const roles: Array<[TaskAgentRole, (ParsedProviderConfig & { extra?: Record<string, unknown> }) | undefined]> = [
+        ["worker", patch.workerProvider],
+        ["judge", patch.judgeProvider],
+      ];
+      for (const [role, config] of roles) {
+        if (!config) continue;
+        const choice = PROVIDER_CHOICES.find((item) => item.id === config.providerId);
+        if (!choice) throw new Error(`Unknown agent: ${config.providerId}`);
+        if (config.effort && !choice.effortLevels.includes(config.effort))
+          throw new Error(`${choice.name} does not support the effort level "${config.effort}".`);
+        const current = storedConfig(before.task!, role);
+        if (current?.providerId !== config.providerId) {
+          const availability = await getProvider(config.providerId).checkAvailability();
+          if (!availability.available) {
+            const reason = availability.error ? `: ${availability.error}` : ".";
+            throw new Error(`${choice.name} is not available on this machine${reason}`);
+          }
+        }
+      }
+      await store.mutate((draft: AppState) => {
+        const workspace = assertTaskSettingsEditable(draft, workspaceId, taskId);
+        const task = workspace.task!;
+        if (patch.maxRounds !== undefined) task.maxRounds = patch.maxRounds;
+        for (const [role, config] of roles) {
+          if (!config) continue;
+          const panelId = role === "worker" ? task.workerPanelId : task.judgePanelId;
+          const previousCommand = workspace.panels.find((panel: PanelState) => panel.id === panelId)?.command;
+          const extra = storedConfig(task, role)?.extra;
+          swapTaskAgent(workspace, role, extra ? { ...config, extra } : config);
+          const nextCommand = workspace.panels.find((panel: PanelState) => panel.id === panelId)?.command;
+          if (nextCommand !== previousCommand && !task.agentsChanged?.includes(role))
+            task.agentsChanged = [...(task.agentsChanged ?? []), role];
+        }
+      });
+      broadcastState();
+      return { ok: true, payload: getPayload() };
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async updateTaskDescription(workspaceId: any, description: any, windowId?: string) {

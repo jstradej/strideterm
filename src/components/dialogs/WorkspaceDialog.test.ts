@@ -1044,8 +1044,8 @@ describe("WorkspaceDialog", () => {
       expect(sections).toHaveLength(2);
       const [workerSection, judgeSection] = sections;
 
-      const workerModelInput = () => workerSection.find('input[placeholder="Default"]').element as HTMLInputElement;
-      const judgeModelInput = () => judgeSection.find('input[placeholder="Default"]').element as HTMLInputElement;
+      const workerModelInput = () => workerSection.find('input[role="combobox"]').element as HTMLInputElement;
+      const judgeModelInput = () => judgeSection.find('input[role="combobox"]').element as HTMLInputElement;
       // Defaults backfilled by WorkspaceDialog when the draft has no provider yet.
       expect(workerModelInput().value).toBe("sonnet");
       expect(judgeModelInput().value).toBe("opus");

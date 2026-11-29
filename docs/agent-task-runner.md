@@ -10,7 +10,7 @@ The Agent Task Runner pairs a **Worker**, which makes changes, with an independe
 2. Choose the project directory. A project without a Git repository is initialized so the task has a baseline for reviewing changes. Optionally enable **Create in git worktree** to isolate the task on a new branch from the current commit.
 3. Choose a Worker and a Judge. Each role can use a different installed and signed-in CLI: Claude Code, Codex CLI, Gemini CLI, GitHub Copilot, or OpenCode.
 4. Write the task assignment, then select **Create workspace**.
-5. In the Dashboard, review the assignment, provider choices, and maximum rounds, then select **Start**.
+5. In the Dashboard, review the assignment. While the task is idle, the **Status** tab lets you still change each agent's provider, model, effort and permission setting, and the maximum rounds, then select **Start**.
 
 Write a brief with concrete deliverables and checks you expect the Worker to run. A useful assignment names the behavior you want, important constraints, and how you will recognize completion. The generated Assignment files are editable before and during a task: **Task** is your brief, **Worker** provides the Worker instructions, and **Judge** provides review instructions. Changes apply on the next Start or Continue. Keep unrelated requests in separate task workspaces so each Judge can evaluate one clear outcome.
 
@@ -18,13 +18,13 @@ Write a brief with concrete deliverables and checks you expect the Worker to run
 
 The Dashboard shows the current stage and the history of rounds. The Worker makes changes and reports its work; once it finishes, strIDEterm checks that the Worker has finished its checklist and asks the Judge to compare the result with your brief and the changes. The Judge can approve completion or send the Worker back with specific feedback for another round. Choose a maximum number of rounds in the task configuration to cap the loop. If the limit is reached, review the result and decide whether to continue or reset the task.
 
-The **Status** tab shows the current stage, rounds, and check results; **Assignment** lets you edit the Task, Worker, and Judge instructions; **Config** shows the description, round limit, and provider choices; **Log** shows the event history. The task files are also stored with the project, so you can inspect them outside the app. You can type into either agent's terminal while the task is running; this is useful for answering an agent or adding context. The runner waits for an agent turn to finish before sending its own next prompt.
+The **Status** tab shows the current stage, rounds, check results, and the agents, round limit and branch; **Assignment** lets you edit the Task, Worker, and Judge instructions; **Log** shows the event history. The task files are also stored with the project, so you can inspect them outside the app. You can type into either agent's terminal while the task is running; this is useful for answering an agent or adding context. The runner waits for an agent turn to finish before sending its own next prompt.
 
 ### Pause, continue, reset
 
 - **Pause** stops the task loop. The agent sessions and task files remain available.
 - **Continue** resumes a paused task, or continues a completed or failed task from its saved state.
-- **Reset** clears the round history and returns the task to idle while keeping its files, so you can revise the brief and start a fresh run.
+- **Reset** clears the round history and returns the task to idle while keeping its files, so you can revise the brief, change the agents or round limit on **Status**, and start a fresh run. A changed agent is started fresh when you select **Start**.
 
 If strIDEterm closes while a task is running, the next start can show an interruption recovery dialog. Choose **Resume** to start fresh agent sessions and continue from the task files, **Restart** to clear the round history but keep the files, or **Skip** to leave the task paused. See [Recover an interrupted task](task-recovery.md).
 

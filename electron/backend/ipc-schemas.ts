@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { reviewGitConfirmationSchema, reviewGitOperationKindSchema } from "../shared/review-git-events.js";
-import { EFFORT_LEVELS } from "../shared/agent-provider-catalog.js";
+import { EFFORT_LEVELS, MODEL_ID_MAX_LENGTH, MODEL_ID_RULE, isValidModelId } from "../shared/agent-provider-catalog.js";
 import { JIRA_SMART_FILTER_IDS } from "../shared/jira-smart-filters.js";
 import { REMOTE_CWD_MAX_LENGTH } from "../shared/ssh-remote-cwd.js";
 import { normalizeSshTmuxName } from "../shared/ssh-tmux.js";
@@ -2058,7 +2058,7 @@ export type GithubQuickFixCreate = z.infer<typeof githubQuickFixCreateSchema>;
 
 export const providerConfigSchema = z.object({
   providerId: z.enum(["claude", "codex", "gemini", "copilot", "opencode"]),
-  model: z.string().max(100),
+  model: z.string().trim().max(MODEL_ID_MAX_LENGTH).refine(isValidModelId, MODEL_ID_RULE),
   effort: z.union([z.enum(EFFORT_LEVELS), z.literal("")]).optional(),
   skipPermissions: z.boolean().optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
@@ -2148,6 +2148,16 @@ export const taskWorkspaceActionSchema = z.object({
   workspaceId: nonEmptyString,
 });
 export type TaskWorkspaceAction = z.infer<typeof taskWorkspaceActionSchema>;
+
+// Desktop-only (no remote route). `extra` is left out on purpose: it can carry `--mcp-config`, and the handler keeps
+// whatever the task's stored config already holds.
+export const taskUpdateSettingsSchema = z.object({
+  workspaceId: nonEmptyString,
+  workerProvider: providerConfigSchema.omit({ extra: true }).optional(),
+  judgeProvider: providerConfigSchema.omit({ extra: true }).optional(),
+  maxRounds: z.number().int().min(1).max(100).optional(),
+});
+export type TaskUpdateSettings = z.infer<typeof taskUpdateSettingsSchema>;
 
 export const taskRejectVerdictSchema = z.object({
   workspaceId: nonEmptyString,
