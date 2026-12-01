@@ -362,7 +362,7 @@ describe("a window may only be opened or switched to a host that is reachable, c
 
     helloOverride.appVersion = "2.0.0";
     await expect(device.requireHostOnline(hostId)).rejects.toThrow(
-      "Host PC runs strIDEterm 2.0.0, this desktop runs 1.0.0. Both must run the same version.",
+      "Host PC runs strIDEterm 2.0.0, this desktop runs 1.0.0. Open it anyway from Profiles, or update the older desktop.",
     );
     helloOverride.appVersion = "1.0.0";
 
@@ -428,7 +428,7 @@ describe("a paired host's global note, read and written from the device", () => 
     const pair = await startPair();
     pair.helloOverride.appVersion = "9.9.9";
     await pair.device.refreshHost(pair.hostId, { force: true });
-    await expect(pair.device.getHostGlobalNote(pair.hostId)).rejects.toThrow(/Both must run the same version/);
+    await expect(pair.device.getHostGlobalNote(pair.hostId)).rejects.toThrow(/Open it anyway from Profiles/);
   });
 });
 
