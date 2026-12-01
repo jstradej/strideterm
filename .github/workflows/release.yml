@@ -77,7 +77,8 @@ jobs:
           # `latest` label to a newer macOS/SDK. macos-15 = Apple Silicon,
           # stable, broad runtime compatibility for the produced app.
           - os: macos-15
-          - os: ubuntu-latest
+          # Match the AppImage catalog's glibc baseline when rebuilding native modules.
+          - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     steps:
       # Third-party / first-party actions pinned to a full commit SHA. Tags
@@ -140,11 +141,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       - name: Build Linux distributables
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-22.04'
         # Build separately so electron-builder cannot write package-type or an
         # AppImage feed into resources shared with the Debian package.
         run: |
           npx electron-builder --linux AppImage --config electron-builder.release.mjs --publish never
+          bash scripts/verify-appimage-pty.sh release
           node scripts/verify-release-updates.mjs
           npx electron-builder --linux deb --publish never
 

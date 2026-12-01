@@ -18,11 +18,10 @@ jobs:
         include:
           - os: windows-latest
             args: --win
-          # Pinned to match release.yml so nightly and release builds share
-          # the same macOS/SDK and don't drift when `latest` migrates.
+          # Pinned package runners keep native module compatibility stable.
           - os: macos-15
             args: --mac
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             args: --linux
     runs-on: ${{ matrix.os }}
     steps:
@@ -51,6 +50,10 @@ jobs:
 
       - name: Build distributables
         run: npx electron-builder ${{ matrix.args }} --publish never
+
+      - name: Verify packaged AppImage PTY
+        if: matrix.os == 'ubuntu-22.04'
+        run: bash scripts/verify-appimage-pty.sh release
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
