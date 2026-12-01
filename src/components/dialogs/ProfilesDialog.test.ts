@@ -460,7 +460,7 @@ describe("ProfilesDialog: attached desktops", () => {
     });
 
     it.each([
-      ["online", "Online"],
+      ["online", "Online · host 2.0.0"],
       ["offline", "Offline"],
       ["not-paired", "Needs pairing"],
       ["version-mismatch", "Different version (host 2.0.0 · this 1.0.0)"],
@@ -475,7 +475,7 @@ describe("ProfilesDialog: attached desktops", () => {
     it.each([
       ["offline", /offline/i],
       ["not-paired", /no longer accepts/i],
-      ["version-mismatch", /same version/i],
+      ["version-mismatch", /Open anyway/i],
       ["wrong-host", /Another strIDEterm answers/i],
       ["unknown", /Still checking/i],
     ] as const)("disables Activate and New Window with a tooltip when the host is %s", async (state, reason) => {
