@@ -32,7 +32,31 @@ interface AcceptedAdvisory {
   expires: string;
 }
 
-const ACCEPTED: AcceptedAdvisory[] = [];
+const TAR_7_REASON =
+  "tar reaches us only through build tooling (electron-builder's app-builder-lib, and @electron/rebuild's node-gyp), " +
+  "which extracts Node/Electron headers and Electron archives downloaded from their official hosts. The fix exists " +
+  "only in tar 8, a rewrite whose extract() always returns a Promise, while node-gyp pipes downloads into " +
+  "tar.extract() as a stream, so overriding to tar 8 would break native-module rebuilds. Remove once node-gyp " +
+  "(nodejs/node-gyp#3396) and app-builder-lib (electron-userland/electron-builder#10683) depend on tar 8.";
+
+const ACCEPTED: AcceptedAdvisory[] = [
+  "GHSA-25mm-r35j-6hgm",
+  "GHSA-mhqm-9wj8-w7r4",
+  "GHSA-jmj2-9c5q-vw73",
+  "GHSA-hqgx-p3r3-2cfg",
+  "GHSA-gvrf-jx37-rjv5",
+  "GHSA-6wwr-g865-f46r",
+  "GHSA-4pf9-5fpx-xmr6",
+  "GHSA-3wwj-8j6r-q339",
+  "GHSA-98v3-7xjr-fg83",
+  "GHSA-wpwg-r92p-fjjh",
+  "GHSA-rgjp-p5j7-w36x",
+  "GHSA-qv2w-fc3h-pm27",
+  "GHSA-mpg7-vg3p-wc3m",
+  "GHSA-ffhw-4r4q-5cwv",
+  "GHSA-7c32-79xj-j3jp",
+  "GHSA-72fp-85cc-g945",
+].map((id) => ({ id, package: "tar", reason: TAR_7_REASON, expires: "2026-12-31" }));
 
 const BLOCKING = new Set(["high", "critical"]);
 
