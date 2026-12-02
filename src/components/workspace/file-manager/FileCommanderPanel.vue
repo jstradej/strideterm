@@ -57,14 +57,13 @@
       spellcheck="false"
       @keydown.enter.prevent="finishPathEdit(true)"
       @keydown.escape.prevent="finishPathEdit(false)"
-      @blur="finishPathEdit(false)"
+      @blur="pathEditing = false"
     />
     <div
       v-else
       class="fcp__path"
       data-role="path-line"
-      :title="`${pathLine}
-Click to type or paste a folder or file path`"
+      :title="`${pathLine} — click to type or paste a folder or file path`"
       @click="startPathEdit"
     >
       {{ pathLine }}

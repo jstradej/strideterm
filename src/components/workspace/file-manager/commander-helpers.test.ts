@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rootRelativePath } from "./commander-helpers.js";
+import { isAbsolutePathText, rootRelativePath } from "./commander-helpers.js";
 
 describe("rootRelativePath", () => {
   it("maps POSIX paths under the root and rejects the rest", () => {
@@ -19,5 +19,16 @@ describe("rootRelativePath", () => {
   it("never resolves a parent segment", () => {
     expect(rootRelativePath("/repo", "/repo/../etc/passwd", "linux")).toBeNull();
     expect(rootRelativePath("/repo", "../outside", "linux")).toBeNull();
+  });
+});
+
+describe("isAbsolutePathText", () => {
+  it("accepts drive, UNC and POSIX paths, quoted or not, and nothing else", () => {
+    for (const text of ["C:\\work", "c:/work", '"/home/u"', "\\\\server\\share", "/"]) {
+      expect(isAbsolutePathText(text), text).toBe(true);
+    }
+    for (const text of ["src/a.ts", "hunter2", "https://example.com/x", "~/x", ""]) {
+      expect(isAbsolutePathText(text), text).toBe(false);
+    }
   });
 });

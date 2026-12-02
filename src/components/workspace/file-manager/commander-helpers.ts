@@ -43,18 +43,25 @@ export function rememberCommanderSorts(sorts: CommanderSort[]) {
   }
 }
 
+const unquote = (input: string) => input.trim().replace(/^(["'])(.*)\1$/, "$2");
+
+/** A drive, UNC or POSIX absolute path, quoted or not. */
+export function isAbsolutePathText(input: string): boolean {
+  return /^([a-zA-Z]:)?[\\/]/.test(unquote(input));
+}
+
 /**
  * The root-relative form of a typed or pasted path ("" is the root itself), or null when it does not lie under the
  * root. A relative path is taken from the root. Windows paths compare without case.
  */
 export function rootRelativePath(root: string, input: string, platform: string): string | null {
-  const unquoted = input.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const unquoted = unquote(input);
   const segments = (path: string) =>
     path
       .replace(/\\/g, "/")
       .split("/")
       .filter((part) => part && part !== ".");
-  const absolute = /^([a-zA-Z]:)?[\\/]/.test(unquoted);
+  const absolute = isAbsolutePathText(unquoted);
   const rootParts = segments(root);
   const parts = segments(unquoted);
   if (parts.includes("..")) return null;

@@ -149,6 +149,7 @@ import {
   commanderMarksFor,
   commanderRootMemory as rootMemory,
   HISTORY_LIMIT,
+  isAbsolutePathText,
   parentPath,
   recallCommanderSort,
   recallHostedSelection,
@@ -438,8 +439,9 @@ async function openTypedPath(index: number, text: string): Promise<void> {
 function onPaste(event: ClipboardEvent) {
   const target = event.target as HTMLElement | null;
   if (target?.closest?.("input, textarea, [contenteditable='true'], .monaco-editor, .fce__body, .fct")) return;
+  // Only an absolute path is taken: other clipboard text (a token, a password) must never reach a toast or the log.
   const text = event.clipboardData?.getData("text/plain")?.trim() ?? "";
-  if (!text || /[\r\n]/.test(text)) return;
+  if (!text || /[\r\n]/.test(text) || !isAbsolutePathText(text)) return;
   event.preventDefault();
   void openTypedPath(activeIndex.value, text);
 }

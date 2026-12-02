@@ -458,6 +458,16 @@ describe("FileCommander", () => {
       ]);
     });
 
+    it("pasted text that is not an absolute path is ignored without a toast", async () => {
+      const { w } = await setup();
+      const notifications = useNotificationStore();
+      for (const text of ["hunter2", "src", "ghp_notATokenButLooksLikeOne", "https://example.com/?token=x"]) {
+        await paste(w, text);
+      }
+      expect(names(w)).toEqual(["[docs]", "[src]", "alpha", "archive.tar", "zeta"]);
+      expect(notifications.persistentToasts).toEqual([]);
+    });
+
     it("the path line takes a typed path, and Escape leaves the folder as it was", async () => {
       const { w, store } = await setup();
       await w.find('[data-role="path-line"]').trigger("click");
