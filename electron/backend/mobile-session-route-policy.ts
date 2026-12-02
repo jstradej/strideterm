@@ -60,7 +60,8 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   // Writes the desktop's disk, like the file writes above; upload (read from the profile's roots) stays available.
   "/api/ssh-file/download",
   // A phone uploads through its own sealed path (/api/mobile/attachments) with the phone limits; these carry the
-  // desktop ones, and read would return attachment bytes the phone has no other way to fetch.
+  // desktop ones. A phone reads a workspace file, an attachment under .strideterm/attachments included, through the
+  // guarded and audited /api/file/read-chunk instead.
   "/api/attachment/upload/begin",
   "/api/attachment/upload/chunk",
   "/api/attachment/upload/finish",

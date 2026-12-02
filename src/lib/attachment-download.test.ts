@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ATTACHMENT_READ_MAX_BYTES, attachmentReadSchema } from "../../electron/shared/attachment-upload.js";
 import type { AttachmentRecord } from "../attachments.js";
-import { AttachmentDownloadCancelled, readAttachment, saveBlobAsDownload } from "./attachment-download.js";
+import { FILE_READ_CHUNK_MAX_BYTES, fileReadChunkSchema } from "../../electron/shared/file-download.js";
+import {
+  AttachmentDownloadCancelled,
+  canSaveHostFiles,
+  readAttachment,
+  readHostFile,
+  saveBlobAsDownload,
+} from "./attachment-download.js";
 
 const attachment: AttachmentRecord = {
   transferId: "11111111-1111-4111-8111-111111111111",
@@ -65,5 +72,43 @@ describe("saveBlobAsDownload", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     saveBlobAsDownload(new Blob(["a"]), "big.bin");
     expect(click).toHaveBeenCalledOnce();
+  });
+});
+
+describe("readHostFile", () => {
+  it("reads the host file in blocks with valid requests and assembles the bytes", async () => {
+    const fileReadChunk = vi
+      .fn()
+      .mockResolvedValueOnce({ data: b64("hello "), size: 11, eof: false })
+      .mockResolvedValueOnce({ data: b64("world"), size: 11, eof: true });
+    const blob = await readHostFile({ fileReadChunk } as never, { rootPath: "/repo", relativePath: "docs/a.bin" });
+    expect(fileReadChunk.mock.calls.map(([req]) => req.offset)).toEqual([0, 6]);
+    for (const [req] of fileReadChunk.mock.calls) {
+      expect(req).toMatchObject({ rootPath: "/repo", relativePath: "docs/a.bin", length: FILE_READ_CHUNK_MAX_BYTES });
+      expect(fileReadChunkSchema.safeParse(req).success).toBe(true);
+    }
+    expect(await blob.text()).toBe("hello world");
+  });
+
+  it("says so when the window cannot read host files", async () => {
+    await expect(readHostFile({} as never, { rootPath: "/repo", relativePath: "a" })).rejects.toThrow(
+      /not available here/,
+    );
+  });
+});
+
+describe("canSaveHostFiles", () => {
+  afterEach(() => {
+    delete window.StridetermHost;
+  });
+
+  it("is offered only in a remote window that reads file blocks, and not in the phone app", () => {
+    const fileReadChunk = vi.fn();
+    expect(canSaveHostFiles({ isRemote: true, fileReadChunk } as never)).toBe(true);
+    expect(canSaveHostFiles({ isRemote: false, fileReadChunk } as never)).toBe(false);
+    expect(canSaveHostFiles({ isRemote: true } as never)).toBe(false);
+    expect(canSaveHostFiles(null)).toBe(false);
+    window.StridetermHost = { postMessage: vi.fn() };
+    expect(canSaveHostFiles({ isRemote: true, fileReadChunk } as never)).toBe(false);
   });
 });

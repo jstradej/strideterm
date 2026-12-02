@@ -257,6 +257,16 @@
         >
           <span class="context-menu__icon" aria-hidden="true">📂</span><span>Open in Explorer</span>
         </button>
+        <button
+          v-if="canCopyToThisComputer && fileContextMenu.entry.kind === 'file'"
+          type="button"
+          class="context-menu__item"
+          data-role="copy-to-this-computer"
+          title="Download the file from the other computer and save it on this one"
+          @click="onCtxCopyToThisComputer"
+        >
+          <span class="context-menu__icon" aria-hidden="true">⤓</span><span>Copy to this computer</span>
+        </button>
         <div class="context-menu__divider"></div>
         <button
           type="button"
@@ -401,6 +411,8 @@ import "splitpanes/dist/splitpanes.css";
 import { useAppStore } from "../../stores/app.js";
 import { useFileManagerStore } from "../../stores/file-manager.js";
 import { rlog } from "../../lib/renderer-log.js";
+import { canSaveHostFiles, readHostFile, saveBlobAsDownload } from "../../lib/attachment-download.js";
+import { useNotificationStore } from "../../stores/notifications.js";
 import PaneShell from "../layout/PaneShell.vue";
 import FileToolbar from "./file-manager/FileToolbar.vue";
 import FileBreadcrumb from "./file-manager/FileBreadcrumb.vue";
@@ -760,6 +772,29 @@ function onCtxDelete() {
   const entry = fileContextMenu.value?.entry;
   dismissMenu();
   if (entry) deleteDialog.value = { entry };
+}
+
+const canCopyToThisComputer = canSaveHostFiles(appStore.getApi());
+
+async function onCtxCopyToThisComputer() {
+  const entry = fileContextMenu.value?.entry;
+  dismissMenu();
+  if (entry?.kind !== "file") return;
+  const name = entry.name as string;
+  const notifications = useNotificationStore();
+  const progress = notifications.pushEphemeralToast({ title: "Copying to this computer", body: name, durationMs: 0 });
+  try {
+    const blob = await readHostFile(appStore.getApi(), {
+      rootPath: store.rootPath,
+      relativePath: entry.relativePath as string,
+    });
+    saveBlobAsDownload(blob, name);
+    notifications.pushEphemeralToast({ title: "Saved to this computer", body: name });
+  } catch (cause) {
+    notifications.showError("Copy to this computer failed", cause);
+  } finally {
+    notifications.dismissPersistentToast(progress);
+  }
 }
 
 function onCtxReveal() {
