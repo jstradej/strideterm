@@ -52,6 +52,7 @@ import {
   trustReviewFolderSchema,
 } from "../shared/pull-request-review.js";
 import { START_PIPELINE_AGENT_ROUTE, startPipelineAgentSchema } from "../shared/pipeline-agent.js";
+import { fileReadChunkSchema } from "../shared/file-download.js";
 import { START_JIRA_DEVELOPMENT_ROUTE, startJiraDevelopmentSchema } from "../shared/jira-development.js";
 import {
   dockerActionSchema,
@@ -791,6 +792,8 @@ type MobileFileAuditDescriber = (body: any, q: (value: unknown) => string) => st
 const MOBILE_AUDITED_FILE_OPS: Record<string, MobileFileAuditDescriber> = {
   preview: (b, q) => `path=${q(b.relativePath)}`,
   read: (b, q) => `path=${q(b.relativePath)}`,
+  // One row per block; the offset tells a whole download from a single block.
+  "read-chunk": (b, q) => `path=${q(b.relativePath)} offset=${Number.isSafeInteger(b.offset) ? b.offset : "?"}`,
   write: (b, q) => `path=${q(b.relativePath)}`,
   "create-file": (b, q) => `path=${q(b.parentPath)} name=${q(b.name)}`,
   "create-dir": (b, q) => `path=${q(b.parentPath)} name=${q(b.name)}`,
@@ -4127,6 +4130,10 @@ export async function startRemoteServer({
     "/api/file/read": fileRoute("read", (body) =>
       fm.readFileContent(body.rootPath as string, body.relativePath as string),
     ),
+    "/api/file/read-chunk": fileRoute("read-chunk", (body) => {
+      const request = validateIpc(fileReadChunkSchema, body, "/api/file/read-chunk");
+      return fm.readFileChunk(request.rootPath, request.relativePath, request.offset, request.length);
+    }),
     "/api/file/write": fileRoute("write", (body) =>
       fm.writeFileContent(
         body.rootPath as string,

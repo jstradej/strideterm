@@ -240,6 +240,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/file/open-in-explorer": "guarded",
   "/api/file/preview": "guarded",
   "/api/file/read": "guarded",
+  "/api/file/read-chunk": "guarded",
   "/api/file/tree": "guarded",
   "/api/fs/probe-directory": "guarded",
   "/api/git/abort": "guarded",

@@ -8,6 +8,7 @@ import {
   listDirectory,
   readFilePreview,
   readFileContent,
+  readFileChunk,
   writeFileContent,
   createFile,
   createDirectory,
@@ -138,6 +139,7 @@ describe("file-manager root allowlist + denylist", () => {
       return;
     }
     await expect(readFileContent(inside, "evil/secret.txt")).rejects.toThrow(/Symlink escape/);
+    await expect(readFileChunk(inside, "evil/secret.txt", 0, 16)).rejects.toThrow(/Symlink escape/);
     await expect(listDirectory(inside, "evil")).rejects.toThrow(/Symlink escape/);
     await fs.rm(outside, { recursive: true, force: true });
   });
@@ -197,6 +199,39 @@ describe("file-manager root allowlist + denylist", () => {
     ];
     for (const p of bypassAttempts) {
       await expect(listDirectory(p, "")).rejects.toThrow(/Root path not allowed/);
+    }
+  });
+});
+
+describe("readFileChunk", () => {
+  test("returns a binary file byte for byte in blocks and marks the last one", async () => {
+    const root = path.join(tmpRoot, "chunk-test");
+    await fs.mkdir(path.join(root, "sub"), { recursive: true });
+    const bytes = Buffer.from(Array.from({ length: 1000 }, (_, i) => (i * 37) % 256));
+    await fs.writeFile(path.join(root, "sub", "blob.bin"), bytes);
+
+    const first = await readFileChunk(root, "sub/blob.bin", 0, 600);
+    const second = await readFileChunk(root, "sub/blob.bin", 600, 600);
+    expect([first.size, first.eof, second.eof]).toEqual([1000, false, true]);
+    expect(Buffer.concat([Buffer.from(first.data, "base64"), Buffer.from(second.data, "base64")])).toEqual(bytes);
+
+    await fs.writeFile(path.join(root, "empty.txt"), "");
+    expect(await readFileChunk(root, "empty.txt", 0, 16)).toEqual({ data: "", size: 0, eof: true });
+  });
+
+  test("refuses a folder, a traversal and a root of another profile", async () => {
+    const root = path.join(tmpRoot, "chunk-guard");
+    await fs.mkdir(path.join(root, "dir"), { recursive: true });
+    await fs.writeFile(path.join(root, "a.txt"), "a");
+    await expect(readFileChunk(root, "dir", 0, 16)).rejects.toThrow(/Only a file/);
+    await expect(readFileChunk(root, "../../etc/passwd", 0, 16)).rejects.toThrow(/Path traversal/);
+    setAllowedRootsResolver((profile) => (profile === "other" ? [] : [tmpRoot]));
+    try {
+      await expect(withCallerProfile("other", () => readFileChunk(root, "a.txt", 0, 16))).rejects.toThrow(
+        /Root path not allowed/,
+      );
+    } finally {
+      setAllowedRootsResolver(() => [tmpRoot]);
     }
   });
 });

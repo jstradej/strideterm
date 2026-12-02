@@ -162,6 +162,11 @@ import type {
   AttachmentUploadChunkRequest,
   AttachmentUploadChunkResult,
 } from "../electron/shared/attachment-upload.js";
+import {
+  fileReadChunkResultSchema,
+  type FileReadChunkRequest,
+  type FileReadChunkResult,
+} from "../electron/shared/file-download.js";
 
 /**
  * The state shape a client actually receives: the full desktop `StatePayload`
@@ -731,6 +736,8 @@ export interface Transport extends Partial<
   attachmentUploadFinish?: (payload: AttachmentTransferRequest) => Promise<AttachmentRecord>;
   attachmentUploadCancel?: (payload: AttachmentTransferRequest) => Promise<{ ok: true }>;
   attachmentRead?: (payload: AttachmentReadRequest) => Promise<AttachmentReadResult>;
+  /** One block of a host workspace file, for saving it on this computer. Remote windows only. */
+  fileReadChunk?: (payload: FileReadChunkRequest) => Promise<FileReadChunkResult>;
 }
 
 /** The transport as the stores call it: every method treated as present. A
@@ -3534,6 +3541,7 @@ export function createRemoteTransport(
     fileTree: (p) => fetchJson("/api/file/tree", p),
     filePreview: (p) => fetchJson("/api/file/preview", p),
     fileRead: (p) => fetchJson("/api/file/read", p),
+    fileReadChunk: async (p) => fileReadChunkResultSchema.parse(await fetchJson("/api/file/read-chunk", p)),
     fileWrite: (p) => fetchJson("/api/file/write", p),
     fileCreateFile: (p) => fetchJson("/api/file/create-file", p),
     fileCreateDir: (p) => fetchJson("/api/file/create-dir", p),

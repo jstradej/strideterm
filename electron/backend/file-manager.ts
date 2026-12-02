@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFileText } from "./process-utils.js";
 import { errorMessage } from "../shared/error-message.js";
 import { fileChangedOnDiskMessage } from "../shared/file-conflict.js";
+import { FILE_DOWNLOAD_MAX_BYTES, type FileReadChunkResult } from "../shared/file-download.js";
 import { guessLanguageFromPath } from "../../config/language-map.js";
 
 const TEXT_PREVIEW_MAX = 256 * 1024; // 256 KB
@@ -631,6 +632,31 @@ export async function readFilePreview(rootPath: string, relativePath: string): P
     encoding: "utf-8",
     imageSrc: null,
   };
+}
+
+export async function readFileChunk(
+  rootPath: string,
+  relativePath: string,
+  offset: number,
+  length: number,
+): Promise<FileReadChunkResult> {
+  const absFile = safePath(rootPath, relativePath);
+  await assertRealPathInside(rootPath, absFile);
+  const handle = await fs.open(absFile, fsConstants.O_RDONLY);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error("Only a file can be copied.");
+    if (info.size > FILE_DOWNLOAD_MAX_BYTES) throw new Error("The file is larger than 1 GiB.");
+    const buffer = Buffer.alloc(Math.max(0, Math.min(length, info.size - offset)));
+    const { bytesRead } = buffer.length ? await handle.read(buffer, 0, buffer.length, offset) : { bytesRead: 0 };
+    return {
+      data: buffer.subarray(0, bytesRead).toString("base64"),
+      size: info.size,
+      eof: offset + bytesRead >= info.size,
+    };
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function readFileContent(rootPath: string, relativePath: string): Promise<FileContentResult> {
