@@ -5,6 +5,7 @@ import { setActivePinia, createPinia } from "pinia";
 import FileCommander from "./FileCommander.vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import { useAppStore } from "../../../stores/app.js";
+import { useNotificationStore } from "../../../stores/notifications.js";
 import { rememberCommanderRoot } from "./commander-helpers.js";
 import { filesOwnerWorkspaceIdKey } from "../../../types/keys.js";
 
@@ -424,6 +425,81 @@ describe("FileCommander", () => {
     expect(store.rootPath).toBe(root);
     expect(names(again)).toEqual(["[..]", "[inner]", "main"]);
     expect(cursorName(again)).toBe("main");
+  });
+
+  describe("typed and pasted paths", () => {
+    const paste = async (w: VueWrapper, text: string) => {
+      await w.find(".fc").trigger("paste", { clipboardData: { getData: () => text } });
+      await flushPromises();
+    };
+
+    it("pasting a file path opens its folder with the cursor on the file", async () => {
+      const { w, store } = await setup();
+      await paste(w, `"${store.rootPath}/src/inner/deep.txt"`);
+      expect(names(w)).toEqual(["[..]", "deep"]);
+      expect(cursorName(w)).toBe("deep");
+    });
+
+    it("pasting a folder path enters it", async () => {
+      const { w, store } = await setup();
+      await paste(w, `${store.rootPath}\\src`);
+      expect(names(w)).toEqual(["[..]", "[inner]", "main"]);
+    });
+
+    it("a path outside the workspace or one that does not exist stays put and shows an error toast", async () => {
+      const { w, store } = await setup();
+      const notifications = useNotificationStore();
+      await paste(w, "/elsewhere/file.txt");
+      await paste(w, `${store.rootPath}/src/missing.txt`);
+      expect(names(w)).toEqual(["[docs]", "[src]", "alpha", "archive.tar", "zeta"]);
+      expect(notifications.persistentToasts.map((toast) => [toast.kind, toast.title])).toEqual([
+        ["error", "Path is outside this workspace"],
+        ["error", "Path not found"],
+      ]);
+    });
+
+    it("pasted text that is not an absolute path is ignored without a toast", async () => {
+      const { w } = await setup();
+      const notifications = useNotificationStore();
+      for (const text of ["hunter2", "src", "ghp_notATokenButLooksLikeOne", "https://example.com/?token=x"]) {
+        await paste(w, text);
+      }
+      expect(names(w)).toEqual(["[docs]", "[src]", "alpha", "archive.tar", "zeta"]);
+      expect(notifications.persistentToasts).toEqual([]);
+    });
+
+    it("the path line takes a typed path, and Escape leaves the folder as it was", async () => {
+      const { w, store } = await setup();
+      await w.find('[data-role="path-line"]').trigger("click");
+      const input = w.find<HTMLInputElement>(".fcp__path-input");
+      expect(input.element.value).toBe(store.rootPath);
+      await input.setValue(`${store.rootPath}/docs`);
+      await input.trigger("keydown", { key: "Escape" });
+      await flushPromises();
+      expect(names(w)).toEqual(["[docs]", "[src]", "alpha", "archive.tar", "zeta"]);
+      await w.find('[data-role="path-line"]').trigger("click");
+      await w.find<HTMLInputElement>(".fcp__path-input").setValue(`${store.rootPath}/docs`);
+      await w.find(".fcp__path-input").trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(names(w)).toEqual(["[..]", "readme"]);
+      expect(w.find(".fcp__path-input").exists()).toBe(false);
+    });
+  });
+
+  it("keeps each panel's sort across a remount and in another workspace", async () => {
+    const { w, store } = await setup();
+    const sizeHeader = () => wrapper!.findAll(".fcp")[1].find(".fcp__h--size");
+    await sizeHeader().trigger("click");
+    await sizeHeader().trigger("click");
+    expect(sizeHeader().text()).toBe("Size ▼");
+    w.unmount();
+    wrapper = mount(FileCommander, { attachTo: document.body, global: { provide: { "fm-context-menu": vi.fn() } } });
+    await flushPromises();
+    expect(sizeHeader().text()).toBe("Size ▼");
+    expect(wrapper.findAll(".fcp")[0].find(".fcp__h--name").text()).toBe("Name ▲");
+    await store.init("/another-root");
+    await flushPromises();
+    expect(sizeHeader().text()).toBe("Size ▼");
   });
 
   it("keeps marks across an unmount and drops the mark of a file that vanished", async () => {

@@ -1,5 +1,5 @@
 <template>
-  <div ref="root" class="fc" tabindex="-1" @keydown="onKeydown" @mousedown="onRootMouseDown">
+  <div ref="root" class="fc" tabindex="-1" @keydown="onKeydown" @paste="onPaste" @mousedown="onRootMouseDown">
     <nav v-if="narrow" class="fc__switch" aria-label="Commander panels">
       <button
         type="button"
@@ -131,6 +131,7 @@ import { Splitpanes, Pane } from "splitpanes";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useTerminalStore } from "../../../stores/terminal.js";
+import { useNotificationStore } from "../../../stores/notifications.js";
 import { findHostedPanels } from "../../../app/selectors.js";
 import { filesOwnerWorkspaceIdKey } from "../../../types/keys.js";
 import { agentTemplatesForPlatform, shellTemplatesForPlatform, type TabTemplate } from "../../../app/tab-templates.js";
@@ -148,10 +149,14 @@ import {
   commanderMarksFor,
   commanderRootMemory as rootMemory,
   HISTORY_LIMIT,
+  isAbsolutePathText,
   parentPath,
+  recallCommanderSort,
   recallHostedSelection,
   rememberCommanderRoot,
+  rememberCommanderSorts,
   rememberHostedSelection,
+  rootRelativePath,
   searchRowIndex,
   type CommanderEntry,
   type CommanderRow,
@@ -194,14 +199,13 @@ const fmCreateDir = inject<(() => void) | null>("fm-create-dir", null);
 
 const root = ref<HTMLElement | null>(null);
 
-function newPanel(path = ""): PanelState {
+function newPanel(side: number, path = ""): PanelState {
   return {
     path,
     entries: [],
     cursor: 0,
     marked: new Set(),
-    sortBy: "name",
-    sortAsc: true,
+    ...recallCommanderSort(side),
     loading: false,
     error: "",
     loadToken: 0,
@@ -210,7 +214,7 @@ function newPanel(path = ""): PanelState {
   };
 }
 
-const panels = ref<PanelState[]>([newPanel(), newPanel()]);
+const panels = ref<PanelState[]>([newPanel(0), newPanel(1)]);
 const activeIndex = ref<0 | 1>(0);
 const narrowShowsView = ref(false);
 const quickViewOpen = ref(false);
@@ -402,6 +406,51 @@ function go(index: number, path: string, focus: string | null = null, record = t
   return load(panel, focus);
 }
 
+function pathFailed(title: string, body: string) {
+  useNotificationStore().pushEphemeralToast({ title, body, kind: "error", durationMs: 6000 });
+}
+
+async function openTypedPath(index: number, text: string): Promise<void> {
+  const relative = rootRelativePath(store.rootPath, text, platform.value);
+  if (relative === null) {
+    pathFailed("Path is outside this workspace", `${text.trim()} is not under ${store.rootPath}.`);
+    return;
+  }
+  if (!relative) {
+    await go(index, "");
+    return;
+  }
+  const parent = parentPath(relative);
+  const same = (a: string, b: string) => (platform.value === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+  try {
+    const { entries } = await store.listDirectory(parent);
+    const target = (entries as CommanderEntry[]).find((entry) => same(entry.relativePath, relative));
+    if (!target) {
+      pathFailed("Path not found", `${text.trim()} does not exist.`);
+      return;
+    }
+    if (target.kind === "directory") await go(index, target.relativePath);
+    else await go(index, parentPath(target.relativePath), target.relativePath);
+  } catch (err) {
+    pathFailed("Cannot open the path", (err as Error)?.message || String(err));
+  }
+}
+
+function onPaste(event: ClipboardEvent) {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.("input, textarea, [contenteditable='true'], .monaco-editor, .fce__body, .fct")) return;
+  // Only an absolute path is taken: other clipboard text (a token, a password) must never reach a toast or the log.
+  const text = event.clipboardData?.getData("text/plain")?.trim() ?? "";
+  if (!text || /[\r\n]/.test(text) || !isAbsolutePathText(text)) return;
+  event.preventDefault();
+  void openTypedPath(activeIndex.value, text);
+}
+
+async function onPathEntered(index: number, text: string | null) {
+  if (text?.trim()) await openTypedPath(index, text);
+  focus();
+}
+
 function goUp(index: number) {
   const panel = panels.value[index];
   if (!panel.path) return;
@@ -455,7 +504,7 @@ watch(
     if (previous) remember(previous);
     if (!path) return;
     const saved = rootMemory.get(path);
-    panels.value = [newPanel(saved?.paths[0] ?? ""), newPanel(saved?.paths[1] ?? "")];
+    panels.value = [newPanel(0, saved?.paths[0] ?? ""), newPanel(1, saved?.paths[1] ?? "")];
     panels.value.forEach((panel, index) => (panel.marked = commanderMarksFor(path, index, panel.path)));
     activeIndex.value = saved?.active ?? 0;
     panels.value.forEach((panel, index) => void load(panel, saved?.cursors[index] ?? null, true));
@@ -938,6 +987,7 @@ async function compareFiles() {
 function swapPanels() {
   panels.value = [panels.value[1], panels.value[0]];
   remember();
+  rememberCommanderSorts(panels.value);
 }
 
 function handleKey(event: KeyboardEvent): boolean {
@@ -1133,6 +1183,7 @@ function onSort(index: number, column: CommanderSortKey) {
     panel.sortBy = column;
     panel.sortAsc = true;
   }
+  rememberCommanderSorts(panels.value);
 }
 
 function setPanelRef(index: number, el: unknown) {
@@ -1170,6 +1221,7 @@ function panelListeners(index: number) {
     sort: (column: CommanderSortKey) => onSort(index, column),
     "go-root": () => void go(index, ""),
     "go-up": () => goUp(index),
+    "path-entered": (text: string | null) => void onPathEntered(index, text),
     "open-terminal": (key: string) => void openTerminal(key),
     compare: () => void compareFiles(),
     "open-agent": (key: string) => void openAgent(key),
