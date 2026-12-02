@@ -48,7 +48,27 @@
         ⇄
       </button>
     </div>
-    <div class="fcp__path" :title="pathLine">{{ pathLine }}</div>
+    <input
+      v-if="pathEditing"
+      ref="pathInput"
+      v-model="pathDraft"
+      class="fcp__path fcp__path-input"
+      aria-label="Folder or file path"
+      spellcheck="false"
+      @keydown.enter.prevent="finishPathEdit(true)"
+      @keydown.escape.prevent="finishPathEdit(false)"
+      @blur="finishPathEdit(false)"
+    />
+    <div
+      v-else
+      class="fcp__path"
+      data-role="path-line"
+      :title="`${pathLine}
+Click to type or paste a folder or file path`"
+      @click="startPathEdit"
+    >
+      {{ pathLine }}
+    </div>
     <div class="fcp__header">
       <button type="button" class="fcp__h fcp__h--name" @click="$emit('sort', 'name')">
         Name{{ indicator("name") }}
@@ -150,7 +170,7 @@ const props = defineProps<{
   agentKey?: string;
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   (e: "open-agent", key: string): void;
   (e: "open-terminal", key: string): void;
   (e: "activate"): void;
@@ -160,12 +180,29 @@ defineEmits<{
   (e: "sort", key: CommanderSortKey): void;
   (e: "go-root"): void;
   (e: "go-up"): void;
+  (e: "path-entered", text: string | null): void;
   (e: "compare"): void;
 }>();
 
 const store = useFileManagerStore();
 const appStore = useAppStore();
 const body = ref<HTMLElement | null>(null);
+const pathInput = ref<HTMLInputElement | null>(null);
+const pathEditing = ref(false);
+const pathDraft = ref("");
+
+async function startPathEdit() {
+  pathDraft.value = runtimeAbsolutePath(store.rootPath, props.path, appStore.payload?.meta?.platform || "");
+  pathEditing.value = true;
+  await nextTick();
+  pathInput.value?.select();
+}
+
+function finishPathEdit(accept: boolean) {
+  if (!pathEditing.value) return;
+  pathEditing.value = false;
+  emit("path-entered", accept ? pathDraft.value : null);
+}
 
 function onRowDragStart(row: CommanderRow, event: DragEvent) {
   const dragged = props.marked.has(row.key)
@@ -326,6 +363,16 @@ defineExpose({ pageSize });
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.fcp__path:not(.fcp__path-input) {
+  cursor: text;
+}
+
+.fcp__path-input {
+  border: 1px solid var(--accent);
+  outline: none;
+  font-family: inherit;
 }
 
 .fcp--active .fcp__path {

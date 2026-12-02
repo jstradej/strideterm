@@ -16,6 +16,54 @@ export interface CommanderRow {
 
 export type CommanderSortKey = "name" | "ext" | "size" | "modified";
 
+export interface CommanderSort {
+  sortBy: CommanderSortKey;
+  sortAsc: boolean;
+}
+
+const SORT_KEY = "files.commanderSort";
+const SORT_KEYS: readonly string[] = ["name", "ext", "size", "modified"];
+
+// Per side, not per root: a column picked once should stay in every workspace, as in a two-panel commander.
+export function recallCommanderSort(side: number): CommanderSort {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SORT_KEY) || "[]")?.[side];
+    if (SORT_KEYS.includes(saved?.sortBy)) return { sortBy: saved.sortBy, sortAsc: saved.sortAsc !== false };
+  } catch {
+    // UI-state persistence is best effort
+  }
+  return { sortBy: "name", sortAsc: true };
+}
+
+export function rememberCommanderSorts(sorts: CommanderSort[]) {
+  try {
+    localStorage.setItem(SORT_KEY, JSON.stringify(sorts.map(({ sortBy, sortAsc }) => ({ sortBy, sortAsc }))));
+  } catch {
+    // UI-state persistence is best effort
+  }
+}
+
+/**
+ * The root-relative form of a typed or pasted path ("" is the root itself), or null when it does not lie under the
+ * root. A relative path is taken from the root. Windows paths compare without case.
+ */
+export function rootRelativePath(root: string, input: string, platform: string): string | null {
+  const unquoted = input.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const segments = (path: string) =>
+    path
+      .replace(/\\/g, "/")
+      .split("/")
+      .filter((part) => part && part !== ".");
+  const absolute = /^([a-zA-Z]:)?[\\/]/.test(unquoted);
+  const rootParts = segments(root);
+  const parts = segments(unquoted);
+  if (parts.includes("..")) return null;
+  if (!absolute) return parts.join("/");
+  const same = (a: string, b: string) => (platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+  if (parts.length < rootParts.length || !rootParts.every((part, i) => same(part, parts[i]))) return null;
+  return parts.slice(rootParts.length).join("/");
+}
+
 export function parentPath(path: string): string {
   return path.split("/").filter(Boolean).slice(0, -1).join("/");
 }
