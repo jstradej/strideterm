@@ -14,6 +14,16 @@ vi.mock("../../composables/useAgentUsage.js", () => ({
   useAgentUsage: () => ({ entries: ref(state.entries), loading: ref(state.loading), error: ref(state.error) }),
 }));
 
+async function hover(target: { trigger(event: string): Promise<void> }): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    await target.trigger("mouseenter");
+    await vi.advanceTimersByTimeAsync(500);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("UsageStatusBar", () => {
   it("summarizes Claude and Codex with actual use and even-pace marker, then emits open", async () => {
     const now = Date.now();
@@ -69,6 +79,27 @@ describe("UsageStatusBar", () => {
     expect(rows[1]?.get(".usage-status-bar__credits").text()).toBe("3× reset");
     expect(rows[0]?.find(".usage-status-bar__credits").exists()).toBe(false);
     expect(wrapper.attributes("aria-label")).toContain("3 resets available");
+    wrapper.unmount();
+  });
+
+  it("marks a kept reading with its age when the latest check failed", () => {
+    const now = Date.now();
+    const checkedAt = now - 61.5 * 60_000;
+    state.entries = [
+      {
+        provider: "claude",
+        checkedAt,
+        refreshError: "Could not read usage from the CLI.",
+        windows: [{ label: "5-hour", usedPercent: 19, durationMinutes: 300, resetsAt: checkedAt + 4 * 3_600_000 }],
+      },
+    ];
+    state.loading = false;
+    const wrapper = mount(UsageStatusBar);
+    expect(wrapper.get(".usage-status-bar__stale").text()).toBe("1h 2m ago");
+    expect(wrapper.text()).toContain("19%");
+    expect(wrapper.attributes("aria-label")).toContain(
+      "Last reading from 1h 2m ago. Could not read usage from the CLI.",
+    );
     wrapper.unmount();
   });
 
@@ -197,7 +228,7 @@ describe("UsageStatusBar", () => {
     state.loading = false;
     const wrapper = mount(UsageStatusBar, { attachTo: document.body });
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
-    await wrapper.get(".usage-status-bar__provider").trigger("mouseenter");
+    await hover(wrapper.get(".usage-status-bar__provider"));
     const tip = document.body.querySelector('[role="tooltip"]')!;
     expect(tip.textContent).toContain("Claude · Weekly");
     expect(tip.textContent).toContain("Used so far 5%");
@@ -216,7 +247,7 @@ describe("UsageStatusBar", () => {
   it("explains the legend once from the Usage label", async () => {
     state.entries = [{ provider: "claude", checkedAt: Date.now(), windows: [{ label: "Weekly", usedPercent: 30 }] }];
     const wrapper = mount(UsageStatusBar, { attachTo: document.body });
-    await wrapper.get(".usage-status-bar__label").trigger("mouseenter");
+    await hover(wrapper.get(".usage-status-bar__label"));
     const text = document.body.querySelector('[role="tooltip"]')!.textContent;
     expect(text).toContain("Solid: used so far");
     expect(text).toContain("Faint:");
@@ -237,7 +268,7 @@ describe("UsageStatusBar", () => {
     const wrapper = mount(UsageStatusBar, { attachTo: document.body });
     expect(wrapper.get(".usage-status-bar__credits").classes()).toContain("usage-status-bar__credits--soon");
     expect(wrapper.attributes("aria-label")).toContain("1 expires in 5h");
-    await wrapper.findAll(".usage-status-bar__provider")[1]!.trigger("mouseenter");
+    await hover(wrapper.findAll(".usage-status-bar__provider")[1]!);
     const tip = document.body.querySelector('[role="tooltip"]')!;
     expect(tip.textContent).toContain("1 expires in 5h");
     expect(tip.querySelectorAll(".usage-tip__expiries li")).toHaveLength(2);

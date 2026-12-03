@@ -3,7 +3,7 @@
     ref="root"
     class="usage-tip"
     :aria-describedby="visible ? tipId : undefined"
-    @mouseenter="open"
+    @mouseenter="scheduleOpen"
     @mouseleave="scheduleClose"
     @focusin="open"
     @focusout="scheduleClose"
@@ -121,6 +121,8 @@ import {
 import { formatQuotaPercent } from "../../../lib/usage-pace.js";
 
 const MAX_EXPIRIES = 8;
+// A pointer only passing over the panel must not cover it; keyboard focus still opens at once.
+const HOVER_OPEN_DELAY_MS = 500;
 const tipId = `usage-tip-${Math.random().toString(36).slice(2)}`;
 const props = withDefaults(
   defineProps<{
@@ -147,6 +149,7 @@ const visible = ref(false);
 const placed = ref(false);
 const coords = ref({ top: 0, left: 0 });
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
+let openTimer: ReturnType<typeof setTimeout> | undefined;
 
 const style = computed(() => ({
   top: `${coords.value.top}px`,
@@ -176,7 +179,22 @@ function place(): void {
   placed.value = true;
 }
 
+function scheduleOpen(): void {
+  cancelClose();
+  if (visible.value || openTimer) return;
+  openTimer = setTimeout(() => {
+    openTimer = undefined;
+    open();
+  }, HOVER_OPEN_DELAY_MS);
+}
+
+function cancelOpen(): void {
+  if (openTimer) clearTimeout(openTimer);
+  openTimer = undefined;
+}
+
 function open(): void {
+  cancelOpen();
   cancelClose();
   if (visible.value || (!props.info && !props.help && !props.legend)) return;
   if (window.matchMedia?.("(pointer: coarse)").matches) return;
@@ -207,6 +225,7 @@ function cancelClose(): void {
 }
 
 function scheduleClose(): void {
+  cancelOpen();
   cancelClose();
   closeTimer = setTimeout(() => {
     if (!props.forceOpen) close();
@@ -227,6 +246,7 @@ watch(
   },
 );
 onBeforeUnmount(() => {
+  cancelOpen();
   cancelClose();
   close();
 });

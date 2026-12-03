@@ -42,7 +42,10 @@
           <span class="usage-status-bar__dot" aria-hidden="true" />
           <span class="usage-status-bar__intent">{{ row.intent }}</span>
         </span>
-        <span v-if="row.resetsAt !== undefined || row.credits" class="usage-status-bar__meta">
+        <span v-if="row.resetsAt !== undefined || row.credits || row.staleAge" class="usage-status-bar__meta">
+          <span v-if="row.staleAge" class="usage-status-bar__stale" title="Last reading; the latest check failed"
+            >{{ row.staleAge }} ago</span
+          >
           <span v-if="row.resetsAt !== undefined" class="usage-status-bar__reset" title="Resets in">{{
             countdown(row.resetsAt, now)
           }}</span>
@@ -73,6 +76,7 @@ import {
   PACE_LABEL,
   clampPercent,
   countdown,
+  formatDuration,
   resetCreditHeadline,
   soonestCreditExpiry,
   toneColor,
@@ -98,6 +102,8 @@ interface BarRow {
   credits?: number;
   creditExpiries: number[];
   hasAlternate?: boolean;
+  /** How old a kept reading is, when the latest check failed. */
+  staleAge?: string;
   chartLabel: string;
   tooltip: UsageTooltipInfo;
 }
@@ -164,6 +170,8 @@ const displayRows = computed<BarRow[]>(() => {
     const creditExpiries = entry?.resetCredits?.expiresAt ?? [];
     const creditSoon = credits ? soonestCreditExpiry({ expiresAt: creditExpiries }, now.value) : undefined;
     const projectedEnd = pace.projectedUsedPercent !== undefined ? clampPercent(pace.projectedUsedPercent) : undefined;
+    const staleAge = entry?.refreshError ? formatDuration(now.value - entry.checkedAt) : undefined;
+    const staleNote = staleAge ? `Last reading from ${staleAge} ago. ${entry!.refreshError}` : undefined;
     return {
       provider,
       name,
@@ -177,10 +185,12 @@ const displayRows = computed<BarRow[]>(() => {
       ...(window.resetsAt !== undefined ? { resetsAt: window.resetsAt } : {}),
       ...(credits ? { credits } : {}),
       creditExpiries,
-      chartLabel: `${name} ${period}, ${percent} used. ${evenPace}${credits ? ` ${resetCreditHeadline(credits)}.` : ""}${creditSoon ? ` ${creditSoon.count} expires in ${countdown(creditSoon.at, now.value)}.` : ""}`,
+      ...(staleAge ? { staleAge } : {}),
+      chartLabel: `${staleNote ? `${staleNote} ` : ""}${name} ${period}, ${percent} used. ${evenPace}${credits ? ` ${resetCreditHeadline(credits)}.` : ""}${creditSoon ? ` ${creditSoon.count} expires in ${countdown(creditSoon.at, now.value)}.` : ""}`,
       tooltip: {
         title: `${name} · ${period}`,
         tone: toneForState(pace.state),
+        ...(staleNote ? { note: staleNote } : {}),
         used: window.usedPercent,
         ...(projectedEnd !== undefined ? { projectedEnd } : {}),
         ...(target !== undefined ? { pace: target } : {}),
@@ -350,6 +360,11 @@ const accessibleSummary = computed(() => {
   border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
   border-radius: 99px;
   font-size: 10px;
+}
+.usage-status-bar__stale {
+  color: var(--status-paused);
+  font-size: 10px;
+  white-space: nowrap;
 }
 .usage-status-bar__credits--soon {
   border-color: var(--status-paused);

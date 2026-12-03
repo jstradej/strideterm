@@ -4,8 +4,11 @@ import { useAppStore } from "../stores/app.js";
 import { useAgentUsageSettings } from "./useAgentUsageSettings.js";
 import type { AgentUsage } from "../../electron/shared/agent-usage.js";
 
+/** `refreshError` marks a reading kept after a refresh failed; its `checkedAt` stays the time of that reading. */
+export type ShownAgentUsage = AgentUsage & { refreshError?: string };
+
 let refreshMs = 5 * 60_000;
-const entries = ref<AgentUsage[]>([]);
+const entries = ref<ShownAgentUsage[]>([]);
 const loading = ref(false);
 const error = ref("");
 const accountCheckedAt = computed(() =>
@@ -35,23 +38,44 @@ function clearTimers(): void {
   resetTimer = undefined;
 }
 
-function currentWindows(snapshot: AgentUsage[]): AgentUsage[] {
+function currentWindows(snapshot: ShownAgentUsage[]): ShownAgentUsage[] {
   const now = Date.now();
   const current = (windows: AgentUsage["windows"]) =>
     windows.filter((window) => window.resetsAt === undefined || window.resetsAt > now);
-  return snapshot.map((entry) => ({
-    ...entry,
-    windows: current(entry.windows),
-    ...(entry.otherAccounts
-      ? {
-          otherAccounts: entry.otherAccounts.map((account) =>
-            account.status === "separate-login" && account.windows
-              ? { ...account, windows: current(account.windows) }
-              : account,
-          ),
-        }
-      : {}),
-  }));
+  return snapshot.map(({ refreshError, ...entry }) => {
+    const windows = current(entry.windows);
+    // Once every kept window has reset, the old reading says nothing about now.
+    if (refreshError && !windows.length) return { ...entry, windows, unavailable: refreshError };
+    return {
+      ...entry,
+      ...(refreshError ? { refreshError } : {}),
+      windows,
+      ...(entry.otherAccounts
+        ? {
+            otherAccounts: entry.otherAccounts.map((account) =>
+              account.status === "separate-login" && account.windows
+                ? { ...account, windows: current(account.windows) }
+                : account,
+            ),
+          }
+        : {}),
+    };
+  });
+}
+
+/** Claude and Codex keep their last good reading, marked with why the refresh failed, instead of going blank. */
+function keepLastReading(previous: ShownAgentUsage[], next: AgentUsage[], fallbackError: string): ShownAgentUsage[] {
+  return next.map((entry) => {
+    if (entry.provider === "gemini" || entry.windows.length) return entry;
+    const last = previous.find((item) => item.provider === entry.provider && item.windows.length);
+    if (!last) return entry;
+    const { unavailable, otherAccounts } = entry;
+    return {
+      ...last,
+      ...(otherAccounts ? { otherAccounts } : {}),
+      refreshError: unavailable ?? fallbackError,
+    };
+  });
 }
 
 function scheduleReset(snapshot: AgentUsage[]): void {
@@ -105,15 +129,19 @@ export function useAgentUsage() {
       try {
         const result = force ? await readUsageBound(requestedSession, true) : await readUsageBound(requestedSession);
         if (requestGeneration !== generation) return;
-        entries.value = currentWindows(result);
+        entries.value = currentWindows(keepLastReading(entries.value, result, "The CLI returned no usage."));
         scheduleReset(entries.value);
       } catch (cause) {
         if (requestGeneration !== generation) return;
-        entries.value = [];
-        if (resetTimer) clearTimeout(resetTimer);
-        resetTimer = undefined;
         error.value =
           cause instanceof Error ? `Could not read provider usage: ${cause.message}` : "Could not read provider usage.";
+        const refreshError = error.value;
+        entries.value = currentWindows(
+          entries.value
+            .filter((entry) => entry.provider !== "gemini" && entry.windows.length)
+            .map((entry) => ({ ...entry, refreshError })),
+        ).filter((entry) => entry.refreshError);
+        scheduleReset(entries.value);
       }
     })();
     inFlight = request;

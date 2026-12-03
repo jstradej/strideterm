@@ -18,9 +18,30 @@
       >
     </div>
 
+    <p v-if="entry.refreshError" class="usage-card__stale" role="status">
+      Showing the last reading, from {{ formatDuration(now - entry.checkedAt) }} ago ({{
+        formatMoment(entry.checkedAt, now)
+      }}). {{ entry.refreshError }}
+    </p>
     <p v-if="entry.unavailable" class="usage-card__note" role="status">{{ entry.unavailable }}</p>
     <p v-else-if="!selected" class="usage-card__note" role="status">No usage windows were returned.</p>
     <template v-else>
+      <div v-if="items.length > 1" class="usage-switch" role="group" aria-label="Usage window shown below">
+        <button
+          v-for="item in items"
+          :key="item.displayName"
+          type="button"
+          class="usage-switch__btn"
+          :class="{ 'usage-switch__btn--on': item === selected }"
+          :style="{ '--c': toneColor(item.tone) }"
+          :aria-pressed="item === selected"
+          @click="pinned = item.displayName"
+        >
+          <i class="usage-switch__dot" aria-hidden="true" />
+          <span class="usage-switch__name">{{ item.displayName }}</span>
+          <span class="usage-switch__v">{{ approx }}{{ formatQuotaPercent(item.window.usedPercent) }}</span>
+        </button>
+      </div>
       <div class="usage-card__stats">
         <UsageStatusTooltip class="usage-stat" tabindex="0" :help="statHelp.used" :now="now">
           <span class="usage-stat__v"
@@ -89,10 +110,14 @@
           :key="`${entry.provider}-${item.displayName}`"
           class="usage-row"
           tabindex="0"
+          role="button"
           :style="{ '--c': toneColor(item.tone) }"
           :info="rowInfo(item)"
           :now="now"
           foot=""
+          @click="pinned = item.displayName"
+          @keydown.enter.prevent="pinned = item.displayName"
+          @keydown.space.prevent="pinned = item.displayName"
         >
           <span class="usage-row__name">{{ item.displayName }}</span>
           <UsageMeter
@@ -112,13 +137,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
-import type { AgentUsage } from "../../../../electron/shared/agent-usage.js";
+import { computed, ref } from "vue";
+import type { ShownAgentUsage } from "../../../composables/useAgentUsage.js";
 import {
   PACE_LABEL,
   adviceText,
   clampPercent,
   countdown,
+  formatDuration,
   formatMoment,
   formatTime,
   paceHelp,
@@ -137,11 +163,16 @@ import UsageMeter from "./UsageMeter.vue";
 import UsageResetCredits from "./UsageResetCredits.vue";
 import UsageStatusTooltip from "./UsageStatusTooltip.vue";
 
-const props = defineProps<{ entry: AgentUsage; now: number; geminiSourceText: string }>();
+const props = defineProps<{ entry: ShownAgentUsage; now: number; geminiSourceText: string }>();
 
 const presentation = computed(() => presentProvider(props.entry));
-const selected = computed(() => presentation.value.selected);
-const secondary = computed(() => presentation.value.secondary);
+/** The window the user clicked; the automatic pick applies until then, or once that window is gone. */
+const pinned = ref<string>();
+const items = computed(() => presentation.value.items);
+const selected = computed(
+  () => items.value.find((item) => item.displayName === pinned.value) ?? presentation.value.selected,
+);
+const secondary = computed(() => items.value.filter((item) => item !== selected.value));
 const approx = computed(() => (props.entry.provider === "gemini" ? "≈" : ""));
 const showChart = computed(() => props.entry.provider !== "gemini" && selected.value?.pace?.elapsedPercent != null);
 const hasProjection = computed(() => selected.value?.pace?.projectedUsedPercent != null);
@@ -293,6 +324,43 @@ function percentNumber(value: number): string {
   border-radius: 50%;
   background: var(--c);
 }
+.usage-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.usage-switch__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.usage-switch__btn:hover {
+  color: var(--text);
+}
+.usage-switch__btn--on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+.usage-switch__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c);
+}
+.usage-switch__v {
+  font-family: var(--usage-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
 .usage-card__stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -357,6 +425,14 @@ function percentNumber(value: number): string {
 .usage-legend__even i {
   border-top-color: var(--muted);
 }
+.usage-card__stale {
+  margin: 0;
+  padding: 5px 8px;
+  border-left: 2px solid var(--status-paused);
+  background: color-mix(in srgb, var(--status-paused) 10%, transparent);
+  font-size: 11px;
+  line-height: 1.45;
+}
 .usage-card__advice,
 .usage-card__note {
   margin: 0;
@@ -380,6 +456,7 @@ function percentNumber(value: number): string {
   cursor: pointer;
 }
 .usage-row {
+  cursor: pointer;
   display: grid;
   grid-template-columns: minmax(56px, 84px) minmax(0, 1fr) 42px 52px;
   align-items: center;
@@ -402,6 +479,9 @@ function percentNumber(value: number): string {
   color: var(--text);
 }
 @media (pointer: coarse) {
+  .usage-switch__btn {
+    min-height: 44px;
+  }
   .usage-card__more summary {
     display: flex;
     align-items: center;

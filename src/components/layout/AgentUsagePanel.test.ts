@@ -264,7 +264,7 @@ describe("AgentUsagePanel", () => {
     wrapper.unmount();
   });
 
-  it("avoids displaying rounded endpoints and clears stale usage after a failed refresh", async () => {
+  it("avoids displaying rounded endpoints and keeps the last usage, marked, after a failed refresh", async () => {
     readAgentUsage
       .mockResolvedValueOnce([
         {
@@ -283,8 +283,9 @@ describe("AgentUsagePanel", () => {
     expect(wrapper.text()).toContain(">99%");
     await wrapper.get(".agent-usage__refresh").trigger("click");
     await flushPromises();
-    expect(wrapper.text()).toContain("Could not read provider usage: connection lost");
-    expect(wrapper.text()).not.toContain("Short");
+    expect(wrapper.get('[role="alert"]').text()).toBe("Could not read provider usage: connection lost");
+    expect(wrapper.get(".usage-card__stale").text()).toContain("Showing the last reading");
+    expect(wrapper.text()).toContain("Short");
     wrapper.unmount();
   });
 
@@ -309,6 +310,10 @@ describe("AgentUsagePanel", () => {
   describe("tooltips", () => {
     const DAY = 24 * 60 * 60_000;
     const tooltip = () => document.body.querySelector('[role="tooltip"]');
+    const hover = async (target: { trigger(event: string): Promise<void> }) => {
+      await target.trigger("mouseenter");
+      await vi.advanceTimersByTimeAsync(500);
+    };
     afterEach(() => {
       document.body.innerHTML = "";
     });
@@ -349,11 +354,73 @@ describe("AgentUsagePanel", () => {
       wrapper.unmount();
     });
 
+    it("switches the shown window from the switcher and from an other-window row", async () => {
+      const wrapper = await mountClaude();
+      const label = () => wrapper.get(".usage-stat__l").text();
+      const pressed = () => wrapper.get('.usage-switch [aria-pressed="true"]').text();
+      expect(label()).toBe("Weekly used");
+      expect(pressed()).toContain("Weekly");
+      expect(wrapper.findAll(".usage-switch button").map((button) => button.text())).toEqual([
+        expect.stringContaining("Weekly"),
+        expect.stringContaining("5-hour"),
+      ]);
+
+      await wrapper.get(".usage-row").trigger("click");
+      expect(label()).toBe("5-hour used");
+      expect(pressed()).toContain("5-hour");
+      expect(wrapper.get(".usage-row__name").text()).toBe("Weekly");
+
+      await wrapper.get(".usage-row").trigger("keydown", { key: "Enter" });
+      expect(label()).toBe("Weekly used");
+
+      await wrapper.findAll(".usage-switch button")[1]!.trigger("click");
+      expect(label()).toBe("5-hour used");
+      wrapper.unmount();
+    });
+
+    it("falls back to the automatic window once the picked one is gone", async () => {
+      const wrapper = await mountClaude();
+      await wrapper.findAll(".usage-switch button")[1]!.trigger("click");
+      expect(wrapper.get(".usage-stat__l").text()).toBe("5-hour used");
+
+      const checkedAt = Date.now();
+      readAgentUsage.mockResolvedValue([
+        {
+          provider: "claude",
+          checkedAt,
+          windows: [{ label: "Weekly", usedPercent: 41, durationMinutes: 7 * 1440, resetsAt: checkedAt + 4 * DAY }],
+        },
+      ]);
+      await wrapper.get(".agent-usage__refresh").trigger("click");
+      await flushPromises();
+      expect(wrapper.get(".usage-stat__l").text()).toBe("Weekly used");
+      expect(wrapper.find(".usage-switch").exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it("labels a kept reading with its age and why the refresh failed", async () => {
+      const wrapper = await mountClaude();
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      readAgentUsage.mockResolvedValue([
+        { provider: "claude", checkedAt: Date.now(), windows: [], unavailable: "Could not read usage from the CLI." },
+      ]);
+      await wrapper.get(".agent-usage__refresh").trigger("click");
+      await flushPromises();
+      const notice = wrapper.get(".usage-card__stale").text();
+      expect(notice).toContain("Showing the last reading, from 1h ago");
+      expect(notice).toContain("Could not read usage from the CLI.");
+      expect(wrapper.get(".usage-stat__l").text()).toBe("Weekly used");
+      wrapper.unmount();
+    });
+
     it("explains the status pill and how pace is computed", async () => {
       const wrapper = await mountClaude();
       const pill = wrapper.get(".usage-card__pill");
       expect(pill.attributes("tabindex")).toBe("0");
       await pill.trigger("mouseenter");
+      await vi.advanceTimersByTimeAsync(400);
+      expect(tooltip()).toBeNull();
+      await vi.advanceTimersByTimeAsync(100);
       const text = tooltip()!.textContent!;
       expect(text).toContain("Use more Claude");
       expect(text).toContain("there is room to spend more");
@@ -364,7 +431,7 @@ describe("AgentUsagePanel", () => {
     it("explains the stat blocks", async () => {
       const wrapper = await mountClaude();
       const stats = wrapper.findAll(".usage-stat");
-      await stats[0]!.trigger("mouseenter");
+      await hover(stats[0]!);
       expect(tooltip()!.textContent).toContain("share of this window's quota used so far");
       await stats[0]!.trigger("mouseleave");
       vi.advanceTimersByTime(150);
@@ -376,7 +443,7 @@ describe("AgentUsagePanel", () => {
 
     it("explains the chart lines", async () => {
       const wrapper = await mountClaude();
-      await wrapper.get(".usage-card__chart").trigger("mouseenter");
+      await hover(wrapper.get(".usage-card__chart"));
       const text = tooltip()!.textContent!;
       expect(text).toContain("How to read the chart");
       expect(text).toContain("straight line from the window start");
@@ -388,7 +455,7 @@ describe("AgentUsagePanel", () => {
 
     it("lists the credit marker in the chart tooltip when a credit expires within the window", async () => {
       const wrapper = await mountClaude({ resetCredits: { available: 1, expiresAt: [Date.now() + 2 * DAY] } });
-      await wrapper.get(".usage-card__chart").trigger("mouseenter");
+      await hover(wrapper.get(".usage-card__chart"));
       expect(tooltip()!.textContent).toContain("A reset credit expires at this point.");
       wrapper.unmount();
     });
@@ -409,7 +476,7 @@ describe("AgentUsagePanel", () => {
       ]);
       const wrapper = mount(AgentUsagePanel, { attachTo: document.body });
       await flushPromises();
-      await wrapper.get(".agent-usage__next-task .usage-tip").trigger("mouseenter");
+      await hover(wrapper.get(".agent-usage__next-task .usage-tip"));
       const text = tooltip()!.textContent!;
       expect(text).toContain("Why Codex?");
       expect(text).toContain("Claude Code has used up its Weekly quota");
@@ -422,7 +489,7 @@ describe("AgentUsagePanel", () => {
         windows: [{ label: "Weekly", usedPercent: 95, durationMinutes: 7 * 1440, resetsAt: Date.now() + 3 * DAY }],
         resetCredits: { available: 1, expiresAt: [Date.now() + DAY] },
       });
-      await wrapper.get(".usage-resets__head").trigger("mouseenter");
+      await hover(wrapper.get(".usage-resets__head"));
       expect(tooltip()!.textContent).toContain("clears this account's used quota once");
       await wrapper.get(".usage-resets__head").trigger("mouseleave");
       vi.advanceTimersByTime(150);

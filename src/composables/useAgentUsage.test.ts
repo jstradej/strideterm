@@ -213,6 +213,89 @@ describe("useAgentUsage", () => {
     }
   });
 
+  describe("a failed refresh", () => {
+    const HOUR = 60 * 60_000;
+    let shown: ReturnType<typeof useAgentUsage>["entries"];
+    const Probe = defineComponent({
+      setup() {
+        const usage = useAgentUsage();
+        shown = usage.entries;
+        return () => h("button", { onClick: () => void usage.refresh() }, "Refresh");
+      },
+    });
+    const good = (checkedAt: number) => [
+      {
+        provider: "claude",
+        checkedAt,
+        windows: [{ label: "5-hour", usedPercent: 19, durationMinutes: 300, resetsAt: checkedAt + 3 * HOUR }],
+      },
+      { provider: "codex", checkedAt, windows: [], unavailable: "Codex is not signed in." },
+    ];
+
+    it("keeps the last reading of a provider whose CLI read failed, with the reason", async () => {
+      const firstAt = Date.now();
+      readAgentUsage.mockResolvedValueOnce(good(firstAt));
+      const wrapper = mount(Probe);
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(HOUR);
+      readAgentUsage.mockResolvedValueOnce([
+        { provider: "claude", checkedAt: Date.now(), windows: [], unavailable: "Could not read usage from the CLI." },
+        { provider: "codex", checkedAt: Date.now(), windows: [], unavailable: "Codex is not signed in." },
+      ]);
+      await wrapper.get("button").trigger("click");
+      await flushPromises();
+      const claude = shown.value.find((entry) => entry.provider === "claude")!;
+      expect(claude).toMatchObject({ checkedAt: firstAt, refreshError: "Could not read usage from the CLI." });
+      expect(claude.windows).toHaveLength(1);
+      expect(claude.unavailable).toBeUndefined();
+      expect(shown.value.find((entry) => entry.provider === "codex")).toMatchObject({
+        unavailable: "Codex is not signed in.",
+      });
+      expect(shown.value.find((entry) => entry.provider === "codex")?.refreshError).toBeUndefined();
+
+      readAgentUsage.mockResolvedValueOnce(good(Date.now()));
+      await wrapper.get("button").trigger("click");
+      await flushPromises();
+      expect(shown.value.find((entry) => entry.provider === "claude")?.refreshError).toBeUndefined();
+      wrapper.unmount();
+    });
+
+    it("keeps the last readings when the whole request fails", async () => {
+      const firstAt = Date.now();
+      readAgentUsage.mockResolvedValueOnce(good(firstAt));
+      const wrapper = mount(Probe);
+      await flushPromises();
+      readAgentUsage.mockRejectedValueOnce(new Error("Desktop bridge disconnected"));
+      await wrapper.get("button").trigger("click");
+      await flushPromises();
+      expect(shown.value).toHaveLength(1);
+      expect(shown.value[0]).toMatchObject({
+        provider: "claude",
+        checkedAt: firstAt,
+        refreshError: "Could not read provider usage: Desktop bridge disconnected",
+      });
+      wrapper.unmount();
+    });
+
+    it("stops showing a kept reading once its windows have reset", async () => {
+      readAgentUsage.mockResolvedValueOnce(good(Date.now()));
+      const wrapper = mount(Probe);
+      await flushPromises();
+      readAgentUsage.mockResolvedValue([
+        { provider: "claude", checkedAt: Date.now(), windows: [], unavailable: "Could not read usage from the CLI." },
+      ]);
+      await wrapper.get("button").trigger("click");
+      await flushPromises();
+      expect(shown.value[0]?.refreshError).toBeDefined();
+      await vi.advanceTimersByTimeAsync(3 * HOUR);
+      await wrapper.get("button").trigger("click");
+      await flushPromises();
+      expect(shown.value[0]).toMatchObject({ windows: [], unavailable: "Could not read usage from the CLI." });
+      expect(shown.value[0]?.refreshError).toBeUndefined();
+      wrapper.unmount();
+    });
+  });
+
   describe("usage settings", () => {
     const setSettings = (agentUsage?: Record<string, unknown>) => {
       (reactiveState as Record<string, unknown>).payload = { appState: { settings: { agentUsage } } };

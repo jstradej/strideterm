@@ -105,6 +105,8 @@ export interface PresentedWindow {
 }
 
 export interface ProviderPresentation {
+  /** Every window, in the provider's order. */
+  items: PresentedWindow[];
   selected?: PresentedWindow;
   secondary: PresentedWindow[];
 }
@@ -128,7 +130,7 @@ export function presentProvider(entry: AgentUsage): ProviderPresentation {
   const items = entry.windows.map((window) => presentWindow(entry, window));
   const raw = entry.provider === "gemini" ? undefined : selectPacingWindow(entry.windows, entry.checkedAt);
   const selected = raw ? items.find((item) => item.window === raw.window) : items[0];
-  return { selected, secondary: items.filter((item) => item !== selected) };
+  return { items, selected, secondary: items.filter((item) => item !== selected) };
 }
 
 /** Short title for a status pill, naming the provider and the scope when there is one. */
