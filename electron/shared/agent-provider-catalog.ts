@@ -78,7 +78,8 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     inspectionIsolation: "permission-gated",
     effortLevels: [],
     // Per ai.google.dev/gemini-api/docs/models (checked 2026-11-29). Gemini 4 is
-    // left out: geminicli.com says Gemini CLI is not optimized for Gemini 4 Argon.
+    // left out: Gemini CLI says it is not optimized for Gemini 4 and points to
+    // Antigravity CLI; no gemini-4 id in its model list up to 0.73.0 (checked 2026-12-03).
     // Dropped: 2.5 Pro (deprecated; routed to 3.8 Flash from 2026-12-01).
     models: [
       { id: "", name: "Default", suggestedRole: null },
@@ -97,7 +98,8 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     // Per GitHub's supported-models reference and `copilot help config` (checked 2026-11-05). Fable needs an
     // enterprise administrator to enable it. Fable 5.2 (checked 2026-11-11): GitHub names no CLI id; this one
     // is models.dev's github-copilot entry, in the same form as the others. GPT-6.2 Astra / Sol: GitHub's
-    // reference lists them, ids per models.dev's github-copilot entry (checked 2026-11-29).
+    // reference lists them, ids per models.dev's github-copilot entry (checked 2026-11-29). Gemini 4 Argon:
+    // GitHub's changelog of 2026-10-13 lists it for Copilot CLI, id per models.dev (checked 2026-12-03).
     models: [
       { id: "", name: "Default", suggestedRole: null },
       { id: "claude-opus-5.5", name: "Claude Opus 5.5", suggestedRole: "judge" },
@@ -109,6 +111,7 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
       { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "gpt-6-astra", name: "GPT-6 Astra", suggestedRole: null },
       { id: "gpt-6-luna", name: "GPT-6 Luna", suggestedRole: null },
+      { id: "gemini-4-argon", name: "Gemini 4 Argon", suggestedRole: null },
       { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", suggestedRole: null },
     ],
   },
@@ -121,7 +124,7 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     effortLevels: [],
     models: [
       { id: "default", name: "Default", suggestedRole: null },
-      // Ids per models.dev, the catalog OpenCode reads (checked 2026-11-29).
+      // Ids per models.dev, the catalog OpenCode reads (checked 2026-11-29; Gemini 4 Argon 2026-12-03).
       { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", suggestedRole: "judge" },
       { id: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5", suggestedRole: "worker" },
       { id: "anthropic/claude-fable-5-2", name: "Claude Fable 5.2", suggestedRole: null },
@@ -131,6 +134,7 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
       { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "openai/gpt-6.1-terra", name: "GPT-6.1 Terra", suggestedRole: null },
       { id: "openai/gpt-6-astra", name: "GPT-6 Astra", suggestedRole: null },
+      { id: "google/gemini-4-argon", name: "Gemini 4 Argon", suggestedRole: null },
       { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", suggestedRole: null },
     ],
   },
