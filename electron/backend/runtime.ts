@@ -992,6 +992,18 @@ export async function createRuntime({
     createReviewBridgeStoreImpl(reviewBridgeRoot),
   ]);
 
+  // A draft publish this runtime claimed before it last stopped never got its
+  // outcome recorded; release it (as failed, with a reason) before anything
+  // can publish again. Best effort: a failure here must not stop the app.
+  try {
+    const interrupted = (await reviewBridgeStore.recoverInterruptedPublishes?.()) || 0;
+    if (interrupted) log.warn("review bridge: interrupted draft publishes marked failed", { count: interrupted });
+  } catch (error) {
+    log.error("review bridge: interrupted draft publishes could not be recovered", {
+      err: (error as Error)?.message || String(error),
+    });
+  }
+
   // The remote-access master token lives in the credential store; the state file carries "". Adopt it
   // into the in-memory settings (what the remote server and the payload read) — or, for an install
   // that still has it in the state file, move it across — before anything else reads the settings.

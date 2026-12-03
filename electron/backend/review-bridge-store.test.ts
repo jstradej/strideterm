@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { createReviewBridgeStore } from "./review-bridge-store.js";
 
 const tempPaths: string[] = [];
@@ -574,6 +574,155 @@ describe("review bridge store — inline anchors after a history rewrite", () =>
     });
 
     expect(seen[0]).toMatchObject({ anchorStale: true, filePath: "src/b.ts", lineNumber: 40 });
+    await store.close();
+  });
+});
+
+describe("review bridge store — publishing drafts", () => {
+  const prKey = "ado-main:repo-1:300";
+  const summary = {
+    provider: "azure-devops",
+    prKey,
+    connectionId: "ado-main",
+    project: { id: "project-1", name: "Platform" },
+    repository: { id: "repo-1", name: "web-app" },
+    pullRequest: { id: 300, title: "Publish", status: "active" },
+    threads: [],
+  };
+
+  async function openStoreWithQueuedDraft(rootPath?: string) {
+    const root = rootPath ?? (await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-")));
+    if (!rootPath) tempPaths.push(root);
+    const store = await createReviewBridgeStore(root);
+    await store.syncPullRequest(summary);
+    const created = await store.createDraftComment({ prKey, body: "Queued finding.", autoQueue: true });
+    const comment = created!.comments.find((entry) => entry.commentKind === "draft")!;
+    const draft = created!.drafts.find((entry) => entry.commentKey === comment.commentKey)!;
+    return { root, store, commentKey: String(comment.commentKey), draftId: String(draft.draftId) };
+  }
+
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  }
+
+  test("a publish whose provider call writes to the store finishes instead of waiting for itself", async () => {
+    // The Azure manager's addPullRequestComment loads the PR detail first, and
+    // that ends in store.syncPullRequest. Inside the store's queue it hung
+    // forever, and so did every draft save after it.
+    const { store, draftId } = await openStoreWithQueuedDraft();
+    const published: unknown[] = [];
+
+    const result = await store.syncPendingDrafts(prKey, async (entry) => {
+      await store.syncPullRequest(summary);
+      published.push(entry.draftId);
+    });
+
+    expect(published).toEqual([draftId]);
+    expect(result?.syncQueue).toHaveLength(0);
+    const later = await store.createDraftComment({ prKey, body: "Saved after the publish." });
+    expect(later?.drafts.some((entry) => entry.body === "Saved after the publish.")).toBe(true);
+    await store.close();
+  });
+
+  test("a slow provider does not block saving other drafts, but the draft being sent cannot change", async () => {
+    const { store, commentKey, draftId } = await openStoreWithQueuedDraft();
+    const provider = deferred();
+    let sent: Record<string, unknown> | null = null;
+    const publishing = store.syncPendingDrafts(prKey, async (entry) => {
+      sent = entry;
+      await provider.promise;
+    });
+    await vi.waitFor(() => expect(sent).not.toBeNull());
+
+    const other = await store.createDraftComment({ prKey, body: "Written while the provider is slow." });
+    expect(other?.drafts.some((entry) => entry.body === "Written while the provider is slow.")).toBe(true);
+    expect(store.getPullRequestContext(prKey)?.syncQueue.find((q) => q.queueId === `sync:${draftId}`)?.status).toBe(
+      "processing",
+    );
+
+    const busy = /being published to the pull request right now/;
+    await expect(store.updateDraftComment({ prKey, commentKey, body: "Changed mid-flight." })).rejects.toThrow(busy);
+    await expect(store.saveDraftResponse({ prKey, commentKey, body: "Changed mid-flight." })).rejects.toThrow(busy);
+    await expect(store.queueDraftResponse({ prKey, draftId })).rejects.toThrow(busy);
+    await expect(store.deleteDraft({ prKey, draftId })).rejects.toThrow(busy);
+    await expect(store.deleteComment({ prKey, commentKey })).rejects.toThrow(busy);
+
+    provider.resolve();
+    const result = await publishing;
+    expect(sent!.body).toBe("Queued finding.");
+    expect(result?.drafts.some((entry) => entry.draftId === draftId)).toBe(false);
+    expect(result?.syncQueue.some((entry) => entry.queueId === `sync:${draftId}`)).toBe(false);
+    await store.close();
+  });
+
+  test("a failed provider call is recorded and the draft can be retried", async () => {
+    const { store, commentKey, draftId } = await openStoreWithQueuedDraft();
+
+    const failed = await store.syncPendingDrafts(prKey, async () => {
+      throw new Error("ADO said no.");
+    });
+    expect(failed?.syncQueue.find((q) => q.queueId === `sync:${draftId}`)).toMatchObject({
+      status: "failed",
+      lastError: "ADO said no.",
+      attempts: 1,
+    });
+    expect(failed?.comments.find((c) => c.commentKey === commentKey)?.status).toBe("conflict");
+
+    const retried = await store.syncPendingDrafts(prKey, async () => undefined);
+    expect(retried?.syncQueue).toHaveLength(0);
+    await store.close();
+  });
+
+  test("an operation started from inside another one is refused instead of hanging", async () => {
+    const { store } = await openStoreWithQueuedDraft();
+    const created = await store.createDraftComment({ prKey, body: "Anchored.", filePath: "src/a.ts", lineNumber: 3 });
+    expect(created).toBeTruthy();
+
+    await expect(
+      store.markStaleAnchors(prKey, async () => {
+        await store.syncPullRequest(summary);
+        return true;
+      }),
+    ).rejects.toThrow(/from inside another one/);
+
+    // The queue is still usable afterwards.
+    const after = await store.createDraftComment({ prKey, body: "Still saves." });
+    expect(after?.drafts.some((entry) => entry.body === "Still saves.")).toBe(true);
+    await store.close();
+  });
+
+  test("a publish interrupted by the app stopping is released as failed on the next start", async () => {
+    const { root, store, commentKey, draftId } = await openStoreWithQueuedDraft();
+    let claimed = false;
+    void store.syncPendingDrafts(prKey, async () => {
+      claimed = true;
+      await new Promise(() => {}); // the provider never answers before the app stops
+    });
+    await vi.waitFor(() => expect(claimed).toBe(true));
+
+    // Another process (the review MCP server) opening the database must not touch it.
+    const mcpProcess = await createReviewBridgeStore(root);
+    expect(mcpProcess.getPullRequestContext(prKey)?.syncQueue[0]?.status).toBe("processing");
+    await mcpProcess.close();
+
+    // The next runtime start does.
+    const restarted = await createReviewBridgeStore(root);
+    expect(await restarted.recoverInterruptedPublishes()).toBe(1);
+    const context = restarted.getPullRequestContext(prKey);
+    expect(context?.syncQueue.find((q) => q.queueId === `sync:${draftId}`)).toMatchObject({ status: "failed" });
+    expect(context?.syncQueue[0]?.lastError).toMatch(/may already be on the pull request/);
+    expect(context?.drafts.find((d) => d.draftId === draftId)?.status).toBe("failed");
+    expect(context?.comments.find((c) => c.commentKey === commentKey)?.status).toBe("conflict");
+    expect(await restarted.recoverInterruptedPublishes()).toBe(0);
+
+    // Released, the draft can be deleted (or published again) as usual.
+    const deleted = await restarted.deleteDraft({ prKey, draftId });
+    expect(deleted?.drafts.some((d) => d.draftId === draftId)).toBe(false);
+    await restarted.close();
     await store.close();
   });
 });
