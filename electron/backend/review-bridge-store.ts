@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   buildAgentInstructions,
   buildBriefMarkdown,
@@ -298,6 +299,7 @@ export async function createReviewBridgeStore(rootPath: string) {
 
   let closed = false;
   let pending: Promise<unknown> = Promise.resolve();
+  const queueScope = new AsyncLocalStorage<true>();
 
   const statements = {
     upsertPullRequest: db.prepare(`
@@ -427,6 +429,15 @@ export async function createReviewBridgeStore(rootPath: string) {
       SET status = ?, attempts = ?, last_error = ?, payload_json = ?, updated_at = ?
       WHERE queue_id = ?
     `),
+    selectProcessingQueueById: db.prepare(`
+      SELECT queue_id FROM sync_queue WHERE queue_id = ? AND status = 'processing'
+    `),
+    selectProcessingQueueByComment: db.prepare(`
+      SELECT queue_id FROM sync_queue WHERE comment_key = ? AND status = 'processing' LIMIT 1
+    `),
+    selectProcessingQueue: db.prepare(`
+      SELECT * FROM sync_queue WHERE status = 'processing' ORDER BY created_at ASC, queue_id ASC
+    `),
     updateDraftState: db.prepare(`
       UPDATE draft_responses
       SET status = ?, updated_at = ?, payload_json = ?
@@ -524,10 +535,35 @@ export async function createReviewBridgeStore(rootPath: string) {
     `),
   };
 
+  // Every operation runs alone, in call order. One that starts ANOTHER store
+  // operation and awaits it would wait for itself: the inner one is queued
+  // behind the outer, and every later store call queues behind both, for the
+  // life of the process. That is refused here instead of hanging, so it shows
+  // up as an error in the log rather than as drafts that silently never save.
   function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const next = pending.then(operation, operation) as Promise<T>;
+    if (queueScope.getStore()) {
+      return Promise.reject(
+        new Error("Review bridge store operation started from inside another one; it would wait for itself forever."),
+      );
+    }
+    const run = () => queueScope.run(true, operation);
+    const next = pending.then(run, run) as Promise<T>;
     pending = next.catch(() => {});
     return next;
+  }
+
+  // A draft whose publish is in flight is what the provider is being sent.
+  // Editing, re-queueing or deleting it then would either be lost when the
+  // publish is recorded (the draft is removed) or publish it a second time.
+  function assertNotPublishing({ draftId, commentKey }: { draftId?: string; commentKey?: string }): void {
+    const busy =
+      (draftId && statements.selectProcessingQueueById.get(`sync:${draftId}`)) ||
+      (commentKey && statements.selectProcessingQueueByComment.get(commentKey));
+    if (busy) {
+      throw new Error(
+        "This comment is being published to the pull request right now. Try again once publishing has finished.",
+      );
+    }
   }
 
   function ensureOpen(): void {
@@ -1180,6 +1216,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         }
         const now = new Date().toISOString();
         const resolvedCommentKey = commentRow.comment_key as string;
+        assertNotPublishing({ commentKey: resolvedCommentKey });
         const payload = fromJson<Record<string, unknown>>(commentRow.payload_json, {});
         const filePath = String(payload.filePath || "");
         const lineNumber = Number(payload.lineNumber) || null;
@@ -1237,6 +1274,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         const existingDraft =
           (statements.selectLatestDraftByComment.get(resolvedCommentKey) as SqlRow | undefined) || null;
         const draftId = (existingDraft?.draft_id as string | undefined) || `${resolvedCommentKey}:draft`;
+        assertNotPublishing({ draftId });
         const draftPayload = {
           threadId: Number.isInteger(commentRow.remote_thread_id) ? commentRow.remote_thread_id : null,
           source: "local-bridge",
@@ -1282,6 +1320,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         if (!resolvedDraft) {
           throw new Error("Draft response was not found.");
         }
+        assertNotPublishing({ draftId: resolvedDraft.draft_id as string });
 
         const now = new Date().toISOString();
         const queueId = `sync:${resolvedDraft.draft_id as string}`;
@@ -1390,6 +1429,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         throw new Error("prKey and commentKey are required.");
       }
       return enqueue(async () => {
+        assertNotPublishing({ commentKey });
         withTransaction(() => {
           statements.deleteDraftsByComment.run(commentKey);
           statements.deleteQueueByComment.run(commentKey);
@@ -1404,6 +1444,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         throw new Error("prKey and draftId are required.");
       }
       return enqueue(async () => {
+        assertNotPublishing({ draftId });
         withTransaction(() => {
           statements.deleteDraftById.run(draftId);
           statements.deleteQueueByDraft.run(`sync:${draftId}`);
@@ -1504,57 +1545,86 @@ export async function createReviewBridgeStore(rootPath: string) {
       if (typeof publishDraft !== "function") {
         throw new Error("publishDraft callback is required.");
       }
-      return enqueue(async () => {
+      // Claim inside the queue, publish OUTSIDE it, record each outcome inside it
+      // again. `publishDraft` reaches the provider manager, which writes to this
+      // store itself (Azure `addPullRequestComment` -> `ensurePullRequestDetail`
+      // -> `syncPullRequest`). Awaited inside the queue, that write was queued
+      // behind the operation waiting for it: the publish never finished and every
+      // later draft save, delete and PR refresh hung until the app restarted. A
+      // slow provider must not hold every other draft hostage either. While an
+      // entry is claimed ('processing') it cannot be edited, re-queued or deleted
+      // (`assertNotPublishing`), so what is recorded is what was sent.
+      const claimed = await enqueue(async () => {
+        const entries: Array<{
+          queueEntry: SqlRow;
+          draftRow: SqlRow;
+          commentRow: SqlRow;
+          input: Record<string, unknown>;
+        }> = [];
+        const context = readContext(prKey);
         const pendingEntries = statements.selectPendingQueueByPr.all(prKey) as SqlRow[];
-        for (const queueEntry of pendingEntries) {
-          const now = new Date().toISOString();
-          const queuePayload = fromJson<Record<string, unknown>>(queueEntry.payload_json, {});
-          const draftRow =
-            (statements.selectDraftById.get((queuePayload.draftId as string) || "") as SqlRow | undefined) || null;
-          const commentRow = queueEntry.comment_key
-            ? (statements.selectCommentByKey.get(queueEntry.comment_key as string) as SqlRow | undefined) || null
-            : null;
-          const context = readContext(prKey);
-          const thread =
-            context?.threads.find((entry) => entry.id === (commentRow as SqlRow | null)?.remote_thread_id) || null;
-
-          const parentCommentId = Number((thread?.comments || []).at(-1)?.id || 0);
-          if (!draftRow || !commentRow) {
+        withTransaction(() => {
+          for (const queueEntry of pendingEntries) {
+            const now = new Date().toISOString();
+            const queuePayload = fromJson<Record<string, unknown>>(queueEntry.payload_json, {});
+            const draftRow =
+              (statements.selectDraftById.get((queuePayload.draftId as string) || "") as SqlRow | undefined) || null;
+            const commentRow = queueEntry.comment_key
+              ? (statements.selectCommentByKey.get(queueEntry.comment_key as string) as SqlRow | undefined) || null
+              : null;
+            if (!draftRow || !commentRow) {
+              statements.updateQueueState.run(
+                "failed",
+                Number(queueEntry.attempts || 0) + 1,
+                "Draft or comment is missing.",
+                queueEntry.payload_json || "{}",
+                now,
+                queueEntry.queue_id,
+              );
+              continue;
+            }
+            const thread = context?.threads.find((entry) => entry.id === commentRow.remote_thread_id) || null;
+            const parentCommentId = Number((thread?.comments || []).at(-1)?.id || 0);
             statements.updateQueueState.run(
-              "failed",
+              "processing",
               Number(queueEntry.attempts || 0) + 1,
-              "Draft or comment is missing.",
+              "",
               queueEntry.payload_json || "{}",
               now,
               queueEntry.queue_id,
             );
-            continue;
+            entries.push({
+              queueEntry,
+              draftRow,
+              commentRow,
+              input: {
+                prKey,
+                queueId: queueEntry.queue_id,
+                draftId: draftRow.draft_id,
+                commentKey: commentRow.comment_key,
+                body: (draftRow.body as string) || "",
+                remoteThreadId: Number.isInteger(commentRow.remote_thread_id)
+                  ? (commentRow.remote_thread_id as number)
+                  : null,
+                parentCommentId,
+                comment: fromJson<Record<string, unknown>>(commentRow.payload_json, {}),
+                draft: fromJson<Record<string, unknown>>(draftRow.payload_json, {}),
+              },
+            });
           }
+        });
+        return entries;
+      });
 
-          const publishInput = {
-            prKey,
-            queueId: queueEntry.queue_id,
-            draftId: draftRow.draft_id,
-            commentKey: commentRow.comment_key,
-            body: (draftRow.body as string) || "",
-            remoteThreadId: Number.isInteger(commentRow.remote_thread_id)
-              ? (commentRow.remote_thread_id as number)
-              : null,
-            parentCommentId,
-            comment: fromJson<Record<string, unknown>>(commentRow.payload_json, {}),
-            draft: fromJson<Record<string, unknown>>(draftRow.payload_json, {}),
-          };
-
-          statements.updateQueueState.run(
-            "processing",
-            Number(queueEntry.attempts || 0) + 1,
-            "",
-            queueEntry.payload_json || "{}",
-            now,
-            queueEntry.queue_id,
-          );
-          try {
-            await publishDraft(publishInput);
+      for (const { queueEntry, draftRow, commentRow, input } of claimed) {
+        let failure: string | null = null;
+        try {
+          await publishDraft(input);
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error || "Sync failed.");
+        }
+        await enqueue(async () => {
+          if (failure === null) {
             withTransaction(() => {
               // Remove the draft, local comment, and queue entry so the DB
               // stays 1:1 with remote state.  The next syncPullRequest will
@@ -1563,25 +1633,69 @@ export async function createReviewBridgeStore(rootPath: string) {
               statements.deleteCommentByKey.run(commentRow.comment_key);
               statements.deleteQueueByDraft.run(`sync:${draftRow.draft_id}`);
             });
-          } catch (error) {
-            const failedAt = new Date().toISOString();
-            const message = error instanceof Error ? error.message : String(error || "Sync failed.");
-            withTransaction(() => {
-              statements.updateQueueState.run(
-                "failed",
-                Number(queueEntry.attempts || 0) + 1,
-                message,
-                queueEntry.payload_json || "{}",
-                failedAt,
-                queueEntry.queue_id,
-              );
-              statements.updateDraftState.run("failed", failedAt, draftRow.payload_json || "{}", draftRow.draft_id);
-              statements.updateCommentState.run("conflict", failedAt, commentRow.comment_key);
-            });
+            return;
           }
-        }
+          const failedAt = new Date().toISOString();
+          withTransaction(() => {
+            statements.updateQueueState.run(
+              "failed",
+              Number(queueEntry.attempts || 0) + 1,
+              failure,
+              queueEntry.payload_json || "{}",
+              failedAt,
+              queueEntry.queue_id,
+            );
+            statements.updateDraftState.run("failed", failedAt, draftRow.payload_json || "{}", draftRow.draft_id);
+            statements.updateCommentState.run("conflict", failedAt, commentRow.comment_key);
+          });
+        });
+      }
 
-        return finishAndExport(prKey);
+      return enqueue(async () => finishAndExport(prKey));
+    },
+    /**
+     * A publish whose outcome was never recorded — the app stopped (or crashed)
+     * between claiming the draft and the provider's answer — stays 'processing'
+     * for good: nothing picks that status up, and the draft can no longer be
+     * edited, queued or deleted. Mark it failed with a reason that says the
+     * comment MAY already be on the pull request, so the user checks before
+     * publishing it again.
+     *
+     * Only the runtime publishes, so only the runtime calls this, once, before
+     * anything can publish. Never from `createReviewBridgeStore`: the review
+     * MCP server and the CLI open the same database in their own processes,
+     * and would take a live publish of the runtime's for an interrupted one.
+     */
+    async recoverInterruptedPublishes(): Promise<number> {
+      ensureOpen();
+      return enqueue(async () => {
+        const rows = statements.selectProcessingQueue.all() as SqlRow[];
+        if (!rows.length) return 0;
+        const now = new Date().toISOString();
+        const message =
+          "Publishing was interrupted before the pull request answered (strIDEterm stopped while it ran). The comment may already be on the pull request: check there, and delete this draft if it is, before publishing again.";
+        withTransaction(() => {
+          for (const row of rows) {
+            const draftId = fromJson<Record<string, unknown>>(row.payload_json, {}).draftId as string | undefined;
+            const draftRow = draftId ? (statements.selectDraftById.get(draftId) as SqlRow | undefined) : undefined;
+            statements.updateQueueState.run(
+              "failed",
+              Number(row.attempts || 0),
+              message,
+              row.payload_json || "{}",
+              now,
+              row.queue_id,
+            );
+            if (draftRow) {
+              statements.updateDraftState.run("failed", now, draftRow.payload_json || "{}", draftRow.draft_id);
+            }
+            if (row.comment_key) statements.updateCommentState.run("conflict", now, row.comment_key);
+          }
+        });
+        for (const prKey of new Set(rows.map((row) => String(row.pr_key)))) {
+          await finishAndExport(prKey);
+        }
+        return rows.length;
       });
     },
     /**
