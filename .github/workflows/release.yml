@@ -72,11 +72,6 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-          # Pinned to a fixed image (not macos-latest) so the build
-          # environment doesn't shift under us when GitHub migrates the
-          # `latest` label to a newer macOS/SDK. macos-15 = Apple Silicon,
-          # stable, broad runtime compatibility for the produced app.
-          - os: macos-15
           # Match the AppImage catalog's glibc baseline when rebuilding native modules.
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
@@ -122,24 +117,6 @@ jobs:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
 
-      - name: Build macOS distributables
-        if: matrix.os == 'macos-15'
-        # A secret that is not configured arrives as an empty string; electron-builder reads an empty
-        # CSC_LINK as a path (the working directory) and fails with "not a file". Unset empty ones so an
-        # unsigned build stays ad-hoc signed without an update feed.
-        run: |
-          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
-            if [ -z "${!name}" ]; then unset "$name"; fi
-          done
-          npx electron-builder --mac --config electron-builder.release.mjs --publish never
-          node scripts/verify-release-updates.mjs
-        env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-
       - name: Build Linux distributables
         if: matrix.os == 'ubuntu-22.04'
         # Build separately so electron-builder cannot write package-type or an
@@ -156,18 +133,21 @@ jobs:
           name: release-${{ matrix.os }}
           path: |
             release/*.exe
-            release/*.dmg
             release/*.AppImage
             release/*.deb
-            release/*.zip
             release/*.blockmap
             release/latest.yml
-            release/latest-mac.yml
             release/latest-linux.yml
           if-no-files-found: warn
 
+  macos:
+    needs: [bootstrap-check, secret-scan]
+    uses: ./.github/workflows/macos-release.yml
+    with:
+      tag: ${{ github.ref_name }}
+
   sbom:
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -196,7 +176,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, sbom]
+    needs: [build, macos, sbom]
     runs-on: ubuntu-latest
     # Only this job needs write access — it creates the GitHub Release.
     # Scoping the permission here (rather than at workflow level) means a
