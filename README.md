@@ -61,16 +61,24 @@
 | Platform | Format                                                                                                  |
 | -------- | ------------------------------------------------------------------------------------------------------- |
 | Windows  | NSIS installer (`.exe`), portable, or [Microsoft Store](https://apps.microsoft.com/detail/9PBP826FCHF7) |
-| macOS    | DMG (`.dmg`) — `-mac-arm64` for Apple Silicon (M1/M2/M3/M4), `-mac-x64` for Intel                       |
+| macOS    | [Homebrew](#macos--homebrew-recommended) (recommended), or DMG (`.dmg`) — `-mac-arm64` / `-mac-x64`     |
 | Linux    | AppImage (`.AppImage`) + Debian package (`.deb`)                                                        |
+
+### macOS — Homebrew (recommended)
+
+```bash
+brew install --cask jstradej/tap/strideterm
+```
+
+Homebrew picks the Apple Silicon or Intel build for you and installs the signed and notarized app. The app then updates itself from **Settings → About**.
 
 Windows users can also install strIDEterm from the [Microsoft Store](https://apps.microsoft.com/detail/9PBP826FCHF7). The Store updates that copy itself, so the app does not check GitHub for updates there. A GitHub build installed beside it is a second copy using the same `~/.strideterm` data directory.
 
 Nightly builds from the latest `master` are also published on the [Releases page](https://github.com/jstradej/strideterm/releases).
 
-> **macOS — pick the right architecture:** Apple Silicon Macs (M1, M2, M3, M4) need the `-mac-arm64.dmg`; Intel Macs need the `-mac-x64.dmg`. The arm64 binary runs natively on Apple Silicon; the x64 binary runs through Rosetta 2 translation, which adds noticeable latency to the WebGL terminal renderer (laggy scroll, sluggish redraws). If you're not sure which Mac you have: **Apple menu → About This Mac → "Chip"** says "Apple M…" for arm64 or "Intel" for x64. To verify a running install: open Activity Monitor, find `strIDEterm`, and check the **Kind** column — `Apple` means native, `Intel` means Rosetta.
+> **macOS DMG — pick the right architecture:** Apple Silicon Macs (M1, M2, M3, M4) need the `-mac-arm64.dmg`; Intel Macs need the `-mac-x64.dmg`. The arm64 binary runs natively on Apple Silicon; the x64 binary runs through Rosetta 2 translation, which adds noticeable latency to the WebGL terminal renderer (laggy scroll, sluggish redraws). If you're not sure which Mac you have: **Apple menu → About This Mac → "Chip"** says "Apple M…" for arm64 or "Intel" for x64. To verify a running install: open Activity Monitor, find `strIDEterm`, and check the **Kind** column — `Apple` means native, `Intel` means Rosetta.
 
-> **macOS — "strIDEterm is damaged and can't be opened" or "Apple could not verify…":** ad-hoc signed builds, including nightlies, can trigger a Gatekeeper warning. For a GitHub build you trust, drag strIDEterm to Applications, allow it in **System Settings → Privacy & Security → Open Anyway**, or clear the quarantine flag and launch it again:
+> **macOS — "strIDEterm is damaged and can't be opened" or "Apple could not verify…":** stable releases from 3.4.10 on are signed and notarized and open without this warning. Nightlies and older releases are ad-hoc signed and can trigger it. For a GitHub build you trust, drag strIDEterm to Applications, allow it in **System Settings → Privacy & Security → Open Anyway**, or clear the quarantine flag and launch it again:
 >
 > ```bash
 > xattr -dr com.apple.quarantine /Applications/strIDEterm.app
