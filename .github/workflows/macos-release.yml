@@ -7,6 +7,13 @@ on:
         description: Stable release tag to build (vX.Y.Z)
         required: true
         type: string
+  # Called by release.yml on a tag push, so every release gets the signed macOS build.
+  workflow_call:
+    inputs:
+      tag:
+        description: Stable release tag to build (vX.Y.Z)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,7 +21,7 @@ permissions:
 jobs:
   build-macos:
     name: Sign and notarize macOS distributables
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || github.ref == format('refs/tags/{0}', inputs.tag)
     runs-on: macos-15
     environment: macos-release
     timeout-minutes: 90
@@ -44,9 +51,10 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           version="$(node -p "require('./package.json').version")"
-          if [[ "$RELEASE_TAG" != "v$version" ]] || ! git merge-base --is-ancestor HEAD "$GITHUB_SHA"; then
+          if [[ "$RELEASE_TAG" != "v$version" ]] || ! git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"; then
             echo '::error::The tag must match the package version and point to a commit on the default branch.'
             exit 1
           fi
