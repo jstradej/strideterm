@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
+import { nextTick } from "vue";
 import UsageBurnChart from "./UsageBurnChart.vue";
 import { assessUsagePace } from "../../../lib/usage-pace.js";
 import type { UsageWindow } from "../../../../electron/shared/agent-usage.js";
@@ -23,6 +24,38 @@ const mountChart = (resetCredits?: { available: number; expiresAt: number[] }) =
   });
 
 describe("UsageBurnChart", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function stubAxisLabels(boxes: Record<string, [left: number, right: number]>): void {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const entry = Object.entries(boxes).find(([name]) => this.classList.contains(name));
+      const [left, right] = entry?.[1] ?? [0, 0];
+      return { left, right, width: right - left, top: 0, bottom: 12, height: 12, x: left, y: 0 } as DOMRect;
+    });
+  }
+
+  it("hides the now label where it would run into the reset label", async () => {
+    stubAxisLabels({
+      "usage-chart__axis-start": [0, 50],
+      "usage-chart__axis-now": [300, 320],
+      "usage-chart__axis-end": [310, 400],
+    });
+    const wrapper = mountChart();
+    await nextTick();
+    expect(wrapper.get(".usage-chart__axis-now").attributes("style")).toContain("visibility: hidden");
+  });
+
+  it("shows the now label with room on both sides", async () => {
+    stubAxisLabels({
+      "usage-chart__axis-start": [0, 50],
+      "usage-chart__axis-now": [120, 140],
+      "usage-chart__axis-end": [310, 400],
+    });
+    const wrapper = mountChart();
+    await nextTick();
+    expect(wrapper.get(".usage-chart__axis-now").attributes("style")).not.toContain("visibility");
+  });
+
   it("draws the used line through the recorded readings", () => {
     const points = mountChart().get(".usage-chart__used").attributes("points")!.split(" ");
     expect(points).toHaveLength(4);

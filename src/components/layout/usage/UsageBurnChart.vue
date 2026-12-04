@@ -67,16 +67,22 @@
       >
       <span class="usage-chart__ylab">100%</span>
     </div>
-    <div class="usage-chart__axis" aria-hidden="true">
-      <span class="usage-chart__axis-start">{{ axisTime(layout.startAt) }}</span>
-      <span v-if="layout.showNowAxisLabel" class="usage-chart__axis-now" :style="{ left: `${layout.nowX}%` }">now</span>
-      <span class="usage-chart__axis-end">reset {{ axisTime(layout.resetAt) }}</span>
+    <div ref="axis" class="usage-chart__axis" aria-hidden="true">
+      <span ref="axisStart" class="usage-chart__axis-start">{{ axisTime(layout.startAt) }}</span>
+      <span
+        v-if="layout.showNowAxisLabel"
+        ref="axisNow"
+        class="usage-chart__axis-now"
+        :style="{ left: `${layout.nowX}%`, visibility: nowLabelFits ? undefined : 'hidden' }"
+        >now</span
+      >
+      <span ref="axisEnd" class="usage-chart__axis-end">reset {{ axisTime(layout.resetAt) }}</span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { UsageResetCredits, UsageWindow } from "../../../../electron/shared/agent-usage.js";
 import { formatMoment, toneColor, type UsageTone } from "../../../lib/usage-advice.js";
 import { burnChartLayout } from "../../../lib/usage-chart.js";
@@ -100,6 +106,38 @@ function creditTitle(at: number): string {
   return `Reset credit expires ${formatMoment(at, layout.value.nowAt)}`;
 }
 const usedText = computed(() => formatQuotaPercent(props.window.usedPercent));
+
+// The edge labels' width depends on the card width and the locale's time format, so only measuring tells
+// whether "now" would run into them.
+const NOW_LABEL_GAP_PX = 6;
+const axis = ref<HTMLElement | null>(null);
+const axisStart = ref<HTMLElement | null>(null);
+const axisNow = ref<HTMLElement | null>(null);
+const axisEnd = ref<HTMLElement | null>(null);
+const nowLabelFits = ref(true);
+function measureNowLabel(): void {
+  const label = axisNow.value?.getBoundingClientRect();
+  if (!label || label.width === 0) {
+    nowLabelFits.value = true;
+    return;
+  }
+  nowLabelFits.value = [axisStart.value, axisEnd.value].every((edge) => {
+    const box = edge?.getBoundingClientRect();
+    return !box || label.right + NOW_LABEL_GAP_PX <= box.left || label.left >= box.right + NOW_LABEL_GAP_PX;
+  });
+}
+watch(
+  () => [layout.value.nowX, layout.value.showNowAxisLabel, layout.value.startAt, layout.value.resetAt],
+  () => void nextTick(measureNowLabel),
+);
+let resizeObserver: ResizeObserver | undefined;
+onMounted(() => {
+  measureNowLabel();
+  if (typeof ResizeObserver === "undefined" || !axis.value) return;
+  resizeObserver = new ResizeObserver(measureNowLabel);
+  resizeObserver.observe(axis.value);
+});
+onBeforeUnmount(() => resizeObserver?.disconnect());
 const shortWindow = computed(() => (props.window.durationMinutes ?? 0) <= 36 * 60);
 function axisTime(value: number): string {
   return new Intl.DateTimeFormat(
