@@ -1,0 +1,103 @@
+name: Homebrew Cask
+
+# Points the cask in jstradej/homebrew-tap (`brew install --cask jstradej/tap/strideterm`) at a
+# release once the user publishes it. It runs on publication, not on the tag, because release.yml
+# creates a draft whose assets are not public yet.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-cask
+  cancel-in-progress: false
+
+jobs:
+  update-cask:
+    name: Update jstradej/tap/strideterm
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    # Holds HOMEBREW_TAP_DEPLOY_KEY, a deploy key with write access to jstradej/homebrew-tap only.
+    environment: homebrew
+    timeout-minutes: 15
+    steps:
+      - name: Read the macOS checksums of the release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable release tag in the form vX.Y.Z, got '$RELEASE_TAG'."
+            exit 1
+          fi
+          state="$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')"
+          if [[ "$state" != false ]]; then
+            echo "::error::$RELEASE_TAG is a draft or a prerelease; the cask follows published stable releases only."
+            exit 1
+          fi
+          version="${RELEASE_TAG#v}"
+          gh release download "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS-macos.txt -D "$RUNNER_TEMP"
+          sums="$RUNNER_TEMP/SHA256SUMS-macos.txt"
+          arm="$(awk -v f="strIDEterm-$version-mac-arm64.dmg" '$2 == f { print $1 }' "$sums")"
+          intel="$(awk -v f="strIDEterm-$version-mac-x64.dmg" '$2 == f { print $1 }' "$sums")"
+          for sum in "$arm" "$intel"; do
+            if [[ ! "$sum" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::SHA256SUMS-macos.txt of $RELEASE_TAG lacks a checksum for one of the DMGs."
+              exit 1
+            fi
+          done
+          {
+            echo "version=$version"
+            echo "arm=$arm"
+            echo "intel=$intel"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jstradej/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Update and push the cask
+        shell: bash
+        working-directory: tap
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          ARM_SHA: ${{ steps.release.outputs.arm }}
+          INTEL_SHA: ${{ steps.release.outputs.intel }}
+        run: |
+          cask=Casks/strideterm.rb
+          current="$(sed -n -E 's/^  version "([^"]+)"$/\1/p' "$cask")"
+          if [[ "$current" == "$VERSION" ]]; then
+            echo "The cask already points at $VERSION."
+            exit 0
+          fi
+          if [[ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n1)" != "$VERSION" ]]; then
+            echo "::notice::The cask is at $current, newer than $VERSION; leaving it."
+            exit 0
+          fi
+          sed -i -E \
+            -e "s/^(  version )\"[^\"]+\"$/\1\"$VERSION\"/" \
+            -e "s/^(  sha256 arm: +)\"[0-9a-f]{64}\",$/\1\"$ARM_SHA\",/" \
+            -e "s/^( +intel: +)\"[0-9a-f]{64}\"$/\1\"$INTEL_SHA\"/" \
+            "$cask"
+          for expected in "version \"$VERSION\"" "\"$ARM_SHA\"," "intel: \"$INTEL_SHA\""; do
+            if ! grep -qF "$expected" "$cask"; then
+              echo "::error::The cask layout changed; could not set $expected."
+              exit 1
+            fi
+          done
+          git diff
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qam "strideterm $VERSION"
+          git push origin HEAD:main
