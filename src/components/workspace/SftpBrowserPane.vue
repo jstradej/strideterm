@@ -239,6 +239,7 @@ import { PATHS_MIME, readDragPaths } from "../../lib/terminal-path-drop.js";
 import type { CallableTransport } from "../../transport.js";
 import PaneShell from "../layout/PaneShell.vue";
 import Spinner from "../common/Spinner.vue";
+import { isTextEntryTarget } from "../../lib/text-entry.js";
 import SftpTransfersStrip from "./sftp/SftpTransfersStrip.vue";
 import {
   breadcrumbs,
@@ -440,8 +441,7 @@ function menuAction(run: (targets: SshFileEntry[]) => unknown): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  const targetElement = event.target as HTMLElement | null;
-  if (targetElement && ["INPUT", "TEXTAREA", "SELECT"].includes(targetElement.tagName)) return;
+  if (isTextEntryTarget(event.target)) return;
   if (event.key === "Escape") closeMenu();
   else if (event.key === "Delete" && selectedEntries.value.length) void remove(selectedEntries.value);
   else if (event.key === "F2" && selectedEntries.value.length === 1) void rename(selectedEntries.value[0]!);

@@ -1,16 +1,10 @@
 import { computed, ref } from "vue";
+import { isTextEntryTarget } from "../../../../lib/text-entry.js";
 import type { JiraPaneContext } from "./jira-pane-context.js";
 import type { JiraIssue } from "./jira-pane-types.js";
 
 const ROW_GROUPS = ".jira-results, .jira-native-issue-list, .jira-board-unmapped, .jira-sprint-issues";
 const PROTECTED_REGIONS = "[role=menu], [role=dialog], [role=listbox], .custom-select, .jira-write-card";
-
-function isEditable(element: HTMLElement) {
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(element.tagName)) return true;
-  if (element.isContentEditable) return true;
-  const editable = element.getAttribute("contenteditable");
-  return editable !== null && editable !== "false";
-}
 
 function navKeyOf(issue: { ref?: { connectionId?: string; issueId?: string }; id?: string; key?: string }) {
   return `${issue.ref?.connectionId || ""}:${issue.ref?.issueId || issue.id || issue.key || ""}`;
@@ -111,10 +105,10 @@ export function useJiraPaneNavigation(ctx: JiraPaneContext) {
     if (!root || !(target instanceof HTMLElement) || !root.contains(target)) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     if (event.key === "Escape") {
-      if (!isEditable(target) && !target.closest(PROTECTED_REGIONS)) onEscape(event);
+      if (!isTextEntryTarget(target) && !target.closest(PROTECTED_REGIONS)) onEscape(event);
       return;
     }
-    if (isEditable(target) || target.closest(PROTECTED_REGIONS)) return;
+    if (isTextEntryTarget(target) || target.closest(PROTECTED_REGIONS)) return;
     if (event.key === "/") {
       const input = ctx.quickSearchInputRef.value;
       if (!input) return;

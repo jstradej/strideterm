@@ -144,6 +144,7 @@ import FileCommanderCompare from "./FileCommanderCompare.vue";
 import FileCommanderTerminal from "./FileCommanderTerminal.vue";
 import { guessLanguageFromPath } from "./language-map.js";
 import { isPeerWindow } from "../../../window-backend.js";
+import { isTextEntryTarget } from "../../../lib/text-entry.js";
 import {
   buildRows,
   commanderMarksFor,
@@ -992,7 +993,7 @@ function swapPanels() {
 
 function handleKey(event: KeyboardEvent): boolean {
   const target = event.target as HTMLElement | null;
-  if (target?.closest?.("input, textarea, [contenteditable='true'], .monaco-editor, .fce__body, .fct")) return false;
+  if (isTextEntryTarget(target) || target?.closest?.(".fce__body, .fct")) return false;
   if (event.altKey) {
     if (event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

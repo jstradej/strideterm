@@ -882,6 +882,7 @@ import { usePullRequestReviewAction, isStartReviewTarget } from "../../composabl
 import { reviewNotificationText, type ReviewNotificationText } from "../../lib/review-notification-text.js";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
 import { jiraIssueUrl } from "../../lib/jira-issue-links.js";
+import { isTextEntryTarget } from "../../lib/text-entry.js";
 
 interface NotificationSession {
   id: string;
@@ -2204,6 +2205,8 @@ function onKeydown(ev: KeyboardEvent): void {
     return;
   }
   if (activeTab.value !== "alerts") return;
+  // The notes under the alerts are teleported into this panel, so their typing bubbles here.
+  if (isTextEntryTarget(ev.target)) return;
   const list = allVisible.value;
   if (list.length === 0) return;
   const current = list[selectedIndex.value];

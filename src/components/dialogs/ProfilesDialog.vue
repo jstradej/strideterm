@@ -273,6 +273,7 @@ import PeerHostGroup from "../peers/PeerHostGroup.vue";
 import Spinner from "../common/Spinner.vue";
 import { useDelayedFlag } from "../../composables/useDelayedFlag.js";
 import { rlog } from "../../lib/renderer-log.js";
+import { isTextEntryTarget } from "../../lib/text-entry.js";
 import { peersBridgeAvailable, usePeersStore } from "../../stores/peers.js";
 import { isPeerWindow, windowBackend } from "../../window-backend.js";
 
@@ -563,8 +564,7 @@ function focusCardAt(index: number): void {
 function onProfileListKeydown(event: KeyboardEvent): void {
   // Don't hijack arrow keys inside inputs / colour picker — those want them
   // for native text navigation.
-  const tag = (event.target as HTMLElement | null)?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA") return;
+  if (isTextEntryTarget(event.target)) return;
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown" && event.key !== "Home" && event.key !== "End") return;
   const cards = getProfileCards();
   if (cards.length === 0) return;

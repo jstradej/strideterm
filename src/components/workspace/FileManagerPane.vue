@@ -424,6 +424,7 @@ import FilePreview from "./file-manager/FilePreview.vue";
 import FileDiff from "./file-manager/FileDiff.vue";
 import { useContextMenu } from "../../composables/useContextMenu.js";
 import { filesOwnerWorkspaceIdKey } from "../../types/keys.js";
+import { isTextEntryTarget } from "../../lib/text-entry.js";
 
 const props = withDefaults(defineProps<{ workspaceId: string; showHeader?: boolean }>(), { showHeader: false });
 
@@ -956,19 +957,7 @@ function onTreeRootDrop() {
 // Pane-level keyboard navigation: arrows, Enter, Backspace, Delete, F2, Ctrl+N, etc.
 function onKeydownPane(event: KeyboardEvent) {
   const target = event.target as HTMLElement | null;
-  // Don't intercept when typing in an input/textarea/contenteditable, nor when
-  // the event came from inside an embedded Monaco editor (which routes input
-  // through its own dispatcher rather than a plain textarea target).
-  if (
-    target &&
-    (target.tagName === "INPUT" ||
-      target.tagName === "TEXTAREA" ||
-      target.isContentEditable ||
-      target.closest?.("button, a, [role='tab'], [role='button']") ||
-      target.closest?.(".monaco-editor"))
-  ) {
-    return;
-  }
+  if (isTextEntryTarget(target) || target?.closest?.("button, a, [role='tab'], [role='button']")) return;
   // Let the diff viewer own keyboard navigation while focus is inside it.
   if (target?.closest?.(".fm-diff-inline")) return;
 

@@ -1427,6 +1427,38 @@ describe("NotificationCenter — Attachments tab", () => {
     wrapper.get(".notification-center").element.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
   });
+
+  it("leaves alert keyboard commands to a text field typed in inside the panel", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload() as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "Needs input",
+      kind: "waiting",
+      workspaceId: "ws-a",
+      viewId: "ws-a:sh",
+      meta: { profileId: "p1" },
+    });
+    const markAllRead = vi.spyOn(notifStore, "markAllRead");
+    const wrapper = mount(NotificationCenter);
+    const note = document.createElement("textarea");
+    wrapper.get(".notification-center").element.appendChild(note);
+
+    for (const [key, shiftKey] of [
+      ["A", true],
+      ["s", false],
+      ["j", false],
+      ["d", false],
+      ["Enter", false],
+    ] as const) {
+      const event = new KeyboardEvent("keydown", { key, shiftKey, cancelable: true, bubbles: true });
+      note.dispatchEvent(event);
+      expect(event.defaultPrevented, key).toBe(false);
+    }
+    expect(markAllRead).not.toHaveBeenCalled();
+    expect(notifStore.sessions).toHaveLength(1);
+  });
 });
 
 describe("NotificationCenter — Connections tab", () => {

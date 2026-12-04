@@ -225,6 +225,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import Spinner from "../../common/Spinner.vue";
+import { isTextEntryTarget } from "../../../lib/text-entry.js";
 
 interface RawCommit {
   hash: string;
@@ -1015,7 +1016,7 @@ function copyHash(hash: string) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (!nodes.value.length) return;
+  if (!nodes.value.length || isTextEntryTarget(event.target)) return;
   const noMods = { ctrl: false, shift: false };
   const cur = nodes.value.findIndex((n) => n.hash === props.selectedHash);
   if (event.key === "ArrowDown" || event.key === "j") {
