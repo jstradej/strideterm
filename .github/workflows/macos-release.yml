@@ -1,0 +1,143 @@
+name: macOS Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to build (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: Sign and notarize macOS distributables
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-15
+    environment: macos-release
+    timeout-minutes: 90
+    steps:
+      - name: Validate release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::Enter a stable release tag in the form vX.Y.Z.'
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify release source
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [[ "$RELEASE_TAG" != "v$version" ]] || ! git merge-base --is-ancestor HEAD "$GITHUB_SHA"; then
+            echo '::error::The tag must match the package version and point to a commit on the default branch.'
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: Drop optional cpu-features dependency before rebuilding native modules
+        run: node -e "require('node:fs').rmSync('node_modules/cpu-features',{recursive:true,force:true})"
+
+      - name: Install Developer ID G2 intermediate certificate
+        shell: bash
+        run: |
+          issuer="$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          curl --proto '=https' --fail --silent --show-error \
+            https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer --output "$issuer"
+          printf 'f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  %s\n' "$issuer" | shasum -a 256 -c
+          security add-certificates "$issuer"
+
+      - name: Build signed macOS distributables
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing $name in the macos-release environment."
+              exit 1
+            fi
+          done
+          export GITHUB_REF_NAME="$RELEASE_TAG"
+          # Electron locale resources are sealed by the app signature and need no individual signatures.
+          # Only ZIPs belong in the updater manifest so stapling DMGs cannot change its checksums.
+          npx electron-builder --mac --config electron-builder.release.mjs --publish never \
+            '--config.mac.signIgnore=[/]Electron Framework[.]framework[/].*[/]locale[.]pak$' \
+            --config.dmg.sign=true --config.dmg.writeUpdateInfo=false
+          node scripts/verify-release-updates.mjs
+          for app in release/mac/strIDEterm.app release/mac-arm64/strIDEterm.app; do
+            codesign --verify --deep --strict "$app"
+            xcrun stapler validate "$app"
+          done
+
+      - name: Notarize and verify disk images for Homebrew
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcrun notarytool store-credentials strideterm-release \
+            --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID"
+
+          notarize_dmg() {
+            local dmg="$1" result
+            codesign --verify --strict "$dmg" || return
+            result=$(xcrun notarytool submit "$dmg" --keychain-profile strideterm-release \
+              --wait --timeout 40m --output-format json) || return
+            if ! jq -e '.status == "Accepted"' <<< "$result" >/dev/null; then
+              xcrun notarytool log "$(jq -r '.id' <<< "$result")" --keychain-profile strideterm-release
+              return 1
+            fi
+            xcrun stapler staple "$dmg" && xcrun stapler validate "$dmg" && codesign --verify --strict "$dmg"
+          }
+
+          version="${RELEASE_TAG#v}"
+          arm_dmg="strIDEterm-$version-mac-arm64.dmg"
+          intel_dmg="strIDEterm-$version-mac-x64.dmg"
+          notarize_dmg "release/$arm_dmg" &
+          arm_pid=$!
+          notarize_dmg "release/$intel_dmg" &
+          intel_pid=$!
+          status=0
+          wait "$arm_pid" || status=1
+          wait "$intel_pid" || status=1
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          (cd release && shasum -a 256 "$arm_dmg" "$intel_dmg" > SHA256SUMS-macos.txt)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-release-${{ inputs.tag }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.zip.blockmap
+            release/latest-mac.yml
+            release/SHA256SUMS-macos.txt
+          if-no-files-found: error
