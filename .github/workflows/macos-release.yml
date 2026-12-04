@@ -14,6 +14,19 @@ on:
         description: Stable release tag to build (vX.Y.Z)
         required: true
         type: string
+    # The secrets live only in the macos-release environment, but a called workflow sees an environment
+    # secret only when the caller passes it by name; otherwise it resolves to an empty string.
+    secrets:
+      MAC_CSC_LINK:
+        required: true
+      MAC_CSC_KEY_PASSWORD:
+        required: true
+      APPLE_ID:
+        required: true
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: true
+      APPLE_TEAM_ID:
+        required: true
 
 permissions:
   contents: read
