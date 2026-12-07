@@ -219,7 +219,7 @@
     "@types/yauzl": "3.4.0",
     "@vitejs/plugin-vue": "^6",
     "@vue/test-utils": "^2.6",
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "eslint": "^10.16.0",
