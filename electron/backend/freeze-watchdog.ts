@@ -16,11 +16,12 @@ const STALL_THRESHOLD_MS = 2000;
 const CHECK_INTERVAL_MS = 500;
 
 /**
- * Start the watchdog. Returns a stop function. Fail-soft: if the worker
+ * Start the watchdog. Returns a stop function that resolves once the worker
+ * is gone (a live worker at exit hangs Node's teardown). Fail-soft: if the worker
  * can't start (e.g. worker_threads quirks inside asar), the app runs
  * without the watchdog rather than not at all.
  */
-export function startFreezeWatchdog(): () => void {
+export function startFreezeWatchdog(): () => Promise<void> {
   try {
     const sab = new SharedArrayBuffer(4);
     const heartbeat = new Int32Array(sab);
@@ -43,12 +44,12 @@ export function startFreezeWatchdog(): () => void {
     }, HEARTBEAT_INTERVAL_MS);
     timer.unref();
     log.info("freeze watchdog started", { logPath, stallThresholdMs: STALL_THRESHOLD_MS });
-    return () => {
+    return async () => {
       clearInterval(timer);
-      void worker.terminate();
+      await worker.terminate().catch(() => undefined);
     };
   } catch (err) {
     log.warn("freeze watchdog unavailable", { err: (err as Error)?.message });
-    return () => {};
+    return async () => {};
   }
 }

@@ -41,6 +41,7 @@ import {
 } from "./peer-attention-native.js";
 import { inheritShellPath } from "./backend/fix-path.js";
 import { startFreezeWatchdog } from "./backend/freeze-watchdog.js";
+import { armExitBackstop, EXIT_BACKSTOP_TIMEOUT_MS } from "./backend/exit-backstop.js";
 import { APP_CONFIG, getRendererDevUrl, resolveRemoteAccessPort } from "../config/app-config.js";
 import { getLogger, getLogDir, setLogDir, shutdownLogger } from "./backend/logger.js";
 import { applySystemCaTrust } from "./backend/net/system-ca.js";
@@ -259,7 +260,7 @@ let closeFlowConfirmed = false;
 // races with Cmd+Q before-quit) onto a single dialog.
 let closeFlowConfirmation: Promise<boolean> | null = null;
 // Stops the freeze watchdog (heartbeat + worker thread) on shutdown.
-let stopFreezeWatchdog: (() => void) | null = null;
+let stopFreezeWatchdog: (() => Promise<void>) | null = null;
 
 // Set once runShutdownCleanupOnce has settled (or timed out) — the re-entrant
 // before-quit then falls through and lets the quit proceed.
@@ -271,6 +272,8 @@ let shutdownCleanupComplete = false;
 let shutdownCleanupPromise: Promise<void> | null = null;
 let shutdownFinalizationPromise: Promise<void> | null = null;
 let preparingUpdateInstall = false;
+// The installer may start while we are still exiting; a leftover backstop process from the install directory could block it.
+let installingUpdate = false;
 const SHUTDOWN_TIMEOUT_MS = 10000;
 // `closingWindows` tracks windows whose `close` event has already fired in
 // the current quit cascade. We need this because Electron's app.quit() loops
@@ -384,16 +387,32 @@ async function runShutdownCleanupOnce(): Promise<void> {
   if (shutdownCleanupPromise) return shutdownCleanupPromise;
   shutdownCleanupPromise = (async () => {
     log.info("app quitting", { quitTrigger: new Error("trigger-trace").stack });
-    stopFreezeWatchdog?.();
-    runtimeState.unsubscribeStateUpdated?.();
-    runtimeState.unsubscribeRemoteConfig?.();
-    runtimeState.unsubscribePeerEvents?.();
-    runtimeState.disposeIpc?.();
-    await runtimeState.remoteServer?.close?.();
-    await runtimeState.peerServer?.close?.().catch(() => {});
-    (await runtimeState.runtime?.stop?.()) as Promise<void>;
+    try {
+      runtimeState.unsubscribeStateUpdated?.();
+      runtimeState.unsubscribeRemoteConfig?.();
+      runtimeState.unsubscribePeerEvents?.();
+      runtimeState.disposeIpc?.();
+      await runtimeState.remoteServer?.close?.();
+      await runtimeState.peerServer?.close?.().catch(() => {});
+      (await runtimeState.runtime?.stop?.()) as Promise<void>;
+    } finally {
+      // Last, so a freeze during the cleanup above is still recorded; its worker must be gone before Node tears down.
+      await stopFreezeWatchdog?.().catch(() => undefined);
+      armQuitBackstop();
+    }
   })();
   return shutdownCleanupPromise;
+}
+
+// Both shutdown caps are main-thread timers; a main thread blocked in native teardown never fires them.
+function armQuitBackstop(): void {
+  if (installingUpdate || process.env.STRIDETERM_E2E_SKIP_CLOSE_CONFIRM === "1") return;
+  try {
+    const backstopPid = armExitBackstop();
+    if (backstopPid) log.info("exit backstop armed", { backstopPid, timeoutMs: EXIT_BACKSTOP_TIMEOUT_MS });
+  } catch (error) {
+    log.warn("exit backstop could not start", { error: (error as Error)?.message });
+  }
 }
 
 function finishShutdownOnce(): Promise<void> {
@@ -473,6 +492,7 @@ function registerAppUpdateIpc(): void {
       await desktopUpdater.preflight(downloadedFile);
       if (!(await confirmCloseFlow("install-update", win))) return false;
       preparingUpdateInstall = true;
+      installingUpdate = true;
       try {
         await desktopUpdater.prepareInstall();
         // Squirrel can close windows before before-quit and the NSIS installer
@@ -505,6 +525,7 @@ function registerAppUpdateIpc(): void {
           );
         }
         closeFlowConfirmed = false;
+        installingUpdate = false;
         throw error;
       } finally {
         preparingUpdateInstall = false;
@@ -2897,6 +2918,7 @@ app.on("before-quit", (event) => {
       .catch((error: unknown) => log.error("Shutdown cleanup failed", { error }))
       .finally(() => {
         shutdownCleanupComplete = true;
+        armQuitBackstop();
         app.quit();
       });
   }

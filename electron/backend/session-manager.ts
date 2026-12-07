@@ -14,6 +14,7 @@ import { createSessionId, parseSessionId } from "./default-state.js";
 import type { AppState, WorkspaceState, PanelState } from "../shared/types/state.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { getLogger } from "./logger.js";
+import { waitForPtyExits } from "./pty-exit-wait.js";
 import { runEffect } from "./effect/runtime.js";
 import { PtySpawnError } from "./effect/errors/session-errors.js";
 import { tryDirectShellSpawn } from "./direct-shell-spawn.js";
@@ -2234,13 +2235,19 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  stopAll(): void {
+  /** Resolves once the killed ConPTY sessions have torn down their worker threads (Windows only; capped). */
+  stopAll(): Promise<void> {
     for (const sessionId of this.#terminalWriteQueues.keys()) this.cancelTerminalWrites(sessionId);
     this.pendingInitialSizes.clear();
+    const conptyHandles: IPty[] = [];
     for (const [sessionId, session] of this.sessions.entries()) {
       if (session.kind === "ssh") {
         void this.stopSshIntentional(sessionId);
-      } else this.stopPtyIntentionally(session as PtySession);
+      } else {
+        const handle = (session as PtySession).processHandle;
+        if (handle && process.platform === "win32") conptyHandles.push(handle);
+        this.stopPtyIntentionally(session as PtySession);
+      }
     }
     // In-flight SSH connects live in startingSessions, not yet in `sessions`, so
     // the loop above misses them. At shutdown an unfinished handshake / open
@@ -2252,5 +2259,6 @@ export class SessionManager extends EventEmitter {
       this.sshManager?.stop(sessionId).catch(() => {});
     }
     this.sessions.clear();
+    return waitForPtyExits(conptyHandles);
   }
 }

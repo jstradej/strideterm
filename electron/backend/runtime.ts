@@ -17117,6 +17117,16 @@ export async function createRuntime({
     },
     async stop() {
       log.info("runtime shutting down");
+      // winston buffers file writes, so a quit that hangs leaves no trace of how far it got; each awaited phase logs its own end.
+      const stopStartedAt = Date.now();
+      const timedStep = async (name: string, run: () => unknown): Promise<void> => {
+        const stepStartedAt = Date.now();
+        try {
+          await run();
+        } finally {
+          log.info("runtime stop step", { step: name, ms: Date.now() - stepStartedAt });
+        }
+      };
       runtimePeers.dispose();
       unsubscribeSystemResume?.();
       automationScheduler.stop();
@@ -17127,14 +17137,16 @@ export async function createRuntime({
       signInOwnerWindowId = null;
       // Stop the notify server first so no new callbacks arrive
       // while we clear session signals below.
-      await stopAgentNotifyServer();
+      await timedStep("notify server", stopAgentNotifyServer);
       jiraPolling?.dispose();
       jiraPolling = null;
       providerHandlers.stopJiraWorkspaceViewSync();
       jiraCache.close();
-      await sshMcpBroker?.close();
-      await internalMcpBroker?.close();
-      await reviewGitBroker?.close();
+      await timedStep("ssh/internal/review brokers", async () => {
+        await sshMcpBroker?.close();
+        await internalMcpBroker?.close();
+        await reviewGitBroker?.close();
+      });
       sshMcpCommandService?.close();
       sshFile.close();
       for (const signal of sessionSignals.values()) {
@@ -17176,7 +17188,7 @@ export async function createRuntime({
       azure.stopPolling();
       github.stopPolling();
       telegramManager.stop();
-      await mobileManager.stop();
+      await timedStep("mobile manager", () => mobileManager.stop());
       // The account's own timers: a poll waiting on a sign-in link, and the retention timer that
       // would otherwise fire into a manager whose process is going away. Neither can hold the process
       // open (both are unref'd), but a shutdown that leaves an attempt "in progress" is a shutdown
@@ -17189,15 +17201,16 @@ export async function createRuntime({
       mobileSystemChannel.stop();
       // The relay's own listener and outbound socket are not the mobile manager's to close, and a
       // process that exits with either still open leaves a bound loopback port behind.
-      await mobileRelayManager?.stop().catch(() => undefined);
-      await tunnel.stop({ preserveAvailability: true, quiet: true });
-      await pluginManager.stopAll();
-      await stopAllSshTests();
+      await timedStep("relay", () => mobileRelayManager?.stop().catch(() => undefined));
+      await timedStep("tunnel", () => tunnel.stop({ preserveAvailability: true, quiet: true }));
+      await timedStep("plugins", () => pluginManager.stopAll());
+      await timedStep("ssh tests", stopAllSshTests);
       taskRunner.dispose();
-      sessions.stopAll();
-      await runtimeSandbox.shutdown();
-      await reviewBridgeStore.close?.();
-      await gitCacheStore.close();
+      // Windows: node-pty ends each ConPTY's worker thread ~1 s after kill(); quitting before that hangs Node's teardown.
+      await timedStep("sessions", () => sessions.stopAll());
+      await timedStep("sandbox", () => runtimeSandbox.shutdown());
+      await timedStep("review bridge store", async () => reviewBridgeStore.close?.());
+      await timedStep("git cache store", () => gitCacheStore.close());
       auditLogStore.close?.();
       githubAuditLogStore.close?.();
       gitAuditLogStore.close?.();
@@ -17219,15 +17232,18 @@ export async function createRuntime({
       // login email goes to credentials.json the same tmp + rename way, so
       // its pending write is waited for under the same cap.
       let flushed = false;
-      await Promise.race([
-        Promise.all([store.flush(), accountManager.flushRememberedOwnerEmail()]).then(() => {
-          flushed = true;
-        }),
-        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
-      ]);
+      await timedStep("store flush", () =>
+        Promise.race([
+          Promise.all([store.flush(), accountManager.flushRememberedOwnerEmail()]).then(() => {
+            flushed = true;
+          }),
+          new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+        ]),
+      );
       if (!flushed) {
         log.warn("state / credential flush did not settle within 5s on shutdown — persist queue stuck?");
       }
+      log.info("runtime stopped", { ms: Date.now() - stopStartedAt });
       return undefined;
     },
     // Agent isolation and registry connections. Reached only through desktop IPC: the remote server
