@@ -237,7 +237,7 @@ export interface TelegramTunnelInfo {
   cloudflareUrl: string;
   /** Mint a one-use URL ticket scoped to the exact URL origin and profile. */
   createBrowserTicket: (profileId: string, origin: string, chatId?: string) => string;
-  /** Cloudflare tunnel status: idle | connecting | connected */
+  /** Cloudflare tunnel status: idle | connecting | connected | degraded */
   cloudflareStatus: string;
   /** Configured tunnel mode (e.g. "off" | "cloudflare" | "lan-only") */
   tunnelMode: string;
@@ -2731,7 +2731,13 @@ export class TelegramManager extends EventEmitter {
 
     if (cloudflareUrl) {
       const statusEmoji =
-        info.cloudflareStatus === "connected" ? "✅" : info.cloudflareStatus === "connecting" ? "⏳" : "ℹ️";
+        info.cloudflareStatus === "connected"
+          ? "✅"
+          : info.cloudflareStatus === "connecting"
+            ? "⏳"
+            : info.cloudflareStatus === "degraded"
+              ? "⚠️"
+              : "ℹ️";
       lines.push(`${statusEmoji} *Cloudflare \\(public\\):*`);
       lines.push(`\`${escapeInlineCode(cloudflareUrl)}\``);
       lines.push("");

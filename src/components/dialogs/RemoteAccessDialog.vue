@@ -237,6 +237,7 @@
               :class="[
                 'workspace-chip',
                 tunnelStatusLabel === 'connected' ? 'workspace-chip--ok' : 'workspace-chip--default',
+                tunnelDegraded && 'workspace-chip--alert',
               ]"
             >
               <strong>{{ tunnelStatusLabel }}</strong> tunnel
@@ -249,14 +250,26 @@
               class="button"
               :disabled="!(remoteConfig.enabled && tunnel.available) || creatingTunnel"
               :title="
-                tunnel.publicUrl
-                  ? 'Tear down the current Cloudflare quick-tunnel and start a fresh one — useful if the existing URL stopped routing.'
-                  : 'Spawn cloudflared to create a public Cloudflare quick-tunnel that proxies to your local remote-access server. No port forwarding needed.'
+                tunnelDegraded
+                  ? 'The tunnel lost its connection. Tear it down and start a fresh one — this issues a new public URL and QR code.'
+                  : tunnel.publicUrl
+                    ? 'Tear down the current Cloudflare quick-tunnel and start a fresh one — useful if the existing URL stopped routing.'
+                    : 'Spawn cloudflared to create a public Cloudflare quick-tunnel that proxies to your local remote-access server. No port forwarding needed.'
               "
               @click="createTunnel"
             >
               <span v-if="creatingTunnel" class="button-spinner" aria-hidden="true"></span>
-              {{ creatingTunnel ? "Creating tunnel…" : tunnel.publicUrl ? "Recreate tunnel" : "Create tunnel" }}
+              {{
+                creatingTunnel
+                  ? tunnelDegraded
+                    ? "Restarting tunnel…"
+                    : "Creating tunnel…"
+                  : tunnelDegraded
+                    ? "Restart tunnel"
+                    : tunnel.publicUrl
+                      ? "Recreate tunnel"
+                      : "Create tunnel"
+              }}
             </button>
             <button
               type="button"
@@ -504,6 +517,7 @@ const {
   modeShareUrl,
   activeShareUrl,
   serverStatus,
+  tunnelDegraded,
   tunnelStatusLabel,
   lanUrlButtons,
   cloudflaredHint,
@@ -530,13 +544,11 @@ const creatingTunnel = ref(false);
 async function createTunnel(): Promise<void> {
   if (creatingTunnel.value) return;
   creatingTunnel.value = true;
+  const restarting = tunnelDegraded.value;
   try {
     await store.createCloudflareTunnel();
   } catch (err) {
-    // Backend has already written the human-readable failure into
-    // tunnel.error via applyExternalError, so the inline-error <p>
-    // surfaces it automatically. Console.error is for the brave.
-    console.error("createCloudflareTunnel failed", err);
+    useNotificationStore().showError(restarting ? "Failed to restart tunnel" : "Failed to create tunnel", err);
   } finally {
     creatingTunnel.value = false;
   }

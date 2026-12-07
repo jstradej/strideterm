@@ -13489,7 +13489,8 @@ export async function createRuntime({
       remoteBrowserTicketStore.clear();
     },
     isCloudflareTunnelConnected(): boolean {
-      return tunnel.getSnapshot().status === "connected";
+      const status = tunnel.getSnapshot().status;
+      return status === "connected" || status === "degraded";
     },
     reportRemoteAuthFailures(payload: RemoteAuthFailures): void {
       events.emit(REMOTE_AUTH_FAILURES_CHANNEL, payload);
@@ -16020,7 +16021,7 @@ export async function createRuntime({
       }
       if (!nextConfig.enabled || nextConfig.paused) {
         await tunnel.stop({ preserveAvailability: true, quiet: true });
-      } else if (tunnel.getSnapshot().status === "connected" && tunnelTargetChanged) {
+      } else if (["connected", "degraded"].includes(tunnel.getSnapshot().status) && tunnelTargetChanged) {
         await tunnel.startQuickTunnel(await ensureRemoteOriginReady(nextConfig));
       }
       if (

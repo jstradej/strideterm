@@ -825,7 +825,11 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
 
 .remote-pill--error {
   border-color: rgba(255, 111, 141, 0.26);
+  background: transparent;
   color: var(--danger);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
 }
 
 .remote-pill--mobile-warning {

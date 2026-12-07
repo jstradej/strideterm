@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   openRemoteAccessDialog: vi.fn(),
   copyText: vi.fn(),
   pairAuthorization: "denied" as string,
+  setTunnelDegraded: (() => {}) as (value: boolean) => void,
   entitlement: { state: "active", source: "subscription" } as {
     state: string;
     source: string;
@@ -73,16 +74,19 @@ vi.mock("../../stores/account.js", async () => {
 });
 
 vi.mock("../../composables/useRemoteConnection.js", async () => {
-  const { ref } = await import("vue");
+  const { ref, computed } = await import("vue");
+  const tunnelDegraded = ref(false);
+  mocks.setTunnelDegraded = (value) => (tunnelDegraded.value = value);
   return {
     useRemoteConnection: () => ({
       remoteConfig: ref({ enabled: true }),
       runtimeRemote: ref(null),
       tunnel: ref(null),
+      tunnelDegraded,
       activeShareUrl: ref("https://share.example.test"),
       hasPublicUrl: ref(true),
       hasAnyUrl: ref(true),
-      activeError: ref(false),
+      activeError: computed(() => tunnelDegraded.value),
     }),
   };
 });
@@ -95,6 +99,7 @@ vi.mock("../../composables/useQrCode.js", async () => {
 describe("RemoteAccessPanel", () => {
   beforeEach(() => {
     mocks.openRemoteAccessDialog.mockReset();
+    mocks.setTunnelDegraded(false);
     mocks.pairAuthorization = "denied";
     mocks.entitlement = { state: "active", source: "subscription" };
     mocks.overviewEntitlement = null;
@@ -117,6 +122,17 @@ describe("RemoteAccessPanel", () => {
     expect(warning.find(".remote-pill__label-full").text()).toBe("Mobile · Attention");
     await warning.trigger("click");
     expect(mocks.openRemoteAccessDialog).toHaveBeenCalledWith({ mode: "mobile", mobileView: "overview" });
+  });
+
+  test("a degraded tunnel shows the error pill instead of public and opens the Cloudflare tab", async () => {
+    mocks.setTunnelDegraded(true);
+    const wrapper = mount(RemoteAccessPanel);
+
+    expect(wrapper.find(".remote-pill--ok").exists()).toBe(false);
+    const pill = wrapper.find(".remote-pill--error");
+    expect(pill.text()).toBe("connection error");
+    await pill.trigger("click");
+    expect(mocks.openRemoteAccessDialog).toHaveBeenCalledWith({ mode: "cloudflare" });
   });
 
   test("expired trial points directly to Account settings", async () => {

@@ -37,7 +37,15 @@
       >
         <img class="remote-compact__qr-thumb-img" :src="qrDataUrl" alt="QR code thumbnail — click to enlarge" />
       </button>
-      <span v-if="activeError" class="remote-pill remote-pill--error" :title="errorTooltip">connection error</span>
+      <button
+        v-if="activeError"
+        type="button"
+        class="remote-pill remote-pill--error"
+        :title="errorTooltip"
+        @click="openErrorDetails"
+      >
+        connection error
+      </button>
       <span
         v-else-if="hasPublicUrl"
         class="remote-pill remote-pill--ok"
@@ -164,7 +172,7 @@ import {
 const store = useAppStore();
 const accountStore = useAccountStore();
 
-const { remoteConfig, runtimeRemote, tunnel, activeShareUrl, hasPublicUrl, hasAnyUrl, activeError } =
+const { remoteConfig, runtimeRemote, tunnel, tunnelDegraded, activeShareUrl, hasPublicUrl, hasAnyUrl, activeError } =
   useRemoteConnection();
 
 const { qrDataUrl } = useQrCode(activeShareUrl);
@@ -352,6 +360,10 @@ const errorTooltip = computed(() => {
     ? `Remote access reported an error: ${msg}. Open Configure for details.`
     : "Remote access reported a connection error. Open Configure for details.";
 });
+
+function openErrorDetails(): void {
+  store.openRemoteAccessDialog(tunnelDegraded.value ? { mode: "cloudflare" } : {});
+}
 
 function copyActiveUrl(): void {
   const url = activeShareUrl.value;

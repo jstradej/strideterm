@@ -66,7 +66,10 @@ export function useRemoteConnection() {
   });
 
   const serverStatus = computed(() => (runtimeRemote.value.error ? "offline" : "live"));
-  const tunnelStatusLabel = computed(() => (tunnel.value.publicUrl ? "connected" : tunnel.value.status || "idle"));
+  const tunnelDegraded = computed(() => tunnel.value.status === "degraded");
+  const tunnelStatusLabel = computed(() =>
+    tunnelDegraded.value ? "degraded" : tunnel.value.publicUrl ? "connected" : tunnel.value.status || "idle",
+  );
 
   const lanUrlButtons = computed(() =>
     urls.value.length > 1
@@ -109,6 +112,7 @@ export function useRemoteConnection() {
     activeShareUrl,
     modeShareUrl,
     serverStatus,
+    tunnelDegraded,
     tunnelStatusLabel,
     lanUrlButtons,
     cloudflaredHint,

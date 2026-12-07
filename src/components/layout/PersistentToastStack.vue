@@ -76,6 +76,8 @@ function iconFor(kind: string): string {
 function openAction(t: PersistentToast): void {
   if (t.action === "open-mobile-account") {
     appStore.openRemoteAccessDialog({ mode: "mobile", mobileView: "account" });
+  } else if (t.action === "open-tunnel-settings") {
+    appStore.openRemoteAccessDialog({ mode: "cloudflare" });
   }
 }
 

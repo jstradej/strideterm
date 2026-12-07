@@ -13,14 +13,37 @@ const log = getLogger("tunnel");
 
 const QUICK_TUNNEL_URL = /(https:\/\/[a-z0-9-]+\.trycloudflare\.com)/i;
 
+// cloudflared keeps running and retries forever when its edge connection dies, so the process
+// staying alive says nothing about whether the public URL works. These lines are the only signal.
+const TUNNEL_REGISTERED = /Registered tunnel connection|Connection [0-9a-f-]+ registered/i;
+const TUNNEL_RETRY = /Retrying connection/i;
+const TUNNEL_FAILURE = /Serve tunnel error|failed to serve tunnel connection/i;
+const TUNNEL_RETRY_NOISE = /Tunnel connection curve preferences|failed to run the datagram handler/i;
+const TUNNEL_CONN_INDEX = /connIndex=(\d+)/;
+const FATAL_LINE = /\b(ERR|FTL)\b/;
+
+export const TUNNEL_DEGRADED_MESSAGE =
+  "The Cloudflare tunnel lost its connection and cloudflared cannot reconnect. The public URL does not work. Restart the tunnel.";
+
+interface TunnelHealth {
+  registered: Set<string>;
+  failures: number;
+  healthyAt: number;
+  lastFailureLine: string;
+  degradedAt: number;
+  lastSummaryAt: number;
+  attemptsWhileDegraded: number;
+  carry: Record<"stdout" | "stderr", string>;
+}
+
 // Shown to the user (and embedded into error messages) whenever cloudflared
 // is missing or fails to start. Kept here so the UI hint and the snapshot
 // error stay in sync.
 export const CLOUDFLARED_DOWNLOAD_URL = "https://developers.cloudflare.com/tunnel/downloads/";
 
 // Cap on how much cloudflared output we keep buffered for the post-mortem
-// error message. The full stream still goes to the log via log.debug; this
-// is purely the tail we surface back to the UI.
+// error message. Until the public URL is known the full stream also goes to
+// the log via log.debug; this is purely the tail we surface back to the UI.
 const OUTPUT_BUFFER_MAX_BYTES = 8 * 1024;
 const ERROR_TAIL_LINES = 6;
 
@@ -127,6 +150,7 @@ export class CloudflareTunnelManager extends EventEmitter {
   private stopRequested: boolean;
   private binaryPreference: string;
   private binary: string;
+  private health: TunnelHealth | null = null;
 
   constructor({ binaryPath = "" }: { binaryPath?: string } = {}) {
     super();
@@ -139,6 +163,117 @@ export class CloudflareTunnelManager extends EventEmitter {
 
   getSnapshot(): TunnelSnapshot {
     return clone(this.snapshot);
+  }
+
+  private beginHealthTracking(): void {
+    const now = Date.now();
+    this.health = {
+      registered: new Set(),
+      failures: 0,
+      healthyAt: now,
+      lastFailureLine: "",
+      degradedAt: 0,
+      lastSummaryAt: 0,
+      attemptsWhileDegraded: 0,
+      carry: { stdout: "", stderr: "" },
+    };
+  }
+
+  private consumeHealthChunk(stream: "stdout" | "stderr", pid: number | undefined, text: string): void {
+    const health = this.health;
+    if (!health) return;
+    const lines = (health.carry[stream] + text).split(/\r?\n/);
+    health.carry[stream] = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (line) this.handleHealthLine(stream, pid, line);
+    }
+  }
+
+  private handleHealthLine(stream: "stdout" | "stderr", pid: number | undefined, line: string): void {
+    const health = this.health;
+    if (!health) return;
+    const connection = TUNNEL_CONN_INDEX.exec(line)?.[1] ?? "0";
+
+    if (TUNNEL_REGISTERED.test(line)) {
+      health.registered.add(connection);
+      health.failures = 0;
+      if (this.snapshot.status === "degraded") {
+        log.info("cloudflared tunnel recovered", {
+          pid,
+          degradedForMs: Date.now() - health.degradedAt,
+          attempts: health.attemptsWhileDegraded,
+        });
+        health.degradedAt = 0;
+        health.attemptsWhileDegraded = 0;
+        this.snapshot = { ...this.snapshot, status: "connected", error: "" };
+        this.emit("updated", this.getSnapshot());
+      } else {
+        log.debug("cloudflared tunnel connection registered", { pid, line });
+      }
+      return;
+    }
+
+    const isRetry = TUNNEL_RETRY.test(line);
+    const isFailure = TUNNEL_FAILURE.test(line);
+    if (isRetry || isFailure || TUNNEL_RETRY_NOISE.test(line)) {
+      if (isFailure) health.lastFailureLine = line;
+      if (isRetry || isFailure) {
+        if (health.registered.delete(connection) && health.registered.size === 0) health.healthyAt = Date.now();
+      }
+      if (isRetry) {
+        health.failures += 1;
+        this.evaluateHealth(pid);
+      }
+      return;
+    }
+
+    if (FATAL_LINE.test(line)) {
+      log.warn(`cloudflared ${stream}`, { pid, line });
+    } else {
+      log.debug(`cloudflared ${stream}`, { pid, line });
+    }
+  }
+
+  private evaluateHealth(pid: number | undefined): void {
+    const health = this.health;
+    if (!health) return;
+    const now = Date.now();
+
+    if (this.snapshot.status === "degraded") {
+      health.attemptsWhileDegraded += 1;
+      if (now - health.lastSummaryAt >= APP_CONFIG.tunnel.degradedLogSummaryMs) {
+        health.lastSummaryAt = now;
+        log.warn("cloudflared tunnel is still disconnected", {
+          pid,
+          degradedForMs: now - health.degradedAt,
+          attempts: health.attemptsWhileDegraded,
+          lastError: health.lastFailureLine,
+        });
+      }
+      return;
+    }
+
+    if (
+      this.snapshot.status !== "connected" ||
+      health.registered.size > 0 ||
+      health.failures < APP_CONFIG.tunnel.degradedAfterFailures ||
+      now - health.healthyAt < APP_CONFIG.tunnel.degradedAfterMs
+    ) {
+      return;
+    }
+
+    health.degradedAt = now;
+    health.lastSummaryAt = now;
+    health.attemptsWhileDegraded = health.failures;
+    log.warn("cloudflared tunnel lost its connection", {
+      pid,
+      failures: health.failures,
+      unhealthyForMs: now - health.healthyAt,
+      lastError: health.lastFailureLine,
+    });
+    this.snapshot = { ...this.snapshot, status: "degraded", error: TUNNEL_DEGRADED_MESSAGE };
+    this.emit("updated", this.getSnapshot());
   }
 
   setBinaryPreference(binaryPath = ""): void {
@@ -214,6 +349,7 @@ export class CloudflareTunnelManager extends EventEmitter {
     log.info("spawning cloudflared", { binary: this.binary, args, localUrl });
 
     this.stopRequested = false;
+    this.health = null;
     this.processHandle = spawn(this.binary, args, {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -258,6 +394,10 @@ export class CloudflareTunnelManager extends EventEmitter {
       const logStreamChunk = (stream: "stdout" | "stderr", chunk: Buffer | string) => {
         const text = chunk.toString();
         outputBuffer = appendToBuffer(outputBuffer, text);
+        if (this.health) {
+          this.consumeHealthChunk(stream, pid, text);
+          return;
+        }
         // cloudflared emits one log record per line; split so each line
         // lands as its own entry rather than a multi-line blob.
         for (const line of text.split(/\r?\n/)) {
@@ -286,12 +426,14 @@ export class CloudflareTunnelManager extends EventEmitter {
           localUrl,
           error: "",
         });
+        this.beginHealthTracking();
         this.emit("updated", this.getSnapshot());
         resolve(this.getSnapshot());
       };
 
       const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
         this.processHandle = null;
+        this.health = null;
         clearTimeout(timeout);
         const wasRequested = this.stopRequested;
         this.stopRequested = false;
@@ -406,6 +548,7 @@ export class CloudflareTunnelManager extends EventEmitter {
     }
 
     const processHandle = this.processHandle;
+    this.health = null;
     log.info("stopping cloudflared", { pid: processHandle.pid, preserveAvailability, quiet });
     this.stopRequested = true;
     processHandle.kill();

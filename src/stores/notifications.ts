@@ -53,7 +53,7 @@ export interface PersistentToast {
   details?: { rawError?: string; workspaceTitle?: string; path?: string };
   profileId?: string;
   sessionId?: string;
-  action?: "open-mobile-account";
+  action?: "open-mobile-account" | "open-tunnel-settings";
   undo?: { label: string; run: () => void | Promise<void> };
   at: string;
 }

@@ -156,6 +156,9 @@ export const APP_CONFIG = {
   tunnel: {
     mode: envString("STRIDETERM_TUNNEL_MODE", "quick"),
     connectTimeoutMs: envNumber("STRIDETERM_TUNNEL_CONNECT_TIMEOUT_MS", 20000),
+    degradedAfterFailures: envNumber("STRIDETERM_TUNNEL_DEGRADED_AFTER_FAILURES", 3),
+    degradedAfterMs: envNumber("STRIDETERM_TUNNEL_DEGRADED_AFTER_MS", 60000),
+    degradedLogSummaryMs: envNumber("STRIDETERM_TUNNEL_DEGRADED_LOG_SUMMARY_MS", 600000),
     binaries: Object.freeze(
       envString("STRIDETERM_TUNNEL_BINARIES", "").split(",").filter(Boolean).length > 0
         ? envString("STRIDETERM_TUNNEL_BINARIES", "")
