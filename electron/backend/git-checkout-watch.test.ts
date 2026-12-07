@@ -191,6 +191,43 @@ describe("GitCheckoutWatch", () => {
     service.dispose();
   });
 
+  it("waits for a folder without Git metadata without watching it, polling Git or warning", async () => {
+    const { service, watchers, watchImpl, onInvalidate, onRefresh } = fixture();
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-watch-"));
+    tempDirs.push(root);
+    const gitDir = path.join(root, ".git");
+    service.setTargets([{ key: "unavailable:x", root, gitDir, commonDir: gitDir, notRepository: true }]);
+    expect(watchImpl.mock.calls.map(([directory]) => directory)).toEqual([root]);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(onRefresh).not.toHaveBeenCalled();
+    expect(onInvalidate).not.toHaveBeenCalled();
+    expect(watchImpl).toHaveBeenCalledTimes(1);
+    watchers.get(root)!.emit(".git", "rename");
+    expect(onInvalidate).toHaveBeenCalledWith("unavailable:x", "all", [".git"], "watch");
+    service.dispose();
+  });
+
+  it("notices a repository created while the root watch missed it", async () => {
+    const { service, onRefresh } = fixture();
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "git-watch-"));
+    tempDirs.push(root);
+    const gitDir = path.join(root, ".git");
+    service.setTargets([{ key: "unavailable:x", root, gitDir, commonDir: gitDir, notRepository: true }]);
+    await fs.mkdir(gitDir);
+    await vi.advanceTimersByTimeAsync(70_000);
+    await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledWith("unavailable:x"));
+    service.dispose();
+  });
+
+  it("starts watching the metadata once the target is replaced by a repository", () => {
+    const { service, watchImpl } = fixture();
+    service.setTargets([{ ...first, key: "x", notRepository: true }]);
+    expect(watchImpl).toHaveBeenCalledTimes(1);
+    service.setTargets([{ ...first, key: "x" }]);
+    expect(watchImpl.mock.calls.map(([directory]) => directory)).toEqual(["/repo", "/repo/.git"]);
+    service.dispose();
+  });
+
   it("never invalidates for writes inside an ignored directory", async () => {
     const classifyIgnored = vi.fn(async (_target: GitWatchTarget, directories: string[]) =>
       directories.filter((directory) => directory === "dist" || directory === ".nested"),

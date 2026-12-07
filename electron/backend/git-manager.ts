@@ -384,6 +384,8 @@ export class GitManager extends EventEmitter {
   private physicalSnapshotCache = new Map<string, SnapshotCacheEntry>();
   private physicalIdentityCache = new Map<string, Promise<CheckoutIdentity>>();
   private checkoutWatch: GitCheckoutWatch | null = null;
+  private interestedWorkspaces: WorkspaceRef[] = [];
+  private notRepositoryKeys = new Set<string>();
   private unsubscribeGitLocks: (() => void) | null = null;
   private watchedBindings = new Map<string, Array<{ workspace: WorkspaceRef; root: string }>>();
   private knownBindings = new Map<
@@ -2327,12 +2329,16 @@ export class GitManager extends EventEmitter {
   async setInterestedWorkspaces(workspaces: WorkspaceRef[] = []): Promise<void> {
     if (this.disposed) return;
     const generation = ++this.interestedGeneration;
+    this.interestedWorkspaces = workspaces;
     if (!workspaces.length) {
       this.watchedBindings.clear();
       this.checkoutWatch?.setTargets([]);
       return;
     }
-    const targets = new Map<string, { key: string; root: string; gitDir: string; commonDir: string }>();
+    const targets = new Map<
+      string,
+      { key: string; root: string; gitDir: string; commonDir: string; notRepository?: boolean }
+    >();
     const watchedBindings = new Map<string, Array<{ workspace: WorkspaceRef; root: string }>>();
     for (const workspace of workspaces) {
       if (!workspace || workspace.kind === "docker") continue;
@@ -2349,13 +2355,26 @@ export class GitManager extends EventEmitter {
           watchedBindings.set(identity.key, bindings);
         } catch {
           const key = `unavailable:${path.resolve(root)}`;
-          targets.set(key, { key, root, gitDir: path.join(root, ".git"), commonDir: path.join(root, ".git") });
+          const hasMetadata = await fsStat(path.join(root, ".git")).then(
+            () => true,
+            () => false,
+          );
+          targets.set(key, {
+            key,
+            root,
+            gitDir: path.join(root, ".git"),
+            commonDir: path.join(root, ".git"),
+            notRepository: !hasMetadata,
+          });
           watchedBindings.set(key, [{ workspace, root }]);
         }
       }
     }
     if (generation !== this.interestedGeneration || this.disposed) return;
     this.watchedBindings = watchedBindings;
+    this.notRepositoryKeys = new Set(
+      [...targets.values()].filter((target) => target.notRepository).map(({ key }) => key),
+    );
     this.checkoutWatch ??= new GitCheckoutWatch({
       onInvalidate: (key, scope, paths, reason) => {
         this.logInvalidation(key, scope, paths, reason);
@@ -2375,6 +2394,8 @@ export class GitManager extends EventEmitter {
             { reason: this.watchReasons.get(key) || "watch" },
           );
           this.watchReasons.delete(key);
+          if (this.notRepositoryKeys.has(key))
+            void this.setInterestedWorkspaces(this.interestedWorkspaces).catch(() => {});
           for (const { workspace, root } of bindings) {
             const snapshot = this.getSnapshot(workspace.id, root);
             if (snapshot?.refreshError || snapshot?.error)

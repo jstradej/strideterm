@@ -162,6 +162,28 @@ describe.skipIf(!hasGit)("Git cache regressions on real repositories", () => {
     expect(await shape()).toEqual(batched);
   });
 
+  it("waits for a folder that is not a repository without Git polling and adopts it after git init", async () => {
+    const { temp, git, manager, commands } = await repoFixture();
+    const plain = path.join(temp, "plain folder");
+    await fs.mkdir(plain);
+    const workspace = { id: "plain", cwd: plain, kind: "terminal" };
+    const watchedKeys = () => [
+      ...(manager as unknown as { watchedBindings: Map<string, unknown> }).watchedBindings.keys(),
+    ];
+    await manager.registerWorkspaces([workspace]);
+    await manager.setInterestedWorkspaces([workspace]);
+    expect(watchedKeys()).toEqual([`unavailable:${path.resolve(plain)}`]);
+    expect(manager.getProcessStats()).toMatchObject({ watches: { targets: 1, watchers: 1 } });
+
+    await git(plain, ["init", "--initial-branch=main"]);
+    await vi.waitFor(() => expect(watchedKeys()[0]).not.toMatch(/^unavailable:/), { timeout: 10_000 });
+    await vi.waitFor(() => expect(manager.getProcessStats()).toMatchObject({ watches: { targets: 1, watchers: 2 } }), {
+      timeout: 5000,
+    });
+    expect(commands.length).toBeGreaterThan(0);
+    await manager.setInterestedWorkspaces([]);
+  });
+
   it("stops refreshing for writes into an ignored directory but keeps force-added files live", async () => {
     const { root, git, manager, commands } = await repoFixture();
     await fs.writeFile(path.join(root, ".gitignore"), "dist/\nvendor/\n");

@@ -10,6 +10,8 @@ export interface GitWatchTarget {
   root: string;
   gitDir: string;
   commonDir: string;
+  /** The root holds no Git metadata yet: only its creation is watched for, and nothing is validated with Git. */
+  notRepository?: boolean;
 }
 
 interface TargetState {
@@ -128,6 +130,7 @@ export class GitCheckoutWatch {
         ignoreGeneration: 0,
       };
       this.targets.set(key, state);
+      if (target.notRepository) log.info("Not a Git repository; waiting for it to be created", { root: target.root });
       void this.primeIgnoreFileStamps(key, state);
     }
     this.syncWatchers();
@@ -161,7 +164,7 @@ export class GitCheckoutWatch {
         [target.gitDir, true],
         [target.commonDir, true],
       ] as const) {
-        if (!directory) continue;
+        if (!directory || (metadata && target.notRepository)) continue;
         const watchKey = `${metadata ? "git" : "files"}:${directory}`;
         let entry = wanted.get(watchKey);
         if (!entry) {
@@ -452,9 +455,22 @@ export class GitCheckoutWatch {
     for (const [key, state] of this.targets) {
       if (state.running || state.pending || now < state.nextPollAt) continue;
       state.nextPollAt = now + this.pollDelay(state.costMs, state.failures);
+      if (state.target.notRepository) {
+        void this.checkRepositoryCreated(key, state);
+        continue;
+      }
       if (now - state.ignoredAt >= IGNORE_FORGET_AFTER_MS) this.forgetIgnored(key, state);
       this.changed(key, "status", "", "poll");
     }
+  }
+
+  /** Covers a missed or unsupported root watch; costs one stat, never a Git process. */
+  private async checkRepositoryCreated(key: string, state: TargetState): Promise<void> {
+    const exists = await stat(path.join(state.target.root, ".git")).then(
+      () => true,
+      () => false,
+    );
+    if (exists && !this.disposed && this.targets.get(key) === state) this.changed(key, "all", "", "recovery");
   }
 
   private async refresh(key: string, state: TargetState): Promise<void> {
