@@ -700,6 +700,7 @@ export function createMobileFirebaseRestClient(deps: MobileFirebaseRestClientDep
               signal: controller.signal,
             });
             if (!response.ok || !response.body) {
+              void response.body?.cancel().catch(() => {});
               throw new Error(`RTDB stream ${path} failed (${response.status})`);
             }
             backoffMs = 500;
@@ -843,6 +844,9 @@ export async function consumeEventStream(
     }
   } finally {
     clearTimeout(idleTimer);
+    // A response left unread after a terminal frame keeps its socket open with the HTTP parser paused
+    // by backpressure; a later socket error then throws an uncaught assertion inside undici.
+    void reader.cancel().catch(() => {});
     try {
       reader.releaseLock();
     } catch {

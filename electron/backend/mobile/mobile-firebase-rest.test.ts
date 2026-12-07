@@ -1007,6 +1007,41 @@ describe("server-sent event framing", () => {
     expect(errors).toEqual([]);
   });
 
+  test("cancels the response body when the stream ends on a terminal frame", async () => {
+    const cancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("event: auth_revoked\ndata: x\n\n"));
+      },
+      cancel: cancelled,
+    });
+    const reason = await consumeEventStream(body, { onEvent: () => {} }, () => false);
+    expect(reason).toBe("restart-auth");
+    expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+
+  test("cancels the response body when a handler throws", async () => {
+    const cancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: put\ndata: {"path":"/a","data":1}\n\n'));
+      },
+      cancel: cancelled,
+    });
+    await expect(
+      consumeEventStream(
+        body,
+        {
+          onEvent: () => {
+            throw new Error("handler failed");
+          },
+        },
+        () => false,
+      ),
+    ).rejects.toThrow("handler failed");
+    expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+
   test("reports an unparseable frame instead of throwing out of the loop", async () => {
     const { events, errors } = await collect(["event: put\ndata: {not json}\n\n"]);
     expect(events).toEqual([]);

@@ -292,6 +292,7 @@ export class SandboxGateway {
       }
       status = upstream.status === 401 ? 502 : upstream.status;
       if (upstream.status === 401) {
+        void upstream.body?.cancel().catch(() => undefined);
         this.reply(response, 502, "The registry rejected the stored sign-in.");
         return;
       }
@@ -319,6 +320,7 @@ export class SandboxGateway {
       }
       response.writeHead(upstream.status, headers);
       if (request.method === "HEAD" || !upstream.body) {
+        void upstream.body?.cancel().catch(() => undefined);
         response.end();
         return;
       }
@@ -332,7 +334,10 @@ export class SandboxGateway {
           response.destroy();
           resolve();
         });
-        response.on("close", () => resolve());
+        response.on("close", () => {
+          body.destroy();
+          resolve();
+        });
         body.pipe(response);
       });
     } catch (error) {

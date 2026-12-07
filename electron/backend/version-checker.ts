@@ -32,6 +32,7 @@ interface FetchResponse {
   status: number;
   headers: { get: (name: string) => string | null };
   json: () => Promise<unknown>;
+  body?: { cancel: () => Promise<unknown> } | null;
 }
 
 type FetchImpl = (url: string, opts: { headers: Record<string, string> }) => Promise<FetchResponse>;
@@ -166,6 +167,7 @@ export function createVersionChecker({
 
     // Non-OK response (rate limit, server error) — return cached result.
     if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
       return cachedResult ? withCurrentVersionsBehind(cachedResult) : null;
     }
 
