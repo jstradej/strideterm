@@ -3,11 +3,12 @@ import { mount } from "@vue/test-utils";
 import type { Ref } from "vue";
 import NotificationBell from "./NotificationBell.vue";
 import { heartbeatTargetCount, resetHeartbeatForTests } from "../../app/status-heartbeat.js";
+import { ATTENTION_BURST_MS } from "../../composables/useAttentionBurst.js";
 
 /**
- * The toolbar bell is a shared heartbeat target for exactly as long as the
- * active profile has unread notifications. The count badge is the static
- * carrier of that state — the beat only says "still unread".
+ * The toolbar bell is a shared heartbeat target only during an attention burst
+ * while the active profile has unread notifications. The count badge is the
+ * static carrier of that state — the beat only says "look here".
  */
 
 // The unread count has to be a real Vue ref: the component reads it through a
@@ -41,10 +42,13 @@ describe("NotificationBell — shared heartbeat target", () => {
   beforeEach(() => {
     unread.value = 0;
     resetHeartbeatForTests();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
   });
 
   afterEach(() => {
     resetHeartbeatForTests();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   test("no unread notifications means no heartbeat target", () => {
@@ -101,5 +105,37 @@ describe("NotificationBell — shared heartbeat target", () => {
     expect(wrapper.get("button").element).toBe(el);
 
     wrapper.unmount();
+  });
+
+  test("the bell stops being a heartbeat target when the attention burst ends, the badge stays", async () => {
+    vi.useFakeTimers();
+    unread.value = 3;
+    const wrapper = mount(NotificationBell);
+    expect(heartbeatTargetCount()).toBe(1);
+
+    vi.advanceTimersByTime(ATTENTION_BURST_MS);
+    await wrapper.vm.$nextTick();
+
+    expect(heartbeatTargetCount()).toBe(0);
+    expect(wrapper.get("button").classes()).toContain("notification-bell--has-unread");
+    expect(wrapper.get(".notification-bell__badge").text()).toBe("3");
+
+    wrapper.unmount();
+  });
+
+  test("unread in an unfocused window is static until the window gains focus", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    unread.value = 2;
+    const wrapper = mount(NotificationBell);
+    expect(heartbeatTargetCount()).toBe(0);
+    expect(wrapper.get(".notification-bell__badge").text()).toBe("2");
+
+    window.dispatchEvent(new Event("focus"));
+    await wrapper.vm.$nextTick();
+
+    expect(heartbeatTargetCount()).toBe(1);
+
+    wrapper.unmount();
+    expect(heartbeatTargetCount()).toBe(0);
   });
 });

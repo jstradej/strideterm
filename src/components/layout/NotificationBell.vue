@@ -8,7 +8,7 @@
     title="Open the notification panel — agent alerts, command-finished pings, PR review activity, and the Telegram bot status. The badge shows the unread count for this profile."
     @click="notifStore.togglePanel()"
   >
-    <span v-heartbeat="profileUnreadCount > 0" class="notification-bell__icon">🔔</span>
+    <span v-heartbeat="bursting && profileUnreadCount > 0" class="notification-bell__icon">🔔</span>
     <span class="notification-bell__badge" :class="{ 'notification-bell__badge--visible': profileUnreadCount > 0 }">{{
       profileUnreadCount > 0 ? (profileUnreadCount > 9 ? "9+" : profileUnreadCount) : ""
     }}</span>
@@ -19,9 +19,11 @@
 import { computed } from "vue";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { useNotificationProfileScope } from "../../composables/useNotificationProfileScope.js";
+import { useAttentionBurst } from "../../composables/useAttentionBurst.js";
 import { vHeartbeat } from "../../app/heartbeat-directive.js";
 
 const notifStore = useNotificationStore();
 const { sessionInActiveProfile } = useNotificationProfileScope();
 const profileUnreadCount = computed(() => notifStore.unreadCountFor(sessionInActiveProfile));
+const { bursting } = useAttentionBurst(profileUnreadCount);
 </script>
