@@ -202,3 +202,27 @@ describe("Azure DevOps PR action adapter", () => {
     expect(snapshot.autoMerge).toBe(expected);
   });
 });
+
+describe("Azure DevOps manager entry points refuse a GitLab prKey", () => {
+  const GITLAB_KEY = "gl-conn:42:7";
+  test.each([
+    ["comment", (m: AzureDevOpsManager) => m.addPullRequestComment({ prKey: GITLAB_KEY, content: "x" })],
+    [
+      "thread status",
+      (m: AzureDevOpsManager) => m.updateThreadStatus({ prKey: GITLAB_KEY, threadId: 1, status: "fixed" }),
+    ],
+    ["vote", (m: AzureDevOpsManager) => m.setPullRequestVote({ prKey: GITLAB_KEY, vote: 10 })],
+    ["rerun", (m: AzureDevOpsManager) => m.rerunCheck(GITLAB_KEY, {} as never)],
+    ["detail", (m: AzureDevOpsManager) => m.ensurePullRequestDetail(GITLAB_KEY)],
+    ["action snapshot", (m: AzureDevOpsManager) => m.getPullRequestActionSnapshot(GITLAB_KEY, { fresh: true })],
+    [
+      "action",
+      (m: AzureDevOpsManager) =>
+        m.executePullRequestAction({ prKey: GITLAB_KEY, action: "approve", expectedSnapshot: {} } as never),
+    ],
+    ["open", (m: AzureDevOpsManager) => m.openReviewWorkspace({ prKey: GITLAB_KEY } as never)],
+  ])("%s", async (_name, call) => {
+    const { manager } = createManager();
+    await expect(call(manager)).rejects.toThrow("Tento klient nezná GitLab, aktualizuj ho");
+  });
+});

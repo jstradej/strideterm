@@ -19,6 +19,8 @@
  * any future UI surface (e.g. "do another task") all share one definition.
  */
 
+import { isProviderInboxKind } from "../shared/review-providers.js";
+
 interface MinimalWorkspace {
   id: string;
   name: string;
@@ -55,8 +57,7 @@ export interface ResolveTaskTargetResult<W extends MinimalWorkspace> {
 
 function isProperRoot<W extends MinimalWorkspace>(w: W | null | undefined): boolean {
   if (!w || !w.cwd) return false;
-  if (w.kind === "azure" || w.kind === "github" || w.kind === "docker" || w.kind === "task" || w.kind === "automation")
-    return false;
+  if (isProviderInboxKind(w.kind) || w.kind === "docker" || w.kind === "task" || w.kind === "automation") return false;
   if (w.review || w.quickfix || w.task) return false;
   return true;
 }

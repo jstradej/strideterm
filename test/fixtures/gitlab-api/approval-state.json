@@ -1,0 +1,25 @@
+{
+  "_source": "https://docs.gitlab.com/api/merge_request_approvals/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "Premium/Ultimate only: unverified on Free/CE.",
+  "data": {
+    "approval_rules_overwritten": false,
+    "rules": [
+      {
+        "id": 1,
+        "name": "All Members",
+        "rule_type": "any_approver",
+        "eligible_approvers": [],
+        "approvals_required": 1,
+        "users": [],
+        "groups": [],
+        "contains_hidden_groups": false,
+        "approved_by": [],
+        "source_rule": null,
+        "approved": false,
+        "overridden": false
+      }
+    ]
+  }
+}

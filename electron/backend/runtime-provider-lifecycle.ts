@@ -1,6 +1,6 @@
 /// <reference types="node" />
 /**
- * Provider workspace lifecycle management (Azure DevOps + GitHub).
+ * Provider workspace lifecycle management (Azure DevOps + GitHub + GitLab).
  * Handles ensure/refresh/scheduling and review workspace metadata repair.
  *
  * Extracted from runtime.js following the same ctx factory pattern
@@ -14,6 +14,7 @@ import { computeMinPollSeconds } from "./shared/runtime-provider-guards.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { getLogger } from "./logger.js";
 import type { AppState, WorkspaceState } from "../shared/types/state.js";
+import { REVIEW_PROVIDERS, type ReviewProviderId, type ReviewWorkspaceKind } from "../shared/review-providers.js";
 
 const log = getLogger("runtime");
 
@@ -26,6 +27,7 @@ interface ProviderLifecycleCtx {
   store: any;
   azure: AnyManager;
   github: AnyManager;
+  gitlab: AnyManager;
   git: AnyManager;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   azureReviewStore: any;
@@ -37,6 +39,10 @@ interface ProviderLifecycleCtx {
   getGitHubSettings: (state?: AppState) => any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getGitHubConnections: (state?: AppState) => any[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  getGitLabSettings: (state?: AppState) => any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  getGitLabConnections: (state?: AppState) => any[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   parseAzureReviewWorkspaceHint: (workspace: WorkspaceState) => any;
   normalizeFsPath: (p: string) => string;
@@ -54,12 +60,15 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
     store,
     azure,
     github,
+    gitlab,
     git,
     azureReviewStore,
     getAzureSettings,
     getAzureConnections,
     getGitHubSettings,
     getGitHubConnections,
+    getGitLabSettings,
+    getGitLabConnections,
     parseAzureReviewWorkspaceHint,
     normalizeFsPath,
     createAzureWorkspaceReviewPanels,
@@ -68,7 +77,7 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
 
   /**
    * Provider-parametrized ensure/refresh/schedule-polling triplet, shared by
-   * Azure DevOps and GitHub. Both providers' inbox workspaces are
+   * Azure DevOps, GitHub and GitLab. Every provider's inbox workspaces are
    * PROFILE-owned (one per provider per profile, shared by every
    * window/remote viewer of that profile) — callers always pass the owner
    * profile explicitly (connection.profileId / caller viewer profile);
@@ -76,7 +85,7 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
    * which is arbitrary in a multi-window install.
    */
   function makeProviderLifecycle(descriptor: {
-    kind: "azure" | "github";
+    kind: ReviewWorkspaceKind;
     logLabel: string;
     reviewProviderKey: string;
     manager: AnyManager;
@@ -189,7 +198,7 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
   // positive: an unknown/missing state must never read as terminal, or a poll
   // that returned nothing would unlink every attached workspace at once.
   const isTerminalPullRequest: Record<
-    string,
+    ReviewProviderId,
     (pullRequest: { status?: string; state?: string } | undefined) => boolean
   > = {
     "azure-devops": (pullRequest) =>
@@ -197,6 +206,11 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
     github: (pullRequest) => {
       const state = String(pullRequest?.state || "").toLowerCase();
       return !!state && state !== "open";
+    },
+    // `opened` and `locked` (GitLab holds it while merging) are not terminal.
+    gitlab: (pullRequest) => {
+      const state = String(pullRequest?.state || "").toLowerCase();
+      return state === "merged" || state === "closed";
     },
   };
 
@@ -215,7 +229,9 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
    * launched with the review MCP bridge wired in.
    */
   async function detachTerminalAttachedReviews(providerKey: string, manager: AnyManager): Promise<void> {
-    const isTerminal = isTerminalPullRequest[providerKey];
+    const isTerminal = Object.hasOwn(isTerminalPullRequest, providerKey)
+      ? isTerminalPullRequest[providerKey as ReviewProviderId]
+      : undefined;
     if (!isTerminal) return;
     const summaries = manager.getSnapshot()?.pullRequests || {};
 
@@ -411,16 +427,24 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
     return true;
   }
 
+  /** The registry-derived part of a lifecycle descriptor; `reviewRootDirName` is the one fact the registry does not carry. */
+  function registryDescriptor(id: ReviewProviderId, reviewRootDirName: string) {
+    const info = REVIEW_PROVIDERS[id];
+    return {
+      kind: info.workspaceKind,
+      reviewProviderKey: info.id,
+      name: info.label,
+      icon: info.icon,
+      color: info.color,
+      notes: `${info.label} inbox`,
+      reviewRootDirName,
+    };
+  }
+
   const azureLifecycle = makeProviderLifecycle({
-    kind: "azure",
+    ...registryDescriptor("azure-devops", "azure-pr"),
     logLabel: "Azure",
-    reviewProviderKey: "azure-devops",
     manager: azure,
-    name: "Azure DevOps",
-    icon: "AZ",
-    color: "#0078d4",
-    notes: "Azure DevOps inbox",
-    reviewRootDirName: "azure-pr",
     getSettings: getAzureSettings,
     getConnections: getAzureConnections,
     afterSync: async () => {
@@ -430,18 +454,21 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
   });
 
   const githubLifecycle = makeProviderLifecycle({
-    kind: "github",
+    ...registryDescriptor("github", "github-pr"),
     logLabel: "GitHub",
-    reviewProviderKey: "github",
     manager: github,
-    name: "GitHub",
-    icon: "GH",
-    color: "#238636",
-    notes: "GitHub inbox",
-    reviewRootDirName: "github-pr",
     getSettings: getGitHubSettings,
     getConnections: getGitHubConnections,
     afterSync: () => detachTerminalAttachedReviews("github", github),
+  });
+
+  const gitlabLifecycle = makeProviderLifecycle({
+    ...registryDescriptor("gitlab", "gitlab-mr"),
+    logLabel: "GitLab",
+    manager: gitlab,
+    getSettings: getGitLabSettings,
+    getConnections: getGitLabConnections,
+    afterSync: () => detachTerminalAttachedReviews("gitlab", gitlab),
   });
 
   return {
@@ -451,5 +478,8 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
     ensureGitHubWorkspace: githubLifecycle.ensureWorkspace,
     refreshGitHub: githubLifecycle.refresh,
     scheduleGitHubPolling: githubLifecycle.schedulePolling,
+    ensureGitLabWorkspace: gitlabLifecycle.ensureWorkspace,
+    refreshGitLab: gitlabLifecycle.refresh,
+    scheduleGitLabPolling: gitlabLifecycle.schedulePolling,
   };
 }

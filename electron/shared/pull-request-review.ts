@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { REVIEW_PROVIDER_IDS } from "./review-providers.js";
 import type { OperationFinished } from "./operation-events.js";
 
 /** Provider-owned key for a PR review request. Profile is always resolved by the backend. */
 export const startPullRequestReviewSchema = z
   .object({
-    provider: z.enum(["azure-devops", "github"]),
+    provider: z.enum(REVIEW_PROVIDER_IDS),
     prKey: z.string().trim().min(1).max(500),
     /** Stable per user action / mobile command so a retry does not spawn another agent. */
     idempotencyKey: z.string().trim().min(1).max(200),

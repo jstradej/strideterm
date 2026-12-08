@@ -1,4 +1,6 @@
 /// <reference types="node" />
+import { parseGitLabHostUrl } from "../../shared/gitlab-host.js";
+import { REVIEW_PROVIDERS, reviewProviderInfo } from "../../shared/review-providers.js";
 
 /**
  * Provider-agnostic git authentication utilities.
@@ -133,6 +135,17 @@ export function authHeaderConfigKeys(scopeUrl?: string | readonly string[]): str
   return [...new Set(scopeUrl.map((url) => authHeaderConfigKey(url)))];
 }
 
+/** GitLab accepts any non-empty username with a personal access token; `oauth2` is the conventional one. */
+export const GITLAB_GIT_LOGIN = REVIEW_PROVIDERS.gitlab.gitFallbackLogin;
+
+/** Basic-auth user for a connection without a (known) provider: the legacy GitHub / Azure DevOps one. */
+const LEGACY_GIT_LOGIN = "x-access-token";
+
+/** The Basic-auth user git sends when the connection names none, from the registry (`gitFallbackLogin`). */
+export function fallbackGitLogin(provider?: unknown): string {
+  return reviewProviderInfo(provider)?.gitFallbackLogin ?? LEGACY_GIT_LOGIN;
+}
+
 const AZURE_DEVOPS_ORG = /^[a-z0-9][a-z0-9-]*$/iu;
 
 /**
@@ -140,10 +153,19 @@ const AZURE_DEVOPS_ORG = /^[a-z0-9][a-z0-9-]*$/iu;
  * GitHub `hostUrl`, github.com by default), plus the other spelling of an Azure DevOps cloud organization
  * (`dev.azure.com/<org>` and `<org>.visualstudio.com` serve the same repositories). Taken from the stored
  * connection, never from a workspace's repository metadata, so a rewritten remote cannot widen it.
+ *
+ * A GitLab connection (`provider: "gitlab"`, here or in `connection.provider`) is scoped to the origin of its own
+ * validated `hostUrl` and nothing else: a missing or invalid host yields no scope at all, never the github.com
+ * default that a legacy connection without a host gets.
  */
 export function connectionGitAuthScopes(
-  connection: { orgUrl?: unknown; hostUrl?: unknown } | null | undefined,
+  connection: { orgUrl?: unknown; hostUrl?: unknown; provider?: unknown } | null | undefined,
+  provider: unknown = connection?.provider,
 ): string[] {
+  if (provider === "gitlab") {
+    const host = parseGitLabHostUrl(connection?.hostUrl);
+    return host ? [host.origin] : [];
+  }
   const orgUrl = String(connection?.orgUrl || "").trim();
   let url: URL;
   try {

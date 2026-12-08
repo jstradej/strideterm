@@ -381,7 +381,7 @@ export function createReviewGitEngine(deps: ReviewGitEngineDeps) {
       }
     }
 
-    const originMatches = sameRemote(facts.originUrl, repo.remoteUrl);
+    const originMatches = sameRemote(facts.originUrl, repo.remoteUrl, subject.remoteIdentity);
     const remote: SourceRemote = originMatches
       ? { target: "origin", viaOrigin: true }
       : { target: repo.remoteUrl, viaOrigin: false };
@@ -745,7 +745,8 @@ export function createReviewGitEngine(deps: ReviewGitEngineDeps) {
       const targetRef = `refs/heads/${targetBranch}`;
       // The TARGET repository is whatever the provider says it is — `origin` only
       // when origin verifiably is it (an attached checkout may sit in a fork).
-      const viaOrigin = !subject.targetRemoteUrl || sameRemote(facts.originUrl, subject.targetRemoteUrl);
+      const viaOrigin =
+        !subject.targetRemoteUrl || sameRemote(facts.originUrl, subject.targetRemoteUrl, subject.remoteIdentity);
       const targetRemote = viaOrigin ? "origin" : subject.targetRemoteUrl;
       const targetSha = await lsRemoteRef(git, subject.cwd, targetRemote, targetRef, subject.auth).catch(() => null);
       if (!targetSha) {

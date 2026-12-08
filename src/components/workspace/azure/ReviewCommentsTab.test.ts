@@ -14,6 +14,7 @@ const reviewBridgeDeleteAllDrafts = vi.fn();
 const deleteReviewBridgeDraft = vi.fn();
 const azureResolveThread = vi.fn();
 const azureReactivateThread = vi.fn();
+const gitlabThreadStatus = vi.fn();
 const deleteReviewBridgeComment = vi.fn();
 const saveReviewBridgeDraft = vi.fn();
 const queueReviewBridgeDraft = vi.fn();
@@ -27,6 +28,7 @@ vi.mock("../../../stores/app.js", () => ({
     deleteReviewBridgeDraft,
     azureResolveThread,
     azureReactivateThread,
+    gitlabThreadStatus,
     deleteReviewBridgeComment,
     saveReviewBridgeDraft,
     queueReviewBridgeDraft,
@@ -89,6 +91,7 @@ beforeEach(() => {
   deleteReviewBridgeDraft.mockClear();
   azureResolveThread.mockClear();
   azureReactivateThread.mockClear();
+  gitlabThreadStatus.mockReset();
   deleteReviewBridgeComment.mockClear();
   saveReviewBridgeDraft.mockReset();
   queueReviewBridgeDraft.mockReset();
@@ -198,6 +201,36 @@ describe("ReviewCommentsTab — thread status payload matches the IPC contract",
     const [prKey, threadId] = action.mock.calls[0];
     expect(threadId).toBe(42);
     expect(azureThreadStatusSchema.safeParse({ prKey, threadId, status: target }).success).toBe(true);
+  });
+});
+
+describe("ReviewCommentsTab — GitHub resolve", () => {
+  test("GitHub Resolve and Reactivate use the shared thread actions and show no GitLab marker", async () => {
+    azureResolveThread.mockResolvedValue(undefined);
+    azureReactivateThread.mockResolvedValue(undefined);
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "github",
+        filteredThreads: [
+          { id: 7, status: "active", comments: [] },
+          { id: 8, status: "closed", comments: [] },
+        ],
+      }),
+    });
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "Resolve")!
+      .trigger("click");
+    await flushPromises();
+    expect(azureResolveThread).toHaveBeenCalledWith("pr-1", 7);
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "Reactivate")!
+      .trigger("click");
+    await flushPromises();
+    expect(azureReactivateThread).toHaveBeenCalledWith("pr-1", 8);
+    expect(gitlabThreadStatus).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="gitlab-immediate-note"]').exists()).toBe(false);
   });
 });
 
@@ -549,5 +582,116 @@ describe("ReviewCommentsTab — comment location navigation", () => {
     });
 
     expect(wrapper.text()).toContain("PR-level comment · no file location");
+  });
+});
+
+describe("ReviewCommentsTab — GitLab threads", () => {
+  const glThread = (over: Record<string, unknown> = {}) => ({
+    id: "abc123",
+    commentKind: "gitlab-discussion",
+    status: "active",
+    resolvable: true,
+    filePath: "src/a.ts",
+    lineStart: 10,
+    comments: [{ id: 1, content: "Please fix" }],
+    ...over,
+  });
+
+  test("Resolve and Unresolve call gitlabThreadStatus with the discussion id, never the Azure actions", async () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "gitlab",
+        filteredThreads: [glThread(), glThread({ id: "def456", status: "resolved" })],
+      }),
+    });
+    const resolve = wrapper.findAll("button").find((b) => b.text() === "Resolve")!;
+    expect(resolve.attributes("title")).toContain("on GitLab immediately");
+    await resolve.trigger("click");
+    await flushPromises();
+    expect(gitlabThreadStatus).toHaveBeenCalledWith("pr-1", "abc123", true);
+    const unresolve = wrapper.findAll("button").find((b) => b.text() === "Unresolve")!;
+    await unresolve.trigger("click");
+    await flushPromises();
+    expect(gitlabThreadStatus).toHaveBeenCalledWith("pr-1", "def456", false);
+    expect(azureResolveThread).not.toHaveBeenCalled();
+    expect(azureReactivateThread).not.toHaveBeenCalled();
+  });
+
+  test("the immediate-effect marker is visible text, not only a tooltip", () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({ provider: "gitlab", filteredThreads: [glThread()] }),
+    });
+    expect(wrapper.get('[data-testid="gitlab-immediate-note"]').text()).toBe("changes GitLab immediately");
+  });
+
+  test("a draft without a file location says merge-request-level, not PR-level", () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "gitlab",
+        filteredDraftComments: [{ commentKey: "c1", displayIndex: 1, status: "draft", payload: {} }],
+      }),
+    });
+    expect(wrapper.text()).toContain("MR-level comment");
+    expect(wrapper.text()).not.toContain("PR-level");
+  });
+
+  test("a non-resolvable thread (overview note) has no Resolve button", () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "gitlab",
+        filteredThreads: [glThread({ resolvable: false, commentKind: "gitlab-overview", filePath: undefined })],
+      }),
+    });
+    expect(wrapper.findAll("button").some((b) => b.text() === "Resolve")).toBe(false);
+  });
+
+  test("a failed resolve is surfaced as a toast", async () => {
+    gitlabThreadStatus.mockRejectedValueOnce(new Error("403"));
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({ provider: "gitlab", filteredThreads: [glThread()] }),
+    });
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "Resolve")!
+      .trigger("click");
+    await flushPromises();
+    expect(useNotificationStore().sessions[0].events[0].title).toBe("Resolve thread failed");
+  });
+
+  test("marks an outdated thread as on an older version", () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({ provider: "gitlab", filteredThreads: [glThread({ lineIsStale: true })] }),
+    });
+    expect(wrapper.text()).toContain("on an older version");
+  });
+
+  test("notification focus matches gitlab-discussion-note and gitlab-overview-note", async () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "gitlab",
+        filteredThreads: [
+          glThread({ comments: [{ id: 5, content: "inline" }] }),
+          glThread({
+            id: "ov",
+            commentKind: "gitlab-overview",
+            resolvable: false,
+            filePath: undefined,
+            comments: [{ id: 9, content: "overview" }],
+          }),
+        ],
+        focusRequest: {
+          requestId: "focus-gl",
+          ts: 1,
+          expiresAt: Date.now() + 45_000,
+          target: { kind: "gitlab-overview-note", noteId: "9", discussionId: "ov" },
+        },
+      }),
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-comment-id="5"]').attributes("data-comment-kind")).toBe("gitlab-discussion-note");
+    const focused = wrapper.get('[data-comment-id="9"]');
+    expect(focused.attributes("data-comment-kind")).toBe("gitlab-overview-note");
+    expect(focused.classes()).toContain("review-comment--notification-focus");
+    expect(wrapper.emitted("focus-consumed")).toEqual([["focus-gl"]]);
   });
 });

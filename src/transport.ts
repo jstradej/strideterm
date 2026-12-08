@@ -45,7 +45,13 @@ import {
   azureClosedPrCleanupFinishedSchema,
   type AzureClosedPrCleanupFinished,
 } from "../electron/shared/azure-closed-pr-cleanup-events.js";
+import {
+  CLOSED_PR_CLEANUP_FINISHED_CHANNEL,
+  closedPrCleanupFinishedSchema,
+  type ClosedPrCleanupFinished,
+} from "../electron/shared/closed-pr-cleanup-events.js";
 import { sandboxDeniedRequestSchema } from "../electron/shared/sandbox-events.js";
+import type { ReviewWorkspaceKind } from "../electron/shared/review-providers.js";
 import type {
   SandboxDecisionPayload,
   SandboxDecisionResult,
@@ -369,6 +375,7 @@ interface EventHub {
   notificationTargetRemoved: Set<Handler<NotificationTargetRemoved>>;
   approvalRecorded: Set<Handler<ApprovalRecorded>>;
   azureClosedPrCleanupFinished: Set<Handler<AzureClosedPrCleanupFinished>>;
+  closedPrCleanupFinished: Set<Handler<ClosedPrCleanupFinished>>;
   operationFinished: Set<Handler<OperationFinished>>;
   automationRunFinished: Set<Handler<AutomationRunFinished>>;
   reviewGitOperation: Set<Handler<ReviewGitOperationEvent>>;
@@ -405,7 +412,7 @@ export interface Transport extends Partial<
   previewJiraTaskContext?: (payload: {
     refs: Array<{ provider: "jira"; connectionId: string; issueId: string; issueKey: string }>;
     repo: {
-      provider: "azure" | "github";
+      provider: ReviewWorkspaceKind;
       connectionId: string;
       repoId: string;
       projectId?: string;
@@ -717,6 +724,7 @@ export interface Transport extends Partial<
   onApprovalRecorded: (handler: Handler<ApprovalRecorded>) => void;
   /** A background closed-PR cleanup finished (result or unexpected error). Validated at this boundary. */
   onAzureClosedPrCleanupFinished: (handler: Handler<AzureClosedPrCleanupFinished>) => void;
+  onClosedPrCleanupFinished: (handler: Handler<ClosedPrCleanupFinished>) => void;
   /** A long-running runtime operation finished (result or error). Validated at this boundary. */
   onOperationFinished: (handler: Handler<OperationFinished>) => () => void;
   onAutomationRunFinished: (handler: Handler<AutomationRunFinished>) => () => void;
@@ -781,6 +789,7 @@ function createEventHub(): EventHub {
     notificationTargetRemoved: new Set(),
     approvalRecorded: new Set(),
     azureClosedPrCleanupFinished: new Set(),
+    closedPrCleanupFinished: new Set(),
     operationFinished: new Set(),
     automationRunFinished: new Set(),
     reviewGitOperation: new Set(),
@@ -816,6 +825,7 @@ function detailEndpointFor(resource: string): string | null {
   if (resource === "docker") return "/api/docker/detail";
   if (resource === "azure-inbox") return "/api/azure/inbox";
   if (resource === "github-inbox") return "/api/github/inbox";
+  if (resource === "gitlab-inbox") return "/api/gitlab/inbox";
   if (resource === "agent-prompts") return "/api/review-bridge/agent-prompts";
   const idx = resource.indexOf(":");
   if (idx < 0) return null;
@@ -830,6 +840,8 @@ function detailEndpointFor(resource: string): string | null {
       return `/api/azure/pull-request-detail?prKey=${q}`;
     case "github-pr":
       return `/api/github/pull-request-detail?prKey=${q}`;
+    case "gitlab-pr":
+      return `/api/gitlab/pull-request-detail?prKey=${q}`;
     case "review-bridge":
       return `/api/review-bridge/pull-request?prKey=${q}`;
     default:
@@ -958,6 +970,16 @@ function bindElectronTransport(): Transport {
         const parsed = azureClosedPrCleanupFinishedSchema.safeParse(payload);
         if (!parsed.success) {
           rlog("warn", "azure:closed-pr-cleanup:finished ignored: malformed payload");
+          return;
+        }
+        handler(parsed.data);
+      });
+    },
+    onClosedPrCleanupFinished: (handler: Handler<ClosedPrCleanupFinished>) => {
+      window.strideterm.onClosedPrCleanupFinished?.((payload: unknown) => {
+        const parsed = closedPrCleanupFinishedSchema.safeParse(payload);
+        if (!parsed.success) {
+          rlog("warn", "closed-pr-cleanup:finished ignored: malformed payload");
           return;
         }
         handler(parsed.data);
@@ -1967,6 +1989,14 @@ export function createRemoteTransport(
         safeDispatch(listeners.azureClosedPrCleanupFinished, parsed.data, "azureClosedPrCleanupFinished");
       } else {
         rlog("warn", "azure:closed-pr-cleanup:finished ignored: malformed payload");
+      }
+    }
+    if (message.type === CLOSED_PR_CLEANUP_FINISHED_CHANNEL) {
+      const parsed = closedPrCleanupFinishedSchema.safeParse(message.payload);
+      if (parsed.success) {
+        safeDispatch(listeners.closedPrCleanupFinished, parsed.data, "closedPrCleanupFinished");
+      } else {
+        rlog("warn", "closed-pr-cleanup:finished ignored: malformed payload");
       }
     }
     if (message.type === AUTOMATION_RUN_FINISHED_CHANNEL) {
@@ -3377,6 +3407,37 @@ export function createRemoteTransport(
     githubQuickFixListRepos: (payload) => fetchJson("/api/github/quickfix/list-repos", payload),
     githubQuickFixListBranches: (payload) => fetchJson("/api/github/quickfix/list-branches", payload),
     githubQuickFixCreate: (payload) => fetchJson("/api/github/quickfix/create", payload),
+    // Connection CRUD is remote-mapped exactly like GitHub's (plan §2.7); mobile is refused server-side.
+    verifyGitLabConnection: (connection) => fetchJson("/api/gitlab/verify-connection", { connection }),
+    saveGitLabConnection: (connection) => fetchJson("/api/gitlab/save-connection", { connection }),
+    deleteGitLabConnection: (connectionId) => fetchJson("/api/gitlab/delete-connection", { connectionId }),
+    refreshGitLab: () => fetchJson("/api/gitlab/refresh", {}),
+    queryGitLabAuditLog: (filters) => fetchJson("/api/gitlab/audit-log/query", filters),
+    getGitLabAuditStats: (filters) => fetchJson("/api/gitlab/audit-log/stats", filters),
+    markGitLabPullRequestSeen: (prKey) => fetchJson("/api/gitlab/pull-request/seen", { prKey }),
+    openGitLabPullRequest: (payload) => fetchJson("/api/gitlab/pull-request/open", payload),
+    openGitLabPullRequestByReference: (payload) => fetchJson("/api/gitlab/pull-request/open-by-reference", payload),
+    commentGitLabPullRequest: (payload) => fetchJson("/api/gitlab/pull-request/comment", payload),
+    updateGitLabThreadStatus: (payload) => fetchJson("/api/gitlab/pull-request/thread-status", payload),
+    setGitLabReviewDecision: (payload) => fetchJson("/api/gitlab/pull-request/review-decision", payload),
+    rerunGitLabCheck: (prKey, checkItem) => fetchJson("/api/gitlab/rerun-check", { prKey, checkItem }),
+    cancelGitLabCheck: (prKey, checkItem) => fetchJson("/api/gitlab/cancel-check", { prKey, checkItem }),
+    // A GET detail route (authorised by prKey + profile): the log is never part of the global payload.
+    readGitLabJobLog: (payload) =>
+      fetchJson(
+        withQuery("/api/gitlab/job-log", {
+          prKey: payload.prKey,
+          jobId: payload.jobId,
+          ...(payload.projectId !== undefined ? { projectId: payload.projectId } : {}),
+          ...(payload.maxBytes !== undefined ? { maxBytes: payload.maxBytes } : {}),
+        }),
+      ),
+    gitlabListRemoteBranches: (payload) => fetchJson("/api/gitlab/list-remote-branches", payload),
+    gitlabCreatePullRequest: (payload) => fetchJson("/api/gitlab/create-pull-request", payload),
+    gitlabQuickFixListRepos: (payload) => fetchJson("/api/gitlab/quickfix/list-repos", payload),
+    gitlabQuickFixListBranches: (payload) => fetchJson("/api/gitlab/quickfix/list-branches", payload),
+    gitlabQuickFixCreate: (payload) => fetchJson("/api/gitlab/quickfix/create", payload),
+    gitProviderForRemote: (payload) => fetchJson("/api/git/provider-for-remote", payload),
     verifyTelegramConnection: (connection) => fetchJson("/api/telegram/verify-connection", { connection }),
     detectTelegramChats: (connection) => fetchJson("/api/telegram/detect-chats", { connection }),
     saveTelegramConnection: (connection) => fetchJson("/api/telegram/save-connection", { connection }),
@@ -3692,6 +3753,9 @@ export function createRemoteTransport(
     },
     onAzureClosedPrCleanupFinished: (handler: Handler<AzureClosedPrCleanupFinished>) => {
       listeners.azureClosedPrCleanupFinished.add(handler);
+    },
+    onClosedPrCleanupFinished: (handler: Handler<ClosedPrCleanupFinished>) => {
+      listeners.closedPrCleanupFinished.add(handler);
     },
     onAutomationRunFinished: (handler: Handler<AutomationRunFinished>) => {
       listeners.automationRunFinished.add(handler);

@@ -1,9 +1,10 @@
+import { isReviewProviderId, REVIEW_PROVIDERS, type ReviewProviderId } from "../../electron/shared/review-providers.js";
 import type { ReviewNotificationCommentTarget } from "../../electron/shared/review-notification-target.js";
 
 export interface ReviewCommentQueryRequest {
   profileId: string;
   workspaceId: string;
-  provider: "azure-devops" | "github";
+  provider: ReviewProviderId;
   connectionId: string;
   prKey: string;
   target: ReviewNotificationCommentTarget;
@@ -27,6 +28,13 @@ function numericId(value: string | null): value is string {
   return typeof value === "string" && /^\d{1,32}$/.test(value);
 }
 
+/** Comment-target kinds each provider can produce; a kind of another provider is rejected. */
+const TARGET_KINDS_BY_PROVIDER: Record<ReviewProviderId, ReadonlyArray<ReviewNotificationCommentTarget["kind"]>> = {
+  "azure-devops": ["azure-thread-comment"],
+  github: ["github-issue-comment", "github-review-comment"],
+  gitlab: ["gitlab-discussion-note", "gitlab-overview-note"],
+};
+
 export function parseReviewCommentQuery(href: string): {
   request: ReviewCommentQueryRequest | null;
   cleanedHref: string;
@@ -41,7 +49,7 @@ export function parseReviewCommentQuery(href: string): {
   const profileId = url.searchParams.get("profileId");
   const workspaceId = url.searchParams.get("reviewWorkspaceId");
   const provider = url.searchParams.get("reviewProvider");
-  const parsedProvider = provider === "azure-devops" || provider === "github" ? provider : null;
+  const parsedProvider = isReviewProviderId(provider) ? provider : null;
   const connectionId = url.searchParams.get("reviewConnectionId");
   const prKey = url.searchParams.get("reviewPrKey");
   const kind = url.searchParams.get("reviewCommentKind");
@@ -55,6 +63,13 @@ export function parseReviewCommentQuery(href: string): {
     target = { kind, commentId };
   } else if (kind === "github-review-comment" && numericId(commentId) && (!threadId || numericId(threadId))) {
     target = { kind, commentId, ...(threadId ? { threadId } : {}) };
+  } else if (
+    (kind === "gitlab-discussion-note" || kind === "gitlab-overview-note") &&
+    numericId(commentId) &&
+    bounded(threadId)
+  ) {
+    // The note id is numeric; the (opaque, bounded) discussion id rides in `reviewThreadId`.
+    target = { kind, discussionId: threadId, noteId: commentId };
   }
 
   let request: ReviewCommentQueryRequest | null = null;
@@ -66,8 +81,7 @@ export function parseReviewCommentQuery(href: string): {
     bounded(connectionId, 200) &&
     bounded(prKey, 500) &&
     target &&
-    ((parsedProvider === "azure-devops" && target.kind === "azure-thread-comment") ||
-      (parsedProvider === "github" && target.kind !== "azure-thread-comment"))
+    TARGET_KINDS_BY_PROVIDER[parsedProvider].includes(target.kind)
   ) {
     request = { profileId, workspaceId, provider: parsedProvider, connectionId, prKey, target };
   }
@@ -87,6 +101,7 @@ type ReviewQueryState = {
     integrations?: {
       azureDevops?: { connections?: Array<{ id?: string; profileId?: string }> };
       github?: { connections?: Array<{ id?: string; profileId?: string }> };
+      gitlab?: { connections?: Array<{ id?: string; profileId?: string }> };
     };
   };
 };
@@ -110,8 +125,7 @@ export function validateReviewCommentQuery(
     return false;
   }
   const settings = state.settings?.integrations;
-  const connections =
-    request.provider === "github" ? settings?.github?.connections : settings?.azureDevops?.connections;
+  const connections = settings?.[REVIEW_PROVIDERS[request.provider].settingsKey]?.connections;
   return !!connections?.some(
     (connection) => connection.id === request.connectionId && (connection.profileId || "default") === request.profileId,
   );

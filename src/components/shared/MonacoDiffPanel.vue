@@ -68,7 +68,7 @@
             type="button"
             :class="['mdp__btn', hasSideBySidePanes && 'mdp__btn--active']"
             title="Show the diff in two side-by-side panes — old on the left, new on the right. Best for wide screens."
-            @click="sideBySide = true"
+            @click="chooseSideBySide"
           >
             Side-by-side
           </button>
@@ -76,7 +76,7 @@
             type="button"
             :class="['mdp__btn', !hasSideBySidePanes && 'mdp__btn--active']"
             title="Show the diff inline in a single column with red / green markers — better for narrow viewports and easier to read line-by-line."
-            @click="sideBySide = false"
+            @click="chooseInline"
           >
             Inline
           </button>
@@ -409,7 +409,7 @@ function revealTargetLine() {
   if (!diffEditor || props.targetStale || !Number.isInteger(line) || line < 0) return;
   const editor = props.targetSide === "old" ? diffEditor.getOriginalEditor() : diffEditor.getModifiedEditor();
   if (!sideBySide.value && props.targetSide === "old") {
-    sideBySide.value = true;
+    chooseSideBySide();
     return;
   }
   const model = editor.getModel();
@@ -429,6 +429,18 @@ function revealTargetLine() {
 const containerRef = ref<HTMLDivElement | null>(null);
 const bodyRef = ref<HTMLDivElement | null>(null);
 const sideBySide = ref(!props.initialInline);
+// Monaco folds the side-by-side view into the inline one below ~900px, which leaves the original side without an
+// editor of its own (nothing on it can be commented on). It does that by default, so a phone starts inline; only an
+// explicit "Side-by-side" choice turns the folding off, and the user then gets the two panes at any width.
+const keepSideBySide = ref(false);
+function chooseSideBySide() {
+  keepSideBySide.value = true;
+  sideBySide.value = true;
+}
+function chooseInline() {
+  keepSideBySide.value = false;
+  sideBySide.value = false;
+}
 const hasSideBySidePanes = ref(!props.initialInline);
 const paneWidths = ref({ original: 0, modified: 0, gap: 0 });
 const labelStyle = computed(() => {
@@ -623,6 +635,7 @@ function ensureEditor() {
     theme: monacoThemeName(),
     readOnly: true,
     renderSideBySide: sideBySide.value,
+    useInlineViewWhenSpaceIsLimited: !keepSideBySide.value,
     enableSplitViewResizing: true,
     automaticLayout: true,
     minimap: { enabled: false },
@@ -819,8 +832,9 @@ function goToChange(direction: number) {
   modifiedEditor.setPosition({ lineNumber: targetLine, column: 1 });
 }
 
-watch(sideBySide, (value) => {
-  if (diffEditor) diffEditor.updateOptions({ renderSideBySide: value });
+watch([sideBySide, keepSideBySide], ([value]) => {
+  if (diffEditor)
+    diffEditor.updateOptions({ renderSideBySide: value, useInlineViewWhenSpaceIsLimited: !keepSideBySide.value });
   layoutEditor();
   syncPaneWidths();
   renderReviewZones();

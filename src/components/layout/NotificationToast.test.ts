@@ -181,3 +181,41 @@ describe("NotificationToast — pull request", () => {
     expect(wrapper.get(".notification-toast__body").text()).toBe("#33007 by Doe, Jane");
   });
 });
+
+describe("NotificationToast provider accents", () => {
+  beforeEach(() => setActivePinia(createPinia()));
+
+  it.each([
+    ["azure-devops", "notification-toast--review-azure", "Azure DevOps pull request"],
+    ["github", "notification-toast--review-github", "GitHub pull request"],
+    ["gitlab", "notification-toast--review-gitlab", "GitLab merge request"],
+  ])("%s toast carries %s and the aria label %s", async (provider, cssClass, label) => {
+    const wrapper = await mountWithToast({
+      id: "evt-pr",
+      kind: "review",
+      urgency: "normal",
+      category: "review",
+      title: "New pull request",
+      body: "Improve startup",
+      viewId: "pr-1",
+      meta: { provider, kind: "pr-new", reviewActionKind: "pr-new", prKey: "pr-1" },
+    });
+    expect(wrapper.find(".notification-toast").classes()).toContain(cssClass);
+    expect(wrapper.find(`svg[aria-label="${label}"]`).exists()).toBe(true);
+  });
+
+  it("an unknown provider gets no provider accent and no Azure label", async () => {
+    const wrapper = await mountWithToast({
+      id: "evt-pr",
+      kind: "review",
+      urgency: "normal",
+      category: "review",
+      title: "New pull request",
+      body: "x",
+      viewId: "pr-1",
+      meta: { provider: "bitbucket", kind: "pr-new", reviewActionKind: "pr-new", prKey: "pr-1" },
+    });
+    expect(wrapper.find(".notification-toast").classes().join(" ")).not.toContain("review-azure");
+    expect(wrapper.find('svg[aria-label="Pull request"]').exists()).toBe(true);
+  });
+});

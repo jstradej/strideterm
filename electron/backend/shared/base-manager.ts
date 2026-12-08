@@ -32,9 +32,11 @@ import {
   prePrSourceIdentityKey,
   reviewSourceIdentityKey,
   sameRemote,
+  type RemoteIdentityOptions,
 } from "../../shared/review-source-identity.js";
 import { parseMergeTreeConflicts, type LocalMergeCheck } from "../../shared/review-merge-check.js";
 import { errorMessage } from "../../shared/error-message.js";
+import { reviewProviderInfo, type ReviewProviderId } from "../../shared/review-providers.js";
 import {
   automationPrReference,
   automationPrTerminalEvent,
@@ -53,6 +55,37 @@ import type {
 } from "../review-git/types.js";
 
 const cacheRepoInitializations = new Map<string, Promise<string>>();
+
+/**
+ * The automation event a provider's terminal PR raises, read from the registry's `terminalStates`
+ * (Azure `status` completed/abandoned, GitHub and GitLab `state` merged/closed). `null` for an open,
+ * unknown or locked state, so nothing unknown ever reads as terminal. GitHub reports a merge as
+ * `state: "closed"` plus `mergedAt`, so a closed PR with a merge time is a merge.
+ */
+export function terminalPullRequestKind(
+  provider: string,
+  pr: { state?: string; status?: string; mergedAt?: string | null } | undefined,
+): "pr-merged" | "pr-closed" | null {
+  const info = reviewProviderInfo(provider);
+  if (!info) return null;
+  const state = String(pr?.[info.prStateField] || "").toLowerCase();
+  // eslint-disable-next-line security/detect-object-injection -- keyed lookup into the registry's own table
+  const kind = Object.hasOwn(info.terminalStates, state) ? info.terminalStates[state] : undefined;
+  if (!kind) return null;
+  return kind === "pr-closed" && pr?.mergedAt ? "pr-merged" : kind;
+}
+
+/**
+ * The id of the review workspace a manager reports for a PR: the workspace the PR was synced from when that
+ * workspace is a review of THIS manager's provider, otherwise the id already recorded.
+ */
+export function ownedReviewWorkspaceId(
+  workspace: { id: string; review?: { provider?: string } | null } | null | undefined,
+  provider: ReviewProviderId,
+  recorded: string | undefined,
+): string {
+  return workspace?.review?.provider === provider ? workspace.id : recorded || "";
+}
 
 interface PrSummaryItem {
   prKey?: string;
@@ -213,7 +246,15 @@ interface SyncHooks {
   /** Walk this connection's PRs (project/repo/PR nested loop for Azure, 2
    *  search queries for GitHub — the one part of sync() that's genuinely
    *  provider-specific), pushing/setting into ctx's shared accumulators. */
-  fetchConnectionPrs(connection: SyncConnectionRef, token: string, ctx: SyncConnectionCtx): Promise<void>;
+  /**
+   * Resolves `{ skipped: true }` when the cycle deliberately did nothing (e.g. rate limited): the connection then keeps
+   * its previous status, error and last-success stamp instead of being reported as a healthy poll.
+   */
+  fetchConnectionPrs(
+    connection: SyncConnectionRef,
+    token: string,
+    ctx: SyncConnectionCtx,
+  ): Promise<void | { skipped: true }>;
   /** True once `existing` already reflects a terminal PR state (Azure:
    *  status !== "active"; GitHub: state !== "open") — skips the re-fetch. */
   isPrResolved(existing: PrSummaryItem | undefined): boolean;
@@ -561,7 +602,7 @@ export class BaseProviderManager extends EventEmitter {
           throw new Error("PAT is missing.");
         }
 
-        await hooks.fetchConnectionPrs(connection, token, {
+        const outcome = await hooks.fetchConnectionPrs(connection, token, {
           workspaces,
           gitSnapshots,
           activeProfileId,
@@ -572,6 +613,7 @@ export class BaseProviderManager extends EventEmitter {
           newActivityEvents,
           connectionSnapshot,
         });
+        if (outcome && outcome.skipped) continue;
         this._seededConnections.add(connection.id);
 
         connectionSnapshot.status = "ok";
@@ -614,9 +656,10 @@ export class BaseProviderManager extends EventEmitter {
 
     // Resolve actual status for PRs with open workspaces that are no longer in the active poll.
     // Only fetches once — resolved status is persisted in detailMap so subsequent polls skip them.
-    if (hooks.wantsAutomationClosure && (this.providerLabel === "github" || this.providerLabel === "azure-devops")) {
+    const closureProvider = reviewProviderInfo(this.providerLabel);
+    if (hooks.wantsAutomationClosure && closureProvider) {
       for (const summary of visibleSummaries) {
-        const reference = automationPrReference(this.providerLabel, summary);
+        const reference = automationPrReference(closureProvider.id, summary);
         if (
           reference &&
           successfulConnections.has(reference.connectionId) &&
@@ -692,20 +735,8 @@ export class BaseProviderManager extends EventEmitter {
               closedDate?: string | null;
             }
           | undefined;
-        if (
-          reference.source === "github"
-            ? pr?.state !== "closed"
-            : !["completed", "abandoned"].includes(pr?.status || "")
-        )
-          continue;
-        const kind =
-          reference.source === "github"
-            ? pr?.mergedAt
-              ? "pr-merged"
-              : "pr-closed"
-            : pr?.status === "completed"
-              ? "pr-merged"
-              : "pr-closed";
+        const kind = terminalPullRequestKind(reference.source, pr);
+        if (!kind) continue;
         const detectedAt = new Date(this.now()).toISOString();
         try {
           await hooks.onAutomationClosure(
@@ -1276,6 +1307,13 @@ export class BaseProviderManager extends EventEmitter {
   }
 
   /** Build the engine's view of one PR-linked checkout from persisted state plus the live provider snapshot. */
+  /** GitLab remotes fold onto one identity only with the connection's host (relative-URL prefix, SSH host). */
+  private remoteIdentityFor(connection: object): RemoteIdentityOptions | undefined {
+    if (this.providerLabel !== "gitlab") return undefined;
+    const { hostUrl, sshHost } = connection as { hostUrl?: string; sshHost?: string };
+    return hostUrl ? { gitlabHosts: [{ hostUrl, ...(sshHost ? { sshHost } : {}) }] } : undefined;
+  }
+
   private reviewSubjectBasics(workspace: ReviewWorkspaceRef, connectionId: string) {
     const connection = this.findConnection(connectionId);
     if (!connection) throw new Error(this.connectionNotFoundMessage);
@@ -1295,7 +1333,12 @@ export class BaseProviderManager extends EventEmitter {
       cwd,
       // The token's scope comes from the stored connection, never from the review's repository URLs: those are
       // workspace metadata, and a URL on another host must get no credentials.
-      auth: { login: connection.login, token, authUrl: connectionGitAuthScopes(connection as { orgUrl?: string }) },
+      auth: {
+        login: connection.login,
+        token,
+        authUrl: connectionGitAuthScopes(connection as { orgUrl?: string }, this.providerLabel),
+      },
+      remoteIdentity: this.remoteIdentityFor(connection),
     };
   }
 
@@ -1315,7 +1358,7 @@ export class BaseProviderManager extends EventEmitter {
     }
     const baseBranch = String(quickfix.baseBranch || "").trim();
     if (!baseBranch) throw new Error("This quickfix workspace has no recorded base branch.");
-    const { cwd, auth } = this.reviewSubjectBasics(workspace, quickfix.connectionId || "");
+    const { cwd, auth, remoteIdentity } = this.reviewSubjectBasics(workspace, quickfix.connectionId || "");
     const remoteUrl = String(quickfix.remoteUrl || "");
     return {
       workspaceId: workspace.id,
@@ -1342,6 +1385,7 @@ export class BaseProviderManager extends EventEmitter {
       baselineSha: quickfix.sourceBaselineSha || "",
       checkout: (workspace.review?.checkout as ReviewGitSubject["checkout"]) || null,
       auth,
+      ...(remoteIdentity ? { remoteIdentity } : {}),
     };
   }
 
@@ -1349,7 +1393,7 @@ export class BaseProviderManager extends EventEmitter {
     const review = workspace.review;
     if (!review) throw new Error("This workspace is not linked to a pull request.");
     if (!review.prKey && workspace.quickfix) return this.buildPrePrSubject(workspace);
-    const { cwd, auth } = this.reviewSubjectBasics(workspace, review.connectionId || "");
+    const { cwd, auth, remoteIdentity } = this.reviewSubjectBasics(workspace, review.connectionId || "");
     const summary = (
       review.prKey ? this.findSummary(review.prKey) || this.snapshot.pullRequests[review.prKey] : null
     ) as {
@@ -1407,6 +1451,7 @@ export class BaseProviderManager extends EventEmitter {
         : {}),
       checkout: (review.checkout as ReviewGitSubject["checkout"]) || null,
       auth,
+      ...(remoteIdentity ? { remoteIdentity } : {}),
     };
   }
 
@@ -1543,6 +1588,24 @@ export class BaseProviderManager extends EventEmitter {
     hooks: OpenReviewWorkspaceHooks,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ): Promise<{ workspace: any; created: boolean; attached: boolean }> {
+    // Refuse upfront when the caller's window is bound to a different
+    // profile than the connection. Previously we just suppressed the slot
+    // mirror, but the PR review checkout (cloned repo on disk) still
+    // happened in the foreign profile.
+    const refuseForeignProfile = (candidate: SnapshotConnection) => {
+      const owner = (candidate as { profileId?: string }).profileId || "";
+      if (callerProfileId && owner && callerProfileId !== owner) {
+        throw new Error(
+          `Cross-profile refused: connection ${candidate.id} is in profile ${owner}, caller window is bound to ${callerProfileId}.`,
+        );
+      }
+    };
+    // Before anything is fetched (the detail load costs API calls and writes the snapshot and bridge), refuse a PR of
+    // a connection already known from the snapshot. The check below stays the authority.
+    const knownConnectionId = String(this.findSummary(prKey)?.connectionId || "");
+    const knownConnection = knownConnectionId ? this.findConnection(knownConnectionId) : null;
+    if (knownConnection) refuseForeignProfile(knownConnection);
+
     const summary = await hooks.ensurePullRequestDetail(prKey, { workspaces: state.workspaces });
     const connection = this.findConnection(summary.connectionId);
     if (!connection) throw new Error(this.connectionNotFoundMessage);
@@ -1553,15 +1616,7 @@ export class BaseProviderManager extends EventEmitter {
     // Using windowSlots[0]?.profileId as "active" silently lands the review
     // on the wrong profile when the user clicked from a non-primary window.
     const connectionProfileId = (connection as { profileId?: string }).profileId || "";
-    // Refuse upfront when the caller's window is bound to a different
-    // profile than the connection. Previously we just suppressed the slot
-    // mirror, but the PR review checkout (cloned repo on disk) still
-    // happened in the foreign profile.
-    if (callerProfileId && connectionProfileId && callerProfileId !== connectionProfileId) {
-      throw new Error(
-        `Cross-profile refused: connection ${connection.id} is in profile ${connectionProfileId}, caller window is bound to ${callerProfileId}.`,
-      );
-    }
+    refuseForeignProfile(connection);
     const activeProfile = connectionProfileId || callerProfileId || "default";
     const profileWorkspaces = state.workspaces.filter((ws) => (ws.profileId || "default") === activeProfile);
     // An author whose checkout already sits on the PR's source branch is

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { REVIEW_PROVIDER_IDS } from "./review-providers.js";
 
-export const reviewPrProviderSchema = z.enum(["azure-devops", "github"]);
+export const reviewPrProviderSchema = z.enum(REVIEW_PROVIDER_IDS);
 export const reviewPrActionSchema = z.enum([
   "approve",
   "complete",

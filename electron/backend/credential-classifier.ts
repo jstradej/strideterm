@@ -1,6 +1,9 @@
 import { connectionSecretRef } from "./shared/connection-secret.js";
 import type { CredentialEntry, CredentialKind, CredentialSystem } from "../shared/credential-overview.js";
 import { CREDENTIAL_SYSTEMS } from "../shared/credential-overview.js";
+import { gitlabTokenPage } from "../shared/gitlab-host.js";
+
+export { gitlabTokenPage };
 
 interface Owned {
   id: string;
@@ -33,6 +36,7 @@ export interface CredentialOwnerState {
     integrations?: {
       azureDevops?: { connections?: Array<Owned & { orgUrl?: string; tokenRef?: string }> };
       github?: { connections?: Array<Owned & { hostUrl?: string; tokenRef?: string }> };
+      gitlab?: { connections?: Array<Owned & { hostUrl?: string; tokenRef?: string }> };
       telegram?: { connections?: Array<Owned & { botTokenRef?: string }> };
       jira?: {
         connections?: Array<
@@ -100,6 +104,7 @@ export function classifyCredentials(state: CredentialOwnerState, refs: readonly 
   const integrations = state.settings?.integrations ?? {};
   const azure = integrations.azureDevops?.connections ?? [];
   const github = integrations.github?.connections ?? [];
+  const gitlab = integrations.gitlab?.connections ?? [];
   const telegram = integrations.telegram?.connections ?? [];
   const jira = integrations.jira?.connections ?? [];
   const registry = integrations.registry?.connections ?? [];
@@ -148,6 +153,7 @@ export function classifyCredentials(state: CredentialOwnerState, refs: readonly 
         stored || connectionSecretRef(connection.id);
       const ado = azure.find((connection) => ownRef(connection, connection.tokenRef) === ref);
       const gh = github.find((connection) => ownRef(connection, connection.tokenRef) === ref);
+      const gl = gitlab.find((connection) => ownRef(connection, connection.tokenRef) === ref);
       const tg = telegram.find((connection) => ownRef(connection, connection.botTokenRef) === ref);
       if (ado) {
         add(
@@ -164,6 +170,15 @@ export function classifyCredentials(state: CredentialOwnerState, refs: readonly 
           "personal-access-token",
           { id: gh.id, label: gh.label || gh.id, profile: profileName(gh.profileId) },
           githubTokenPage(gh.hostUrl),
+        );
+      } else if (gl) {
+        // Allowlisted on purpose: only a GitLab connection's own ref reads as GitLab; the prefix is never loosened.
+        add(
+          ref,
+          "gitlab",
+          "personal-access-token",
+          { id: gl.id, label: gl.label || gl.id, profile: profileName(gl.profileId) },
+          gitlabTokenPage(gl.hostUrl),
         );
       } else if (tg) {
         add(ref, "telegram", "bot-token", {

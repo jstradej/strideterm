@@ -110,7 +110,16 @@ function normalizeCommentTarget(
   provider: MobileReviewProvider | undefined,
   target: ReviewNotificationCommentTarget | undefined,
 ): ReviewNotificationCommentTarget | undefined {
-  if (!provider || !target || !boundedId(target.commentId)) return undefined;
+  if (!provider || !target) return undefined;
+  if (
+    provider === "gitlab" &&
+    (target.kind === "gitlab-discussion-note" || target.kind === "gitlab-overview-note") &&
+    boundedId(target.discussionId) &&
+    boundedId(target.noteId)
+  ) {
+    return { kind: target.kind, discussionId: target.discussionId, noteId: target.noteId };
+  }
+  if (!("commentId" in target) || !boundedId(target.commentId)) return undefined;
   if (provider === "azure-devops" && target.kind === "azure-thread-comment" && boundedId(target.threadId)) {
     return { kind: target.kind, threadId: target.threadId, commentId: target.commentId };
   }

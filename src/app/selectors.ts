@@ -18,6 +18,15 @@ import { isInputBlockingKind } from "../../electron/shared/attention-kinds.js";
 import { isSandboxedPanel } from "../../electron/shared/sandbox-eligibility.js";
 import { ancestorIdentities, buildWorkspaceTree, type WorkspaceAncestorIdentity } from "./workspace-tree.js";
 import { jiraViewTabId } from "./jira-view-tabs.js";
+import {
+  providerFromViewId,
+  providerFromWorkspaceKind,
+  requireReviewProvider,
+  REVIEW_PROVIDERS,
+  reviewProviderInfo,
+  type ReviewProviderId,
+  type ReviewWorkspaceKind,
+} from "../../electron/shared/review-providers.js";
 
 // ---------------------------------------------------------------------------
 // Local structural types used by selectors
@@ -330,17 +339,17 @@ export interface TabAccessors {
   } | null;
   dockerCounts?: () => { available: boolean; total: number; running: number };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  providerInbox?: (provider: "azure" | "github") => { inbox?: any; connections?: any[] } | null;
+  providerInbox?: (provider: ReviewWorkspaceKind) => { inbox?: any; connections?: any[] } | null;
   jiraWorkspaceViews?: (workspaceId: string) => JiraWorkspaceViewsState | undefined;
 }
 
 /**
- * Azure DevOps and GitHub inbox tabs are built the same way: profile-scope
+ * Azure DevOps, GitHub and GitLab inbox tabs are built the same way: profile-scope
  * the connections, scope the PR lists to this workspace's own connections,
  * then produce the fixed-shape virtual tab. Only the provider id/title differ.
  */
 function buildProviderInboxTab(
-  provider: "azure" | "github",
+  provider: ReviewProviderId,
   activeWorkspace: WorkspaceState,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   providerData: { inbox?: any; connections?: any[] } | undefined,
@@ -365,10 +374,11 @@ function buildProviderInboxTab(
     Array.isArray(prs) ? (prs as any[]).filter((pr) => myConnectionIds.has(pr.connectionId)) : [];
   const needsMyReview = scopePrs(inbox?.needsMyReview);
   const needsAttention = scopePrs(inbox?.needsAttention);
+  const info = requireReviewProvider(provider);
   const tab: WorkspaceTab = {
-    id: `${provider}:${activeWorkspace.id}`,
-    type: provider,
-    title: provider === "github" ? "GitHub" : "Azure DevOps",
+    id: `${info.viewPrefix}${activeWorkspace.id}`,
+    type: info.workspaceKind,
+    title: info.label,
     status: `${needsMyReview.length} reviews waiting`,
     tone: needsAttention.length > 0 ? "error" : "running",
     persistent: true,
@@ -481,17 +491,14 @@ export function getWorkspaceTabs({
   const panels: PanelState[] = activeWorkspace.panels || [];
   const panelMap = new Map(panels.map((panel) => [panel.id, panel]));
 
-  if (activeWorkspace.kind === "azure") {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const azurePayload = payload?.azureDevops as any;
-    const azureData = accessors?.providerInbox ? accessors.providerInbox("azure") : azurePayload;
-    return buildProviderInboxTab("azure", activeWorkspace, azureData, hiddenViewIds);
-  }
-
-  if (activeWorkspace.kind === "github") {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const githubData = accessors?.providerInbox ? accessors.providerInbox("github") : (payload?.github as any);
-    return buildProviderInboxTab("github", activeWorkspace, githubData, hiddenViewIds);
+  const inboxProvider = providerFromWorkspaceKind(activeWorkspace.kind);
+  if (inboxProvider) {
+    const info = REVIEW_PROVIDERS[inboxProvider];
+    const inboxData = accessors?.providerInbox
+      ? accessors.providerInbox(info.workspaceKind)
+      : // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ((payload as any)?.[info.payloadKey] as any);
+    return buildProviderInboxTab(inboxProvider, activeWorkspace, inboxData, hiddenViewIds);
   }
 
   if (activeWorkspace.kind === "jira" || activeWorkspace.kind === "jira-board") {
@@ -587,17 +594,20 @@ export function getWorkspaceTabs({
 
   // Terminal tabs from real sessions (exclude sessions for non-terminal panels)
   const tabs: WorkspaceTab[] = [
-    ...(["azure-devops", "github"].includes(activeWorkspace.review?.provider ?? "")
+    ...(reviewProviderInfo(activeWorkspace.review?.provider)
       ? [
           {
             id: `review:${activeWorkspace.id}`,
             type: "review",
-            title: activeWorkspace.quickfix && !activeWorkspace.review?.pullRequest ? "Pull request" : "Review",
+            title:
+              activeWorkspace.quickfix && !activeWorkspace.review?.pullRequest
+                ? `${reviewProviderInfo(activeWorkspace.review?.provider)?.prNoun.replace(/^./, (c) => c.toUpperCase())}`
+                : "Review",
             status:
               activeWorkspace.review?.pullRequest?.title ||
               (activeWorkspace.quickfix
-                ? "No PR yet"
-                : `${activeWorkspace.review?.provider === "github" ? "GitHub" : "Azure"} review`),
+                ? `No ${reviewProviderInfo(activeWorkspace.review?.provider)?.prNounShort} yet`
+                : `${reviewProviderInfo(activeWorkspace.review?.provider)?.shortLabel} review`),
             tone: activeWorkspace.review?.pullRequest ? "running" : "idle",
             persistent: true,
             closable: false,
@@ -857,8 +867,6 @@ export function getWorkspacePanelByViewId(
   helpers: {
     isGitViewId: (v: unknown) => boolean;
     isDockerViewId: (v: unknown) => boolean;
-    isAzureViewId: (v: unknown) => boolean;
-    isGitHubViewId?: (v: unknown) => boolean;
     isJiraViewId?: (v: unknown) => boolean;
     isReviewViewId: (v: unknown) => boolean;
   },
@@ -867,8 +875,7 @@ export function getWorkspacePanelByViewId(
     !workspace ||
     helpers.isGitViewId(viewId) ||
     helpers.isDockerViewId(viewId) ||
-    helpers.isAzureViewId(viewId) ||
-    helpers.isGitHubViewId?.(viewId) ||
+    providerFromViewId(viewId) !== null ||
     helpers.isJiraViewId?.(viewId) ||
     helpers.isReviewViewId(viewId)
   ) {

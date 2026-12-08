@@ -986,9 +986,44 @@ describe("registerIpc — provider review mutations carry the viewer's window", 
       method: "submitGitHubPullRequestReview",
       payload: { prKey: "pr", event: "APPROVE", body: "x" },
     },
+    {
+      channel: "gitlab:pull-request:comment",
+      method: "commentGitLabPullRequest",
+      payload: { kind: "general", prKey: "c:1:2", body: "x" },
+    },
+    {
+      channel: "gitlab:pull-request:thread-status",
+      method: "updateGitLabThreadStatus",
+      payload: { prKey: "c:1:2", discussionId: "abc", resolved: true },
+    },
+    {
+      channel: "gitlab:pull-request:review-decision",
+      method: "setGitLabReviewDecision",
+      payload: { prKey: "c:1:2", decision: "approve", expectedSha: "abc" },
+    },
+    { channel: "gitlab:pull-request:open", method: "openGitLabPullRequest", payload: { prKey: "c:1:2" } },
+    {
+      channel: "gitlab:pull-request:open-by-reference",
+      method: "openGitLabPullRequestByReference",
+      payload: { reference: "group/project!2" },
+    },
+    { channel: "gitlab:save-connection", method: "saveGitLabConnection", payload: { label: "x", pat: "p" } },
+    { channel: "gitlab:delete-connection", method: "deleteGitLabConnection", payload: "gl-1" },
+    {
+      channel: "gitlab:quickfix:create",
+      method: "gitlabQuickFixCreate",
+      payload: {
+        connectionId: "gl-1",
+        projectId: "1",
+        projectPath: "g/p",
+        remoteUrl: "https://gitlab.com/g/p.git",
+        baseBranch: "main",
+        newBranchName: "fix",
+      },
+    },
   ];
 
-  test("all five adapters resolve the deciding window from event.sender and pass it on", async () => {
+  test("every adapter resolves the deciding window from event.sender and pass it on", async () => {
     const { runtime, calls } = makeRecordingRuntime();
     const dispose = registerIpc(runtime, () => {}, {
       // Two windows, two profiles — window B is the one acting.
@@ -1023,6 +1058,147 @@ describe("registerIpc — provider review mutations carry the viewer's window", 
 
     expect(mutationCalls(calls)[0]!.args[1]).toBe("");
 
+    dispose();
+  });
+});
+
+describe("registerIpc — GitLab connection payload", () => {
+  beforeEach(() => {
+    resetIpcMainMock();
+  });
+
+  test("a client-supplied apiBaseUrl or tokenRef is refused before the runtime sees it", async () => {
+    const calls: string[] = [];
+    const callable = (..._args: unknown[]): unknown => callable;
+    const runtime = new Proxy(
+      {},
+      {
+        get: (_target, method: string) => {
+          if (method === "on") return callable;
+          return () => {
+            calls.push(method);
+            return { ok: true };
+          };
+        },
+      },
+    ) as Parameters<typeof registerIpc>[0];
+    const dispose = registerIpc(runtime, () => {}, { getWindowIdByWebContentsId: () => "win" });
+    for (const channel of ["gitlab:save-connection", "gitlab:verify-connection"]) {
+      const listener = handleRegistry.get(channel) as (event: unknown, payload: unknown) => Promise<unknown>;
+      for (const extra of [{ apiBaseUrl: "https://evil.example/api/v4" }, { tokenRef: "cred:other" }]) {
+        await expect(listener({ sender: { id: 1 } }, { hostUrl: "https://gitlab.com", ...extra })).rejects.toThrow();
+      }
+    }
+    expect(calls.filter((c) => c === "saveGitLabConnection" || c === "verifyGitLabConnection")).toEqual([]);
+    dispose();
+  });
+});
+
+// Audit defects 2 / 4 / 5: the GitLab reads, listings, audit and rerun/cancel/seen adapters dropped the sender's
+// window, so the runtime had no caller profile to check them against; a non-string id is refused before the runtime.
+describe("registerIpc — GitLab adapters carry the viewer's window and validate ids", () => {
+  beforeEach(() => {
+    resetIpcMainMock();
+  });
+
+  function setup() {
+    const calls: Array<{ method: string; args: unknown[] }> = [];
+    const callable = (..._args: unknown[]): unknown => callable;
+    const runtime = new Proxy(
+      {},
+      {
+        get: (_target, method: string) => {
+          if (method === "on") return callable;
+          return (...args: unknown[]) => {
+            calls.push({ method, args });
+            return { ok: true };
+          };
+        },
+      },
+    ) as Parameters<typeof registerIpc>[0];
+    const dispose = registerIpc(runtime, () => {}, { getWindowIdByWebContentsId: () => "win-B" });
+    const invoke = (channel: string, ...args: unknown[]) =>
+      (handleRegistry.get(channel) as (event: unknown, ...a: unknown[]) => Promise<unknown>)(
+        { sender: { id: 7 } },
+        ...args,
+      );
+    return { calls, dispose, invoke };
+  }
+
+  const CASES: Array<{ channel: string; method: string; args: unknown[]; windowIndex: number }> = [
+    { channel: "gitlab:pull-request:seen", method: "markGitLabPullRequestSeen", args: ["c:1:2"], windowIndex: 1 },
+    {
+      channel: "gitlab:rerun-check",
+      method: "rerunGitLabCheck",
+      args: ["c:1:2", { kind: "job", jobId: 3 }],
+      windowIndex: 2,
+    },
+    {
+      channel: "gitlab:cancel-check",
+      method: "cancelGitLabCheck",
+      args: ["c:1:2", { kind: "job", jobId: 3 }],
+      windowIndex: 2,
+    },
+    { channel: "gitlab:job-log", method: "readGitLabJobLog", args: [{ prKey: "c:1:2", jobId: 3 }], windowIndex: 1 },
+    {
+      channel: "gitlab:list-remote-branches",
+      method: "gitlabListRemoteBranches",
+      args: [{ workspaceId: "ws" }],
+      windowIndex: 1,
+    },
+    {
+      channel: "gitlab:create-pull-request",
+      method: "gitlabCreatePullRequest",
+      args: [{ workspaceId: "ws" }],
+      windowIndex: 1,
+    },
+    {
+      channel: "gitlab:quickfix:list-repos",
+      method: "gitlabQuickFixListRepos",
+      args: [{ connectionId: "gl-1" }],
+      windowIndex: 1,
+    },
+    {
+      channel: "gitlab:quickfix:list-branches",
+      method: "gitlabQuickFixListBranches",
+      args: [{ connectionId: "gl-1", projectId: "1" }],
+      windowIndex: 1,
+    },
+    {
+      channel: "git:provider-for-remote",
+      method: "gitProviderForRemote",
+      args: [{ remoteUrl: "git@gitlab.example.com:group/project.git" }],
+      windowIndex: 1,
+    },
+    { channel: "gitlab:audit-log:query", method: "queryGitLabAuditLog", args: [{}], windowIndex: 1 },
+    { channel: "gitlab:audit-log:stats", method: "getGitLabAuditStats", args: [{}], windowIndex: 1 },
+  ];
+
+  test.each(CASES)(
+    "$channel passes the sender's window id to the runtime",
+    async ({ channel, method, args, windowIndex }) => {
+      const { calls, dispose, invoke } = setup();
+      await invoke(channel, ...args);
+      const call = calls.find((c) => c.method === method);
+      expect(call, method).toBeDefined();
+      expect(call!.args[windowIndex]).toBe("win-B");
+      dispose();
+    },
+  );
+
+  test("a non-string prKey / connection id is refused before the runtime", async () => {
+    const { calls, dispose, invoke } = setup();
+    await expect(invoke("gitlab:pull-request:seen", 7)).rejects.toThrow();
+    await expect(invoke("gitlab:pull-request:seen", { $ne: 1 })).rejects.toThrow();
+    await expect(invoke("gitlab:delete-connection", 5)).rejects.toThrow();
+    await expect(invoke("gitlab:delete-connection", undefined)).rejects.toThrow();
+    await expect(invoke("gitlab:rerun-check", 5, { kind: "job" })).rejects.toThrow();
+    await expect(invoke("gitlab:quickfix:list-branches", { connectionId: "gl-1", projectId: 1 })).rejects.toThrow();
+    expect(
+      calls.filter((c) =>
+        ["markGitLabPullRequestSeen", "deleteGitLabConnection", "rerunGitLabCheck"].includes(c.method),
+      ),
+    ).toEqual([]);
     dispose();
   });
 });

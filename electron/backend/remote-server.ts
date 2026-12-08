@@ -81,6 +81,7 @@ import {
   gitCommitStagedSchema,
   gitLogGraphSchema,
   gitPayloadSchema,
+  rerunCheckSchema,
   gitRefreshSchema,
   gitInterestSchema,
   gitRemoteBranchDeleteSchema,
@@ -106,6 +107,19 @@ import {
   taskWorkspaceCreateSchema,
   quickFixCreateSchema,
   githubQuickFixCreateSchema,
+  gitlabConnectionSchema,
+  gitlabCommentSchema,
+  gitlabThreadStatusSchema,
+  gitlabReviewDecisionSchema,
+  gitlabOpenByReferenceSchema,
+  gitlabJobLogSchema,
+  gitlabIdSchema,
+  gitlabAuditLogQuerySchema,
+  gitlabAuditLogStatsSchema,
+  gitlabQuickFixListReposSchema,
+  gitlabQuickFixListBranchesSchema,
+  gitlabQuickFixCreateSchema,
+  gitProviderForRemoteSchema,
   taskWorkspaceActionSchema,
   jiraConnectionIdSchema,
   jiraSearchSchema,
@@ -183,6 +197,7 @@ import { NOTIFICATION_TARGET_REMOVED_CHANNEL } from "../shared/notification-life
 import type { RemoteBrowserSession, RemoteSessionRevoke } from "../shared/remote-access.js";
 import { APPROVAL_RECORDED_CHANNEL } from "../shared/approval-events.js";
 import { AZURE_CLOSED_PR_CLEANUP_FINISHED_CHANNEL } from "../shared/azure-closed-pr-cleanup-events.js";
+import { CLOSED_PR_CLEANUP_FINISHED_CHANNEL } from "../shared/closed-pr-cleanup-events.js";
 import { OPERATION_FINISHED_CHANNEL } from "../shared/operation-events.js";
 import { SshFileError } from "./ssh/ssh-file-error.js";
 import type { SshFileErrorCode } from "../shared/ssh-file-error-codes.js";
@@ -1038,6 +1053,28 @@ function sanitizeRegistryFromRemote(settings: Record<string, unknown>): string[]
 }
 
 /**
+ * Review-provider connections decide where a stored token is sent (`hostUrl`, `orgUrl`, `sshHost`) and which secret
+ * it is (`tokenRef`). A remote viewer (browser, phone, paired desktop) changes connections only through the dedicated
+ * save-connection handlers, which refuse to reuse a stored token for another host; a settings write must not be a
+ * way round them. The runtime keeps the stored `connections` when the key is absent.
+ */
+const REMOTE_BLOCKED_PROVIDER_CONNECTION_INTEGRATIONS = ["github", "azureDevops", "gitlab"] as const;
+
+function sanitizeProviderConnectionsFromRemote(settings: Record<string, unknown>): string[] {
+  const integrations = settings.integrations as Record<string, unknown> | undefined;
+  if (!integrations || typeof integrations !== "object") return [];
+  const removed: string[] = [];
+  for (const key of REMOTE_BLOCKED_PROVIDER_CONNECTION_INTEGRATIONS) {
+    const provider = integrations[key] as Record<string, unknown> | undefined;
+    if (provider && typeof provider === "object" && "connections" in provider) {
+      delete provider.connections;
+      removed.push(`integrations.${key}.connections`);
+    }
+  }
+  return removed;
+}
+
+/**
  * Apply the same blocklist `/api/settings/update` enforces. Exported for
  * tests; mutates `settings` in place to drop both the blocked top-level keys
  * and the blocked `remoteAccess` keys, and returns the names of fields that
@@ -1077,6 +1114,7 @@ export function sanitizeSettingsFromRemote(settings: Record<string, unknown>): s
   removed.push(...sanitizeIntegrationsPeersFromRemote(settings));
   removed.push(...sanitizeJiraFromRemote(settings));
   removed.push(...sanitizeRegistryFromRemote(settings));
+  removed.push(...sanitizeProviderConnectionsFromRemote(settings));
   return removed;
 }
 
@@ -1272,6 +1310,7 @@ const ACK_MUTATION_ROUTES = new Set<string>([
   "/api/git/refresh",
   "/api/azure/refresh",
   "/api/github/refresh",
+  "/api/gitlab/refresh",
   "/api/docker/refresh",
   "/api/telegram/refresh",
   "/api/tunnel/refresh",
@@ -1291,6 +1330,15 @@ const ACK_MUTATION_ROUTES = new Set<string>([
   "/api/github/pull-request/review",
   "/api/github/pull-request/open",
   "/api/github/delete-connection",
+  // GitLab PR / review domain mutations (mirror Azure + GitHub; open-by-reference is adopted by the client, so not here).
+  "/api/gitlab/pull-request/seen",
+  "/api/gitlab/pull-request/comment",
+  "/api/gitlab/pull-request/thread-status",
+  "/api/gitlab/pull-request/review-decision",
+  "/api/gitlab/pull-request/open",
+  "/api/gitlab/delete-connection",
+  "/api/gitlab/rerun-check",
+  "/api/gitlab/cancel-check",
   // Review-bridge domain mutations (renderer: setPayload no-op).
   "/api/review-bridge/draft/save",
   "/api/review-bridge/draft/delete",
@@ -1335,6 +1383,7 @@ function changedResourcesForRoute(route: string, body: Record<string, unknown> |
   const wsId = String(b.workspaceId || "");
   const azurePr = (): string[] => (prKey ? [`azure-pr:${prKey}`, `review-bridge:${prKey}`] : []);
   const githubPr = (): string[] => (prKey ? [`github-pr:${prKey}`, `review-bridge:${prKey}`] : []);
+  const gitlabPr = (): string[] => (prKey ? [`gitlab-pr:${prKey}`, `review-bridge:${prKey}`] : []);
   switch (route) {
     case "/api/docker/refresh":
     case "/api/docker/action":
@@ -1354,6 +1403,9 @@ function changedResourcesForRoute(route: string, body: Record<string, unknown> |
     case "/api/github/refresh":
     case "/api/github/delete-connection":
       return ["github-inbox"];
+    case "/api/gitlab/refresh":
+    case "/api/gitlab/delete-connection":
+      return ["gitlab-inbox"];
     case "/api/git/refresh":
       return b.projectId ? [`git:${String(b.projectId)}`] : [];
     case "/api/azure/pull-request/seen":
@@ -1369,6 +1421,14 @@ function changedResourcesForRoute(route: string, body: Record<string, unknown> |
     case "/api/github/pull-request/open":
     case "/api/github/rerun-check":
       return githubPr();
+    case "/api/gitlab/pull-request/seen":
+    case "/api/gitlab/pull-request/comment":
+    case "/api/gitlab/pull-request/thread-status":
+    case "/api/gitlab/pull-request/review-decision":
+    case "/api/gitlab/pull-request/open":
+    case "/api/gitlab/rerun-check":
+    case "/api/gitlab/cancel-check":
+      return gitlabPr();
     case "/api/review-bridge/draft/save":
     case "/api/review-bridge/draft/delete":
     case "/api/review-bridge/draft/queue":
@@ -2099,6 +2159,19 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   "/api/github/quickfix/list-repos": (runtime, body) => runtime.githubQuickFixListRepos(body),
   "/api/github/quickfix/list-branches": (runtime, body) => runtime.githubQuickFixListBranches(body),
   // /api/github/quickfix/create is handled in the outer dispatch (slot-aware).
+
+  // --- GitLab ---
+  // Same shape as GitHub's: connection save/delete, PR mutations, rerun/cancel, open-by-reference and
+  // quickfix/create are slot-aware (outer dispatch); job-log is a GET detail route (DETAIL_ROUTES).
+  // The connection payload is strict (no `apiBaseUrl` / `tokenRef` from a client), on this path too.
+  "/api/gitlab/verify-connection": (runtime, body) =>
+    runtime.verifyGitLabConnection(
+      validateIpc(gitlabConnectionSchema, body.connection || {}, "POST /api/gitlab/verify-connection"),
+    ),
+  "/api/gitlab/refresh": (runtime) => runtime.refreshGitLabState(),
+  // audit-log/query|stats, list-remote-branches, create-pull-request and quickfix/list-repos|list-branches are
+  // handled in the outer dispatch (slotAwareRoute): they read a connection's token / audit rows, so the runtime
+  // must know the caller's profile.
 
   // --- Telegram ---
   // verify-connection, detect-chats and save-connection are handled in the outer
@@ -3819,6 +3892,7 @@ export async function startRemoteServer({
     "/api/docker/detail": () => "docker",
     "/api/azure/inbox": () => "azure-inbox",
     "/api/github/inbox": () => "github-inbox",
+    "/api/gitlab/inbox": () => "gitlab-inbox",
     "/api/azure/pull-request-detail": (u) => {
       const k = u.searchParams.get("prKey");
       return k ? `azure-pr:${k}` : null;
@@ -3826,6 +3900,16 @@ export async function startRemoteServer({
     "/api/github/pull-request-detail": (u) => {
       const k = u.searchParams.get("prKey");
       return k ? `github-pr:${k}` : null;
+    },
+    "/api/gitlab/pull-request-detail": (u) => {
+      const k = u.searchParams.get("prKey");
+      return k ? `gitlab-pr:${k}` : null;
+    },
+    // A job log is authorised exactly like the PR detail (prKey + the caller's profile) and is read on demand
+    // from GitLab, never part of the global payload. Served by the special case in the DETAIL_ROUTES branch.
+    "/api/gitlab/job-log": (u) => {
+      const k = u.searchParams.get("prKey");
+      return k && /^\d+$/.test(u.searchParams.get("jobId") || "") ? `gitlab-pr:${k}` : null;
     },
     "/api/review-bridge/pull-request": (u) => {
       const k = u.searchParams.get("prKey");
@@ -4012,6 +4096,12 @@ export async function startRemoteServer({
     },
     "/api/azure/pull-request/open": (body, windowId) => runtime.openAzurePullRequest(body, windowId),
     "/api/github/pull-request/open": (body, windowId) => runtime.openGitHubPullRequest(body, windowId),
+    "/api/gitlab/pull-request/open": (body, windowId) => runtime.openGitLabPullRequest(body, windowId),
+    "/api/gitlab/pull-request/open-by-reference": (body, windowId) =>
+      runtime.openGitLabPullRequestByReference(
+        validateIpc(gitlabOpenByReferenceSchema, body, "POST /api/gitlab/pull-request/open-by-reference"),
+        windowId,
+      ),
     // Per-PR review mutations post externally-visible side effects (a comment
     // on the PR, a resolved thread, a cast vote). Route them through the
     // viewer path so the runtime rejects a PR outside the caller's profile —
@@ -4027,10 +4117,73 @@ export async function startRemoteServer({
     "/api/github/pull-request/seen": (body, windowId) => runtime.markGitHubPullRequestSeen(body.prKey, windowId),
     "/api/github/pull-request/comment": (body, windowId) => runtime.commentGitHubPullRequest(body, windowId),
     "/api/github/pull-request/review": (body, windowId) => runtime.submitGitHubPullRequestReview(body, windowId),
+    // GitLab: the same viewer-aware path, with the payload validated here as well (strict, discriminated by kind).
+    "/api/gitlab/pull-request/seen": (body, windowId) =>
+      runtime.markGitLabPullRequestSeen(
+        validateIpc(gitlabIdSchema, body.prKey, "POST /api/gitlab/pull-request/seen"),
+        windowId,
+      ),
+    "/api/gitlab/pull-request/comment": (body, windowId) =>
+      runtime.commentGitLabPullRequest(
+        validateIpc(gitlabCommentSchema, body, "POST /api/gitlab/pull-request/comment"),
+        windowId,
+      ),
+    "/api/gitlab/pull-request/thread-status": (body, windowId) =>
+      runtime.updateGitLabThreadStatus(
+        validateIpc(gitlabThreadStatusSchema, body, "POST /api/gitlab/pull-request/thread-status"),
+        windowId,
+      ),
+    "/api/gitlab/pull-request/review-decision": (body, windowId) =>
+      runtime.setGitLabReviewDecision(
+        validateIpc(gitlabReviewDecisionSchema, body, "POST /api/gitlab/pull-request/review-decision"),
+        windowId,
+      ),
     // Re-running a CI check queues an external pipeline run against the PR —
     // another cross-profile-visible side effect, so refuse a foreign prKey.
     "/api/azure/rerun-check": (body, windowId) => runtime.rerunAzureCheck(body.prKey, body.checkItem, windowId),
     "/api/github/rerun-check": (body, windowId) => runtime.rerunGitHubCheck(body.prKey, body.checkItem, windowId),
+    "/api/gitlab/rerun-check": (body, windowId) => {
+      const v = validateIpc(rerunCheckSchema, body, "POST /api/gitlab/rerun-check");
+      return runtime.rerunGitLabCheck(v.prKey, v.checkItem, windowId);
+    },
+    "/api/gitlab/cancel-check": (body, windowId) => {
+      const v = validateIpc(rerunCheckSchema, body, "POST /api/gitlab/cancel-check");
+      return runtime.cancelGitLabCheck(v.prKey, v.checkItem, windowId);
+    },
+    "/api/gitlab/audit-log/query": (body, windowId) =>
+      Promise.resolve(
+        runtime.queryGitLabAuditLog(
+          validateIpc(gitlabAuditLogQuerySchema, body, "POST /api/gitlab/audit-log/query"),
+          windowId,
+        ),
+      ),
+    "/api/gitlab/audit-log/stats": (body, windowId) =>
+      Promise.resolve(
+        runtime.getGitLabAuditStats(
+          validateIpc(gitlabAuditLogStatsSchema, body, "POST /api/gitlab/audit-log/stats"),
+          windowId,
+        ),
+      ),
+    "/api/gitlab/list-remote-branches": (body, windowId) =>
+      runtime.gitlabListRemoteBranches(
+        validateIpc(gitPayloadSchema, body, "POST /api/gitlab/list-remote-branches"),
+        windowId,
+      ),
+    "/api/gitlab/create-pull-request": (body, windowId) =>
+      runtime.gitlabCreatePullRequest(
+        validateIpc(gitPayloadSchema, body, "POST /api/gitlab/create-pull-request"),
+        windowId,
+      ),
+    "/api/gitlab/quickfix/list-repos": (body, windowId) =>
+      runtime.gitlabQuickFixListRepos(
+        validateIpc(gitlabQuickFixListReposSchema, body, "POST /api/gitlab/quickfix/list-repos"),
+        windowId,
+      ),
+    "/api/gitlab/quickfix/list-branches": (body, windowId) =>
+      runtime.gitlabQuickFixListBranches(
+        validateIpc(gitlabQuickFixListBranchesSchema, body, "POST /api/gitlab/quickfix/list-branches"),
+        windowId,
+      ),
     // Review Git operations (refresh, rebase, push, force push, push-and-publish)
     // answer at once with an operation id and report by event / payload. Routed
     // here so the runtime knows WHO is asking and refuses a workspace outside
@@ -4199,6 +4352,17 @@ export async function startRemoteServer({
         validateIpc(githubQuickFixCreateSchema, body, "POST /api/github/quickfix/create"),
         windowId,
       ),
+    "/api/gitlab/quickfix/create": (body, windowId) =>
+      runtime.gitlabQuickFixCreate(
+        validateIpc(gitlabQuickFixCreateSchema, body, "POST /api/gitlab/quickfix/create"),
+        windowId,
+      ),
+    // Provider-neutral: which provider + connection owns a git remote, resolved in the caller's profile.
+    "/api/git/provider-for-remote": (body, windowId) =>
+      runtime.gitProviderForRemote(
+        validateIpc(gitProviderForRemoteSchema, body, "POST /api/git/provider-for-remote"),
+        windowId,
+      ),
     "/api/automation/create": (body, windowId) =>
       runtime.createAutomation(validateIpc(automationCreateSchema, body, "POST /api/automation/create"), windowId),
     "/api/automation/update": (body, windowId) =>
@@ -4352,6 +4516,17 @@ export async function startRemoteServer({
     "/api/github/save-connection": (body, windowId) => runtime.saveGitHubConnection(body.connection || body, windowId),
     "/api/github/delete-connection": (body, windowId) =>
       runtime.deleteGitHubConnection(body.connectionId || body.id || "", windowId),
+    // Same profile pinning as GitHub: save/delete refuse a foreign profile and derive tokenRef from the id.
+    "/api/gitlab/save-connection": (body, windowId) =>
+      runtime.saveGitLabConnection(
+        validateIpc(gitlabConnectionSchema, body.connection || {}, "POST /api/gitlab/save-connection"),
+        windowId,
+      ),
+    "/api/gitlab/delete-connection": (body, windowId) =>
+      runtime.deleteGitLabConnection(
+        validateIpc(gitlabIdSchema, body.connectionId ?? body.id, "POST /api/gitlab/delete-connection"),
+        windowId,
+      ),
     // Activation in window slot — same cross-profile rules as workspace.
     "/api/session/activate-in-window": (body, windowId) => runtime.activateSessionInWindow(body.sessionId, windowId),
     // Reorder must be slot-aware: the runtime's profile-safe branch only
@@ -4605,6 +4780,7 @@ export async function startRemoteServer({
         const all = [
           ...(integrations.azureDevops?.connections || []),
           ...(integrations.github?.connections || []),
+          ...(integrations.gitlab?.connections || []),
           ...jiraConnections,
         ];
         const found = all.find((c) => c.id === connectionId);
@@ -5051,6 +5227,30 @@ export async function startRemoteServer({
           const profileId = boundProfile ?? registry.resolveFallbackProfileId(rawPayload.appState) ?? null;
           if (!resourceProfileAuthorized(rawPayload, profileId, resourceKey)) {
             json(response, 403, { error: "Resource is not in your active profile" });
+            return;
+          }
+          if (url.pathname === "/api/gitlab/job-log") {
+            // Authorised above (prKey in the caller's profile). The log is read on demand and answered as-is:
+            // never cached in the payload, never broadcast, and the body carries only the stripped tail.
+            try {
+              const parsedLog = validateIpc(
+                gitlabJobLogSchema,
+                {
+                  prKey: url.searchParams.get("prKey"),
+                  jobId: Number(url.searchParams.get("jobId")),
+                  ...(url.searchParams.get("projectId")
+                    ? { projectId: Number(url.searchParams.get("projectId")) }
+                    : {}),
+                  ...(url.searchParams.get("maxBytes") ? { maxBytes: Number(url.searchParams.get("maxBytes")) } : {}),
+                },
+                "GET /api/gitlab/job-log",
+              );
+              const logViewerId = apiSessionId && registry.get(apiSessionId) ? remoteViewerId(apiSessionId) : undefined;
+              json(response, 200, await runtime.readGitLabJobLog(parsedLog, logViewerId));
+            } catch (error) {
+              const msg = errorMessage(error, "Job log is not available");
+              json(response, refusalStatus(error, msg), refusalBody(error, msg));
+            }
             return;
           }
           const detail = buildResourceDetail(rawPayload, profileId, resourceKey);
@@ -6326,6 +6526,17 @@ export async function startRemoteServer({
       const eventProfileId = String((payload as { profileId?: unknown })?.profileId || "");
       if (!eventProfileId) return;
       const serialized = JSON.stringify({ type: AZURE_CLOSED_PR_CLEANUP_FINISHED_CHANNEL, payload });
+      for (const socket of sockets) {
+        const clientSessionId = socketSession.get(socket);
+        if (!clientSessionId) continue;
+        if (registry.get(clientSessionId)?.profileId !== eventProfileId) continue;
+        checkedSend(socket, serialized);
+      }
+    }),
+    runtime.on(CLOSED_PR_CLEANUP_FINISHED_CHANNEL, (payload: unknown) => {
+      const eventProfileId = String((payload as { profileId?: unknown })?.profileId || "");
+      if (!eventProfileId) return;
+      const serialized = JSON.stringify({ type: CLOSED_PR_CLEANUP_FINISHED_CHANNEL, payload });
       for (const socket of sockets) {
         const clientSessionId = socketSession.get(socket);
         if (!clientSessionId) continue;

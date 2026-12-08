@@ -49,6 +49,17 @@ describe("automation definition", () => {
       }).success,
     ).toBe(false);
   });
+  it("accepts GitLab as an event source for the catalog's PR events", () => {
+    const trigger = {
+      type: "event",
+      source: "gitlab",
+      kinds: ["pr-new", "pr-merge-status-changed", "pr-checks-failed"],
+    };
+    expect(automationStateSchema.safeParse({ ...definition, trigger }).success).toBe(true);
+    expect(
+      automationStateSchema.safeParse({ ...definition, trigger: { ...trigger, source: "bitbucket" } }).success,
+    ).toBe(false);
+  });
   it("does not allow a model id to become an extra CLI flag", () => {
     const agent = { ...definition.executor.agent, model: "--dangerously-bypass-approvals-and-sandbox" };
     expect(automationStateSchema.safeParse({ ...definition, executor: { type: "agent", agent } }).success).toBe(false);

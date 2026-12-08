@@ -71,4 +71,97 @@ describe("CreatePullRequestDialog", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((wrapper.vm as any).setError).toBeUndefined();
   });
+
+  test("gitlab: says merge request everywhere and sends the draft flag", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mount(CreatePullRequestDialog, {
+      props: {
+        workspaceId: "ws1",
+        sourceBranch: "feature/foo",
+        defaultTargetBranch: "main",
+        remoteBranches: ["origin/main"],
+        provider: "gitlab",
+        onSubmit,
+      },
+    });
+
+    expect(wrapper.find(".eyebrow").text()).toBe("GitLab");
+    expect(wrapper.find("h2").text()).toBe("Create merge request");
+    expect(wrapper.find('button[type="submit"]').text()).toBe("Create merge request");
+    expect(wrapper.text()).not.toContain("pull request");
+    await wrapper.find('input[placeholder="Merge request title"]').setValue("MR title");
+    await wrapper.find('input[type="checkbox"]').setValue(true);
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      title: "MR title",
+      description: "",
+      targetBranch: "main",
+      isDraft: true,
+    });
+  });
+
+  test("gitlab fork: the target project is offered and sent only when there is a choice", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mount(CreatePullRequestDialog, {
+      props: {
+        workspaceId: "ws1",
+        sourceBranch: "feature/foo",
+        defaultTargetBranch: "main",
+        remoteBranches: ["origin/main"],
+        provider: "gitlab",
+        targetProjects: [
+          { id: "11", label: "me/web (this fork)" },
+          { id: "22", label: "acme/web (upstream)" },
+        ],
+        onSubmit,
+      },
+    });
+
+    expect(wrapper.text()).toContain("Project");
+    await wrapper.find('input[placeholder="Merge request title"]').setValue("MR title");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ targetProjectId: "11" }));
+  });
+
+  test("gitlab fork: targets that arrive after the dialog opened show the select and seed the default", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mount(CreatePullRequestDialog, {
+      props: {
+        workspaceId: "ws1",
+        sourceBranch: "feature/foo",
+        defaultTargetBranch: "main",
+        remoteBranches: [],
+        provider: "gitlab",
+        targetProjects: [],
+        onSubmit,
+      },
+    });
+    expect(wrapper.text()).not.toContain("Project");
+
+    await (wrapper as unknown as { setProps(props: Record<string, unknown>): Promise<void> }).setProps({
+      remoteBranches: ["origin/main"],
+      targetProjects: [
+        { id: "11", label: "me/web (this fork)" },
+        { id: "22", label: "acme/web (upstream)" },
+      ],
+    });
+    expect(wrapper.text()).toContain("Project");
+    await wrapper.find('input[placeholder="Merge request title"]').setValue("MR title");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ targetProjectId: "11" }));
+  });
+
+  test("github keeps pull request wording", () => {
+    const wrapper = mount(CreatePullRequestDialog, {
+      props: { workspaceId: "ws1", sourceBranch: "f", provider: "github" },
+    });
+    expect(wrapper.find("h2").text()).toBe("Create pull request");
+    expect(wrapper.find(".eyebrow").text()).toBe("GitHub");
+  });
 });

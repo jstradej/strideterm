@@ -21,7 +21,10 @@ const showError = vi.fn();
 const addEvent = vi.fn();
 const openDialog = vi.fn();
 const closeDialog = vi.fn();
-const azureCreatePullRequest = vi.fn();
+const createPullRequest = vi.fn();
+const listRemoteBranches = vi.fn();
+const updateTopDialogProps = vi.fn();
+let topDialogName = "CreatePullRequestDialog";
 const gitListBranches = vi.fn();
 const gitLoadGraph = vi.fn();
 const gitFetch = vi.fn();
@@ -49,6 +52,10 @@ vi.mock("../../../stores/app.js", () => ({
     getApi: () => fakeApi,
     closeDialog,
     openDialog,
+    updateTopDialogProps,
+    get dialogLayers() {
+      return [{ name: topDialogName, props: {}, id: 1 }];
+    },
   }),
 }));
 vi.mock("../../../stores/git-ui.js", () => ({
@@ -87,8 +94,8 @@ vi.mock("../../../stores/git-ui.js", () => ({
     gitCreateTag,
     gitRemoveWorktree,
     confirmRemoveWorktreeDeleteBranch: vi.fn(),
-    azureListRemoteBranches: vi.fn(),
-    azureCreatePullRequest,
+    listRemoteBranches,
+    createPullRequest,
   }),
 }));
 const historySelection = reactive({
@@ -188,7 +195,10 @@ beforeEach(() => {
   addEvent.mockClear();
   openDialog.mockClear();
   closeDialog.mockClear();
-  azureCreatePullRequest.mockReset();
+  createPullRequest.mockReset();
+  listRemoteBranches.mockReset();
+  updateTopDialogProps.mockReset();
+  topDialogName = "CreatePullRequestDialog";
   gitListBranches.mockClear();
   gitLoadGraph.mockClear();
   gitFetch.mockClear();
@@ -1698,8 +1708,8 @@ describe("GitBranchesTab — create-pr dialog submission (shared submitPullReque
         snapshot: { dirty: false, branch: "feature/x" },
         gitUi,
         activeRootPath: "/repo",
-        hasAzureConnection: true,
-        activeConnectionId: "conn-1",
+        reviewProvider: "azure-devops",
+        reviewConnectionId: "conn-1",
       },
       attachTo: document.body,
     });
@@ -1715,7 +1725,7 @@ describe("GitBranchesTab — create-pr dialog submission (shared submitPullReque
       remoteBranches: [],
       lastResult: null,
     };
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: true, pullRequestId: 42, url: "https://dev.azure.com/pr/42" };
     });
 
@@ -1732,8 +1742,9 @@ describe("GitBranchesTab — create-pr dialog submission (shared submitPullReque
 
     await dialogConfig.onSubmit({ title: "My PR", description: "", targetBranch: "main", isDraft: false });
 
-    expect(azureCreatePullRequest).toHaveBeenCalledWith(
+    expect(createPullRequest).toHaveBeenCalledWith(
       "ws1",
+      "azure-devops",
       expect.objectContaining({ title: "My PR", sourceBranch: "feature/x", targetBranch: "main" }),
     );
     expect(closeDialog).toHaveBeenCalledTimes(1);
@@ -1749,7 +1760,7 @@ describe("GitBranchesTab — create-pr dialog submission (shared submitPullReque
       remoteBranches: [],
       lastResult: null,
     };
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: false, summary: "A pull request already exists for this branch." };
     });
 
@@ -1776,6 +1787,97 @@ describe("GitBranchesTab — create-pr dialog submission (shared submitPullReque
       lastResult: null,
     };
   }
+
+  test("GitLab: fork targets and branches that arrive after the dialog opened are pushed into it", async () => {
+    const gitUi: Record<string, unknown> = {
+      ...prDialogGitUi({ name: "feature/x", upstream: "origin/feature/x", ahead: 0 }, [
+        { name: "origin/feature/x", remote: "origin", shortName: "feature/x" },
+      ]),
+      remoteTargetProjects: [],
+      remoteBranchesLoading: true,
+    };
+    listRemoteBranches.mockImplementation(async () => {
+      await Promise.resolve(); // the real load is a network round trip: it lands after the dialog opened
+      gitUi.remoteBranches = ["origin/main"];
+      gitUi.remoteTargetProjects = [
+        { id: "7", label: "me/fork" },
+        { id: "3", label: "upstream/proj" },
+      ];
+      gitUi.remoteBranchesLoading = false;
+    });
+    const wrapper = mount(GitBranchesTab, {
+      props: {
+        workspaceId: "ws1",
+        snapshot: { dirty: false, branch: "feature/x" },
+        gitUi,
+        activeRootPath: "/repo",
+        reviewProvider: "gitlab",
+        reviewConnectionId: "gl-1",
+      },
+      attachTo: document.body,
+    });
+    mountedWrappers.push(wrapper);
+    await flushPromises();
+    wrapper.findComponent({ name: "BranchTreePane" }).vm.$emit("create-pr", "feature/x");
+    await flushPromises();
+
+    expect(openDialog).toHaveBeenCalledWith(
+      "CreatePullRequestDialog",
+      expect.objectContaining({ provider: "gitlab", targetProjects: [] }),
+    );
+    expect(listRemoteBranches).toHaveBeenCalledWith("ws1", "gitlab");
+    expect(updateTopDialogProps).toHaveBeenCalledWith({
+      remoteBranches: ["origin/main"],
+      loadingBranches: false,
+      targetProjects: [
+        { id: "7", label: "me/fork" },
+        { id: "3", label: "upstream/proj" },
+      ],
+    });
+  });
+
+  test("a failed branch load is a toast, and a replaced dialog is not overwritten", async () => {
+    const gitUi: Record<string, unknown> = {
+      ...prDialogGitUi({ name: "feature/x", upstream: "origin/feature/x", ahead: 0 }, [
+        { name: "origin/feature/x", remote: "origin", shortName: "feature/x" },
+      ]),
+    };
+    listRemoteBranches.mockImplementation(async () => {
+      gitUi.remoteBranchesError = "GitLab said no";
+    });
+    topDialogName = "ConfirmDialog";
+    const wrapper = mountForPrDialog(gitUi);
+    await flushPromises();
+    wrapper.findComponent({ name: "BranchTreePane" }).vm.$emit("create-pr", "feature/x");
+    await flushPromises();
+    expect(updateTopDialogProps).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith("Pull request failed", "GitLab said no", expect.anything());
+  });
+
+  test("GitLab wording: toasts and the branch menu say merge request, not PR", async () => {
+    const gitUi = prDialogGitUi({ name: "feature/x", upstream: "", ahead: 0 }, []);
+    const wrapper = mount(GitBranchesTab, {
+      props: {
+        workspaceId: "ws1",
+        snapshot: { dirty: false, branch: "feature/x" },
+        gitUi,
+        activeRootPath: "/repo",
+        reviewProvider: "gitlab",
+        reviewConnectionId: "gl-1",
+      },
+      attachTo: document.body,
+    });
+    mountedWrappers.push(wrapper);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "BranchTreePane" }).props("prNoun")).toBe("merge request");
+    wrapper.findComponent({ name: "BranchTreePane" }).vm.$emit("create-pr", "feature/x");
+    await flushPromises();
+    expect(showError).toHaveBeenCalledWith(
+      "Merge request failed",
+      expect.stringContaining("so no MR can be opened from it"),
+      expect.anything(),
+    );
+  });
 
   test("a local branch that is not on the remote asks to publish it instead of opening the dialog", async () => {
     const wrapper = mountForPrDialog(prDialogGitUi({ name: "feature/x", upstream: "", ahead: 0 }, []));

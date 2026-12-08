@@ -98,4 +98,22 @@ describe("peer window channel allowlist", () => {
     }
     expect([...PEER_WINDOW_ALLOWED_CHANNELS].some((channel) => channel.startsWith("peers:host:"))).toBe(false);
   });
+
+  test("provider channels are default-deny, GitLab included", () => {
+    for (const channel of [
+      "gitlab:verify-connection",
+      "gitlab:save-connection",
+      "gitlab:delete-connection",
+      "gitlab:refresh",
+      "gitlab:pull-request:comment",
+      "gitlab:pull-request:review-decision",
+      "gitlab:rerun-check",
+      "gitlab:job-log",
+      "gitlab:quickfix:create",
+      "git:provider-for-remote",
+    ]) {
+      expect(isChannelAllowedInPeerWindow(channel), channel).toBe(false);
+    }
+    expect([...PEER_WINDOW_ALLOWED_CHANNELS].some((channel) => channel.startsWith("gitlab:"))).toBe(false);
+  });
 });

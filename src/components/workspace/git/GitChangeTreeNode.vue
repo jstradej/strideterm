@@ -39,6 +39,11 @@
       >
       <span v-if="node.namePrefix" class="gct-node__prefix">{{ node.namePrefix }}</span>
       <span class="gct-node__name">{{ node.name }}</span>
+      <template v-if="node.kind === 'file' && node.badges?.length">
+        <span v-for="badge in node.badges" :key="badge" class="gct-node__badge" :title="`This file is ${badge}`">{{
+          badge
+        }}</span>
+      </template>
       <span v-if="grouped && node.kind === 'file'" class="gct-node__scopes">
         <button
           v-for="entry in visibleScopes"
@@ -414,6 +419,17 @@ function onContextMenu(e: MouseEvent) {
 .gct-node__row--grouped :deep(.tree-entry-icon__chevron--leaf),
 .gct-node__row--grouped:not(.gct-node__row--folder) :deep(.tree-entry-icon__glyph) {
   display: none;
+}
+
+.gct-node__badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .gct-node__code {

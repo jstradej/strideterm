@@ -15,11 +15,10 @@ function commit(overrides: Partial<Commit>): Commit {
   return { hash: "h", shortHash: "h", subject: "", parents: [], ...overrides };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function makeAppStore() {
   return { openDialog: vi.fn(), closeDialog: vi.fn() };
 }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+
 function makeGitUiStore() {
   return {
     gitCherryPick: vi.fn().mockResolvedValue(undefined),
@@ -39,7 +38,7 @@ function setup(overrides: Partial<Parameters<typeof useCommitContextMenu<Commit>
   const head = ref("c3");
   const multiSelected = ref<string[]>([]);
   const snapshot = ref<Record<string, unknown>>({});
-  const hasAzureConnection = ref(false);
+  const hasReviewProvider = ref(false);
   const currentBranch = ref("main");
   const appStore = makeAppStore();
   const gitUiStore = makeGitUiStore();
@@ -56,7 +55,7 @@ function setup(overrides: Partial<Parameters<typeof useCommitContextMenu<Commit>
     head,
     multiSelected,
     snapshot,
-    hasAzureConnection,
+    hasReviewProvider,
     currentBranch,
     gitUiStore,
     appStore,
@@ -74,7 +73,7 @@ function setup(overrides: Partial<Parameters<typeof useCommitContextMenu<Commit>
     head,
     multiSelected,
     snapshot,
-    hasAzureConnection,
+    hasReviewProvider,
     appStore,
     gitUiStore,
     copyToClipboard,
@@ -105,16 +104,26 @@ describe("useCommitContextMenu — single-commit menu", () => {
     expect(api.ctxMenu.value?.items.find((i) => i.id === "cherryPick")?.disabled).toBe(false);
   });
 
-  test("Create PR appears only when hasAzureConnection AND the commit is HEAD", () => {
-    const { api, snapshot, hasAzureConnection } = setup();
+  test("Create PR appears only when hasReviewProvider AND the commit is HEAD", () => {
+    const { api, snapshot, hasReviewProvider } = setup();
     snapshot.value = { headCommit: "c3" };
-    hasAzureConnection.value = true;
+    hasReviewProvider.value = true;
     api.onCommitContextMenu({ hash: "c3", x: 0, y: 0 });
     expect(api.ctxMenu.value?.items.some((i) => i.id === "createPr")).toBe(true);
 
     // Same connection flag, but right-clicking a non-HEAD commit — no PR item.
     api.onCommitContextMenu({ hash: "c2", x: 0, y: 0 });
     expect(api.ctxMenu.value?.items.some((i) => i.id === "createPr")).toBe(false);
+  });
+
+  test("the Create item names the provider's change request (merge request for GitLab)", () => {
+    const { api, snapshot, hasReviewProvider } = setup({ prNoun: ref("merge request") });
+    snapshot.value = { headCommit: "c3" };
+    hasReviewProvider.value = true;
+    api.onCommitContextMenu({ hash: "c3", x: 0, y: 0 });
+    expect(api.ctxMenu.value?.items.find((i) => i.id === "createPr")?.label).toBe(
+      "Create merge request from this branch…",
+    );
   });
 
   test("a merge commit (2+ parents) disables cherry-pick with an explanatory title", () => {
@@ -291,9 +300,9 @@ describe("useCommitContextMenu — onMenuPick actions", () => {
   });
 
   test("createPr delegates to the injected openCreatePullRequestDialog callback", async () => {
-    const { api, snapshot, hasAzureConnection, openCreatePullRequestDialog } = ctx;
+    const { api, snapshot, hasReviewProvider, openCreatePullRequestDialog } = ctx;
     snapshot.value = { headCommit: "c3" };
-    hasAzureConnection.value = true;
+    hasReviewProvider.value = true;
     api.onCommitContextMenu({ hash: "c3", x: 0, y: 0 });
     await api.onMenuPick("createPr");
     expect(openCreatePullRequestDialog).toHaveBeenCalledTimes(1);

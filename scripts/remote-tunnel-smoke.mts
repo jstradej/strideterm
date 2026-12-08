@@ -44,6 +44,7 @@ import { applySystemCaTrust } from "../electron/backend/net/system-ca.js";
 import { startRemoteServer } from "../electron/backend/remote-server.js";
 import { AzureDevOpsManager } from "../electron/backend/azure-devops-manager.js";
 import { GitHubManager } from "../electron/backend/github-manager.js";
+import { GitLabManager } from "../electron/backend/gitlab-manager.js";
 
 // Same TLS trust as the app (electron/main.ts): before anything can open an outbound connection.
 console.log("tls trust store", JSON.stringify(applySystemCaTrust()));
@@ -54,6 +55,7 @@ const TOKEN = "tunnel-smoke-token-2f9a";
 const AZURE_PR = "azure:smoke/repo/1";
 const AZURE_PR_OTHER = "azure:smoke/repo/9"; // lives in a second profile — used for the cross-profile 403 check
 const GITHUB_PR = "github:smoke/repo/2";
+const GITLAB_PR = "gl-conn:42:3"; // `<connectionId>:<numeric project id>:<iid>`
 const WS_ID = "ws-term";
 const PANEL_ID = "a";
 const SESSION_ID = `${WS_ID}:${PANEL_ID}`;
@@ -63,6 +65,7 @@ const SESSION_ID = `${WS_ID}:${PANEL_ID}`;
 const WS_DOCKER = "ws-docker";
 const WS_AZURE = "ws-azure";
 const WS_GITHUB = "ws-github";
+const WS_GITLAB = "ws-gitlab";
 const WS_REVIEW = "ws-review";
 
 type Check = { name: string; ok: boolean; detail: string };
@@ -164,6 +167,34 @@ function githubSnapshot() {
         issueComments: [{ id: "ic1", body: "hi", createdAt: "2026-07-16T09:00:00Z" }],
         threads: [],
         changedFiles: [{ path: "b.ts" }],
+      },
+    },
+    reviewActivity: [],
+    sync: { running: false, lastStartedAt: null, lastCompletedAt: "2026-07-16T10:00:00Z" },
+  };
+}
+
+function gitlabSnapshot() {
+  return {
+    connections: [{ id: "gl-conn", label: "GL", provider: "gitlab", profileId: "default", enabled: true }],
+    inbox: {
+      needsMyReview: [{ prKey: GITLAB_PR, connectionId: "gl-conn" }],
+      myPullRequests: [],
+      recentlyUpdated: [],
+      needsAttention: [],
+    },
+    trackedPullRequests: {},
+    pullRequests: {
+      [GITLAB_PR]: {
+        prKey: GITLAB_PR,
+        profileId: "default",
+        connectionId: "gl-conn",
+        lastActivityAt: "2026-07-16T10:00:00Z",
+        pullRequest: { id: 3, number: 3, iid: 3, title: "GL Smoke", state: "open", draft: false },
+        checks: { failedCount: 0, pendingCount: 0, passedCount: 1, items: [{ id: "job:1", state: "success" }] },
+        issueComments: [],
+        threads: [],
+        changedFiles: [{ path: "c.ts" }],
       },
     },
     reviewActivity: [],
@@ -345,6 +376,21 @@ async function main(): Promise<void> {
         connectionId: "gh-conn",
         panels: [{ id: PANEL_ID, title: "GitHub", command: "", startup: "default" }],
       },
+      // GitLab workspace (kind=gitlab) → the GitLab inbox pane (its only tab).
+      {
+        id: WS_GITLAB,
+        name: "GitLab",
+        icon: "GL",
+        color: "#FC6D26",
+        kind: "gitlab",
+        source: "manual",
+        pluginId: "",
+        cwd: "",
+        notes: "",
+        profileId: "default",
+        connectionId: "gl-conn",
+        panels: [{ id: PANEL_ID, title: "GitLab", command: "", startup: "default" }],
+      },
       // Review workspace (review.provider=azure-devops, prKey=AZURE_PR) → the
       // Review pane. Points at the seeded azure PR + review-bridge context.
       {
@@ -382,6 +428,7 @@ async function main(): Promise<void> {
   //    provider data (real accounts unavailable) through the real code path.
   let azureMgr: AzureDevOpsManager | null = null;
   let githubMgr: GitHubManager | null = null;
+  let gitlabMgr: GitLabManager | null = null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let rbStore: any = null;
   class SeededAzure extends AzureDevOpsManager {
@@ -404,6 +451,16 @@ async function main(): Promise<void> {
       return this.getSnapshot() as never;
     }
   }
+  class SeededGitLab extends GitLabManager {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    constructor(o: any) {
+      super(o);
+      gitlabMgr = this;
+    }
+    async refresh(): Promise<never> {
+      return this.getSnapshot() as never;
+    }
+  }
   const { createReviewBridgeStore } = await import("../electron/backend/review-bridge-store.js");
   const captureRbStore = async (root: string) => {
     rbStore = await createReviewBridgeStore(root);
@@ -418,6 +475,7 @@ async function main(): Promise<void> {
     dependencies: {
       AzureDevOpsManager: SeededAzure as any,
       GitHubManager: SeededGitHub as any,
+      GitLabManager: SeededGitLab as any,
       createReviewBridgeStore: captureRbStore as any,
     },
     /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -434,6 +492,8 @@ async function main(): Promise<void> {
     (azureMgr as any)?.setSnapshot(azureSnapshot());
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (githubMgr as any)?.setSnapshot(githubSnapshot());
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (gitlabMgr as any)?.setSnapshot(gitlabSnapshot());
     if (reviewBridgeSeeded) return;
     try {
       // Seed just the PR row (no threads/comments) — enough for the review-bridge
@@ -534,7 +594,9 @@ async function main(): Promise<void> {
     const hasSummaries = Boolean(core.gitSummaries) && !(core.git as Record<string, unknown>)?.workspaces;
     record("tunnel: core carries gitSummaries, NOT full git.workspaces", hasSummaries);
     const inboxAbsent =
-      !(core.azureDevops as Record<string, unknown>)?.inbox && !(core.github as Record<string, unknown>)?.inbox;
+      !(core.azureDevops as Record<string, unknown>)?.inbox &&
+      !(core.github as Record<string, unknown>)?.inbox &&
+      !(core.gitlab as Record<string, unknown>)?.inbox;
     record("tunnel: core drops provider inbox lists (badge fields only)", inboxAbsent);
     const gitSum = (core.gitSummaries as Record<string, Record<string, unknown>>)?.[WS_ID];
     record(
@@ -551,6 +613,8 @@ async function main(): Promise<void> {
       [`azure-pr:${AZURE_PR}`, `/api/azure/pull-request-detail?prKey=${encodeURIComponent(AZURE_PR)}`],
       ["github-inbox", "/api/github/inbox"],
       [`github-pr:${GITHUB_PR}`, `/api/github/pull-request-detail?prKey=${encodeURIComponent(GITHUB_PR)}`],
+      ["gitlab-inbox", "/api/gitlab/inbox"],
+      [`gitlab-pr:${GITLAB_PR}`, `/api/gitlab/pull-request-detail?prKey=${encodeURIComponent(GITLAB_PR)}`],
       [`review-bridge:${AZURE_PR}`, `/api/review-bridge/pull-request?prKey=${encodeURIComponent(AZURE_PR)}`],
       ["agent-prompts", "/api/review-bridge/agent-prompts"],
     ];
@@ -573,6 +637,13 @@ async function main(): Promise<void> {
       record(`tunnel: detail ${resource} → {resource,revision,data} 200`, shaped, `status ${r.status}`);
       if (resource === `git:${WS_ID}`)
         record("tunnel: git detail carries the heavy snapshot (roots/log)", gitDetailHeavy);
+      if (resource === `gitlab-pr:${GITLAB_PR}`) {
+        // The SeededGitLab snapshot must reach the tunnel, not only a 200 envelope.
+        record(
+          "tunnel: gitlab detail carries the seeded merge request",
+          JSON.stringify(body.data ?? {}).includes("GL Smoke"),
+        );
+      }
       if (resource === "docker") {
         const containers = ((body.data as Record<string, unknown>)?.containers as unknown[]) || [];
         record(

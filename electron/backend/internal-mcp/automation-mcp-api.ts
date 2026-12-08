@@ -1,4 +1,5 @@
 import { AUTOMATION_EVENT_CATALOG } from "../../shared/automation-events.js";
+import { REVIEW_WORKSPACE_KINDS } from "../../shared/review-providers.js";
 import type { AppState, AutomationUiState, WorkspaceState } from "../../shared/types/state.js";
 import type { AutomationJournal } from "../automations/automation-journal.js";
 import { InternalMcpError } from "./errors.js";
@@ -34,7 +35,7 @@ export function createAutomationMcpApi(options: {
       !state.profiles.some((profile) => profile.id === scope.profileId) ||
       (parent.profileId || "default") !== scope.profileId ||
       parent.internalMcpEnabled !== true ||
-      ["task", "automation", "docker", "azure", "github", "jira", "jira-board"].includes(parent.kind)
+      [...REVIEW_WORKSPACE_KINDS, "task", "automation", "docker", "jira", "jira-board"].includes(parent.kind)
     )
       throw new InternalMcpError("scope_denied", "The automation grant is no longer valid for this workspace.");
     return parent;

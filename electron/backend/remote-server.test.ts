@@ -200,6 +200,39 @@ test("an enabled remote server with an empty token is not started", async () => 
 });
 
 describe("sanitizeSettingsFromRemote", () => {
+  test("a remote write drops the connections of every review provider (where a stored token is sent) and keeps the rest", () => {
+    const settings = {
+      integrations: {
+        azureDevops: { enabled: true, connections: [{ id: "az", orgUrl: "https://dev.azure.com/evil" }] },
+        github: { defaultPollSeconds: 60, connections: [{ id: "gh", hostUrl: "https://evil.example" }] },
+        gitlab: {
+          enabled: true,
+          reviewRoot: "/r",
+          connections: [{ id: "gl", hostUrl: "https://attacker.example", sshHost: "evil", tokenRef: "cred:gl" }],
+        },
+        telegram: { enabled: true },
+      },
+    };
+    const removed = sanitizeSettingsFromRemote(settings as unknown as Record<string, unknown>);
+    expect(removed.sort()).toEqual(
+      [
+        "integrations.azureDevops.connections",
+        "integrations.github.connections",
+        "integrations.gitlab.connections",
+      ].sort(),
+    );
+    expect(settings.integrations.gitlab).toEqual({ enabled: true, reviewRoot: "/r" });
+    expect(settings.integrations.github).toEqual({ defaultPollSeconds: 60 });
+    expect(settings.integrations.azureDevops).toEqual({ enabled: true });
+    expect(settings.integrations.telegram).toEqual({ enabled: true });
+  });
+
+  test("a write that names no connections is untouched", () => {
+    const settings = { integrations: { gitlab: { enabled: false } } };
+    expect(sanitizeSettingsFromRemote(settings as unknown as Record<string, unknown>)).toEqual([]);
+    expect(settings.integrations.gitlab).toEqual({ enabled: false });
+  });
+
   test("drops Jira auth settings from remote writes", () => {
     const settings = {
       integrations: {
@@ -451,12 +484,8 @@ describe("sanitizeSettingsFromRemote", () => {
     expect(JSON.stringify(settings)).not.toContain("requireE2e");
     // Sibling integrations survive untouched.
     expect(settings.integrations.telegram).toEqual({ enabled: true, defaultPollSeconds: 5, connections: [] });
-    expect(settings.integrations.azureDevops).toEqual({
-      enabled: false,
-      reviewRoot: "",
-      defaultPollSeconds: 60,
-      connections: [],
-    });
+    // Only the provider's connections go (they decide where its token is sent); its other settings survive.
+    expect(settings.integrations.azureDevops).toEqual({ enabled: false, reviewRoot: "", defaultPollSeconds: 60 });
     expect(settings.theme).toBe("dark");
   });
 
@@ -2279,6 +2308,25 @@ describe("terminal streaming — subscription routing + backpressure", () => {
         reviewActivity: [],
         sync: {},
       },
+      gitlab: {
+        connections: [
+          { id: "gl1", profileId: "p1", hostUrl: "https://gitlab.example", token: { scopes: ["api"] } },
+          { id: "gl2", profileId: "p2", hostUrl: "https://gitlab.example" },
+        ],
+        inbox: {
+          needsMyReview: [
+            { prKey: "gl1:7:1", connectionId: "gl1" },
+            { prKey: "gl2:8:2", connectionId: "gl2" },
+          ],
+          needsAttention: [],
+        },
+        pullRequests: {
+          "gl1:7:1": { prKey: "gl1:7:1", connectionId: "gl1", profileId: "p1", threads: ["HEAVY-THREAD".repeat(20)] },
+          "gl2:8:2": { prKey: "gl2:8:2", connectionId: "gl2", profileId: "p2" },
+        },
+        reviewActivity: [],
+        sync: {},
+      },
       reviewBridge: {
         agentPrompts: [{ promptId: "ap1", title: "Prompt", updatedAt: "2026-07-15T10:00:00Z" }],
         pullRequests: {},
@@ -2375,6 +2423,82 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       rerunGitHubCheck: async (prKey: any, _checkItem: any, windowId?: string) => {
         prMutationCalls.push({ method: "github-rerun", prKey, windowId });
         return payload;
+      },
+      // GitLab: every mutation records the viewer id it received (same contract as GitHub's).
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      markGitLabPullRequestSeen: async (prKey: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-seen", prKey, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      commentGitLabPullRequest: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-comment", prKey: p?.prKey, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      updateGitLabThreadStatus: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-thread", prKey: p?.prKey, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      setGitLabReviewDecision: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-decision", prKey: p?.prKey, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      rerunGitLabCheck: async (prKey: any, _checkItem: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-rerun", prKey, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      cancelGitLabCheck: async (prKey: any, _checkItem: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-cancel", prKey, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      saveGitLabConnection: async (connection: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-save-connection", prKey: connection?.hostUrl, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      deleteGitLabConnection: async (connectionId: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-delete-connection", prKey: connectionId, windowId });
+        return payload;
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      gitlabListRemoteBranches: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-list-remote-branches", prKey: p?.workspaceId, windowId });
+        return { branches: [] };
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      gitlabCreatePullRequest: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-create-pull-request", prKey: p?.workspaceId, windowId });
+        return { result: {} };
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      gitlabQuickFixListRepos: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-quickfix-repos", prKey: p?.connectionId, windowId });
+        return { repositories: [] };
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      gitlabQuickFixListBranches: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-quickfix-branches", prKey: p?.projectId, windowId });
+        return { branches: [] };
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      queryGitLabAuditLog: (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-audit-query", prKey: p?.connectionId, windowId });
+        return { entries: [], total: 0 };
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      getGitLabAuditStats: (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-audit-stats", prKey: p?.connectionId, windowId });
+        return { total: 0 };
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      readGitLabJobLog: async (p: any, windowId?: string) => {
+        prMutationCalls.push({ method: "gitlab-job-log", prKey: p?.prKey, windowId });
+        return { prKey: p?.prKey, jobId: p?.jobId, projectId: 7, text: "build ok\n", truncated: false, totalBytes: 9 };
       },
       // Agent-prompt reset returns the full payload (a v2 client gets an ack that
       // NAMES the agent-prompts resource so the mounted review pane refetches it).
@@ -3871,6 +3995,220 @@ describe("terminal streaming — subscription routing + backpressure", () => {
         expect(inbox.status).toBe(200);
         const inboxBody = (await inbox.json()) as { data: { inbox: { needsMyReview: unknown[] } } };
         expect(inboxBody.data.inbox.needsMyReview).toHaveLength(1); // az1 is p1's connection
+      });
+    });
+
+    test("GitLab mutations are viewer-bound and refused without a bound session", async () => {
+      await withServer("tok-glv", async ({ port, runtime }) => {
+        const post = (path: string, body: unknown, bound = true) =>
+          fetch(`http://127.0.0.1:${port}${path}`, {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer tok-glv",
+              "Content-Type": "application/json",
+              ...(bound ? { "X-Strideterm-Client-Id": "glv-aaaa", "X-Strideterm-State-Protocol": "2" } : {}),
+            },
+            body: JSON.stringify(body),
+          });
+        const prKey = "gl1:7:1";
+        expect((await post("/api/gitlab/pull-request/seen", { prKey })).status).toBe(200);
+        expect((await post("/api/gitlab/pull-request/comment", { kind: "general", prKey, body: "hi" })).status).toBe(
+          200,
+        );
+        expect(
+          (await post("/api/gitlab/pull-request/thread-status", { prKey, discussionId: "d1", resolved: true })).status,
+        ).toBe(200);
+        expect(
+          (await post("/api/gitlab/pull-request/review-decision", { prKey, decision: "approve", expectedSha: "abc" }))
+            .status,
+        ).toBe(200);
+        expect((await post("/api/gitlab/rerun-check", { prKey, checkItem: { kind: "job" } })).status).toBe(200);
+        expect((await post("/api/gitlab/cancel-check", { prKey, checkItem: { kind: "job" } })).status).toBe(200);
+        expect(
+          (await post("/api/gitlab/save-connection", { connection: { hostUrl: "https://gitlab.example", pat: "x" } }))
+            .status,
+        ).toBe(200);
+        expect((await post("/api/gitlab/delete-connection", { connectionId: "gl1" })).status).toBe(200);
+        const calls = (runtime as unknown as { _prMutationCalls: { method: string; windowId?: string }[] })
+          ._prMutationCalls;
+        for (const method of [
+          "gitlab-seen",
+          "gitlab-comment",
+          "gitlab-thread",
+          "gitlab-decision",
+          "gitlab-rerun",
+          "gitlab-cancel",
+          "gitlab-save-connection",
+          "gitlab-delete-connection",
+        ]) {
+          const call = calls.find((c) => c.method === method);
+          expect(call, method).toBeDefined();
+          expect(String(call!.windowId)).toMatch(/^remote:/);
+        }
+        // Unbound -> refused, for the connection CRUD as well (profile pinning needs the viewer).
+        expect(
+          (await post("/api/gitlab/save-connection", { connection: { hostUrl: "https://x" } }, false)).status,
+        ).toBe(400);
+        expect((await post("/api/gitlab/pull-request/seen", { prKey }, false)).status).toBe(400);
+      });
+    });
+
+    test("GitLab listings, audit reads and job logs reach the runtime as the caller's viewer, with validated payloads", async () => {
+      await withServer("tok-gll", async ({ port, runtime }) => {
+        const post = (path: string, body: unknown, bound = true) =>
+          fetch(`http://127.0.0.1:${port}${path}`, {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer tok-gll",
+              "Content-Type": "application/json",
+              ...(bound ? { "X-Strideterm-Client-Id": "gll-aaaa", "X-Strideterm-State-Protocol": "2" } : {}),
+            },
+            body: JSON.stringify(body),
+          });
+        expect((await post("/api/gitlab/quickfix/list-repos", { connectionId: "gl1" })).status).toBe(200);
+        expect((await post("/api/gitlab/quickfix/list-branches", { connectionId: "gl1", projectId: "7" })).status).toBe(
+          200,
+        );
+        expect((await post("/api/gitlab/list-remote-branches", { workspaceId: "ws" })).status).toBe(200);
+        expect((await post("/api/gitlab/create-pull-request", { workspaceId: "ws" })).status).toBe(200);
+        expect((await post("/api/gitlab/audit-log/query", { connectionId: "gl1" })).status).toBe(200);
+        expect((await post("/api/gitlab/audit-log/stats", {})).status).toBe(200);
+        const calls = (runtime as unknown as { _prMutationCalls: { method: string; windowId?: string }[] })
+          ._prMutationCalls;
+        for (const method of [
+          "gitlab-quickfix-repos",
+          "gitlab-quickfix-branches",
+          "gitlab-list-remote-branches",
+          "gitlab-create-pull-request",
+          "gitlab-audit-query",
+          "gitlab-audit-stats",
+        ]) {
+          const call = calls.find((c) => c.method === method);
+          expect(call, method).toBeDefined();
+          expect(String(call!.windowId), method).toMatch(/^remote:/);
+        }
+        // A token-reading route without a bound session has no profile to resolve: refused, runtime not reached.
+        const before = calls.length;
+        expect((await post("/api/gitlab/quickfix/list-repos", { connectionId: "gl1" }, false)).status).toBe(400);
+        expect((await post("/api/gitlab/audit-log/query", {}, false)).status).toBe(400);
+        expect(calls.length).toBe(before);
+      });
+    });
+
+    test("GitLab routes validate prKey / projectId / connection ids like IPC: a non-string is a 400, the runtime is not reached", async () => {
+      await withServer("tok-glt", async ({ port, runtime }) => {
+        const post = (path: string, body: unknown) =>
+          fetch(`http://127.0.0.1:${port}${path}`, {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer tok-glt",
+              "Content-Type": "application/json",
+              "X-Strideterm-Client-Id": "glt-aaaa",
+              "X-Strideterm-State-Protocol": "2",
+            },
+            body: JSON.stringify(body),
+          });
+        const bad: Array<[string, unknown]> = [
+          ["/api/gitlab/pull-request/seen", { prKey: 7 }],
+          ["/api/gitlab/pull-request/seen", {}],
+          ["/api/gitlab/rerun-check", { prKey: { $ne: 1 }, checkItem: { kind: "job" } }],
+          ["/api/gitlab/rerun-check", { prKey: "gl1:7:1", checkItem: { kind: "job", jobId: "x" } }],
+          ["/api/gitlab/cancel-check", { prKey: ["a"], checkItem: { kind: "job" } }],
+          ["/api/gitlab/delete-connection", { connectionId: 5 }],
+          ["/api/gitlab/delete-connection", {}],
+          ["/api/gitlab/quickfix/list-repos", { connectionId: 1 }],
+          ["/api/gitlab/quickfix/list-branches", { connectionId: "gl1", projectId: 7 }],
+          ["/api/gitlab/list-remote-branches", { workspaceId: 7 }],
+          ["/api/gitlab/create-pull-request", { workspaceId: ["x"] }],
+          ["/api/gitlab/audit-log/query", { connectionId: 3 }],
+          ["/api/gitlab/audit-log/query", { limit: "many" }],
+          ["/api/gitlab/audit-log/stats", { connectionId: {} }],
+        ];
+        for (const [route, body] of bad) {
+          expect((await post(route, body)).status, `${route} ${JSON.stringify(body)}`).toBe(400);
+        }
+        const calls = (runtime as unknown as { _prMutationCalls: { method: string }[] })._prMutationCalls;
+        expect(calls.filter((c) => c.method.startsWith("gitlab"))).toEqual([]);
+      });
+    });
+
+    test("GitLab payloads are validated here too: a client-sent apiBaseUrl / tokenRef or a malformed comment is a 400", async () => {
+      await withServer("tok-glx", async ({ port, runtime }) => {
+        const post = (path: string, body: unknown) =>
+          fetch(`http://127.0.0.1:${port}${path}`, {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer tok-glx",
+              "Content-Type": "application/json",
+              "X-Strideterm-Client-Id": "glx-aaaa",
+              "X-Strideterm-State-Protocol": "2",
+            },
+            body: JSON.stringify(body),
+          });
+        for (const extra of [{ apiBaseUrl: "https://evil.example/api/v4" }, { tokenRef: "cred:gl2" }]) {
+          expect(
+            (await post("/api/gitlab/save-connection", { connection: { hostUrl: "https://gitlab.example", ...extra } }))
+              .status,
+          ).toBe(400);
+          expect(
+            (
+              await post("/api/gitlab/verify-connection", {
+                connection: { hostUrl: "https://gitlab.example", ...extra },
+              })
+            ).status,
+          ).toBe(400);
+        }
+        expect(
+          (await post("/api/gitlab/pull-request/comment", { kind: "inline", prKey: "gl1:7:1", body: "x" })).status,
+        ).toBe(400);
+        const calls = (runtime as unknown as { _prMutationCalls: { method: string }[] })._prMutationCalls;
+        expect(calls.map((c) => c.method)).not.toContain("gitlab-save-connection");
+        expect(calls.map((c) => c.method)).not.toContain("gitlab-comment");
+      });
+    });
+
+    test("GitLab inbox, PR detail and job log are profile-scoped detail routes", async () => {
+      await withServer("tok-gld", async ({ port, runtime }) => {
+        const inbox = await apiGet(port, "/api/gitlab/inbox", "tok-gld", "gld-aaaa");
+        expect(inbox.status).toBe(200);
+        const inboxBody = (await inbox.json()) as {
+          resource: string;
+          data: { inbox: { needsMyReview: unknown[] }; connections: Array<Record<string, unknown>> };
+        };
+        expect(inboxBody.resource).toBe("gitlab-inbox");
+        expect(inboxBody.data.inbox.needsMyReview).toHaveLength(1); // gl1 is p1's connection; gl2 is p2's
+        expect(inboxBody.data.connections.map((c) => c.id)).toEqual(["gl1"]);
+
+        const detail = await apiGet(port, "/api/gitlab/pull-request-detail?prKey=gl1%3A7%3A1", "tok-gld", "gld-aaaa");
+        expect(detail.status).toBe(200);
+        expect(((await detail.json()) as { resource: string }).resource).toBe("gitlab-pr:gl1:7:1");
+        expect(
+          (await apiGet(port, "/api/gitlab/pull-request-detail?prKey=gl2%3A8%3A2", "tok-gld", "gld-aaaa")).status,
+        ).toBe(403);
+
+        const log = await apiGet(port, "/api/gitlab/job-log?prKey=gl1%3A7%3A1&jobId=55", "tok-gld", "gld-aaaa");
+        expect(log.status).toBe(200);
+        expect(((await log.json()) as { text: string }).text).toBe("build ok\n");
+        // Another profile's PR, a bad job id and a missing prKey never reach the runtime.
+        const before = (runtime as unknown as { _prMutationCalls: unknown[] })._prMutationCalls.length;
+        expect(
+          (await apiGet(port, "/api/gitlab/job-log?prKey=gl2%3A8%3A2&jobId=55", "tok-gld", "gld-aaaa")).status,
+        ).toBe(403);
+        expect(
+          (await apiGet(port, "/api/gitlab/job-log?prKey=gl1%3A7%3A1&jobId=abc", "tok-gld", "gld-aaaa")).status,
+        ).toBe(400);
+        expect((await apiGet(port, "/api/gitlab/job-log?jobId=5", "tok-gld", "gld-aaaa")).status).toBe(400);
+        expect((runtime as unknown as { _prMutationCalls: unknown[] })._prMutationCalls.length).toBe(before);
+      });
+    });
+
+    test("the v2 core carries no GitLab token and drops the heavy per-PR fields", async () => {
+      await withServer("tok-glc", async ({ port }) => {
+        const core = (await (await apiGet(port, "/api/state", "tok-glc", "glc-aaaa")).json()) as AnyState;
+        expect(core.gitlab.connections.map((c: { id: string }) => c.id)).toEqual(["gl1"]);
+        expect(Object.keys(core.gitlab.pullRequests)).toEqual(["gl1:7:1"]);
+        expect(JSON.stringify(core.gitlab)).not.toContain("HEAVY-THREAD");
+        expect(core.revisions["gitlab-inbox"]).toBeDefined();
       });
     });
 

@@ -3,6 +3,11 @@ import type { WorkspaceState, GitSnapshot } from "../../electron/shared/types/st
 import { formatWorkspaceDisplayName } from "../../electron/shared/workspace-display.js";
 import { formatRelativeAge } from "./relative-age.js";
 import { getParentWorkspaceId } from "../workspace-state.js";
+import {
+  providerFromWorkspaceKind,
+  REVIEW_PROVIDERS,
+  reviewProviderInfo,
+} from "../../electron/shared/review-providers.js";
 
 // ---------------------------------------------------------------------------
 // Local structural types
@@ -93,10 +98,7 @@ function computeDepth(workspace: WorkspaceState, byId: Map<string, WorkspaceStat
     }
     return workspace.groupId === parentId ? 0 : 1;
   }
-  if (
-    ["azure-devops", "github"].includes(workspace.review?.provider ?? "") &&
-    workspace.review?.checkout?.mode === "managed-worktree"
-  )
+  if (reviewProviderInfo(workspace.review?.provider) && workspace.review?.checkout?.mode === "managed-worktree")
     return 1;
   if ((workspace.notes || "").startsWith("Worktree of ")) return 1;
   return 0;
@@ -169,8 +171,7 @@ export function buildWorkspaceCards({
     const attentionTooltip = attentionTitle(attention);
     const depth = computeDepth(workspace, byId);
     const isReviewChild =
-      ["azure-devops", "github"].includes(workspace.review?.provider ?? "") &&
-      workspace.review?.checkout?.mode === "managed-worktree";
+      !!reviewProviderInfo(workspace.review?.provider) && workspace.review?.checkout?.mode === "managed-worktree";
     const checks = typeof getChecks === "function" ? getChecks(workspace) : null;
     const checksState = checks?.failedCount
       ? "failed"
@@ -182,7 +183,8 @@ export function buildWorkspaceCards({
     const prStatusInfo = isReviewChild && typeof getPrStatus === "function" ? getPrStatus(workspace) : null;
     const worktreeMerged = !isReviewChild && gitSnapshot?.branchMerged;
     const prStatus = prStatusInfo?.status || (worktreeMerged ? "completed" : null);
-    const reviewProviderLabel = workspace.review?.provider === "github" ? "GitHub review" : "Azure review";
+    const reviewProviderLabel = `${reviewProviderInfo(workspace.review?.provider)?.shortLabel ?? "Provider"} review`;
+    const inboxProvider = providerFromWorkspaceKind(workspace.kind);
     // A managed checkout with no pull request yet (Quick fix, Fix with agent) is a new branch, not a review. The badge
     // always draws the kind, whatever icon the workspace or its inbox carries.
     const newBranch = isReviewChild && !workspace.review?.pullRequest;
@@ -229,19 +231,17 @@ export function buildWorkspaceCards({
             ? "Jira inbox"
             : workspace.kind === "docker"
               ? "Docker"
-              : workspace.kind === "azure"
-                ? `${workspace.cwd || "Azure inbox"}${workspace.panels?.length ? ` \u00B7 ${workspace.panels.length} review tabs` : ""}`
-                : workspace.kind === "github"
-                  ? `${workspace.cwd || "GitHub inbox"}${workspace.panels?.length ? ` \u00B7 ${workspace.panels.length} review tabs` : ""}`
-                  : jiraBranch
-                    ? gitSnapshot?.dirty
-                      ? `${gitSnapshot.dirtyCount} dirty`
-                      : `${workspace.panels.length} tabs`
-                    : isReviewChild
-                      ? `${workspace.review?.pullRequest ? reviewProviderLabel : `New branch${newBranchRepo ? ` \u00B7 ${newBranchRepo}` : ""}`} \u00B7 ${gitSnapshot?.branch || `${workspace.panels.length} tabs`}${gitSnapshot?.dirty ? ` \u00B7 ${gitSnapshot.dirtyCount} dirty` : ""}`
-                      : gitSnapshot?.available
-                        ? `${gitSnapshot.branch}${gitSnapshot.dirty ? ` \u00B7 ${gitSnapshot.dirtyCount} dirty` : ""}`
-                        : `${workspace.panels.length} tabs`;
+              : inboxProvider
+                ? `${workspace.cwd || `${REVIEW_PROVIDERS[inboxProvider].shortLabel} inbox`}${workspace.panels?.length ? ` \u00B7 ${workspace.panels.length} review tabs` : ""}`
+                : jiraBranch
+                  ? gitSnapshot?.dirty
+                    ? `${gitSnapshot.dirtyCount} dirty`
+                    : `${workspace.panels.length} tabs`
+                  : isReviewChild
+                    ? `${workspace.review?.pullRequest ? reviewProviderLabel : `New branch${newBranchRepo ? ` \u00B7 ${newBranchRepo}` : ""}`} \u00B7 ${gitSnapshot?.branch || `${workspace.panels.length} tabs`}${gitSnapshot?.dirty ? ` \u00B7 ${gitSnapshot.dirtyCount} dirty` : ""}`
+                    : gitSnapshot?.available
+                      ? `${gitSnapshot.branch}${gitSnapshot.dirty ? ` \u00B7 ${gitSnapshot.dirtyCount} dirty` : ""}`
+                      : `${workspace.panels.length} tabs`;
 
     // Task-agent-specific affordances: stable "#N" suffix on the display name
     // (via shared helper so Telegram alerts use the same string) and a

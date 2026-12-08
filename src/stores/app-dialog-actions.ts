@@ -4,7 +4,15 @@ import type { StatePayload } from "../../electron/shared/types/state.js";
 import type { Transport, CallableTransport } from "../transport.js";
 import type { ConnectionDraft } from "./app-api-actions.js";
 import type { StartReviewAgentPreparation } from "../../electron/backend/ipc-schemas.js";
+import { isPluginTemplateAvailable } from "../app/helpers.js";
 import { rlog } from "../lib/renderer-log.js";
+import {
+  isProviderInboxKind,
+  providerFromWorkspaceKind,
+  REVIEW_PROVIDERS,
+  type ReviewSettingsKey,
+  type ReviewWorkspaceKind,
+} from "../../electron/shared/review-providers.js";
 import { adoptRestoredSession } from "./app-session-restore.js";
 import { ref, watch } from "vue";
 import { effortArgs } from "../../electron/shared/agent-provider-catalog.js";
@@ -146,8 +154,8 @@ function hookApiForProvider(
 // openAzureConnectionDialog / openGitHubConnectionDialog so every existing
 // call site keeps working unchanged.
 interface ConnectionDialogConfig {
-  settingsKey: "azureDevops" | "github";
-  provider: "azure" | "github";
+  settingsKey: ReviewSettingsKey;
+  provider: ReviewWorkspaceKind;
   saveConnection: (api: CallableTransport, draft: ConnectionDraft) => Promise<AnyApi>;
 }
 
@@ -176,16 +184,12 @@ export function makeOpenConnectionDialog(
   };
 }
 
-// Azure/GitHub Quick Fix wizard opening is likewise structurally identical,
-// with one real divergence preserved via `dialogProvider`: the GitHub wizard
-// passes `provider: "github"` in QuickFixWizardDialog's props so the dialog
-// knows which provider it's fixing for, while the Azure wizard passes no
-// `provider` prop at all (QuickFixWizardDialog defaults to Azure behavior
-// when the prop is absent). This is an existing asymmetry, not a bug to
-// normalize away.
+// Quick Fix wizard opening is likewise structurally identical per provider.
+// `dialogProvider` is always passed to QuickFixWizardDialog: the dialog has no
+// default provider, so it can never fall back to Azure DevOps.
 interface QuickFixWizardConfig {
-  settingsKey: "azureDevops" | "github";
-  dialogProvider?: string;
+  settingsKey: ReviewSettingsKey;
+  dialogProvider: ReviewWorkspaceKind;
   openConnectionDialog: (connectionId?: string) => void;
 }
 
@@ -213,7 +217,7 @@ export function makeOpenQuickFixWizard(
       return;
     }
     openDialog("QuickFixWizardDialog", {
-      ...(config.dialogProvider ? { provider: config.dialogProvider } : {}),
+      provider: config.dialogProvider,
       connections,
       onCancel: closeDialog,
       onCreate: (result: AnyApi) => {
@@ -386,7 +390,11 @@ export function createDialogActions(ctx: DialogActionsCtx) {
   }
 
   function workspaceIsolationOf(workspace: AnyApi | null | undefined): "isolated" | "plain" | "n/a" {
-    if (!workspace || ["task", "docker", "azure", "github", "jira-board"].includes(String(workspace.kind)))
+    if (
+      !workspace ||
+      ["task", "docker", "jira-board"].includes(String(workspace.kind)) ||
+      isProviderInboxKind(workspace.kind)
+    )
       return "n/a";
     return workspace.sandboxEnabled === true ? "isolated" : "plain";
   }
@@ -681,10 +689,9 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       draft.task = { ...workspace.task, description: draft.task?.description ?? workspace.task.description };
     }
     const firstPanel = draft.panels?.[0];
-    if (draft.kind === "azure") {
-      ctx.activeViewId.value = `azure:${draft.id}`;
-    } else if (draft.kind === "github") {
-      ctx.activeViewId.value = `github:${draft.id}`;
+    const draftProvider = providerFromWorkspaceKind(draft.kind);
+    if (draftProvider) {
+      ctx.activeViewId.value = `${REVIEW_PROVIDERS[draftProvider].viewPrefix}${draft.id}`;
     } else if (firstPanel) {
       ctx.activeViewId.value = isBrowserPanel(firstPanel) ? `browser:${firstPanel.id}` : `${draft.id}:${firstPanel.id}`;
     }
@@ -728,7 +735,9 @@ export function createDialogActions(ctx: DialogActionsCtx) {
   }
 
   function openNewWorkspaceFlow(): void {
-    const plugins = (ctx.payload.value as AnyApi)?.plugins || [];
+    const plugins = ((ctx.payload.value as AnyApi)?.plugins || []).filter((p: AnyApi) =>
+      isPluginTemplateAvailable(p, ctx.payload.value),
+    );
     // Always show picker — it includes the Task Runner option alongside plugins and empty workspace
     openDialog("NewWorkspacePicker", {
       plugins,
@@ -753,7 +762,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
   function openPluginWorkspaceDialog(pluginId: string): void {
     const plugins = (ctx.payload.value as AnyApi)?.plugins || [];
     const plugin = plugins.find((p: AnyApi) => p.id === pluginId);
-    if (!plugin?.workspaceDefaults) {
+    if (!plugin?.workspaceDefaults || !isPluginTemplateAvailable(plugin, ctx.payload.value)) {
       openWorkspaceDialog();
       return;
     }
@@ -952,18 +961,30 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     saveConnection: (api, draft) => api.saveGitHubConnection(draft),
   });
 
-  // See makeOpenQuickFixWizard for the per-profile scoping rationale and the
-  // `dialogProvider` divergence between the Azure and GitHub wizards.
+  const openGitLabConnectionDialog = makeOpenConnectionDialog(ctx, openDialog, closeDialog, currentProfileId, {
+    settingsKey: "gitlab",
+    provider: "gitlab",
+    saveConnection: (api, draft) => api.saveGitLabConnection(draft),
+  });
+
+  // See makeOpenQuickFixWizard for the per-profile scoping rationale.
   const openGitHubQuickFixWizard = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
     settingsKey: "github",
     dialogProvider: "github",
     openConnectionDialog: openGitHubConnectionDialog,
   });
 
+  const openGitLabQuickFixWizard = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
+    settingsKey: "gitlab",
+    dialogProvider: "gitlab",
+    openConnectionDialog: openGitLabConnectionDialog,
+  });
+
   // --- Quick Fix wizard ---------------------------------------------------
 
   const openQuickFixWizard = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
     settingsKey: "azureDevops",
+    dialogProvider: "azure",
     openConnectionDialog: openAzureConnectionDialog,
   });
 
@@ -1438,6 +1459,8 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openAzureConnectionDialog,
     openGitHubConnectionDialog,
     openGitHubQuickFixWizard,
+    openGitLabConnectionDialog,
+    openGitLabQuickFixWizard,
     openQuickFixWizard,
     createWorktreeWithDialog,
     openTaskWorkspaceDialog,

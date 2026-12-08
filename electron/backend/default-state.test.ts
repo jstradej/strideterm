@@ -2880,3 +2880,274 @@ describe("workspace groups", () => {
     }
   });
 });
+
+describe("GitLab state normalization", () => {
+  const gitlabOf = (state: ReturnType<typeof normalizeState>) => state.settings.integrations.gitlab;
+  const rawConnection = (overrides: Record<string, unknown> = {}) => ({
+    id: "gl-1",
+    label: "Corp GitLab",
+    hostUrl: "https://git.corp.example/",
+    tokenRef: "cred:gl-1",
+    profileId: "default",
+    projectFilters: [" group/a ", "group/a", "", "group/b"],
+    pollSeconds: 90,
+    ...overrides,
+  });
+
+  test("ships an enabled, empty integration with a gitlab-mr review root", () => {
+    const gitlab = createDefaultState().settings.integrations.gitlab;
+    expect(gitlab).toMatchObject({ enabled: true, defaultPollSeconds: 120, connections: [] });
+    expect(gitlab.reviewRoot).toMatch(/gitlab-mr$/);
+    expect(gitlabOf(normalizeState({}))).toMatchObject({ enabled: true, connections: [] });
+  });
+
+  test("an opt-out and custom values survive repeated normalization (nothing is minted)", () => {
+    const first = normalizeState({
+      settings: {
+        integrations: {
+          gitlab: { enabled: false, reviewRoot: "/custom/mr", defaultPollSeconds: 300, connections: [rawConnection()] },
+        },
+      },
+    });
+    const second = normalizeState(JSON.parse(JSON.stringify(first)));
+    for (const state of [first, second]) {
+      expect(gitlabOf(state)).toMatchObject({ enabled: false, reviewRoot: "/custom/mr", defaultPollSeconds: 300 });
+      expect(gitlabOf(state).connections).toHaveLength(1);
+    }
+    expect(gitlabOf(second).connections).toEqual(gitlabOf(first).connections);
+  });
+
+  test("normalizes the connection: trimmed host, derived apiBaseUrl, deduplicated filters, default profile", () => {
+    const [connection] = gitlabOf(
+      normalizeState({ settings: { integrations: { gitlab: { connections: [rawConnection({ profileId: "" })] } } } }),
+    ).connections;
+    expect(connection).toMatchObject({
+      id: "gl-1",
+      enabled: true,
+      hostUrl: "https://git.corp.example",
+      apiBaseUrl: "https://git.corp.example/api/v4",
+      projectFilters: ["group/a", "group/b"],
+      pollSeconds: 90,
+    });
+  });
+
+  test("a relative-URL prefix is kept and the API base follows it", () => {
+    const [connection] = gitlabOf(
+      normalizeState({
+        settings: {
+          integrations: { gitlab: { connections: [rawConnection({ hostUrl: "https://h.example/gitlab/" })] } },
+        },
+      }),
+    ).connections;
+    expect(connection.hostUrl).toBe("https://h.example/gitlab");
+    expect(connection.apiBaseUrl).toBe("https://h.example/gitlab/api/v4");
+  });
+
+  test("an absent host means gitlab.com", () => {
+    const withoutHost = rawConnection();
+    delete (withoutHost as { hostUrl?: string }).hostUrl;
+    const [connection] = gitlabOf(
+      normalizeState({ settings: { integrations: { gitlab: { connections: [withoutHost] } } } }),
+    ).connections;
+    expect(connection.hostUrl).toBe("https://gitlab.com");
+    expect(connection.enabled).toBe(true);
+  });
+
+  test("an invalid or emptied host stays empty and disabled across normalization rounds (never becomes gitlab.com)", () => {
+    for (const hostUrl of ["ftp://git.example", "", "not a url"]) {
+      let state = normalizeState({
+        settings: { integrations: { gitlab: { connections: [rawConnection({ hostUrl })] } } },
+      });
+      for (let round = 0; round < 3; round += 1) {
+        const [connection] = gitlabOf(state).connections;
+        expect(connection, `${JSON.stringify(hostUrl)} round ${round}`).toMatchObject({
+          hostUrl: "",
+          apiBaseUrl: "",
+          enabled: false,
+        });
+        state = normalizeState(JSON.parse(JSON.stringify(state)));
+      }
+    }
+  });
+
+  test("a stored apiBaseUrl is never trusted: it is recomputed from the host", () => {
+    const [connection] = gitlabOf(
+      normalizeState({
+        settings: {
+          integrations: { gitlab: { connections: [rawConnection({ apiBaseUrl: "https://evil.example/api/v4" })] } },
+        },
+      }),
+    ).connections;
+    expect(connection.apiBaseUrl).toBe("https://git.corp.example/api/v4");
+  });
+
+  test.each([
+    "ftp://git.example",
+    "https://git.example?x=1",
+    "https://git.example/#a",
+    "https://u:p@git.example",
+    "not a url",
+  ])("an invalid host %j disables the connection with no host instead of moving it to gitlab.com", (hostUrl) => {
+    const [connection] = gitlabOf(
+      normalizeState({ settings: { integrations: { gitlab: { connections: [rawConnection({ hostUrl })] } } } }),
+    ).connections;
+    expect(connection).toMatchObject({ enabled: false, hostUrl: "", apiBaseUrl: "" });
+  });
+
+  test("never carries a token or pat into the state; token survives only as scope metadata", () => {
+    const secret = "glpat-SECRET-VALUE";
+    const state = normalizeState({
+      settings: {
+        integrations: {
+          gitlab: {
+            connections: [
+              rawConnection({ id: "a", token: secret, pat: secret, accessToken: secret }),
+              rawConnection({
+                id: "b",
+                token: { scopes: ["api", 3], expiresAt: "2027-01-01", granular: true, checkedAt: "t", value: secret },
+              }),
+            ],
+          },
+        },
+      },
+    });
+    const [a, b] = gitlabOf(state).connections;
+    expect(a).not.toHaveProperty("token");
+    expect(a).not.toHaveProperty("pat");
+    expect(a).not.toHaveProperty("accessToken");
+    expect(b.token).toEqual({ scopes: ["api"], expiresAt: "2027-01-01", granular: true, checkedAt: "t" });
+    expect(JSON.stringify(state)).not.toContain(secret);
+  });
+
+  test("the secret ref is re-derived from the connection id, never followed", () => {
+    const [connection, empty] = gitlabOf(
+      normalizeState({
+        settings: {
+          integrations: {
+            gitlab: {
+              connections: [
+                rawConnection({ tokenRef: "mobile:desktop-device-private-key" }),
+                rawConnection({ id: "gl-2", tokenRef: "" }),
+              ],
+            },
+          },
+        },
+      }),
+    ).connections;
+    expect(connection.tokenRef).toBe("cred:gl-1");
+    expect(empty.tokenRef).toBe("");
+  });
+
+  test("keeps a user-disabled connection disabled", () => {
+    const [connection] = gitlabOf(
+      normalizeState({ settings: { integrations: { gitlab: { connections: [rawConnection({ enabled: false })] } } } }),
+    ).connections;
+    expect(connection.enabled).toBe(false);
+  });
+
+  test("a legacy connection without a profile inherits the profile of the one GitLab inbox", () => {
+    const state = normalizeState({
+      profiles: [{ id: "default" }, { id: "p2" }],
+      workspaces: [{ id: "inbox", kind: "gitlab", profileId: "p2", name: "GitLab" }],
+      settings: { integrations: { gitlab: { connections: [rawConnection({ profileId: "" })] } } },
+    });
+    expect(gitlabOf(state).connections[0].profileId).toBe("p2");
+  });
+
+  test("a gitlab workspace is an inbox: no git roots, empty cwd repaired to the review root", () => {
+    const workspace = normalizeWorkspace({ id: "inbox", kind: "gitlab", gitRoots: ["/x"], cwd: "" });
+    expect(workspace.kind).toBe("gitlab");
+    expect(workspace.cwd).toBe("");
+    expect(workspace.gitRoots).toEqual([]);
+    const state = normalizeState({
+      workspaces: [{ id: "inbox", kind: "gitlab", name: "GitLab", cwd: "" }],
+      settings: { integrations: { gitlab: { reviewRoot: "/custom/mr" } } },
+    });
+    expect(state.workspaces.find((ws) => ws.id === "inbox")?.cwd).toBe("/custom/mr");
+  });
+
+  test("gitlab:<workspaceId> is a known view id (kept as the active view); an unknown prefix is not", () => {
+    const activeViewIdOf = (activeViewId: string) =>
+      normalizeWorkspace({ id: "inbox", kind: "gitlab", name: "GitLab", panels: [], activeViewId }).activeViewId;
+    expect(activeViewIdOf("gitlab:inbox")).toBe("gitlab:inbox");
+    expect(activeViewIdOf("bitbucket:inbox")).not.toBe("bitbucket:inbox");
+  });
+
+  test("the Jira repo binding filter accepts gitlab bindings and still rejects unknown providers", () => {
+    const binding = (provider: string) => ({
+      profileId: "default",
+      jiraConnectionId: "j",
+      projectKey: "P",
+      provider,
+      connectionId: "c",
+      repoId: "1",
+      repoName: "group/p",
+      remoteUrl: "https://git.example/group/p.git",
+      baseBranch: "main",
+    });
+    const state = normalizeState({
+      settings: {
+        integrations: {
+          jira: { repoBindings: [binding("gitlab"), binding("github"), binding("azure"), binding("bitbucket")] },
+        },
+      },
+    });
+    expect(state.settings.integrations.jira.repoBindings?.map((item) => item.provider)).toEqual([
+      "gitlab",
+      "github",
+      "azure",
+    ]);
+  });
+
+  describe("tree parenting", () => {
+    const profileWs = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      kind,
+      name: id,
+      cwd: `/tmp/${id}`,
+      profileId: "default",
+      ...extra,
+    });
+    const review = (provider: string) => ({
+      provider,
+      prKey: "k",
+      connectionId: "c",
+      checkout: { mode: "managed-worktree", rootPath: "/tmp/r", cacheRepoPath: "/tmp/c" },
+    });
+    const orderOf = (workspaces: unknown[]) => normalizeState({ workspaces }).workspaces.map((ws) => ws.id);
+
+    test.each([
+      ["gitlab", "gitlab"],
+      ["github", "github"],
+      ["azure-devops", "azure"],
+    ])("a %s review worktree is filed under its own provider's inbox of the same profile", (provider, kind) => {
+      const ids = orderOf([
+        profileWs("review", "manual", { review: review(provider) }),
+        profileWs("other", "manual"),
+        profileWs("inbox-az", "azure"),
+        profileWs("inbox-gh", "github"),
+        profileWs("inbox-gl", "gitlab"),
+      ]);
+      const inbox = { gitlab: "inbox-gl", github: "inbox-gh", azure: "inbox-az" }[kind as "gitlab"];
+      expect(ids.indexOf("review")).toBe(ids.indexOf(inbox) + 1);
+    });
+
+    test("a quick fix with a stale parent falls back to its own provider's inbox, not Azure DevOps", () => {
+      const quickfix = (provider: string) =>
+        profileWs("qf", "manual", {
+          review: { provider, connectionId: "c" },
+          quickfix: { parentWorkspaceId: "missing" },
+        });
+      const gitlabIds = orderOf([quickfix("gitlab"), profileWs("inbox-az", "azure"), profileWs("inbox-gl", "gitlab")]);
+      expect(gitlabIds.indexOf("qf")).toBe(gitlabIds.indexOf("inbox-gl") + 1);
+      const githubIds = orderOf([quickfix("github"), profileWs("inbox-az", "azure"), profileWs("inbox-gh", "github")]);
+      expect(githubIds.indexOf("qf")).toBe(githubIds.indexOf("inbox-gh") + 1);
+      const azureIds = orderOf([
+        quickfix("azure-devops"),
+        profileWs("inbox-gl", "gitlab"),
+        profileWs("inbox-az", "azure"),
+      ]);
+      expect(azureIds.indexOf("qf")).toBe(azureIds.indexOf("inbox-az") + 1);
+    });
+  });
+});

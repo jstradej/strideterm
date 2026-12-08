@@ -1555,3 +1555,155 @@ describe("AzureReviewPane — Summary 'New comment' dialog", () => {
     expect(closeDialog).toHaveBeenCalledOnce();
   });
 });
+
+describe("AzureReviewPane — GitLab and unknown providers", () => {
+  function glPayload(provider: string, detailOverrides: Record<string, unknown> = {}): StatePayload {
+    const payload = buildPayload();
+    const prKey = "gl-1:7:42";
+    const ws = (payload.appState as unknown as { workspaces: Array<Record<string, unknown>> }).workspaces[0];
+    ws.review = { provider, connectionId: "gl-1", prKey };
+    (payload.workspace as unknown as { workspace: Record<string, unknown> }).workspace.review = ws.review;
+    (payload as unknown as Record<string, unknown>).gitlab = {
+      pullRequests: {
+        [prKey]: {
+          pullRequest: {
+            iid: 42,
+            title: "MR title",
+            draft: true,
+            body: "desc",
+            headSha: "headsha",
+            webUrl: "https://gitlab.example.com/g/p/-/merge_requests/42",
+          },
+          repository: { fullName: "g/p" },
+          reviewerSummary: { reviewers: [] },
+          checks: {
+            failedCount: 1,
+            pendingCount: 0,
+            passedCount: 0,
+            items: [{ kind: "job", name: "unit", rawStatus: "failed", state: "failure", jobId: 1, projectId: 7 }],
+          },
+          threads: [
+            {
+              id: "d1",
+              commentKind: "gitlab-discussion",
+              status: "active",
+              resolvable: true,
+              filePath: "a.ts",
+              line: 3,
+              side: "right",
+              comments: [{ id: 1, author: "Bob", body: "hello" }],
+            },
+          ],
+          diffRefs: null,
+          diffFiles: [],
+          ...detailOverrides,
+        },
+      },
+    };
+    return payload;
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  test("a GitLab review hands the panes the provider id and a normalised merge request", async () => {
+    const wrapper = mountPane("azure-devops", { payload: glPayload("gitlab") });
+    await flushPromises();
+    const summary = wrapper.findComponent({ name: "ReviewSummaryTab" });
+    expect(summary.exists()).toBe(true);
+    expect(summary.props("provider")).toBe("gitlab");
+    expect(summary.props("pullRequest")).toMatchObject({
+      id: 42,
+      isDraft: true,
+      description: "desc",
+      sourceCommitId: "headsha",
+    });
+    expect(wrapper.find('[data-testid="review-unknown-provider"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  const filesDetail = {
+    diffRefs: { baseSha: "b", startSha: "s", headSha: "h" },
+    changedFiles: [
+      { path: "src/big.ts", changeType: "edit" },
+      { path: "src/gen.ts", changeType: "edit" },
+      { path: "src/ok.ts", changeType: "edit" },
+    ],
+    diffFiles: [
+      {
+        newPath: "src/big.ts",
+        oldPath: "src/big.ts",
+        newFile: false,
+        renamedFile: false,
+        deletedFile: false,
+        tooLarge: true,
+      },
+      {
+        newPath: "src/gen.ts",
+        oldPath: "src/gen.ts",
+        newFile: false,
+        renamedFile: false,
+        deletedFile: false,
+        generated: true,
+        collapsed: true,
+      },
+      { newPath: "src/ok.ts", oldPath: "src/ok.ts", newFile: false, renamedFile: false, deletedFile: false },
+    ],
+  };
+
+  test("a partial GitLab detail shows an incomplete-data notice; a complete one shows none", async () => {
+    const partial = mountPane("azure-devops", {
+      payload: glPayload("gitlab", { diffPartial: true, threadsPartial: true }),
+    });
+    await flushPromises();
+    const notice = partial.get('[data-testid="gitlab-partial-notice"]').text();
+    expect(notice).toContain("the list of changed files and the discussions");
+    partial.unmount();
+
+    const complete = mountPane("azure-devops", {
+      payload: glPayload("gitlab", { diffPartial: false, threadsPartial: false }),
+    });
+    await flushPromises();
+    expect(complete.find('[data-testid="gitlab-partial-notice"]').exists()).toBe(false);
+    complete.unmount();
+  });
+
+  test("the Files tree shows collapsed / too large / generated as visible chips, not only a tooltip", async () => {
+    useGitUiStore().reviewSwitchTab("ws-review", "files");
+    const wrapper = mountPane("azure-devops", { payload: glPayload("gitlab", filesDetail) });
+    await flushPromises();
+    const rowBadges = (path: string) =>
+      wrapper
+        .get(`.gct-node__row[title$=": ${path}"]`)
+        .findAll(".gct-node__badge")
+        .map((b) => b.text());
+    expect(rowBadges("src/big.ts")).toEqual(["too large"]);
+    expect(rowBadges("src/gen.ts")).toEqual(["collapsed", "generated"]);
+    expect(rowBadges("src/ok.ts")).toEqual([]);
+    wrapper.unmount();
+  });
+
+  test("allow-inline-comments is wired to the selected file: off for too_large, on for a normal file", async () => {
+    const gitUi = useGitUiStore();
+    gitUi.reviewSwitchTab("ws-review", "files");
+    const wrapper = mountPane("azure-devops", { payload: glPayload("gitlab", filesDetail) });
+    await flushPromises();
+    const preview = () => wrapper.findComponent({ name: "ReviewFileDiffPreview" });
+    gitUi.get("ws-review").reviewSelectedFile = "src/big.ts";
+    await flushPromises();
+    expect(preview().props("allowInlineComments")).toBe(false);
+    gitUi.get("ws-review").reviewSelectedFile = "src/ok.ts";
+    await flushPromises();
+    expect(preview().props("allowInlineComments")).toBe(true);
+    wrapper.unmount();
+  });
+
+  test("an unknown provider is an error state, never rendered as Azure", async () => {
+    const wrapper = mountPane("azure-devops", { payload: glPayload("bitbucket") });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="review-unknown-provider"]').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "ReviewSummaryTab" }).exists()).toBe(false);
+    wrapper.unmount();
+  });
+});

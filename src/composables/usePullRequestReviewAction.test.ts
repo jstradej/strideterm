@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { usePullRequestReviewAction } from "./usePullRequestReviewAction.js";
+import { isStartReviewTarget, usePullRequestReviewAction } from "./usePullRequestReviewAction.js";
 
 const target = {
   provider: "github",
@@ -132,5 +132,26 @@ describe("pull request review action", () => {
     await expect(action.start({ ...target, draftState: "draft" }, badApi)).resolves.toBeNull();
     await expect(action.start({ ...target, kind: "comment" }, badApi)).resolves.toBeNull();
     expect(badApi.startPullRequestReview).not.toHaveBeenCalled();
+  });
+});
+
+describe("isStartReviewTarget providers", () => {
+  it("accepts every registered provider including gitlab and rejects unknown ones", () => {
+    for (const provider of ["azure-devops", "github", "gitlab"]) {
+      expect(isStartReviewTarget({ ...target, provider })).toBe(true);
+    }
+    expect(isStartReviewTarget({ ...target, provider: "bitbucket" })).toBe(false);
+    expect(isStartReviewTarget({ ...target, provider: "azure" })).toBe(false);
+  });
+
+  it("persists a gitlab start record across reloads", async () => {
+    window.localStorage.removeItem("strideterm-pr-review-starts-v1");
+    const action = usePullRequestReviewAction();
+    const gitlab = { ...target, provider: "gitlab", prKey: "conn:7:3", profileId: "p1", headSha: "abc" };
+    await action.start(gitlab, {
+      startPullRequestReview: vi.fn(async () => ({ started: true as const, operationId: "op-gl", replayed: false })),
+    });
+    const stored = JSON.parse(window.localStorage.getItem("strideterm-pr-review-starts-v1") || "{}");
+    expect(stored["p1|gitlab:conn:7:3:abc"]).toMatchObject({ provider: "gitlab", operationId: "op-gl" });
   });
 });

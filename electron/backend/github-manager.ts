@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import type { AutomationPrReference } from "./automations/automation-pr-closure.js";
 import type { AutomationEvent } from "../shared/automation-events.js";
 import { execFileText } from "./process-utils.js";
+import { assertPrKeyBelongsToProvider } from "./shared/provider-utils.js";
 import { createGitHubApi } from "./github-api.js";
-import { BaseProviderManager } from "./shared/base-manager.js";
+import { BaseProviderManager, ownedReviewWorkspaceId } from "./shared/base-manager.js";
 import { carryOverSourceBaseline } from "../shared/review-source-identity.js";
 import type { ReviewInfo } from "../shared/types/state.js";
 import type {
@@ -909,6 +910,7 @@ export class GitHubManager extends BaseProviderManager {
     prKey: string,
     { workspaces = [], force = false }: { workspaces?: SyncWorkspace[]; force?: boolean } = {},
   ): Promise<Record<string, unknown>> {
+    assertPrKeyBelongsToProvider("github", prKey);
     const current = this.findActionSummary(prKey);
     if (!current) throw new Error("Pull request is not available in the current GitHub snapshot.");
     const currentRec = current as Record<string, unknown>;
@@ -978,10 +980,11 @@ export class GitHubManager extends BaseProviderManager {
       localMergeCheck,
       checks,
       existingWorkspaceId: (workspace as SyncWorkspace | undefined)?.id || currentRec.existingWorkspaceId || "",
-      reviewWorkspaceId:
-        (workspace as SyncWorkspace | undefined)?.review?.provider === "github"
-          ? (workspace as SyncWorkspace).id
-          : currentRec.reviewWorkspaceId || "",
+      reviewWorkspaceId: ownedReviewWorkspaceId(
+        workspace as SyncWorkspace | undefined,
+        "github",
+        currentRec.reviewWorkspaceId as string | undefined,
+      ),
     };
 
     this.onAutomationChecks?.(next, new Date(this.now()).toISOString());
@@ -1005,6 +1008,7 @@ export class GitHubManager extends BaseProviderManager {
   }
 
   async rerunCheck(prKey: string, checkItem: CheckItem): Promise<Record<string, unknown>> {
+    assertPrKeyBelongsToProvider("github", prKey);
     const current = this.snapshot.pullRequests?.[prKey];
     if (!current) throw new Error(`PR ${prKey} not found in snapshot`);
     const currentRec = current as Record<string, unknown>;
@@ -1156,6 +1160,7 @@ export class GitHubManager extends BaseProviderManager {
     created: boolean;
     attached: boolean;
   }> {
+    assertPrKeyBelongsToProvider("github", prKey);
     return this.openReviewWorkspaceCore(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       { state: state as any, prKey, workspaceId, callerProfileId, forceReview, isolated },
@@ -1197,6 +1202,7 @@ export class GitHubManager extends BaseProviderManager {
     lineNumber?: number | null;
     lineSide?: "old" | "new";
   }): Promise<unknown> {
+    assertPrKeyBelongsToProvider("github", prKey);
     const summary = await this.ensurePullRequestDetail(prKey);
     this.setAuditContext({ connectionId: (summary.connectionId as string) || "", userInitiated: true });
     const connection = this.findConnection(summary.connectionId as string);
@@ -1245,6 +1251,7 @@ export class GitHubManager extends BaseProviderManager {
     body?: string;
     commitId?: string;
   }): Promise<unknown> {
+    assertPrKeyBelongsToProvider("github", prKey);
     const summary = await this.ensurePullRequestDetail(prKey);
     this.setAuditContext({ connectionId: (summary.connectionId as string) || "", userInitiated: true });
     const connection = this.findConnection(summary.connectionId as string);
@@ -1265,6 +1272,7 @@ export class GitHubManager extends BaseProviderManager {
   }
 
   async getPullRequestActionSnapshot(prKey: string, _options: { fresh: true }): Promise<ReviewPrActionSnapshot> {
+    assertPrKeyBelongsToProvider("github", prKey);
     const current = this.findActionSummary(prKey);
     if (!current) throw new Error("Pull request is not available in the current GitHub snapshot.");
     const summary = current;
@@ -1446,6 +1454,7 @@ export class GitHubManager extends BaseProviderManager {
     options?: ReviewPrActionOptions;
     expectedSnapshot: ReviewPrActionSnapshot;
   }): Promise<ReviewPrActionOutcome> {
+    assertPrKeyBelongsToProvider("github", prKey);
     const snapshot = await this.getPullRequestActionSnapshot(prKey, { fresh: true });
     if (reviewPrActionSnapshotFingerprint(snapshot) !== reviewPrActionSnapshotFingerprint(expectedSnapshot)) {
       throw new Error("Pull request changed since the action was proposed. Refresh and propose it again.");

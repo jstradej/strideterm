@@ -870,11 +870,8 @@ describe("makeOpenConnectionDialog", () => {
 });
 
 // makeOpenQuickFixWizard is the factory behind openQuickFixWizard (Azure) and
-// openGitHubQuickFixWizard. The two are NOT perfectly symmetric: the GitHub
-// wizard passes `provider: "github"` in QuickFixWizardDialog's props while
-// the Azure wizard passes no `provider` prop at all — an existing divergence
-// preserved via the optional `dialogProvider` config field, not normalized
-// away. These tests lock that asymmetry in place.
+// openGitHubQuickFixWizard. Every wizard passes its own `provider` prop to
+// QuickFixWizardDialog (the dialog has no default, so it can never run as Azure by accident).
 describe("makeOpenQuickFixWizard", () => {
   function makeDeps() {
     const dialogCalls: Array<{ name: string; props: Record<string, unknown> }> = [];
@@ -916,18 +913,19 @@ describe("makeOpenQuickFixWizard", () => {
     expect(openConnectionDialog).not.toHaveBeenCalled();
   });
 
-  it("azure: omits the provider prop entirely (existing asymmetry with the GitHub wizard)", () => {
+  it('azure: passes provider: "azure" so the dialog never defaults to Azure DevOps', () => {
     const ctx = makeQuickFixCtx([{ id: "az-1", enabled: true, profileId: "profile-a" }]);
     const { dialogCalls, openDialog, closeDialog, currentProfileId } = makeDeps();
     const open = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
       settingsKey: "azureDevops",
+      dialogProvider: "azure",
       openConnectionDialog: vi.fn(),
     });
 
     open();
 
     expect(dialogCalls).toHaveLength(1);
-    expect("provider" in dialogCalls[0].props).toBe(false);
+    expect(dialogCalls[0].props.provider).toBe("azure");
   });
 
   it("falls back to opening the connection dialog when no connections exist for this profile", () => {
@@ -1313,5 +1311,128 @@ describe("createDialogActions.openPluginWorkspaceDialog", () => {
 
     expect(ctx.overlay.value).toBe("WorkspaceDialog");
     expect((ctx.overlayProps.value as AnyApi).workspace).toBeNull();
+  });
+});
+
+describe("createDialogActions GitLab", () => {
+  it("opens the connection dialog for GitLab with GitLab settings and saves under the viewer's profile, also remotely", async () => {
+    const saveGitLabConnection = vi.fn((draft: AnyApi) => Promise.resolve({ payload: { ok: true, draft } }));
+    const ctx = makeCtx({
+      remoteClient: { id: "remote-a", profileId: "profile-b", activeWorkspaceId: "ws-b", activeSessionId: "" },
+      appState: {
+        profiles: [{ id: "profile-b", name: "B", color: "#fff" }],
+        settings: {
+          integrations: { gitlab: { reviewRoot: "/reviews", connections: [{ id: "gl-1", label: "GitLab" }] } },
+        },
+        windowSlots: [],
+      },
+    });
+    ctx.getApi = () => ({ isRemote: true, saveGitLabConnection });
+    const actions = createDialogActions(ctx);
+
+    actions.openGitLabConnectionDialog("gl-1");
+
+    expect(ctx.overlay.value).toBe("ConnectionDialog");
+    expect(ctx.overlayProps.value).toMatchObject({
+      provider: "gitlab",
+      connection: { id: "gl-1" },
+      defaultReviewRoot: "/reviews",
+    });
+    await (ctx.overlayProps.value.onSave as (draft: AnyApi) => Promise<void>)({ id: "gl-1" });
+    expect(saveGitLabConnection).toHaveBeenCalledWith(expect.objectContaining({ id: "gl-1", profileId: "profile-b" }));
+    expect(ctx.overlay.value).toBe(null);
+  });
+
+  it("keeps the connection dialog open and rethrows when the save fails", async () => {
+    const saveGitLabConnection = vi.fn(() => Promise.reject(new Error("401 Unauthorized")));
+    const ctx = makeCtx({ appState: { profiles: [], settings: { integrations: { gitlab: { connections: [] } } } } });
+    ctx.getApi = () => ({ isRemote: false, saveGitLabConnection });
+    const actions = createDialogActions(ctx);
+
+    actions.openGitLabConnectionDialog();
+    await expect((ctx.overlayProps.value.onSave as (draft: AnyApi) => Promise<void>)({ id: "gl-1" })).rejects.toThrow(
+      "401 Unauthorized",
+    );
+    expect(ctx.overlay.value).toBe("ConnectionDialog");
+  });
+
+  it("quick-fix wizard opens the GitLab connection dialog without a connection, else the wizard with provider gitlab and this profile's connections only", () => {
+    const ctx = makeCtx({
+      appState: {
+        profiles: [],
+        settings: { integrations: { gitlab: { connections: [] } } },
+        windowSlots: [],
+      },
+    });
+    const actions = createDialogActions(ctx);
+    actions.openGitLabQuickFixWizard();
+    expect(ctx.overlay.value).toBe("ConnectionDialog");
+    expect(ctx.overlayProps.value).toMatchObject({ provider: "gitlab" });
+
+    const ctx2 = makeCtx({
+      appState: {
+        profiles: [],
+        settings: {
+          integrations: {
+            gitlab: {
+              connections: [
+                { id: "mine", profileId: "default", enabled: true },
+                { id: "other", profileId: "profile-x", enabled: true },
+                { id: "off", profileId: "default", enabled: false },
+              ],
+            },
+          },
+        },
+        windowSlots: [],
+      },
+    });
+    createDialogActions(ctx2).openGitLabQuickFixWizard();
+    expect(ctx2.overlay.value).toBe("QuickFixWizardDialog");
+    expect(ctx2.overlayProps.value).toMatchObject({ provider: "gitlab" });
+    expect((ctx2.overlayProps.value as AnyApi).connections.map((c: AnyApi) => c.id)).toEqual(["mine"]);
+  });
+
+  it("saving a gitlab workspace lands on the canonical gitlab: view id", async () => {
+    const saveWorkspace = vi.fn((w: AnyApi) => Promise.resolve({ appState: { workspaces: [w] } }));
+    const activateWorkspace = vi.fn(() => Promise.resolve({ appState: { workspaces: [] } }));
+    const ctx = makeCtx({ appState: { workspaces: [], profiles: [], settings: {} } });
+    ctx.getApi = () => ({ isRemote: false, saveWorkspace, activateWorkspace });
+    const actions = createDialogActions(ctx);
+
+    actions.openWorkspaceDialog();
+    await (ctx.overlayProps.value.onSubmit as (draft: AnyApi) => Promise<void>)({
+      id: "ws-gl",
+      kind: "gitlab",
+      name: "GitLab",
+      panels: [],
+    });
+
+    expect(ctx.activeViewId.value).toBe("gitlab:ws-gl");
+  });
+
+  it("does not offer the GitLab template when the payload has no gitlab slice (older paired host)", () => {
+    const gitlabPlugin = {
+      id: "gitlab",
+      name: "GitLab",
+      workspaceDefaults: { name: "GitLab", kind: "gitlab", panels: [] },
+    };
+    const olderHost = makeCtx({ appState: { workspaces: [], tabTemplates: [] }, plugins: [gitlabPlugin] });
+    const older = createDialogActions(olderHost);
+    older.openNewWorkspaceFlow();
+    expect(olderHost.overlayProps.value.plugins).toEqual([]);
+    older.openPluginWorkspaceDialog("gitlab");
+    // Falls back to the empty workspace dialog instead of a gitlab-kind draft.
+    expect((olderHost.overlayProps.value as AnyApi).workspace).toBeNull();
+
+    const current = makeCtx({
+      appState: { workspaces: [], tabTemplates: [] },
+      plugins: [gitlabPlugin],
+      gitlab: { connections: [] },
+    });
+    const actions = createDialogActions(current);
+    actions.openNewWorkspaceFlow();
+    expect(current.overlayProps.value.plugins).toHaveLength(1);
+    actions.openPluginWorkspaceDialog("gitlab");
+    expect((current.overlayProps.value as AnyApi).workspace).toMatchObject({ kind: "gitlab" });
   });
 });

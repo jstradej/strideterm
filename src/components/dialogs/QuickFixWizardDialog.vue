@@ -27,17 +27,11 @@
             v-for="conn in connections"
             :key="conn.id"
             :class="['nb-item', selected.connectionId === conn.id && 'nb-item--active']"
-            :title="
-              provider === 'github'
-                ? `Use the GitHub connection at ${conn.hostUrl} (signed in as ${conn.currentUserLogin}).`
-                : `Use the Azure DevOps connection at ${conn.orgUrl}. The next steps will list projects visible to its PAT.`
-            "
+            :title="connectionCopy.title(conn)"
             @click="selectConnection(conn)"
           >
             <span class="nb-item__name">{{ conn.label || conn.orgUrl || conn.hostUrl }}</span>
-            <small class="nb-item__hint">{{
-              provider === "github" ? `${conn.currentUserLogin} · ${conn.hostUrl}` : conn.orgUrl
-            }}</small>
+            <small class="nb-item__hint">{{ connectionCopy.hint(conn) }}</small>
           </button>
         </div>
       </div>
@@ -61,26 +55,39 @@
 
       <!-- Step: Repository -->
       <div v-if="currentStep === 'repo'">
-        <p class="eyebrow">Select repository</p>
-        <p v-if="loading" style="color: var(--muted)">Loading repositories…</p>
+        <p class="eyebrow">Select {{ repoNoun }}</p>
+        <p v-if="loading" style="color: var(--muted)">Loading {{ repoNounPlural }}…</p>
         <div v-else>
           <input
-            v-if="provider === 'github'"
+            v-if="repoSearchMode === 'server'"
+            v-model="repoSearch"
+            type="search"
+            placeholder="Search projects…"
+            aria-label="Search projects"
+            style="width: 100%; margin-bottom: 8px"
+            title="Search the projects you can push to on the GitLab server by name or path."
+            @input="scheduleProjectSearch"
+          />
+          <input
+            v-else-if="repoSearchMode === 'local'"
             v-model="repoSearch"
             placeholder="Filter repositories…"
             style="width: 100%; margin-bottom: 8px"
             title="Filter the list below by repository name. Matching is case-insensitive substring."
           />
+          <p
+            v-if="repoSearchMode === 'server' && repositoriesPartial"
+            class="field-hint"
+            data-testid="qf-repos-partial"
+          >
+            The project list is incomplete. Type in the search box to find the project.
+          </p>
           <div class="nb-list">
             <button
               v-for="repo in sortedRepositories"
               :key="repo.id || repo.fullName"
-              :class="[
-                'nb-item',
-                (provider === 'github' ? selected.fullName === repo.fullName : selected.repositoryId === repo.id) &&
-                  'nb-item--active',
-              ]"
-              :title="`Pick repository ${repo.fullName || repo.name}${repo.defaultBranch ? ' (default branch: ' + repo.defaultBranch + ')' : ''}. The next step will list its branches so you can pick a base.`"
+              :class="['nb-item', isRepositorySelected(repo) && 'nb-item--active']"
+              :title="`Pick ${repoNoun} ${repo.fullName || repo.name}${repo.defaultBranch ? ' (default branch: ' + repo.defaultBranch + ')' : ''}. The next step will list its branches so you can pick a base.`"
               @click="selectRepository(repo)"
             >
               <span class="nb-item__name">{{ repo.fullName || repo.name }}</span>
@@ -204,9 +211,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, inject, onMounted, nextTick, useAttrs } from "vue";
+import { ref, computed, inject, onMounted, onBeforeUnmount, nextTick, useAttrs } from "vue";
 import { apiKey } from "../../types/keys.js";
 import type { Transport } from "../../transport.js";
+import {
+  REVIEW_PROVIDERS,
+  assertNever,
+  providerFromWorkspaceKind,
+  type ReviewProviderId,
+  type ReviewProviderInfo,
+} from "../../../electron/shared/review-providers.js";
 
 defineOptions({ inheritAttrs: false });
 
@@ -224,7 +238,7 @@ interface ProjectEntry {
 }
 
 interface RepositoryEntry {
-  id?: string;
+  id?: string | number;
   name: string;
   fullName?: string;
   owner?: string;
@@ -234,12 +248,12 @@ interface RepositoryEntry {
 
 interface Props {
   connections?: Connection[];
-  provider?: "azure" | "github";
+  /** Workspace kind of the provider; required, so an omitted value is an error and never Azure DevOps. */
+  provider: "azure" | "github" | "gitlab";
 }
 
 const props = withDefaults(defineProps<Props>(), {
   connections: () => [],
-  provider: "azure",
 });
 
 const emit = defineEmits<{
@@ -249,11 +263,65 @@ const attrs = useAttrs();
 
 const api = inject<Transport>(apiKey);
 
-const isAzure = computed(() => props.provider === "azure");
-const providerLabel = computed(() => (isAzure.value ? "Azure DevOps" : "GitHub"));
+const providerId: ReviewProviderId = (() => {
+  const id = providerFromWorkspaceKind(props.provider);
+  if (!id) throw new Error(`Unknown quick-fix provider: ${String(props.provider)}`);
+  return id;
+})();
+const providerInfo = REVIEW_PROVIDERS[providerId];
+const providerLabel = providerInfo.label;
+const hasProjectStep = providerInfo.capabilities.hasProjectLevel;
+const repoNoun = providerInfo.repoNoun;
+const REPO_NOUN_PLURAL: Record<ReviewProviderInfo["repoNoun"], string> = {
+  repository: "repositories",
+  project: "projects",
+};
+const repoNounPlural = REPO_NOUN_PLURAL[repoNoun];
+const repoNounTitle = repoNoun.charAt(0).toUpperCase() + repoNoun.slice(1);
 const STEPS = computed(() =>
-  isAzure.value ? ["connection", "project", "repo", "branch"] : ["connection", "repo", "branch"],
+  hasProjectStep ? ["connection", "project", "repo", "branch"] : ["connection", "repo", "branch"],
 );
+
+/** How the repository step narrows its list: the server searches (GitLab), a local filter, or not at all. */
+const REPO_SEARCH_MODE: Record<ReviewProviderId, "server" | "local" | "none"> = {
+  "azure-devops": "none",
+  github: "local",
+  gitlab: "server",
+};
+const repoSearchMode = REPO_SEARCH_MODE[providerId];
+
+/** Connection-list copy: Azure DevOps connections are identified by organization URL, the others by host URL. */
+const CONNECTION_COPY: Record<
+  ReviewProviderId,
+  { title: (conn: Connection) => string; hint: (conn: Connection) => string }
+> = {
+  "azure-devops": {
+    title: (conn) =>
+      `Use the Azure DevOps connection at ${conn.orgUrl}. The next steps will list projects visible to its PAT.`,
+    hint: (conn) => conn.orgUrl ?? "",
+  },
+  github: {
+    title: (conn) => `Use the ${providerLabel} connection at ${conn.hostUrl} (signed in as ${conn.currentUserLogin}).`,
+    hint: (conn) => `${conn.currentUserLogin} · ${conn.hostUrl}`,
+  },
+  gitlab: {
+    title: (conn) => `Use the ${providerLabel} connection at ${conn.hostUrl} (signed in as ${conn.currentUserLogin}).`,
+    hint: (conn) => `${conn.currentUserLogin} · ${conn.hostUrl}`,
+  },
+};
+const connectionCopy = CONNECTION_COPY[providerId];
+
+function isRepositorySelected(repo: RepositoryEntry): boolean {
+  switch (providerId) {
+    case "azure-devops":
+      return selected.value.repositoryId === repo.id;
+    case "github":
+    case "gitlab":
+      return selected.value.fullName === repo.fullName;
+    default:
+      return assertNever(providerId, "Unhandled quick-fix provider");
+  }
+}
 
 const PREFIX_STORAGE_KEY = "strideterm:newbranch:prefix";
 
@@ -265,6 +333,8 @@ const repoSearch = ref("");
 
 const projects = ref<ProjectEntry[]>([]);
 const repositories = ref<RepositoryEntry[]>([]);
+// GitLab: set when the backend cut the project list short; the search box then finds the rest.
+const repositoriesPartial = ref(false);
 const branches = ref<string[]>([]);
 
 const branchPrefix = ref(loadPrefixPreference());
@@ -281,6 +351,8 @@ const selected = ref({
   projectName: "",
   repositoryId: "",
   repositoryName: "",
+  // GitLab fields (the numeric project id is the identity, fullName is path_with_namespace)
+  projectId: "",
   // GitHub fields
   owner: "",
   repo: "",
@@ -350,7 +422,7 @@ function selectBaseBranch(name: string) {
 
 const sortedRepositories = computed(() => {
   const sorted = [...repositories.value].sort((a, b) => (a.fullName || a.name).localeCompare(b.fullName || b.name));
-  if (!isAzure.value && repoSearch.value.trim()) {
+  if (repoSearchMode === "local" && repoSearch.value.trim()) {
     const q = repoSearch.value.toLowerCase().trim();
     return sorted.filter((r) => (r.fullName || r.name).toLowerCase().includes(q));
   }
@@ -360,8 +432,8 @@ const sortedRepositories = computed(() => {
 const visibleSteps = computed(() => {
   const steps = [];
   if (props.connections.length > 1) steps.push({ id: "connection", label: "Connection" });
-  if (isAzure.value) steps.push({ id: "project", label: "Project" });
-  steps.push({ id: "repo", label: "Repository" });
+  if (hasProjectStep) steps.push({ id: "project", label: "Project" });
+  steps.push({ id: "repo", label: repoNounTitle });
   steps.push({ id: "branch", label: "Branch" });
   return steps;
 });
@@ -381,7 +453,7 @@ async function selectConnection(conn: Connection) {
   selected.value.connectionId = conn.id;
   selected.value.connectionLabel = conn.label || conn.orgUrl || conn.hostUrl || "";
   errorMessage.value = "";
-  if (isAzure.value) {
+  if (hasProjectStep) {
     await loadProjects();
   } else {
     await loadRepositories();
@@ -418,18 +490,30 @@ async function loadRepositories() {
   loading.value = true;
   currentStep.value = "repo";
   try {
-    let result: { repositories?: RepositoryEntry[] } | undefined;
-    if (isAzure.value) {
-      result = (await api?.azureQuickFixListRepositories?.({
-        connectionId: selected.value.connectionId,
-        projectName: selected.value.projectName,
-      })) as { repositories?: RepositoryEntry[] } | undefined;
-    } else {
-      result = (await api?.githubQuickFixListRepos?.({ connectionId: selected.value.connectionId })) as
-        { repositories?: RepositoryEntry[] } | undefined;
+    let result: { repositories?: RepositoryEntry[]; partial?: boolean } | undefined;
+    switch (providerId) {
+      case "azure-devops":
+        result = (await api?.azureQuickFixListRepositories?.({
+          connectionId: selected.value.connectionId,
+          projectName: selected.value.projectName,
+        })) as { repositories?: RepositoryEntry[] } | undefined;
+        break;
+      case "gitlab":
+        result = (await api?.gitlabQuickFixListRepos?.({
+          connectionId: selected.value.connectionId,
+          ...(repoSearch.value.trim() ? { search: repoSearch.value.trim() } : {}),
+        })) as { repositories?: RepositoryEntry[]; partial?: boolean } | undefined;
+        break;
+      case "github":
+        result = (await api?.githubQuickFixListRepos?.({ connectionId: selected.value.connectionId })) as
+          { repositories?: RepositoryEntry[] } | undefined;
+        break;
+      default:
+        return assertNever(providerId, "Unhandled quick-fix provider");
     }
     repositories.value = result?.repositories || [];
-    if (repositories.value.length === 1) {
+    repositoriesPartial.value = repoSearchMode === "server" && result?.partial === true;
+    if (repositories.value.length === 1 && !repoSearch.value.trim()) {
       await selectRepository(repositories.value[0]);
       return;
     }
@@ -440,16 +524,57 @@ async function loadRepositories() {
   }
 }
 
+// GitLab lists can be huge: the server searches, the list is not filtered locally.
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleProjectSearch() {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    void searchProjects();
+  }, 300);
+}
+
+async function searchProjects() {
+  errorMessage.value = "";
+  const query = repoSearch.value.trim();
+  try {
+    const result = (await api?.gitlabQuickFixListRepos?.({
+      connectionId: selected.value.connectionId,
+      ...(query ? { search: query } : {}),
+    })) as { repositories?: RepositoryEntry[]; partial?: boolean } | undefined;
+    // A newer keystroke owns the list; drop this stale answer.
+    if (query !== repoSearch.value.trim()) return;
+    repositories.value = result?.repositories || [];
+    repositoriesPartial.value = result?.partial === true;
+  } catch (err) {
+    errorMessage.value = (err as Error)?.message || "Failed to search projects.";
+  }
+}
+
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer);
+});
+
 async function selectRepository(repo: RepositoryEntry) {
-  if (isAzure.value) {
-    selected.value.repositoryId = repo.id ?? "";
-    selected.value.repositoryName = repo.name;
-    selected.value.remoteUrl = repo.remoteUrl ?? "";
-  } else {
-    selected.value.owner = repo.owner ?? "";
-    selected.value.repo = repo.name;
-    selected.value.fullName = repo.fullName ?? "";
-    selected.value.remoteUrl = repo.remoteUrl ?? "";
+  switch (providerId) {
+    case "azure-devops":
+      selected.value.repositoryId = repo.id === undefined ? "" : String(repo.id);
+      selected.value.repositoryName = repo.name;
+      selected.value.remoteUrl = repo.remoteUrl ?? "";
+      break;
+    case "gitlab":
+      selected.value.projectId = repo.id === undefined ? "" : String(repo.id);
+      selected.value.fullName = repo.fullName || repo.name;
+      selected.value.remoteUrl = repo.remoteUrl ?? "";
+      break;
+    case "github":
+      selected.value.owner = repo.owner ?? "";
+      selected.value.repo = repo.name;
+      selected.value.fullName = repo.fullName ?? "";
+      selected.value.remoteUrl = repo.remoteUrl ?? "";
+      break;
+    default:
+      return assertNever(providerId, "Unhandled quick-fix provider");
   }
   errorMessage.value = "";
   await loadBranches(repo.defaultBranch ?? "");
@@ -461,18 +586,29 @@ async function loadBranches(defaultBranch = ""): Promise<void> {
   currentStep.value = "branch";
   try {
     let result: { branches?: string[] } | undefined;
-    if (isAzure.value) {
-      result = (await api?.azureQuickFixListBranches?.({
-        connectionId: selected.value.connectionId,
-        projectName: selected.value.projectName,
-        repositoryId: selected.value.repositoryId,
-      })) as { branches?: string[] } | undefined;
-    } else {
-      result = (await api?.githubQuickFixListBranches?.({
-        connectionId: selected.value.connectionId,
-        owner: selected.value.owner,
-        repo: selected.value.repo,
-      })) as { branches?: string[] } | undefined;
+    switch (providerId) {
+      case "azure-devops":
+        result = (await api?.azureQuickFixListBranches?.({
+          connectionId: selected.value.connectionId,
+          projectName: selected.value.projectName,
+          repositoryId: selected.value.repositoryId,
+        })) as { branches?: string[] } | undefined;
+        break;
+      case "gitlab":
+        result = (await api?.gitlabQuickFixListBranches?.({
+          connectionId: selected.value.connectionId,
+          projectId: selected.value.projectId,
+        })) as { branches?: string[] } | undefined;
+        break;
+      case "github":
+        result = (await api?.githubQuickFixListBranches?.({
+          connectionId: selected.value.connectionId,
+          owner: selected.value.owner,
+          repo: selected.value.repo,
+        })) as { branches?: string[] } | undefined;
+        break;
+      default:
+        return assertNever(providerId, "Unhandled quick-fix provider");
     }
     branches.value = result?.branches || [];
     const preferred =
@@ -499,25 +635,40 @@ async function handleCreate() {
   errorMessage.value = "";
   try {
     let result: unknown;
-    if (isAzure.value) {
-      result = await api?.azureQuickFixCreate?.({
-        connectionId: selected.value.connectionId,
-        projectName: selected.value.projectName,
-        repositoryId: selected.value.repositoryId,
-        repositoryName: selected.value.repositoryName,
-        remoteUrl: selected.value.remoteUrl,
-        baseBranch: selected.value.baseBranch,
-        newBranchName: fullBranchName.value,
-      });
-    } else {
-      result = await api?.githubQuickFixCreate?.({
-        connectionId: selected.value.connectionId,
-        owner: selected.value.owner,
-        repo: selected.value.repo,
-        remoteUrl: selected.value.remoteUrl,
-        baseBranch: selected.value.baseBranch,
-        newBranchName: fullBranchName.value,
-      });
+    switch (providerId) {
+      case "azure-devops":
+        result = await api?.azureQuickFixCreate?.({
+          connectionId: selected.value.connectionId,
+          projectName: selected.value.projectName,
+          repositoryId: selected.value.repositoryId,
+          repositoryName: selected.value.repositoryName,
+          remoteUrl: selected.value.remoteUrl,
+          baseBranch: selected.value.baseBranch,
+          newBranchName: fullBranchName.value,
+        });
+        break;
+      case "gitlab":
+        result = await api?.gitlabQuickFixCreate?.({
+          connectionId: selected.value.connectionId,
+          projectId: selected.value.projectId,
+          projectPath: selected.value.fullName,
+          remoteUrl: selected.value.remoteUrl,
+          baseBranch: selected.value.baseBranch,
+          newBranchName: fullBranchName.value,
+        });
+        break;
+      case "github":
+        result = await api?.githubQuickFixCreate?.({
+          connectionId: selected.value.connectionId,
+          owner: selected.value.owner,
+          repo: selected.value.repo,
+          remoteUrl: selected.value.remoteUrl,
+          baseBranch: selected.value.baseBranch,
+          newBranchName: fullBranchName.value,
+        });
+        break;
+      default:
+        return assertNever(providerId, "Unhandled quick-fix provider");
     }
     (attrs.onCreate as ((result: unknown) => void) | undefined)?.(result);
   } catch (err) {

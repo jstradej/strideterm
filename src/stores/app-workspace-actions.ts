@@ -7,11 +7,17 @@ import type {
 import { LAYOUTS } from "../app/layout-geometry.js";
 import { cloneWorkspace } from "../workspace-state.js";
 import {
+  isProviderInboxKind,
+  REVIEW_PROVIDER_IDS,
+  REVIEW_PROVIDERS,
+  reviewProviderInfo,
+  type ReviewProviderId,
+} from "../../electron/shared/review-providers.js";
+import {
   isContainerRunning,
   isGitViewId,
   isDockerViewId,
-  isAzureViewId,
-  isGitHubViewId,
+  isReviewProviderViewId,
   isJiraViewId,
   isReviewViewId,
   isFilesViewId,
@@ -29,6 +35,10 @@ import {
   azureClosedPrCleanupFinishedSchema,
   type AzureClosedPrCleanupFinished,
 } from "../../electron/shared/azure-closed-pr-cleanup-events.js";
+import {
+  closedPrCleanupFinishedSchema,
+  type ClosedPrCleanupFinished,
+} from "../../electron/shared/closed-pr-cleanup-events.js";
 import {
   OPERATION_KIND_TASK_PROVISION,
   OPERATION_KIND_AUTOMATION_PROVISION,
@@ -49,11 +59,19 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApi = any;
 
+/** Display label of a review provider id; an unknown id is shown verbatim, never as Azure. */
+function providerLabel(provider: unknown): string {
+  return reviewProviderInfo(provider)?.label ?? String(provider || "review provider");
+}
+
+/** Note the backend writes on a review workspace (`<provider label> review workspace for …`). */
+const REVIEW_WORKSPACE_NOTE_RE = new RegExp(
+  `^(${REVIEW_PROVIDER_IDS.map((id) => REVIEW_PROVIDERS[id].label).join("|")}) review workspace for `,
+);
+
 const viewIdHelpers = {
   isGitViewId,
   isDockerViewId,
-  isAzureViewId,
-  isGitHubViewId,
   isReviewViewId,
   isFilesViewId,
   isBrowserViewId,
@@ -116,13 +134,15 @@ interface WorkspaceActionsCtx {
  * the local-work wording because "Could not inspect the checkout for nested
  * worktrees" is not local work.
  */
-function azureCleanupSkipCategory(reason: string): string {
+function azureCleanupSkipCategory(reason: string, provider: ReviewProviderId): string {
   const r = reason.toLowerCase();
+  const { prNounShort: noun, label } = REVIEW_PROVIDERS[provider];
   if (r.includes("external or unmanaged checkout")) return "external or unmanaged checkouts";
-  if (r.includes("pull request details")) return "workspaces with incomplete PR details";
+  if (r.includes("pull request details")) return `workspaces with incomplete ${noun} details`;
   if (r.includes("during cleanup")) return "workspaces changed during cleanup";
-  if (r.includes("still active")) return "active PRs";
-  if (r.includes("status could not be verified") || r.includes("status is not closed")) return "unverified PR statuses";
+  if (r.includes("still active")) return `active ${noun}s`;
+  if (r.includes("status could not be verified") || r.includes("status is not closed"))
+    return `unverified ${noun} statuses`;
   if (r.includes("could not inspect")) return "checkouts that could not be inspected";
   if (
     r.includes("uncommitted changes") ||
@@ -131,7 +151,7 @@ function azureCleanupSkipCategory(reason: string): string {
     r.includes("is used by workspace")
   )
     return "checkouts with local work";
-  if (r.includes("no longer exists")) return "PRs no longer on Azure DevOps";
+  if (r.includes("no longer exists")) return `${noun}s no longer on ${label}`;
   if (r.includes("missing or unsafe") || r.includes("not a pr child")) return "missing or unsafe checkouts";
   return "other reasons";
 }
@@ -199,7 +219,7 @@ function describeOperationFinished(operation: OperationFinished): { title: strin
     if ("error" in operation) {
       return { title: "Review agent could not be started", body: operation.error.message, failed: true };
     }
-    const provider = operation.result.provider === "github" ? "GitHub" : "Azure DevOps";
+    const provider = providerLabel(operation.result.provider);
     const number = operation.result.pullRequestNumber ? ` #${String(operation.result.pullRequestNumber)}` : "";
     const agent = String(operation.result.agent || "The review agent");
     return {
@@ -277,7 +297,7 @@ function describeOperationFinished(operation: OperationFinished): { title: strin
     const parsed = reviewPrActionOutcomeSchema.safeParse(operation.result);
     if (parsed.success) {
       const outcome = parsed.data;
-      const provider = outcome.provider === "github" ? "GitHub" : "Azure DevOps";
+      const provider = providerLabel(outcome.provider);
       const pr = `${provider} pull request ${outcome.prKey}`;
       if (outcome.status === "stale") {
         return {
@@ -387,14 +407,16 @@ function rememberNotifiedAzureCleanupRun(runId: string): void {
 }
 
 /** Title and body of a finished run's Notification Center entry. `failed`: any error at all. */
-function describeAzureClosedPrCleanupRun(run: AzureClosedPrCleanupFinished): {
+function describeAzureClosedPrCleanupRun(run: ClosedPrCleanupFinished): {
   title: string;
   body: string;
   failed: boolean;
 } {
+  // "PR" for Azure DevOps and GitHub, "MR" for GitLab: the registry word, never a provider ternary.
+  const noun = REVIEW_PROVIDERS[run.provider].prNounShort;
   if ("error" in run) {
     return {
-      title: "Closed PR cleanup stopped unexpectedly",
+      title: `Closed ${noun} cleanup stopped unexpectedly`,
       body: `${run.error}\nWorkspaces deleted before it stopped stay deleted; run the cleanup again to process the rest.`,
       failed: true,
     };
@@ -403,19 +425,19 @@ function describeAzureClosedPrCleanupRun(run: AzureClosedPrCleanupFinished): {
   const skippedCount = result.skipped.length;
   const skipCategories = new Map<string, number>();
   for (const entry of result.skipped) {
-    const category = azureCleanupSkipCategory(entry.reason);
+    const category = azureCleanupSkipCategory(entry.reason, run.provider);
     skipCategories.set(category, (skipCategories.get(category) || 0) + 1);
   }
   const skipSummary = [...skipCategories].map(([category, count]) => `${count} ${category}`).join(", ");
   const errorLines = result.errors.map((entry) => `${entry.name || entry.workspaceId}: ${entry.error}`);
   const body = [
-    `Deleted ${result.deleted} closed PR workspace${result.deleted === 1 ? "" : "s"}.`,
+    `Deleted ${result.deleted} closed ${noun} workspace${result.deleted === 1 ? "" : "s"}.`,
     `Skipped ${skippedCount} workspace${skippedCount === 1 ? "" : "s"}${skipSummary ? `: ${skipSummary}` : ""}.`,
     ...(errorLines.length ? [`Errors (${errorLines.length}):`, ...errorLines.map((line) => `• ${line}`)] : []),
   ].join("\n");
   return errorLines.length
-    ? { title: "Closed PR cleanup finished with errors", body, failed: true }
-    : { title: "Closed PR cleanup finished", body, failed: false };
+    ? { title: `Closed ${noun} cleanup finished with errors`, body, failed: true }
+    : { title: `Closed ${noun} cleanup finished`, body, failed: false };
 }
 
 /**
@@ -431,10 +453,13 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     return !!ctx.payload.value?.azureClosedPrCleanup?.parentWorkspaceIds?.includes(workspaceId);
   }
 
-  /** Starts the cleanup; the summary arrives later as `azure:closed-pr-cleanup:finished`. */
+  /**
+   * Starts the cleanup of a provider inbox workspace (the backend picks the provider from the parent's kind);
+   * the summary arrives later as `closed-pr-cleanup:finished`. The name stays for the Azure-era callers.
+   */
   async function cleanupAzureClosedPullRequests(parentWorkspaceId: string) {
     if (isAzureClosedPrCleanupBusy(parentWorkspaceId)) {
-      throw new Error("Closed pull request cleanup is already running for this Azure workspace.");
+      throw new Error("Closed pull request cleanup is already running for this workspace.");
     }
     return (ctx.getApi() as CallableTransport).cleanupAzureClosedPullRequests(parentWorkspaceId);
   }
@@ -462,7 +487,12 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
    * live event skips that check — it is news to every window open at the time,
    * the same as any other arrival.
    */
-  function reportAzureClosedPrCleanupFinished(run: AzureClosedPrCleanupFinished, { late = false } = {}): void {
+  function reportAzureClosedPrCleanupFinished(
+    raw: AzureClosedPrCleanupFinished | ClosedPrCleanupFinished,
+    { late = false } = {},
+  ): void {
+    // An Azure run arrives on both channels (and as a legacy payload run without `provider`): one runId, one entry.
+    const run: ClosedPrCleanupFinished = "provider" in raw ? raw : { ...raw, provider: "azure-devops" };
     if (reportedAzureCleanupRunIds.has(run.runId)) return;
     // Not marked as reported: a window on another profile reports it once the
     // user switches to the run's profile.
@@ -474,6 +504,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     const { title, body, failed } = describeAzureClosedPrCleanupRun(run);
     const urgency = failed ? "urgent" : "normal";
     const parent = ctx.payload.value?.appState?.workspaces?.find((ws) => ws.id === run.parentWorkspaceId);
+    const info = REVIEW_PROVIDERS[run.provider];
     const sourceAlertId = `azure-closed-pr-cleanup:${run.runId}`;
     const { event: entry, inserted } = notifications.addAlertEvent({
       title,
@@ -482,7 +513,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       tier: 2,
       urgency,
       workspaceId: run.parentWorkspaceId,
-      workspaceName: parent?.name || "Azure DevOps",
+      workspaceName: parent?.name || info.label,
       category: "azure-cleanup",
       meta: { profileId: run.profileId, runId: run.runId },
       sourceAlertId,
@@ -505,8 +536,14 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
   function reportAzureClosedPrCleanupRuns(runs: unknown): void {
     if (!Array.isArray(runs)) return;
     for (const run of runs) {
-      const parsed = azureClosedPrCleanupFinishedSchema.safeParse(run);
-      if (parsed.success) reportAzureClosedPrCleanupFinished(parsed.data, { late: true });
+      // A GitLab run carries its provider; an Azure run is the legacy shape without one.
+      const parsed = closedPrCleanupFinishedSchema.safeParse(run);
+      if (parsed.success) {
+        reportAzureClosedPrCleanupFinished(parsed.data, { late: true });
+        continue;
+      }
+      const legacy = azureClosedPrCleanupFinishedSchema.safeParse(run);
+      if (legacy.success) reportAzureClosedPrCleanupFinished(legacy.data, { late: true });
     }
   }
 
@@ -809,7 +846,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     const ws = (ctx.payload.value?.appState?.workspaces || []).find((w: AnyApi) => w.id === workspaceId);
     if (!ws) return;
     const next: AnyApi = { ...(ws as AnyApi), review: null };
-    if (/^(Azure DevOps|GitHub) review workspace for /.test(String((ws as AnyApi).notes || ""))) {
+    if (REVIEW_WORKSPACE_NOTE_RE.test(String((ws as AnyApi).notes || ""))) {
       next.notes = "";
     }
     ctx.adoptPayload((await (ctx.getApi() as CallableTransport).saveWorkspace(next)) as StatePayload);
@@ -1094,7 +1131,7 @@ Its workspaces are kept and become ungrouped.`
 
   function closeTab(viewId: string): void {
     if (!viewId) return;
-    if (isAzureViewId(viewId) || isGitHubViewId(viewId)) return;
+    if (isReviewProviderViewId(viewId)) return;
     if (isJiraViewId(viewId)) {
       const workspace = (ctx.payload.value as AnyApi)?.workspace;
       const activeWs = workspace?.workspace || workspace?.project;
@@ -1250,13 +1287,7 @@ Its workspaces are kept and become ungrouped.`
   async function quickAddTab(cwdOverride = ""): Promise<void> {
     const workspace = (ctx.payload.value as AnyApi)?.workspace;
     const activeWs = workspace?.workspace || workspace?.project;
-    if (
-      !activeWs ||
-      (activeWs as AnyApi).kind === "docker" ||
-      (activeWs as AnyApi).kind === "azure" ||
-      (activeWs as AnyApi).kind === "github"
-    )
-      return;
+    if (!activeWs || (activeWs as AnyApi).kind === "docker" || isProviderInboxKind((activeWs as AnyApi).kind)) return;
 
     const nextWorkspace = cloneWorkspace(activeWs as AnyApi);
     const panelId = `panel-${crypto.randomUUID()}`;
@@ -1384,12 +1415,7 @@ Its workspaces are kept and become ungrouped.`
           "The active workspace belongs to a different profile. Select a workspace in the active profile before connecting.",
         );
     }
-    if (
-      !activeWs ||
-      (activeWs as AnyApi).kind === "docker" ||
-      (activeWs as AnyApi).kind === "azure" ||
-      (activeWs as AnyApi).kind === "github"
-    ) {
+    if (!activeWs || (activeWs as AnyApi).kind === "docker" || isProviderInboxKind((activeWs as AnyApi).kind)) {
       if (options.kind === "ssh") throw new Error("Choose a terminal workspace before creating an SSH tab.");
       return;
     }

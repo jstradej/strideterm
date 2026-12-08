@@ -1,5 +1,11 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
-import { injectAzureMocks, injectGitHubMocks, injectAllMocks, maybeApplyMockFromUrl } from "./dev-mocks.js";
+import {
+  injectAzureMocks,
+  injectGitHubMocks,
+  injectGitLabMocks,
+  injectAllMocks,
+  maybeApplyMockFromUrl,
+} from "./dev-mocks.js";
 
 describe("dev-mocks", () => {
   test("injectAzureMocks adds connections, inbox, and a sample PR detail", () => {
@@ -26,10 +32,32 @@ describe("dev-mocks", () => {
     expect(result?.github?.pullRequests?.["github:42"]).toBeTruthy();
   });
 
-  test("injectAllMocks combines both", () => {
+  test("injectGitLabMocks adds a connection, inbox rows keyed by prKey and a detail with threads and checks", () => {
+    const result = injectGitLabMocks({ existing: "preserved" });
+    expect(result?.existing).toBe("preserved");
+    const gl = result?.gitlab;
+    expect(gl.connections).toHaveLength(1);
+    expect(gl.inbox.recentlyUpdated.length).toBeGreaterThan(0);
+    const keys = Object.keys(gl.pullRequests);
+    expect(keys).toHaveLength(1);
+    // prKey = connectionId:projectId:iid (plan 2.3), and the inbox row points at the same detail.
+    expect(keys[0]).toMatch(/^mock-gitlab-1:\d+:\d+$/);
+    expect(gl.inbox.recentlyUpdated.some((row: { prKey: string }) => row.prKey === keys[0])).toBe(true);
+    const detail = gl.pullRequests[keys[0]];
+    expect(detail.threads.map((t: { commentKind: string }) => t.commentKind)).toContain("gitlab-overview");
+    expect(detail.checks.items.length).toBeGreaterThan(0);
+    expect(detail.diffRefs.headSha).toBe(detail.headSha);
+  });
+
+  test("injectGitLabMocks does not crash on null payload", () => {
+    expect(injectGitLabMocks(null)).toBeNull();
+  });
+
+  test("injectAllMocks combines all providers", () => {
     const result = injectAllMocks({});
     expect(result?.azureDevops?.connections?.length).toBe(1);
     expect(result?.github?.connections?.length).toBe(1);
+    expect(result?.gitlab?.connections?.length).toBe(1);
   });
 
   describe("maybeApplyMockFromUrl", () => {
@@ -68,11 +96,20 @@ describe("dev-mocks", () => {
       expect(result?.azureDevops).toBeUndefined();
     });
 
-    test("#mock=both injects both", () => {
-      window.location.hash = "#mock=both";
+    test.each(["gitlab", "gitlab-rich"])("#mock=%s injects only the gitlab snapshot", (kind) => {
+      window.location.hash = `#mock=${kind}`;
+      const result = maybeApplyMockFromUrl({});
+      expect(result?.gitlab?.connections?.length).toBe(1);
+      expect(result?.azureDevops).toBeUndefined();
+      expect(result?.github).toBeUndefined();
+    });
+
+    test.each(["both", "all", "rich"])("#mock=%s injects every provider", (kind) => {
+      window.location.hash = `#mock=${kind}`;
       const result = maybeApplyMockFromUrl({});
       expect(result?.azureDevops?.connections?.length).toBe(1);
       expect(result?.github?.connections?.length).toBe(1);
+      expect(result?.gitlab?.connections?.length).toBe(1);
     });
 
     test("#mock=clear leaves payload alone", () => {

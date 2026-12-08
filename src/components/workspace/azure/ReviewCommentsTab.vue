@@ -23,7 +23,7 @@
           <button
             type="button"
             class="button"
-            title="Create a new draft comment — you can edit and publish to Azure later"
+            :title="`Create a new draft comment — you can edit and publish to ${providerLabel} later`"
             @click="openNewDraftComment"
           >
             New comment
@@ -46,7 +46,7 @@
           :title="
             {
               all: 'Show all threads and comments',
-              active: 'Show only threads with Active status',
+              active: shape.activeFilterTitle,
               fixed: 'Show only threads marked as fixed by the agent',
               'has-draft': 'Show only threads that have a draft reply',
               mine: 'Show threads where you are an author or have a draft',
@@ -54,7 +54,15 @@
           "
           @click="gitUiStore.reviewSetCommentFilter(workspaceId, f)"
         >
-          {{ { all: "All", active: "Active", fixed: "Fixed", "has-draft": "Has draft", mine: "Mine" }[f] }}
+          {{
+            {
+              all: "All",
+              active: shape.activeFilterLabel,
+              fixed: "Fixed",
+              "has-draft": "Has draft",
+              mine: "Mine",
+            }[f]
+          }}
         </button>
         <span style="width: 1px; height: 16px; background: var(--border); margin: 0 2px"></span>
         <button
@@ -94,18 +102,16 @@
             :key="`${thread.commentKind || 'azure-thread'}:${thread.id}`"
             class="docker-card review-comment-card"
             :data-thread-id="String(thread.id)"
-            :data-thread-kind="
-              thread.commentKind || (provider === 'github' ? 'github-review-comment' : 'azure-thread-comment')
-            "
+            :data-thread-kind="threadKind(thread)"
           >
             <!-- Thread header: index badge, status chip, file path, relative time -->
             <div class="docker-card__head">
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <h4 style="margin: 0">
-                  {{ threadIndex(thread) ? `#${threadIndex(thread)}` : `Thread #${thread.id}` }}
+                  {{ threadIndex(thread) ? `#${threadIndex(thread)}` : `Thread #${shortThreadId(thread.id)}` }}
                 </h4>
                 <span :class="['workspace-chip', statusChipClass(thread.status)]" style="font-size: 10px">{{
-                  threadStatusLabel(thread.status)
+                  threadStatusLabel(thread)
                 }}</span>
                 <span
                   v-if="threadFixStatus.get(String(thread.id))"
@@ -129,9 +135,9 @@
                   "
                 >
                   {{ shortFilePath(thread.filePath)
-                  }}<span v-if="thread.lineStart != null" class="review-comment-line">:{{ thread.lineStart }}</span>
+                  }}<span v-if="thread.lineStart != null" class="review-comment-line">:{{ lineLabel(thread) }}</span>
                 </button>
-                <span v-if="thread.lineIsStale" class="review-comment-stale">older context</span>
+                <span v-if="thread.lineIsStale" class="review-comment-stale">{{ shape.staleLabel }}</span>
                 <span class="review-comment__date">{{ formatRelativeTime(threadDate(thread)) }}</span>
               </div>
             </div>
@@ -152,11 +158,7 @@
                 :class="['review-comment', ci > 0 && 'review-comment--reply']"
                 :data-thread-id="String(thread.id)"
                 :data-comment-id="String(comment.id)"
-                :data-comment-kind="
-                  comment.commentKind ||
-                  thread.commentKind ||
-                  (provider === 'github' ? 'github-review-comment' : 'azure-thread-comment')
-                "
+                :data-comment-kind="commentKind(thread, comment)"
               >
                 <span
                   class="review-comment__avatar"
@@ -244,32 +246,64 @@
                 class="button button--ghost"
                 style="font-size: 11px"
                 :disabled="!!busyAction"
-                title="Write a reply to this thread — saved as draft, published with Push & publish"
+                :title="`Write a reply to this thread — saved as a local draft, published to ${providerLabel} with Push & publish`"
                 @click="replyToThread(thread)"
               >
                 Reply
               </button>
-              <button
-                type="button"
-                :class="['button', 'button--ghost', busyAction === `resolve-${thread.id}` && 'button--busy']"
-                style="font-size: 11px"
-                :disabled="!!busyAction"
-                title="Mark this thread as resolved on Azure DevOps (immediate)"
-                @click="handleResolveThread(thread.id)"
-              >
-                Resolve
-              </button>
-              <button
-                v-if="thread.status !== 'active'"
-                type="button"
-                :class="['button', 'button--ghost', busyAction === `reactivate-${thread.id}` && 'button--busy']"
-                style="font-size: 11px"
-                :disabled="!!busyAction"
-                title="Reopen this thread on Azure DevOps (immediate)"
-                @click="handleReactivateThread(thread.id)"
-              >
-                Reactivate
-              </button>
+              <template v-if="shape.threadActions === 'discussion'">
+                <button
+                  v-if="thread.resolvable && thread.status === 'active'"
+                  type="button"
+                  :class="['button', 'button--ghost', busyAction === `resolve-${thread.id}` && 'button--busy']"
+                  style="font-size: 11px"
+                  :disabled="!!busyAction"
+                  title="Resolve this thread — changes its state on GitLab immediately"
+                  @click="handleResolveThread(thread.id)"
+                >
+                  Resolve
+                </button>
+                <button
+                  v-else-if="thread.resolvable && thread.status === 'resolved'"
+                  type="button"
+                  :class="['button', 'button--ghost', busyAction === `reactivate-${thread.id}` && 'button--busy']"
+                  style="font-size: 11px"
+                  :disabled="!!busyAction"
+                  title="Unresolve this thread — changes its state on GitLab immediately"
+                  @click="handleReactivateThread(thread.id)"
+                >
+                  Unresolve
+                </button>
+                <span
+                  v-if="thread.resolvable && (thread.status === 'active' || thread.status === 'resolved')"
+                  class="review-immediate-note"
+                  data-testid="gitlab-immediate-note"
+                  >changes GitLab immediately</span
+                >
+              </template>
+              <template v-else-if="shape.threadActions === 'numeric'">
+                <button
+                  type="button"
+                  :class="['button', 'button--ghost', busyAction === `resolve-${thread.id}` && 'button--busy']"
+                  style="font-size: 11px"
+                  :disabled="!!busyAction"
+                  :title="`Mark this thread as resolved on ${providerLabel} (immediate)`"
+                  @click="handleResolveThread(thread.id)"
+                >
+                  Resolve
+                </button>
+                <button
+                  v-if="thread.status !== 'active'"
+                  type="button"
+                  :class="['button', 'button--ghost', busyAction === `reactivate-${thread.id}` && 'button--busy']"
+                  style="font-size: 11px"
+                  :disabled="!!busyAction"
+                  :title="`Reopen this thread on ${providerLabel} (immediate)`"
+                  @click="handleReactivateThread(thread.id)"
+                >
+                  Reactivate
+                </button>
+              </template>
             </div>
           </article>
 
@@ -307,7 +341,7 @@
                     >:{{ comment.payload.lineNumber }}</span
                   >
                 </button>
-                <span v-else class="review-comment-stale">PR-level comment · no file location</span>
+                <span v-else class="review-comment-stale">{{ prNounShort }}-level comment · no file location</span>
                 <!-- A history rewrite (reset, rebase) can move the code out from under a draft's
                      anchor. It is marked, never moved to another line, and publishing refuses it
                      until the author deletes it and adds it again. -->
@@ -419,6 +453,19 @@
           <p>{{ isFiltered ? "No comments match this filter." : "No comments or threads yet." }}</p>
         </div>
       </div>
+
+      <!-- GitLab system notes ("added 2 commits", "changed the description"): a secondary, collapsed activity list.
+           They are never threads, so they carry no reply, resolve or draft actions. -->
+      <details v-if="timeline?.length" class="review-system-notes" data-testid="gitlab-system-notes">
+        <summary class="review-system-notes__summary">System activity ({{ timeline.length }})</summary>
+        <ul class="review-system-notes__list">
+          <li v-for="entry in timeline" :key="entry.id" class="review-system-notes__item">
+            <span class="review-system-notes__author">{{ entry.author }}</span>
+            <span class="review-system-notes__body">{{ entry.body }}</span>
+            <span class="review-comment__date">{{ formatRelativeTime(entry.createdAt) }}</span>
+          </li>
+        </ul>
+      </details>
     </article>
   </div>
 </template>
@@ -431,12 +478,14 @@ import { useGitUiStore } from "../../../stores/git-ui.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
 import MarkdownContent from "./MarkdownContent.vue";
 import { formatRelativeUntil } from "./azurePipelineFormat.js";
+import { REVIEW_PROVIDERS, assertNever, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
+import { gitlabNoteKind } from "./gitlabReview.js";
 
 const props = defineProps<{
   prKey: string;
   workspaceId: string;
   jiraRoutes?: Array<{ connectionId: string; label: string; webUrl: string; issueKeyPrefixes: string[] }>;
-  provider: "azure-devops" | "github";
+  provider: ReviewProviderId;
   focusRequest: {
     requestId: string;
     target: ReviewNotificationCommentTarget;
@@ -467,6 +516,8 @@ const props = defineProps<{
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sortOptions: Array<Record<string, any>>;
   totalCommentCount: number;
+  /** GitLab system notes (plain text, oldest first); other providers pass nothing. */
+  timeline?: Array<{ id: string; author: string; body: string; createdAt: string }>;
 }>();
 const emit = defineEmits<{
   (
@@ -486,6 +537,78 @@ const appStore = useAppStore();
 const jiraRoutes = computed(() => props.jiraRoutes || []);
 const gitUiStore = useGitUiStore();
 const notifications = useNotificationStore();
+
+const providerLabel = computed(() => REVIEW_PROVIDERS[props.provider]?.label ?? "the provider");
+
+const prNoun = computed(() => REVIEW_PROVIDERS[props.provider]?.prNoun ?? "pull request");
+
+const prNounShort = computed(() => REVIEW_PROVIDERS[props.provider]?.prNounShort ?? "PR");
+
+/**
+ * Per-provider thread wording and kinds. The record is exhaustive: a provider added to the registry fails typecheck
+ * here. `threadActions` is how a thread is resolved (`discussion`: GitLab's resolvable discussions, `numeric`: the
+ * numeric-id thread status of Azure DevOps and GitHub).
+ */
+interface CommentsShape {
+  activeFilterTitle: string;
+  activeFilterLabel: string;
+  staleLabel: string;
+  reactivateFailure: string;
+  threadActions: "discussion" | "numeric";
+  /** The kind a thread or comment gets when the payload names none. */
+  defaultKind: string;
+  /** Kinds are normalised from the payload's `commentKind` (GitLab's `gitlab-*-note`). */
+  normalizesKind: boolean;
+  /** Statuses are GitLab's: resolved / unresolved / overview. */
+  discussionStatuses: boolean;
+}
+const COMMENTS_SHAPES: Record<ReviewProviderId, CommentsShape> = {
+  "azure-devops": {
+    activeFilterTitle: "Show only threads with Active status",
+    activeFilterLabel: "Active",
+    staleLabel: "older context",
+    reactivateFailure: "Reactivate thread failed",
+    threadActions: "numeric",
+    defaultKind: "azure-thread-comment",
+    normalizesKind: false,
+    discussionStatuses: false,
+  },
+  github: {
+    activeFilterTitle: "Show only threads with Active status",
+    activeFilterLabel: "Active",
+    staleLabel: "older context",
+    reactivateFailure: "Reactivate thread failed",
+    threadActions: "numeric",
+    defaultKind: "github-review-comment",
+    normalizesKind: false,
+    discussionStatuses: false,
+  },
+  gitlab: {
+    activeFilterTitle: "Show only unresolved threads",
+    activeFilterLabel: "Unresolved",
+    staleLabel: "on an older version",
+    reactivateFailure: "Unresolve thread failed",
+    threadActions: "discussion",
+    defaultKind: "",
+    normalizesKind: true,
+    discussionStatuses: true,
+  },
+};
+
+const shape = computed(() => COMMENTS_SHAPES[props.provider]);
+
+// `data-thread-kind` / `data-comment-kind` carry the kind the notification focus code matches on
+// (`ReviewNotificationCommentTarget.kind`); GitLab's thread kinds map onto `gitlab-*-note`.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function threadKind(thread: Record<string, any>): string {
+  if (shape.value.normalizesKind) return gitlabNoteKind(thread.commentKind);
+  return thread.commentKind || shape.value.defaultKind;
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function commentKind(thread: Record<string, any>, comment: Record<string, any>): string {
+  if (shape.value.normalizesKind) return gitlabNoteKind(thread.commentKind);
+  return comment.commentKind || thread.commentKind || shape.value.defaultKind;
+}
 
 const busyAction = ref<string>("");
 const commentsRoot = ref<HTMLElement | null>(null);
@@ -522,8 +645,12 @@ watch(
     if (props.focusRequest?.requestId !== request.requestId || request.expiresAt <= Date.now()) return;
     const target = request.target;
     const comment = [...(commentsRoot.value?.querySelectorAll<HTMLElement>("[data-comment-id]") || [])].find((row) => {
-      if (row.dataset.commentKind !== target.kind || row.dataset.commentId !== target.commentId) return false;
+      const targetCommentId = "commentId" in target ? target.commentId : target.noteId;
+      if (row.dataset.commentKind !== target.kind || row.dataset.commentId !== targetCommentId) return false;
       if (target.kind === "azure-thread-comment") return row.dataset.threadId === target.threadId;
+      if (target.kind === "gitlab-discussion-note" || target.kind === "gitlab-overview-note") {
+        return row.dataset.threadId === target.discussionId;
+      }
       return true;
     });
     if (comment) {
@@ -547,7 +674,7 @@ watch(
       focusExpiryTimer = setTimeout(
         () => {
           if (props.focusRequest?.requestId !== request.requestId) return;
-          focusNotice.value = "This comment could not be found in the current PR details. Showing available comments.";
+          focusNotice.value = `This comment could not be found in the current ${prNoun.value} details. Showing available comments.`;
           emit("focus-consumed", request.requestId);
           focusExpiryTimer = null;
           scheduledFocusRequestId = "";
@@ -591,6 +718,12 @@ function avatarColor(name: unknown): string {
 }
 
 /* ── Relative time ── */
+// GitLab discussion ids are 40-character hashes; the full id stays on the card as `data-thread-id`.
+function shortThreadId(id: string | number): string {
+  const text = String(id);
+  return text.length > 12 ? text.slice(0, 8) : text;
+}
+
 function formatRelativeTime(dateStr: string) {
   // Under 2 weeks: same "just now / Xm ago / Xh ago / Xd ago" the Azure
   // Pipelines views use. Older comments (long-lived PR threads) switch to
@@ -613,6 +746,14 @@ function threadDate(thread: Record<string, any>): string {
   return comments.at(-1)?.publishedDate || thread.lastUpdatedDate || thread.publishedDate || "";
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function lineLabel(thread: Record<string, any>): string {
+  const start = thread.lineRangeStart;
+  return start != null && thread.lineStart != null && start !== thread.lineStart
+    ? `${start}-${thread.lineStart}`
+    : String(thread.lineStart);
+}
+
 function shortFilePath(filePath: string) {
   if (!filePath) return "";
   const parts = filePath.replace(/^\//, "").split("/");
@@ -620,8 +761,14 @@ function shortFilePath(filePath: string) {
   return `.../${parts.slice(-2).join("/")}`;
 }
 
-function threadStatusLabel(status: unknown): string {
-  const s = String(status || "active").toLowerCase();
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function threadStatusLabel(thread: Record<string, any>): string {
+  const s = String(thread.status || "active").toLowerCase();
+  if (shape.value.discussionStatuses) {
+    if (s === "resolved") return "Resolved";
+    if (s === "active") return "Unresolved";
+    return thread.commentKind === "gitlab-overview" ? "Overview" : "Comment";
+  }
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -654,21 +801,37 @@ async function handleDeleteDraft(draftId: string) {
   }
 }
 
-async function handleResolveThread(threadId: number) {
+// Thread state changes go to the review's own provider. Azure and GitHub keep the action they always called; GitLab
+// has its own (a discussion id and a resolved flag). A provider with no entry fails loudly instead of acting on Azure.
+async function setThreadState(threadId: number | string, resolved: boolean): Promise<void> {
+  switch (props.provider) {
+    case "azure-devops":
+    case "github": {
+      const id = Number(threadId);
+      await (resolved ? appStore.azureResolveThread(props.prKey, id) : appStore.azureReactivateThread(props.prKey, id));
+      return;
+    }
+    case "gitlab":
+      await appStore.gitlabThreadStatus(props.prKey, String(threadId), resolved);
+      return;
+    default:
+      return assertNever(props.provider, "Threads cannot be changed for the provider");
+  }
+}
+
+async function handleResolveThread(threadId: number | string) {
   busyAction.value = `resolve-${threadId}`;
   try {
-    await notifications.runWithToast("Resolve thread failed", () => appStore.azureResolveThread(props.prKey, threadId));
+    await notifications.runWithToast("Resolve thread failed", () => setThreadState(threadId, true));
   } finally {
     busyAction.value = "";
   }
 }
 
-async function handleReactivateThread(threadId: number) {
+async function handleReactivateThread(threadId: number | string) {
   busyAction.value = `reactivate-${threadId}`;
   try {
-    await notifications.runWithToast("Reactivate thread failed", () =>
-      appStore.azureReactivateThread(props.prKey, threadId),
-    );
+    await notifications.runWithToast(shape.value.reactivateFailure, () => setThreadState(threadId, false));
   } finally {
     busyAction.value = "";
   }
@@ -785,3 +948,34 @@ function editLocalDraft(comment: Record<string, any>): void {
   });
 }
 </script>
+
+<style scoped>
+.review-system-notes {
+  margin: 6px 10px 10px;
+  font-size: 12px;
+  color: var(--text-secondary, var(--muted));
+}
+.review-system-notes__summary {
+  cursor: pointer;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.review-system-notes__list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.review-system-notes__item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.review-system-notes__author {
+  font-weight: 600;
+}
+</style>

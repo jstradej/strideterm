@@ -45,7 +45,10 @@ export interface UseCommitContextMenuOptions<TCommit extends CommitContextMenuCo
   /** snapshot prop — read for headCommit/headHash and the current branch name. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   snapshot: Ref<Record<string, any>>;
-  hasAzureConnection: Ref<boolean>;
+  /** A review provider (Azure DevOps, GitHub, GitLab) is connected for this repository's remote. */
+  hasReviewProvider: Ref<boolean>;
+  /** What that provider calls a change request; defaults to "pull request". */
+  prNoun?: Ref<string>;
   /** branchList.value.current — fallback for the cherry-pick confirm message. */
   currentBranch: Ref<string>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -56,7 +59,7 @@ export interface UseCommitContextMenuOptions<TCommit extends CommitContextMenuCo
   copyToClipboard: (text: string) => Promise<void>;
   refreshAll: (force?: boolean) => void;
   onOpenCommitDialog: (hash: string) => void;
-  openCreatePullRequestDialog: () => void;
+  openCreatePullRequestDialog: () => void | Promise<void>;
 }
 
 /**
@@ -76,7 +79,8 @@ export function useCommitContextMenu<TCommit extends CommitContextMenuCommit>(
     head,
     multiSelected,
     snapshot,
-    hasAzureConnection,
+    hasReviewProvider,
+    prNoun,
     currentBranch,
     gitUiStore,
     appStore,
@@ -160,13 +164,13 @@ export function useCommitContextMenu<TCommit extends CommitContextMenuCommit>(
         title: "Create a tag pointing at this commit.",
       },
     ];
-    if (hasAzureConnection.value && isHeadCommit) {
+    if (hasReviewProvider.value && isHeadCommit) {
       items.push({
         id: "createPr",
-        label: "Create pull request from this branch…",
+        label: `Create ${prNoun?.value ?? "pull request"} from this branch…`,
         icon: "⤴",
         group: "create",
-        title: "Push this branch and open a pull request from its tip.",
+        title: `Push this branch and open a ${prNoun?.value ?? "pull request"} from its tip.`,
       });
     }
     return items;
@@ -395,7 +399,7 @@ export function useCommitContextMenu<TCommit extends CommitContextMenuCommit>(
         });
         return;
       case "createPr":
-        openCreatePullRequestDialog();
+        await openCreatePullRequestDialog();
         return;
     }
   }

@@ -51,6 +51,21 @@ describe("TabActions", () => {
     expect(wrapper.find('[class*="button"]').text()).not.toContain("+ Tab");
   });
 
+  test("hides + Tab for gitlab workspaces and offers the New Branch wizard like the other providers", () => {
+    const store = useAppStore();
+    store.payload = {
+      workspace: { workspace: { id: "gl1", kind: "gitlab", panels: [] }, sessions: [] },
+      appState: { workspaces: [{ id: "gl1", kind: "gitlab", panels: [] }] },
+    } as unknown as StatePayload;
+    const wrapper = mount(TabActions);
+
+    expect(wrapper.text()).not.toContain("+ Tab");
+    const wizard = wrapper
+      .findAll("button.tab-actions__icon")
+      .find((b) => b.attributes("title")?.includes("New Branch"));
+    expect(wizard).toBeDefined();
+  });
+
   test("offers + Board for Jira and emits its board chooser action", async () => {
     const store = useAppStore();
     store.payload = {

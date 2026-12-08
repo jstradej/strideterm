@@ -2,9 +2,12 @@ import { describe, expect, test, vi } from "vitest";
 import {
   resolveRootPath,
   assertPrInViewerProfile,
+  assertPrInViewerProfileAnyProvider,
   mirrorActivationIntoSlot,
   filterConnectionsByOpenProfiles,
   computeMinPollSeconds,
+  providerGuardDescriptor,
+  resolveReviewWorkTarget,
 } from "./runtime-provider-guards.js";
 
 describe("resolveRootPath", () => {
@@ -182,5 +185,79 @@ describe("computeMinPollSeconds", () => {
   test("floors the result at 15 seconds even if every connection asks for less", () => {
     const connections = [{ pollSeconds: 5 }, { pollSeconds: 1 }];
     expect(computeMinPollSeconds(connections, 120)).toBe(15);
+  });
+});
+
+describe("GitLab guard descriptors (registry)", () => {
+  test("snapshotKey and workspaceKind come from the registry for every provider", () => {
+    expect(providerGuardDescriptor("azure-devops")).toEqual({ snapshotKey: "azureDevops", workspaceKind: "azure" });
+    expect(providerGuardDescriptor("github")).toEqual({ snapshotKey: "github", workspaceKind: "github" });
+    expect(providerGuardDescriptor("gitlab")).toEqual({ snapshotKey: "gitlab", workspaceKind: "gitlab" });
+  });
+
+  test("assertPrInViewerProfile checks the gitlab slice: a profile-B viewer cannot act on a profile-A merge request", () => {
+    const payload = {
+      azureDevops: { pullRequests: { "gl-1:7:3": { profileId: "p2" } } },
+      gitlab: { pullRequests: { "gl-1:7:3": { profileId: "p1" } } },
+    };
+    const deps = { getPayload: () => payload, getViewerProfileId: () => "p2" };
+    const { snapshotKey } = providerGuardDescriptor("gitlab");
+    expect(() => assertPrInViewerProfile(deps, snapshotKey, "gl-1:7:3", "win-b")).toThrow(/Cross-profile refused/);
+    expect(() =>
+      assertPrInViewerProfile({ ...deps, getViewerProfileId: () => "p1" }, snapshotKey, "gl-1:7:3", "win-a"),
+    ).not.toThrow();
+  });
+
+  test("resolveReviewWorkTarget credits the active GitLab inbox only for a GitLab merge request of the same profile", () => {
+    const workspaces = [
+      { id: "inbox-gl", kind: "gitlab", profileId: "p1" },
+      { id: "inbox-gh", kind: "github", profileId: "p1" },
+    ];
+    const deps = (active: string) => ({
+      getState: () => ({ workspaces }),
+      getPayload: () => ({ gitlab: { pullRequests: { "gl-1:7:3": { profileId: "p1" } } } }),
+      getViewerActiveWorkspaceId: () => active,
+    });
+    const descriptor = providerGuardDescriptor("gitlab");
+    expect(resolveReviewWorkTarget(deps("inbox-gl"), descriptor, "gl-1:7:3")).toBe("inbox-gl");
+    expect(resolveReviewWorkTarget(deps("inbox-gh"), descriptor, "gl-1:7:3")).toBeNull();
+    // A GitHub-slice lookup does not see the GitLab PR at all.
+    expect(resolveReviewWorkTarget(deps("inbox-gh"), providerGuardDescriptor("github"), "gl-1:7:3")).toBeNull();
+  });
+});
+
+// Defect: the provider-neutral guard only looked in the Azure and GitHub slices, so a GitLab prKey found nothing and passed.
+describe("assertPrInViewerProfileAnyProvider (review-bridge sync, provider unknown)", () => {
+  const payload = {
+    azureDevops: { pullRequests: { "az:1:1": { profileId: "profile-b" } } },
+    github: { pullRequests: { "gh:1:1": { profileId: "profile-b" } } },
+    gitlab: { pullRequests: { "gl:42:7": { profileId: "profile-b" }, "gl:42:8": { profileId: "profile-a" } } },
+  };
+  const profileOf = (viewer?: string) =>
+    viewer === "remote:a" ? "profile-a" : viewer === "remote:b" ? "profile-b" : null;
+  const guard = (prKey: string, viewer?: string) =>
+    assertPrInViewerProfileAnyProvider({ getPayload: () => payload, getViewerProfileId: profileOf }, prKey, viewer);
+
+  test.each(["az:1:1", "gh:1:1", "gl:42:7"])("%s of profile B is refused for a caller of profile A", (prKey) => {
+    expect(() => guard(prKey, "remote:a")).toThrow(/Cross-profile refused/);
+    expect(() => guard(prKey, "remote:b")).not.toThrow();
+  });
+
+  test("a prKey known to no provider is refused for a viewer with a profile (fail closed)", () => {
+    expect(() => guard("gl:404:1", "remote:a")).toThrow(/not known/);
+  });
+
+  test("the caller's own GitLab MR passes; desktop IPC without a viewer is never narrowed", () => {
+    expect(() => guard("gl:42:8", "remote:a")).not.toThrow();
+    expect(() => guard("gl:404:1")).not.toThrow();
+    expect(() => guard("gl:42:7")).not.toThrow();
+  });
+});
+
+describe("assertPrInViewerProfile requireKnown", () => {
+  const deps = { getPayload: () => ({ gitlab: { pullRequests: {} } }), getViewerProfileId: () => "p1" };
+  test("refuses an absent MR only when asked to", () => {
+    expect(() => assertPrInViewerProfile(deps, "gitlab", "k", "remote:a")).not.toThrow();
+    expect(() => assertPrInViewerProfile(deps, "gitlab", "k", "remote:a", { requireKnown: true })).toThrow(/not known/);
   });
 });

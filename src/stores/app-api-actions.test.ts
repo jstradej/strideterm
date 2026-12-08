@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { ref, shallowRef } from "vue";
-import { createApiActions, makeProviderApiActions } from "./app-api-actions.js";
+import { createApiActions, makeProviderApiActions, providerIdOfKind, providerKindOf } from "./app-api-actions.js";
 import { resolveViewerProfileId } from "./app.js";
 import { azureVoteSchema } from "../../electron/backend/ipc-schemas.js";
 
@@ -88,6 +88,23 @@ describe("createApiActions review checkout Git", () => {
     });
     expect(await actions.pushAndPublishReview("")).toBeNull();
     expect(ctx.reviewGit.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("GitLab Send as review, finish and discard start their operations with the review input", async () => {
+    const ctx = makeCtx({ appState: { workspaces: [] } });
+    const actions = createApiActions(ctx);
+    const review = { decision: "approve" as const, expectedSha: "a".repeat(40), note: "LGTM" };
+
+    await actions.gitlabSubmitReview("ws1", review);
+    await actions.gitlabFinishReview("ws1", "op-1");
+    await actions.gitlabDiscardReview("ws1", "op-1");
+    expect(await actions.gitlabSubmitReview("", review)).toBeNull();
+
+    expect(ctx.reviewGit.run.mock.calls).toEqual([
+      ["submit-review", "ws1", { review }],
+      ["finish-review", "ws1", { review: { operationId: "op-1" } }],
+      ["discard-review", "ws1", { review: { operationId: "op-1" } }],
+    ]);
   });
 
   it("busy state comes from the runtime-backed operation list", () => {
@@ -209,5 +226,138 @@ describe("makeProviderApiActions", () => {
       expect(api.deleteAzureConnection).not.toHaveBeenCalled();
       expect(api.deleteGitHubConnection).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("GitLab api actions", () => {
+  function gitlabApi() {
+    const payload = { appState: { workspaces: [] }, gitlab: { adopted: true } };
+    return {
+      isRemote: false,
+      refreshGitLab: vi.fn(async () => payload),
+      markGitLabPullRequestSeen: vi.fn(async () => payload),
+      openGitLabPullRequest: vi.fn(async () => payload),
+      openGitLabPullRequestByReference: vi.fn(async () => payload),
+      commentGitLabPullRequest: vi.fn(async () => payload),
+      updateGitLabThreadStatus: vi.fn(async () => payload),
+      setGitLabReviewDecision: vi.fn(async () => payload),
+      rerunGitLabCheck: vi.fn(async () => ({})),
+      cancelGitLabCheck: vi.fn(async () => ({})),
+      readGitLabJobLog: vi.fn(async () => ({ text: "log" })),
+      deleteGitLabConnection: vi.fn(async () => payload),
+      saveGitLabConnection: vi.fn(async () => ({ payload })),
+      gitProviderForRemote: vi.fn(async () => ({ provider: "gitlab", connectionId: "gl-1" })),
+      // The other providers' methods must never be reached from a gitlab action.
+      refreshAzure: vi.fn(),
+      refreshGitHub: vi.fn(),
+      commentGitHubPullRequest: vi.fn(),
+      commentAzurePullRequest: vi.fn(),
+    };
+  }
+
+  it("refresh / seen / open / save go to the GitLab transport methods and adopt the returned payload", async () => {
+    const ctx = makeCtx({ appState: { workspaces: [] } });
+    const api = gitlabApi();
+    ctx.getApi = () => api;
+    const actions = createApiActions(ctx);
+
+    await actions.refreshGitLab();
+    await actions.markGitLabPrSeen("c:7:3");
+    await actions.openGitLabPullRequest("c:7:3", "ws-1", { forceReview: true });
+    await actions.saveGitLabConnection({ id: "gl-1" } as AnyApi);
+
+    expect(api.refreshGitLab).toHaveBeenCalledTimes(1);
+    expect(api.markGitLabPullRequestSeen).toHaveBeenCalledWith("c:7:3");
+    expect(api.openGitLabPullRequest).toHaveBeenCalledWith({ prKey: "c:7:3", workspaceId: "ws-1", forceReview: true });
+    expect(api.saveGitLabConnection).toHaveBeenCalledWith({ id: "gl-1" });
+    expect(api.refreshAzure).not.toHaveBeenCalled();
+    expect(api.refreshGitHub).not.toHaveBeenCalled();
+    expect(ctx.payload.value.gitlab).toEqual({ adopted: true });
+  });
+
+  it("comment, thread status and review decision forward the GitLab payloads unchanged", async () => {
+    const ctx = makeCtx({ appState: { workspaces: [] } });
+    const api = gitlabApi();
+    ctx.getApi = () => api;
+    const actions = createApiActions(ctx);
+
+    await actions.gitlabComment({ kind: "reply", prKey: "c:7:3", body: "hi", discussionId: "d1" });
+    await actions.gitlabThreadStatus("c:7:3", "d1", true);
+    await actions.gitlabReviewDecision("c:7:3", "approve", "abc123");
+
+    expect(api.commentGitLabPullRequest).toHaveBeenCalledWith({
+      kind: "reply",
+      prKey: "c:7:3",
+      body: "hi",
+      discussionId: "d1",
+    });
+    expect(api.updateGitLabThreadStatus).toHaveBeenCalledWith({ prKey: "c:7:3", discussionId: "d1", resolved: true });
+    expect(api.setGitLabReviewDecision).toHaveBeenCalledWith({
+      prKey: "c:7:3",
+      decision: "approve",
+      expectedSha: "abc123",
+    });
+    expect(api.commentGitHubPullRequest).not.toHaveBeenCalled();
+    expect(api.commentAzurePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("rerun / cancel / job log / open-by-reference / provider-for-remote call their transport methods", async () => {
+    const ctx = makeCtx({ appState: { workspaces: [] } });
+    const api = gitlabApi();
+    ctx.getApi = () => api;
+    const actions = createApiActions(ctx);
+    const item = { kind: "job", name: "test", state: "failure", rawStatus: "failed", projectId: 7, jobId: 9 };
+
+    await actions.gitlabRerunCheck("c:7:3", item as AnyApi);
+    await actions.gitlabCancelCheck("c:7:3", item as AnyApi);
+    expect(await actions.gitlabJobLog({ prKey: "c:7:3", jobId: 9 })).toEqual({ text: "log" });
+    await actions.gitlabOpenByReference({ reference: "group/project!3" });
+    expect(await actions.gitProviderForRemote({ remoteUrl: "https://gitlab.com/group/project.git" })).toEqual({
+      provider: "gitlab",
+      connectionId: "gl-1",
+    });
+
+    expect(api.rerunGitLabCheck).toHaveBeenCalledWith("c:7:3", item);
+    expect(api.cancelGitLabCheck).toHaveBeenCalledWith("c:7:3", item);
+    expect(api.readGitLabJobLog).toHaveBeenCalledWith({ prKey: "c:7:3", jobId: 9 });
+    expect(api.openGitLabPullRequestByReference).toHaveBeenCalledWith({ reference: "group/project!3" });
+  });
+
+  it("a failing action rejects so the caller can surface it, and adopts nothing", async () => {
+    const ctx = makeCtx({ appState: { workspaces: [] } });
+    const api = gitlabApi();
+    api.commentGitLabPullRequest.mockRejectedValueOnce(new Error("403 Forbidden"));
+    api.rerunGitLabCheck.mockRejectedValueOnce(new Error("pipeline not retryable"));
+    ctx.getApi = () => api;
+    const actions = createApiActions(ctx);
+
+    await expect(actions.gitlabComment({ kind: "general", prKey: "c:7:3", body: "x" })).rejects.toThrow(
+      "403 Forbidden",
+    );
+    await expect(actions.gitlabRerunCheck("c:7:3", {} as AnyApi)).rejects.toThrow("pipeline not retryable");
+    expect(ctx.payload.value).toEqual({ appState: { workspaces: [] } });
+  });
+
+  it("deleting a GitLab connection confirms with GitLab copy", async () => {
+    const api = gitlabApi();
+    const confirmInApp = vi.fn(async () => true);
+    const actions = makeProviderApiActions({ getApi: () => api as AnyApi, confirmInApp }, () => {}, "gitlab");
+    await actions.deleteConnection("gl-1");
+    expect(confirmInApp).toHaveBeenCalledWith(expect.objectContaining({ title: "Delete GitLab connection?" }));
+    expect(api.deleteGitLabConnection).toHaveBeenCalledWith("gl-1");
+  });
+
+  it("an unknown provider kind is an error, never Azure", () => {
+    expect(() =>
+      makeProviderApiActions(
+        { getApi: () => ({}) as AnyApi, confirmInApp: async () => true },
+        () => {},
+        "bitbucket" as AnyApi,
+      ),
+    ).toThrow("Unknown review provider");
+    expect(providerKindOf("azure-devops")).toBe("azure");
+    expect(providerKindOf("gitlab")).toBe("gitlab");
+    expect(providerIdOfKind("azure")).toBe("azure-devops");
+    expect(() => providerIdOfKind("nope" as AnyApi)).toThrow("Unknown review provider");
   });
 });

@@ -87,6 +87,57 @@ describe("native review-comment query", () => {
     expect(parsed.request?.target).toEqual({ kind: "github-issue-comment", commentId: "99" });
   });
 
+  test("accepts GitLab discussion and overview note targets only for the gitlab provider", () => {
+    const href = (kind: string, provider = "gitlab") =>
+      `https://app.test/?profileId=p1&reviewWorkspaceId=ws1&reviewProvider=${provider}&reviewConnectionId=gl1&reviewPrKey=gl1%3A7%3A3&reviewCommentKind=${kind}&reviewCommentId=501&reviewThreadId=abc123def456`;
+    expect(parseReviewCommentQuery(href("gitlab-discussion-note")).request?.target).toEqual({
+      kind: "gitlab-discussion-note",
+      discussionId: "abc123def456",
+      noteId: "501",
+    });
+    expect(parseReviewCommentQuery(href("gitlab-overview-note")).request?.target.kind).toBe("gitlab-overview-note");
+    // Kind pairs: a GitLab kind under another provider, or another provider's kind under gitlab, is dropped.
+    expect(parseReviewCommentQuery(href("gitlab-discussion-note", "github")).request).toBeNull();
+    expect(parseReviewCommentQuery(href("github-issue-comment")).request).toBeNull();
+    expect(parseReviewCommentQuery(href("azure-thread-comment")).request).toBeNull();
+    // A discussion note needs its discussion id.
+    expect(
+      parseReviewCommentQuery(href("gitlab-discussion-note").replace("&reviewThreadId=abc123def456", "")).request,
+    ).toBeNull();
+    // An unknown provider is not Azure.
+    expect(parseReviewCommentQuery(href("azure-thread-comment", "bitbucket")).request).toBeNull();
+  });
+
+  test("validates a GitLab request against integrations.gitlab connections and the review's provider", () => {
+    const gitlabPayload = {
+      appState: {
+        workspaces: [
+          { id: "ws1", profileId: "p1", review: { provider: "gitlab", connectionId: "gl1", prKey: "gl1:7:3" } },
+        ],
+        settings: { integrations: { gitlab: { connections: [{ id: "gl1", profileId: "p1" }] } } },
+      },
+    };
+    const request = parseReviewCommentQuery(
+      "https://app.test/?profileId=p1&reviewWorkspaceId=ws1&reviewProvider=gitlab&reviewConnectionId=gl1&reviewPrKey=gl1%3A7%3A3&reviewCommentKind=gitlab-overview-note&reviewCommentId=9&reviewThreadId=d1d1d1",
+    ).request;
+    expect(request).not.toBeNull();
+    if (!request) return;
+    expect(validateReviewCommentQuery(request, gitlabPayload, "p1")).toBe(true);
+    // The connection must be in the gitlab list, not borrowed from another provider's.
+    expect(
+      validateReviewCommentQuery(
+        request,
+        {
+          appState: {
+            ...gitlabPayload.appState,
+            settings: { integrations: { azureDevops: { connections: [{ id: "gl1", profileId: "p1" }] } } },
+          },
+        },
+        "p1",
+      ),
+    ).toBe(false);
+  });
+
   test("activates only after the saved scope validates, then queues focus after activation", async () => {
     const request = parseReviewCommentQuery(baseHref).request;
     expect(request).not.toBeNull();

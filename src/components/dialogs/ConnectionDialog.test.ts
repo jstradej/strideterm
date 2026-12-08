@@ -38,9 +38,9 @@ describe("ConnectionDialog — browseReviewRoot", () => {
   );
 });
 
-describe("ConnectionDialog — provider defaults to azure", () => {
+describe("ConnectionDialog — provider=azure", () => {
   test("renders the Azure DevOps header, Organization URL, Login/UPN, and Project filters", () => {
-    const wrapper = mount(ConnectionDialog);
+    const wrapper = mount(ConnectionDialog, { props: { provider: "azure" } });
     expect(wrapper.find(".eyebrow").text()).toBe("Azure DevOps");
     expect(wrapper.text()).toContain("Organization URL");
     expect(wrapper.text()).toContain("Login / UPN");
@@ -50,13 +50,14 @@ describe("ConnectionDialog — provider defaults to azure", () => {
   });
 
   test("Label/PollSeconds and filter rows use the two-col grid class", () => {
-    const wrapper = mount(ConnectionDialog);
+    const wrapper = mount(ConnectionDialog, { props: { provider: "azure" } });
     expect(wrapper.find(".grid.grid--two-col").exists()).toBe(true);
   });
 
   test("Test connection calls verifyAzureConnection and renders the project-chip verification panel", async () => {
     const verifyAzureConnection = vi.fn().mockResolvedValue({ projectCount: 2, projects: [{ name: "Alpha" }] });
     const wrapper = mount(ConnectionDialog, {
+      props: { provider: "azure" },
       global: { provide: { [apiKey]: { verifyAzureConnection } } },
     });
 
@@ -75,7 +76,7 @@ describe("ConnectionDialog — provider defaults to azure", () => {
 
   test("submitting builds the Azure-shaped payload (orgUrl/login/projectFilters, no hostUrl/ownerFilters)", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    const wrapper = mount(ConnectionDialog, { props: { onSave } });
+    const wrapper = mount(ConnectionDialog, { props: { provider: "azure", onSave } });
 
     await wrapper.find('input[placeholder="https://dev.azure.com/your-org"]').setValue("https://dev.azure.com/org");
     await wrapper.find('input[placeholder="me@company.com"]').setValue("me@company.com");
@@ -163,5 +164,133 @@ describe("ConnectionDialog — provider=github", () => {
     expect(payload).not.toHaveProperty("orgUrl");
     expect(payload).not.toHaveProperty("login");
     expect(payload).not.toHaveProperty("projectFilters");
+  });
+});
+
+describe("ConnectionDialog — provider=gitlab", () => {
+  function mountGitLab(props: Record<string, unknown> = {}, provide: Record<symbol, unknown> = {}) {
+    return mount(ConnectionDialog, { props: { provider: "gitlab", ...props }, global: { provide } });
+  }
+
+  test("renders the GitLab fields with the https://gitlab.com default and the scope hints", () => {
+    const wrapper = mountGitLab();
+    expect(wrapper.find(".eyebrow").text()).toBe("GitLab");
+    expect((wrapper.find('input[placeholder="https://gitlab.com"]').element as HTMLInputElement).value).toBe(
+      "https://gitlab.com",
+    );
+    const text = wrapper.text();
+    expect(text).toContain("self-managed");
+    expect(text).toContain("https://host/gitlab");
+    expect(text).toContain("read_api");
+    expect(text).toContain("write_repository");
+    expect(text).toContain("Project filters");
+    expect(text).toContain("SSH host");
+    expect(text).not.toContain("Login / UPN");
+    expect(text).not.toContain("Owner filters");
+    expect(text).not.toContain("Organization URL");
+  });
+
+  test("warns that a plain http: host sends the token in cleartext, and not for https", async () => {
+    const wrapper = mountGitLab();
+    expect(wrapper.find('[data-testid="gitlab-insecure-url"]').exists()).toBe(false);
+    await wrapper.find('input[placeholder="https://gitlab.com"]').setValue("http://gitlab.lan");
+    const warning = wrapper.get('[data-testid="gitlab-insecure-url"]');
+    expect(warning.text()).toContain("plain http");
+    expect(warning.text()).toContain("token");
+    await wrapper.find('input[placeholder="https://gitlab.com"]').setValue("https://gitlab.lan");
+    expect(wrapper.find('[data-testid="gitlab-insecure-url"]').exists()).toBe(false);
+  });
+
+  test("the token input is a password field and is never prefilled when editing", () => {
+    const wrapper = mountGitLab({
+      connection: { id: "gl-1", label: "Work", hostUrl: "https://git.example.com", pat: "glpat-secret" },
+    });
+    const pat = wrapper.find('input[type="password"]');
+    expect((pat.element as HTMLInputElement).value).toBe("");
+    expect(wrapper.text()).toContain("leave empty to keep current token");
+  });
+
+  test("Test connection calls verifyGitLabConnection and renders login, version, scopes, expiry and warnings", async () => {
+    const verifyGitLabConnection = vi.fn().mockResolvedValue({
+      login: "alice",
+      name: "Alice A",
+      isBot: true,
+      server: { version: "17.4.1", plan: "premium" },
+      tokenInfo: { scopes: ["read_api"], expiresAt: "2027-01-01" },
+      warnings: ["The token lacks the api scope: comments and merges will be refused."],
+    });
+    const wrapper = mountGitLab({}, { [apiKey]: { verifyGitLabConnection } });
+
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("Test connection"))!
+      .trigger("click");
+    await flushPromises();
+
+    expect(verifyGitLabConnection).toHaveBeenCalled();
+    const text = wrapper.text();
+    expect(text).toContain("alice");
+    expect(text).toContain("Alice A");
+    expect(text).toContain("GitLab 17.4.1");
+    expect(text).toContain("read_api");
+    expect(text).toContain("2027-01-01");
+    expect(text).toContain("bot user");
+    expect(text).toContain("lacks the api scope");
+  });
+
+  test("a failed verification shows the error inline", async () => {
+    const verifyGitLabConnection = vi.fn().mockRejectedValue(new Error("401 Unauthorized"));
+    const wrapper = mountGitLab({}, { [apiKey]: { verifyGitLabConnection } });
+
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("Test connection"))!
+      .trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("401 Unauthorized");
+  });
+
+  test("submitting builds the strict GitLab payload (no apiBaseUrl/tokenRef/login/orgUrl/ownerFilters)", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mountGitLab({ onSave });
+
+    await wrapper.find('input[placeholder="group/project, group/subgroup"]').setValue("acme/web, acme/api");
+    await wrapper.find('input[placeholder="gitlab-ssh.example.com"]').setValue("ssh.example.com");
+    await wrapper.find('input[type="password"]').setValue("glpat-token");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const payload = onSave.mock.calls[0][0];
+    expect(payload).toMatchObject({
+      hostUrl: "https://gitlab.com",
+      sshHost: "ssh.example.com",
+      projectFilters: ["acme/web", "acme/api"],
+      pat: "glpat-token",
+    });
+    for (const key of ["apiBaseUrl", "tokenRef", "login", "orgUrl", "ownerFilters", "repositoryFilters"])
+      expect(payload).not.toHaveProperty(key);
+  });
+
+  test("a rejecting save keeps the dialog open and shows the error", async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error("save failed"));
+    const wrapper = mountGitLab({ onSave });
+
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("save failed");
+    expect(wrapper.find('button[type="submit"]').attributes("disabled")).toBeUndefined();
+  });
+});
+
+describe("ConnectionDialog — unknown provider", () => {
+  test("fails instead of falling back to Azure DevOps", () => {
+    const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(() => mount(ConnectionDialog, { props: { provider: "gitea" as never } })).toThrow(
+      /Unknown connection provider/,
+    );
+    quiet.mockRestore();
   });
 });

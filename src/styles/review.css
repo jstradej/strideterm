@@ -220,6 +220,9 @@
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+  /* A GitLab subgroup path can be longer than a phone is wide; the chip stops at the row's edge (title has it all). */
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .azure-inbox__chip--counted {
@@ -1559,6 +1562,18 @@
   cursor: default;
 }
 
+/* A thumb needs a bigger target than the 14px glyph: re-run, cancel and "open on the server" get a 36px box. */
+@media (max-width: 768px), (pointer: coarse) {
+  .pipeline-item__rerun,
+  .pipeline-item__link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
 .pipeline-item__link {
   color: var(--accent);
   font-size: 14px;
@@ -1631,6 +1646,9 @@
   gap: 2px;
   padding: 6px 10px;
   align-content: start;
+  /* A long unbreakable word (a discussion id, a path) must wrap, not widen the card past a phone's screen. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Keep review comment actions compact — override the responsive grid */
@@ -1669,6 +1687,12 @@
 .review-comment-file--link:focus-visible {
   color: var(--accent);
   text-decoration: underline;
+}
+
+.review-immediate-note {
+  color: var(--muted);
+  font-size: 10px;
+  align-self: center;
 }
 
 .review-comment-stale {
@@ -2391,6 +2415,18 @@ details[open] > .review-tree-dir__label .review-tree-dir__icon::before {
   .azure-inbox {
     position: relative;
   }
+  /* Review decision / comment buttons: a thumb needs more than the desktop's 30px. */
+  .review-card .docker-card__actions .button {
+    min-height: 36px;
+  }
+  /* GitLab's open-by-link form (and the banners) sit above the content area: keep them clear of the two triggers. */
+  .azure-inbox__open-ref {
+    margin-top: 36px;
+  }
+  .azure-inbox__open-ref + .azure-inbox__content,
+  .azure-inbox__open-ref ~ .azure-inbox__content {
+    margin-top: 0;
+  }
 
   /* Header strip (32px) reserved for the two trigger buttons. The full
      toolbar pops over it when --menu-open or --tabs-menu-open. */
@@ -2799,4 +2835,154 @@ details[open] > .review-tree-dir__label .review-tree-dir__icon::before {
     box-shadow: none;
     padding: 0 4px;
   }
+}
+
+/* GitLab pipelines: stage sections and the plain-text job log */
+.pipelines-section__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 10px 0 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pipelines-section__hint {
+  color: var(--muted);
+  font-weight: 400;
+}
+.pipelines-fix {
+  padding: 6px 0;
+}
+.pipelines-fix__panel {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.pipelines-fix__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+/* The global `input { width: 100% }` and the uppercase `label span` would push the box to the middle of the row. */
+.pipelines-fix__row input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  padding: 0;
+}
+.pipelines-fix__row span {
+  min-width: 0;
+  font-size: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px) {
+  .pipelines-fix__row {
+    min-height: 40px;
+  }
+}
+
+.pipeline-log {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  min-width: 0;
+}
+.pipeline-log__text {
+  max-height: 320px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.04);
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.pipeline-log__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pipeline-log__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.review-repo-chip {
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-diff-badge {
+  margin-left: 6px;
+  font-size: 10px;
+  vertical-align: middle;
+}
+
+/* GitLab inbox: open a merge request by link / reference, and the connection facts */
+.azure-inbox__open-ref {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.azure-inbox__open-ref-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 12px;
+}
+.azure-inbox__partial {
+  padding: 6px 12px;
+  font-size: 12px;
+  background: rgba(255, 170, 0, 0.1);
+  border-bottom: 1px solid var(--border);
+}
+.azure-inbox__open-ref-connection {
+  flex: 0 1 200px;
+  min-width: 0;
+  font-size: 12px;
+}
+.azure-connection-facts {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.azure-connection-facts > div {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.azure-connection-facts dt {
+  flex: none;
+  min-width: 92px;
+}
+.azure-connection-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.azure-connection-warnings {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--danger-fg, var(--danger, #e53935));
 }

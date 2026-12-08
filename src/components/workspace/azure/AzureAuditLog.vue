@@ -10,7 +10,7 @@
         v-model="searchText"
         type="text"
         class="azure-audit-log__search"
-        placeholder="Search\u2026"
+        placeholder="Search…"
         @input="onSearchInput"
       />
       <button
@@ -66,7 +66,7 @@
           <tr>
             <th v-for="(col, ci) in columns" :key="col.key" @click="onHeaderClick(col.key)">
               <div class="azure-audit-log__th-inner">
-                <span>{{ col.label }}</span>
+                <span>{{ columnLabel(col) }}</span>
                 <span v-if="sortKey === col.key" class="azure-audit-log__sort-arrow">{{
                   sortDir === "asc" ? "\u25B2" : "\u25BC"
                 }}</span>
@@ -101,9 +101,7 @@
                 }}</span>
               </td>
               <td class="azure-audit-log__cell-project">
-                {{
-                  isGitHub ? (entry.owner ? `${entry.owner}/${entry.repository}` : "\u2014") : entry.project || "\u2014"
-                }}
+                {{ projectCell(entry) }}
               </td>
               <td>
                 <span v-if="entry.success" class="azure-audit-log__status-ok">{{ entry.statusCode || "OK" }}</span>
@@ -134,14 +132,8 @@
                     >
                     <span class="azure-audit-log__detail-label">URL</span>
                     <span class="azure-audit-log__detail-url">{{ entry.url }}</span>
-                    <span class="azure-audit-log__detail-label">{{ isGitHub ? "Repository" : "Organization" }}</span>
-                    <span>{{
-                      isGitHub
-                        ? entry.owner
-                          ? `${entry.owner}/${entry.repository}`
-                          : "\u2014"
-                        : entry.organization || "\u2014"
-                    }}</span>
+                    <span class="azure-audit-log__detail-label">{{ scopeLabel }}</span>
+                    <span>{{ scopeCell(entry) }}</span>
                     <span class="azure-audit-log__detail-label">Connection</span>
                     <span>{{ entry.connectionId || "\u2014" }}</span>
                     <template v-if="entry.errorMessage">
@@ -204,6 +196,7 @@ import CustomSelect from "../../common/CustomSelect.vue";
 import { downloadTextFile } from "../../../app/helpers.js";
 import { formatRelativeUntil } from "./azurePipelineFormat.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
+import { providerFromCredentialSystem, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
 
 const filterCategoryOptions = [
   { value: "", label: "All operations" },
@@ -232,7 +225,82 @@ const appStore = useAppStore();
 function getApi() {
   return appStore.getApi();
 }
-const isGitHub = computed(() => props.provider === "github");
+// How each provider's audit entries read. The record is exhaustive: a provider added to the registry fails
+// typecheck here. An unknown provider has none and the log says so instead of reading Azure's.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AuditEntry = Record<string, any>;
+interface AuditShape {
+  api: { query: string; stats: string };
+  /** Label of the "scope" detail row. */
+  scopeLabel: string;
+  /** Replaces the label of the `project` column, when the provider's entries name something else there. */
+  projectColumnLabel?: string;
+  /** Field the `project` column sorts by. */
+  projectSortField: string;
+  projectCell: (entry: AuditEntry) => string;
+  scopeCell: (entry: AuditEntry) => string;
+  exportColumns: () => string[];
+  /** The project / organization lines of a copied entry. */
+  copyScopeLines: (entry: AuditEntry) => string[];
+}
+const DASH = "\u2014";
+const ownerRepo = (entry: AuditEntry): string => (entry.owner ? `${entry.owner}/${entry.repository}` : DASH);
+const AUDIT_SHAPES: Record<ReviewProviderId, AuditShape> = {
+  "azure-devops": {
+    api: { query: "queryAzureAuditLog", stats: "getAzureAuditStats" },
+    scopeLabel: "Organization",
+    projectSortField: "project",
+    projectCell: (entry) => entry.project || DASH,
+    scopeCell: (entry) => entry.organization || DASH,
+    exportColumns: () => EXPORT_COLUMNS,
+    copyScopeLines: (entry) => [`Project: ${entry.project || "-"}`, `Organization: ${entry.organization || "-"}`],
+  },
+  github: {
+    api: { query: "queryGitHubAuditLog", stats: "getGitHubAuditStats" },
+    scopeLabel: "Repository",
+    projectSortField: "project",
+    projectCell: ownerRepo,
+    scopeCell: ownerRepo,
+    exportColumns: () => EXPORT_COLUMNS,
+    copyScopeLines: (entry) => [`Project: ${entry.project || "-"}`, `Organization: ${entry.organization || "-"}`],
+  },
+  gitlab: {
+    api: { query: "queryGitLabAuditLog", stats: "getGitLabAuditStats" },
+    scopeLabel: "Project / MR",
+    // GitLab entries name a project and a merge request in that column, and have no `project` field.
+    projectColumnLabel: "Project / MR",
+    projectSortField: "projectPath",
+    projectCell: (entry) => gitlabTarget(entry),
+    scopeCell: (entry) => gitlabTarget(entry),
+    exportColumns: () => GITLAB_EXPORT_COLUMNS,
+    copyScopeLines: (entry) => [`Project / MR: ${gitlabTarget(entry)}`],
+  },
+};
+// The prop uses the credential-system vocabulary (`azure` | `github` | `gitlab`).
+const providerId = computed(() => providerFromCredentialSystem(props.provider));
+const auditShape = computed(() => {
+  const id = providerId.value;
+  // eslint-disable-next-line security/detect-object-injection -- id is a registry id
+  return id ? AUDIT_SHAPES[id] : null;
+});
+const auditApi = computed(() => auditShape.value?.api ?? null);
+const scopeLabel = computed(() => auditShape.value?.scopeLabel ?? "Scope");
+
+function projectCell(entry: AuditEntry): string {
+  return auditShape.value?.projectCell(entry) ?? DASH;
+}
+
+function scopeCell(entry: AuditEntry): string {
+  return auditShape.value?.scopeCell(entry) ?? DASH;
+}
+
+// A GitLab call names its project by numeric id or by path, and a merge request by iid (`!42`).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function gitlabTarget(entry: Record<string, any>): string {
+  const project = entry.projectPath || entry.projectId;
+  if (!project) return DASH;
+  return entry.mrIid ? `${project}!${entry.mrIid}` : String(project);
+}
 
 const filterCategory = ref("");
 const filterSuccess = ref("");
@@ -264,6 +332,10 @@ const columns = reactive([
   { key: "userInitiated", label: "Source", width: 60, minWidth: 40 },
 ]);
 
+function columnLabel(col: { key: string; label: string }): string {
+  return (col.key === "project" && auditShape.value?.projectColumnLabel) || col.label;
+}
+
 // --- Sorting ---
 function toggleSort(key: string) {
   if (sortKey.value === key) {
@@ -278,8 +350,9 @@ const sortedEntries = computed(() => {
   const key = sortKey.value;
   const dir = sortDir.value === "asc" ? 1 : -1;
   return [...entries.value].sort((a, b) => {
-    let av = a[key];
-    let bv = b[key];
+    const field = key === "project" && auditShape.value ? auditShape.value.projectSortField : key;
+    let av = a[field];
+    let bv = b[field];
     if (av == null && bv == null) return 0;
     if (av == null) return 1;
     if (bv == null) return -1;
@@ -356,8 +429,7 @@ async function copyEntry(entry: Record<string, any>) {
     `Operation: ${entry.operation} (${entry.category})`,
     `Method: ${entry.method} ${entry.statusCode || ""}`,
     `URL: ${entry.url}`,
-    `Project: ${entry.project || "-"}`,
-    `Organization: ${entry.organization || "-"}`,
+    ...(auditShape.value?.copyScopeLines(entry) ?? []),
     `Connection: ${entry.connectionId || "-"}`,
     `Duration: ${entry.durationMs != null ? entry.durationMs + "ms" : "-"}`,
     `Source: ${entry.userInitiated ? "user" : "sync"}`,
@@ -404,14 +476,19 @@ function buildFilters(): Record<string, unknown> {
   return f;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function queryFnOf(): ((args: Record<string, unknown>) => Promise<any>) | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return auditApi.value ? (getApi() as any)[auditApi.value.query] : undefined;
+}
+
 async function loadEntries() {
   loading.value = true;
   entriesError.value = "";
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const queryFn: ((args: Record<string, unknown>) => Promise<any>) | undefined = isGitHub.value
-      ? getApi().queryGitHubAuditLog
-      : getApi().queryAzureAuditLog;
+    const queryFn = queryFnOf() as ((args: Record<string, unknown>) => Promise<any>) | undefined;
+    if (!queryFn) throw new Error(`The audit log is not available for the provider “${props.provider}”.`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result: any = await queryFn?.({
       ...buildFilters(),
@@ -433,9 +510,10 @@ async function loadEntries() {
 async function loadStats() {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const statsFn: ((args: Record<string, unknown>) => Promise<any>) | undefined = isGitHub.value
-      ? getApi().getGitHubAuditStats
-      : getApi().getAzureAuditStats;
+    const statsFn: ((args: Record<string, unknown>) => Promise<any>) | undefined = auditApi.value
+      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (getApi() as any)[auditApi.value.stats]
+      : undefined;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     stats.value = await (statsFn as any)?.(buildFilters());
   } catch {}
@@ -468,11 +546,21 @@ const EXPORT_COLUMNS = [
   "connectionId",
 ];
 
+// GitLab entries name the project by id or path and the merge request by iid instead of an Azure organization.
+const GITLAB_EXPORT_COLUMNS = [
+  ...EXPORT_COLUMNS.filter((c) => c !== "project" && c !== "organization"),
+  "projectId",
+  "projectPath",
+  "mrIid",
+  "requestId",
+];
+const exportColumns = () => auditShape.value?.exportColumns() ?? [];
+
 // Page through the audit query (capped at 500/page server-side) up to a sane
 // ceiling so a download reflects all matching entries, not just the visible page.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function fetchAllEntries(): Promise<Record<string, any>[]> {
-  const queryFn = isGitHub.value ? getApi().queryGitHubAuditLog : getApi().queryAzureAuditLog;
+  const queryFn = queryFnOf();
   if (!queryFn) return [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const out: Record<string, any>[] = [];
@@ -497,8 +585,12 @@ function toCsv(rows: Record<string, any>[]): string {
     const s = v == null ? "" : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const header = EXPORT_COLUMNS.join(",");
-  const lines = rows.map((r) => EXPORT_COLUMNS.map((c) => esc(r[c])).join(","));
+  const header = exportColumns().join(",");
+  const lines = rows.map((r) =>
+    exportColumns()
+      .map((c) => esc(r[c]))
+      .join(","),
+  );
   return [header, ...lines].join("\n");
 }
 
@@ -507,7 +599,7 @@ async function exportLog(format: "csv" | "json"): Promise<void> {
   exporting.value = true;
   try {
     const rows = await fetchAllEntries();
-    const provider = isGitHub.value ? "github" : "azure";
+    const provider = props.provider;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     if (format === "csv") {
       downloadTextFile(`${provider}-audit-log-${stamp}.csv`, toCsv(rows), "text/csv;charset=utf-8");

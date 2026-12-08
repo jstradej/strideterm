@@ -1,0 +1,20 @@
+{
+  "id": "gitlab",
+  "name": "GitLab",
+  "version": "1.0.0",
+  "description": "GitLab merge request inbox and code review integration.",
+  "author": "strIDEterm",
+  "license": "MIT",
+  "icon": "GL",
+  "color": "#FC6D26",
+  "kind": "gitlab",
+  "workspaceDefaults": {
+    "name": "GitLab",
+    "icon": "GL",
+    "color": "#FC6D26",
+    "kind": "gitlab",
+    "notes": "GitLab inbox",
+    "panels": []
+  },
+  "capabilities": []
+}

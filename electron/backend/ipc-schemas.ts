@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { reviewGitConfirmationSchema, reviewGitOperationKindSchema } from "../shared/review-git-events.js";
+import {
+  reviewGitConfirmationSchema,
+  reviewGitOperationKindSchema,
+  reviewGitReviewInputSchema,
+} from "../shared/review-git-events.js";
 import { EFFORT_LEVELS, MODEL_ID_MAX_LENGTH, MODEL_ID_RULE, isValidModelId } from "../shared/agent-provider-catalog.js";
 import { JIRA_SMART_FILTER_IDS } from "../shared/jira-smart-filters.js";
 import { REMOTE_CWD_MAX_LENGTH } from "../shared/ssh-remote-cwd.js";
@@ -11,6 +15,7 @@ import {
   JIRA_SAFE_ERROR_CODES,
   JIRA_WRITE_SAFE_CODE_PATTERN,
 } from "../shared/jira-error-codes.js";
+import { REVIEW_WORKSPACE_KINDS } from "../shared/review-providers.js";
 import { reviewPrActionSchema, reviewPrActionOptionsSchema } from "../shared/review-pr-actions.js";
 export { remoteSessionRevokeSchema } from "../shared/remote-access.js";
 
@@ -346,7 +351,7 @@ export const jiraRepoBindingPreferenceDtoSchema = z
     profileId: nonEmptyString.max(128),
     jiraConnectionId: nonEmptyString.max(128),
     projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{0,19}$/),
-    provider: z.enum(["azure", "github"]),
+    provider: z.enum(REVIEW_WORKSPACE_KINDS),
     connectionId: nonEmptyString.max(128),
     repoId: nonEmptyString.max(255),
     projectId: z.string().max(255).optional(),
@@ -1305,6 +1310,23 @@ export const reviewBridgeDraftSchema = z
   .passthrough();
 export type ReviewBridgeDraft = z.infer<typeof reviewBridgeDraftSchema>;
 
+const gitLabLineNumber = z.number().int().positive();
+export const gitLabDraftAnchorSchema = z
+  .object({
+    v: z.literal(2).optional(),
+    provider: z.literal("gitlab").optional(),
+    baseSha: z.string().max(100).optional(),
+    startSha: z.string().max(100).optional(),
+    headSha: z.string().max(100).optional(),
+    oldPath: z.string().min(1).max(4096),
+    newPath: z.string().min(1).max(4096),
+    oldLine: gitLabLineNumber.optional(),
+    newLine: gitLabLineNumber.optional(),
+    lineRange: z.object({ startLine: gitLabLineNumber, endLine: gitLabLineNumber }).strict().optional(),
+    side: z.enum(["left", "right"]),
+  })
+  .strict();
+
 export const reviewBridgeDraftCommentSchema = z.object({
   prKey: nonEmptyString,
   body: z.string().min(1),
@@ -1314,7 +1336,16 @@ export const reviewBridgeDraftCommentSchema = z.object({
   lineSide: z.enum(["old", "new"]).optional(),
   priority: z.string().optional(),
   authorAgent: z.string().optional(),
-  threadId: z.number().int().nullable().optional(),
+  /** A number for Azure DevOps / GitHub threads, GitLab's opaque string discussion id for a reply draft. */
+  threadId: z
+    .union([z.number().int(), z.string().trim().min(1).max(200)])
+    .nullable()
+    .optional(),
+  /**
+   * GitLab inline anchor (`GitLabDraftAnchor` v2). The backend re-resolves it against the newest diff version and
+   * fills the SHAs itself, so only the location fields are read; a client-supplied SHA is ignored.
+   */
+  anchor: gitLabDraftAnchorSchema.optional(),
   autoQueue: z.boolean().optional(),
 });
 export type ReviewBridgeDraftComment = z.infer<typeof reviewBridgeDraftCommentSchema>;
@@ -1360,6 +1391,7 @@ export const reviewGitStartSchema = z
     workspaceId: nonEmptyString,
     idempotencyKey: z.string().trim().min(8).max(100).optional(),
     confirmation: reviewGitConfirmationSchema.optional(),
+    review: reviewGitReviewInputSchema.optional(),
   })
   .strict();
 export type ReviewGitStart = z.infer<typeof reviewGitStartSchema>;
@@ -1886,6 +1918,17 @@ export const startReviewAgentPreparationSchema = z.discriminatedUnion("provider"
       idempotencyKey: nonEmptyString,
     })
     .strict(),
+  z
+    .object({
+      parentWorkspaceId: nonEmptyString,
+      provider: z.literal("gitlab"),
+      connectionId: nonEmptyString,
+      /** Numeric GitLab project id (the one inside the prKey). */
+      projectId: nonEmptyString,
+      panelId: nonEmptyString,
+      idempotencyKey: nonEmptyString,
+    })
+    .strict(),
 ]);
 export type StartReviewAgentPreparation = z.infer<typeof startReviewAgentPreparationSchema>;
 export const reviewAgentPreparationStopSchema = z
@@ -2056,6 +2099,146 @@ export const githubQuickFixCreateSchema = z.object({
 });
 export type GithubQuickFixCreate = z.infer<typeof githubQuickFixCreateSchema>;
 
+/**
+ * GitLab connection payload. Strict on purpose: `apiBaseUrl` is derived by the backend from `hostUrl`
+ * and `tokenRef` from the connection id, so a request may carry neither (plan §2.6).
+ */
+export const gitlabConnectionSchema = z
+  .object({
+    id: z.string().optional(),
+    label: z.string().optional(),
+    enabled: z.boolean().optional(),
+    hostUrl: z.string().optional(),
+    pat: z.string().optional(),
+    sshHost: z.string().optional(),
+    projectFilters: z.array(z.string()).optional(),
+    pollSeconds: z.number().int().positive().optional(),
+    reviewRoot: z.string().optional(),
+    /** Owning profile — validated against the caller viewer's profile in saveGitLabConnection. */
+    profileId: z.string().optional(),
+  })
+  .strict();
+export type GitLabConnectionPayload = z.infer<typeof gitlabConnectionSchema>;
+
+const gitlabAnchorSchema = z
+  .object({
+    oldPath: z.string().min(1),
+    newPath: z.string().min(1),
+    side: z.enum(["left", "right"]),
+    oldLine: z.number().int().positive().optional(),
+    newLine: z.number().int().positive().optional(),
+    lineRange: z
+      .object({ startLine: z.number().int().positive(), endLine: z.number().int().positive() })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+/** Matches `GitLabCommentInput` in shared/gitlab-types.ts. */
+export const gitlabCommentSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("general"), prKey: nonEmptyString, body: z.string().min(1) }).strict(),
+  z
+    .object({ kind: z.literal("inline"), prKey: nonEmptyString, body: z.string().min(1), anchor: gitlabAnchorSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal("reply"), prKey: nonEmptyString, body: z.string().min(1), discussionId: nonEmptyString })
+    .strict(),
+]);
+export type GitLabComment = z.infer<typeof gitlabCommentSchema>;
+
+export const gitlabThreadStatusSchema = z
+  .object({ prKey: nonEmptyString, discussionId: nonEmptyString, resolved: z.boolean() })
+  .strict();
+export type GitLabThreadStatus = z.infer<typeof gitlabThreadStatusSchema>;
+
+/** Open a merge request by URL or `group/project!iid`; `connectionId` is optional (the runtime picks the caller profile's matching connection). */
+export const gitlabOpenByReferenceSchema = z
+  .object({
+    reference: nonEmptyString.max(2048),
+    connectionId: z.string().optional(),
+    workspaceId: z.string().optional(),
+    forceReview: z.boolean().optional(),
+  })
+  .strict();
+export type GitLabOpenByReference = z.infer<typeof gitlabOpenByReferenceSchema>;
+
+export const gitlabReviewDecisionSchema = z
+  .object({
+    prKey: nonEmptyString,
+    decision: z.enum(["approve", "unapprove", "request_changes", "reviewed"]),
+    expectedSha: nonEmptyString,
+  })
+  .strict();
+export type GitLabReviewDecisionPayload = z.infer<typeof gitlabReviewDecisionSchema>;
+
+export const gitlabJobLogSchema = z
+  .object({
+    prKey: nonEmptyString,
+    jobId: z.number().int().positive(),
+    projectId: z.number().int().positive().optional(),
+    maxBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(4 * 1024 * 1024)
+      .optional(),
+  })
+  .strict();
+export type GitLabJobLogPayload = z.infer<typeof gitlabJobLogSchema>;
+
+export const gitlabAuditLogQuerySchema = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
+  category: z.string().optional(),
+  connectionId: z.string().optional(),
+  success: z.boolean().optional(),
+  operation: z.string().optional(),
+  userInitiated: z.boolean().optional(),
+  search: z.string().optional(),
+  limit: z.number().int().positive().optional(),
+  offset: z.number().int().min(0).optional(),
+});
+export type GitLabAuditLogQuery = z.infer<typeof gitlabAuditLogQuerySchema>;
+
+export const gitlabAuditLogStatsSchema = z.object({
+  from: z.string().optional(),
+  connectionId: z.string().optional(),
+});
+export type GitLabAuditLogStats = z.infer<typeof gitlabAuditLogStatsSchema>;
+
+/** A bare GitLab connection id or prKey (delete-connection, pull-request/seen): a non-empty string, nothing else. */
+export const gitlabIdSchema = nonEmptyString.max(512);
+
+export const gitlabQuickFixListReposSchema = z.object({
+  connectionId: nonEmptyString,
+  search: z.string().max(256).optional(),
+});
+export type GitLabQuickFixListRepos = z.infer<typeof gitlabQuickFixListReposSchema>;
+
+export const gitlabQuickFixListBranchesSchema = z.object({
+  connectionId: nonEmptyString,
+  projectId: nonEmptyString,
+});
+export type GitLabQuickFixListBranches = z.infer<typeof gitlabQuickFixListBranchesSchema>;
+
+export const gitlabQuickFixCreateSchema = z.object({
+  connectionId: nonEmptyString,
+  projectId: nonEmptyString,
+  /** `path_with_namespace`. */
+  projectPath: nonEmptyString,
+  remoteUrl: nonEmptyString,
+  baseBranch: nonEmptyString,
+  newBranchName: nonEmptyString,
+  jiraIssueRef: quickFixJiraIssueRefSchema.optional(),
+});
+export type GitLabQuickFixCreate = z.infer<typeof gitlabQuickFixCreateSchema>;
+
+/** Provider-neutral lookup of the review provider + connection that owns a git remote (profile-filtered by the runtime). */
+export const gitProviderForRemoteSchema = z
+  .object({ workspaceId: z.string().optional(), remoteUrl: nonEmptyString })
+  .strict();
+export type GitProviderForRemote = z.infer<typeof gitProviderForRemoteSchema>;
+
 export const providerConfigSchema = z.object({
   providerId: z.enum(["claude", "codex", "gemini", "copilot", "opencode"]),
   model: z.string().trim().max(MODEL_ID_MAX_LENGTH).refine(isValidModelId, MODEL_ID_RULE),
@@ -2101,7 +2284,7 @@ export const taskWorkspaceCreateSchema = z.object({
   jiraPreparedContext: z.object({ token: nonEmptyString, hash: nonEmptyString }).optional(),
   repoBinding: z
     .object({
-      provider: z.enum(["azure", "github"]),
+      provider: z.enum(REVIEW_WORKSPACE_KINDS),
       connectionId: nonEmptyString,
       repoId: nonEmptyString,
       projectId: nonEmptyString.optional(),
@@ -2127,7 +2310,7 @@ export const jiraTaskContextPrepareSchema = z.object({
     .min(1)
     .max(20),
   repo: z.object({
-    provider: z.enum(["azure", "github"]),
+    provider: z.enum(REVIEW_WORKSPACE_KINDS),
     connectionId: nonEmptyString,
     repoId: nonEmptyString,
     projectId: nonEmptyString.optional(),
@@ -2282,11 +2465,16 @@ export type NotificationShow = z.infer<typeof notificationShowSchema>;
 export const rerunCheckSchema = z.object({
   prKey: nonEmptyString,
   checkItem: z.object({
-    id: z.string(),
+    /** Azure / GitHub check ids; a GitLab check item is identified by kind + jobId / pipelineId / projectId and carries none. */
+    id: z.string().optional(),
     kind: z.string(),
     evaluationId: z.string().nullable().optional(),
     checkSuiteId: z.union([z.string(), z.number()]).nullable().optional(),
     name: z.string().optional(),
+    /** GitLab: job / pipeline / project the check item belongs to (the backend re-verifies them against the MR). */
+    jobId: z.number().int().positive().optional(),
+    pipelineId: z.number().int().positive().optional(),
+    projectId: z.number().int().positive().optional(),
   }),
 });
 export type RerunCheck = z.infer<typeof rerunCheckSchema>;

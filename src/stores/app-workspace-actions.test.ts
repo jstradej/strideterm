@@ -1442,3 +1442,86 @@ describe("createWorkspaceActions.closeTab for a saved Jira view", () => {
     expect(saveJiraWorkspaceView).not.toHaveBeenCalled();
   });
 });
+
+describe("GitLab in the workspace actions", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.clear();
+  });
+
+  function report(operation: OperationFinished): AnyApi {
+    const { ctx } = makeCtx({ appState: { workspaces: [] }, operations: { lastResults: [] } });
+    createWorkspaceActions(ctx).reportOperationFinished(operation);
+    return useNotificationStore().sessions.flatMap((session: AnyApi) => session.events)[0];
+  }
+
+  it("names GitLab in a merge request action outcome", () => {
+    const entry = report({
+      operationId: "op-gl-pr",
+      kind: "review-pr-action",
+      profileId: "profile-a",
+      workspaceId: "ws-a",
+      finishedAt: new Date().toISOString(),
+      result: reviewPrActionOutcomeSchema.parse({
+        provider: "gitlab",
+        prKey: "conn:7:3",
+        action: "merge",
+        status: "stale",
+        message: "The source SHA changed while waiting for approval.",
+      }),
+    });
+    expect(entry.body).toContain("GitLab pull request conn:7:3");
+  });
+
+  it("names GitLab when a review agent starts, and shows an unknown provider verbatim instead of Azure", () => {
+    const started = (provider: string) =>
+      report({
+        operationId: `op-review-${provider}`,
+        kind: "review.start",
+        profileId: "profile-a",
+        workspaceId: "ws-a",
+        finishedAt: new Date().toISOString(),
+        result: { provider, pullRequestNumber: 3, agent: "Claude" },
+      } as unknown as OperationFinished);
+    expect(started("gitlab").body).toContain("basic review of GitLab #3");
+    expect(started("bitbucket").body).toContain("basic review of bitbucket #3");
+    expect(started("bitbucket").body).not.toContain("Azure");
+  });
+
+  it("closing a GitLab inbox tab does nothing: the inbox is the workspace's only tab", () => {
+    const { ctx } = makeCtx({ appState: { workspaces: [] } });
+    createWorkspaceActions(ctx).closeTab("gitlab:ws-gl");
+    expect(ctx.hiddenViewIds.value.has("gitlab:ws-gl")).toBe(false);
+    expect(ctx.overlay.value).toBeNull();
+  });
+
+  it("detaching a review clears the provider-named note for every provider, but keeps a user note", async () => {
+    const run = async (notes: string) => {
+      const saveWorkspace = vi.fn(async (w: AnyApi) => ({ appState: { workspaces: [w] } }));
+      const { ctx } = makeCtx(
+        {
+          appState: {
+            workspaces: [{ id: "ws-gl", name: "MR", notes, review: { provider: "gitlab", prKey: "c:7:3" } }],
+          },
+        },
+        { saveWorkspace },
+      );
+      await createWorkspaceActions(ctx).detachWorkspaceReview("ws-gl");
+      return saveWorkspace.mock.calls[0][0];
+    };
+    expect((await run("GitLab review workspace for group/project !3")).notes).toBe("");
+    expect((await run("GitHub review workspace for a/b #1")).notes).toBe("");
+    expect((await run("Azure DevOps review workspace for p/r !1")).notes).toBe("");
+    expect((await run("my own notes")).notes).toBe("my own notes");
+  });
+
+  it("quickAddTab is a no-op in a GitLab inbox workspace", async () => {
+    const saveWorkspace = vi.fn();
+    const { ctx } = makeCtx(
+      { appState: { workspaces: [] }, workspace: { workspace: { id: "gl", kind: "gitlab", panels: [] } } },
+      { saveWorkspace },
+    );
+    await createWorkspaceActions(ctx).quickAddTab();
+    expect(saveWorkspace).not.toHaveBeenCalled();
+  });
+});

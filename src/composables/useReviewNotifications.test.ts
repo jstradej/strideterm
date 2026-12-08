@@ -455,3 +455,60 @@ describe("useReviewNotifications — profile scoping", () => {
     wrapper.unmount();
   });
 });
+
+describe("useReviewNotifications — GitLab", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.clear();
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "slot1" } };
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-01-01T00:00:00Z"));
+  });
+
+  test("surfaces gitlab review activity with the provider stamped, scoped by integrations.gitlab", async () => {
+    const appStore = useAppStore();
+    const base = buildPayload();
+    base.appState.settings.integrations.gitlab = {
+      connections: [
+        { id: "gl-a", profileId: "p1" },
+        { id: "gl-b", profileId: "p2" },
+      ],
+    };
+    appStore.payload = base;
+    const notifStore = useNotificationStore();
+    const { wrapper } = mountHarness();
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+
+    appStore.payload = {
+      ...base,
+      gitlab: {
+        reviewActivity: [
+          { id: "gl-ev-1", kind: "pr-new-comment", connectionId: "gl-a", prKey: "gl-a:7:3", title: "mine", body: "" },
+          { id: "gl-ev-2", kind: "pr-new-comment", connectionId: "gl-b", prKey: "gl-b:7:4", title: "theirs", body: "" },
+        ],
+      },
+    };
+    await nextTick();
+    await flushPromises();
+
+    const titles = notifStore.sessions.map((s) => s.events[0].title);
+    expect(titles).toContain("mine");
+    expect(titles).not.toContain("theirs");
+    expect(notifStore.sessions.find((s) => s.events[0].title === "mine")?.meta).toMatchObject({
+      provider: "gitlab",
+      profileId: "p1",
+    });
+    wrapper.unmount();
+  });
+
+  test("a payload without a gitlab slice (older host) raises nothing and does not throw", async () => {
+    const appStore = useAppStore();
+    const payload = buildPayload();
+    delete payload.gitlab;
+    appStore.payload = payload;
+    const { wrapper } = mountHarness();
+    await nextTick();
+    expect(useNotificationStore().sessions).toHaveLength(0);
+    wrapper.unmount();
+  });
+});

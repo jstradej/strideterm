@@ -232,7 +232,7 @@ describe("WorkspaceHero — running-agent chip placement", () => {
     (window as any).strideterm = { startupFlags: { windowId: "win-test" } };
   });
 
-  for (const kind of ["terminal", "azure", "github"]) {
+  for (const kind of ["terminal", "azure", "github", "gitlab"]) {
     it(`renders the chip in the ${kind} hero branch, outside workspace-meta__stats`, () => {
       const appStore = useAppStore();
       appStore.payload = payloadWithRunningAgent(kind);
@@ -245,6 +245,21 @@ describe("WorkspaceHero — running-agent chip placement", () => {
       wrapper.unmount();
     });
   }
+
+  it.each([
+    ["azure", "Azure", "pull request"],
+    ["github", "GitHub", "pull request"],
+    ["gitlab", "GitLab", "merge request"],
+  ])("the %s hero names its provider and what it calls a change request", (kind, shortLabel, noun) => {
+    const appStore = useAppStore();
+    appStore.payload = payloadWithRunningAgent(kind);
+    const wrapper = mountHeroWithChip();
+
+    const chip = wrapper.findAll(".workspace-meta__stats .workspace-chip").find((c) => c.text().includes("inbox"));
+    expect(chip?.text()).toContain(shortLabel);
+    expect(chip?.attributes("title")).toContain(noun);
+    wrapper.unmount();
+  });
 
   it("survives the compact/mobile rule that hides workspace-meta__stats", () => {
     const appStore = useAppStore();

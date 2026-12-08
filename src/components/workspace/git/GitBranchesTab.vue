@@ -263,7 +263,8 @@
               :head="branchList.current"
               :busy="!!gitUi.busyAction"
               :is-dirty="isDirty"
-              :can-create-pr="hasAzureConnection"
+              :can-create-pr="!!reviewProvider"
+              :pr-noun="prNoun"
               :multi-selected-refs="multiSelectedRefs"
               @select="onSelectRef"
               @multi-toggle="onMultiToggleRef"
@@ -515,7 +516,8 @@
         :busy="!!gitUi.busyAction"
         :is-dirty="isDirty"
         :compact="true"
-        :can-create-pr="hasAzureConnection"
+        :can-create-pr="!!reviewProvider"
+        :pr-noun="prNoun"
         @select="onMobileSelectRef"
         @checkout="onCheckout"
         @checkout-remote="onCheckoutRemote"
@@ -681,6 +683,7 @@ import GitDiffStat from "./GitDiffStat.vue";
 import { isRemoteRef, resolveBaseRef } from "./base-ref.js";
 import { buildBranchForest, type BranchForestNode } from "./branch-forest.js";
 import { submitPullRequest } from "./pull-request-submit.js";
+import { REVIEW_PROVIDERS, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
 import { useBranchActions } from "./branch-actions.js";
 import { clampGitPaneSizes, getGitPaneSizes } from "./git-pane-sizing.js";
 
@@ -699,7 +702,10 @@ const props = withDefaults(
     gitUi: Record<string, any>;
     activeRootPath?: string;
     profileId?: string;
-    hasAzureConnection?: boolean;
+    /** The review provider that owns this repo's remote (registry id); `null` when no connection matches. */
+    reviewProvider?: ReviewProviderId | null;
+    /** The connection of that provider found for the remote. */
+    reviewConnectionId?: string;
     activeConnectionId?: string;
     baseBranch?: string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -711,7 +717,8 @@ const props = withDefaults(
   {
     activeRootPath: "",
     profileId: "default",
-    hasAzureConnection: false,
+    reviewProvider: null,
+    reviewConnectionId: "",
     activeConnectionId: "",
     baseBranch: "",
     compare: () => ({}),
@@ -722,6 +729,9 @@ const props = withDefaults(
 );
 
 const appStore = useAppStore();
+// What the remote's provider calls a change request; "pull request" until a provider is known.
+const prNoun = computed(() => (props.reviewProvider ? REVIEW_PROVIDERS[props.reviewProvider].prNoun : "pull request"));
+const prNounShort = computed(() => (props.reviewProvider ? REVIEW_PROVIDERS[props.reviewProvider].prNounShort : "PR"));
 const gitUiStore = useGitUiStore();
 const { isMobile } = useIsNarrow();
 const gitPanesRoot = ref<HTMLElement | null>(null);
@@ -2123,7 +2133,8 @@ const { ctxMenu, onCommitContextMenu, onMenuPick } = useCommitContextMenu({
   head,
   multiSelected,
   snapshot: computed(() => props.snapshot),
-  hasAzureConnection: computed(() => !!props.hasAzureConnection),
+  hasReviewProvider: computed(() => !!props.reviewProvider),
+  prNoun,
   currentBranch: computed(() => branchList.value.current),
   gitUiStore,
   appStore,
@@ -2188,68 +2199,80 @@ useContextMenu({
 // dialog as the commit menu, just with the chosen branch ref as source.
 // Strips the remote prefix only when the ref matches an actual remote-tracking
 // branch — "feature/login" must NOT be turned into "login".
-function onCreatePrForBranch(branchRef: string) {
+async function onCreatePrForBranch(branchRef: string) {
   const remoteHit = branchList.value.remotes.find((r) => r.name === branchRef);
   const sourceBranch = remoteHit ? remoteHit.shortName : branchRef;
-  openCreatePullRequestDialog(sourceBranch);
+  await openCreatePullRequestDialog(sourceBranch);
 }
 
 // Build & open the CreatePullRequestDialog. Closes over the local notification
 // store so backend failures are surfaced both as inline dialog errors AND as a
 // top-level toast — the user can dismiss the dialog and still see what broke.
-function openCreatePullRequestDialog(sourceBranchOverride = "") {
+async function openCreatePullRequestDialog(sourceBranchOverride = ""): Promise<void> {
   const sourceBranch = sourceBranchOverride || String(props.snapshot?.branch || branchList.value.current || "");
   if (!sourceBranch) {
-    void showToast("Cannot create PR — current branch is unknown.", "error");
+    await showToast(`Cannot create ${prNoun.value} — current branch is unknown.`, "error");
     return;
   }
   // The provider opens the PR from the branch on the remote: refuse here instead of letting it answer with
   // "the source branch no longer exists" (Azure TF401398) or silently leaving unpushed commits out.
   const local = branchList.value.local.find((branch) => branch.name === sourceBranch);
   if (local && !branchList.value.remotes.some((branch) => branch.shortName === sourceBranch)) {
-    void showToast(
-      `Publish ${sourceBranch} first — it is not on the remote yet, so no PR can be opened from it.`,
+    await showToast(
+      `Publish ${sourceBranch} first — it is not on the remote yet, so no ${prNounShort.value} can be opened from it.`,
       "error",
     );
     return;
   }
   if (local?.upstream && local.ahead > 0) {
-    void showToast(
-      `Push ${sourceBranch} first — ${local.ahead} commit${local.ahead === 1 ? " is" : "s are"} not on the remote yet and would be left out of the PR.`,
+    await showToast(
+      `Push ${sourceBranch} first — ${local.ahead} commit${local.ahead === 1 ? " is" : "s are"} not on the remote yet and would be left out of the ${prNounShort.value}.`,
       "error",
     );
     return;
   }
-  // Kick off branch list fetch immediately; dialog binds to gitUi.remoteBranches.
-  if (!props.gitUi.remoteBranches?.length) {
-    void gitUiStore.azureListRemoteBranches(props.workspaceId);
+  const provider = props.reviewProvider;
+  if (!provider) {
+    await showToast("Cannot create a change request — no connection matches this repository's remote.", "error");
+    return;
   }
   // Target: prefer the symbolic default branch (origin/HEAD) — that's the
   // remote's authoritative "where PRs go". Falls back to the heuristic
   // baseBranch from inspectWorkspace when no symbolic default is configured.
   const defaultTargetBranch = branchList.value.defaultBranch || props.baseBranch || "";
+  // The dialog's props are a snapshot taken here, so the branch list and the fork targets that arrive after the
+  // load are pushed into the open dialog by `loadDialogBranches`.
+  const needsLoad = !props.gitUi.remoteBranches?.length;
+  const loading = needsLoad ? loadDialogBranches(provider) : Promise.resolve();
   appStore.openDialog("CreatePullRequestDialog", {
     workspaceId: props.workspaceId,
     sourceBranch,
     defaultTargetBranch,
     remoteBranches: props.gitUi.remoteBranches || [],
     loadingBranches: !!props.gitUi.remoteBranchesLoading,
-    provider: "azure",
+    provider,
+    targetProjects: props.gitUi.remoteTargetProjects || [],
     onCancel: () => appStore.closeDialog(),
-    onRefreshBranches: () => {
-      void gitUiStore.azureListRemoteBranches(props.workspaceId);
-    },
-    onSubmit: async (payload: { title: string; description: string; targetBranch: string; isDraft: boolean }) => {
+    onRefreshBranches: () => loadDialogBranches(provider),
+    onSubmit: async (payload: {
+      title: string;
+      description: string;
+      targetBranch: string;
+      isDraft: boolean;
+      targetProjectId?: string;
+    }) => {
       const result = await submitPullRequest(
         gitUiStore,
         props.workspaceId,
+        provider,
         {
           title: payload.title,
           description: payload.description,
           sourceBranch,
           targetBranch: payload.targetBranch,
           isDraft: payload.isDraft,
-          connectionId: props.activeConnectionId || "",
+          connectionId: props.reviewConnectionId || props.activeConnectionId || "",
+          ...(payload.targetProjectId ? { targetProjectId: payload.targetProjectId } : {}),
         },
         props.gitUi,
       );
@@ -2263,12 +2286,28 @@ function openCreatePullRequestDialog(sourceBranchOverride = "") {
       await showToast(result.summary + (result.url ? " Open in browser:" : ""), "success", result.url);
     },
   });
+  await loading;
+}
+
+// Loads the remote branches (and GitLab fork targets), then hands them to the Create dialog when it is still the top
+// layer. A failed load is a toast (the store keeps the message in `remoteBranchesError`), not a silent empty list.
+async function loadDialogBranches(provider: ReviewProviderId): Promise<void> {
+  await gitUiStore.listRemoteBranches(props.workspaceId, provider);
+  if (appStore.dialogLayers.at(-1)?.name === "CreatePullRequestDialog") {
+    appStore.updateTopDialogProps({
+      remoteBranches: props.gitUi.remoteBranches || [],
+      loadingBranches: !!props.gitUi.remoteBranchesLoading,
+      targetProjects: props.gitUi.remoteTargetProjects || [],
+    });
+  }
+  if (props.gitUi.remoteBranchesError) await showToast(props.gitUi.remoteBranchesError, "error");
 }
 
 async function showToast(body: string, kind: "info" | "error" | "success" = "info", url = "") {
   try {
     const notifStore = (await import("../../../stores/notifications.js")).useNotificationStore();
-    const title = kind === "error" ? "Pull request failed" : kind === "success" ? "Pull request created" : "Git";
+    const noun = prNoun.value.charAt(0).toUpperCase() + prNoun.value.slice(1);
+    const title = kind === "error" ? `${noun} failed` : kind === "success" ? `${noun} created` : "Git";
     const bodyWithUrl = url ? `${body} ${url}` : body;
     if (kind === "error") {
       notifStore.showError(title, bodyWithUrl, { workspaceId: props.workspaceId });

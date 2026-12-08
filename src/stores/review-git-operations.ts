@@ -4,6 +4,7 @@ import {
   reviewGitOperationEventSchema,
   type ReviewGitOperationEvent,
   type ReviewGitOperationKind,
+  type ReviewGitReviewInput,
 } from "../../electron/shared/review-git-events.js";
 import type { CallableTransport, Transport } from "../transport.js";
 import { useNotificationStore } from "./notifications.js";
@@ -276,6 +277,7 @@ export function createReviewGitOperations(ctx: ReviewGitOperationsCtx) {
     kind: ReviewGitOperationKind,
     workspaceId: string,
     confirmation?: { proposalId: string; facts?: ReviewGitProposalView["facts"] },
+    review?: ReviewGitReviewInput,
   ): Promise<ReviewGitOutcome> {
     const api = ctx.getApi() as CallableTransport;
     const startKeyScope = JSON.stringify([
@@ -284,6 +286,7 @@ export function createReviewGitOperations(ctx: ReviewGitOperationsCtx) {
       kind,
       confirmation?.proposalId || null,
       confirmation?.facts || null,
+      review || null,
     ]);
     let idempotencyKey = startKeys.get(startKeyScope);
     if (!idempotencyKey) {
@@ -298,6 +301,7 @@ export function createReviewGitOperations(ctx: ReviewGitOperationsCtx) {
         workspaceId,
         idempotencyKey,
         ...(confirmation ? { confirmation } : {}),
+        ...(review ? { review } : {}),
       });
       owned.add(started.operationId);
     } finally {
@@ -333,11 +337,11 @@ export function createReviewGitOperations(ctx: ReviewGitOperationsCtx) {
   async function run(
     kind: ReviewGitOperationKind,
     workspaceId: string,
-    { confirm = true }: { confirm?: boolean } = {},
+    { confirm = true, review }: { confirm?: boolean; review?: ReviewGitReviewInput } = {},
   ): Promise<ReviewGitOutcome> {
     let confirmation: { proposalId: string; facts?: ReviewGitProposalView["facts"] } | undefined;
     for (let round = 0; round < MAX_CONFIRM_ROUNDS; round += 1) {
-      const outcome = await runOnce(kind, workspaceId, confirmation);
+      const outcome = await runOnce(kind, workspaceId, confirmation, review);
       const gate = outcome?.push ?? outcome;
       if (gate?.status !== "confirm-required" || !confirm) return outcome;
       const proposal = gate.proposal as ReviewGitProposalView;

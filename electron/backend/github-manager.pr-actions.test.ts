@@ -331,3 +331,23 @@ describe("GitHub PR action adapter", () => {
     expect(outcome.warning).toContain("follow-up refresh failed");
   });
 });
+
+describe("GitHub manager entry points refuse a GitLab prKey", () => {
+  const GITLAB_KEY = "gl-conn:42:7";
+  test.each([
+    ["comment", (m: GitHubManager) => m.addPullRequestComment({ prKey: GITLAB_KEY, body: "x" })],
+    ["review", (m: GitHubManager) => m.submitPullRequestReview({ prKey: GITLAB_KEY, event: "APPROVE" } as never)],
+    ["rerun", (m: GitHubManager) => m.rerunCheck(GITLAB_KEY, {} as never)],
+    ["detail", (m: GitHubManager) => m.ensurePullRequestDetail(GITLAB_KEY)],
+    ["action snapshot", (m: GitHubManager) => m.getPullRequestActionSnapshot(GITLAB_KEY, { fresh: true })],
+    [
+      "action",
+      (m: GitHubManager) =>
+        m.executePullRequestAction({ prKey: GITLAB_KEY, action: "approve", expectedSnapshot: {} } as never),
+    ],
+    ["open", (m: GitHubManager) => m.openReviewWorkspace({ prKey: GITLAB_KEY } as never)],
+  ])("%s", async (_name, call) => {
+    const { manager } = createManager();
+    await expect(call(manager)).rejects.toThrow("Tento klient nezná GitLab, aktualizuj ho");
+  });
+});

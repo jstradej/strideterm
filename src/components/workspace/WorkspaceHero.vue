@@ -26,7 +26,7 @@
       <p class="workspace-empty-copy">Select or create a workspace to open it.</p>
     </template>
 
-    <template v-else-if="activeWorkspace?.kind === 'azure' || activeWorkspace?.kind === 'github'">
+    <template v-else-if="activeProvider">
       <div class="workspace-meta" :style="`--accent:${safeColor(activeWorkspace.color)}`">
         <div class="workspace-meta__main">
           <span
@@ -47,7 +47,7 @@
         <JiraHeaderSearch />
         <div class="workspace-meta__stats">
           <span class="workspace-chip" :title="inboxTitle"
-            ><strong>{{ activeWorkspace.kind === "github" ? "GitHub" : "Azure" }}</strong> inbox</span
+            ><strong>{{ activeProvider.shortLabel }}</strong> inbox</span
           >
           <span class="workspace-chip" :title="reviewTabsTitle"
             ><strong>{{ reviewTabCount }}</strong> review tabs</span
@@ -132,6 +132,7 @@ import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { safeColor, attentionTitle, isFreshAttention } from "../../app/helpers.js";
+import { providerFromWorkspaceKind, REVIEW_PROVIDERS } from "../../../electron/shared/review-providers.js";
 import WorkspaceLayoutChip from "./WorkspaceLayoutChip.vue";
 import WorkspaceBranchMenu from "./WorkspaceBranchMenu.vue";
 import NotificationBell from "../layout/NotificationBell.vue";
@@ -173,8 +174,7 @@ const pathText = computed(() => {
   const workspace = activeWorkspace.value;
   if (!workspace) return "";
   if (workspace.cwd) return workspace.cwd;
-  if (workspace.kind === "github") return "GitHub inbox";
-  if (workspace.kind === "azure") return "Azure DevOps inbox";
+  if (activeProvider.value) return `${activeProvider.value.label} inbox`;
   return "Not set";
 });
 
@@ -229,6 +229,10 @@ watch(
 );
 const workspace = computed<Record<string, any> | null>(() => (store.payload as any)?.workspace || null); // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT
 const activeWorkspace = computed(() => store.activeWorkspace);
+const activeProvider = computed(() => {
+  const id = providerFromWorkspaceKind(activeWorkspace.value?.kind);
+  return id ? REVIEW_PROVIDERS[id] : null;
+});
 // The hero reads only light git fields (available/branch/dirty/dirtyCount), so
 // it pulls the summary — present for every workspace on the remote slim core
 // without fetching the heavy snapshot.
@@ -259,7 +263,7 @@ const dockerTotal = computed(() => dockerCounts.value.total);
 
 const inboxTitle = computed(
   () =>
-    `This workspace is your ${activeWorkspace.value?.kind === "github" ? "GitHub" : "Azure DevOps"} pull request inbox.`,
+    `This workspace is your ${activeProvider.value?.label ?? "provider"} ${activeProvider.value?.prNoun ?? "pull request"} inbox.`,
 );
 const reviewTabsTitle = computed(() => `Tabs open in this inbox: ${reviewTabCount.value}.`);
 const branchTitle = computed(() => {

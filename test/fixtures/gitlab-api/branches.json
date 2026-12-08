@@ -1,0 +1,41 @@
+{
+  "_source": "https://docs.gitlab.com/api/branches/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "data": [
+    {
+      "name": "main",
+      "merged": false,
+      "protected": true,
+      "default": true,
+      "developers_can_push": false,
+      "developers_can_merge": false,
+      "can_push": true,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/tree/main",
+      "commit": {
+        "id": "cccccccccccccccccccccccccccccccccccccccc",
+        "short_id": "ccccccc",
+        "title": "Init",
+        "message": "Init",
+        "author_name": "John",
+        "committed_date": "2026-11-01T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "feature/x",
+      "merged": false,
+      "protected": false,
+      "default": false,
+      "can_push": true,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/tree/feature/x",
+      "commit": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "short_id": "aaaaaaa",
+        "title": "Add",
+        "message": "Add",
+        "author_name": "John",
+        "committed_date": "2026-12-05T10:00:00.000Z"
+      }
+    }
+  ]
+}

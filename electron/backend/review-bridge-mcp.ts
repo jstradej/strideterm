@@ -6,6 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { createReviewBridgeStore } from "./review-bridge-store.js";
+import { REVIEW_PROVIDER_LABELS_TEXT } from "./review-bridge-format.js";
 import { buildReviewGitPolicy } from "../shared/review-git-policy.js";
 import { serveOverStdio } from "./mcp-stdio-lifecycle.js";
 import { createReviewGitClient, readReviewGitStdioConfig, registerReviewGitTools } from "./review-git-mcp.js";
@@ -26,7 +27,7 @@ interface SerializedComment {
   priority: string;
   title: string;
   summary: string;
-  remoteThreadId: number | null;
+  remoteThreadId: number | string | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   payload: Record<string, any>;
 }
@@ -72,7 +73,12 @@ function serializeComment(comment: ReviewContext["comments"][number]): Serialize
     priority: comment.priority || "medium",
     title: comment.title || "",
     summary: comment.summary || "",
-    remoteThreadId: Number.isInteger(comment.remoteThreadId) ? comment.remoteThreadId : null,
+    remoteThreadId:
+      typeof comment.remoteThreadId === "string" && comment.remoteThreadId
+        ? comment.remoteThreadId
+        : Number.isInteger(comment.remoteThreadId)
+          ? comment.remoteThreadId
+          : null,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     payload: (comment.payload as Record<string, any>) || {},
   };
@@ -222,18 +228,28 @@ function toolResult(text: string, structuredContent?: Record<string, unknown>): 
   };
 }
 
+/** What pins an agent's `filePath:lineNumber` of a GitLab pull request to the newest diff version (see `GitLabManager.resolveAgentDraftAnchor`). */
+export type ResolveGitLabDraftAnchor = (input: {
+  prKey: string;
+  filePath: string;
+  lineNumber: number;
+}) => Promise<{ ok: true; anchor: unknown } | { ok: false; message: string }>;
+
 export function createReviewBridgeMcpHandlers({
   store,
   prKey,
   workspaceId,
   draftOnly = false,
   automationRunId = "",
+  resolveGitLabAnchor,
 }: {
   store: ReviewBridgeStore;
   prKey?: string;
   workspaceId?: string;
   draftOnly?: boolean;
   automationRunId?: string;
+  /** GitLab only. Without it (or when it cannot be reached) an inline draft is created without an anchor and says so. */
+  resolveGitLabAnchor?: ResolveGitLabDraftAnchor;
 }) {
   const keySpec: KeySpec = { prKey, workspaceId };
   return {
@@ -271,12 +287,36 @@ export function createReviewBridgeMcpHandlers({
     }) {
       const resolvedPrKey = resolvePrKey(store, keySpec);
       if (!resolvedPrKey) throw new Error("No pull request found for this workspace yet. Create a PR first.");
+      // A GitLab inline comment is published on one diff version: pin it to the newest one now (the draft is never
+      // moved to another version later). A line outside the changed hunks cannot be commented on inline at all.
+      let anchor: unknown;
+      let anchorWarning = "";
+      if (store.getPullRequestContext?.(resolvedPrKey)?.provider === "gitlab" && filePath && lineNumber) {
+        if (!resolveGitLabAnchor) {
+          anchorWarning =
+            " It has no GitLab diff anchor (the app could not be reached), so it must be re-added on the current diff before it can be published inline.";
+        } else {
+          let resolved: Awaited<ReturnType<ResolveGitLabDraftAnchor>> | null = null;
+          try {
+            resolved = await resolveGitLabAnchor({ prKey: resolvedPrKey, filePath, lineNumber });
+          } catch (error) {
+            anchorWarning = ` It has no GitLab diff anchor (${error instanceof Error ? error.message : "the app did not answer"}), so it must be re-added on the current diff before it can be published inline.`;
+          }
+          if (resolved && !resolved.ok) {
+            throw new Error(
+              `GitLab cannot anchor a comment at ${filePath}:${lineNumber}: ${resolved.message} Choose a line inside the changed hunks of the current diff, or create a comment without filePath and lineNumber.`,
+            );
+          }
+          if (resolved?.ok) anchor = resolved.anchor;
+        }
+      }
       const context = await store.createDraftComment({
         prKey: resolvedPrKey,
         body,
         title,
         filePath,
         lineNumber,
+        ...(anchor ? { anchor, lineSide: "new" as const } : {}),
         priority,
         authorAgent: automationRunId ? `automation:${automationRunId}` : authorAgent,
         autoQueue: !draftOnly,
@@ -299,7 +339,8 @@ export function createReviewBridgeMcpHandlers({
         ? (context?.drafts || []).find((d) => d.commentKey === latestComment!.commentKey) || null
         : null;
       return toolResult(
-        comment ? `Created draft comment ${comment.index}. ${comment.title}` : "Created draft comment.",
+        (comment ? `Created draft comment ${comment.index}. ${comment.title}` : "Created draft comment.") +
+          anchorWarning,
         {
           prKey: resolvedPrKey,
           comment,
@@ -629,7 +670,19 @@ export async function runReviewBridgeMcpServer({
 
   const store = await createReviewBridgeStore(rootPath);
   const keySpec: KeySpec = { prKey, workspaceId };
-  const handlers = createReviewBridgeMcpHandlers({ store, prKey, workspaceId, draftOnly, automationRunId });
+  const reviewGit = createReviewGitClient({ config: readReviewGitStdioConfig() });
+  const handlers = createReviewBridgeMcpHandlers({
+    store,
+    prKey,
+    workspaceId,
+    draftOnly,
+    automationRunId,
+    resolveGitLabAnchor: reviewGit.available
+      ? async ({ filePath, lineNumber }) =>
+          (await reviewGit.read({ operation: "gitlab-resolve-anchor", filePath, lineNumber })) as
+            { ok: true; anchor: unknown } | { ok: false; message: string }
+      : undefined,
+  });
   const server = new McpServer(
     {
       name: "strideterm-review-bridge",
@@ -696,7 +749,9 @@ export async function runReviewBridgeMcpServer({
               draftOnly
                 ? "5. Leave every finding as a local unqueued draft. Do not queue or publish anything."
                 : "5. When your drafts are ready for the user to review, queue them with queue_review_draft.",
-              "Do not publish to the pull request provider (Azure DevOps / GitHub) directly — the user controls when drafts are published.",
+              "Do not publish to the pull request provider (" +
+                REVIEW_PROVIDER_LABELS_TEXT +
+                ") directly — the user controls when drafts are published.",
             ].join("\n"),
           },
         },
@@ -733,8 +788,10 @@ export async function runReviewBridgeMcpServer({
     {
       title: "Create Draft Comment",
       description: draftOnly
-        ? "Create one local, unqueued draft comment for a concrete review finding. This does not publish or queue anything. Always provide filePath and lineNumber for a finding."
-        : "Create a new draft comment for follow-up questions or observations. The draft is auto-queued for publishing to the pull request provider (Azure DevOps / GitHub) and can be edited before publish. Use this when you discover something worth noting that isn't covered by existing threads. IMPORTANT: Create one comment per finding — do not combine multiple findings into a single comment. Always provide filePath and lineNumber so the comment is anchored to the right location in the code.",
+        ? "Create one local, unqueued draft comment for a concrete review finding. This does not publish or queue anything. Always provide filePath and lineNumber for a finding. On a GitLab merge request an inline draft is anchored to the newest diff version at creation time, so the line must be inside the changed hunks."
+        : "Create a new draft comment for follow-up questions or observations. The draft is auto-queued for publishing to the pull request provider (" +
+          REVIEW_PROVIDER_LABELS_TEXT +
+          ") and can be edited before publish. Use this when you discover something worth noting that isn't covered by existing threads. IMPORTANT: Create one comment per finding — do not combine multiple findings into a single comment. Always provide filePath and lineNumber so the comment is anchored to the right location in the code. On a GitLab merge request an inline draft is anchored to the newest diff version at creation time: the line must be inside the changed hunks, and the draft will not be moved to a later version if the merge request changes.",
       inputSchema: {
         body: z.string().min(1).describe("Body of the draft comment."),
         title: z.string().optional().describe("Optional short title for the comment."),
@@ -817,7 +874,9 @@ export async function runReviewBridgeMcpServer({
       {
         title: "Queue Review Draft",
         description:
-          "Queue a saved draft for publishing to the pull request provider (Azure DevOps / GitHub). Once queued, the user can publish it with the 'Publish queued drafts' button in the UI. Only queue drafts that are ready — the user can also queue them manually.",
+          "Queue a saved draft for publishing to the pull request provider (" +
+          REVIEW_PROVIDER_LABELS_TEXT +
+          "). Once queued, the user can publish it with the 'Publish queued drafts' button in the UI. Only queue drafts that are ready — the user can also queue them manually.",
         inputSchema: {
           index: z.number().int().positive().optional().describe("1-based comment index from list_review_comments."),
           commentKey: z.string().optional().describe("Exact comment key when you already know it."),
@@ -835,7 +894,9 @@ export async function runReviewBridgeMcpServer({
           "Reply to a review comment after you have made code changes that address it. " +
           "Write your reply as you would respond to the reviewer — e.g. " +
           "'Good catch. Added a null guard in parseInput() and a test case for null input.' " +
-          "This creates a queued reply that will be published to the pull request provider (Azure DevOps / GitHub) when the user pushes. " +
+          "This creates a queued reply that will be published to the pull request provider (" +
+          REVIEW_PROVIDER_LABELS_TEXT +
+          ") when the user pushes. " +
           "You do NOT need to call save_review_draft or queue_review_draft separately — this tool handles both. " +
           "Only call this when you actually changed code for this comment. " +
           "For text-only replies without code changes, use save_review_draft instead.",
@@ -859,7 +920,7 @@ export async function runReviewBridgeMcpServer({
   const withDisconnect = (signal?: AbortSignal): AbortSignal =>
     signal ? AbortSignal.any([signal, disconnected.signal]) : disconnected.signal;
   if (!draftOnly) {
-    registerReviewGitTools(server, createReviewGitClient({ config: readReviewGitStdioConfig() }), withDisconnect);
+    registerReviewGitTools(server, reviewGit, withDisconnect);
   }
 
   try {

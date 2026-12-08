@@ -1,0 +1,3032 @@
+{
+  "_note": "hand-built to gitlab-types.ts shapes",
+  "_source": "docs-derived: shapes follow electron/backend/gitlab-pr-summary.ts and GitLabManager.ensurePullRequestDetail (2026-12-07)",
+  "_label": "docs-derived (not recorded from a live GitLab)",
+  "meta": {
+    "appVersion": "1.3.1-test",
+    "repositoryUrl": "https://gitlab.example.test/acme/strideterm"
+  },
+  "appState": {
+    "activeWorkspaceId": "ws-gl-review",
+    "activeProjectId": "ws-gl-review",
+    "activeProfileId": "default",
+    "settings": {
+      "theme": "dark",
+      "sidebarWidth": 220,
+      "sidebarCollapsed": false,
+      "remoteAccess": {
+        "enabled": true,
+        "host": "127.0.0.1",
+        "port": 3999,
+        "token": "test-token",
+        "customPublicUrl": "",
+        "cloudflaredPath": ""
+      },
+      "integrations": {
+        "azureDevops": {
+          "enabled": false,
+          "connections": [],
+          "reviewRoot": "",
+          "defaultPollSeconds": 60
+        },
+        "github": {
+          "enabled": false,
+          "connections": [],
+          "reviewRoot": "",
+          "defaultPollSeconds": 60
+        },
+        "gitlab": {
+          "enabled": true,
+          "reviewRoot": "",
+          "defaultPollSeconds": 120,
+          "connections": [
+            {
+              "id": "gl-1",
+              "label": "Work GitLab",
+              "hostUrl": "https://gitlab.example.test",
+              "apiBaseUrl": "https://gitlab.example.test/api/v4",
+              "currentUserId": "42",
+              "currentUserLogin": "mock-user",
+              "currentUserName": "Mock-User",
+              "enabled": true,
+              "profileId": "default",
+              "projectFilters": [],
+              "pollSeconds": 120,
+              "reviewRoot": "",
+              "tokenRef": "cred:gl-1"
+            }
+          ]
+        }
+      },
+      "tabTemplates": [
+        {
+          "id": "shell",
+          "title": "Shell",
+          "command": "",
+          "icon": "terminal"
+        }
+      ]
+    },
+    "tabTemplates": [
+      {
+        "id": "shell",
+        "title": "Shell",
+        "command": "",
+        "icon": "terminal"
+      }
+    ],
+    "profiles": [
+      {
+        "id": "default",
+        "name": "Default",
+        "color": "",
+        "workspaceIds": ["ws-gl-review"],
+        "projectIds": ["ws-gl-review"]
+      }
+    ],
+    "workspaces": [
+      {
+        "id": "ws-gl-review",
+        "name": "MR !7 review",
+        "icon": "🦊",
+        "color": "#e24329",
+        "kind": "terminal",
+        "source": "manual",
+        "pluginId": "",
+        "cwd": "/tmp/review/gitlab-mr-7",
+        "notes": "",
+        "profileId": "default",
+        "connectionId": "",
+        "activePanelId": "panel-shell",
+        "activeViewId": "review:ws-gl-review",
+        "panels": [
+          {
+            "id": "panel-shell",
+            "title": "Shell",
+            "command": "",
+            "launch": null,
+            "shell": true,
+            "startup": "default"
+          }
+        ],
+        "review": {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:7",
+          "connectionId": "gl-1"
+        },
+        "quickfix": null
+      }
+    ],
+    "projects": []
+  },
+  "workspace": {
+    "workspace": {
+      "id": "ws-gl-review",
+      "name": "MR !7 review",
+      "icon": "🦊",
+      "color": "#e24329",
+      "kind": "terminal",
+      "panels": [
+        {
+          "id": "panel-shell",
+          "title": "Shell",
+          "command": "",
+          "launch": null,
+          "shell": true,
+          "startup": "default"
+        }
+      ],
+      "review": {
+        "provider": "gitlab",
+        "prKey": "gl-1:101:7",
+        "connectionId": "gl-1"
+      }
+    },
+    "project": null,
+    "sessions": [
+      {
+        "sessionId": "ws-gl-review:panel-shell",
+        "panelId": "panel-shell",
+        "title": "Shell",
+        "command": "",
+        "launch": null,
+        "startup": "default",
+        "status": "running"
+      }
+    ]
+  },
+  "attention": {
+    "byWorkspace": {},
+    "byProject": {},
+    "activeWorkspace": null,
+    "activeProject": null
+  },
+  "docker": {
+    "containers": [],
+    "available": false,
+    "error": null
+  },
+  "git": {
+    "workspaces": {
+      "ws-gl-review": {
+        "workspaceId": "ws-gl-review",
+        "cwd": "/tmp/review/gitlab-mr-7",
+        "available": true,
+        "root": "/tmp/review/gitlab-mr-7",
+        "rootPath": "/tmp/review/gitlab-mr-7",
+        "repository": "payments",
+        "branch": "feat/invoice-retry",
+        "upstream": "origin/feat/invoice-retry",
+        "baseBranch": "main",
+        "remotes": {
+          "origin": "https://gitlab.example.test/acme/platform/payments.git"
+        },
+        "commitCount": 2,
+        "dirty": false,
+        "dirtyCount": 0,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "status": [],
+        "staged": [],
+        "unstaged": [],
+        "untracked": [],
+        "log": [
+          {
+            "hash": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "shortHash": "a1b2c3d4",
+            "subject": "Add retry with jitter",
+            "author": "Alice Example",
+            "date": "2026-12-05T08:50:00.000Z"
+          }
+        ]
+      }
+    },
+    "projects": {},
+    "activeWorkspace": {
+      "workspaceId": "ws-gl-review",
+      "cwd": "/tmp/review/gitlab-mr-7",
+      "available": true,
+      "root": "/tmp/review/gitlab-mr-7",
+      "rootPath": "/tmp/review/gitlab-mr-7",
+      "repository": "payments",
+      "branch": "feat/invoice-retry",
+      "upstream": "origin/feat/invoice-retry",
+      "baseBranch": "main",
+      "remotes": {
+        "origin": "https://gitlab.example.test/acme/platform/payments.git"
+      },
+      "commitCount": 2,
+      "dirty": false,
+      "dirtyCount": 0,
+      "aheadCount": 0,
+      "behindCount": 0,
+      "status": [],
+      "staged": [],
+      "unstaged": [],
+      "untracked": [],
+      "log": [
+        {
+          "hash": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "shortHash": "a1b2c3d4",
+          "subject": "Add retry with jitter",
+          "author": "Alice Example",
+          "date": "2026-12-05T08:50:00.000Z"
+        }
+      ]
+    },
+    "activeProject": {
+      "workspaceId": "ws-gl-review",
+      "cwd": "/tmp/review/gitlab-mr-7",
+      "available": true,
+      "root": "/tmp/review/gitlab-mr-7",
+      "rootPath": "/tmp/review/gitlab-mr-7",
+      "repository": "payments",
+      "branch": "feat/invoice-retry",
+      "upstream": "origin/feat/invoice-retry",
+      "baseBranch": "main",
+      "remotes": {
+        "origin": "https://gitlab.example.test/acme/platform/payments.git"
+      },
+      "commitCount": 2,
+      "dirty": false,
+      "dirtyCount": 0,
+      "aheadCount": 0,
+      "behindCount": 0,
+      "status": [],
+      "staged": [],
+      "unstaged": [],
+      "untracked": [],
+      "log": [
+        {
+          "hash": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "shortHash": "a1b2c3d4",
+          "subject": "Add retry with jitter",
+          "author": "Alice Example",
+          "date": "2026-12-05T08:50:00.000Z"
+        }
+      ]
+    }
+  },
+  "azureDevops": {
+    "connections": [],
+    "inbox": {
+      "needsMyReview": [],
+      "myPullRequests": [],
+      "recentlyUpdated": [],
+      "needsAttention": []
+    },
+    "trackedPullRequests": {},
+    "pullRequests": {},
+    "sync": {
+      "running": false,
+      "lastStartedAt": null,
+      "lastCompletedAt": null
+    }
+  },
+  "github": {
+    "connections": [],
+    "inbox": {
+      "needsMyReview": [],
+      "myPullRequests": [],
+      "recentlyUpdated": [],
+      "needsAttention": []
+    },
+    "trackedPullRequests": {},
+    "pullRequests": {},
+    "sync": {
+      "running": false,
+      "lastStartedAt": null,
+      "lastCompletedAt": null
+    }
+  },
+  "reviewBridge": {
+    "pullRequests": {
+      "gl-1:101:7": {
+        "provider": "gitlab",
+        "prKey": "gl-1:101:7",
+        "lastSeenActivityAt": null,
+        "comments": [
+          {
+            "commentKey": "gl-1:101:7:local:inline-right",
+            "prKey": "gl-1:101:7",
+            "remoteThreadId": null,
+            "commentKind": "local-comment",
+            "displayIndex": 1,
+            "title": "Inline draft on the new side",
+            "summary": "Consider extracting the retry options into a constant.",
+            "status": "ready-for-agent",
+            "priority": "medium",
+            "assignedAgent": "",
+            "fixStatus": null,
+            "fixSummary": null,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {
+              "filePath": "src/billing/invoice.ts",
+              "lineNumber": 4,
+              "lineSide": "new",
+              "provider": "gitlab"
+            }
+          },
+          {
+            "commentKey": "gl-1:101:7:local:inline-left",
+            "prKey": "gl-1:101:7",
+            "remoteThreadId": null,
+            "commentKind": "local-comment",
+            "displayIndex": 2,
+            "title": "Inline draft on the old side",
+            "summary": "Was this direct call intentionally dropped?",
+            "status": "ready-for-agent",
+            "priority": "medium",
+            "assignedAgent": "",
+            "fixStatus": null,
+            "fixSummary": null,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {
+              "filePath": "src/billing/invoice.ts",
+              "lineNumber": 3,
+              "lineSide": "old",
+              "provider": "gitlab"
+            }
+          },
+          {
+            "commentKey": "gl-1:101:7:local:reply",
+            "prKey": "gl-1:101:7",
+            "remoteThreadId": "cc33000000000000000000000000000000000000",
+            "commentKind": "local-comment",
+            "displayIndex": 3,
+            "title": "Reply to the changelog request",
+            "summary": "Added the changelog entry.",
+            "status": "ready-for-agent",
+            "priority": "medium",
+            "assignedAgent": "",
+            "fixStatus": null,
+            "fixSummary": null,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          },
+          {
+            "commentKey": "gl-1:101:7:local:stale",
+            "prKey": "gl-1:101:7",
+            "remoteThreadId": null,
+            "commentKind": "local-comment",
+            "displayIndex": 4,
+            "title": "Draft on an older version",
+            "summary": "This line moved after the last push.",
+            "status": "ready-for-agent",
+            "priority": "medium",
+            "assignedAgent": "",
+            "fixStatus": null,
+            "fixSummary": null,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {
+              "filePath": "src/billing/invoice.ts",
+              "lineNumber": 2,
+              "lineSide": "new",
+              "provider": "gitlab",
+              "anchorStale": true,
+              "anchorStaleReason": "The merge request changed after this comment was anchored."
+            }
+          }
+        ],
+        "drafts": [
+          {
+            "draftId": "gl-1:101:7:local:inline-right:draft",
+            "commentKey": "gl-1:101:7:local:inline-right",
+            "status": "draft",
+            "body": "Consider extracting the retry options into a constant.",
+            "authorAgent": "human",
+            "confidence": null,
+            "needsHumanApproval": false,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          },
+          {
+            "draftId": "gl-1:101:7:local:inline-left:draft",
+            "commentKey": "gl-1:101:7:local:inline-left",
+            "status": "draft",
+            "body": "Was this direct call intentionally dropped?",
+            "authorAgent": "human",
+            "confidence": null,
+            "needsHumanApproval": false,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          },
+          {
+            "draftId": "gl-1:101:7:local:reply:draft",
+            "commentKey": "gl-1:101:7:local:reply",
+            "status": "draft",
+            "body": "Added the changelog entry.",
+            "authorAgent": "human",
+            "confidence": null,
+            "needsHumanApproval": false,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          },
+          {
+            "draftId": "gl-1:101:7:local:stale:draft",
+            "commentKey": "gl-1:101:7:local:stale",
+            "status": "draft",
+            "body": "This line moved after the last push.",
+            "authorAgent": "human",
+            "confidence": null,
+            "needsHumanApproval": false,
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          }
+        ],
+        "syncQueue": [
+          {
+            "queueId": "q-1",
+            "commentKey": "gl-1:101:7:local:inline-right",
+            "operation": "publish",
+            "status": "pending",
+            "attempts": 0,
+            "lastError": "",
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          },
+          {
+            "queueId": "q-2",
+            "commentKey": "gl-1:101:7:local:inline-left",
+            "operation": "publish",
+            "status": "pending",
+            "attempts": 0,
+            "lastError": "",
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          },
+          {
+            "queueId": "q-3",
+            "commentKey": "gl-1:101:7:local:reply",
+            "operation": "publish",
+            "status": "pending",
+            "attempts": 0,
+            "lastError": "",
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          },
+          {
+            "queueId": "q-4",
+            "commentKey": "gl-1:101:7:local:stale",
+            "operation": "publish",
+            "status": "pending",
+            "attempts": 0,
+            "lastError": "",
+            "createdAt": "2026-12-06T10:00:00.000Z",
+            "updatedAt": "2026-12-06T10:00:00.000Z",
+            "payload": {}
+          }
+        ]
+      }
+    },
+    "agentPrompts": []
+  },
+  "plugins": [],
+  "environment": {
+    "platform": "win32",
+    "shell": "bash"
+  },
+  "themeSource": "dark",
+  "remoteAccess": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 3999,
+    "urls": []
+  },
+  "gitlab": {
+    "connections": [
+      {
+        "id": "gl-1",
+        "label": "Work GitLab",
+        "hostUrl": "https://gitlab.example.test",
+        "apiBaseUrl": "https://gitlab.example.test/api/v4",
+        "currentUserId": "42",
+        "currentUserLogin": "mock-user",
+        "currentUserName": "Mock-User",
+        "isBot": false,
+        "enabled": true,
+        "profileId": "default",
+        "projectFilters": [],
+        "pollSeconds": 120,
+        "reviewRoot": "",
+        "server": {
+          "version": "18.1.1",
+          "enterprise": true,
+          "plan": "ultimate",
+          "checkedAt": "2026-12-07T10:00:00.000Z"
+        },
+        "token": {
+          "scopes": ["api", "read_repository", "write_repository"],
+          "expiresAt": "2027-06-30",
+          "granular": false,
+          "checkedAt": "2026-12-07T10:00:00.000Z"
+        },
+        "capabilities": {
+          "requestChanges": "yes",
+          "autoMergeParam": "auto_merge",
+          "cancelAutoMerge": "legacy",
+          "approvalState": "yes"
+        },
+        "status": "ok",
+        "lastSyncAt": "2026-12-07T09:59:00.000Z",
+        "lastSuccessAt": "2026-12-07T09:59:00.000Z",
+        "lastError": ""
+      }
+    ],
+    "inbox": {
+      "needsMyReview": [
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:7",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform",
+            "name": "payments",
+            "fullName": "acme/platform/payments",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments",
+            "fullName": "acme/platform/payments",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 7,
+            "number": 7,
+            "iid": 7,
+            "title": "Add retry with jitter to invoice sender",
+            "body": "Retries the invoice sender with exponential backoff and jitter.\n\nCloses #88.",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+            "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+            "sourceRefName": "feat/invoice-retry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T09:30:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "alice",
+            "displayName": "Alice Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 3,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "bob",
+                "displayName": "Bob Example",
+                "avatarUrl": "",
+                "state": "commented",
+                "isRequested": false
+              },
+              {
+                "login": "dave",
+                "displayName": "Dave Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "ws-gl-review",
+          "existingWorkspaceId": "ws-gl-review",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T09:30:00.000Z",
+          "lastActivityAt": "2026-12-06T09:30:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [
+            {
+              "id": "aa11000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "1",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "Should the retry count be configurable?",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                },
+                {
+                  "id": "2",
+                  "author": "Alice Example",
+                  "authorUsername": "alice",
+                  "body": "Good point, I will add an option.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "right",
+              "line": 4,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": null,
+                "newLine": 4,
+                "lineRange": null
+              }
+            },
+            {
+              "id": "bb22000000000000000000000000000000000000",
+              "status": "resolved",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "3",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "This import was removed on purpose?",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": true
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "left",
+              "line": 3,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": 3,
+                "newLine": null,
+                "lineRange": null
+              }
+            },
+            {
+              "id": "cc33000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "4",
+                  "author": "Dave Example",
+                  "authorUsername": "dave",
+                  "body": "Please add a changelog entry before merging.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-overview",
+              "resolvable": true,
+              "individualNote": false
+            },
+            {
+              "id": "dd44000000000000000000000000000000000000",
+              "status": "n/a",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "5",
+                  "author": "Carol Example",
+                  "authorUsername": "carol",
+                  "body": "Thanks for taking this on.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": false,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-overview",
+              "resolvable": false,
+              "individualNote": true
+            },
+            {
+              "id": "ee55000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": true,
+              "comments": [
+                {
+                  "id": "6",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "Outdated: this line moved in the latest push.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "right",
+              "line": 2,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": null,
+                "newLine": 2,
+                "lineRange": null
+              }
+            }
+          ],
+          "timeline": [
+            {
+              "id": "9001",
+              "author": "Alice Example",
+              "authorUsername": "alice",
+              "body": "added 2 commits",
+              "createdAt": "2026-12-05T09:00:00.000Z"
+            },
+            {
+              "id": "9002",
+              "author": "Alice Example",
+              "authorUsername": "alice",
+              "body": "requested review from @mock-user",
+              "createdAt": "2026-12-05T09:01:00.000Z"
+            }
+          ],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 1,
+            "passedCount": 2,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5001",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+                "startedAt": "2026-12-06T09:00:00.000Z"
+              },
+              {
+                "kind": "job",
+                "name": "test",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9002,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9002",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "job",
+                "name": "e2e",
+                "state": "pending",
+                "rawStatus": "running",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9005,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9005",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120
+              },
+              {
+                "kind": "job",
+                "name": "build",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9001,
+                "stage": "build",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9001",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z"
+              },
+              {
+                "kind": "job",
+                "name": "lint",
+                "state": "unknown",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9003,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": true,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9003",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "job",
+                "name": "deploy",
+                "state": "unknown",
+                "rawStatus": "manual",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9004,
+                "stage": "deploy",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9004",
+                "retried": false
+              },
+              {
+                "kind": "job",
+                "name": "test",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 8999,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/8999",
+                "retried": true,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "status",
+                "name": "sonar/quality-gate",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "allowFailure": false,
+                "url": "https://ci.example.test/sonar/7",
+                "details": "Quality gate passed"
+              }
+            ]
+          },
+          "commentCount": 6,
+          "headPipeline": {
+            "id": 5001,
+            "projectId": 101,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/invoice-retry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+            "matchesHead": true
+          },
+          "iid": 7,
+          "projectId": 101,
+          "projectPath": "acme/platform/payments",
+          "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/invoice-retry",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [
+              {
+                "id": 10,
+                "username": "dave",
+                "name": "Dave Example"
+              }
+            ],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            },
+            {
+              "id": 21,
+              "username": "bob",
+              "name": "Bob Example",
+              "reviewState": "reviewed"
+            }
+          ],
+          "userNotesCount": 6,
+          "unresolvedDiscussions": 3,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox",
+          "diffFiles": [
+            {
+              "newPath": "src/billing/invoice.ts",
+              "oldPath": "src/billing/invoice.ts",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "src/billing/rename.ts",
+              "oldPath": "src/legacy/old-name.ts",
+              "newFile": false,
+              "renamedFile": true,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "src/removed.ts",
+              "oldPath": "src/removed.ts",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": true,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "docs/README.md",
+              "oldPath": "docs/README.md",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "assets/logo.png",
+              "oldPath": "assets/logo.png",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": true,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "package-lock.json",
+              "oldPath": "package-lock.json",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": true,
+              "tooLarge": false,
+              "generated": true
+            }
+          ],
+          "diffPartial": false,
+          "threadsPartial": false,
+          "changedFiles": [
+            {
+              "path": "src/billing/invoice.ts",
+              "oldPath": "src/billing/invoice.ts",
+              "changeType": "modified",
+              "additions": 3,
+              "deletions": 1,
+              "patch": "@@ -1,4 +1,6 @@\n import { send } from './mailer';\n+import { retry } from './retry';\n export function sendInvoice(id: string) {\n-  return send(id);\n+  return retry(() => send(id));\n }\n+// jitter is applied inside retry()\n"
+            },
+            {
+              "path": "src/billing/rename.ts",
+              "oldPath": "src/legacy/old-name.ts",
+              "changeType": "renamed",
+              "additions": 1,
+              "deletions": 1,
+              "patch": "@@ -1 +1 @@\n-export const legacy = 1;\n+export const renamed = 1;\n"
+            },
+            {
+              "path": "src/removed.ts",
+              "oldPath": "src/removed.ts",
+              "changeType": "removed",
+              "additions": 0,
+              "deletions": 2,
+              "patch": "@@ -1,2 +0,0 @@\n-a\n-b\n"
+            },
+            {
+              "path": "docs/README.md",
+              "oldPath": "docs/README.md",
+              "changeType": "modified",
+              "additions": 1,
+              "deletions": 1,
+              "patch": "@@ -1,2 +1,2 @@\n # Payments\r\n-old line\r\n+new line\r\n"
+            },
+            {
+              "path": "assets/logo.png",
+              "oldPath": "assets/logo.png",
+              "changeType": "modified",
+              "additions": 0,
+              "deletions": 0,
+              "patch": ""
+            },
+            {
+              "path": "package-lock.json",
+              "oldPath": "package-lock.json",
+              "changeType": "modified",
+              "additions": 0,
+              "deletions": 0,
+              "patch": ""
+            }
+          ],
+          "localChangedFiles": [],
+          "localMergeCheck": null,
+          "capabilities": {
+            "requestChanges": "yes",
+            "autoMergeParam": "auto_merge",
+            "cancelAutoMerge": "legacy",
+            "approvalState": "yes"
+          },
+          "detailKey": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678|2026-12-06T09:30:00.000Z"
+        }
+      ],
+      "myPullRequests": [],
+      "recentlyUpdated": [
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:7",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform",
+            "name": "payments",
+            "fullName": "acme/platform/payments",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments",
+            "fullName": "acme/platform/payments",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 7,
+            "number": 7,
+            "iid": 7,
+            "title": "Add retry with jitter to invoice sender",
+            "body": "Retries the invoice sender with exponential backoff and jitter.\n\nCloses #88.",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+            "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+            "sourceRefName": "feat/invoice-retry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T09:30:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "alice",
+            "displayName": "Alice Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 3,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "bob",
+                "displayName": "Bob Example",
+                "avatarUrl": "",
+                "state": "commented",
+                "isRequested": false
+              },
+              {
+                "login": "dave",
+                "displayName": "Dave Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "ws-gl-review",
+          "existingWorkspaceId": "ws-gl-review",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T09:30:00.000Z",
+          "lastActivityAt": "2026-12-06T09:30:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [
+            {
+              "id": "aa11000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "1",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "Should the retry count be configurable?",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                },
+                {
+                  "id": "2",
+                  "author": "Alice Example",
+                  "authorUsername": "alice",
+                  "body": "Good point, I will add an option.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "right",
+              "line": 4,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": null,
+                "newLine": 4,
+                "lineRange": null
+              }
+            },
+            {
+              "id": "bb22000000000000000000000000000000000000",
+              "status": "resolved",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "3",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "This import was removed on purpose?",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": true
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "left",
+              "line": 3,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": 3,
+                "newLine": null,
+                "lineRange": null
+              }
+            },
+            {
+              "id": "cc33000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "4",
+                  "author": "Dave Example",
+                  "authorUsername": "dave",
+                  "body": "Please add a changelog entry before merging.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-overview",
+              "resolvable": true,
+              "individualNote": false
+            },
+            {
+              "id": "dd44000000000000000000000000000000000000",
+              "status": "n/a",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "5",
+                  "author": "Carol Example",
+                  "authorUsername": "carol",
+                  "body": "Thanks for taking this on.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": false,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-overview",
+              "resolvable": false,
+              "individualNote": true
+            },
+            {
+              "id": "ee55000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": true,
+              "comments": [
+                {
+                  "id": "6",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "Outdated: this line moved in the latest push.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "right",
+              "line": 2,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": null,
+                "newLine": 2,
+                "lineRange": null
+              }
+            }
+          ],
+          "timeline": [
+            {
+              "id": "9001",
+              "author": "Alice Example",
+              "authorUsername": "alice",
+              "body": "added 2 commits",
+              "createdAt": "2026-12-05T09:00:00.000Z"
+            },
+            {
+              "id": "9002",
+              "author": "Alice Example",
+              "authorUsername": "alice",
+              "body": "requested review from @mock-user",
+              "createdAt": "2026-12-05T09:01:00.000Z"
+            }
+          ],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 1,
+            "passedCount": 2,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5001",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+                "startedAt": "2026-12-06T09:00:00.000Z"
+              },
+              {
+                "kind": "job",
+                "name": "test",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9002,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9002",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "job",
+                "name": "e2e",
+                "state": "pending",
+                "rawStatus": "running",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9005,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9005",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120
+              },
+              {
+                "kind": "job",
+                "name": "build",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9001,
+                "stage": "build",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9001",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z"
+              },
+              {
+                "kind": "job",
+                "name": "lint",
+                "state": "unknown",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9003,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": true,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9003",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "job",
+                "name": "deploy",
+                "state": "unknown",
+                "rawStatus": "manual",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9004,
+                "stage": "deploy",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9004",
+                "retried": false
+              },
+              {
+                "kind": "job",
+                "name": "test",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 8999,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/8999",
+                "retried": true,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "status",
+                "name": "sonar/quality-gate",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "allowFailure": false,
+                "url": "https://ci.example.test/sonar/7",
+                "details": "Quality gate passed"
+              }
+            ]
+          },
+          "commentCount": 6,
+          "headPipeline": {
+            "id": 5001,
+            "projectId": 101,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/invoice-retry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+            "matchesHead": true
+          },
+          "iid": 7,
+          "projectId": 101,
+          "projectPath": "acme/platform/payments",
+          "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/invoice-retry",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [
+              {
+                "id": 10,
+                "username": "dave",
+                "name": "Dave Example"
+              }
+            ],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            },
+            {
+              "id": 21,
+              "username": "bob",
+              "name": "Bob Example",
+              "reviewState": "reviewed"
+            }
+          ],
+          "userNotesCount": 6,
+          "unresolvedDiscussions": 3,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox",
+          "diffFiles": [
+            {
+              "newPath": "src/billing/invoice.ts",
+              "oldPath": "src/billing/invoice.ts",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "src/billing/rename.ts",
+              "oldPath": "src/legacy/old-name.ts",
+              "newFile": false,
+              "renamedFile": true,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "src/removed.ts",
+              "oldPath": "src/removed.ts",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": true,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "docs/README.md",
+              "oldPath": "docs/README.md",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "assets/logo.png",
+              "oldPath": "assets/logo.png",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": true,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "package-lock.json",
+              "oldPath": "package-lock.json",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": true,
+              "tooLarge": false,
+              "generated": true
+            }
+          ],
+          "diffPartial": false,
+          "threadsPartial": false,
+          "changedFiles": [
+            {
+              "path": "src/billing/invoice.ts",
+              "oldPath": "src/billing/invoice.ts",
+              "changeType": "modified",
+              "additions": 3,
+              "deletions": 1,
+              "patch": "@@ -1,4 +1,6 @@\n import { send } from './mailer';\n+import { retry } from './retry';\n export function sendInvoice(id: string) {\n-  return send(id);\n+  return retry(() => send(id));\n }\n+// jitter is applied inside retry()\n"
+            },
+            {
+              "path": "src/billing/rename.ts",
+              "oldPath": "src/legacy/old-name.ts",
+              "changeType": "renamed",
+              "additions": 1,
+              "deletions": 1,
+              "patch": "@@ -1 +1 @@\n-export const legacy = 1;\n+export const renamed = 1;\n"
+            },
+            {
+              "path": "src/removed.ts",
+              "oldPath": "src/removed.ts",
+              "changeType": "removed",
+              "additions": 0,
+              "deletions": 2,
+              "patch": "@@ -1,2 +0,0 @@\n-a\n-b\n"
+            },
+            {
+              "path": "docs/README.md",
+              "oldPath": "docs/README.md",
+              "changeType": "modified",
+              "additions": 1,
+              "deletions": 1,
+              "patch": "@@ -1,2 +1,2 @@\n # Payments\r\n-old line\r\n+new line\r\n"
+            },
+            {
+              "path": "assets/logo.png",
+              "oldPath": "assets/logo.png",
+              "changeType": "modified",
+              "additions": 0,
+              "deletions": 0,
+              "patch": ""
+            },
+            {
+              "path": "package-lock.json",
+              "oldPath": "package-lock.json",
+              "changeType": "modified",
+              "additions": 0,
+              "deletions": 0,
+              "patch": ""
+            }
+          ],
+          "localChangedFiles": [],
+          "localMergeCheck": null,
+          "capabilities": {
+            "requestChanges": "yes",
+            "autoMergeParam": "auto_merge",
+            "cancelAutoMerge": "legacy",
+            "approvalState": "yes"
+          },
+          "detailKey": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678|2026-12-06T09:30:00.000Z"
+        }
+      ],
+      "needsAttention": [
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:7",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform",
+            "name": "payments",
+            "fullName": "acme/platform/payments",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments",
+            "fullName": "acme/platform/payments",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 7,
+            "number": 7,
+            "iid": 7,
+            "title": "Add retry with jitter to invoice sender",
+            "body": "Retries the invoice sender with exponential backoff and jitter.\n\nCloses #88.",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+            "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+            "sourceRefName": "feat/invoice-retry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T09:30:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "alice",
+            "displayName": "Alice Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 3,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "bob",
+                "displayName": "Bob Example",
+                "avatarUrl": "",
+                "state": "commented",
+                "isRequested": false
+              },
+              {
+                "login": "dave",
+                "displayName": "Dave Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "ws-gl-review",
+          "existingWorkspaceId": "ws-gl-review",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T09:30:00.000Z",
+          "lastActivityAt": "2026-12-06T09:30:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [
+            {
+              "id": "aa11000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "1",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "Should the retry count be configurable?",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                },
+                {
+                  "id": "2",
+                  "author": "Alice Example",
+                  "authorUsername": "alice",
+                  "body": "Good point, I will add an option.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "right",
+              "line": 4,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": null,
+                "newLine": 4,
+                "lineRange": null
+              }
+            },
+            {
+              "id": "bb22000000000000000000000000000000000000",
+              "status": "resolved",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "3",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "This import was removed on purpose?",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": true
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "left",
+              "line": 3,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": 3,
+                "newLine": null,
+                "lineRange": null
+              }
+            },
+            {
+              "id": "cc33000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "4",
+                  "author": "Dave Example",
+                  "authorUsername": "dave",
+                  "body": "Please add a changelog entry before merging.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-overview",
+              "resolvable": true,
+              "individualNote": false
+            },
+            {
+              "id": "dd44000000000000000000000000000000000000",
+              "status": "n/a",
+              "isOutdated": false,
+              "comments": [
+                {
+                  "id": "5",
+                  "author": "Carol Example",
+                  "authorUsername": "carol",
+                  "body": "Thanks for taking this on.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": false,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-overview",
+              "resolvable": false,
+              "individualNote": true
+            },
+            {
+              "id": "ee55000000000000000000000000000000000000",
+              "status": "active",
+              "isOutdated": true,
+              "comments": [
+                {
+                  "id": "6",
+                  "author": "Bob Example",
+                  "authorUsername": "bob",
+                  "body": "Outdated: this line moved in the latest push.",
+                  "createdAt": "2026-12-05T10:00:00.000Z",
+                  "updatedAt": "2026-12-05T10:00:00.000Z",
+                  "system": false,
+                  "resolvable": true,
+                  "resolved": false
+                }
+              ],
+              "commentKind": "gitlab-discussion",
+              "resolvable": true,
+              "individualNote": false,
+              "filePath": "src/billing/invoice.ts",
+              "side": "right",
+              "line": 2,
+              "position": {
+                "baseSha": "0123456789abcdef0123456789abcdef01234567",
+                "startSha": "0123456789abcdef0123456789abcdef01234567",
+                "headSha": "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1",
+                "oldPath": "src/billing/invoice.ts",
+                "newPath": "src/billing/invoice.ts",
+                "oldLine": null,
+                "newLine": 2,
+                "lineRange": null
+              }
+            }
+          ],
+          "timeline": [
+            {
+              "id": "9001",
+              "author": "Alice Example",
+              "authorUsername": "alice",
+              "body": "added 2 commits",
+              "createdAt": "2026-12-05T09:00:00.000Z"
+            },
+            {
+              "id": "9002",
+              "author": "Alice Example",
+              "authorUsername": "alice",
+              "body": "requested review from @mock-user",
+              "createdAt": "2026-12-05T09:01:00.000Z"
+            }
+          ],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 1,
+            "passedCount": 2,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5001",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+                "startedAt": "2026-12-06T09:00:00.000Z"
+              },
+              {
+                "kind": "job",
+                "name": "test",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9002,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9002",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "job",
+                "name": "e2e",
+                "state": "pending",
+                "rawStatus": "running",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9005,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9005",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120
+              },
+              {
+                "kind": "job",
+                "name": "build",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9001,
+                "stage": "build",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9001",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z"
+              },
+              {
+                "kind": "job",
+                "name": "lint",
+                "state": "unknown",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9003,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": true,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9003",
+                "retried": false,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "job",
+                "name": "deploy",
+                "state": "unknown",
+                "rawStatus": "manual",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 9004,
+                "stage": "deploy",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9004",
+                "retried": false
+              },
+              {
+                "kind": "job",
+                "name": "test",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "jobId": 8999,
+                "stage": "test",
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "allowFailure": false,
+                "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/8999",
+                "retried": true,
+                "startedAt": "2026-12-06T09:01:00.000Z",
+                "durationSeconds": 120,
+                "finishedAt": "2026-12-06T09:03:00.000Z",
+                "details": "script_failure"
+              },
+              {
+                "kind": "status",
+                "name": "sonar/quality-gate",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "allowFailure": false,
+                "url": "https://ci.example.test/sonar/7",
+                "details": "Quality gate passed"
+              }
+            ]
+          },
+          "commentCount": 6,
+          "headPipeline": {
+            "id": 5001,
+            "projectId": 101,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/invoice-retry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+            "matchesHead": true
+          },
+          "iid": 7,
+          "projectId": 101,
+          "projectPath": "acme/platform/payments",
+          "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/invoice-retry",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [
+              {
+                "id": 10,
+                "username": "dave",
+                "name": "Dave Example"
+              }
+            ],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            },
+            {
+              "id": 21,
+              "username": "bob",
+              "name": "Bob Example",
+              "reviewState": "reviewed"
+            }
+          ],
+          "userNotesCount": 6,
+          "unresolvedDiscussions": 3,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox",
+          "diffFiles": [
+            {
+              "newPath": "src/billing/invoice.ts",
+              "oldPath": "src/billing/invoice.ts",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "src/billing/rename.ts",
+              "oldPath": "src/legacy/old-name.ts",
+              "newFile": false,
+              "renamedFile": true,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "src/removed.ts",
+              "oldPath": "src/removed.ts",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": true,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "docs/README.md",
+              "oldPath": "docs/README.md",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "assets/logo.png",
+              "oldPath": "assets/logo.png",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": true,
+              "collapsed": false,
+              "tooLarge": false,
+              "generated": false
+            },
+            {
+              "newPath": "package-lock.json",
+              "oldPath": "package-lock.json",
+              "newFile": false,
+              "renamedFile": false,
+              "deletedFile": false,
+              "binary": false,
+              "collapsed": true,
+              "tooLarge": false,
+              "generated": true
+            }
+          ],
+          "diffPartial": false,
+          "threadsPartial": false,
+          "changedFiles": [
+            {
+              "path": "src/billing/invoice.ts",
+              "oldPath": "src/billing/invoice.ts",
+              "changeType": "modified",
+              "additions": 3,
+              "deletions": 1,
+              "patch": "@@ -1,4 +1,6 @@\n import { send } from './mailer';\n+import { retry } from './retry';\n export function sendInvoice(id: string) {\n-  return send(id);\n+  return retry(() => send(id));\n }\n+// jitter is applied inside retry()\n"
+            },
+            {
+              "path": "src/billing/rename.ts",
+              "oldPath": "src/legacy/old-name.ts",
+              "changeType": "renamed",
+              "additions": 1,
+              "deletions": 1,
+              "patch": "@@ -1 +1 @@\n-export const legacy = 1;\n+export const renamed = 1;\n"
+            },
+            {
+              "path": "src/removed.ts",
+              "oldPath": "src/removed.ts",
+              "changeType": "removed",
+              "additions": 0,
+              "deletions": 2,
+              "patch": "@@ -1,2 +0,0 @@\n-a\n-b\n"
+            },
+            {
+              "path": "docs/README.md",
+              "oldPath": "docs/README.md",
+              "changeType": "modified",
+              "additions": 1,
+              "deletions": 1,
+              "patch": "@@ -1,2 +1,2 @@\n # Payments\r\n-old line\r\n+new line\r\n"
+            },
+            {
+              "path": "assets/logo.png",
+              "oldPath": "assets/logo.png",
+              "changeType": "modified",
+              "additions": 0,
+              "deletions": 0,
+              "patch": ""
+            },
+            {
+              "path": "package-lock.json",
+              "oldPath": "package-lock.json",
+              "changeType": "modified",
+              "additions": 0,
+              "deletions": 0,
+              "patch": ""
+            }
+          ],
+          "localChangedFiles": [],
+          "localMergeCheck": null,
+          "capabilities": {
+            "requestChanges": "yes",
+            "autoMergeParam": "auto_merge",
+            "cancelAutoMerge": "legacy",
+            "approvalState": "yes"
+          },
+          "detailKey": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678|2026-12-06T09:30:00.000Z"
+        }
+      ]
+    },
+    "trackedPullRequests": {},
+    "pullRequests": {
+      "gl-1:101:7": {
+        "provider": "gitlab",
+        "prKey": "gl-1:101:7",
+        "connectionId": "gl-1",
+        "profileId": "default",
+        "connectionLabel": "Work GitLab",
+        "hostUrl": "https://gitlab.example.test",
+        "repository": {
+          "id": "101",
+          "owner": "acme/platform",
+          "name": "payments",
+          "fullName": "acme/platform/payments",
+          "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+          "projectId": 101
+        },
+        "sourceRepository": {
+          "id": "101",
+          "name": "payments",
+          "fullName": "acme/platform/payments",
+          "remoteUrl": "https://gitlab.example.test/acme/platform/payments.git",
+          "sameAsTarget": true,
+          "canPush": true
+        },
+        "pullRequest": {
+          "id": 7,
+          "number": 7,
+          "iid": 7,
+          "title": "Add retry with jitter to invoice sender",
+          "body": "Retries the invoice sender with exponential backoff and jitter.\n\nCloses #88.",
+          "state": "open",
+          "draft": false,
+          "url": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+          "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+          "sourceRefName": "feat/invoice-retry",
+          "targetRefName": "main",
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+          "createdAt": "2026-12-01T08:00:00.000Z",
+          "updatedAt": "2026-12-06T09:30:00.000Z",
+          "mergedAt": null,
+          "closedAt": null,
+          "mergeable": false,
+          "mergeableState": "ci_must_pass"
+        },
+        "author": {
+          "login": "alice",
+          "displayName": "Alice Example",
+          "avatarUrl": ""
+        },
+        "role": "reviewer",
+        "reviewerSummary": {
+          "myState": "pending",
+          "myIsRequested": true,
+          "approvedCount": 1,
+          "changesRequestedCount": 0,
+          "pendingCount": 1,
+          "totalCount": 3,
+          "reviewers": [
+            {
+              "login": "mock-user",
+              "displayName": "You",
+              "avatarUrl": "",
+              "state": "pending",
+              "isRequested": true
+            },
+            {
+              "login": "bob",
+              "displayName": "Bob Example",
+              "avatarUrl": "",
+              "state": "commented",
+              "isRequested": false
+            },
+            {
+              "login": "dave",
+              "displayName": "Dave Example",
+              "avatarUrl": "",
+              "state": "approved",
+              "isRequested": false
+            }
+          ]
+        },
+        "reviewWorkspaceId": "ws-gl-review",
+        "existingWorkspaceId": "ws-gl-review",
+        "lastSeenActivityAt": null,
+        "lastRemoteActivityAt": "2026-12-06T09:30:00.000Z",
+        "lastActivityAt": "2026-12-06T09:30:00.000Z",
+        "hasAttention": true,
+        "attentionReason": "needs your review",
+        "attentionKind": "needs-review",
+        "newCommentsCount": 0,
+        "threads": [
+          {
+            "id": "aa11000000000000000000000000000000000000",
+            "status": "active",
+            "isOutdated": false,
+            "comments": [
+              {
+                "id": "1",
+                "author": "Bob Example",
+                "authorUsername": "bob",
+                "body": "Should the retry count be configurable?",
+                "createdAt": "2026-12-05T10:00:00.000Z",
+                "updatedAt": "2026-12-05T10:00:00.000Z",
+                "system": false,
+                "resolvable": true,
+                "resolved": false
+              },
+              {
+                "id": "2",
+                "author": "Alice Example",
+                "authorUsername": "alice",
+                "body": "Good point, I will add an option.",
+                "createdAt": "2026-12-05T10:00:00.000Z",
+                "updatedAt": "2026-12-05T10:00:00.000Z",
+                "system": false,
+                "resolvable": true,
+                "resolved": false
+              }
+            ],
+            "commentKind": "gitlab-discussion",
+            "resolvable": true,
+            "individualNote": false,
+            "filePath": "src/billing/invoice.ts",
+            "side": "right",
+            "line": 4,
+            "position": {
+              "baseSha": "0123456789abcdef0123456789abcdef01234567",
+              "startSha": "0123456789abcdef0123456789abcdef01234567",
+              "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "oldPath": "src/billing/invoice.ts",
+              "newPath": "src/billing/invoice.ts",
+              "oldLine": null,
+              "newLine": 4,
+              "lineRange": null
+            }
+          },
+          {
+            "id": "bb22000000000000000000000000000000000000",
+            "status": "resolved",
+            "isOutdated": false,
+            "comments": [
+              {
+                "id": "3",
+                "author": "Bob Example",
+                "authorUsername": "bob",
+                "body": "This import was removed on purpose?",
+                "createdAt": "2026-12-05T10:00:00.000Z",
+                "updatedAt": "2026-12-05T10:00:00.000Z",
+                "system": false,
+                "resolvable": true,
+                "resolved": true
+              }
+            ],
+            "commentKind": "gitlab-discussion",
+            "resolvable": true,
+            "individualNote": false,
+            "filePath": "src/billing/invoice.ts",
+            "side": "left",
+            "line": 3,
+            "position": {
+              "baseSha": "0123456789abcdef0123456789abcdef01234567",
+              "startSha": "0123456789abcdef0123456789abcdef01234567",
+              "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "oldPath": "src/billing/invoice.ts",
+              "newPath": "src/billing/invoice.ts",
+              "oldLine": 3,
+              "newLine": null,
+              "lineRange": null
+            }
+          },
+          {
+            "id": "cc33000000000000000000000000000000000000",
+            "status": "active",
+            "isOutdated": false,
+            "comments": [
+              {
+                "id": "4",
+                "author": "Dave Example",
+                "authorUsername": "dave",
+                "body": "Please add a changelog entry before merging.",
+                "createdAt": "2026-12-05T10:00:00.000Z",
+                "updatedAt": "2026-12-05T10:00:00.000Z",
+                "system": false,
+                "resolvable": true,
+                "resolved": false
+              }
+            ],
+            "commentKind": "gitlab-overview",
+            "resolvable": true,
+            "individualNote": false
+          },
+          {
+            "id": "dd44000000000000000000000000000000000000",
+            "status": "n/a",
+            "isOutdated": false,
+            "comments": [
+              {
+                "id": "5",
+                "author": "Carol Example",
+                "authorUsername": "carol",
+                "body": "Thanks for taking this on.",
+                "createdAt": "2026-12-05T10:00:00.000Z",
+                "updatedAt": "2026-12-05T10:00:00.000Z",
+                "system": false,
+                "resolvable": false,
+                "resolved": false
+              }
+            ],
+            "commentKind": "gitlab-overview",
+            "resolvable": false,
+            "individualNote": true
+          },
+          {
+            "id": "ee55000000000000000000000000000000000000",
+            "status": "active",
+            "isOutdated": true,
+            "comments": [
+              {
+                "id": "6",
+                "author": "Bob Example",
+                "authorUsername": "bob",
+                "body": "Outdated: this line moved in the latest push.",
+                "createdAt": "2026-12-05T10:00:00.000Z",
+                "updatedAt": "2026-12-05T10:00:00.000Z",
+                "system": false,
+                "resolvable": true,
+                "resolved": false
+              }
+            ],
+            "commentKind": "gitlab-discussion",
+            "resolvable": true,
+            "individualNote": false,
+            "filePath": "src/billing/invoice.ts",
+            "side": "right",
+            "line": 2,
+            "position": {
+              "baseSha": "0123456789abcdef0123456789abcdef01234567",
+              "startSha": "0123456789abcdef0123456789abcdef01234567",
+              "headSha": "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1",
+              "oldPath": "src/billing/invoice.ts",
+              "newPath": "src/billing/invoice.ts",
+              "oldLine": null,
+              "newLine": 2,
+              "lineRange": null
+            }
+          }
+        ],
+        "timeline": [
+          {
+            "id": "9001",
+            "author": "Alice Example",
+            "authorUsername": "alice",
+            "body": "added 2 commits",
+            "createdAt": "2026-12-05T09:00:00.000Z"
+          },
+          {
+            "id": "9002",
+            "author": "Alice Example",
+            "authorUsername": "alice",
+            "body": "requested review from @mock-user",
+            "createdAt": "2026-12-05T09:01:00.000Z"
+          }
+        ],
+        "checks": {
+          "state": "failure",
+          "failedCount": 1,
+          "pendingCount": 1,
+          "passedCount": 2,
+          "items": [
+            {
+              "kind": "pipeline",
+              "name": "Pipeline #5001",
+              "state": "failure",
+              "rawStatus": "failed",
+              "projectId": 101,
+              "pipelineId": 5001,
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "source": "merge_request_event",
+              "url": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+              "startedAt": "2026-12-06T09:00:00.000Z"
+            },
+            {
+              "kind": "job",
+              "name": "test",
+              "state": "failure",
+              "rawStatus": "failed",
+              "projectId": 101,
+              "pipelineId": 5001,
+              "jobId": 9002,
+              "stage": "test",
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "source": "merge_request_event",
+              "allowFailure": false,
+              "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9002",
+              "retried": false,
+              "startedAt": "2026-12-06T09:01:00.000Z",
+              "durationSeconds": 120,
+              "finishedAt": "2026-12-06T09:03:00.000Z",
+              "details": "script_failure"
+            },
+            {
+              "kind": "job",
+              "name": "e2e",
+              "state": "pending",
+              "rawStatus": "running",
+              "projectId": 101,
+              "pipelineId": 5001,
+              "jobId": 9005,
+              "stage": "test",
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "source": "merge_request_event",
+              "allowFailure": false,
+              "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9005",
+              "retried": false,
+              "startedAt": "2026-12-06T09:01:00.000Z",
+              "durationSeconds": 120
+            },
+            {
+              "kind": "job",
+              "name": "build",
+              "state": "success",
+              "rawStatus": "success",
+              "projectId": 101,
+              "pipelineId": 5001,
+              "jobId": 9001,
+              "stage": "build",
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "source": "merge_request_event",
+              "allowFailure": false,
+              "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9001",
+              "retried": false,
+              "startedAt": "2026-12-06T09:01:00.000Z",
+              "durationSeconds": 120,
+              "finishedAt": "2026-12-06T09:03:00.000Z"
+            },
+            {
+              "kind": "job",
+              "name": "lint",
+              "state": "unknown",
+              "rawStatus": "failed",
+              "projectId": 101,
+              "pipelineId": 5001,
+              "jobId": 9003,
+              "stage": "test",
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "source": "merge_request_event",
+              "allowFailure": true,
+              "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9003",
+              "retried": false,
+              "startedAt": "2026-12-06T09:01:00.000Z",
+              "durationSeconds": 120,
+              "finishedAt": "2026-12-06T09:03:00.000Z",
+              "details": "script_failure"
+            },
+            {
+              "kind": "job",
+              "name": "deploy",
+              "state": "unknown",
+              "rawStatus": "manual",
+              "projectId": 101,
+              "pipelineId": 5001,
+              "jobId": 9004,
+              "stage": "deploy",
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "source": "merge_request_event",
+              "allowFailure": false,
+              "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/9004",
+              "retried": false
+            },
+            {
+              "kind": "job",
+              "name": "test",
+              "state": "failure",
+              "rawStatus": "failed",
+              "projectId": 101,
+              "pipelineId": 5001,
+              "jobId": 8999,
+              "stage": "test",
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "source": "merge_request_event",
+              "allowFailure": false,
+              "url": "https://gitlab.example.test/acme/platform/payments/-/jobs/8999",
+              "retried": true,
+              "startedAt": "2026-12-06T09:01:00.000Z",
+              "durationSeconds": 120,
+              "finishedAt": "2026-12-06T09:03:00.000Z",
+              "details": "script_failure"
+            },
+            {
+              "kind": "status",
+              "name": "sonar/quality-gate",
+              "state": "success",
+              "rawStatus": "success",
+              "projectId": 101,
+              "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "ref": "feat/invoice-retry",
+              "allowFailure": false,
+              "url": "https://ci.example.test/sonar/7",
+              "details": "Quality gate passed"
+            }
+          ]
+        },
+        "commentCount": 6,
+        "headPipeline": {
+          "id": 5001,
+          "projectId": 101,
+          "status": "failed",
+          "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "ref": "feat/invoice-retry",
+          "source": "merge_request_event",
+          "webUrl": "https://gitlab.example.test/acme/platform/payments/-/pipelines/5001",
+          "matchesHead": true
+        },
+        "iid": 7,
+        "projectId": 101,
+        "projectPath": "acme/platform/payments",
+        "webUrl": "https://gitlab.example.test/acme/platform/payments/-/merge_requests/7",
+        "draft": false,
+        "state": "opened",
+        "sourceBranch": "feat/invoice-retry",
+        "targetBranch": "main",
+        "sourceProjectId": 101,
+        "targetProjectId": 101,
+        "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+        "diffRefs": {
+          "baseSha": "0123456789abcdef0123456789abcdef01234567",
+          "startSha": "0123456789abcdef0123456789abcdef01234567",
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        },
+        "diffRefsPending": false,
+        "detailedMergeStatus": "ci_must_pass",
+        "mergeReadiness": {
+          "state": "blocked",
+          "reason": "Pipeline must succeed"
+        },
+        "hasConflicts": false,
+        "blockingDiscussionsResolved": false,
+        "approvals": {
+          "approvedBy": [
+            {
+              "id": 10,
+              "username": "dave",
+              "name": "Dave Example"
+            }
+          ],
+          "approved": false,
+          "required": 2
+        },
+        "reviewers": [
+          {
+            "id": 20,
+            "username": "mock-user",
+            "name": "You",
+            "reviewState": "unreviewed"
+          },
+          {
+            "id": 21,
+            "username": "bob",
+            "name": "Bob Example",
+            "reviewState": "reviewed"
+          }
+        ],
+        "userNotesCount": 6,
+        "unresolvedDiscussions": 3,
+        "autoMerge": false,
+        "mergedAt": null,
+        "closedAt": null,
+        "notificationInterest": "inbox",
+        "diffFiles": [
+          {
+            "newPath": "src/billing/invoice.ts",
+            "oldPath": "src/billing/invoice.ts",
+            "newFile": false,
+            "renamedFile": false,
+            "deletedFile": false,
+            "binary": false,
+            "collapsed": false,
+            "tooLarge": false,
+            "generated": false
+          },
+          {
+            "newPath": "src/billing/rename.ts",
+            "oldPath": "src/legacy/old-name.ts",
+            "newFile": false,
+            "renamedFile": true,
+            "deletedFile": false,
+            "binary": false,
+            "collapsed": false,
+            "tooLarge": false,
+            "generated": false
+          },
+          {
+            "newPath": "src/removed.ts",
+            "oldPath": "src/removed.ts",
+            "newFile": false,
+            "renamedFile": false,
+            "deletedFile": true,
+            "binary": false,
+            "collapsed": false,
+            "tooLarge": false,
+            "generated": false
+          },
+          {
+            "newPath": "docs/README.md",
+            "oldPath": "docs/README.md",
+            "newFile": false,
+            "renamedFile": false,
+            "deletedFile": false,
+            "binary": false,
+            "collapsed": false,
+            "tooLarge": false,
+            "generated": false
+          },
+          {
+            "newPath": "assets/logo.png",
+            "oldPath": "assets/logo.png",
+            "newFile": false,
+            "renamedFile": false,
+            "deletedFile": false,
+            "binary": true,
+            "collapsed": false,
+            "tooLarge": false,
+            "generated": false
+          },
+          {
+            "newPath": "package-lock.json",
+            "oldPath": "package-lock.json",
+            "newFile": false,
+            "renamedFile": false,
+            "deletedFile": false,
+            "binary": false,
+            "collapsed": true,
+            "tooLarge": false,
+            "generated": true
+          }
+        ],
+        "diffPartial": false,
+        "threadsPartial": false,
+        "changedFiles": [
+          {
+            "path": "src/billing/invoice.ts",
+            "oldPath": "src/billing/invoice.ts",
+            "changeType": "modified",
+            "additions": 3,
+            "deletions": 1,
+            "patch": "@@ -1,4 +1,6 @@\n import { send } from './mailer';\n+import { retry } from './retry';\n export function sendInvoice(id: string) {\n-  return send(id);\n+  return retry(() => send(id));\n }\n+// jitter is applied inside retry()\n"
+          },
+          {
+            "path": "src/billing/rename.ts",
+            "oldPath": "src/legacy/old-name.ts",
+            "changeType": "renamed",
+            "additions": 1,
+            "deletions": 1,
+            "patch": "@@ -1 +1 @@\n-export const legacy = 1;\n+export const renamed = 1;\n"
+          },
+          {
+            "path": "src/removed.ts",
+            "oldPath": "src/removed.ts",
+            "changeType": "removed",
+            "additions": 0,
+            "deletions": 2,
+            "patch": "@@ -1,2 +0,0 @@\n-a\n-b\n"
+          },
+          {
+            "path": "docs/README.md",
+            "oldPath": "docs/README.md",
+            "changeType": "modified",
+            "additions": 1,
+            "deletions": 1,
+            "patch": "@@ -1,2 +1,2 @@\n # Payments\r\n-old line\r\n+new line\r\n"
+          },
+          {
+            "path": "assets/logo.png",
+            "oldPath": "assets/logo.png",
+            "changeType": "modified",
+            "additions": 0,
+            "deletions": 0,
+            "patch": ""
+          },
+          {
+            "path": "package-lock.json",
+            "oldPath": "package-lock.json",
+            "changeType": "modified",
+            "additions": 0,
+            "deletions": 0,
+            "patch": ""
+          }
+        ],
+        "localChangedFiles": [],
+        "localMergeCheck": null,
+        "capabilities": {
+          "requestChanges": "yes",
+          "autoMergeParam": "auto_merge",
+          "cancelAutoMerge": "legacy",
+          "approvalState": "yes"
+        },
+        "detailKey": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678|2026-12-06T09:30:00.000Z"
+      }
+    },
+    "reviewActivity": [],
+    "sync": {
+      "running": false,
+      "lastStartedAt": "2026-12-07T09:58:00.000Z",
+      "lastCompletedAt": "2026-12-07T09:59:00.000Z"
+    }
+  },
+  "__fileGitDiff": {
+    "src/billing/invoice.ts": {
+      "ok": true,
+      "language": "typescript",
+      "leftLabel": "Base",
+      "rightLabel": "Head",
+      "leftContent": "import { send } from './mailer';\nexport function sendInvoice(id: string) {\n  return send(id);\n}\n",
+      "rightContent": "import { send } from './mailer';\nimport { retry } from './retry';\nexport function sendInvoice(id: string) {\n  return retry(() => send(id));\n}\n// jitter is applied inside retry()\n",
+      "path": "src/billing/invoice.ts"
+    },
+    "src/billing/rename.ts": {
+      "ok": true,
+      "language": "typescript",
+      "leftLabel": "src/legacy/old-name.ts",
+      "rightLabel": "src/billing/rename.ts",
+      "leftContent": "export const legacy = 1;\n",
+      "rightContent": "export const renamed = 1;\n",
+      "path": "src/billing/rename.ts"
+    },
+    "src/removed.ts": {
+      "ok": true,
+      "language": "typescript",
+      "leftLabel": "Base",
+      "rightLabel": "Head (deleted)",
+      "leftContent": "a\nb\n",
+      "rightContent": "",
+      "path": "src/removed.ts"
+    },
+    "docs/README.md": {
+      "ok": true,
+      "language": "markdown",
+      "leftLabel": "Base",
+      "rightLabel": "Head",
+      "leftContent": "# Payments\r\nold line\r\n",
+      "rightContent": "# Payments\r\nnew line\r\n",
+      "path": "docs/README.md"
+    }
+  },
+  "gitlabJobLogs": {
+    "gl-1:101:7#9002": "Running with gitlab-runner 18.1.0\n$ npm test\nFAIL src/billing/invoice.test.ts\n  expected 3 retries, received 2\nERROR: Job failed: exit code 1\n",
+    "gl-1:101:7#9001": "Running with gitlab-runner 18.1.0\n$ npm run build\nbuild finished\nJob succeeded\n"
+  }
+}

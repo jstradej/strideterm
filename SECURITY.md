@@ -1,6 +1,6 @@
 # Security Policy
 
-Thanks for taking the time to report a security issue. strIDEterm handles credentials (SSH private keys, GitHub / Azure DevOps PATs, Telegram bot tokens) and runs interactive AI-agent sessions, so security reports are taken seriously.
+Thanks for taking the time to report a security issue. strIDEterm handles credentials (SSH private keys, GitHub / Azure DevOps / GitLab PATs, Telegram bot tokens) and runs interactive AI-agent sessions, so security reports are taken seriously.
 
 ## Reporting a vulnerability
 

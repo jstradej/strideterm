@@ -7,7 +7,7 @@
           class="notification-toast__pr-icon"
           viewBox="0 0 16 16"
           role="img"
-          :aria-label="`${toast?.meta?.provider === 'github' ? 'GitHub' : 'Azure DevOps'} pull request`"
+          :aria-label="providerAriaLabel"
         >
           <path
             fill="currentColor"
@@ -66,6 +66,7 @@ import type { Transport } from "../../transport.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 import { isStartReviewTarget, usePullRequestReviewAction } from "../../composables/usePullRequestReviewAction.js";
 import { reviewNotificationText } from "../../lib/review-notification-text.js";
+import { reviewProviderInfo } from "../../../electron/shared/review-providers.js";
 
 interface Toast {
   id?: string;
@@ -177,6 +178,11 @@ async function startReview(): Promise<void> {
   }
 }
 
+const providerAriaLabel = computed(() => {
+  const info = reviewProviderInfo(props.toast?.meta?.provider);
+  return info ? `${info.label} ${info.prNoun}` : "Pull request";
+});
+
 const toastClasses = computed(() => {
   const kind = props.toast?.kind || "info";
   const classes = [`notification-toast--${kind}`];
@@ -185,8 +191,8 @@ const toastClasses = computed(() => {
   // session was tagged with meta.provider (added by useReviewNotifications).
   if (kind === "review") {
     const provider = props.toast?.meta?.provider;
-    if (provider === "azure-devops") classes.push("notification-toast--review-azure");
-    else if (provider === "github") classes.push("notification-toast--review-github");
+    const info = reviewProviderInfo(provider);
+    if (info) classes.push(`notification-toast--review-${info.workspaceKind}`);
   }
   return classes;
 });

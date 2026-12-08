@@ -20,6 +20,8 @@ const CONNECTIONS: Record<string, string> = {
   "az-work": "work",
   "jira-home": "home",
   "jira-work": "work",
+  "gl-home": "home",
+  "gl-work": "work",
 };
 
 function decide(pathname: string, body: Record<string, unknown> = {}) {
@@ -131,6 +133,9 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/github/delete-connection": "deny",
   "/api/github/save-connection": "deny",
   "/api/github/verify-connection": "deny",
+  "/api/gitlab/delete-connection": "deny",
+  "/api/gitlab/save-connection": "deny",
+  "/api/gitlab/verify-connection": "deny",
   "/api/opencode-hook/configure": "deny",
   "/api/opencode-hook/remove": "deny",
   "/api/opencode-hook/status": "deny",
@@ -315,6 +320,26 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/github/quickfix/list-repos": "guarded",
   "/api/github/refresh": "guarded",
   "/api/github/rerun-check": "guarded",
+  "/api/git/provider-for-remote": "guarded",
+  "/api/gitlab/audit-log/query": "guarded",
+  "/api/gitlab/audit-log/stats": "guarded",
+  "/api/gitlab/cancel-check": "guarded",
+  "/api/gitlab/create-pull-request": "guarded",
+  "/api/gitlab/inbox": "guarded",
+  "/api/gitlab/job-log": "guarded",
+  "/api/gitlab/list-remote-branches": "guarded",
+  "/api/gitlab/pull-request-detail": "guarded",
+  "/api/gitlab/pull-request/comment": "guarded",
+  "/api/gitlab/pull-request/open": "guarded",
+  "/api/gitlab/pull-request/open-by-reference": "guarded",
+  "/api/gitlab/pull-request/review-decision": "guarded",
+  "/api/gitlab/pull-request/seen": "guarded",
+  "/api/gitlab/pull-request/thread-status": "guarded",
+  "/api/gitlab/quickfix/create": "guarded",
+  "/api/gitlab/quickfix/list-branches": "guarded",
+  "/api/gitlab/quickfix/list-repos": "guarded",
+  "/api/gitlab/refresh": "guarded",
+  "/api/gitlab/rerun-check": "guarded",
   "/api/project/activate": "guarded",
   "/api/project/delete": "guarded",
   "/api/project/reorder": "guarded",
@@ -462,6 +487,9 @@ describe("mobile session route policy", () => {
     "/api/azure/delete-connection",
     "/api/github/save-connection",
     "/api/github/delete-connection",
+    "/api/gitlab/save-connection",
+    "/api/gitlab/delete-connection",
+    "/api/gitlab/verify-connection",
     "/api/task/reject-verdict",
     "/api/task/resend-instruction",
     "/api/terminal/restart",
@@ -804,6 +832,57 @@ describe("mobile probe routes", () => {
     const source = readRemoteServerSource();
     for (const route of MOBILE_PROBE_ROUTES) {
       expect(source, route).toContain(`"${route}"`);
+    }
+  });
+});
+
+describe("GitLab routes for a mobile session", () => {
+  test("connection management is refused, as for GitHub and Azure DevOps", () => {
+    for (const route of [
+      "/api/gitlab/save-connection",
+      "/api/gitlab/delete-connection",
+      "/api/gitlab/verify-connection",
+    ]) {
+      expect(classifyMobileRoute(route), route).toBe("deny");
+      expect(decide(route, { connectionId: "gl-home" }), route).toMatchObject({
+        allow: false,
+        reason: "route-not-available-to-mobile",
+      });
+    }
+  });
+
+  test("a connection of another profile is refused (403 path)", () => {
+    expect(decide("/api/gitlab/rerun-check", { connectionId: "gl-work" })).toMatchObject({
+      allow: false,
+      reason: "target-outside-profile",
+    });
+    expect(decide("/api/gitlab/quickfix/list-repos", { connectionId: "gl-work" })).toMatchObject({
+      allow: false,
+      reason: "target-outside-profile",
+    });
+    expect(decide("/api/gitlab/quickfix/list-repos", { connectionId: "gl-home" })).toEqual({ allow: true });
+  });
+
+  test("a GitLab connection id that matches no connection fails closed, unlike the other providers", () => {
+    expect(decide("/api/gitlab/quickfix/list-repos", { connectionId: "gl-unknown" })).toMatchObject({
+      allow: false,
+      reason: "target-outside-profile",
+    });
+    expect(decide("/api/github/quickfix/list-repos", { connectionId: "gh-unknown" })).toEqual({ allow: true });
+  });
+
+  test("the connection named inside a prKey is checked too", () => {
+    expect(decide("/api/gitlab/pull-request/comment", { prKey: "gl-work:12:3" })).toMatchObject({
+      allow: false,
+      reason: "target-outside-profile",
+    });
+    expect(decide("/api/gitlab/pull-request/comment", { prKey: "gl-unknown:12:3" })).toMatchObject({ allow: false });
+    expect(decide("/api/gitlab/pull-request/comment", { prKey: "gl-home:12:3" })).toEqual({ allow: true });
+  });
+
+  test("inbox, detail and job log are GET detail routes", () => {
+    for (const route of ["/api/gitlab/inbox", "/api/gitlab/pull-request-detail", "/api/gitlab/job-log"]) {
+      expect(MOBILE_GET_DETAIL_ROUTES.has(route), route).toBe(true);
     }
   });
 });

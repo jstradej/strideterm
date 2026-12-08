@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { APP_CONFIG } from "../../config/app-config.js";
 import type {
   AppState,
+  GitLabConnection,
   WorkspaceState,
   Profile,
   TabTemplate,
@@ -20,6 +21,9 @@ import type {
 } from "../shared/types/state.js";
 import { isCompanionPrimaryViewId, parseCompanionPrimaryViewId } from "../shared/companion-primary.js";
 import { isFullSha } from "../shared/review-source-identity.js";
+import { GITLAB_DEFAULT_HOST_URL, parseGitLabHostUrl } from "../shared/gitlab-host.js";
+import { connectionSecretRef } from "./shared/connection-secret.js";
+import { isProviderInboxKind, providerFromWorkspaceKind, reviewProviderInfo } from "../shared/review-providers.js";
 import { normalizeRemoteCwd } from "../shared/ssh-remote-cwd.js";
 import { normalizeSshTmuxTarget } from "../shared/ssh-tmux.js";
 import { sanitizeJiraPollingState } from "./jira/jira-polling.js";
@@ -101,6 +105,10 @@ function defaultAzureReviewRoot(): string {
 
 function defaultGitHubReviewRoot(): string {
   return path.join(strideDataDir(), "github-pr");
+}
+
+function defaultGitLabReviewRoot(): string {
+  return path.join(strideDataDir(), "gitlab-mr");
 }
 
 export function createAccessToken(): string {
@@ -255,6 +263,7 @@ const KNOWN_VIEW_PREFIXES = [
   "docker:",
   "azure:",
   "github:",
+  "gitlab:",
   "review:",
   "files:",
   "sftp:",
@@ -455,8 +464,8 @@ function normalizeWorkItems(value: unknown): WorkspaceState["workItems"] | undef
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
   const isDockerWorkspace = (workspace.id || "") === "docker" || workspace.kind === "docker";
-  const isAzureWorkspace = workspace.kind === "azure";
-  const isGitHubWorkspace = workspace.kind === "github";
+  // A provider inbox workspace (`azure`, `github`, `gitlab`, … from the registry).
+  const isProviderInboxWorkspace = isProviderInboxKind(workspace.kind);
   const isTaskWorkspace = workspace.kind === "task";
   const isAutomationWorkspace = workspace.kind === "automation";
   const parsedAutomation = isAutomationWorkspace ? automationStateSchema.safeParse(workspace.automation) : null;
@@ -534,24 +543,20 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
     color: workspace.color || APP_CONFIG.ui.defaultProjectColor,
     kind: isDockerWorkspace
       ? "docker"
-      : isAzureWorkspace
-        ? "azure"
-        : isGitHubWorkspace
-          ? "github"
-          : isTaskWorkspace
-            ? "task"
-            : isJiraBoardWorkspace && jiraBoard
-              ? "jira-board"
-              : workspace.kind || APP_CONFIG.ui.defaultProjectKind,
+      : isProviderInboxWorkspace
+        ? workspace.kind
+        : isTaskWorkspace
+          ? "task"
+          : isJiraBoardWorkspace && jiraBoard
+            ? "jira-board"
+            : workspace.kind || APP_CONFIG.ui.defaultProjectKind,
     source: workspace.source === "plugin" ? "plugin" : "manual",
     pluginId: workspace.pluginId || "",
     cwd:
-      isJiraBoardWorkspace || isGroupWorkspace
-        ? ""
-        : workspace.cwd || (isAzureWorkspace || isGitHubWorkspace ? "" : defaultCwd()),
+      isJiraBoardWorkspace || isGroupWorkspace ? "" : workspace.cwd || (isProviderInboxWorkspace ? "" : defaultCwd()),
     gitRoots: (function () {
       // Don't allow gitRoots on review workspaces or task workspaces that run in a worktree
-      if (isAzureWorkspace || isGitHubWorkspace || isJiraBoardWorkspace || isGroupWorkspace) return [];
+      if (isProviderInboxWorkspace || isJiraBoardWorkspace || isGroupWorkspace) return [];
       if (isTaskWorkspace && workspace.task?.worktreeBranch) return [];
       const roots: unknown[] = Array.isArray(workspace.gitRoots)
         ? (workspace.gitRoots as unknown[]).filter(Boolean)
@@ -789,6 +794,13 @@ export function createDefaultState(): AppState & { activeProjectId: string; proj
         github: {
           enabled: true,
           reviewRoot: defaultGitHubReviewRoot(),
+          defaultPollSeconds: 120,
+          connections: [],
+        },
+        // A fixed value: normalizeState mints nothing, so no applied-migration marker is needed (an opt-out survives).
+        gitlab: {
+          enabled: true,
+          reviewRoot: defaultGitLabReviewRoot(),
           defaultPollSeconds: 120,
           connections: [],
         },
@@ -1151,7 +1163,8 @@ function groupChildWorkspaces(workspaces: WorkspaceState[]): WorkspaceState[] {
       continue;
     }
 
-    if (workspace.review?.provider === "azure-devops" && workspace.review?.checkout?.mode === "managed-worktree") {
+    const reviewProvider = reviewProviderInfo(workspace.review?.provider);
+    if (reviewProvider && workspace.review?.checkout?.mode === "managed-worktree") {
       const explicitParent =
         workspace.review.parentWorkspaceId && byId.has(workspace.review.parentWorkspaceId)
           ? workspace.review.parentWorkspaceId
@@ -1160,25 +1173,7 @@ function groupChildWorkspaces(workspaces: WorkspaceState[]): WorkspaceState[] {
         explicitParent ||
         workspaces.find(
           (candidate) =>
-            candidate.kind === "azure" &&
-            candidate.id !== workspace.id &&
-            (candidate.profileId || "default") === (workspace.profileId || "default"),
-        )?.id ||
-        "";
-      addChild(fallbackParent, workspace);
-      continue;
-    }
-
-    if (workspace.review?.provider === "github" && workspace.review?.checkout?.mode === "managed-worktree") {
-      const explicitParent =
-        workspace.review.parentWorkspaceId && byId.has(workspace.review.parentWorkspaceId)
-          ? workspace.review.parentWorkspaceId
-          : "";
-      const fallbackParent =
-        explicitParent ||
-        workspaces.find(
-          (candidate) =>
-            candidate.kind === "github" &&
+            candidate.kind === reviewProvider.workspaceKind &&
             candidate.id !== workspace.id &&
             (candidate.profileId || "default") === (workspace.profileId || "default"),
         )?.id ||
@@ -1188,11 +1183,14 @@ function groupChildWorkspaces(workspaces: WorkspaceState[]): WorkspaceState[] {
     }
 
     if (workspace.quickfix?.parentWorkspaceId) {
+      // The fallback inbox is the quick fix's own provider's; an unknown provider has none (it used to be Azure DevOps).
+      const quickfixInboxKind = reviewProviderInfo(workspace.review?.provider)?.workspaceKind;
       const parentId = byId.has(workspace.quickfix.parentWorkspaceId)
         ? workspace.quickfix.parentWorkspaceId
         : workspaces.find(
             (candidate) =>
-              candidate.kind === "azure" &&
+              !!quickfixInboxKind &&
+              candidate.kind === quickfixInboxKind &&
               candidate.id !== workspace.id &&
               (candidate.profileId || "default") === (workspace.profileId || "default"),
           )?.id || "";
@@ -1415,6 +1413,7 @@ export function normalizeState(
   const rawIntegrations = rawSettings.integrations || {};
   const rawAzureDevops = rawIntegrations.azureDevops || {};
   const rawGithub = rawIntegrations.github || {};
+  const rawGitlab = rawIntegrations.gitlab || {};
   const rawTelegram = rawIntegrations.telegram || {};
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: raw JSON from disk has unknown Jira shape
   const { pollingState: rawJiraPollingState, ...rawJira } = (rawIntegrations.jira || {}) as Record<string, any>;
@@ -1492,6 +1491,84 @@ export function normalizeState(
     mapFn: (connection: any, index: number) => T,
   ): T[] {
     return Array.isArray(raw.connections) ? raw.connections.map(mapFn) : [];
+  }
+
+  /**
+   * A persisted GitLab connection, rebuilt field by field. Nothing is spread from the raw record, so a
+   * stray `pat`, a string `token` or any unknown key never reaches the state file; `token` survives only
+   * as the scope metadata object (never a secret), and `tokenRef` is always re-derived from the id.
+   * `hostUrl` is validated, `apiBaseUrl` is recomputed from it and a stored value is never trusted.
+   * A host URL that does not validate leaves the connection disabled with no host, never silently on
+   * gitlab.com, where its token would otherwise be sent; that result is stable across normalization rounds.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: raw persisted state, no schema yet
+  function normalizeGitLabConnection(connection: any, index: number): GitLabConnection {
+    const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+    const id = text(connection?.id) || `gl-${index + 1}`;
+    // Only an absent host means gitlab.com. A host that is present but empty or invalid stays empty: it is what a
+    // previous round left for an invalid value, and defaulting it now would turn it into gitlab.com on the next
+    // load (disabled, but one re-enable away from sending its token there).
+    const host = parseGitLabHostUrl(connection?.hostUrl == null ? GITLAB_DEFAULT_HOST_URL : connection.hostUrl);
+    const filters = Array.isArray(connection?.projectFilters)
+      ? [...new Set<string>(connection.projectFilters.map(text).filter(Boolean))]
+      : [];
+    const server =
+      connection?.server && typeof connection.server === "object" && typeof connection.server.version === "string"
+        ? {
+            version: connection.server.version,
+            ...(typeof connection.server.revision === "string" ? { revision: connection.server.revision } : {}),
+            ...(typeof connection.server.enterprise === "boolean" ? { enterprise: connection.server.enterprise } : {}),
+            ...(typeof connection.server.plan === "string" ? { plan: connection.server.plan } : {}),
+            checkedAt: text(connection.server.checkedAt),
+          }
+        : undefined;
+    const tokenMeta =
+      connection?.token && typeof connection.token === "object" && Array.isArray(connection.token.scopes)
+        ? {
+            scopes: connection.token.scopes.filter((scope: unknown): scope is string => typeof scope === "string"),
+            expiresAt: typeof connection.token.expiresAt === "string" ? connection.token.expiresAt : null,
+            granular: connection.token.granular === true,
+            checkedAt: text(connection.token.checkedAt),
+          }
+        : undefined;
+    const capabilities = connection?.capabilities;
+    const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | null =>
+      allowed.includes(value as T) ? (value as T) : null;
+    const validCapabilities =
+      capabilities &&
+      typeof capabilities === "object" &&
+      oneOf(capabilities.requestChanges, ["yes", "no", "unknown"]) &&
+      oneOf(capabilities.autoMergeParam, ["auto_merge", "merge_when_pipeline_succeeds"]) &&
+      oneOf(capabilities.cancelAutoMerge, ["cancel_auto_merge", "legacy"]) &&
+      oneOf(capabilities.approvalState, ["yes", "no", "unknown"])
+        ? {
+            requestChanges: capabilities.requestChanges,
+            autoMergeParam: capabilities.autoMergeParam,
+            cancelAutoMerge: capabilities.cancelAutoMerge,
+            approvalState: capabilities.approvalState,
+          }
+        : undefined;
+    return {
+      id,
+      label: text(connection?.label) || id || `GitLab ${index + 1}`,
+      enabled: connection?.enabled !== false && host !== null,
+      profileId: text(connection?.profileId),
+      hostUrl: host?.hostUrl ?? "",
+      apiBaseUrl: host?.apiBaseUrl ?? "",
+      // The secret ref is derived from the id; a stored (or remotely written) value is never followed.
+      tokenRef: text(connection?.tokenRef) ? connectionSecretRef(id) : "",
+      ...(text(connection?.sshHost) ? { sshHost: text(connection.sshHost) } : {}),
+      ...(text(connection?.currentUserId) ? { currentUserId: text(connection.currentUserId) } : {}),
+      currentUserLogin: text(connection?.currentUserLogin),
+      ...(text(connection?.currentUserName) ? { currentUserName: text(connection.currentUserName) } : {}),
+      ...(connection?.isBot === true ? { isBot: true } : {}),
+      projectFilters: filters,
+      pollSeconds: Number(connection?.pollSeconds) || defaults.settings.integrations.gitlab.defaultPollSeconds,
+      reviewRoot: text(connection?.reviewRoot) || defaults.settings.integrations.gitlab.reviewRoot,
+      ...(server ? { server } : {}),
+      ...(tokenMeta ? { token: tokenMeta } : {}),
+      ...(validCapabilities ? { capabilities: validCapabilities } : {}),
+    };
   }
 
   /** The closed platform set a persisted device record may hold — see Platform. */
@@ -1736,6 +1813,13 @@ export function normalizeState(
           reviewRoot: connection.reviewRoot || defaults.settings.integrations.github.reviewRoot,
         })),
       },
+      gitlab: {
+        ...defaults.settings.integrations.gitlab,
+        ...rawGitlab,
+        connections: normalizeConnections(rawGitlab, (connection, index) =>
+          normalizeGitLabConnection(connection, index),
+        ),
+      },
       jira: {
         ...defaults.settings.integrations.jira,
         ...rawJira,
@@ -1753,7 +1837,7 @@ export function normalizeState(
                   typeof item.profileId === "string" &&
                   typeof item.jiraConnectionId === "string" &&
                   typeof item.projectKey === "string" &&
-                  (item.provider === "azure" || item.provider === "github") &&
+                  providerFromWorkspaceKind(item.provider) !== null &&
                   typeof item.connectionId === "string" &&
                   typeof item.repoId === "string" &&
                   typeof item.repoName === "string" &&
@@ -2027,18 +2111,13 @@ export function normalizeState(
           });
           workspace = { ...workspace, profileId: orphanFallbackProfileId };
         }
-        if (workspace.kind === "azure" && !String(workspace.cwd || "").trim()) {
+        const inboxProvider = providerFromWorkspaceKind(workspace.kind);
+        if (inboxProvider && !String(workspace.cwd || "").trim()) {
+          const key = reviewProviderInfo(inboxProvider)!.settingsKey;
           return {
             ...workspace,
-            cwd:
-              normalizedSettings.integrations.azureDevops.reviewRoot ||
-              defaults.settings.integrations.azureDevops.reviewRoot,
-          };
-        }
-        if (workspace.kind === "github" && !String(workspace.cwd || "").trim()) {
-          return {
-            ...workspace,
-            cwd: normalizedSettings.integrations.github.reviewRoot || defaults.settings.integrations.github.reviewRoot,
+            // eslint-disable-next-line security/detect-object-injection -- settingsKey is a registry constant
+            cwd: normalizedSettings.integrations[key].reviewRoot || defaults.settings.integrations[key].reviewRoot,
           };
         }
         return workspace;
@@ -2111,6 +2190,7 @@ export function normalizeState(
   };
   migrateConnectionProfiles(normalizedSettings.integrations.azureDevops.connections, "azure");
   migrateConnectionProfiles(normalizedSettings.integrations.github.connections, "github");
+  migrateConnectionProfiles(normalizedSettings.integrations.gitlab.connections, "gitlab");
 
   const sshClientDefaultMigration = "ssh-client-default-v1";
   const sshPortOverrideMigration = "ssh-port-override-v1";

@@ -10,7 +10,7 @@
       + Board
     </button>
     <button
-      v-else-if="!['docker', 'azure', 'github', 'jira-board'].includes(workspaceKind)"
+      v-else-if="workspaceKind !== 'docker' && workspaceKind !== 'jira-board' && !isProviderInbox"
       type="button"
       class="button button--ghost"
       title="Add a new tab to this workspace — pick from your tab templates (Shell, Claude Code, Codex, Gemini, Files, Browser…)."
@@ -50,7 +50,7 @@
     <span class="tab-actions__separator"></span>
 
     <button
-      v-if="workspaceKind === 'azure' || workspaceKind === 'github'"
+      v-if="isProviderInbox"
       type="button"
       class="tab-actions__icon"
       title="Open the New Branch wizard — pick a connection, project, repository and base branch, then create a fresh worktree for a new branch without leaving the IDE."
@@ -100,11 +100,13 @@ import { computed } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import { useIsNarrow } from "../../composables/useIsNarrow.js";
 import { LAYOUTS } from "../../app/layout-geometry.js";
+import { isProviderInboxKind } from "../../../electron/shared/review-providers.js";
 
 const store = useAppStore();
 const { isMobile } = useIsNarrow();
 
 const workspaceKind = computed(() => store.activeWorkspace?.kind || "terminal");
+const isProviderInbox = computed(() => isProviderInboxKind(workspaceKind.value));
 const gitAvailable = computed(() => {
   const wsId = store.myActiveWorkspaceId;
   if (!wsId) return false;

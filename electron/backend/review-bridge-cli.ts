@@ -78,7 +78,7 @@ interface ReviewCommentEntry {
   priority?: string;
   title?: string;
   summary?: string;
-  remoteThreadId?: number | null;
+  remoteThreadId?: number | string | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   payload?: Record<string, any>;
   updatedAt?: string | null;
@@ -137,7 +137,7 @@ function selectComment(
 function buildCommentDetail(context: ReviewContext, comment: ReviewCommentEntry) {
   const threadId = comment.remoteThreadId ?? comment.payload?.threadId ?? null;
   const thread =
-    threadId == null ? null : (context.threads || []).find((entry) => Number(entry.id) === Number(threadId)) || null;
+    threadId == null ? null : (context.threads || []).find((entry) => String(entry.id) === String(threadId)) || null;
   const drafts = (context.drafts || []).filter((entry) => entry.commentKey === comment.commentKey);
 
   return {

@@ -278,6 +278,9 @@ const transport = vi.hoisted(() => ({
   onOperationFinished: vi.fn(),
   openAzureConnectionDialog: vi.fn(),
   openGitHubConnectionDialog: vi.fn(),
+  openGitLabConnectionDialog: vi.fn(),
+  gitlabQuickFixListRepos: vi.fn(),
+  gitlabQuickFixListBranches: vi.fn(),
   githubQuickFixListRepos: vi.fn(),
   githubQuickFixListBranches: vi.fn(),
   saveWorkspace: vi.fn(),
@@ -324,6 +327,7 @@ vi.mock("../../stores/app.js", () => ({
     adoptPayload: transport.adoptPayload,
     openAzureConnectionDialog: transport.openAzureConnectionDialog,
     openGitHubConnectionDialog: transport.openGitHubConnectionDialog,
+    openGitLabConnectionDialog: transport.openGitLabConnectionDialog,
     activateWorkspace: transport.activateWorkspace,
     activateView: transport.activateView,
     saveWorkspace: transport.saveWorkspace,
@@ -6618,6 +6622,48 @@ describe("JiraInboxPane", () => {
     wrapper.unmount();
   });
 
+  test("Start development on GitLab lists projects without a project step and sends the numeric project id", async () => {
+    (
+      mockStoreState.payload as { appState: { settings: { integrations: Record<string, unknown> } } }
+    ).appState.settings.integrations = {
+      gitlab: { connections: [{ id: "gl-1", label: "GitLab", profileId: "default" }] },
+    };
+    transport.gitlabQuickFixListRepos.mockResolvedValue({
+      repositories: [
+        {
+          id: 4242,
+          name: "web",
+          fullName: "acme/platform/web",
+          remoteUrl: "https://gitlab.example.com/acme/platform/web.git",
+          defaultBranch: "develop",
+        },
+      ],
+    });
+    transport.gitlabQuickFixListBranches.mockResolvedValue({ branches: ["main", "develop"] });
+    const wrapper = await openStartDevelopment();
+    expect(transport.gitlabQuickFixListRepos).toHaveBeenCalledWith({ connectionId: "gl-1" });
+    expect(transport.gitlabQuickFixListBranches).toHaveBeenCalledWith({ connectionId: "gl-1", projectId: "4242" });
+    expect(branchPanel(wrapper).text()).not.toContain("Repository");
+    expect(branchPanel(wrapper).text()).toContain("Project");
+    await branchPanel(wrapper).get("button.jira-branch-start__submit").trigger("click");
+    await flushPromises();
+    expect(transport.startJiraDevelopment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: {
+          provider: "gitlab",
+          connectionId: "gl-1",
+          projectId: "4242",
+          projectPath: "acme/platform/web",
+          remoteUrl: "https://gitlab.example.com/acme/platform/web.git",
+          baseBranch: "develop",
+          newBranchName: "feature/ENG-1-fix-login",
+        },
+      }),
+    );
+    expectEveryCallToMatch(startJiraDevelopmentSchema, transport.startJiraDevelopment);
+    wrapper.unmount();
+  });
+
   function finishedDevelopment(result: Record<string, unknown>) {
     const outcome = {
       operationId: "op-dev-1",
@@ -6794,7 +6840,7 @@ describe("JiraInboxPane", () => {
     const wrapper = await openFirstIssue();
     const start = headerButton(wrapper, "Start development")!;
     expect(start.attributes("disabled")).toBeDefined();
-    expect(start.attributes("title")).toBe("Add an Azure DevOps or GitHub connection first");
+    expect(start.attributes("title")).toBe("Add an Azure DevOps, GitHub or GitLab connection first");
     await wrapper.get(".jira-detail-header__actions > details:last-child > summary").trigger("click");
     const add = wrapper
       .findAll(".jira-extra-actions__menu [role=menuitem]")
@@ -6806,6 +6852,11 @@ describe("JiraInboxPane", () => {
       .find((item) => item.text().includes("Add GitHub connection"))!;
     await addGithub.trigger("click");
     expect(transport.openGitHubConnectionDialog).toHaveBeenCalledWith("");
+    const addGitlab = wrapper
+      .findAll(".jira-extra-actions__menu [role=menuitem]")
+      .find((item) => item.text().includes("Add GitLab connection"))!;
+    await addGitlab.trigger("click");
+    expect(transport.openGitLabConnectionDialog).toHaveBeenCalledWith("");
     wrapper.unmount();
   });
 

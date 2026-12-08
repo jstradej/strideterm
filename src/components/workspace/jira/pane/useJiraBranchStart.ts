@@ -10,6 +10,12 @@ import {
   type JiraDevelopmentAgent,
   type StartJiraDevelopmentInput,
 } from "../../../../../electron/shared/jira-development.js";
+import {
+  REVIEW_PROVIDERS,
+  assertNever,
+  providerFromWorkspaceKind,
+  type ReviewWorkspaceKind,
+} from "../../../../../electron/shared/review-providers.js";
 import type { OperationFinished } from "../../../../../electron/shared/operation-events.js";
 import { openPathInFilesTab } from "../../../../app/open-in-files-tab.js";
 import { userFacingMessage } from "../../../../lib/error-message.js";
@@ -23,7 +29,15 @@ const AGENT_KEY = "strideterm.jira.developmentAgent";
 const AGENT_MODEL_KEY_PREFIX = "strideterm.jira.developmentModel.";
 const AGENT_PROVIDERS: readonly JiraDevelopmentAgent[] = ["claude", "codex", "copilot", "opencode"];
 
-type BranchProvider = "azure" | "github";
+/** Workspace-kind vocabulary (`azure`); a new review provider kind fails typecheck at every switch below. */
+type BranchProvider = ReviewWorkspaceKind;
+
+/** Registry entry of a branch provider (workspace-kind vocabulary); an unknown kind is an error, never Azure. */
+function registryInfoOf(kind: BranchProvider) {
+  const id = providerFromWorkspaceKind(kind);
+  if (!id) throw new Error(`Unknown review provider: ${String(kind)}`);
+  return REVIEW_PROVIDERS[id];
+}
 
 type BranchTarget = {
   connectionKey: string;
@@ -32,7 +46,56 @@ type BranchTarget = {
   baseBranch: string;
 };
 
-const PROVIDER_LABEL: Record<BranchProvider, string> = { azure: "Azure DevOps", github: "GitHub" };
+// Workspace-kind vocabulary (`azure`), so the label comes from the registry entry of the matching provider.
+const PROVIDER_LABEL: Record<BranchProvider, string> = {
+  azure: REVIEW_PROVIDERS["azure-devops"].label,
+  github: REVIEW_PROVIDERS.github.label,
+  gitlab: REVIEW_PROVIDERS.gitlab.label,
+};
+
+/** The start-development target of the picked repository; each provider names its repository differently. */
+function buildStartTarget(
+  connection: { provider: BranchProvider; id: string },
+  repo: TaskRepo,
+  fields: { baseBranch: string; newBranchName: string; projectName: string; repoId: string },
+): StartJiraDevelopmentInput["target"] {
+  const { baseBranch, newBranchName } = fields;
+  switch (connection.provider) {
+    case "azure":
+      return {
+        provider: "azure",
+        connectionId: connection.id,
+        projectName: fields.projectName,
+        repositoryId: fields.repoId,
+        repositoryName: repo.name,
+        remoteUrl: repo.remoteUrl || "",
+        baseBranch,
+        newBranchName,
+      };
+    case "gitlab":
+      return {
+        provider: "gitlab",
+        connectionId: connection.id,
+        projectId: String(fields.repoId),
+        projectPath: repo.fullName || repo.name,
+        remoteUrl: repo.remoteUrl || "",
+        baseBranch,
+        newBranchName,
+      };
+    case "github":
+      return {
+        provider: "github",
+        connectionId: connection.id,
+        owner: repo.owner || "",
+        repo: repo.name,
+        remoteUrl: repo.remoteUrl || "",
+        baseBranch,
+        newBranchName,
+      };
+    default:
+      return assertNever(connection.provider, "Unhandled review provider");
+  }
+}
 
 function targetStorageKey(jiraConnectionId: string, projectKey: string) {
   return `${TARGET_KEY_PREFIX}${jiraConnectionId}.${projectKey.toUpperCase()}`;
@@ -112,6 +175,8 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   const repoPreferenceNotice = ref("");
   const branchProjectsLoading = ref(false);
   const branchReposLoading = ref(false);
+  const branchReposPartial = ref(false);
+  const branchRepoSearch = ref("");
   const branchBasesLoading = ref(false);
   const branchAgent = ref<JiraDevelopmentAgent | "">("");
   const branchModel = ref("");
@@ -163,6 +228,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
                 integrations?: {
                   azureDevops?: { connections?: TaskConnection[] };
                   github?: { connections?: TaskConnection[] };
+                  gitlab?: { connections?: TaskConnection[] };
                 };
               };
             };
@@ -176,6 +242,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     return [
       ...own(integrations?.azureDevops?.connections, "azure"),
       ...own(integrations?.github?.connections, "github"),
+      ...own(integrations?.gitlab?.connections, "gitlab"),
     ];
   });
   const hasBranchConnections = computed(() => branchConnections.value.length > 0);
@@ -188,13 +255,27 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   const activeConnection = computed(() =>
     branchConnections.value.find((item) => item.key === branchConnectionKey.value),
   );
-  const branchProvider = computed<BranchProvider>(() => activeConnection.value?.provider ?? "azure");
+  const branchProvider = computed<BranchProvider | null>(() => activeConnection.value?.provider ?? null);
+  /** What the active connection's provider offers; the dialog reads these instead of comparing provider names. */
+  const branchProviderFacts = computed(() => {
+    const kind = branchProvider.value;
+    if (!kind) return null;
+    const info = registryInfoOf(kind);
+    const plural = { repository: "repositories", project: "projects" } as const;
+    return {
+      ...info.capabilities,
+      label: info.label,
+      repoNoun: info.repoNoun,
+      repoNounPlural: plural[info.repoNoun],
+      repoNounTitle: info.repoNoun.charAt(0).toUpperCase() + info.repoNoun.slice(1),
+    };
+  });
   const branchProjectOptions = computed(() =>
     branchProjects.value.map((project) => ({ value: project.id, label: project.name })),
   );
   const branchRepoOptions = computed(() =>
     branchRepos.value.map((repo) => ({
-      value: repo.id || repo.fullName || repo.name,
+      value: repoKey(repo),
       label: repo.fullName || repo.name,
     })),
   );
@@ -258,7 +339,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     ),
   );
   const startBranchDisabledReason = computed(() => {
-    if (!hasBranchConnections.value) return "Add an Azure DevOps or GitHub connection first.";
+    if (!hasBranchConnections.value) return "Add an Azure DevOps, GitHub or GitLab connection first.";
     if (!activeConnection.value) return "Choose a connection first.";
     if (branchProvider.value === "azure" && !branchProjectId.value) return "Choose a project first.";
     if (!branchRepoId.value) return "Choose a repository first.";
@@ -268,7 +349,8 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   });
 
   function repoKey(repo: TaskRepo) {
-    return repo.id || repo.fullName || repo.name;
+    // GitLab answers a numeric project id; every other key is already a string.
+    return String(repo.id || repo.fullName || repo.name);
   }
   function currentRepo() {
     return branchRepos.value.find((item) => repoKey(item) === branchRepoId.value);
@@ -308,7 +390,9 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     basesRequest++;
     branchReposLoading.value = false;
     branchBasesLoading.value = false;
-    const loadingFlag = connection.provider === "github" ? branchReposLoading : branchProjectsLoading;
+    // GitHub and GitLab have no project level: their repositories load straight after the connection.
+    const hasProjectLevel = registryInfoOf(connection.provider).capabilities.hasProjectLevel;
+    const loadingFlag = hasProjectLevel ? branchProjectsLoading : branchReposLoading;
     loadingFlag.value = true;
     try {
       branchRepos.value = [];
@@ -318,10 +402,25 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       branchProjectName.value = "";
       branchRepoId.value = "";
       branchBase.value = "";
-      if (connection.provider === "github") {
-        const result = await dynamicApi.githubQuickFixListRepos?.({ connectionId: connection.id });
+      branchReposPartial.value = false;
+      branchRepoSearch.value = "";
+      if (!hasProjectLevel) {
+        let result: { repositories?: TaskRepo[]; partial?: boolean } | undefined;
+        switch (connection.provider) {
+          case "gitlab":
+            result = await dynamicApi.gitlabQuickFixListRepos?.({ connectionId: connection.id });
+            break;
+          case "github":
+            result = await dynamicApi.githubQuickFixListRepos?.({ connectionId: connection.id });
+            break;
+          case "azure":
+            throw new Error(`${PROVIDER_LABEL.azure} lists projects first.`);
+          default:
+            return assertNever(connection.provider, "Unhandled review provider");
+        }
         if (isStale()) return;
         branchRepos.value = result?.repositories || [];
+        branchReposPartial.value = (result as { partial?: unknown } | undefined)?.partial === true;
         if (branchRepos.value.length === 1) {
           branchRepoId.value = repoKey(branchRepos.value[0]);
           await selectBranchRepo();
@@ -341,9 +440,42 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       if (request === projectsRequest) loadingFlag.value = false;
     }
   }
+  // GitLab lists can be huge and the first pages are all that is read: the server searches by name or path. The chosen
+  // project stays in the list so a search never drops the current selection.
+  let repoSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  function searchBranchRepos() {
+    if (repoSearchTimer) clearTimeout(repoSearchTimer);
+    repoSearchTimer = setTimeout(() => {
+      repoSearchTimer = null;
+      void runBranchRepoSearch();
+    }, 300);
+  }
+  async function runBranchRepoSearch() {
+    const connection = activeConnection.value;
+    if (!connection || !registryInfoOf(connection.provider).capabilities.hasServerRepoSearch) return;
+    const requestedKey = connection.key;
+    const query = branchRepoSearch.value.trim();
+    const request = ++reposRequest;
+    try {
+      const result = await dynamicApi.gitlabQuickFixListRepos?.({
+        connectionId: connection.id,
+        ...(query ? { search: query } : {}),
+      });
+      if (request !== reposRequest || requestedKey !== branchConnectionKey.value) return;
+      const found = result?.repositories || [];
+      const selected = currentRepo();
+      branchRepos.value =
+        selected && !found.some((repo) => repoKey(repo) === repoKey(selected)) ? [selected, ...found] : found;
+      branchReposPartial.value = (result as { partial?: unknown } | undefined)?.partial === true;
+      branchError.value = "";
+    } catch (cause) {
+      if (request === reposRequest) reportFailure("Could not search projects", cause, branchError);
+    }
+  }
   async function loadBranchRepos() {
     const connection = activeConnection.value;
-    if (connection?.provider !== "azure" || !branchProjectId.value) return;
+    if (!connection || !registryInfoOf(connection.provider).capabilities.hasProjectLevel || !branchProjectId.value)
+      return;
     const project = branchProjects.value.find((item) => item.id === branchProjectId.value);
     if (!project) return;
     branchProjectName.value = project.name;
@@ -386,18 +518,31 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     const request = ++basesRequest;
     branchBasesLoading.value = true;
     try {
-      const result =
-        connection.provider === "azure"
-          ? await dynamicApi.azureQuickFixListBranches?.({
-              connectionId: connection.id,
-              projectName: branchProjectName.value,
-              repositoryId: requestedRepoId,
-            })
-          : await dynamicApi.githubQuickFixListBranches?.({
-              connectionId: connection.id,
-              owner: repo.owner || "",
-              repo: repo.name,
-            });
+      let result: { branches?: string[] } | undefined;
+      switch (connection.provider) {
+        case "azure":
+          result = await dynamicApi.azureQuickFixListBranches?.({
+            connectionId: connection.id,
+            projectName: branchProjectName.value,
+            repositoryId: requestedRepoId,
+          });
+          break;
+        case "gitlab":
+          result = await dynamicApi.gitlabQuickFixListBranches?.({
+            connectionId: connection.id,
+            projectId: requestedRepoId,
+          });
+          break;
+        case "github":
+          result = await dynamicApi.githubQuickFixListBranches?.({
+            connectionId: connection.id,
+            owner: repo.owner || "",
+            repo: repo.name,
+          });
+          break;
+        default:
+          return assertNever(connection.provider, "Unhandled review provider");
+      }
       if (isStale()) return;
       branchBases.value = result?.branches || [];
       branchBase.value =
@@ -417,9 +562,12 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   async function applyTarget(target: BranchTarget) {
     branchConnectionKey.value = target.connectionKey;
     await loadBranchProjects();
-    if (branchProvider.value === "azure") {
+    if (branchProvider.value && registryInfoOf(branchProvider.value).capabilities.hasProjectLevel) {
       const project = branchProjects.value.find((item) => String(item.id) === String(target.projectId));
-      if (!project) throw new Error("The remembered Azure project is no longer available. Choose a project again.");
+      if (!project)
+        throw new Error(
+          `The remembered ${PROVIDER_LABEL[branchProvider.value]} project is no longer available. Choose a project again.`,
+        );
       branchProjectId.value = project.id;
       await loadBranchRepos();
     }
@@ -482,27 +630,12 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     const effort = agent ? branchEffort.value : "";
     const mode = branchMode.value;
     const task = branchTaskEdited(mode) ? branchTasks.value[mode].trim() : undefined;
-    const target: StartJiraDevelopmentInput["target"] =
-      connection.provider === "azure"
-        ? {
-            provider: "azure",
-            connectionId: connection.id,
-            projectName: branchProjectName.value,
-            repositoryId: branchRepoId.value,
-            repositoryName: repo.name,
-            remoteUrl: repo.remoteUrl || "",
-            baseBranch,
-            newBranchName,
-          }
-        : {
-            provider: "github",
-            connectionId: connection.id,
-            owner: repo.owner || "",
-            repo: repo.name,
-            remoteUrl: repo.remoteUrl || "",
-            baseBranch,
-            newBranchName,
-          };
+    const target = buildStartTarget(connection, repo, {
+      baseBranch,
+      newBranchName,
+      projectName: branchProjectName.value,
+      repoId: branchRepoId.value,
+    });
     const endStart = beginBusy("branch-start");
     try {
       branchError.value = "";
@@ -531,7 +664,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
         });
       rememberTarget(issueRef.connectionId, issue.projectKey || issueRef.issueKey.replace(/-\d+$/, ""), {
         connectionKey: connection.key,
-        projectId: connection.provider === "azure" ? branchProjectId.value : undefined,
+        projectId: registryInfoOf(connection.provider).capabilities.hasProjectLevel ? branchProjectId.value : undefined,
         repoId: branchRepoId.value,
         baseBranch,
       });
@@ -628,8 +761,19 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     );
   }
   function addBranchConnection(provider: BranchProvider) {
-    if (provider === "github") store.openGitHubConnectionDialog("");
-    else store.openAzureConnectionDialog("");
+    switch (provider) {
+      case "github":
+        store.openGitHubConnectionDialog("");
+        break;
+      case "gitlab":
+        store.openGitLabConnectionDialog("");
+        break;
+      case "azure":
+        store.openAzureConnectionDialog("");
+        break;
+      default:
+        assertNever(provider, "Unhandled review provider");
+    }
   }
   function resetBranchIssueFields() {
     branchName.value = "";
@@ -672,8 +816,12 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     repoPreferenceNotice,
     branchProjectsLoading,
     branchReposLoading,
+    branchReposPartial,
+    branchRepoSearch,
+    searchBranchRepos,
     branchBasesLoading,
     branchProvider,
+    branchProviderFacts,
     hasBranchConnections,
     branchConnectionOptions,
     branchProjectOptions,

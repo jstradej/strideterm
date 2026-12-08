@@ -90,6 +90,8 @@ interface AuditLogFilters {
   beforeId?: number;
   category?: string;
   connectionId?: string;
+  /** Rows of ANY of these connections (a profile-scoped caller); an empty list matches nothing. */
+  connectionIds?: string[];
   success?: boolean;
   operation?: string;
   userInitiated?: boolean;
@@ -319,6 +321,14 @@ export function createAuditLogStore(databasePath: string, config: AuditLogStoreC
       conditions.push("connection_id = ?");
       params.push(filters.connectionId);
     }
+    if (Array.isArray(filters.connectionIds)) {
+      conditions.push(
+        filters.connectionIds.length
+          ? `connection_id IN (${filters.connectionIds.map(() => "?").join(", ")})`
+          : "0 = 1",
+      );
+      params.push(...filters.connectionIds);
+    }
     if (typeof filters.success === "boolean") {
       conditions.push("success = ?");
       params.push(filters.success ? 1 : 0);
@@ -371,7 +381,9 @@ export function createAuditLogStore(databasePath: string, config: AuditLogStoreC
     };
   }
 
-  function getStats(filters: Pick<AuditLogFilters, "from" | "connectionId" | "providerFilters"> = {}) {
+  function getStats(
+    filters: Pick<AuditLogFilters, "from" | "connectionId" | "connectionIds" | "providerFilters"> = {},
+  ) {
     const conditions: string[] = [];
     const params: string[] = [];
 
@@ -382,6 +394,14 @@ export function createAuditLogStore(databasePath: string, config: AuditLogStoreC
     if (filters.connectionId) {
       conditions.push("connection_id = ?");
       params.push(filters.connectionId);
+    }
+    if (Array.isArray(filters.connectionIds)) {
+      conditions.push(
+        filters.connectionIds.length
+          ? `connection_id IN (${filters.connectionIds.map(() => "?").join(", ")})`
+          : "0 = 1",
+      );
+      params.push(...filters.connectionIds);
     }
     if (filters.providerFilters) {
       const known = new Set(providerColumns.map((c) => c.name));

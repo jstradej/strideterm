@@ -1229,6 +1229,13 @@ describe("NotificationCenter — review notification navigation", () => {
       connectionId: "gh-1",
       prKey: "github:42",
     },
+    {
+      provider: "gitlab" as const,
+      inboxKind: "gitlab",
+      connectionKey: "gitlab",
+      connectionId: "gl-1",
+      prKey: "gl-1:7:3",
+    },
   ])("routes the $provider notification to its exact profile inbox and PR", async (target) => {
     const appStore = useAppStore();
     const notifStore = useNotificationStore();
@@ -1346,6 +1353,149 @@ describe("NotificationCenter — review notification navigation", () => {
     });
     expect(appStore.inboxPullRequestFocus).toBeNull();
     appStore.clearReviewCommentFocus(appStore.reviewCommentFocus!.requestId);
+  });
+});
+
+describe("NotificationCenter — GitLab review notifications", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.removeItem("strideterm-notifications-v2");
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "slot1" } };
+  });
+
+  it("labels the row and merge request icon after GitLab and tints it with the gitlab class", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload() as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "New merge request in group/project !3",
+      body: "Improve startup",
+      kind: "review",
+      category: "review",
+      workspaceId: "",
+      viewId: "gl-1:7:3",
+      meta: { provider: "gitlab", kind: "pr-new", reviewActionKind: "pr-new", prKey: "gl-1:7:3", profileId: "p1" },
+    });
+
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+
+    expect(wrapper.find('svg[aria-label="GitLab merge request"]').exists()).toBe(true);
+    expect(wrapper.find(".notification-item--review-gitlab").exists()).toBe(true);
+    expect(wrapper.find(".notification-item--review-azure").exists()).toBe(false);
+  });
+
+  it("names a draft GitLab notification a merge request, not a pull request", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload() as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "New merge request in group/project !4",
+      body: "WIP",
+      kind: "review",
+      category: "review",
+      workspaceId: "",
+      viewId: "gl-1:7:4",
+      meta: {
+        provider: "gitlab",
+        kind: "pr-new",
+        reviewActionKind: "pr-new",
+        prKey: "gl-1:7:4",
+        profileId: "p1",
+        draftState: "draft",
+      },
+    });
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+    expect(wrapper.get(".notification-item__pr-state").attributes("aria-label")).toBe("Draft merge request");
+  });
+
+  it("opens the existing GitLab review workspace and requests the exact discussion note", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    const target = { kind: "gitlab-discussion-note", discussionId: "abc123", noteId: "501" } as const;
+    appStore.payload = makePayload({
+      appState: {
+        activeWorkspaceId: "ws-a",
+        profiles: [{ id: "p1", name: "Profile Alpha", color: "", workspaceIds: ["ws-a", "review-gl"] }],
+        windowSlots: [{ id: "slot1", profileId: "p1", activeWorkspaceId: "ws-a", activeSessionId: "" }],
+        workspaces: [
+          { id: "ws-a", name: "WsA", profileId: "p1", kind: "terminal", panels: [] },
+          {
+            id: "review-gl",
+            name: "Review",
+            profileId: "p1",
+            kind: "terminal",
+            panels: [],
+            review: { provider: "gitlab", connectionId: "gl-1", prKey: "gl-1:7:3" },
+          },
+        ],
+        settings: { integrations: { gitlab: { connections: [{ id: "gl-1", profileId: "p1", enabled: true }] } } },
+      },
+    }) as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "New comment",
+      body: "Someone commented",
+      kind: "review",
+      category: "review",
+      workspaceId: "",
+      viewId: "gl-1:7:3",
+      meta: {
+        kind: "pr-new-comment",
+        provider: "gitlab",
+        connectionId: "gl-1",
+        prKey: "gl-1:7:3",
+        profileId: "p1",
+        commentTarget: target,
+      },
+    });
+    const activateWorkspace = vi.spyOn(appStore, "activateWorkspaceInGrid").mockResolvedValue();
+
+    const wrapper = mount(NotificationCenter);
+    await wrapper.get(".notification-item").trigger("click");
+    await flushPromises();
+
+    expect(activateWorkspace).toHaveBeenCalledWith("review-gl");
+    expect(appStore.reviewCommentFocus).toMatchObject({ provider: "gitlab", prKey: "gl-1:7:3", target });
+    appStore.clearReviewCommentFocus(appStore.reviewCommentFocus!.requestId);
+  });
+
+  it("does not route a notification of an unknown provider anywhere (never to the Azure inbox)", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload({
+      appState: {
+        activeWorkspaceId: "ws-a",
+        profiles: [{ id: "p1", name: "Alpha", color: "", workspaceIds: ["ws-a", "ws-az"] }],
+        windowSlots: [{ id: "slot1", profileId: "p1", activeWorkspaceId: "ws-a", activeSessionId: "" }],
+        workspaces: [
+          { id: "ws-a", name: "WsA", profileId: "p1", kind: "terminal", panels: [] },
+          { id: "ws-az", name: "Azure", profileId: "p1", kind: "azure", panels: [] },
+        ],
+        settings: { integrations: { azureDevops: { connections: [{ id: "c", profileId: "p1", enabled: true }] } } },
+      },
+    }) as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "Review requested",
+      body: "x",
+      kind: "review",
+      category: "review",
+      workspaceId: "",
+      viewId: "c:1",
+      meta: { kind: "pr-new", provider: "bitbucket", connectionId: "c", prKey: "c:1", profileId: "p1" },
+    });
+    const activateWorkspace = vi.spyOn(appStore, "activateWorkspaceInGrid").mockResolvedValue();
+
+    const wrapper = mount(NotificationCenter);
+    await wrapper.get(".notification-item").trigger("click");
+    await flushPromises();
+
+    expect(activateWorkspace).not.toHaveBeenCalledWith("ws-az");
+    expect(appStore.inboxPullRequestFocus).toBeNull();
   });
 });
 

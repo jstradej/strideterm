@@ -15,8 +15,16 @@ import { updateTaskDescriptionFile } from "./agent-task-files.js";
 import { sessionIdFor } from "./agent-task-runner.js";
 import { TASK_ACTIVE_STATES } from "../shared/task-states.js";
 import { errorMessage } from "../shared/error-message.js";
+import {
+  assertNever,
+  isProviderInboxKind,
+  providerFromWorkspaceKind,
+  requireReviewProvider,
+  type ReviewSettingsKey,
+  type ReviewWorkspaceKind,
+} from "../shared/review-providers.js";
 import { createRecoveryQueue } from "./shared/recovery-queue.js";
-import { sameProviderRepository } from "./jira/jira-repo-identity.js";
+import { sameProviderRepository, type GitLabRepoIdentityOptions } from "./jira/jira-repo-identity.js";
 import { JiraRequestError } from "./jira/jira-manager.js";
 import { parseRemoteViewerId } from "./viewer-id.js";
 import { findJiraTaskWorkspaces, isJiraTaskWorkspaceTerminal } from "../shared/jira-task-workspaces.js";
@@ -155,7 +163,7 @@ interface RecoveryCheckFailure {
 interface JiraTaskPreviewInput {
   refs: JiraIssueRef[];
   repo: {
-    provider: "github" | "azure";
+    provider: JiraPreviewRepoProvider;
     connectionId: string;
     repoId: string;
     repoName: string;
@@ -169,10 +177,47 @@ interface JiraTaskPreviewInput {
   taskConfig: { description: string; selectedFields?: string[]; [key: string]: unknown };
 }
 
+/** Workspace-kind vocabulary of the repository provider (`azure` is Azure DevOps). */
+type JiraPreviewRepoProvider = ReviewWorkspaceKind;
+/** The `settings.integrations` key of a repository provider, from the registry. */
+function jiraPreviewSettingsKey(kind: JiraPreviewRepoProvider): ReviewSettingsKey {
+  return requireReviewProvider(providerFromWorkspaceKind(kind)).settingsKey;
+}
+function isJiraPreviewRepoProvider(value: unknown): value is JiraPreviewRepoProvider {
+  return isProviderInboxKind(value);
+}
+
+/**
+ * The repository name the preview records and re-checks: Azure DevOps the repository name, GitHub
+ * `owner/name`, GitLab the project's current path (its numeric id is the identity; a rename or transfer since
+ * the picker loaded it must refuse the preview, on the safe side).
+ */
+function jiraPreviewRepoName(provider: JiraPreviewRepoProvider, repo: JiraPreviewRepository): string {
+  switch (provider) {
+    case "azure":
+      return String(repo.name);
+    case "github":
+      return `${repo.owner}/${repo.name}`;
+    case "gitlab":
+      return String(repo.fullName ?? "");
+    default:
+      return assertNever(provider);
+  }
+}
+
+/** What a changed repository name means: GitHub's `owner/name` is the identity itself, so it is gone. */
+const JIRA_PREVIEW_REPO_NAME_MISMATCH: Record<JiraPreviewRepoProvider, string> = {
+  azure: "Selected repository changed.",
+  github: "Selected repository is no longer available.",
+  gitlab: "Selected repository changed.",
+};
+
 interface JiraPreviewRepository {
   id: string;
   owner?: string;
   name: string;
+  /** GitLab: the `path_with_namespace`; `name` is the project's display name there. */
+  fullName?: string;
   remoteUrl: string;
   defaultBranch?: string;
 }
@@ -184,6 +229,8 @@ interface JiraPreviewBranch {
 type JiraPreviewBranches = string | JiraPreviewBranch;
 interface JiraProviderConnection {
   id: string;
+  hostUrl?: string;
+  sshHost?: string;
   enabled?: boolean;
   profileId?: string;
 }
@@ -229,6 +276,81 @@ interface JiraTaskPreviewRuntime {
     projectName?: string;
     repositoryId: string;
   }): Promise<{ branches?: JiraPreviewBranches[] }>;
+  /** GitLab repositories: `id` is the numeric project id, `fullName` the `path_with_namespace` (`name` is the display name). */
+  gitlabQuickFixListRepos(input: {
+    connectionId: string;
+    search?: string;
+  }): Promise<{ repositories?: JiraPreviewRepository[] }>;
+  gitlabQuickFixListBranches(input: {
+    connectionId: string;
+    projectId: string;
+  }): Promise<{ branches?: JiraPreviewBranches[] }>;
+}
+
+/** Host, relative-URL prefix and SSH host of a GitLab connection, for comparing HTTPS and SSH remotes. */
+function gitlabIdentityOptions(connection: JiraProviderConnection): GitLabRepoIdentityOptions | undefined {
+  if (!connection.hostUrl) return undefined;
+  try {
+    const url = new URL(connection.hostUrl);
+    return { host: url.hostname, pathPrefix: url.pathname, sshHost: connection.sshHost };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Per-provider facts `sameProviderRepository` needs beyond the remote URL; only GitLab has any. */
+function jiraRepoIdentityOptions(
+  provider: JiraPreviewRepoProvider,
+  connection: JiraProviderConnection,
+): GitLabRepoIdentityOptions | undefined {
+  switch (provider) {
+    case "azure":
+    case "github":
+      return undefined;
+    case "gitlab":
+      return gitlabIdentityOptions(connection);
+    default:
+      return assertNever(provider);
+  }
+}
+
+async function listJiraPreviewRepos(
+  runtime: JiraTaskPreviewRuntime,
+  provider: JiraPreviewRepoProvider,
+  input: { connectionId: string; projectId?: string; repoName?: string },
+): Promise<{ repositories?: JiraPreviewRepository[] }> {
+  switch (provider) {
+    case "github":
+      return runtime.githubQuickFixListRepos({ connectionId: input.connectionId });
+    case "gitlab":
+      return runtime.gitlabQuickFixListRepos({ connectionId: input.connectionId, search: input.repoName });
+    case "azure":
+      return runtime.azureQuickFixListRepositories({ connectionId: input.connectionId, projectName: input.projectId });
+  }
+}
+
+async function listJiraPreviewBranches(
+  runtime: JiraTaskPreviewRuntime,
+  provider: JiraPreviewRepoProvider,
+  input: { connectionId: string; projectId?: string },
+  repo: JiraPreviewRepository,
+): Promise<{ branches?: JiraPreviewBranches[] }> {
+  switch (provider) {
+    case "github":
+      return runtime.githubQuickFixListBranches({
+        connectionId: input.connectionId,
+        owner: repo.owner,
+        repo: repo.name,
+      });
+    case "gitlab":
+      return runtime.gitlabQuickFixListBranches({ connectionId: input.connectionId, projectId: String(repo.id) });
+    case "azure":
+      return runtime.azureQuickFixListBranches({
+        connectionId: input.connectionId,
+        projectName: input.projectId,
+        repositoryId: repo.id,
+      });
+  }
 }
 
 /**
@@ -888,53 +1010,48 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       if (!Array.isArray(input.refs) || input.refs.length < 1 || input.refs.length > 20)
         throw new Error("Select between 1 and 20 Jira issues.");
       const provider = input.repo?.provider;
-      if (provider !== "github" && provider !== "azure") throw new Error("Select a supported repository provider.");
+      if (!isJiraPreviewRepoProvider(provider)) throw new Error("Select a supported repository provider.");
       const integrations = getState().settings.integrations as unknown as Record<
         string,
         JiraProviderSettings | undefined
       >;
-      const settings = integrations[provider === "github" ? "github" : "azureDevops"];
+
+      const settings = integrations[jiraPreviewSettingsKey(provider)];
       const providerConnection = settings?.connections?.find(
         (item) =>
           item.id === input.repo.connectionId && item.enabled !== false && (item.profileId || "default") === profileId,
       );
       if (!providerConnection) throw new Error("Repository connection is missing or belongs to another profile.");
-      const reposResponse =
-        provider === "github"
-          ? await (this as unknown as JiraTaskPreviewRuntime).githubQuickFixListRepos({
-              connectionId: input.repo.connectionId,
-            })
-          : await (this as unknown as JiraTaskPreviewRuntime).azureQuickFixListRepositories({
-              connectionId: input.repo.connectionId,
-              projectName: input.repo.projectId,
-            });
+      const reposResponse = await listJiraPreviewRepos(this as unknown as JiraTaskPreviewRuntime, provider, {
+        connectionId: input.repo.connectionId,
+        projectId: input.repo.projectId,
+        repoName: input.repo.repoName,
+      });
       const repos = reposResponse?.repositories || [];
       const repo = repos.find((item) => String(item.id) === String(input.repo.repoId));
-      if (!repo || !repo.remoteUrl || (provider === "github" && `${repo.owner}/${repo.name}` !== input.repo.repoName))
-        throw new Error("Selected repository is no longer available.");
-      if (provider === "azure" && String(repo.name) !== input.repo.repoName)
-        throw new Error("Selected repository changed.");
+      if (!repo || !repo.remoteUrl) throw new Error("Selected repository is no longer available.");
+      // GitLab identity is the numeric project id (matched above). The path the user picked must still be the
+      // project's current path: a rename or transfer since the picker loaded it refuses the preview (safe side).
+      const repoDisplayName = jiraPreviewRepoName(provider, repo);
+      // eslint-disable-next-line security/detect-object-injection -- provider is a validated workspace kind
+      if (repoDisplayName !== input.repo.repoName) throw new Error(JIRA_PREVIEW_REPO_NAME_MISMATCH[provider]);
       const canonicalRepo = {
         provider,
         connectionId: input.repo.connectionId,
         repoId: String(repo.id),
-        projectId: provider === "azure" ? String(input.repo.projectId || "") : undefined,
-        repoName: provider === "github" ? `${repo.owner}/${repo.name}` : String(repo.name),
+        projectId: requireReviewProvider(providerFromWorkspaceKind(provider)).capabilities.hasProjectLevel
+          ? String(input.repo.projectId || "")
+          : undefined,
+        repoName: repoDisplayName,
         remoteUrl: String(repo.remoteUrl),
         cwd: String(input.repo.cwd),
       };
-      const branchPayload =
-        provider === "github"
-          ? await (this as unknown as JiraTaskPreviewRuntime).githubQuickFixListBranches({
-              connectionId: input.repo.connectionId,
-              owner: repo.owner,
-              repo: repo.name,
-            })
-          : await (this as unknown as JiraTaskPreviewRuntime).azureQuickFixListBranches({
-              connectionId: input.repo.connectionId,
-              projectName: input.repo.projectId,
-              repositoryId: repo.id,
-            });
+      const branchPayload = await listJiraPreviewBranches(
+        this as unknown as JiraTaskPreviewRuntime,
+        provider,
+        { connectionId: input.repo.connectionId, projectId: input.repo.projectId },
+        repo,
+      );
       const branches = branchPayload?.branches || [];
       const branchNames = branches.map((item) =>
         typeof item === "string" ? item : String(item.name || item.displayName || ""),
@@ -1169,7 +1286,10 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
             string,
             JiraProviderSettings | undefined
           >;
-          const providerSettings = integrations[expectedRepo.provider === "github" ? "github" : "azureDevops"];
+          if (!isJiraPreviewRepoProvider(expectedRepo.provider))
+            throw new Error("Select a supported repository provider.");
+
+          const providerSettings = integrations[jiraPreviewSettingsKey(expectedRepo.provider)];
           const providerConnection = providerSettings?.connections?.find(
             (item) =>
               item.id === expectedRepo.connectionId &&
@@ -1177,37 +1297,38 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
               (item.profileId || "default") === callerProfileId,
           );
           if (!providerConnection) throw new Error("Repository connection is missing or belongs to another profile.");
-          const reposResponse =
-            expectedRepo.provider === "github"
-              ? await (this as unknown as JiraTaskPreviewRuntime).githubQuickFixListRepos({
-                  connectionId: expectedRepo.connectionId,
-                })
-              : await (this as unknown as JiraTaskPreviewRuntime).azureQuickFixListRepositories({
-                  connectionId: expectedRepo.connectionId,
-                  projectName: expectedRepo.projectId,
-                });
+          const reposResponse = await listJiraPreviewRepos(
+            this as unknown as JiraTaskPreviewRuntime,
+            expectedRepo.provider,
+            {
+              connectionId: expectedRepo.connectionId,
+              projectId: expectedRepo.projectId,
+              repoName: expectedRepo.repoName,
+            },
+          );
           const repo = (reposResponse?.repositories || []).find((item) => String(item.id) === expectedRepo.repoId);
           if (!repo || String(repo.remoteUrl) !== expectedRepo.remoteUrl)
             throw new Error("Repository changed after preview. Prepare the task again.");
-          const freshBranches =
-            expectedRepo.provider === "github"
-              ? await (this as unknown as JiraTaskPreviewRuntime).githubQuickFixListBranches({
-                  connectionId: expectedRepo.connectionId,
-                  owner: repo.owner,
-                  repo: repo.name,
-                })
-              : await (this as unknown as JiraTaskPreviewRuntime).azureQuickFixListBranches({
-                  connectionId: expectedRepo.connectionId,
-                  projectName: expectedRepo.projectId,
-                  repositoryId: repo.id,
-                });
+          const freshBranches = await listJiraPreviewBranches(
+            this as unknown as JiraTaskPreviewRuntime,
+            expectedRepo.provider,
+            { connectionId: expectedRepo.connectionId, projectId: expectedRepo.projectId },
+            repo,
+          );
           const freshBranchNames = (freshBranches?.branches || []).map((item) =>
             typeof item === "string" ? item : String(item.name || item.displayName || ""),
           );
           if (!freshBranchNames.includes(tokenRecord.payload.baseBranch))
             throw new Error("Base branch changed after preview. Prepare the task again.");
           const remote = await execFileTextImpl("git", ["-C", expectedRepo.cwd, "remote", "get-url", "origin"]);
-          if (!sameProviderRepository(expectedRepo.provider, expectedRepo.remoteUrl, remote.stdout))
+          if (
+            !sameProviderRepository(
+              expectedRepo.provider,
+              expectedRepo.remoteUrl,
+              remote.stdout,
+              jiraRepoIdentityOptions(expectedRepo.provider, providerConnection),
+            )
+          )
             throw new Error("The selected local checkout does not match the selected remote repository.");
           const preparedRefs = tokenRecord.payload.refs.map((ref) => `${ref.connectionId}\0${ref.issueId}`).sort();
           const createdRefs = (jiraIssueRefs || []).map((ref) => `${ref.connectionId}\0${ref.issueId}`).sort();

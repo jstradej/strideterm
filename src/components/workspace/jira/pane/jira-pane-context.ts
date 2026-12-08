@@ -1310,8 +1310,20 @@ export interface JiraPaneContext {
   branchError: Ref<string, string>;
   branchProjectsLoading: Ref<boolean, boolean>;
   branchReposLoading: Ref<boolean, boolean>;
+  /** GitLab: the project list was cut short; search narrows it on the server. */
+  branchReposPartial: Ref<boolean, boolean>;
+  branchRepoSearch: Ref<string, string>;
+  searchBranchRepos: () => void;
   branchBasesLoading: Ref<boolean, boolean>;
-  branchProvider: ComputedRef<"azure" | "github">;
+  branchProvider: ComputedRef<"azure" | "github" | "gitlab" | null>;
+  branchProviderFacts: ComputedRef<{
+    hasProjectLevel: boolean;
+    hasServerRepoSearch: boolean;
+    label: string;
+    repoNoun: "repository" | "project";
+    repoNounPlural: string;
+    repoNounTitle: string;
+  } | null>;
   hasBranchConnections: ComputedRef<boolean>;
   branchConnectionOptions: ComputedRef<{ value: string; label: string }[]>;
   branchProjectOptions: ComputedRef<{ value: string; label: string }[]>;
@@ -1323,7 +1335,7 @@ export interface JiraPaneContext {
   loadBranchRepos: () => Promise<void>;
   selectBranchRepo: () => Promise<void>;
   startBranch: () => Promise<void>;
-  addBranchConnection: (provider: "azure" | "github") => void;
+  addBranchConnection: (provider: "azure" | "github" | "gitlab") => void;
   openBranchStart: () => Promise<void>;
   closeBranchStart: () => void;
   branchAgent: Ref<import("../../../../../electron/shared/jira-development.js").JiraDevelopmentAgent | "">;

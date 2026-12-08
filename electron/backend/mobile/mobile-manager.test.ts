@@ -1007,6 +1007,50 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     });
   });
 
+  test("a GitLab event goes only to a device that announced review-provider-gitlab-v1; older phones get nothing", async () => {
+    const { manager, transport, deviceStore, desktopKeyPair, externalNotificationEvents } = await createFixture();
+    const legacy = await addMobileDevice(deviceStore, { deviceId: "legacy-gl", profileAllowlist: ["default"] });
+    const current = await addMobileDevice(deviceStore, { deviceId: "current-gl", profileAllowlist: ["default"] });
+    await deviceStore.updateNotificationFeatures(current.deviceId, [
+      "review-comment-target-v1",
+      "review-provider-gitlab-v1",
+    ]);
+    const gitlabEvent = buildExternalNotificationEvent({
+      eventId: "evt-gitlab",
+      profileId: "default",
+      workspaceId: "inbox-ws",
+      kind: "review",
+      title: "New merge request comment",
+      detail: "A comment was added",
+      provider: "gitlab",
+      connectionId: "gl-1",
+      prKey: "gl-1:42:7",
+      reviewWorkspaceId: "review-ws",
+      commentTarget: { kind: "gitlab-discussion-note", discussionId: "d1", noteId: "9" },
+      createdAt: 12_000,
+    });
+
+    manager.start();
+    externalNotificationEvents.emit("event", gitlabEvent);
+    await flush();
+    manager.stop();
+
+    const sent = transport.getSentEvents(OWN_DEVICE_ID);
+    expect(sent.map((item) => item.targetDeviceId)).toEqual([current.deviceId]);
+    const payload = JSON.parse(
+      openCombinedBase64(
+        sent[0].ciphertext,
+        sessionKeyFor(current.keyPair.privateKey, desktopKeyPair.publicKey),
+        Buffer.from(sent[0].aad, "base64"),
+      ).toString("utf8"),
+    ) as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      provider: "gitlab",
+      commentTarget: { kind: "gitlab-discussion-note", discussionId: "d1", noteId: "9" },
+    });
+    expect(legacy.deviceId).not.toBe(current.deviceId);
+  });
+
   test("an event is sent to a device whose profile allowlist and notification filter both allow it", async () => {
     const { manager, transport, deviceStore, externalNotificationEvents } = await createFixture();
     const { deviceId } = await addMobileDevice(deviceStore, { profileAllowlist: ["default"], minPriority: "low" });

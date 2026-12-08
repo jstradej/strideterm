@@ -28,6 +28,7 @@ import { buildReviewGitPolicy } from "../shared/review-git-policy.js";
 import { isIsolatedReviewCheckoutPath } from "../shared/review-source-identity.js";
 import { buildBasicReviewAgentPolicy } from "./basic-review-agent-policy.js";
 import { CODEX_NO_DAEMON_FLAG } from "./codex-no-daemon.js";
+import { REVIEW_PROVIDER_LABELS_TEXT } from "./review-bridge-format.js";
 
 const SUPPORTED_REVIEW_AGENTS = new Set(["claude", "codex", "copilot", "opencode", "gemini"]);
 const REVIEW_BRIDGE_STDIO_ENTRY = fileURLToPath(new URL("./review-bridge-mcp-stdio.js", import.meta.url));
@@ -327,7 +328,7 @@ function buildReviewPrompt(context: ReviewContext | undefined, draftOnlyReview =
     "Use the embedded review MCP tools first.",
     "Start with list_review_comments.",
     "Use get_review_comment for details, save_review_draft for replies, create_review_comment for new findings, update_review_comment and delete_review_comment to fix or drop a draft comment of your own, and queue_review_draft only when a draft is ready.",
-    "Do not publish to the pull request provider (Azure DevOps / GitHub) directly.",
+    `Do not publish to the pull request provider (${REVIEW_PROVIDER_LABELS_TEXT}) directly.`,
     buildReviewGitPolicy({ askTool: "AskUserQuestion" }),
   ].join(" ");
 }

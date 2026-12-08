@@ -1,3 +1,4 @@
+import type { RemoteIdentityOptions } from "../../shared/review-source-identity.js";
 import type { ReviewCheckout, ReviewSourceRepository } from "../../shared/types/state.js";
 import type { CommitSummary } from "./inspect.js";
 
@@ -31,6 +32,12 @@ export interface ReviewGitSubject {
   pullRequestClosed?: string;
   checkout: ReviewCheckout | null;
   auth: { login?: string; token: string; authUrl: string | readonly string[] };
+  /**
+   * How remotes of this PR's provider compare (`sameRemote`'s options): a GitLab connection supplies its
+   * host and SSH host so an HTTPS and an SSH spelling of one project, or a relative-URL prefix, still match.
+   * Absent for providers whose spellings fold without it.
+   */
+  remoteIdentity?: RemoteIdentityOptions;
 }
 
 export interface ReviewGitRequester {

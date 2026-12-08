@@ -3,6 +3,7 @@ import {
   type AutomationEvent,
   type AutomationEventKind,
 } from "../../shared/automation-events.js";
+import { isReviewProviderId, type ReviewProviderId } from "../../shared/review-providers.js";
 import type { ReviewActivityEvent } from "../shared/review-activity.js";
 
 /** Convert provider activity without copying notification bodies or actors. */
@@ -10,7 +11,7 @@ export function reviewActivityToAutomationEvent(
   activity: ReviewActivityEvent,
   detectedAt: string,
 ): AutomationEvent | null {
-  if (!(activity.provider === "github" || activity.provider === "azure-devops")) return null;
+  if (!isReviewProviderId(activity.provider)) return null;
   if (!AUTOMATION_EVENT_KINDS.includes(activity.kind as AutomationEventKind) || !activity.kind.startsWith("pr-"))
     return null;
   if (!activity.profileId || !activity.connectionId || !activity.repositoryName || !activity.pullRequestNumber)
@@ -65,7 +66,7 @@ export class AutomationCheckTracker {
     private readonly startedAt = Date.now(),
   ) {}
 
-  observe(source: "github" | "azure-devops", value: Record<string, unknown>, detectedAt: string): void {
+  observe(source: ReviewProviderId, value: Record<string, unknown>, detectedAt: string): void {
     const repository = value.repository as { fullName?: string; name?: string } | undefined;
     const pr = value.pullRequest as
       | {

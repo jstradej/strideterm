@@ -1,4 +1,5 @@
 import type { ReviewSourceRepository } from "./types/state.js";
+import { parseGitLabHostUrl } from "./gitlab-host.js";
 
 const SHA1_LENGTH = 40;
 const SHA256_LENGTH = 64;
@@ -95,12 +96,60 @@ function splitScpStyle(value: string): { host: string; pathname: string } | null
 }
 
 /**
+ * A GitLab connection as far as remote identity is concerned. The function is pure and has no access
+ * to state, so the caller passes the connections it knows. Without them a GitLab remote still folds
+ * HTTPS and SSH onto `host/path`; the list is only needed where the two shapes differ:
+ *  - a relative-URL installation (`https://host/gitlab`) has the prefix in the HTTPS URL only,
+ *  - SSH may go to another host (`sshHost`, with its own port) than the web host.
+ */
+export interface GitLabKnownHost {
+  hostUrl: string;
+  sshHost?: string;
+}
+
+export interface RemoteIdentityOptions {
+  gitlabHosts?: readonly GitLabKnownHost[];
+}
+
+/** Fold a remote of a known GitLab connection onto `<web host>/<project path>`; null when none matches. */
+function canonicalGitLabRemote(
+  host: string,
+  pathname: string,
+  isWebUrl: boolean,
+  known: readonly GitLabKnownHost[],
+): string | null {
+  for (const entry of known) {
+    const parts = parseGitLabHostUrl(entry?.hostUrl);
+    if (!parts) continue;
+    if (isWebUrl) {
+      if (host !== parts.host) continue;
+      const prefix = trimSlashes(parts.pathPrefix);
+      if (!prefix) return `${parts.host}/${pathname}`;
+      if (pathname === prefix || !pathname.toLowerCase().startsWith(`${prefix.toLowerCase()}/`)) continue;
+      return `${parts.host}/${pathname.slice(prefix.length + 1)}`;
+    }
+    // SSH has no relative-URL prefix; its host is the connection's `sshHost` when set (a port is dropped), else the web host.
+    const sshHost = String(entry.sshHost || "")
+      .trim()
+      .replace(/:\d+$/u, "")
+      .toLowerCase();
+    if (host === (sshHost || parts.host)) return `${parts.host}/${pathname}`;
+  }
+  return null;
+}
+
+/**
  * Canonical comparable form of a git remote: scheme, credentials, port and a
  * trailing `.git` are dropped, scp-style (`user@host:path`) and Azure's SSH
  * shape fold onto the HTTPS shape, and hosts compare case-insensitively. A
  * plain filesystem path (a local remote) folds to its normalized form.
+ * Known GitLab connections (optional) also fold a relative-URL prefix and a
+ * separate SSH host onto the web host, see {@link GitLabKnownHost}.
  */
-export function normalizeRemoteIdentity(remoteUrl: string | null | undefined): string {
+export function normalizeRemoteIdentity(
+  remoteUrl: string | null | undefined,
+  options: RemoteIdentityOptions = {},
+): string {
   const value = String(remoteUrl || "")
     .trim()
     .replaceAll("\\", "/");
@@ -108,6 +157,7 @@ export function normalizeRemoteIdentity(remoteUrl: string | null | undefined): s
 
   let host: string;
   let pathname: string;
+  let isWebUrl = false;
   const scp = splitScpStyle(value);
   if (scp) {
     host = scp.host;
@@ -117,6 +167,7 @@ export function normalizeRemoteIdentity(remoteUrl: string | null | undefined): s
       const url = new URL(value);
       host = url.hostname;
       pathname = url.pathname;
+      isWebUrl = url.protocol === "https:" || url.protocol === "http:";
     } catch {
       return stripGitSuffix(trimSlashes(value)).toLowerCase();
     }
@@ -126,6 +177,11 @@ export function normalizeRemoteIdentity(remoteUrl: string | null | undefined): s
 
   host = host.toLowerCase();
   pathname = stripGitSuffix(safeDecode(trimSlashes(pathname)));
+
+  if (options.gitlabHosts?.length) {
+    const gitlab = canonicalGitLabRemote(host, pathname, isWebUrl, options.gitlabHosts);
+    if (gitlab) return gitlab.toLowerCase();
+  }
 
   if (host === "ssh.dev.azure.com" || host === "vs-ssh.visualstudio.com") {
     const parts = (pathname.startsWith("v3/") ? pathname.slice(3) : pathname).split("/");
@@ -302,7 +358,11 @@ export function carryOverPrePrBaseline(
   return previousKey && previousKey === prePrKeyOfPullRequest(next) ? baseline : "";
 }
 
-export function sameRemote(a: string | null | undefined, b: string | null | undefined): boolean {
-  const left = normalizeRemoteIdentity(a);
-  return left !== "" && left === normalizeRemoteIdentity(b);
+export function sameRemote(
+  a: string | null | undefined,
+  b: string | null | undefined,
+  options: RemoteIdentityOptions = {},
+): boolean {
+  const left = normalizeRemoteIdentity(a, options);
+  return left !== "" && left === normalizeRemoteIdentity(b, options);
 }

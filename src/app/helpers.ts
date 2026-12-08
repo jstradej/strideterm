@@ -2,6 +2,12 @@ import { APP_CONFIG } from "../../config/app-config.js";
 import { isCompanionPrimaryViewId } from "../../electron/shared/companion-primary.js";
 import type { StatePayload } from "../../electron/shared/types/state.js";
 import { isInputBlockingKind } from "../../electron/shared/attention-kinds.js";
+import {
+  providerFromViewId,
+  providerFromWorkspaceKind,
+  REVIEW_PROVIDERS,
+  type ReviewProviderId,
+} from "../../electron/shared/review-providers.js";
 
 interface AttentionAlert {
   title?: string;
@@ -171,12 +177,38 @@ export function isBrowserViewId(value: unknown): boolean {
   return String(value || "").startsWith("browser:");
 }
 
+/** A provider inbox view (`azure:<id>`, `github:<id>`, `gitlab:<id>`, …): the prefixes come from the registry. */
+export function isReviewProviderViewId(value: unknown): boolean {
+  return providerFromViewId(value) !== null;
+}
+
 export function isAzureViewId(value: unknown): boolean {
   return String(value || "").startsWith("azure:");
 }
 
 export function isGitHubViewId(value: unknown): boolean {
   return String(value || "").startsWith("github:");
+}
+
+export function isGitLabViewId(value: unknown): boolean {
+  return String(value || "").startsWith("gitlab:");
+}
+
+/** Providers an older paired host does not know: its payload has no slice for them. Azure and GitHub always exist. */
+const PROVIDERS_MISSING_ON_OLD_HOSTS: readonly ReviewProviderId[] = ["gitlab"];
+
+/**
+ * Whether a plugin workspace template can be offered for this payload. A paired desktop on an older host gets no
+ * `gitlab` key at all, so `payload.gitlab === undefined` means "GitLab is not present on the host": its template is
+ * not offered (a workspace of that kind would have no routes to talk to). Other plugins are always available.
+ */
+export function isPluginTemplateAvailable(
+  plugin: { workspaceDefaults?: { kind?: string } | null } | null | undefined,
+  payload: StatePayload | null | undefined,
+): boolean {
+  const provider = providerFromWorkspaceKind(plugin?.workspaceDefaults?.kind);
+  if (!provider || !PROVIDERS_MISSING_ON_OLD_HOSTS.includes(provider)) return true;
+  return (payload as Record<string, unknown> | null | undefined)?.[REVIEW_PROVIDERS[provider].payloadKey] !== undefined;
 }
 
 export function isJiraViewId(value: unknown): boolean {
@@ -220,8 +252,8 @@ export function classifyViewType(
   if (!viewId) return "";
   if (isGitViewId(viewId)) return "git";
   if (isDockerViewId(viewId)) return "docker";
-  if (isAzureViewId(viewId)) return "azure";
-  if (isGitHubViewId(viewId)) return "github";
+  const viewProvider = providerFromViewId(viewId);
+  if (viewProvider) return REVIEW_PROVIDERS[viewProvider].workspaceKind;
   if (isJiraViewId(viewId)) return "jira";
   if (isReviewViewId(viewId)) return "review";
   if (isFilesViewId(viewId)) return "files";

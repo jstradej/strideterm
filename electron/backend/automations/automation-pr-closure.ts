@@ -1,8 +1,9 @@
 import type { AutomationEvent } from "../../shared/automation-events.js";
+import { assertNever, isReviewProviderId, type ReviewProviderId } from "../../shared/review-providers.js";
 
 /** Persist only the fields needed to find a disappeared PR and route its terminal event. */
 export interface AutomationPrReference {
-  source: "github" | "azure-devops";
+  source: ReviewProviderId;
   profileId: string;
   connectionId: string;
   prKey: string;
@@ -22,7 +23,7 @@ export interface AutomationPrReference {
 export function parseAutomationPrReference(value: unknown): AutomationPrReference | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const ref = value as Record<string, unknown>;
-  if (ref.source !== "github" && ref.source !== "azure-devops") return null;
+  if (!isReviewProviderId(ref.source)) return null;
   if (typeof ref.pullRequestNumber !== "number" || (ref.role !== "author" && ref.role !== "reviewer")) return null;
   for (const key of [
     "profileId",
@@ -93,8 +94,24 @@ export function automationPrReference(
     (role !== "author" && role !== "reviewer")
   )
     return null;
-  if (source === "github" && !repositoryName.includes("/")) return null;
-  if (source === "azure-devops" && (!project?.name || !repository?.id)) return null;
+  switch (source) {
+    case "github":
+      if (!repositoryName.includes("/")) return null;
+      break;
+    case "gitlab": {
+      // A GitLab repository is identified by connectionId + numeric projectId (the prKey carries both), never by its
+      // renamable path; the path is only the display name and the `repositories` trigger filter.
+      const parsed = /^(.+):(\d+):(\d+)$/u.exec(prKey);
+      if (!repositoryName.includes("/") || !/^\d+$/u.test(String(repository?.id || "")) || !parsed) return null;
+      if (parsed[1] !== connectionId || parsed[2] !== String(repository?.id)) return null;
+      break;
+    }
+    case "azure-devops":
+      if (!project?.name || !repository?.id) return null;
+      break;
+    default:
+      return assertNever(source);
+  }
   return {
     source,
     profileId,

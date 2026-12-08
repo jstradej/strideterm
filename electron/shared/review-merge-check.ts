@@ -46,3 +46,16 @@ export function mapAzureConflicts(records: unknown[]): ServerConflictFile[] {
   }
   return files;
 }
+
+/**
+ * Does GitLab itself say the MR conflicts with its target? REST returns only `has_conflicts` and
+ * `detailed_merge_status` (`conflict`); the documented API has no list of conflicting files, so the
+ * Conflicts tab shows this state from the server and takes the file list from the local
+ * `checkLocalMerge` of the review checkout (the same split GitHub uses), never from a server list.
+ * `need_rebase`, `checking` and `unchecked` are not conflicts.
+ */
+export function gitlabServerHasConflicts(
+  mr: { hasConflicts?: unknown; detailedMergeStatus?: unknown } | null | undefined,
+): boolean {
+  return mr?.hasConflicts === true || String(mr?.detailedMergeStatus || "") === "conflict";
+}

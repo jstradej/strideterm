@@ -88,7 +88,7 @@
       :title="
         hasBranchConnections
           ? `Create a branch for ${issueLabel} in its own workspace and link it to this issue. You choose the repository and base branch first.`
-          : 'Add an Azure DevOps or GitHub connection first'
+          : 'Add an Azure DevOps, GitHub or GitLab connection first'
       "
       @click="openBranchStart"
     >
@@ -182,6 +182,17 @@
         >
           <JiraMenuIcon name="link" />
           <span>Add GitHub connection…</span>
+        </button>
+        <button
+          v-if="selected.ref && !hasBranchConnections"
+          class="jira-menu__item"
+          role="menuitem"
+          type="button"
+          title="Set up a GitLab connection, so Start development can create branches in its projects."
+          @click="addBranchConnection('gitlab')"
+        >
+          <JiraMenuIcon name="link" />
+          <span>Add GitLab connection…</span>
         </button>
         <button
           v-if="canWriteJira && selected.ref"

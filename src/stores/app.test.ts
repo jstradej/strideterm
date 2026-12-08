@@ -4,6 +4,7 @@ import { nextTick } from "vue";
 import { flushPromises } from "@vue/test-utils";
 import { useAppStore, resolveViewerProfileId } from "./app.js";
 import { useNotificationStore } from "./notifications.js";
+import { useRemoteDetailsStore } from "./remote-details.js";
 import { jiraWorkspaceViewSaveSchema } from "../../electron/backend/ipc-schemas.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2204,5 +2205,120 @@ describe("useAppStore — a global alert is never cached per workspace", () => {
       await nextTick();
       expect(liveAlerts(store)).toHaveLength(0);
     }
+  });
+});
+
+describe("useAppStore provider accessors (registry-based)", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "" } };
+  });
+
+  function gitlabPayload(extra: AnyApi = {}) {
+    return makeBasePayload({
+      gitlab: {
+        connections: [{ id: "gl-1", profileId: "p1" }],
+        inbox: { needsMyReview: [{ prKey: "gl-1:7:3" }] },
+        pullRequests: { "gl-1:7:3": { prKey: "gl-1:7:3", threads: [] } },
+      },
+      ...extra,
+    });
+  }
+
+  it("providerState / providerInbox / providerPrDetail read the right payload key for every provider on desktop", () => {
+    const store = useAppStore();
+    store.payload = gitlabPayload({
+      azureDevops: { connections: [{ id: "az" }], pullRequests: { "az:1": { id: "az-detail" } } },
+      github: { connections: [{ id: "gh" }], pullRequests: { "gh:1": { id: "gh-detail" } } },
+    });
+
+    expect(store.providerState("gitlab").connections[0].id).toBe("gl-1");
+    expect(store.providerInbox("gitlab")).toEqual({
+      inbox: { needsMyReview: [{ prKey: "gl-1:7:3" }] },
+      connections: [{ id: "gl-1", profileId: "p1" }],
+    });
+    expect(store.providerPrDetail("gitlab", "gl-1:7:3")).toMatchObject({ prKey: "gl-1:7:3" });
+    // Both vocabularies resolve the same provider: workspace kind (`azure`) and registry id (`azure-devops`).
+    expect(store.providerState("azure").connections[0].id).toBe("az");
+    expect(store.providerState("azure-devops").connections[0].id).toBe("az");
+    expect(store.providerPrDetail("azure-devops", "az:1")).toEqual({ id: "az-detail" });
+    expect(store.providerPrDetail("github", "gh:1")).toEqual({ id: "gh-detail" });
+    expect(store.providerPrDetail("gitlab", "missing")).toBeNull();
+  });
+
+  it("an unknown provider is an error, never Azure", () => {
+    const store = useAppStore();
+    store.payload = gitlabPayload();
+    expect(() => store.providerState("bitbucket" as AnyApi)).toThrow("Unknown review provider");
+    expect(() => store.providerInbox("" as AnyApi)).toThrow("Unknown review provider");
+    expect(() => store.providerPrDetail("bitbucket" as AnyApi, "x")).toThrow("Unknown review provider");
+  });
+
+  it("a payload without a gitlab slice (older paired host) reads as empty and throws nothing", () => {
+    const store = useAppStore();
+    // Peer-style fixture: what a host that predates GitLab sends.
+    const peerPayload = makeBasePayload();
+    delete peerPayload.gitlab;
+    store.payload = peerPayload;
+
+    expect(store.providerState("gitlab")).toEqual({});
+    expect(store.providerInbox("gitlab")).toEqual({ inbox: undefined, connections: undefined });
+    expect(store.providerPrDetail("gitlab", "gl-1:7:3")).toBeNull();
+  });
+
+  it("on a remote client the inbox and PR detail come from the registry's resource keys", async () => {
+    const payload = gitlabPayload({
+      remoteClient: { id: "sess1", profileId: "p1", activeWorkspaceId: "ws1", activeSessionId: "" },
+    });
+    const store = useAppStore();
+    store.init(makeRemoteTransport(payload) as AnyApi);
+    await Promise.resolve();
+    await Promise.resolve();
+    const details = useRemoteDetailsStore();
+    const get = vi.spyOn(details, "get").mockImplementation((resource: string) => {
+      if (resource === "gitlab-inbox")
+        return { inbox: { needsMyReview: [{ prKey: "r" }] }, connections: [{ id: "c" }] };
+      if (resource === "gitlab-pr:gl-1:7:3") return { prKey: "gl-1:7:3", remote: true };
+      if (resource === "azure-inbox") return { inbox: { azure: true }, connections: [] };
+      return null;
+    });
+
+    expect(store.providerState("gitlab").inbox).toEqual({ needsMyReview: [{ prKey: "r" }] });
+    expect(store.providerInbox("gitlab").connections).toEqual([{ id: "c" }]);
+    expect(store.providerPrDetail("gitlab", "gl-1:7:3")).toMatchObject({ remote: true });
+    // `azure` (workspace kind) maps to the `azure-inbox` resource, not `azure-devops-inbox`.
+    expect(store.providerState("azure").inbox).toEqual({ azure: true });
+    expect(get).toHaveBeenCalledWith("gitlab-inbox");
+  });
+
+  it("focus requests accept gitlab and still require the full identity", () => {
+    const store = useAppStore();
+    const request = {
+      provider: "gitlab" as const,
+      connectionId: "gl-1",
+      prKey: "gl-1:7:3",
+      profileId: "p1",
+      workspaceId: "ws",
+    };
+    store.requestInboxPullRequestFocus(request);
+    expect(store.inboxPullRequestFocus).toMatchObject(request);
+
+    store.requestReviewCommentFocus({
+      ...request,
+      target: { kind: "gitlab-discussion-note", discussionId: "d1", noteId: "5" },
+    });
+    expect(store.reviewCommentFocus).toMatchObject({ provider: "gitlab", target: { noteId: "5" } });
+
+    store.requestInboxPullRequestFocus({ ...request, prKey: "" });
+    expect(store.inboxPullRequestFocus?.prKey).toBe("gl-1:7:3");
+  });
+
+  it("never resolves a gitlab view id to a terminal panel", () => {
+    const store = useAppStore();
+    const workspace = { workspace: { id: "w", kind: "gitlab", panels: [{ id: "w" }] }, sessions: [] };
+    store.payload = makeBasePayload({ workspace });
+    expect(store.getPanelByViewId("gitlab:w")).toBeNull();
+    // Control: the same panel id under a non-provider prefix does resolve.
+    expect(store.getPanelByViewId("w:w")).not.toBeNull();
   });
 });

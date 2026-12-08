@@ -350,3 +350,89 @@ describe("AzureAuditLog — column resize", () => {
     wrapper.unmount();
   });
 });
+
+describe("AzureAuditLog — GitLab", () => {
+  const entry = (id: number, extra: Record<string, unknown>) => ({
+    id,
+    timestamp: "2026-07-01T00:00:00.000Z",
+    operation: "GET merge request",
+    category: "read",
+    method: "GET",
+    statusCode: 200,
+    success: true,
+    durationMs: 10,
+    userInitiated: true,
+    connectionId: "gl-1",
+    ...extra,
+  });
+  const ENTRIES = [
+    entry(1, { projectPath: "zeta/web", projectId: 9, mrIid: 5 }),
+    entry(2, { projectPath: "alpha/api", projectId: 3 }),
+    entry(3, { projectPath: "mid/lib", projectId: 4, mrIid: 1 }),
+  ];
+
+  function mountGitLabLog() {
+    const appStore = useAppStore();
+    const api: AnyApi = {
+      queryGitLabAuditLog: vi.fn().mockResolvedValue({ entries: ENTRIES, total: 3 }),
+      getGitLabAuditStats: vi.fn().mockResolvedValue(EMPTY_STATS),
+    };
+    vi.spyOn(appStore, "getApi").mockReturnValue(api);
+    const wrapper = mount(AzureAuditLog, { props: { provider: "gitlab" }, global: { stubs: { CustomSelect: true } } });
+    return { wrapper, api };
+  }
+
+  it("headers the project column 'Project / MR' and lists project!iid", async () => {
+    const { wrapper } = mountGitLabLog();
+    await flushPromises();
+    expect(wrapper.findAll("th").map((th) => th.text())).toContain("Project / MR");
+    expect(wrapper.findAll(".azure-audit-log__cell-project").map((td) => td.text())).toEqual(
+      expect.arrayContaining(["zeta/web!5", "alpha/api", "mid/lib!1"]),
+    );
+  });
+
+  it("sorts the project column by project path", async () => {
+    const { wrapper } = mountGitLabLog();
+    await flushPromises();
+    const header = wrapper.findAll("th").find((th) => th.text().startsWith("Project / MR"))!;
+    await header.trigger("click");
+    const cells = () => wrapper.findAll(".azure-audit-log__cell-project").map((td) => td.text());
+    expect(cells()).toEqual(["alpha/api", "mid/lib!1", "zeta/web!5"]);
+    await header.trigger("click");
+    expect(cells()).toEqual(["zeta/web!5", "mid/lib!1", "alpha/api"]);
+  });
+
+  it("copies a GitLab entry without an empty line or an Azure organization", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { wrapper } = mountGitLabLog();
+    await flushPromises();
+    await wrapper.find(".azure-audit-log__row").trigger("click");
+    await wrapper.find(".azure-audit-log__copy-btn").trigger("click");
+    await flushPromises();
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text).toContain("Project / MR: ");
+    expect(text).not.toContain("Organization");
+    expect(text.split("\n").every((line) => line.trim() !== "")).toBe(true);
+  });
+
+  it("exports under the gitlab prefix with project columns", async () => {
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    let name = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      name = this.download;
+    });
+    const { wrapper } = mountGitLabLog();
+    await flushPromises();
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "⬇ CSV")!
+      .trigger("click");
+    await flushPromises();
+    expect(name).toMatch(/^gitlab-audit-log-.*\.csv$/);
+    const text = await (createObjectURL.mock.calls[0][0] as Blob).text();
+    expect(text.split("\n")[0]).toContain("projectPath");
+    vi.restoreAllMocks();
+  });
+});

@@ -396,3 +396,124 @@ describe("review PR action service safety", () => {
     });
   });
 });
+
+describe("review PR actions for GitLab (registry-routed)", () => {
+  async function gitlabRun(options: { refreshGitLab?: () => Promise<unknown> } = {}) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "strideterm-pr-action-gitlab-"));
+    rootPaths.push(dir);
+    const operations = createOperationRegistry({
+      dir: path.join(dir, "operations"),
+      log: noopLog,
+      emitFinished() {},
+      onChange() {},
+    });
+    const glKey = "gl-conn:77:5";
+    const workspace = {
+      id: "gl-workspace",
+      name: "GitLab MR",
+      cwd: "C:/fake/gl",
+      profileId,
+      panels: [],
+      review: {
+        provider: "gitlab",
+        prKey: glKey,
+        connectionId: "gl-conn",
+        sourceRepository: { fullName: "group/sub/project" },
+        pullRequest: { sourceRefName: "refs/heads/feature" },
+      },
+    } as unknown as WorkspaceState;
+    const glSnapshot: ReviewPrActionSnapshot = {
+      ...snapshot(),
+      provider: "gitlab",
+      prKey: glKey,
+      connectionId: "gl-conn",
+      repository: "group/sub/project",
+      number: 5,
+      source: { repository: "group/sub/project", branch: "feature", sha: "head" },
+      target: { repository: "group/sub/project", branch: "main", sha: "base" },
+      supportedActions: ["approve"],
+    };
+    const manager = {
+      getPullRequestActionSnapshot: vi.fn(async () => glSnapshot),
+      executePullRequestAction: vi.fn(async () => ({
+        provider: "gitlab",
+        prKey: glKey,
+        action: "approve",
+        status: "completed",
+        message: "Approved.",
+      })),
+    };
+    const insertEntry = vi.fn(() => 9);
+    const refreshAzure = vi.fn(async () => {});
+    const refreshGitHub = vi.fn(async () => {});
+    const refreshGitLab = vi.fn(options.refreshGitLab || (async () => {}));
+    const service = createReviewPrActionService({
+      getState: () => ({ workspaces: [workspace], profiles: [{ id: profileId }] }),
+      locate: () => ({ workspace, provider: "gitlab", manager, profileId }),
+      operations,
+      auditStores: { gitlab: { insertEntry, finishEntry: () => true } },
+      refreshAzure,
+      refreshGitHub,
+      refreshGitLab,
+      broadcastState() {},
+      log: noopLog,
+    });
+    const proposalOp = await service.startProposal(
+      { action: "approve", options: {}, idempotencyKey: "gl-key" },
+      { profileId, workspaceId: workspace.id, requester: { source: "mcp", agent: "test", panelId: "panel" } },
+    );
+    let record;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      record = operations.get(proposalOp.operationId, profileId);
+      if (record?.status === "succeeded") break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(record?.status, record?.error?.message).toBe("succeeded");
+    const proposalId = String(record?.result?.proposalId || "");
+    const confirmation = await service.confirm({ proposalId, approved: true }, profileId, "window-gl");
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const operation = operations.get(confirmation.operationId!, profileId);
+      if (operation?.status === "succeeded" || operation?.status === "failed") break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    let outcome;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      outcome = operations.get(confirmation.operationId!, profileId);
+      if (outcome?.status === "succeeded" || outcome?.status === "failed") break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return { record, outcome, insertEntry, refreshAzure, refreshGitHub, refreshGitLab };
+  }
+
+  test("writes the GitLab audit store with the namespace/project split and refreshes GitLab only", async () => {
+    const { record, insertEntry, refreshAzure, refreshGitHub, refreshGitLab } = await gitlabRun();
+    expect(insertEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionId: "gl-conn",
+        owner: "group/sub",
+        repository: "project",
+        organization: "",
+        // The GitLab audit table keys on these, so an MCP action row is found by project and MR like any API call.
+        projectId: "77",
+        projectPath: "group/sub/project",
+        mrIid: "5",
+      }),
+    );
+    expect(refreshGitLab).toHaveBeenCalledTimes(1);
+    expect(refreshAzure).not.toHaveBeenCalled();
+    expect(refreshGitHub).not.toHaveBeenCalled();
+    expect(JSON.stringify(record?.result)).toContain("merge request head SHA");
+    expect(JSON.stringify(record?.result)).toContain("MR !5");
+  });
+
+  test("a failing GitLab refresh is reported as a warning, not as a failed action", async () => {
+    const { outcome } = await gitlabRun({
+      refreshGitLab: async () => {
+        throw new Error("refresh boom");
+      },
+    });
+    expect(outcome?.status).toBe("succeeded");
+    expect(outcome?.result).toMatchObject({ status: "completed" });
+    expect(JSON.stringify(outcome?.result)).toMatch(/provider state refresh failed: refresh boom/);
+  });
+});

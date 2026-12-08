@@ -2,12 +2,12 @@
   <div class="dialog" style="width: min(680px, 100%)">
     <div class="dialog__header">
       <div>
-        <p class="eyebrow">{{ isGitHub ? "GitHub" : "Azure DevOps" }}</p>
+        <p class="eyebrow">{{ providerLabel }}</p>
         <h2>{{ connection ? "Edit connection" : "Add connection" }}</h2>
       </div>
     </div>
     <form class="form" @submit.prevent="handleSubmit">
-      <div :class="isGitHub ? 'grid' : 'grid grid--two-col'">
+      <div :class="copy.twoColumnGrid ? 'grid grid--two-col' : 'grid'">
         <label>
           <span>Label</span>
           <input
@@ -16,29 +16,38 @@
             required
             data-validation-required="Enter a name for this connection."
             maxlength="60"
-            :title="
-              isGitHub
-                ? undefined
-                : `Human-readable name for this Azure DevOps connection. Shown in the inbox header and connection list.`
-            "
+            :title="copy.labelTitle"
           />
         </label>
         <label>
           <span>Poll seconds</span>
-          <input
-            v-model.number="draft.pollSeconds"
-            type="number"
-            min="15"
-            max="3600"
-            :title="
-              isGitHub
-                ? undefined
-                : 'How often (in seconds) strIDEterm should re-poll Azure DevOps for this connection. Lower = fresher but more API calls; minimum 15s, maximum 1 hour.'
-            "
-          />
+          <input v-model.number="draft.pollSeconds" type="number" min="15" max="3600" :title="copy.pollSecondsTitle" />
         </label>
       </div>
-      <label v-if="isGitHub">
+      <label v-if="isGitLab">
+        <span>Host URL</span>
+        <input
+          v-model="draft.hostUrl"
+          placeholder="https://gitlab.com"
+          required
+          data-validation-required="Enter your GitLab URL."
+          maxlength="300"
+        />
+        <small style="color: var(--muted); font-size: 12px"
+          >Use https://gitlab.com for GitLab.com or the URL of your self-managed instance. An instance served under a
+          relative URL (https://host/gitlab) works too.</small
+        >
+        <small
+          v-if="insecureHostUrl"
+          class="connection-dialog__warning"
+          role="alert"
+          data-testid="gitlab-insecure-url"
+          style="color: var(--danger, #e26b6b); font-size: 12px"
+          >This URL uses plain http: the access token is sent unencrypted on every request. Use https unless the
+          instance is only reachable on a trusted local network.</small
+        >
+      </label>
+      <label v-else-if="isGitHub">
         <span>Host URL</span>
         <input
           v-model="draft.hostUrl"
@@ -51,7 +60,7 @@
           >Use https://github.com for GitHub.com or your GitHub Enterprise Server URL.</small
         >
       </label>
-      <label v-else>
+      <label v-else-if="isAzure">
         <span>Organization URL</span>
         <input
           v-model="draft.orgUrl"
@@ -65,14 +74,31 @@
           >A project or repository page URL also works. The app will normalize it.</small
         >
       </label>
-      <template v-if="isGitHub">
+      <template v-if="isGitLab">
+        <label>
+          <span>PAT {{ connection ? "(leave empty to keep current token)" : "" }}</span>
+          <input
+            v-model="draft.pat"
+            type="password"
+            autocomplete="off"
+            placeholder="Personal Access Token"
+            maxlength="300"
+          />
+          <small style="color: var(--muted); font-size: 12px"
+            >Scope <code>read_api</code> reads merge requests; <code>api</code> is needed to comment, approve, merge and
+            retry pipelines. <code>read_repository</code> / <code>write_repository</code> are only for git clone and
+            push; the API does not cover them. Stored in the OS credential store, never shown again.</small
+          >
+        </label>
+      </template>
+      <template v-else-if="isGitHub">
         <label>
           <span>PAT {{ connection ? "(leave empty to keep current token)" : "" }}</span>
           <input v-model="draft.pat" type="password" placeholder="Personal Access Token" maxlength="300" />
           <small style="color: var(--muted); font-size: 12px">Fine-grained or classic PAT with repo scope.</small>
         </label>
       </template>
-      <div v-else class="grid grid--two-col">
+      <div v-else-if="isAzure" class="grid grid--two-col">
         <label>
           <span>Login / UPN</span>
           <input
@@ -100,32 +126,42 @@
         <div class="input-with-action">
           <input
             v-model="draft.reviewRoot"
-            :placeholder="isGitHub ? 'C:/Users/me/.strideterm/github-pr' : 'C:/Users/me/.strideterm/azure-pr'"
+            :placeholder="`C:/Users/me/.strideterm/${providerInfo.reviewRootDir}`"
             maxlength="500"
-            :title="
-              isGitHub
-                ? undefined
-                : 'Local directory under which strIDEterm will create per-PR review worktrees. Each PR gets a folder named pr-<id>; cloning is shared across PRs from the same repo.'
-            "
+            :title="copy.reviewRootTitle"
           />
           <button
             v-if="canBrowse"
             type="button"
             class="button button--ghost input-with-action__btn"
-            :title="isGitHub ? undefined : 'Pick a directory using the OS file picker.'"
+            :title="copy.browseTitle"
             @click="browseReviewRoot"
           >
             Browse
           </button>
         </div>
       </label>
-      <div :class="isGitHub ? 'grid' : 'grid grid--two-col'">
+      <label v-if="isGitLab">
+        <span>Project filters</span>
+        <input v-model="draft.projectFilters" placeholder="group/project, group/subgroup" maxlength="500" />
+        <small style="color: var(--muted); font-size: 12px"
+          >Optional, comma-separated project or group paths. Empty = every project you are a member of.</small
+        >
+      </label>
+      <label v-if="isGitLab">
+        <span>SSH host (optional)</span>
+        <input v-model="draft.sshHost" placeholder="gitlab-ssh.example.com" maxlength="300" />
+        <small style="color: var(--muted); font-size: 12px"
+          >Only when git over SSH uses a different host than the URL above.</small
+        >
+      </label>
+      <div v-else-if="isGitHub || isAzure" :class="copy.twoColumnGrid ? 'grid grid--two-col' : 'grid'">
         <label v-if="isGitHub">
           <span>Owner filters</span>
           <input v-model="draft.ownerFilters" placeholder="my-org, my-user" maxlength="500" />
           <small style="color: var(--muted); font-size: 12px">Comma-separated GitHub org or user names.</small>
         </label>
-        <label v-else>
+        <label v-else-if="isAzure">
           <span>Project filters</span>
           <input
             v-model="draft.projectFilters"
@@ -139,29 +175,15 @@
           <span>Repository filters</span>
           <input
             v-model="draft.repositoryFilters"
-            :placeholder="isGitHub ? 'owner/repo, owner/other-repo' : 'web-app, api'"
+            :placeholder="copy.repositoryFiltersPlaceholder"
             maxlength="500"
-            :title="
-              isGitHub
-                ? undefined
-                : 'Comma-separated list of repository names or ids inside the filtered projects. Empty = include every repo in the selected projects.'
-            "
+            :title="copy.repositoryFiltersTitle"
           />
-          <small style="color: var(--muted); font-size: 12px">{{
-            isGitHub ? "Optional owner/repo names." : "Optional repo ids or names."
-          }}</small>
+          <small style="color: var(--muted); font-size: 12px">{{ copy.repositoryFiltersHint }}</small>
         </label>
       </div>
       <label style="display: flex; align-items: center; gap: 8px">
-        <input
-          v-model="draft.enabled"
-          type="checkbox"
-          :title="
-            isGitHub
-              ? undefined
-              : 'When unchecked, strIDEterm keeps the connection but stops polling it. Useful for temporarily silencing one connection without deleting its config.'
-          "
-        />
+        <input v-model="draft.enabled" type="checkbox" style="width: auto; flex: none" :title="copy.enabledTitle" />
         <span>Enable polling for this connection</span>
       </label>
       <p v-if="errorMessage" style="margin: 0; color: var(--danger)">{{ errorMessage }}</p>
@@ -177,14 +199,42 @@
         "
       >
         <strong>Connection verified</strong>
-        <template v-if="isGitHub">
+        <template v-if="isGitLab">
+          <small style="color: var(--muted)"
+            >Authenticated as <strong>{{ gitlabInfo.login }}</strong>{{
+              gitlabInfo.name && gitlabInfo.name !== gitlabInfo.login ? ` (${gitlabInfo.name})` : ""
+            }}</small
+          >
+          <small v-if="gitlabInfo.version" style="color: var(--muted)"
+            >Server GitLab {{ gitlabInfo.version }}{{ gitlabInfo.plan ? ` (${gitlabInfo.plan})` : "" }}</small
+          >
+          <small v-if="gitlabInfo.scopes.length" style="color: var(--muted)"
+            >Token scopes: {{ gitlabInfo.scopes.join(", ") }}</small
+          >
+          <small v-if="gitlabInfo.expiresAt" style="color: var(--muted)"
+            >Token expires {{ gitlabInfo.expiresAt }}</small
+          >
+          <small v-else-if="gitlabInfo.hasToken" style="color: var(--muted)">Token does not expire.</small>
+          <small v-if="gitlabInfo.isBot" role="alert" style="color: var(--warning, var(--danger))"
+            >This token belongs to a bot user (project or group access token). Review actions will appear as that
+            bot.</small
+          >
+          <small
+            v-for="warning in gitlabInfo.warnings"
+            :key="warning"
+            role="alert"
+            style="color: var(--warning, var(--danger))"
+            >{{ warning }}</small
+          >
+        </template>
+        <template v-else-if="isGitHub">
           <small style="color: var(--muted)"
             >Authenticated as <strong>{{ verification.login }}</strong>{{
               verification.name && verification.name !== verification.login ? ` (${verification.name})` : ""
             }}</small
           >
         </template>
-        <template v-else>
+        <template v-else-if="isAzure">
           <small style="color: var(--muted)">{{ verification.projectCount }} projects available.</small>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">
             <span
@@ -196,38 +246,20 @@
           </div>
         </template>
       </div>
-      <footer :class="isGitHub ? 'dialog__footer' : 'dialog__footer dialog__footer--end'">
-        <button
-          type="button"
-          class="button button--ghost"
-          :title="isGitHub ? undefined : 'Discard the changes you made and close the dialog.'"
-          @click="emit('cancel')"
-        >
+      <footer :class="copy.twoColumnGrid ? 'dialog__footer dialog__footer--end' : 'dialog__footer'">
+        <button type="button" class="button button--ghost" :title="copy.cancelTitle" @click="emit('cancel')">
           Cancel
         </button>
         <button
           type="button"
           :class="['button', 'button--ghost', busy && 'button--busy']"
           :disabled="busy"
-          :title="
-            isGitHub
-              ? undefined
-              : 'Verify the URL, login and PAT against Azure DevOps and list the projects this connection can see. Does not save.'
-          "
+          :title="copy.testTitle"
           @click="testConnection"
         >
           {{ busy ? "Testing…" : "Test connection" }}
         </button>
-        <button
-          type="submit"
-          :class="['button', busy && 'button--busy']"
-          :disabled="busy"
-          :title="
-            isGitHub
-              ? undefined
-              : 'Save this connection and (when enabled) start polling it on the configured interval.'
-          "
-        >
+        <button type="submit" :class="['button', busy && 'button--busy']" :disabled="busy" :title="copy.saveTitle">
           {{ busy ? "Saving…" : "Save connection" }}
         </button>
       </footer>
@@ -241,6 +273,12 @@ import { apiKey } from "../../types/keys.js";
 import type { Transport } from "../../transport.js";
 import { useConnectionDialogForm } from "../../composables/useConnectionDialogForm.js";
 import { useDirectoryPicker } from "../../composables/useDirectoryPicker.js";
+import {
+  REVIEW_PROVIDERS,
+  assertNever,
+  providerFromWorkspaceKind,
+  type ReviewProviderId,
+} from "../../../electron/shared/review-providers.js";
 
 defineOptions({ inheritAttrs: false });
 
@@ -250,6 +288,7 @@ interface ConnectionDraftSource {
   orgUrl?: string;
   login?: string;
   hostUrl?: string;
+  sshHost?: string;
   reviewRoot?: string;
   projectFilters?: string[];
   ownerFilters?: string[];
@@ -263,18 +302,24 @@ interface VerificationResult {
   projects?: { name: string }[];
   login?: string;
   name?: string;
+  /** GitLab: what verification learned about the server and token (the token itself is never returned). */
+  isBot?: boolean;
+  warnings?: string[];
+  server?: { version?: string; plan?: string };
+  token?: { scopes?: string[]; expiresAt?: string | null };
+  tokenInfo?: { scopes?: string[]; expiresAt?: string | null };
 }
 
 interface Props {
   connection?: ConnectionDraftSource | null;
   defaultReviewRoot?: string;
-  provider?: "azure" | "github";
+  /** Workspace kind of the provider; required, so an omitted value is an error and never Azure DevOps. */
+  provider: "azure" | "github" | "gitlab";
 }
 
 const props = withDefaults(defineProps<Props>(), {
   connection: null,
   defaultReviewRoot: "",
-  provider: "azure",
 });
 
 const emit = defineEmits<{
@@ -282,7 +327,81 @@ const emit = defineEmits<{
 }>();
 const attrs = useAttrs();
 
-const isGitHub = computed(() => props.provider === "github");
+const providerId: ReviewProviderId = (() => {
+  const id = providerFromWorkspaceKind(props.provider);
+  if (!id) throw new Error(`Unknown connection provider: ${String(props.provider)}`);
+  return id;
+})();
+const providerInfo = REVIEW_PROVIDERS[providerId];
+const isGitHub = computed(() => providerId === "github");
+const isGitLab = computed(() => providerId === "gitlab");
+const isAzure = computed(() => providerId === "azure-devops");
+// A plain-http GitLab host sends the PAT in cleartext. It is allowed (a lab instance may have no TLS) but warned about.
+const insecureHostUrl = computed(() => isGitLab.value && /^http:\/\//i.test(draft.hostUrl.trim()));
+const providerLabel = computed(() => providerInfo.label);
+
+/** Per-provider form copy and layout; a new provider id fails typecheck here until it has an entry. */
+interface FormCopy {
+  twoColumnGrid: boolean;
+  defaultHostUrl: string;
+  labelTitle?: string;
+  pollSecondsTitle?: string;
+  reviewRootTitle?: string;
+  browseTitle?: string;
+  repositoryFiltersPlaceholder?: string;
+  repositoryFiltersTitle?: string;
+  repositoryFiltersHint?: string;
+  enabledTitle?: string;
+  cancelTitle?: string;
+  testTitle?: string;
+  saveTitle?: string;
+}
+const FORM_COPY: Record<ReviewProviderId, FormCopy> = {
+  "azure-devops": {
+    twoColumnGrid: true,
+    defaultHostUrl: "",
+    labelTitle: "Human-readable name for this Azure DevOps connection. Shown in the inbox header and connection list.",
+    pollSecondsTitle:
+      "How often (in seconds) strIDEterm should re-poll Azure DevOps for this connection. Lower = fresher but more API calls; minimum 15s, maximum 1 hour.",
+    reviewRootTitle:
+      "Local directory under which strIDEterm will create per-PR review worktrees. Each PR gets a folder named pr-<id>; cloning is shared across PRs from the same repo.",
+    browseTitle: "Pick a directory using the OS file picker.",
+    repositoryFiltersPlaceholder: "web-app, api",
+    repositoryFiltersTitle:
+      "Comma-separated list of repository names or ids inside the filtered projects. Empty = include every repo in the selected projects.",
+    repositoryFiltersHint: "Optional repo ids or names.",
+    enabledTitle:
+      "When unchecked, strIDEterm keeps the connection but stops polling it. Useful for temporarily silencing one connection without deleting its config.",
+    cancelTitle: "Discard the changes you made and close the dialog.",
+    testTitle:
+      "Verify the URL, login and PAT against Azure DevOps and list the projects this connection can see. Does not save.",
+    saveTitle: "Save this connection and (when enabled) start polling it on the configured interval.",
+  },
+  github: {
+    twoColumnGrid: false,
+    defaultHostUrl: "https://github.com",
+    repositoryFiltersPlaceholder: "owner/repo, owner/other-repo",
+    repositoryFiltersHint: "Optional owner/repo names.",
+  },
+  gitlab: { twoColumnGrid: false, defaultHostUrl: "https://gitlab.com" },
+};
+const copy = FORM_COPY[providerId];
+
+const gitlabInfo = computed(() => {
+  const v = verification.value;
+  const token = v?.tokenInfo ?? v?.token ?? null;
+  return {
+    login: v?.login ?? "",
+    name: v?.name ?? "",
+    version: v?.server?.version ?? "",
+    plan: v?.server?.plan ?? "",
+    hasToken: token !== null,
+    scopes: token?.scopes ?? [],
+    expiresAt: token?.expiresAt ?? "",
+    isBot: v?.isBot === true,
+    warnings: v?.warnings ?? [],
+  };
+});
 
 const api = inject<Transport>(apiKey);
 const { canBrowse, pickDirectory } = useDirectoryPicker(api);
@@ -293,7 +412,8 @@ const draft = reactive({
   label: props.connection?.label || "",
   orgUrl: props.connection?.orgUrl || "",
   login: props.connection?.login || "",
-  hostUrl: props.connection?.hostUrl || "https://github.com",
+  hostUrl: props.connection?.hostUrl || copy.defaultHostUrl,
+  sshHost: props.connection?.sshHost || "",
   pat: "",
   reviewRoot: props.connection?.reviewRoot || props.defaultReviewRoot || "",
   projectFilters: (props.connection?.projectFilters || []).join(", "),
@@ -318,25 +438,36 @@ function buildDraftPayload() {
       .map((v) => v.trim())
       .filter(Boolean),
   };
-  if (isGitHub.value) {
-    return {
-      ...base,
-      hostUrl: draft.hostUrl.trim(),
-      ownerFilters: draft.ownerFilters
-        .split(",")
-        .map((v) => v.trim())
-        .filter(Boolean),
-    };
-  }
-  return {
-    ...base,
-    orgUrl: draft.orgUrl.trim(),
-    login: draft.login.trim(),
-    projectFilters: draft.projectFilters
+  const filterList = (value: string) =>
+    value
       .split(",")
       .map((v) => v.trim())
-      .filter(Boolean),
-  };
+      .filter(Boolean);
+  switch (providerId) {
+    case "gitlab":
+      return {
+        id: base.id,
+        label: base.label,
+        pat: base.pat,
+        reviewRoot: base.reviewRoot,
+        enabled: base.enabled,
+        pollSeconds: base.pollSeconds,
+        hostUrl: draft.hostUrl.trim(),
+        sshHost: draft.sshHost.trim(),
+        projectFilters: filterList(draft.projectFilters),
+      };
+    case "github":
+      return { ...base, hostUrl: draft.hostUrl.trim(), ownerFilters: filterList(draft.ownerFilters) };
+    case "azure-devops":
+      return {
+        ...base,
+        orgUrl: draft.orgUrl.trim(),
+        login: draft.login.trim(),
+        projectFilters: filterList(draft.projectFilters),
+      };
+    default:
+      return assertNever(providerId, "Unhandled connection provider");
+  }
 }
 
 const { busy, errorMessage, verification, browseReviewRoot, testConnection, handleSubmit } = useConnectionDialogForm<
@@ -347,10 +478,19 @@ const { busy, errorMessage, verification, browseReviewRoot, testConnection, hand
   defaultReviewRoot: () => props.defaultReviewRoot,
   browseDirectory: canBrowse.value ? pickDirectory : undefined,
   buildPayload: buildDraftPayload,
-  verify: (payload) =>
-    (isGitHub.value ? api?.verifyGitHubConnection?.(payload) : api?.verifyAzureConnection?.(payload)) as
-      Promise<VerificationResult | null> | undefined,
+  verify: (payload) => {
+    switch (providerId) {
+      case "gitlab":
+        return api?.verifyGitLabConnection?.(payload) as Promise<VerificationResult | null> | undefined;
+      case "github":
+        return api?.verifyGitHubConnection?.(payload) as Promise<VerificationResult | null> | undefined;
+      case "azure-devops":
+        return api?.verifyAzureConnection?.(payload) as Promise<VerificationResult | null> | undefined;
+      default:
+        return assertNever(providerId, "Unhandled connection provider");
+    }
+  },
   onSave: (payload) => (attrs.onSave as ((payload: unknown) => Promise<void>) | undefined)?.(payload),
-  providerLabel: isGitHub.value ? "GitHub" : "Azure DevOps",
+  providerLabel: providerLabel.value,
 });
 </script>

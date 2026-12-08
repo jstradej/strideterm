@@ -349,3 +349,163 @@ describe("syncReviewBridgePullRequest — cross-profile viewer guard", () => {
     },
   );
 });
+
+describe("syncReviewBridgePullRequest — provider routing (registry)", () => {
+  function setup(recordedProvider: unknown, githubKnows = false) {
+    const managers = {
+      azure: { addPullRequestComment: vi.fn(async () => {}), findSummary: () => null },
+      github: { addPullRequestComment: vi.fn(async () => {}), findSummary: () => (githubKnows ? {} : null) },
+      gitlab: {
+        addPullRequestComment: vi.fn(async () => {}),
+        publishReviewDrafts: vi.fn(async () => ({})),
+        findSummary: () => null,
+      },
+    };
+    const refresh = { azure: vi.fn(async () => {}), github: vi.fn(async () => {}), gitlab: vi.fn(async () => {}) };
+    const anchor = {
+      v: 2,
+      provider: "gitlab",
+      baseSha: "b",
+      startSha: "s",
+      headSha: "h",
+      oldPath: "a.ts",
+      newPath: "a.ts",
+      newLine: 3,
+      side: "right",
+    };
+    const entry = {
+      body: "text",
+      remoteThreadId: null,
+      parentCommentId: 2,
+      comment: { filePath: "a.ts", lineNumber: 3, anchor },
+    };
+    const syncPendingDrafts = vi.fn(async (_prKey: string, publish: (entry: unknown) => Promise<unknown>) => {
+      await publish(entry);
+    });
+    const handlers = createReviewBridgeHandlers({
+      ...managers,
+      reviewBridgeStore: {
+        getPullRequestContext: () => (recordedProvider === undefined ? null : { provider: recordedProvider }),
+        syncPendingDrafts,
+      },
+      getPayload: () => ({}),
+      broadcastState: vi.fn(),
+      refreshAzure: refresh.azure,
+      refreshGitHub: refresh.github,
+      refreshGitLab: refresh.gitlab,
+      refreshGit: vi.fn(async () => {}),
+      assertWorkspaceInViewerProfile: vi.fn(),
+      assertPrInViewerProfile: vi.fn(),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    return { handlers, managers, refresh };
+  }
+
+  test("a GitLab merge request publishes through the GitLab manager and refreshes only GitLab", async () => {
+    const { handlers, managers, refresh } = setup("gitlab");
+    await handlers.syncReviewBridgePullRequest({ prKey: "gl:1:2" });
+    // Per-item publication with receipts lives in the GitLab manager; the generic payload path is not used.
+    expect(managers.gitlab.publishReviewDrafts).toHaveBeenCalledWith({ action: "queued", prKey: "gl:1:2" });
+    expect(managers.gitlab.addPullRequestComment).not.toHaveBeenCalled();
+    expect(managers.azure.addPullRequestComment).not.toHaveBeenCalled();
+    expect(managers.github.addPullRequestComment).not.toHaveBeenCalled();
+    expect(refresh.gitlab).toHaveBeenCalledTimes(1);
+    expect(refresh.azure).not.toHaveBeenCalled();
+    expect(refresh.github).not.toHaveBeenCalled();
+  });
+
+  test("a GitHub pull request keeps the body/threadId payload and the GitHub refresh (unchanged)", async () => {
+    const { handlers, managers, refresh } = setup("github");
+    await handlers.syncReviewBridgePullRequest({ prKey: "gh:1" });
+    expect(managers.github.addPullRequestComment).toHaveBeenCalledWith(
+      expect.objectContaining({ prKey: "gh:1", body: "text", threadId: null, filePath: "a.ts", lineNumber: 3 }),
+    );
+    expect(refresh.github).toHaveBeenCalledTimes(1);
+    expect(refresh.azure).not.toHaveBeenCalled();
+  });
+
+  test("an Azure DevOps pull request keeps the content/parentCommentId payload and the Azure refresh (unchanged)", async () => {
+    const { handlers, managers, refresh } = setup("azure-devops");
+    await handlers.syncReviewBridgePullRequest({ prKey: "az:1" });
+    expect(managers.azure.addPullRequestComment).toHaveBeenCalledWith(
+      expect.objectContaining({ prKey: "az:1", content: "text", parentCommentId: 2 }),
+    );
+    expect(refresh.azure).toHaveBeenCalledTimes(1);
+  });
+
+  test("a PR the store has no context for is routed by the manager that knows it", async () => {
+    const { handlers, managers } = setup(undefined, true);
+    await handlers.syncReviewBridgePullRequest({ prKey: "gh:9" });
+    expect(managers.github.addPullRequestComment).toHaveBeenCalledTimes(1);
+  });
+
+  test("an unknown PR or provider is an error, never Azure DevOps", async () => {
+    const unknownPr = setup(undefined);
+    await expect(unknownPr.handlers.syncReviewBridgePullRequest({ prKey: "x:1" })).rejects.toThrow(/not known/);
+    const unknownProvider = setup("bitbucket");
+    await expect(unknownProvider.handlers.syncReviewBridgePullRequest({ prKey: "x:1" })).rejects.toThrow(
+      /Unknown review provider/,
+    );
+    expect(unknownPr.managers.azure.addPullRequestComment).not.toHaveBeenCalled();
+    expect(unknownProvider.managers.azure.addPullRequestComment).not.toHaveBeenCalled();
+  });
+});
+
+describe("createReviewBridgeDraftComment — GitLab anchor", () => {
+  function setup(provider: string, resolved: unknown) {
+    const createDraftComment = vi.fn(async () => {});
+    const resolveInlineAnchor = vi.fn(async () => resolved);
+    const handlers = createReviewBridgeHandlers({
+      azure: {},
+      github: {},
+      gitlab: { resolveInlineAnchor },
+      reviewBridgeStore: { getPullRequestContext: () => ({ provider }), createDraftComment },
+      getPayload: () => ({}),
+      broadcastState: vi.fn(),
+      refreshAzure: vi.fn(),
+      refreshGitHub: vi.fn(),
+      refreshGitLab: vi.fn(),
+      refreshGit: vi.fn(),
+      assertWorkspaceInViewerProfile: vi.fn(),
+      assertPrInViewerProfile: vi.fn(),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    return { handlers, createDraftComment, resolveInlineAnchor };
+  }
+  const pick = { oldPath: "a.ts", newPath: "a.ts", side: "right", newLine: 3, headSha: "client-supplied" };
+  const resolvedAnchor = { v: 2, provider: "gitlab", headSha: "backend-resolved" };
+
+  test("the backend resolves the anchor itself: a client-supplied SHA is never stored", async () => {
+    const { handlers, createDraftComment, resolveInlineAnchor } = setup("gitlab", { ok: true, anchor: resolvedAnchor });
+    await handlers.createReviewBridgeDraftComment({ prKey: "gl:1:2", body: "x", anchor: pick });
+    expect(resolveInlineAnchor).toHaveBeenCalledWith("gl:1:2", {
+      oldPath: "a.ts",
+      newPath: "a.ts",
+      side: "right",
+      oldLine: undefined,
+      newLine: 3,
+      lineRange: undefined,
+    });
+    expect(createDraftComment).toHaveBeenCalledWith(expect.objectContaining({ anchor: resolvedAnchor, body: "x" }));
+  });
+
+  test("a line the diff cannot anchor is reported, nothing is stored", async () => {
+    const { handlers, createDraftComment } = setup("gitlab", {
+      ok: false,
+      reason: "not-in-diff",
+      message: "Not in the diff.",
+    });
+    await expect(handlers.createReviewBridgeDraftComment({ prKey: "gl:1:2", body: "x", anchor: pick })).rejects.toThrow(
+      "Not in the diff.",
+    );
+    expect(createDraftComment).not.toHaveBeenCalled();
+  });
+
+  test("an anchor on a non-GitLab pull request is refused", async () => {
+    const { handlers, createDraftComment } = setup("github", { ok: true, anchor: resolvedAnchor });
+    await expect(handlers.createReviewBridgeDraftComment({ prKey: "gh:1", body: "x", anchor: pick })).rejects.toThrow(
+      /Only a GitLab comment/,
+    );
+    expect(createDraftComment).not.toHaveBeenCalled();
+  });
+});

@@ -294,6 +294,7 @@ import JiraInboxPane from "../workspace/JiraInboxPane.vue";
 import SettingsJiraCommentAttribution from "./settings/SettingsJiraCommentAttribution.vue";
 import SettingsJiraAgentAttachments from "./settings/SettingsJiraAgentAttachments.vue";
 import { useAgentHookSettings } from "./settings/useAgentHookSettings.js";
+import { assertNever, providerFromCredentialSystem } from "../../../electron/shared/review-providers.js";
 
 const BASE_TABS = [
   { id: "general", label: "General", title: "Theme, logging, notification timing, agent hooks." },
@@ -660,7 +661,7 @@ const CREDENTIAL_CHANGE_TABS: Partial<Record<CredentialRow["system"], string>> =
   telegram: "telegram",
 };
 
-// A secret is changed where its connection is edited. Azure DevOps and GitHub connections have no Settings tab:
+// A secret is changed where its connection is edited. Azure DevOps, GitHub and GitLab connections have no Settings tab:
 // their dialog replaces this one, so it only opens when no unsaved Settings change would be thrown away.
 async function changeCredential(row: CredentialRow) {
   const tab = CREDENTIAL_CHANGE_TABS[row.system];
@@ -668,7 +669,8 @@ async function changeCredential(row: CredentialRow) {
     await switchTab(tab);
     return;
   }
-  if (row.system !== "azure" && row.system !== "github") return;
+  const provider = providerFromCredentialSystem(row.system);
+  if (!provider) return;
   // Read fresh: `hasUnsavedChanges` is a computed over toRaw() and caches the answer of its first read.
   if (JSON.stringify({ form: toRaw(form), templates: toRaw(templates) }) !== initialSnapshot) {
     notifications.value.pushEphemeralToast({
@@ -679,8 +681,19 @@ async function changeCredential(row: CredentialRow) {
     return;
   }
   const app = useAppStore();
-  if (row.system === "azure") app.openAzureConnectionDialog(row.ownerId);
-  else app.openGitHubConnectionDialog(row.ownerId);
+  switch (provider) {
+    case "azure-devops":
+      app.openAzureConnectionDialog(row.ownerId);
+      break;
+    case "github":
+      app.openGitHubConnectionDialog(row.ownerId);
+      break;
+    case "gitlab":
+      app.openGitLabConnectionDialog(row.ownerId);
+      break;
+    default:
+      assertNever(provider, "Unhandled connection provider");
+  }
 }
 
 async function handleSave() {

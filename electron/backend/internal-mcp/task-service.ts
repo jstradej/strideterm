@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { REVIEW_WORKSPACE_KINDS } from "../../shared/review-providers.js";
 import type { Logger } from "../logger.js";
 import type { OperationHandle, OperationRecord, OperationRegistry } from "../operation-registry.js";
 import { OperationIdempotencyConflictError } from "../operation-registry.js";
@@ -149,7 +150,7 @@ const TASK_LIST_DEFAULT = 20;
 const LOG_WINDOW_BYTES = 64 * 1024;
 const LOG_DETAIL_MAX_CHARS = 500;
 const PREVIEW_CHARS = 400;
-const UNSUPPORTED_KINDS = new Set(["docker", "task", "azure", "github"]);
+const UNSUPPORTED_KINDS = new Set<string>(["docker", "task", ...REVIEW_WORKSPACE_KINDS]);
 
 function sha256Hex(data: string | Buffer): string {
   return createHash("sha256").update(data).digest("hex");

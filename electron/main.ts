@@ -2256,7 +2256,26 @@ async function loadBootstrapPayload(): Promise<Record<string, unknown>> {
         workspaces: {},
         activeWorkspace: null,
       },
+      // Every review provider gets the same placeholder so the renderer never reads `undefined` before the first state:updated.
       azureDevops: {
+        connections: [],
+        inbox: {
+          needsMyReview: [],
+          myPullRequests: [],
+          needsAttention: [],
+        },
+        pullRequests: {},
+      },
+      github: {
+        connections: [],
+        inbox: {
+          needsMyReview: [],
+          myPullRequests: [],
+          needsAttention: [],
+        },
+        pullRequests: {},
+      },
+      gitlab: {
         connections: [],
         inbox: {
           needsMyReview: [],

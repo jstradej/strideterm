@@ -1,4 +1,5 @@
 import { createSessionId } from "./default-state.js";
+import { assertNever, reviewProviderInfo } from "../shared/review-providers.js";
 import { findWorkspace } from "./runtime-utils.js";
 import { resolveTelegramTaskTarget } from "./telegram-task-resolution.js";
 import { resolveTelegramWindow, type TelegramWindowResolution } from "./telegram-window-resolver.js";
@@ -660,10 +661,21 @@ export function createTelegramDispatch(ctx: TelegramDispatchCtx) {
       windowId: targetWindowId,
       resolutionReason: target.resolution.reason,
     });
-    if (cmd.provider === "github") {
-      await getRt()?.openGitHubPullRequest({ prKey: cmd.prKey }, targetWindowId);
-    } else {
-      await getRt()?.openAzurePullRequest({ prKey: cmd.prKey }, targetWindowId);
+    // Never fall back to Azure for an unknown provider: it would open the PR through the wrong connection.
+    const providerId = reviewProviderInfo(cmd.provider)?.id;
+    if (!providerId) throw new Error(`Unsupported review provider: ${String(cmd.provider)}`);
+    switch (providerId) {
+      case "github":
+        await getRt()?.openGitHubPullRequest({ prKey: cmd.prKey }, targetWindowId);
+        break;
+      case "gitlab":
+        await getRt()?.openGitLabPullRequest({ prKey: cmd.prKey }, targetWindowId);
+        break;
+      case "azure-devops":
+        await getRt()?.openAzurePullRequest({ prKey: cmd.prKey }, targetWindowId);
+        break;
+      default:
+        assertNever(providerId);
     }
   }
 

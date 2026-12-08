@@ -3,7 +3,11 @@ import http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
-import { reviewGitConfirmationSchema, reviewGitOperationKindSchema } from "../../shared/review-git-events.js";
+import {
+  REVIEW_GIT_REVIEW_KINDS,
+  reviewGitConfirmationSchema,
+  reviewGitOperationKindSchema,
+} from "../../shared/review-git-events.js";
 import type { ReviewGitService } from "./service.js";
 import type { ReviewPrActionService } from "./pr-actions.js";
 import { reviewPrActionSchema, reviewPrActionOptionsSchema } from "../../shared/review-pr-actions.js";
@@ -21,7 +25,11 @@ const pathSchema = z.string().trim().min(1).max(4096);
  * What an agent may start. Publishing queued comments is deliberately not here:
  * it stays the user's own explicit action, and an agent's push never publishes.
  */
-const agentOperationKindSchema = reviewGitOperationKindSchema.exclude(["push-and-publish", "force-push-and-publish"]);
+const agentOperationKindSchema = reviewGitOperationKindSchema.exclude([
+  "push-and-publish",
+  "force-push-and-publish",
+  ...REVIEW_GIT_REVIEW_KINDS,
+]);
 
 export const reviewGitBrokerRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("identity") }).strict(),
@@ -43,6 +51,14 @@ export const reviewGitBrokerRequestSchema = z.discriminatedUnion("operation", [
     .strict(),
   z.object({ operation: z.literal("conflicts") }).strict(),
   z.object({ operation: z.literal("checks") }).strict(),
+  /** GitLab only: pin an agent's inline draft to the newest diff version (plan §5.9). */
+  z
+    .object({
+      operation: z.literal("gitlab-resolve-anchor"),
+      filePath: pathSchema,
+      lineNumber: z.number().int().min(1).max(10_000_000),
+    })
+    .strict(),
   z
     .object({
       operation: z.literal("pr-inspect"),

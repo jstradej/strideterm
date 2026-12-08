@@ -16,7 +16,7 @@ import { useNotificationStore } from "../../../stores/notifications.js";
 import type { StatePayload } from "../../../../electron/shared/types/state.js";
 
 function buildPayload(opts: {
-  provider?: "azure-devops" | "github";
+  provider?: "azure-devops" | "github" | "gitlab";
   aheadCount?: number;
   upstream?: string;
   dirty?: boolean;
@@ -59,6 +59,7 @@ function buildPayload(opts: {
     },
     azureDevops: { pullRequests: {} },
     github: { pullRequests: {} },
+    gitlab: { pullRequests: {} },
     reviewBridge: { pullRequests: {}, agentPrompts: [], syncQueue: [] },
     git: {
       workspaces: {
@@ -84,6 +85,8 @@ function mountWizard(payloadOpts: Parameters<typeof buildPayload>[0], api: Recor
     githubListRemoteBranches: () => Promise.resolve({ branches: [] }),
     azureCreatePullRequest: () => Promise.resolve({ result: { pullRequestId: 1, url: "" } }),
     githubCreatePullRequest: () => Promise.resolve({ result: { pullRequestNumber: 1, url: "" } }),
+    gitlabListRemoteBranches: () => Promise.resolve({ branches: [] }),
+    gitlabCreatePullRequest: () => Promise.resolve({ result: { iid: 1, url: "" } }),
     ...api,
   };
   return mount(PrePrWorkspaceView, {
@@ -202,6 +205,30 @@ describe("PrePrWorkspaceView — branch loading", () => {
     await flushPromises();
 
     expect(githubListRemoteBranches).toHaveBeenCalledWith({ workspaceId: "ws-review" });
+  });
+
+  test("GitLab: lists branches and creates through the gitlab calls, in merge request wording", async () => {
+    const gitlabListRemoteBranches = vi.fn(() => Promise.resolve({ branches: ["main"] }));
+    const gitlabCreatePullRequest = vi.fn(() =>
+      Promise.resolve({ result: { iid: 7, url: "https://gitlab.example.com/g/p/-/merge_requests/7" } }),
+    );
+    const azureCreatePullRequest = vi.fn();
+    const wrapper = mountWizard(
+      { provider: "gitlab", aheadCount: 0, log: [] },
+      { gitlabListRemoteBranches, gitlabCreatePullRequest, azureCreatePullRequest },
+    );
+    await flushPromises();
+    expect(gitlabListRemoteBranches).toHaveBeenCalledWith({ workspaceId: "ws-review" });
+    expect(wrapper.text()).toContain("Create Merge Request");
+    expect(wrapper.text()).not.toContain("Pull Request");
+
+    await wrapper.find('input[placeholder="Merge request title"]').setValue("Manual title");
+    await wrapper.find("button.button:not(.button--ghost)").trigger("click");
+    await flushPromises();
+
+    expect(gitlabCreatePullRequest).toHaveBeenCalledWith(expect.objectContaining({ title: "Manual title" }));
+    expect(azureCreatePullRequest).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("MR !7 created.");
   });
 
   test("auto-selects 'develop' as the target branch when present and no base branch is configured", async () => {

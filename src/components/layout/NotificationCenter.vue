@@ -547,7 +547,7 @@
                   class="notification-item__pr-icon"
                   viewBox="0 0 16 16"
                   role="img"
-                  :aria-label="`${providerLabel(row.session)} pull request`"
+                  :aria-label="`${providerLabel(row.session)} ${providerPrNoun(row.session)}`"
                 >
                   <path
                     fill="currentColor"
@@ -570,9 +570,7 @@
                       v-if="pullRequestDraftState(row.session)"
                       class="notification-item__pr-state"
                       :class="`notification-item__pr-state--${pullRequestDraftState(row.session)}`"
-                      :aria-label="
-                        pullRequestDraftState(row.session) === 'draft' ? 'Draft pull request' : 'Ready pull request'
-                      "
+                      :aria-label="`${pullRequestDraftState(row.session) === 'draft' ? 'Draft' : 'Ready'} ${providerPrNoun(row.session)}`"
                       >{{ pullRequestDraftState(row.session) === "draft" ? "Draft" : "Ready" }}</span
                     >
                     <span
@@ -861,6 +859,11 @@ import {
 } from "../../app/selectors.js";
 import type { StatePayload, WorkspaceState } from "../../../electron/shared/types/state.js";
 import type { OperationFinished } from "../../../electron/shared/operation-events.js";
+import {
+  REVIEW_PROVIDERS,
+  reviewProviderInfo,
+  type ReviewProviderId,
+} from "../../../electron/shared/review-providers.js";
 import PerformancePanel from "./PerformancePanel.vue";
 import AgentUsagePanel from "./AgentUsagePanel.vue";
 import UsageSettings from "./usage/UsageSettings.vue";
@@ -1691,7 +1694,11 @@ function isPullRequestNotification(s: NotificationSession): boolean {
 }
 
 function providerLabel(s: NotificationSession): string {
-  return s.meta?.provider === "github" ? "GitHub" : "Azure DevOps";
+  return reviewProviderInfo(s.meta?.provider)?.label || "";
+}
+
+function providerPrNoun(s: NotificationSession): string {
+  return reviewProviderInfo(s.meta?.provider)?.prNoun || "pull request";
 }
 
 function pullRequestDraftState(s: NotificationSession): "draft" | "ready" | "" {
@@ -1804,7 +1811,7 @@ function itemClass(s: NotificationSession): Record<string, boolean> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const flatIdx = (visibleSessions.value as any[]).indexOf(s);
   const provider = s.meta?.provider || "";
-  const providerSuffix = provider === "azure-devops" ? "azure" : provider === "github" ? "github" : "";
+  const providerSuffix = reviewProviderInfo(provider)?.workspaceKind || "";
   // Flash (warm pulse + icon shake) is meant to draw the eye to something new.
   // Once the user has acted on the session (resolved: jumped/dismissed/snoozed),
   // the row goes grey and any ongoing flash should stop — otherwise the shake
@@ -1834,7 +1841,7 @@ function backendSessionId(s: NotificationSession): string {
 }
 
 type ReviewInboxFocus = {
-  provider: "azure-devops" | "github";
+  provider: ReviewProviderId;
   connectionId: string;
   prKey: string;
   profileId: string;
@@ -1849,13 +1856,14 @@ type ReviewProviderSettings = { connections?: ReviewConnectionSettings[] };
 type ReviewIntegrations = Record<string, ReviewProviderSettings>;
 
 function resolveReviewInboxFocus(s: NotificationSession): ReviewInboxFocus | null {
-  const provider = s.meta?.provider;
-  if (provider !== "azure-devops" && provider !== "github") return null;
+  const info = reviewProviderInfo(s.meta?.provider);
+  if (!info) return null;
+  const provider = info.id;
   const connectionId = String(s.meta?.connectionId || "");
   const prKey = String(s.meta?.prKey || "");
   if (!connectionId || !prKey) return null;
   const settings = appStore.payload?.appState?.settings?.integrations as ReviewIntegrations | undefined;
-  const providerSettings = settings?.[provider === "github" ? "github" : "azureDevops"];
+  const providerSettings = settings?.[info.settingsKey];
   const connection = providerSettings?.connections?.find((item) => item.id === connectionId);
   const profileId = String(s.meta?.profileId || connection?.profileId || "default");
   if (connection && String(connection.profileId || "default") !== profileId) return null;
@@ -1894,16 +1902,16 @@ function resolveJumpTarget(s: NotificationSession): {
   const focus = resolveReviewInboxFocus(s);
   if (!focus) {
     if (s.meta?.kind !== "connection-error") return { workspaceId: "", viewId: "" };
-    const provider = s.meta?.provider;
-    if (provider !== "azure-devops" && provider !== "github") return { workspaceId: "", viewId: "" };
+    const info = reviewProviderInfo(s.meta?.provider);
+    if (!info) return { workspaceId: "", viewId: "" };
     const connectionId = String(s.meta?.connectionId || "");
     const settings = appStore.payload?.appState?.settings?.integrations as ReviewIntegrations | undefined;
-    const providerSettings = settings?.[provider === "github" ? "github" : "azureDevops"];
+    const providerSettings = settings?.[info.settingsKey];
     const connection = providerSettings?.connections?.find((item) => item.id === connectionId);
     if (!connectionId || !connection) return { workspaceId: "", viewId: "" };
     const profileId = String(s.meta?.profileId || connection.profileId || "default");
     if (String(connection.profileId || "default") !== profileId) return { workspaceId: "", viewId: "" };
-    const inboxKind = provider === "github" ? "github" : "azure";
+    const inboxKind = info.workspaceKind;
     const inbox = workspaces.find(
       (workspace) => workspace.kind === inboxKind && String(workspace.profileId || "default") === profileId,
     );
@@ -1946,10 +1954,11 @@ function resolveJumpTarget(s: NotificationSession): {
   }
 
   const settings = appStore.payload?.appState?.settings?.integrations as ReviewIntegrations | undefined;
-  const providerSettings = settings?.[focus.provider === "github" ? "github" : "azureDevops"];
+  const focusInfo = REVIEW_PROVIDERS[focus.provider];
+  const providerSettings = settings?.[focusInfo.settingsKey];
   const connection = providerSettings?.connections?.find((item) => item.id === focus.connectionId);
   if (!connection || connection.enabled === false) return { workspaceId: "", viewId: "" };
-  const inboxKind = focus.provider === "github" ? "github" : "azure";
+  const inboxKind = focusInfo.workspaceKind;
   const inbox = workspaces.find(
     (workspace) => workspace.kind === inboxKind && String(workspace.profileId || "default") === focus.profileId,
   );

@@ -43,6 +43,7 @@ import type {
 } from "./pull-request-review.js";
 import type { StartPipelineAgentInput, StartPipelineAgentResult } from "./pipeline-agent.js";
 import type { StartJiraDevelopmentInput, StartJiraDevelopmentResult } from "./jira-development.js";
+import type { ReviewWorkspaceKind } from "./review-providers.js";
 import type {
   JiraAttachmentUploadResultDto,
   JiraWriteConfirmationDto,
@@ -120,6 +121,18 @@ import type {
   GithubQuickFixListRepos,
   GithubQuickFixListBranches,
   GithubQuickFixCreate,
+  GitLabConnectionPayload,
+  GitLabComment,
+  GitLabThreadStatus,
+  GitLabReviewDecisionPayload,
+  GitLabJobLogPayload,
+  GitLabOpenByReference,
+  GitLabAuditLogQuery,
+  GitLabAuditLogStats,
+  GitLabQuickFixListRepos,
+  GitLabQuickFixListBranches,
+  GitLabQuickFixCreate,
+  GitProviderForRemote,
   TaskWorkspaceCreate,
   TaskWorkspaceAction,
   TaskRejectVerdict,
@@ -340,7 +353,7 @@ export interface StridetermAPI {
   previewJiraTaskContext: (payload: {
     refs: Array<{ provider: "jira"; connectionId: string; issueId: string; issueKey: string }>;
     repo: {
-      provider: "azure" | "github";
+      provider: ReviewWorkspaceKind;
       connectionId: string;
       repoId: string;
       projectId?: string;
@@ -737,6 +750,30 @@ export interface StridetermAPI {
   githubQuickFixListRepos: (payload: GithubQuickFixListRepos) => Promise<unknown>;
   githubQuickFixListBranches: (payload: GithubQuickFixListBranches) => Promise<unknown>;
   githubQuickFixCreate: (payload: GithubQuickFixCreate) => Promise<unknown>;
+
+  // GitLab integration
+  verifyGitLabConnection: (connection: GitLabConnectionPayload) => Promise<unknown>;
+  saveGitLabConnection: (connection: GitLabConnectionPayload) => Promise<unknown>;
+  deleteGitLabConnection: (connectionId: string) => Promise<unknown>;
+  refreshGitLab: () => Promise<unknown>;
+  queryGitLabAuditLog: (filters: GitLabAuditLogQuery) => Promise<unknown>;
+  getGitLabAuditStats: (filters: GitLabAuditLogStats) => Promise<unknown>;
+  markGitLabPullRequestSeen: (prKey: string) => Promise<unknown>;
+  openGitLabPullRequest: (payload: OpenPr) => Promise<unknown>;
+  openGitLabPullRequestByReference: (payload: GitLabOpenByReference) => Promise<unknown>;
+  commentGitLabPullRequest: (payload: GitLabComment) => Promise<unknown>;
+  updateGitLabThreadStatus: (payload: GitLabThreadStatus) => Promise<unknown>;
+  setGitLabReviewDecision: (payload: GitLabReviewDecisionPayload) => Promise<unknown>;
+  rerunGitLabCheck: (prKey: string, checkItem: RerunCheck["checkItem"]) => Promise<unknown>;
+  cancelGitLabCheck: (prKey: string, checkItem: RerunCheck["checkItem"]) => Promise<unknown>;
+  readGitLabJobLog: (payload: GitLabJobLogPayload) => Promise<unknown>;
+  gitlabListRemoteBranches: (payload: Record<string, unknown>) => Promise<unknown>;
+  gitlabCreatePullRequest: (payload: Record<string, unknown>) => Promise<unknown>;
+  gitlabQuickFixListRepos: (payload: GitLabQuickFixListRepos) => Promise<unknown>;
+  gitlabQuickFixListBranches: (payload: GitLabQuickFixListBranches) => Promise<unknown>;
+  gitlabQuickFixCreate: (payload: GitLabQuickFixCreate) => Promise<unknown>;
+  /** Provider-neutral: which review provider + connection owns this git remote (profile-filtered); `null` when none. */
+  gitProviderForRemote: (payload: GitProviderForRemote) => Promise<unknown>;
 
   // Telegram integration
   verifyTelegramConnection: (connection: TelegramConnectionPayload) => Promise<unknown>;
@@ -1303,6 +1340,8 @@ export interface StridetermAPI {
   onApprovalRecorded: (handler: (payload: unknown) => void) => void;
   /** A background closed-PR cleanup finished. UNVALIDATED here; parsed at the transport boundary. */
   onAzureClosedPrCleanupFinished: (handler: (payload: unknown) => void) => void;
+  /** The provider-neutral form of the above (every provider, Azure included). UNVALIDATED here too. */
+  onClosedPrCleanupFinished: (handler: (payload: unknown) => void) => void;
   /** A long-running runtime operation finished. UNVALIDATED here; parsed at the transport boundary. */
   onOperationFinished: (handler: (payload: unknown) => void) => () => void;
   onAutomationRunFinished: (handler: (payload: unknown) => void) => () => void;

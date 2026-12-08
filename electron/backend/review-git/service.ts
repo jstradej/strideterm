@@ -4,6 +4,8 @@ import path from "node:path";
 import type { AppState, WorkspaceState } from "../../shared/types/state.js";
 import {
   REVIEW_GIT_OPERATION_CHANNEL,
+  REVIEW_GIT_REVIEW_KINDS,
+  type ReviewGitReviewInput,
   type ReviewGitOperationEvent,
   type ReviewGitOperationKind,
   type ReviewGitState,
@@ -28,7 +30,14 @@ import {
   type ReviewGitOperationRecord,
   type ReviewGitOperationRegistry,
 } from "./operations.js";
+import { reviewCommentPayload } from "./comment-payload.js";
 import type { ReviewGitConfirmation, ReviewGitRequester, ReviewGitResult } from "./types.js";
+import {
+  assertNever,
+  requireReviewProvider,
+  reviewProviderInfo,
+  type ReviewProviderId,
+} from "../../shared/review-providers.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyManager = any;
@@ -41,16 +50,20 @@ export interface ReviewGitServiceCtx {
   getState: () => AppState;
   azure: AnyManager;
   github: AnyManager;
+  /** Required for a GitLab review workspace; its absence is reported, never routed to another provider. */
+  gitlab?: AnyManager;
   reviewBridgeStore: AnyManager;
   refreshGit: (workspaceId?: string | null) => Promise<void>;
   refreshAzure: () => Promise<unknown>;
   refreshGitHub: () => Promise<unknown>;
+  refreshGitLab?: () => Promise<unknown>;
   broadcastState: () => void;
   emit: (channel: string, payload: unknown) => void;
   /** The audit stores a review operation may have written to. */
   auditStores: {
     azure?: AnyManager;
     github?: AnyManager;
+    gitlab?: AnyManager;
     system?: AnyManager;
   };
   log: {
@@ -74,11 +87,13 @@ export interface ReviewGitStartInput {
   confirmation?: ReviewGitConfirmation;
   paths?: string[];
   message?: string;
+  /** GitLab `submit-review` / `finish-review` / `discard-review` only. */
+  review?: ReviewGitReviewInput;
 }
 
 interface Located {
   workspace: WorkspaceState;
-  provider: "azure-devops" | "github";
+  provider: ReviewProviderId;
   manager: AnyManager;
   profileId: string;
 }
@@ -91,6 +106,7 @@ export type ReviewGitReadInput =
   | { operation: "history"; range: "head" | "head-vs-target" | "head-vs-source"; limit?: number }
   | { operation: "conflicts" }
   | { operation: "checks" }
+  | { operation: "gitlab-resolve-anchor"; filePath: string; lineNumber: number }
   | { operation: "audit-log"; limit?: number; category?: "read" | "write"; operationName?: string };
 
 export interface ReviewGitCommitAnchor {
@@ -218,10 +234,28 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
   });
 
   function managerFor(workspace: WorkspaceState): { provider: Located["provider"]; manager: AnyManager } {
-    const provider = workspace.review?.provider;
-    if (provider === "github") return { provider, manager: ctx.github };
-    if (provider === "azure-devops") return { provider, manager: ctx.azure };
-    throw new Error("This workspace is not linked to a supported pull request provider.");
+    const info = reviewProviderInfo(workspace.review?.provider);
+    if (!info) throw new Error("This workspace is not linked to a supported pull request provider.");
+    const managers: Record<ReviewProviderId, AnyManager | undefined> = {
+      "azure-devops": ctx.azure,
+      github: ctx.github,
+      gitlab: ctx.gitlab,
+    };
+    const manager = managers[info.id];
+    if (!manager) throw new Error(`${info.label} is not available in this installation.`);
+    return { provider: info.id, manager };
+  }
+
+  /** Re-read the provider snapshot after a write; each provider has its own refresh. */
+  function refreshProvider(provider: ReviewProviderId): Promise<unknown> {
+    const refreshers: Record<ReviewProviderId, (() => Promise<unknown>) | undefined> = {
+      "azure-devops": ctx.refreshAzure,
+      github: ctx.refreshGitHub,
+      gitlab: ctx.refreshGitLab,
+    };
+    const refresh = refreshers[provider];
+    if (!refresh) throw new Error(`${requireReviewProvider(provider).label} refresh is not available.`);
+    return refresh();
   }
 
   /**
@@ -323,15 +357,56 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
   async function afterOperation(located: Located, result: ReviewGitResult): Promise<void> {
     await ctx.refreshGit(located.workspace.id);
     if (!providerUnchanged(result)) {
-      if (located.provider === "github") await ctx.refreshGitHub();
-      else await ctx.refreshAzure();
+      await refreshProvider(located.provider);
     }
     ctx.broadcastState();
+  }
+
+  /**
+   * GitLab publishes each queued draft on its own, journals a receipt per item and reports a state per item
+   * (published / needs-anchor / verify-on-gitlab / failed) with a link; see `gitlab-publish.ts`. An unreadable
+   * merge request leaves every draft queued and is reported as one failure.
+   */
+  async function publishGitLabDrafts(located: Located, requester: ReviewGitRequester) {
+    const { workspace, manager } = located;
+    const prKey = workspace.review!.prKey;
+    try {
+      const result = await manager.publishReviewDrafts({
+        action: "queued",
+        prKey,
+        callerProfileId: located.profileId,
+      });
+      const problems = result.failed.length;
+      ctx.log.info("review drafts published", {
+        workspaceId: workspace.id,
+        requester: requester.source,
+        published: result.published.length,
+        problems,
+      });
+      return {
+        attempted: true,
+        published: result.published,
+        failed: result.failed,
+        items: result.items,
+        operationId: result.operationId,
+      };
+    } catch (error) {
+      ctx.log.warn("review drafts could not be published", {
+        workspaceId: workspace.id,
+        err: (error as Error)?.message || String(error),
+      });
+      return {
+        attempted: true,
+        published: [] as string[],
+        failed: [{ commentKey: "", error: (error as Error)?.message || String(error), state: "failed" }],
+      };
+    }
   }
 
   async function publishDrafts(located: Located, requester: ReviewGitRequester) {
     const { workspace, manager, provider } = located;
     const prKey = workspace.review!.prKey;
+    if (provider === "gitlab") return publishGitLabDrafts(located, requester);
     const published: string[] = [];
     const failed: Array<{ commentKey: string; error: string }> = [];
     const run = async (entry: Record<string, unknown>) => {
@@ -340,26 +415,7 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
         const comment = (entry.comment || {}) as { anchorStale?: boolean; filePath?: string; lineNumber?: number };
         const stale = staleAnchorError(comment);
         if (stale) throw new Error(stale);
-        if (provider === "github") {
-          await manager.addPullRequestComment({
-            prKey,
-            body: entry.body,
-            threadId: entry.remoteThreadId,
-            filePath: comment.filePath,
-            lineNumber: comment.lineNumber,
-            lineSide: (entry.comment as { lineSide?: string } | undefined)?.lineSide,
-          });
-        } else {
-          await manager.addPullRequestComment({
-            prKey,
-            content: entry.body,
-            threadId: entry.remoteThreadId,
-            parentCommentId: entry.parentCommentId || 0,
-            filePath: comment.filePath,
-            lineNumber: comment.lineNumber,
-            lineSide: (entry.comment as { lineSide?: string } | undefined)?.lineSide,
-          });
-        }
+        await manager.addPullRequestComment(reviewCommentPayload(provider, prKey, entry));
         published.push(commentKey);
         return { publishedAt: new Date(now()).toISOString(), threadId: entry.remoteThreadId };
       } catch (error) {
@@ -374,6 +430,53 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
     }
     ctx.log.info("review drafts published", { workspaceId: workspace.id, requester: requester.source });
     return { attempted: true, published, failed };
+  }
+
+  /** The GitLab "Send as review" flow and its recovery. A failure after a step is reported, never swallowed. */
+  async function runGitLabReview(
+    kind: (typeof REVIEW_GIT_REVIEW_KINDS)[number],
+    located: Located,
+    input: ReviewGitStartInput,
+  ): Promise<Record<string, unknown>> {
+    const { workspace, manager } = located;
+    const prKey = workspace.review!.prKey;
+    const review = input.review || {};
+    const base = { prKey, callerProfileId: located.profileId };
+    let result: Awaited<ReturnType<AnyManager["publishReviewDrafts"]>>;
+    if (kind === "submit-review") {
+      result = await manager.publishReviewDrafts({
+        ...base,
+        action: "submit",
+        decision: review.decision || "none",
+        expectedSha: review.expectedSha || "",
+        note: review.note,
+      });
+    } else {
+      result = await manager.publishReviewDrafts({
+        ...base,
+        action: kind === "finish-review" ? "finish" : "discard",
+        operationId: review.operationId || "",
+      });
+    }
+    ctx.log.info("gitlab review operation finished", {
+      workspaceId: workspace.id,
+      kind,
+      state: result.state,
+      items: result.items.length,
+      bulk: result.bulk?.state,
+      approve: result.approve?.state,
+    });
+    const attention = result.state !== "done";
+    return {
+      kind,
+      status: attention ? "needs-attention" : "completed",
+      message: attention
+        ? "The review needs attention: see the result of each step."
+        : kind === "discard-review"
+          ? "The review was discarded."
+          : "The review was sent.",
+      review: result,
+    };
   }
 
   async function execute(
@@ -423,6 +526,15 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
         await afterOperation(located, push);
         return { kind, push, publish };
       }
+      case "submit-review":
+      case "finish-review":
+      case "discard-review": {
+        const review = await runGitLabReview(kind, located, input);
+        // Nothing in the checkout changed: only the provider is re-read.
+        await refreshProvider(located.provider);
+        ctx.broadcastState();
+        return review;
+      }
       case "stage":
       case "unstage":
       case "commit":
@@ -461,6 +573,15 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
     if (subject.prePr && (input.kind === "push-and-publish" || input.kind === "force-push-and-publish")) {
       throw new Error("There is no pull request yet, so there are no draft comments to publish. Use push.");
     }
+    if ((REVIEW_GIT_REVIEW_KINDS as readonly string[]).includes(input.kind)) {
+      if (caller.requester.source !== "ui") throw new Error("Only a person can send a review.");
+      if (located.provider !== "gitlab") throw new Error("Send as review is available for GitLab merge requests only.");
+      if (subject.prePr) throw new Error("There is no merge request yet, so there is nothing to send as a review.");
+      if (input.kind === "submit-review" && input.review?.decision && input.review.decision !== "none") {
+        if (!input.review.expectedSha) throw new Error("The merge request head SHA is required for a decision.");
+      }
+      if (input.kind !== "submit-review" && !input.review?.operationId) throw new Error("The review id is required.");
+    }
     if ((input.kind === "stage" || input.kind === "unstage") && !input.paths?.length) {
       throw new Error("At least one path is required.");
     }
@@ -474,7 +595,8 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
           record.workspaceId === located.workspace.id &&
           record.kind === input.kind &&
           !input.idempotencyKey &&
-          !input.confirmation,
+          !input.confirmation &&
+          !input.review,
       );
     if (running) return { started: true, operationId: running.operationId };
 
@@ -648,7 +770,8 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
         );
         const facts = await inspectCheckout(run, cwd);
         const targetTracksOrigin =
-          !liveSubject.targetRemoteUrl || sameRemote(facts.originUrl, liveSubject.targetRemoteUrl);
+          !liveSubject.targetRemoteUrl ||
+          sameRemote(facts.originUrl, liveSubject.targetRemoteUrl, liveSubject.remoteIdentity);
         const trackingTarget = targetTracksOrigin
           ? await git(["rev-parse", "--verify", "-q", `refs/remotes/origin/${targetBranch}`]).then(
               (out) => out.trim(),
@@ -732,10 +855,29 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
           note: "Read-only snapshot from the last provider sync.",
         };
       }
+      case "gitlab-resolve-anchor": {
+        if (located.provider !== "gitlab" || prePr) {
+          return { ok: false, message: "Inline anchors are resolved for GitLab merge requests only." };
+        }
+        try {
+          const anchor = await manager.resolveAgentDraftAnchor(review.prKey, {
+            filePath: input.filePath,
+            lineNumber: input.lineNumber,
+          });
+          return { ok: true, anchor };
+        } catch (error) {
+          return { ok: false, message: (error as Error)?.message || "The line could not be anchored." };
+        }
+      }
       case "audit-log": {
         const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100);
         const entries: Array<Record<string, unknown>> = [];
-        const providerStore = located.provider === "github" ? ctx.auditStores.github : ctx.auditStores.azure;
+        const auditStores: Record<ReviewProviderId, AnyManager | undefined> = {
+          "azure-devops": ctx.auditStores.azure,
+          github: ctx.auditStores.github,
+          gitlab: ctx.auditStores.gitlab,
+        };
+        const providerStore = auditStores[located.provider];
         if (providerStore?.query) {
           const result = providerStore.query({
             connectionId: review.connectionId,
@@ -792,7 +934,10 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
     const subject = manager.buildReviewSubject(workspace);
     const facts = await inspectCheckout(run, cwd);
     const repo = subject.sourceRepository;
-    const remote = !repo?.remoteUrl || sameRemote(facts.originUrl, repo.remoteUrl) ? "origin" : repo.remoteUrl;
+    const remote =
+      !repo?.remoteUrl || sameRemote(facts.originUrl, repo.remoteUrl, subject.remoteIdentity)
+        ? "origin"
+        : repo.remoteUrl;
     const fullRef = fullSourceRef(subject.prePr ? subject.sourceRefName : workspace.review?.pullRequest?.sourceRefName);
     const sha = await lsRemoteRef(run, cwd, remote, fullRef, subject.auth).catch((error: Error) => {
       throw new Error(`Could not query the pull request source branch: ${error.message}`, { cause: error });
@@ -816,7 +961,7 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
     if (!targetBranch) throw new Error("The pull request's target branch is unknown.");
     const facts = await inspectCheckout(run, cwd);
     const remote =
-      !subject.targetRemoteUrl || sameRemote(facts.originUrl, subject.targetRemoteUrl)
+      !subject.targetRemoteUrl || sameRemote(facts.originUrl, subject.targetRemoteUrl, subject.remoteIdentity)
         ? "origin"
         : subject.targetRemoteUrl;
     const sha = await lsRemoteRef(run, cwd, remote, `refs/heads/${targetBranch}`, subject.auth).catch(

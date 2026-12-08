@@ -1,0 +1,32 @@
+{
+  "_source": "https://docs.gitlab.com/api/merge_requests/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "The 24 values of the page's detailed_merge_status list, confirmed verbatim in a second read (2026-12-07). `blocked_status` / `external_status_checks` are not in it.",
+  "data": [
+    "approvals_syncing",
+    "checking",
+    "ci_must_pass",
+    "ci_still_running",
+    "commits_status",
+    "conflict",
+    "discussions_not_resolved",
+    "draft_status",
+    "jira_association_missing",
+    "locked_paths",
+    "locked_lfs_files",
+    "mergeable",
+    "merge_request_blocked",
+    "merge_time",
+    "need_rebase",
+    "not_approved",
+    "not_open",
+    "preparing",
+    "requested_changes",
+    "security_policy_pipeline_check",
+    "security_policy_violations",
+    "status_checks_must_pass",
+    "unchecked",
+    "title_regex"
+  ]
+}

@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { Effect, Schedule } from "effect";
 import type { CredentialStore } from "./shared/credential-store.js";
 import { getLogger } from "./logger.js";
+import { REVIEW_WORKSPACE_KINDS, reviewProviderInfo, type ReviewProviderId } from "../shared/review-providers.js";
 import { runEffect } from "./effect/runtime.js";
 import {
   TelegramApiError,
@@ -71,9 +72,9 @@ export interface TelegramAlertContext {
   panelId: string;
   /** Kind: "completed" | "waiting" | "review" | "error" | "info" | ... */
   kind: string;
-  /** PR key if this is an Azure/GitHub PR notification */
+  /** PR key if this is a pull / merge request notification */
   prKey?: string;
-  /** Provider: "azure-devops" | "github" */
+  /** Review provider id (`ReviewProviderId`) */
   provider?: string;
   /** Connection ID for PR reviews */
   connectionId?: string;
@@ -210,10 +211,27 @@ interface TgGetUpdatesResult {
   parameters?: { retry_after?: number };
 }
 
+/** Telegram has no icon font: one emoji per provider, exhaustive over the registry. */
+const TELEGRAM_PROVIDER_EMOJI: Record<ReviewProviderId, string> = {
+  "azure-devops": "🔷",
+  github: "🐙",
+  gitlab: "🦊",
+};
+
+/** Label from the registry; an unknown provider id is shown as-is, never as Azure. */
+export function telegramProviderLabel(provider: string): string {
+  return reviewProviderInfo(provider)?.label ?? provider;
+}
+
+export function telegramProviderIcon(provider: string): string {
+  const info = reviewProviderInfo(provider);
+  return info ? TELEGRAM_PROVIDER_EMOJI[info.id] : "🔀";
+}
+
 /** Minimal PR info the manager needs for /prs and auto-review */
 export interface TelegramPrInfo {
   prKey: string;
-  provider: "azure-devops" | "github";
+  provider: ReviewProviderId;
   connectionId: string;
   /** Profile that owns the provider connection / PR summary. */
   profileId: string;
@@ -2336,7 +2354,7 @@ export class TelegramManager extends EventEmitter {
     // Only TRUE top-level workspaces of the current profile can host a task:
     //  - parentWorkspaceId empty (excludes review/quickfix/task children AND
     //    worktree children, both of which the runtime getter marks)
-    //  - kind is a real container (not azure/github/docker/task)
+    //  - kind is a real container (not a review provider inbox/docker/task)
     //  - has a workable cwd
     //  - belongs to the active profile (so the user doesn't accidentally
     //    create a task in another profile they aren't currently viewing)
@@ -2344,8 +2362,7 @@ export class TelegramManager extends EventEmitter {
       workspaces.filter(
         (w) =>
           !w.parentWorkspaceId &&
-          w.kind !== "azure" &&
-          w.kind !== "github" &&
+          !(REVIEW_WORKSPACE_KINDS as readonly string[]).includes(w.kind) &&
           w.kind !== "docker" &&
           w.kind !== "task" &&
           w.kind !== "automation" &&
@@ -2953,7 +2970,7 @@ export class TelegramManager extends EventEmitter {
     const lines = ["🔍 *Pull requests needing attention:*", ""];
     for (let i = 0; i < prs.length; i++) {
       const pr = prs[i];
-      const providerIcon = pr.provider === "azure-devops" ? "🔷" : "🐙";
+      const providerIcon = telegramProviderIcon(pr.provider);
       const checksIcon = (pr.checksFailedCount ?? 0) > 0 ? " ❌" : (pr.checksPendingCount ?? 0) > 0 ? " ⏳" : "";
       lines.push(`${i + 1}\\. ${providerIcon} *${escapeMarkdown(pr.title)}*${checksIcon}`);
       if (pr.attentionReason) lines.push(`   _${escapeMarkdown(pr.attentionReason)}_`);
@@ -2974,7 +2991,7 @@ export class TelegramManager extends EventEmitter {
   }
 
   private async _presentPrActionsMenu(token: string, chatId: string, pr: TelegramPrInfo): Promise<void> {
-    const providerLabel = pr.provider === "azure-devops" ? "Azure DevOps" : "GitHub";
+    const providerLabel = telegramProviderLabel(pr.provider);
     const checksLine =
       (pr.checksFailedCount ?? 0) > 0
         ? `❌ ${pr.checksFailedCount} check(s) failed`
@@ -3439,7 +3456,7 @@ export class TelegramManager extends EventEmitter {
         return;
       }
       const prTitle = ctx.title || ctx.prKey;
-      const providerLabel = ctx.provider === "azure-devops" ? "Azure DevOps" : "GitHub";
+      const providerLabel = telegramProviderLabel(ctx.provider);
       const reviewDesc = `Review PR "${prTitle}" (${providerLabel}): analyze the changed files for bugs, security issues, and code quality. Summarize findings and leave inline review comments.`;
       // Inherit the alert's profileId so the auto-review task workspace
       // opens in the same desktop window that owns the PR's profile —

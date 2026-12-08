@@ -27,8 +27,7 @@ import {
   isContainerRunning,
   isGitViewId,
   isDockerViewId,
-  isAzureViewId,
-  isGitHubViewId,
+  isReviewProviderViewId,
   isJiraViewId,
   isReviewViewId,
   isBrowserViewId,
@@ -66,6 +65,13 @@ import type {
 import { RECOVERY_OUTCOMES, SETTLED_RECOVERY_OUTCOMES } from "../../electron/shared/types/state.js";
 import type { RemotePanelSelectionDetail, Transport, CallableTransport, TransportPayload } from "../transport.js";
 import type { PerformanceSnapshot, CpuProfileCaptureResult, RevealResult } from "../../electron/shared/performance.js";
+import {
+  providerFromWorkspaceKind,
+  requireReviewProvider,
+  REVIEW_PROVIDERS,
+  type ReviewProviderId,
+  type ReviewWorkspaceKind,
+} from "../../electron/shared/review-providers.js";
 import type { ReviewNotificationCommentTarget } from "../../electron/shared/review-notification-target.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -241,7 +247,7 @@ export const useAppStore = defineStore("app", () => {
     inboxConnectionFocus.value = { provider: provider || "", connectionId, ts: Date.now() };
   }
   const inboxPullRequestFocus = ref<{
-    provider: "azure-devops" | "github";
+    provider: ReviewProviderId;
     connectionId: string;
     prKey: string;
     profileId: string;
@@ -249,7 +255,7 @@ export const useAppStore = defineStore("app", () => {
     ts: number;
   } | null>(null);
   function requestInboxPullRequestFocus(request: {
-    provider: "azure-devops" | "github";
+    provider: ReviewProviderId;
     connectionId: string;
     prKey: string;
     profileId: string;
@@ -260,7 +266,7 @@ export const useAppStore = defineStore("app", () => {
   }
   const reviewCommentFocus = ref<{
     requestId: string;
-    provider: "azure-devops" | "github";
+    provider: ReviewProviderId;
     connectionId: string;
     prKey: string;
     profileId: string;
@@ -271,7 +277,7 @@ export const useAppStore = defineStore("app", () => {
   } | null>(null);
   let reviewCommentFocusTimer: ReturnType<typeof setTimeout> | null = null;
   function requestReviewCommentFocus(request: {
-    provider: "azure-devops" | "github";
+    provider: ReviewProviderId;
     connectionId: string;
     prKey: string;
     profileId: string;
@@ -1004,13 +1010,7 @@ export const useAppStore = defineStore("app", () => {
 
   function isSessionViewIdFor(viewId: string, workspaceId: string): boolean {
     if (typeof viewId !== "string" || !viewId || !workspaceId) return false;
-    if (
-      isGitViewId(viewId) ||
-      isDockerViewId(viewId) ||
-      isAzureViewId(viewId) ||
-      isGitHubViewId(viewId) ||
-      isJiraViewId(viewId)
-    )
+    if (isGitViewId(viewId) || isDockerViewId(viewId) || isReviewProviderViewId(viewId) || isJiraViewId(viewId))
       return false;
     if (
       isReviewViewId(viewId) ||
@@ -1219,15 +1219,14 @@ export const useAppStore = defineStore("app", () => {
     const fallbackViewId = wsEntry?.activePanelId ? `${workspaceId}:${wsEntry.activePanelId}` : "";
     let nextViewId = storedViewId || fallbackViewId || null;
 
-    // Azure / GitHub workspaces have exactly one virtual tab — `azure:<id>` or
-    // `github:<id>` (see src/app/selectors.ts). The persisted `activePanelId`
+    // Provider inbox workspaces have exactly one virtual tab — `azure:<id>`,
+    // `github:<id>` or `gitlab:<id>` (see src/app/selectors.ts). The persisted `activePanelId`
     // is a terminal-panel reference that doesn't correspond to any real tab
     // in the strip; without this override the inbox renders blank until the
     // user manually clicks the only tab. Always force the canonical viewId.
-    if (wsEntry?.kind === "azure") {
-      nextViewId = `azure:${workspaceId}`;
-    } else if (wsEntry?.kind === "github") {
-      nextViewId = `github:${workspaceId}`;
+    const inboxProvider = providerFromWorkspaceKind(wsEntry?.kind);
+    if (inboxProvider) {
+      nextViewId = `${REVIEW_PROVIDERS[inboxProvider].viewPrefix}${workspaceId}`;
     } else if (wsEntry?.kind === "jira" || wsEntry?.kind === "jira-board") {
       const jiraViews = (payload.value as AnyApi)?.jiraWorkspaceViews?.[workspaceId];
       const jiraWorkspaceTabs = (workspaceTabs.value as AnyApi[]).filter((tab: AnyApi) => tab.type === "jira");
@@ -1636,8 +1635,7 @@ export const useAppStore = defineStore("app", () => {
       (selectedTab && (selectedTab as AnyApi).type !== "terminal") ||
       isGitViewId(viewId) ||
       isDockerViewId(viewId) ||
-      isAzureViewId(viewId) ||
-      isGitHubViewId(viewId) ||
+      isReviewProviderViewId(viewId) ||
       isJiraViewId(viewId) ||
       isReviewViewId(viewId) ||
       isBrowserViewId(viewId) ||
@@ -1838,31 +1836,38 @@ export const useAppStore = defineStore("app", () => {
     return (payload.value as AnyApi)?.docker || null;
   }
 
+  /** Either vocabulary: registry id (`azure-devops`) or workspace kind (`azure`). An unknown value throws. */
+  type ProviderRef = ReviewProviderId | ReviewWorkspaceKind;
+  function resolveProvider(provider: ProviderRef) {
+    return requireReviewProvider(providerFromWorkspaceKind(provider) ?? provider);
+  }
+
   /** Provider snapshot for the inbox pane: core badges/connections merged with
    *  the on-demand inbox detail (lists + profile-scoped connections). Desktop
    *  returns the full payload provider state unchanged. */
-  function providerState(provider: "azure" | "github"): AnyApi {
-    const core = (payload.value as AnyApi)?.[provider === "azure" ? "azureDevops" : "github"] || {};
+  function providerState(provider: ProviderRef): AnyApi {
+    const info = resolveProvider(provider);
+    const core = (payload.value as AnyApi)?.[info.payloadKey] || {};
     if (!isRemoteTransport.value) return core;
-    const detail = useRemoteDetailsStore().get(`${provider}-inbox`) as AnyApi;
+    const detail = useRemoteDetailsStore().get(info.inboxResourceKey) as AnyApi;
     if (!detail) return core;
     return { ...core, inbox: detail.inbox, connections: detail.connections || core.connections };
   }
 
   /** {inbox, connections} slice the tab-strip selector needs. */
-  function providerInbox(provider: "azure" | "github"): AnyApi {
+  function providerInbox(provider: ProviderRef): AnyApi {
     const s = providerState(provider);
     return { inbox: s?.inbox, connections: s?.connections };
   }
 
   /** Full per-PR provider detail for the review pane. Remote: on-demand
    *  `<provider>-pr:<prKey>` cache; desktop: the full payload PR entry. */
-  function providerPrDetail(provider: "azure" | "github", prKey: string): AnyApi {
+  function providerPrDetail(provider: ProviderRef, prKey: string): AnyApi {
+    const info = resolveProvider(provider);
     if (isRemoteTransport.value) {
-      return (useRemoteDetailsStore().get(`${provider}-pr:${prKey}`) as AnyApi) || null;
+      return (useRemoteDetailsStore().get(`${info.prResourcePrefix}${prKey}`) as AnyApi) || null;
     }
-    const key = provider === "azure" ? "azureDevops" : "github";
-    return (payload.value as AnyApi)?.[key]?.pullRequests?.[prKey] || null;
+    return (payload.value as AnyApi)?.[info.payloadKey]?.pullRequests?.[prKey] || null;
   }
 
   /** Full per-PR review-bridge context for the review pane's Comments tab.
@@ -1903,8 +1908,6 @@ export const useAppStore = defineStore("app", () => {
     return getWorkspacePanelByViewId(viewId, workspace, {
       isGitViewId,
       isDockerViewId,
-      isAzureViewId,
-      isGitHubViewId,
       isJiraViewId,
       isReviewViewId,
     });
@@ -2081,6 +2084,9 @@ export const useAppStore = defineStore("app", () => {
       // reload) and a window that switches to the run's profile later. Both
       // name the run by its runId, which is what makes it one entry.
       api.onAzureClosedPrCleanupFinished?.((event) => workspaceActions.reportAzureClosedPrCleanupFinished(event));
+      // The provider-neutral channel (the only one a GitLab run uses). An Azure run arrives on both and is
+      // deduped by its runId.
+      api.onClosedPrCleanupFinished?.((event) => workspaceActions.reportAzureClosedPrCleanupFinished(event));
       // Same two paths for review Git operations: the live event, and the
       // payload's last runs for a client that was not connected when one ended.
       api.onReviewGitOperation?.((event) => reviewGit.reportOperation(event));

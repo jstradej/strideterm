@@ -10,13 +10,14 @@ const payload: CreatePullRequestPayload = {
 };
 
 describe("submitPullRequest", () => {
-  test("returns ok:true with the pr number and url on success", async () => {
-    const azureCreatePullRequest = vi.fn().mockResolvedValue(undefined);
+  // Regression: the Azure DevOps path is unchanged by the provider generalisation.
+  test("azure: returns ok:true with the pr number and url on success", async () => {
+    const createPullRequest = vi.fn().mockResolvedValue(undefined);
     const gitUi = { lastResult: { ok: true, pullRequestId: 42, url: "https://dev.azure.com/pr/42" } };
 
-    const result = await submitPullRequest({ azureCreatePullRequest }, "ws1", payload, gitUi);
+    const result = await submitPullRequest({ createPullRequest }, "ws1", "azure-devops", payload, gitUi);
 
-    expect(azureCreatePullRequest).toHaveBeenCalledWith("ws1", payload);
+    expect(createPullRequest).toHaveBeenCalledWith("ws1", "azure-devops", payload);
     expect(result).toEqual({
       ok: true,
       summary: "PR #42 created.",
@@ -25,11 +26,36 @@ describe("submitPullRequest", () => {
     });
   });
 
+  test("github: reads the pull request number", async () => {
+    const createPullRequest = vi.fn().mockResolvedValue(undefined);
+    const gitUi = { lastResult: { ok: true, pullRequestNumber: 7, url: "https://github.com/o/r/pull/7" } };
+
+    const result = await submitPullRequest({ createPullRequest }, "ws1", "github", payload, gitUi);
+
+    expect(createPullRequest).toHaveBeenCalledWith("ws1", "github", payload);
+    expect(result.summary).toBe("PR #7 created.");
+  });
+
+  test("gitlab: words it as a merge request with the ! sigil", async () => {
+    const createPullRequest = vi.fn().mockResolvedValue(undefined);
+    const gitUi = { lastResult: { ok: true, pullRequestId: 9, url: "https://gitlab.com/g/p/-/merge_requests/9" } };
+
+    const result = await submitPullRequest({ createPullRequest }, "ws1", "gitlab", payload, gitUi);
+
+    expect(createPullRequest).toHaveBeenCalledWith("ws1", "gitlab", payload);
+    expect(result).toEqual({
+      ok: true,
+      summary: "MR !9 created.",
+      url: "https://gitlab.com/g/p/-/merge_requests/9",
+      pullRequestId: 9,
+    });
+  });
+
   test("returns ok:true with an empty id when the backend omits pullRequestId", async () => {
-    const azureCreatePullRequest = vi.fn().mockResolvedValue(undefined);
+    const createPullRequest = vi.fn().mockResolvedValue(undefined);
     const gitUi = { lastResult: { ok: true } };
 
-    const result = await submitPullRequest({ azureCreatePullRequest }, "ws1", payload, gitUi);
+    const result = await submitPullRequest({ createPullRequest }, "ws1", "azure-devops", payload, gitUi);
 
     expect(result.ok).toBe(true);
     expect(result.summary).toBe("PR # created.");
@@ -37,20 +63,24 @@ describe("submitPullRequest", () => {
   });
 
   test("returns ok:false with the backend summary on failure", async () => {
-    const azureCreatePullRequest = vi.fn().mockResolvedValue(undefined);
+    const createPullRequest = vi.fn().mockResolvedValue(undefined);
     const gitUi = { lastResult: { ok: false, summary: "A pull request already exists for this branch." } };
 
-    const result = await submitPullRequest({ azureCreatePullRequest }, "ws1", payload, gitUi);
+    const result = await submitPullRequest({ createPullRequest }, "ws1", "azure-devops", payload, gitUi);
 
     expect(result).toEqual({ ok: false, summary: "A pull request already exists for this branch.", url: "" });
   });
 
-  test("falls back to a generic failure message when the backend gives none", async () => {
-    const azureCreatePullRequest = vi.fn().mockResolvedValue(undefined);
-    const gitUi = { lastResult: null };
+  test("falls back to a provider-worded failure message when the backend gives none", async () => {
+    const createPullRequest = vi.fn().mockResolvedValue(undefined);
 
-    const result = await submitPullRequest({ azureCreatePullRequest }, "ws1", payload, gitUi);
-
-    expect(result).toEqual({ ok: false, summary: "Failed to create pull request.", url: "" });
+    expect(
+      await submitPullRequest({ createPullRequest }, "ws1", "azure-devops", payload, { lastResult: null }),
+    ).toEqual({ ok: false, summary: "Failed to create pull request.", url: "" });
+    expect(await submitPullRequest({ createPullRequest }, "ws1", "gitlab", payload, { lastResult: null })).toEqual({
+      ok: false,
+      summary: "Failed to create merge request.",
+      url: "",
+    });
   });
 });

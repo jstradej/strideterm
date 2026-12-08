@@ -113,6 +113,24 @@ describe("ensureVisibleSession deferred spawning", () => {
     expect(b.ensureSession).not.toHaveBeenCalled();
   });
 
+  it.each(["azure", "github", "gitlab"])("never auto-starts a session in a %s inbox workspace", (kind) => {
+    const { manager, ensureSession } = makeManager(stateWith([panel("a"), panel("b")], "a", kind));
+    expect(manager.ensureVisibleSession("w")).toBeNull();
+    vi.runAllTimers();
+    expect(ensureSession).not.toHaveBeenCalled();
+  });
+
+  it.each(["azure", "github", "gitlab"])(
+    "skips a queued session whose workspace turned into a %s inbox before its turn",
+    (kind) => {
+      const { manager, holder, ensureSession } = makeManager(stateWith([panel("a"), panel("b")], "a"));
+      manager.ensureVisibleSession("w");
+      holder.state = stateWith([panel("a"), panel("b")], "a", kind) as unknown as AppState;
+      vi.runAllTimers();
+      expect(ensureSession.mock.calls.map((c) => c[1])).toEqual(["w:a"]);
+    },
+  );
+
   it("drops the queue and its timer on dispose", () => {
     const { manager, ensureSession } = makeManager(stateWith([panel("a"), panel("b")], "a"));
     manager.ensureVisibleSession("w");

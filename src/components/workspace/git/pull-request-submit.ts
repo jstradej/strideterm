@@ -1,10 +1,12 @@
 /**
- * Shared PR-creation submit logic for GitPullRequestTab's inline form and
+ * Shared PR/MR-creation submit logic for GitPullRequestTab's inline form and
  * GitBranchesTab's CreatePullRequestDialog — both call
- * gitUiStore.azureCreatePullRequest and then read gitUi.lastResult the same
- * way; this normalizes that into one {ok, summary, url, pullRequestId} shape
- * so success/failure reporting can't drift between the two entry points.
+ * gitUiStore.createPullRequest for the provider that owns the remote and then
+ * read gitUi.lastResult the same way; this normalizes that into one
+ * {ok, summary, url, pullRequestId} shape so success/failure reporting can't
+ * drift between the two entry points.
  */
+import { REVIEW_PROVIDERS, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
 
 export interface CreatePullRequestPayload {
   title: string;
@@ -13,6 +15,8 @@ export interface CreatePullRequestPayload {
   targetBranch: string;
   connectionId: string;
   isDraft?: boolean;
+  /** GitLab fork: the project the merge request targets. */
+  targetProjectId?: string;
 }
 
 export interface PullRequestSubmitResult {
@@ -23,26 +27,37 @@ export interface PullRequestSubmitResult {
   pullRequestId?: any;
 }
 
-export interface AzurePullRequestStore {
-  azureCreatePullRequest: (workspaceId: string, payload: CreatePullRequestPayload) => Promise<unknown>;
+export interface ProviderPullRequestStore {
+  createPullRequest: (
+    workspaceId: string,
+    provider: ReviewProviderId,
+    payload: CreatePullRequestPayload,
+  ) => Promise<unknown>;
 }
 
+/** How each provider writes the number of a change request (`#42`, GitLab `!42`). */
+const NUMBER_SIGIL: Record<ReviewProviderId, string> = { "azure-devops": "#", github: "#", gitlab: "!" };
+
 export async function submitPullRequest(
-  gitUiStore: AzurePullRequestStore,
+  gitUiStore: ProviderPullRequestStore,
   workspaceId: string,
+  provider: ReviewProviderId,
   payload: CreatePullRequestPayload,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: gitUi prop is passed through untyped by both callers
   gitUi: Record<string, any>,
 ): Promise<PullRequestSubmitResult> {
-  await gitUiStore.azureCreatePullRequest(workspaceId, payload);
+  const info = REVIEW_PROVIDERS[provider];
+  await gitUiStore.createPullRequest(workspaceId, provider, payload);
   const result = gitUi.lastResult;
   if (result?.ok) {
+    const id = result.pullRequestId ?? result.pullRequestNumber ?? result.iid;
     return {
       ok: true,
-      summary: `PR #${result.pullRequestId ?? ""} created.`,
+      // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
+      summary: `${info.prNounShort} ${NUMBER_SIGIL[provider]}${id ?? ""} created.`,
       url: result.url || "",
-      pullRequestId: result.pullRequestId,
+      pullRequestId: id,
     };
   }
-  return { ok: false, summary: result?.summary || "Failed to create pull request.", url: "" };
+  return { ok: false, summary: result?.summary || `Failed to create ${info.prNoun}.`, url: "" };
 }

@@ -8,7 +8,7 @@ import { insertWorkspace } from "./workspace-order.js";
 import { ClientRequestError } from "./shared/client-request-error.js";
 import { errorMessage } from "../shared/error-message.js";
 import { connectionSecretRef, findOwnedConnection } from "./shared/connection-secret.js";
-import { trimTrailingSlash } from "./shared/provider-utils.js";
+import { assertPrKeyBelongsToProvider, trimTrailingSlash } from "./shared/provider-utils.js";
 import {
   resolveRootPath as resolveRootPathShared,
   assertPrInViewerProfile as assertPrInViewerProfileShared,
@@ -139,6 +139,8 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
    * "azureDevops" payload slice.
    */
   function assertPrInViewerProfile(prKey: string, windowId?: string): void {
+    // First, so an older client driving a GitLab review through the Azure routes fails before any lookup or write.
+    assertPrKeyBelongsToProvider("azure-devops", prKey, getState());
     assertPrInViewerProfileShared({ getPayload, getViewerProfileId }, "azureDevops", prKey, windowId);
   }
 
@@ -316,6 +318,7 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async openAzurePullRequest(payload: any, windowId?: string) {
+      assertPrKeyBelongsToProvider("azure-devops", payload?.prKey, getState());
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let result: any;
       try {

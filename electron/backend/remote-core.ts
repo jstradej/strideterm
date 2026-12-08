@@ -27,6 +27,8 @@ import type {
   RemoteProviderSummary,
 } from "../shared/types/state.js";
 
+import { REVIEW_PROVIDER_IDS, REVIEW_PROVIDERS, type ReviewProviderId } from "../shared/review-providers.js";
+
 export type { RemoteStateV2 } from "../shared/types/state.js";
 
 /** Slim-core contract version advertised by protocol-2 clients. */
@@ -322,21 +324,32 @@ export function resourceRevision(payload: AnyRecord, resourceKey: string): strin
     }
     case "docker":
       return String(payload?.docker?.lastUpdatedAt || "");
-    case "azure-inbox":
-      return providerInboxRevision(payload?.azureDevops);
-    case "github-inbox":
-      return providerInboxRevision(payload?.github);
-    case "azure-pr":
-      return providerPrRevision(payload?.azureDevops?.pullRequests?.[id || ""]);
-    case "github-pr":
-      return providerPrRevision(payload?.github?.pullRequests?.[id || ""]);
     case "review-bridge":
       return reviewBridgePrRevision(payload?.reviewBridge?.pullRequests?.[id || ""]);
     case "agent-prompts":
       return agentPromptsRevision(payload?.reviewBridge?.agentPrompts);
-    default:
-      return "";
+    default: {
+      const target = providerResourceTarget(type);
+      if (!target) return "";
+      const snapshot = payload?.[REVIEW_PROVIDERS[target.provider].payloadKey];
+      return target.kind === "inbox"
+        ? providerInboxRevision(snapshot)
+        : providerPrRevision(snapshot?.pullRequests?.[id || ""]);
+    }
   }
+}
+
+/**
+ * Which provider (registry) and which resource kind a resource TYPE names: the inbox key (`gitlab-inbox`)
+ * or the per-PR prefix (`gitlab-pr`). Registry-driven so a new provider needs no new switch case here.
+ */
+function providerResourceTarget(type: string): { provider: ReviewProviderId; kind: "inbox" | "pr" } | null {
+  for (const provider of REVIEW_PROVIDER_IDS) {
+    const info = REVIEW_PROVIDERS[provider];
+    if (info.inboxResourceKey === type) return { provider, kind: "inbox" };
+    if (info.prResourcePrefix === `${type}:`) return { provider, kind: "pr" };
+  }
+  return null;
 }
 
 /**
@@ -382,9 +395,11 @@ function reviewBridgePrRevision(ctx: AnyRecord | null | undefined): string {
     size(c.comments),
     size(c.drafts),
     size(c.syncQueue),
+    size(c.publishOperations),
     newest(c.comments),
     newest(c.drafts),
     newest(c.syncQueue),
+    newest(c.publishOperations),
   ].join("|");
 }
 
@@ -420,22 +435,49 @@ function providerPrRevision(entry: AnyRecord | null | undefined): string {
     }
     return best;
   };
-  const checks = (e.checks || {}) as AnyRecord;
-  const checkItems = (checks.items || []) as AnyRecord[];
+  // GitLab carries `checks` as a plain array of check items (pipeline/job/status rows), the others as `{ items, …counts }`.
+  const checks = (Array.isArray(e.checks) ? {} : e.checks || {}) as AnyRecord;
+  const checkItems = (Array.isArray(e.checks) ? e.checks : checks.items || []) as AnyRecord[];
   const checkSig = [
     checks.failedCount ?? "",
     checks.pendingCount ?? "",
     checks.passedCount ?? "",
-    checkItems.map((c) => `${String(c?.id || "")}:${String(c?.state || "")}`).join(","),
+    checkItems
+      .map(
+        (c) =>
+          `${String(c?.id || c?.jobId || c?.pipelineId || "")}:${String(c?.state || "")}:${String(c?.rawStatus || "")}`,
+      )
+      .join(","),
   ].join(",");
   // Reviewer votes drive the pane's reviewer chips; Azure carries reviewerSummary
   // .reviewers with numeric `vote`, GitHub carries `reviewers` with a `state`.
   const reviewers = (((e.reviewerSummary as AnyRecord)?.reviewers || e.reviewers || []) as AnyRecord[]) || [];
   const reviewerSig = reviewers
-    .map((r) => `${String(r?.id || r?.uniqueName || r?.login || "")}:${String(r?.vote ?? r?.state ?? "")}`)
+    .map(
+      (r) =>
+        `${String(r?.id || r?.uniqueName || r?.login || r?.username || "")}:${String(r?.vote ?? r?.state ?? r?.reviewState ?? "")}`,
+    )
     .join(",");
   const pr = (e.pullRequest || {}) as AnyRecord;
   const prSig = [pr.status, pr.mergeStatus, pr.state, pr.mergedAt, pr.closedAt, pr.isDraft ? 1 : 0]
+    .map((v) => String(v ?? ""))
+    .join(",");
+  // GitLab-only signals (a pipeline moving, a push, a resolved thread or an approval need not touch
+  // `lastActivityAt`). Empty for the other providers so their tokens stay byte-identical.
+  const glDetail = (e.detail || e) as AnyRecord;
+  const gitlabSig = [
+    pr.headSha ?? e.headSha,
+    pr.detailedMergeStatus ?? e.detailedMergeStatus,
+    pr.draft ?? e.draft,
+    (e.approvals as AnyRecord)?.approvedBy?.length,
+    e.unresolvedDiscussions,
+    Array.isArray(glDetail.threads)
+      ? (glDetail.threads as AnyRecord[])
+          .map((t) => `${String(t?.id || "")}:${String(t?.status || "")}:${size(t?.comments)}`)
+          .join(",")
+      : "",
+    size(e.timeline),
+  ]
     .map((v) => String(v ?? ""))
     .join(",");
   return [
@@ -460,6 +502,7 @@ function providerPrRevision(entry: AnyRecord | null | undefined): string {
     String(e.myReviewStatus ?? ""),
     ((e.attentionReasons || []) as AnyRecord[]).map((r) => String(r?.code || "")).join(","),
     String(e.lastSeenActivityAt ?? ""),
+    ...(/[^,]/.test(gitlabSig) ? [gitlabSig] : []),
   ].join("|");
 }
 
@@ -476,8 +519,10 @@ export function buildCoreRevisions(
     revisions[`git:${wsId}`] = resourceRevision(payload, `git:${wsId}`);
   }
   revisions["docker"] = resourceRevision(payload, "docker");
-  revisions["azure-inbox"] = resourceRevision(payload, "azure-inbox");
-  revisions["github-inbox"] = resourceRevision(payload, "github-inbox");
+  for (const provider of REVIEW_PROVIDER_IDS) {
+    const key = REVIEW_PROVIDERS[provider].inboxResourceKey;
+    revisions[key] = resourceRevision(payload, key);
+  }
   revisions["agent-prompts"] = resourceRevision(payload, "agent-prompts");
   return revisions;
 }
@@ -612,6 +657,9 @@ export function slimRemoteSettings(settings: AnyRecord | undefined): AnyRecord {
       ...remoteIntegrations,
       azureDevops: reduceProviderIntegrationConfig(integrations.azureDevops as AnyRecord | undefined, "pat"),
       github: reduceProviderIntegrationConfig(integrations.github as AnyRecord | undefined, "token"),
+      // GitLab never stores the token in state (it lives in the credential store); strip the field anyway so a
+      // stray `token` (the connection's token METADATA is `token: {scopes, expiresAt}`) never leaves the machine.
+      gitlab: reduceProviderIntegrationConfig(integrations.gitlab as AnyRecord | undefined, "token"),
       telegram: telegram ? { connections: [] } : telegram,
     },
   };
@@ -822,6 +870,7 @@ export function buildRemoteCore(
     },
     azureDevops: buildProviderCoreSummary(composed.azureDevops, scope),
     github: buildProviderCoreSummary(composed.github, scope),
+    gitlab: buildProviderCoreSummary(composed.gitlab, scope),
     reviewBridge: buildReviewBridgeCoreSummary(composed.reviewBridge, composed, scope),
     docker: buildDockerCoreSummary(composed.docker),
     revisions: buildCoreRevisions(composed, inProfile),
@@ -859,6 +908,7 @@ export const STATE_PAYLOAD_KEYS: ReadonlySet<string> = new Set([
   "git",
   "azureDevops",
   "github",
+  "gitlab",
   "telegram",
   "reviewBridge",
   "plugins",
@@ -894,9 +944,17 @@ export function strayStatePayloadKeys(body: unknown): string[] {
  *  global review-bridge prompt list — one resource for the whole install, so a
  *  reset/edit invalidates it uniformly rather than trying to bump every per-PR
  *  review-bridge detail's revision. */
-const ID_LESS_RESOURCES = new Set(["docker", "azure-inbox", "github-inbox", "agent-prompts"]);
+const ID_LESS_RESOURCES = new Set([
+  "docker",
+  "agent-prompts",
+  ...REVIEW_PROVIDER_IDS.map((id) => REVIEW_PROVIDERS[id].inboxResourceKey),
+]);
 /** Resource types addressed by id. */
-const ID_RESOURCES = new Set(["git", "azure-pr", "github-pr", "review-bridge"]);
+const ID_RESOURCES = new Set([
+  "git",
+  "review-bridge",
+  ...REVIEW_PROVIDER_IDS.map((id) => REVIEW_PROVIDERS[id].prResourcePrefix.replace(/:$/, "")),
+]);
 
 export interface ParsedResourceKey {
   type: string;
@@ -926,10 +984,12 @@ export function isKnownResourceKey(key: string): boolean {
 // Profile authorization
 // ---------------------------------------------------------------------------
 
-function prBelongsToProfile(payload: AnyRecord, prKey: string, profileId: string): boolean {
-  const azure = payload?.azureDevops?.pullRequests?.[prKey] as AnyRecord | undefined;
-  const github = payload?.github?.pullRequests?.[prKey] as AnyRecord | undefined;
-  const pr = azure || github;
+export function prBelongsToProfile(payload: AnyRecord, prKey: string, profileId: string): boolean {
+  let pr: AnyRecord | undefined;
+  for (const provider of REVIEW_PROVIDER_IDS) {
+    pr = payload?.[REVIEW_PROVIDERS[provider].payloadKey]?.pullRequests?.[prKey] as AnyRecord | undefined;
+    if (pr) break;
+  }
   if (!pr) return false;
   return String(pr.profileId || "default") === profileId;
 }
@@ -947,20 +1007,20 @@ export function resourceProfileAuthorized(payload: AnyRecord, profileId: string 
   const { type, id } = parseResourceKey(resourceKey);
   switch (type) {
     case "docker":
-    case "azure-inbox":
-    case "github-inbox":
     case "agent-prompts":
       return true; // profile-scoped internally by the detail builder (agent-prompts is a global install list)
     case "git": {
       const ws = ((payload?.appState?.workspaces || []) as AnyRecord[]).find((w) => String(w?.id) === id);
       return Boolean(ws) && String(ws?.profileId || "default") === profileId;
     }
-    case "azure-pr":
-    case "github-pr":
     case "review-bridge":
       return prBelongsToProfile(payload, id || "", profileId);
-    default:
-      return false;
+    default: {
+      const target = providerResourceTarget(type);
+      if (!target) return false;
+      // A provider inbox is profile-scoped internally by its detail builder.
+      return target.kind === "inbox" ? true : prBelongsToProfile(payload, id || "", profileId);
+    }
   }
 }
 
@@ -1051,26 +1111,21 @@ export function buildResourceDetail(
     case "docker":
       data = buildDockerDetail(payload);
       break;
-    case "azure-inbox":
-      data = buildProviderInboxDetail(payload?.azureDevops, profileId);
-      break;
-    case "github-inbox":
-      data = buildProviderInboxDetail(payload?.github, profileId);
-      break;
-    case "azure-pr":
-      data = buildProviderPrDetail(payload?.azureDevops, id || "");
-      break;
-    case "github-pr":
-      data = buildProviderPrDetail(payload?.github, id || "");
-      break;
     case "review-bridge":
       data = buildReviewBridgePrDetail(payload, id || "");
       break;
     case "agent-prompts":
       data = buildAgentPromptsDetail(payload);
       break;
-    default:
-      return null;
+    default: {
+      const target = providerResourceTarget(type);
+      if (!target) return null;
+      const snapshot = payload?.[REVIEW_PROVIDERS[target.provider].payloadKey];
+      data =
+        target.kind === "inbox"
+          ? buildProviderInboxDetail(snapshot, profileId)
+          : buildProviderPrDetail(snapshot, id || "");
+    }
   }
   if (data == null) return null;
   return { resource: resourceKey, revision: resourceRevision(payload, resourceKey), data };

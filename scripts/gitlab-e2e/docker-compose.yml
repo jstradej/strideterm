@@ -1,0 +1,59 @@
+# Local GitLab CE for the opt-in live suite (plan §12.4). Nothing here is used by the app or by CI.
+#
+#   docker compose -f scripts/gitlab-e2e/docker-compose.yml up -d
+#   npx tsx scripts/gitlab-e2e/seed.mts
+#   docker compose -f scripts/gitlab-e2e/docker-compose.yml down -v      # removes the containers AND the data volumes
+#
+# The image tag is pinned. Official arm64 images exist from 18.1.0, so do not pin an older one if you use Apple Silicon.
+# For the Premium / Ultimate paths use `gitlab/gitlab-ee:<same version>-ee.0` (see README.md).
+#
+# Plan for about 4 GB of RAM for Docker and several minutes for the first start.
+name: strideterm-gitlab-e2e
+
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:18.11.15-ce.0
+    container_name: strideterm-gitlab-e2e
+    restart: "no"
+    hostname: 127.0.0.1
+    environment:
+      # `external_url` must carry the PUBLISHED port: review checkouts clone from the `http_url_to_repo` GitLab derives
+      # from it. `gitlab_shell_ssh_port` is the published SSH port (2224:22 below).
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://127.0.0.1:8929'
+        gitlab_rails['gitlab_shell_ssh_port'] = 2224
+        puma['worker_processes'] = 0
+        sidekiq['concurrency'] = 10
+        prometheus_monitoring['enable'] = false
+    ports:
+      # Loopback only: the instance has a known throwaway setup and must never be reachable from the network.
+      - "127.0.0.1:8929:8929"
+      - "127.0.0.1:2224:22"
+    volumes:
+      - gitlab-config:/etc/gitlab
+      - gitlab-logs:/var/log/gitlab
+      - gitlab-data:/var/opt/gitlab
+    shm_size: "256m"
+    networks: [gitlab-e2e]
+
+  # Optional, for pipelines (`npx tsx scripts/gitlab-e2e/seed.mts --runner`). NOT verified: see README.md.
+  # The service mounts the Docker socket, which is root on the host: use it on a throwaway machine only.
+  runner:
+    profiles: ["runner"]
+    image: gitlab/gitlab-runner:latest
+    container_name: strideterm-gitlab-e2e-runner
+    restart: "no"
+    volumes:
+      - gitlab-runner-config:/etc/gitlab-runner
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [gitlab-e2e]
+
+volumes:
+  gitlab-config:
+  gitlab-logs:
+  gitlab-data:
+  gitlab-runner-config:
+
+networks:
+  gitlab-e2e:
+    name: strideterm-gitlab-e2e

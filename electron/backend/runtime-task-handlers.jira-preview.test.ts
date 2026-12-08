@@ -12,6 +12,8 @@ interface TestHandlers {
   createTaskWorkspace: (..._args: unknown[]) => Promise<unknown>;
   githubQuickFixListRepos: ReturnType<typeof vi.fn>;
   githubQuickFixListBranches: ReturnType<typeof vi.fn>;
+  gitlabQuickFixListRepos: ReturnType<typeof vi.fn>;
+  gitlabQuickFixListBranches: ReturnType<typeof vi.fn>;
   jiraGetIssue: ReturnType<typeof vi.fn>;
 }
 
@@ -270,6 +272,78 @@ describe("Jira task prepare token", () => {
         "window-1",
       ),
     ).rejects.toThrow("preview expired or belongs to another window");
+  });
+
+  it("matches a GitLab repository by its full path (not the display name) and refuses a renamed one", async () => {
+    const state = {
+      settings: { integrations: { gitlab: { connections: [{ id: "gl1", enabled: true, profileId: "p1" }] } } },
+      workspaces: [],
+      profiles: [{ id: "p1" }],
+    } as unknown as AppState;
+    const handlers = createTaskHandlers({
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), trace: vi.fn() },
+      getState: () => state,
+      getPayload: () => ({}),
+      broadcastState: vi.fn(),
+      store: { mutate: vi.fn() },
+      taskRunner: {},
+      sessions: {},
+      execFileTextImpl: vi.fn(),
+      recheckClaudeAvailability: vi.fn(),
+      assertWorkspaceInViewerProfile: vi.fn(),
+      recordWorkspaceWork: vi.fn(),
+      resolveCallerProfileId: vi.fn(() => "p1"),
+      assertNoConflictingActiveTask: vi.fn(),
+      worktreeTreePath: vi.fn(),
+      ensureWorktree: vi.fn(),
+      getRecoveryCandidates: () => [],
+      setRecoveryCandidates: vi.fn(),
+      finalizeWorkspaceRemoval: vi.fn(),
+    } as unknown as Parameters<typeof createTaskHandlers>[0]) as unknown as TestHandlers;
+    // The manager's shape: `name` is the display name, `fullName` the path_with_namespace.
+    handlers.gitlabQuickFixListRepos = vi.fn(async () => ({
+      repositories: [
+        {
+          id: "42",
+          name: "Web App",
+          fullName: "group/sub/web-app",
+          remoteUrl: "https://gitlab.example.com/group/sub/web-app.git",
+        },
+      ],
+    }));
+    handlers.gitlabQuickFixListBranches = vi.fn(async () => ({ branches: ["main"] }));
+    handlers.jiraGetIssue = vi.fn(async () => ({
+      ref: { provider: "jira", connectionId: "j1", issueId: "7", issueKey: "APP-7" },
+      summary: "Fix",
+      status: "Open",
+      issueType: "Task",
+      projectKey: "APP",
+      updated: "2026-10-23T00:00:00Z",
+    }));
+    const request = (repoName: string) => ({
+      refs: [{ provider: "jira", connectionId: "j1", issueId: "7", issueKey: "APP-7" }],
+      repo: {
+        provider: "gitlab",
+        connectionId: "gl1",
+        repoId: "42",
+        repoName,
+        remoteUrl: "https://gitlab.example.com/group/sub/web-app.git",
+        cwd: "C:/repo/app",
+      },
+      baseBranch: "main",
+      branch: "feature/jira",
+      checkoutMode: "worktree",
+      taskConfig: { description: "Fix APP-7", selectedFields: ["summary"] },
+    });
+    await expect(handlers.previewJiraTaskContext(request("group/sub/web-app"), "window-1")).resolves.toMatchObject({
+      issues: [expect.anything()],
+    });
+    await expect(handlers.previewJiraTaskContext(request("Web App"), "window-1")).rejects.toThrow(
+      "Selected repository changed.",
+    );
+    await expect(handlers.previewJiraTaskContext(request("group/renamed/web-app"), "window-1")).rejects.toThrow(
+      "Selected repository changed.",
+    );
   });
 
   it("does not charge slow repository listing against the Jira lookup budget", async () => {

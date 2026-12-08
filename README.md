@@ -18,6 +18,7 @@
 - **Multi-repo Workspaces** - group sibling repositories (e.g. microservices) under one workspace via `gitRoots`; Git pane shows a repo switcher above the tabs, and a dedicated Bulk sub-tab runs Fetch all / Pull all (ff-only) across every repo with per-row status. Single-repo behavior is unchanged when `gitRoots` is empty or has a single entry.
 - **Azure DevOps PR Review** - browse pull requests, review changes with AI agents, and publish updates — see the [Azure DevOps review guide](docs/azure-devops-review.md)
 - **GitHub PR Review** - browse pull requests, review changes with AI agents, and publish updates — see the [GitHub review guide](docs/github-pr-review.md)
+- **GitLab MR Review** - browse merge requests on GitLab.com or self-managed GitLab, review changes, discussions and pipelines with AI agents, and publish updates — see the [GitLab review guide](docs/gitlab-mr-review.md)
 - **Jira** - search issues and boards in Jira Cloud or Data Center, comment and change status, and start development on an issue in a new branch workspace with an AI agent — see the [Jira guide](docs/jira.md)
 - **Working in isolation** - run a workspace's AI agents in a sandbox that cannot read your home folder or reach the network except through strIDEterm — see the [isolation guide](docs/agent-isolation.md)
 - **Agent Task Runner** - supervise coding tasks with Worker and Judge agents from supported AI coding tools — see the [Agent Task Runner guide](docs/agent-task-runner.md)
@@ -40,7 +41,7 @@
 - **Keyboard Shortcuts** - navigate workspaces, tabs, windows, and the grid entirely from the keyboard — see the [shortcut reference](#keyboard-shortcuts) below
 - **Light/Dark Theme** - full theme support including terminal colors and title bar
 - **Drag & Drop** - reorder workspaces and tabs by dragging
-- **Mobile-Responsive Remote UI** - the web client served by the remote-access server adapts to phone-width viewports: the workspace sidebar, Git pane chrome, Azure DevOps / GitHub PR inbox and review panes, and per-tab actions all collapse into popovers and full-width controls so you can drive a workspace from a phone over LAN or a Cloudflare tunnel
+- **Mobile-Responsive Remote UI** - the web client served by the remote-access server adapts to phone-width viewports: the workspace sidebar, Git pane chrome, Azure DevOps / GitHub / GitLab PR inbox and review panes, and per-tab actions all collapse into popovers and full-width controls so you can drive a workspace from a phone over LAN or a Cloudflare tunnel
 - **Select Text by Touch** - a long press in the terminal (or the ⿴ control on any touch device, or **Select text** in the mobile input bar's ⋯ menu) opens a snapshot of the visible screen as plain text. Select words and ranges with the phone's own handles and copy with **Copy selection**, **Copy all**, or the system Copy menu — the snapshot holds still while the PTY keeps writing and a TUI keeps repainting. **Include earlier output** re-takes it with up to 500 lines of scrollback
 - **Free and hosted features** — local terminals, workspaces, agents, LAN access, and Cloudflare Quick Tunnel are free and work without an account. Hosted Mobile companion services require a subscription. See [strIDEterm Mobile](https://strideterm.com/mobile/) and the [account and billing guide](docs/account-and-billing.md) for setup and plan management.
 
@@ -253,7 +254,7 @@ strIDEterm's built-in MCP servers give supported AI agents access to app capabil
 
 - **Task orchestration** — supported AI agents can prepare and monitor coding tasks; strIDEterm asks you to approve the task before it starts.
 - **Automations** — agents with task tools enabled can manage automations belonging to their current workspace; their changes appear in Notification Center.
-- **Pull-request review** — AI agents can help inspect and respond to pull requests in Azure DevOps and GitHub review workspaces.
+- **Pull-request review** — AI agents can help inspect and respond to pull requests and merge requests in Azure DevOps, GitHub and GitLab review workspaces.
 - **SSH commands** — supported AI agents can run commands on saved SSH hosts from a terminal.
 - **Jira** — in workspaces where you allow it, AI agents can read Jira issues and boards and propose comments for you to post.
 
@@ -299,6 +300,7 @@ Built-in plugins (under `plugins/`):
 
 - **Azure DevOps** — workspace template for the Azure DevOps PR inbox
 - **GitHub** — workspace template for the GitHub PR inbox
+- **GitLab** — workspace template for the GitLab merge request inbox
 - **Docker Ops** — container management workspace
 - **System Monitor** — system dashboard
 

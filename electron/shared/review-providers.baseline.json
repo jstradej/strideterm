@@ -1,0 +1,4 @@
+{
+  "description": "Per-file count of provider ternaries, chains and Azure fallbacks (see review-providers.source-shape.test.ts). Only ever lower: regenerate with STRIDETERM_UPDATE_PROVIDER_BASELINE=1.",
+  "files": {}
+}

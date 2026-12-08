@@ -125,6 +125,31 @@ describe("automation definitions", () => {
     );
     expect(x.state.workspaces).toHaveLength(1);
   });
+  it("scopes a GitLab trigger to the profile's own GitLab connections", async () => {
+    const x = setup();
+    const gitlab = (x.state.settings.integrations.gitlab ??= {
+      defaultPollSeconds: 120,
+      connections: [],
+    } as unknown as typeof x.state.settings.integrations.gitlab);
+    gitlab.connections.push(
+      { id: "mine", label: "Mine", enabled: true, profileId: "default", hostUrl: "https://gitlab.example" },
+      { id: "foreign", label: "Foreign", enabled: true, profileId: "other", hostUrl: "https://gitlab.example" },
+    );
+    const trigger = (connectionId: string) => ({ type: "event", source: "gitlab", kinds: ["pr-new"], connectionId });
+    await expect(
+      x.definitions.create("parent", "Job", { ...x.input, trigger: trigger("foreign") }, { kind: "remote" }),
+    ).rejects.toThrow("not available in this profile");
+    await expect(
+      x.definitions.create("parent", "Job", { ...x.input, trigger: trigger("mine") }, { kind: "remote" }),
+    ).resolves.toBeTruthy();
+  });
+  it("does not accept a GitLab inbox workspace as an automation parent", async () => {
+    const x = setup();
+    x.state.workspaces[0].kind = "gitlab";
+    await expect(x.definitions.create("parent", "Job", x.input, { kind: "desktop" })).rejects.toThrow(
+      "Unsupported automation parent workspace",
+    );
+  });
   it("enables and disables with an optimistic version check", async () => {
     const x = setup();
     const id = await x.definitions.create("parent", "Job", x.input, { kind: "desktop" });

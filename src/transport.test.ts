@@ -423,6 +423,52 @@ describe("remote transport endpoint routing", () => {
     expect(capturedBodies).toContainEqual(payload);
   });
 
+  it("maps every GitLab method to its /api/gitlab route, connection CRUD included (parity with GitHub)", async () => {
+    const transport = makeRemoteTransport() as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const calls: Array<[string, unknown[], string]> = [
+      ["verifyGitLabConnection", [{ hostUrl: "https://gitlab.com" }], "/api/gitlab/verify-connection"],
+      ["saveGitLabConnection", [{ hostUrl: "https://gitlab.com" }], "/api/gitlab/save-connection"],
+      ["deleteGitLabConnection", ["gl-1"], "/api/gitlab/delete-connection"],
+      ["refreshGitLab", [], "/api/gitlab/refresh"],
+      ["queryGitLabAuditLog", [{}], "/api/gitlab/audit-log/query"],
+      ["getGitLabAuditStats", [{}], "/api/gitlab/audit-log/stats"],
+      ["markGitLabPullRequestSeen", ["gl-1:2:3"], "/api/gitlab/pull-request/seen"],
+      ["openGitLabPullRequest", [{ prKey: "gl-1:2:3" }], "/api/gitlab/pull-request/open"],
+      ["openGitLabPullRequestByReference", [{ reference: "g/p!3" }], "/api/gitlab/pull-request/open-by-reference"],
+      ["commentGitLabPullRequest", [{ kind: "general" }], "/api/gitlab/pull-request/comment"],
+      ["updateGitLabThreadStatus", [{}], "/api/gitlab/pull-request/thread-status"],
+      ["setGitLabReviewDecision", [{}], "/api/gitlab/pull-request/review-decision"],
+      ["rerunGitLabCheck", ["gl-1:2:3", { kind: "job" }], "/api/gitlab/rerun-check"],
+      ["cancelGitLabCheck", ["gl-1:2:3", { kind: "job" }], "/api/gitlab/cancel-check"],
+      ["gitlabListRemoteBranches", [{}], "/api/gitlab/list-remote-branches"],
+      ["gitlabCreatePullRequest", [{}], "/api/gitlab/create-pull-request"],
+      ["gitlabQuickFixListRepos", [{}], "/api/gitlab/quickfix/list-repos"],
+      ["gitlabQuickFixListBranches", [{}], "/api/gitlab/quickfix/list-branches"],
+      ["gitlabQuickFixCreate", [{}], "/api/gitlab/quickfix/create"],
+      ["gitProviderForRemote", [{ remoteUrl: "https://gitlab.com/g/p.git" }], "/api/git/provider-for-remote"],
+    ];
+    for (const [method, args, route] of calls) {
+      expect(transport[method], method).toBeTypeOf("function");
+      capturedUrls.length = 0;
+      await transport[method]!(...args).catch(() => {});
+      expect(capturedUrls.at(-1), method).toBe(route);
+    }
+  });
+
+  it("reads a GitLab job log through the GET detail route", async () => {
+    const transport = makeRemoteTransport() as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    await transport.readGitLabJobLog!({ prKey: "gl-1:2:3", jobId: 77, projectId: 2 }).catch(() => {});
+    expect(capturedUrls.at(-1)).toBe("/api/gitlab/job-log?prKey=gl-1%3A2%3A3&jobId=77&projectId=2");
+  });
+
+  it("fetches GitLab inbox and PR detail resources from their detail endpoints", async () => {
+    const transport = makeRemoteTransport();
+    await transport.fetchResourceDetail!("gitlab-inbox").catch(() => {});
+    expect(capturedUrls.at(-1)).toBe("/api/gitlab/inbox");
+    await transport.fetchResourceDetail!("gitlab-pr:gl-1:2:3").catch(() => {});
+    expect(capturedUrls.at(-1)).toBe("/api/gitlab/pull-request-detail?prKey=gl-1%3A2%3A3");
+  });
+
   it("native profile selection reuses the socket and reports the confirmed selection", async () => {
     const postMessage = vi.fn();
     (window as unknown as Record<string, unknown>).StridetermHost = { postMessage };
@@ -3497,6 +3543,85 @@ describe("azure:closed-pr-cleanup:finished — transport boundary validation", (
       const transport = createTransport();
       const seen: unknown[] = [];
       transport.onAzureClosedPrCleanupFinished((event) => seen.push(event));
+
+      for (const payload of [finished, failed, ...malformed]) emitFromMain(payload);
+
+      expect(seen).toEqual([finished, failed]);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).strideterm;
+    }
+  });
+});
+
+describe("closed-pr-cleanup:finished — transport boundary validation", () => {
+  const finished = {
+    provider: "gitlab",
+    runId: "run-1",
+    parentWorkspaceId: "gitlab-root",
+    profileId: "default",
+    finishedAt: "2026-10-14T10:00:00.000Z",
+    result: {
+      deleted: 1,
+      skipped: [{ workspaceId: "mr-2", name: "MR 2", reason: "Pull request is still active." }],
+      errors: [],
+    },
+  };
+  const failed = {
+    provider: "gitlab",
+    runId: "run-2",
+    parentWorkspaceId: "gitlab-root",
+    profileId: "default",
+    finishedAt: "2026-10-14T10:00:01.000Z",
+    error: "GitLab unavailable",
+  };
+  const malformed = [
+    // The legacy Azure shape has no provider: it belongs on the Azure channel only.
+    { ...failed, provider: undefined },
+    { ...failed, provider: "bitbucket" },
+    { ...failed, runId: "" },
+    { ...finished, result: { deleted: 1, skipped: [] } },
+    null,
+  ];
+
+  it("remote transport dispatches both outcomes and drops a malformed one", () => {
+    const originalWebSocket = globalThis.WebSocket;
+    const originalFetch = globalThis.fetch;
+    MockWebSocket.instances.length = 0;
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({}) }) as Response);
+    try {
+      const transport = makeRemoteTransport();
+      const socket = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      socket.open();
+      const seen: unknown[] = [];
+      const azureSeen: unknown[] = [];
+      transport.onClosedPrCleanupFinished((event) => seen.push(event));
+      transport.onAzureClosedPrCleanupFinished((event) => azureSeen.push(event));
+
+      for (const payload of [finished, failed, ...malformed]) {
+        socket.message({ type: "closed-pr-cleanup:finished", payload });
+      }
+
+      expect(seen).toEqual([finished, failed]);
+      expect(azureSeen).toEqual([]);
+    } finally {
+      globalThis.WebSocket = originalWebSocket;
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("electron transport subscribes through the preload bridge with the same validation", () => {
+    let bridged: ((payload: unknown) => void) | null = null;
+    (window as unknown as Record<string, unknown>).strideterm = {
+      onClosedPrCleanupFinished: (handler: (payload: unknown) => void) => {
+        bridged = handler;
+      },
+    };
+    const emitFromMain = (payload: unknown) => bridged?.(payload);
+    try {
+      const transport = createTransport();
+      const seen: unknown[] = [];
+      transport.onClosedPrCleanupFinished((event) => seen.push(event));
 
       for (const payload of [finished, failed, ...malformed]) emitFromMain(payload);
 

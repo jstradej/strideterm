@@ -780,3 +780,101 @@ describe("PrRow — title and name helpers", () => {
     expect(shortPersonName("(Bot)")).toBe("(Bot)");
   });
 });
+
+describe("PrRow — GitLab merge request", () => {
+  const glItem = {
+    prKey: "gl-1:7:42",
+    connectionId: "gl-1",
+    role: "reviewer",
+    hasAttention: true,
+    attentionReason: "review requested",
+    repository: { fullName: "platform/backend/services/api", name: "api" },
+    author: { login: "alice", displayName: "Alice Author" },
+    iid: 42,
+    headSha: "0123456789abcdef0123",
+    unresolvedDiscussions: 3,
+    commentCount: 6,
+    hasConflicts: false,
+    detailedMergeStatus: "discussions_not_resolved",
+    mergeReadiness: { state: "blocked", reason: "Discussions must be resolved first" },
+    reviewerSummary: {
+      myState: "approved",
+      reviewers: [
+        { login: "me", displayName: "Me", state: "approved" },
+        { login: "bob", displayName: "Bob", state: "changes_requested" },
+        { login: "cat", displayName: "Cat", state: "pending" },
+      ],
+    },
+    threads: [
+      { comments: [{ author: "Bob", body: "first" }] },
+      {
+        comments: [
+          { author: "Cat", body: "Please rename this", system: false },
+          { author: "bot", body: "merged", system: true },
+        ],
+      },
+    ],
+    lastActivityAt: "2026-01-02T00:00:00.000Z",
+    pullRequest: {
+      id: 42,
+      iid: 42,
+      title: "Add the endpoint",
+      draft: true,
+      body: "Implements the endpoint",
+      webUrl: "https://gitlab.example.com/platform/backend/services/api/-/merge_requests/42",
+      headSha: "0123456789abcdef0123",
+      sourceRefName: "feature/x",
+      targetRefName: "main",
+    },
+  };
+
+  test("shows !iid, Draft, the reviewer badge and the unresolved discussion count", () => {
+    const wrapper = mountRow(glItem, { provider: "gitlab", currentUserLogin: "me" });
+    expect(wrapper.find(".azure-pr-row__id").text()).toBe("!42");
+    expect(wrapper.find(".azure-pr-row__chip--draft").text()).toBe("Draft");
+    expect(wrapper.get("[data-testid=reviewer-badge]").text()).toBe("Approved by you");
+    expect(wrapper.get("[data-testid=unresolved-count]").text()).toContain("3");
+  });
+
+  test("the details carry the full reference, readiness with its reason, HEAD, reviewers and the last note", async () => {
+    const wrapper = mountRow(glItem, { provider: "gitlab", currentUserLogin: "me" });
+    await expand(wrapper);
+    expect(fact(wrapper, "Reference")).toBe("platform/backend/services/api!42");
+    expect(fact(wrapper, "Merge")).toBe("Blocked: Discussions must be resolved first");
+    expect(fact(wrapper, "HEAD")).toBe("0123456");
+    expect(fact(wrapper, "Comments")).toContain("3 unresolved");
+    expect(wrapper.get("[data-testid=latest-comment]").text()).toContain("Cat: Please rename this");
+    expect(wrapper.text()).toContain("Implements the endpoint");
+    const names = wrapper.findAll(".azure-pr-row__reviewer-name").map((n) => n.text());
+    expect(names).toEqual(["Me (you)", "Bob", "Cat"]);
+    expect(wrapper.findAll(".azure-pr-row__reviewer-vote").map((n) => n.text())).toEqual([
+      "Approved",
+      "Changes requested",
+      "Review requested",
+    ]);
+  });
+
+  test("conflicts come from hasConflicts, and the browser button emits the web URL with a merge request label", async () => {
+    const wrapper = mountRow(
+      { ...glItem, hasConflicts: true },
+      { provider: "gitlab", currentUserLogin: "me", showRepo: true },
+    );
+    expect(wrapper.find(".azure-pr-row__conflicts").exists()).toBe(true);
+    expect(wrapper.find(".azure-pr-row__repo").text()).toBe("api");
+    const browser = wrapper.get('button[aria-label="Open !42 in the browser"]');
+    expect(browser.attributes("title")).toContain("merge request");
+    await browser.trigger("click");
+    expect(wrapper.emitted("browser")?.[0]).toEqual([glItem.pullRequest.webUrl]);
+    await expand(wrapper);
+    expect(fact(wrapper, "Merge")).toBe("Merge conflicts");
+  });
+
+  test("a ready merge request reads as clean", async () => {
+    const wrapper = mountRow(
+      { ...glItem, mergeReadiness: { state: "ready" }, detailedMergeStatus: "mergeable" },
+      { provider: "gitlab" },
+    );
+    await expand(wrapper);
+    expect(fact(wrapper, "Merge")).toBe("Ready to merge");
+  });
+});

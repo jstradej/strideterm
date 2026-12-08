@@ -46,12 +46,12 @@ Only one run of an automation can be active at a time. A scheduled or manual run
 
 ## Integration events
 
-Choose **Event**, then GitHub, Azure DevOps or Jira as the **Source**. Events are discovered during integration polling, so they may arrive after the change itself. Connections and saved Jira queries are limited to the automation's profile.
+Choose **Event**, then GitHub, Azure DevOps, GitLab or Jira as the **Source**. Events are discovered during integration polling, so they may arrive after the change itself. Connections and saved Jira queries are limited to the automation's profile.
 
 For pull requests, select the event kinds and optionally narrow them with:
 
 - **Connection**: one connection or any connection in this profile for the selected source.
-- **Repositories**: exact repository names, separated by commas; GitHub uses `owner/repository`. Leave blank for all repositories.
+- **Repositories**: exact repository names, separated by commas; GitHub uses `owner/repository` and GitLab uses the full project path, such as `group/subgroup/project`. Leave blank for all repositories.
 - **Role**: your role as author or reviewer.
 - **Target branches**: exact destination branch names, separated by commas, such as `main, release`. A `refs/heads/` prefix is optional. Wildcards are not supported.
 
@@ -60,10 +60,10 @@ Event availability has these limits:
 | Event                           | Limit                                                                                                        |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Pull request added**          | Azure DevOps detects reviewer PRs only.                                                                      |
-| **Pull request comment**        | Your own comments are excluded.                                                                              |
+| **Pull request comment**        | Your own comments are excluded. GitLab system notes are excluded too.                                        |
 | **Pull request source updated** | GitHub detects reviewer PRs only.                                                                            |
-| **Merge status changed**        | Azure DevOps only, for authors.                                                                              |
-| **Checks failed**               | GitHub only, for authors.                                                                                    |
+| **Merge status changed**        | Azure DevOps and GitLab only, for authors.                                                                   |
+| **Checks failed**               | GitHub and GitLab only, for authors.                                                                         |
 | **Check finished**              | A pending state must first have been observed. A check that starts and finishes between polls may be missed. |
 
 Changes to checks while strIDEterm is closed cannot be recovered. Checking a large number of PRs can take multiple polls. Other available PR events include becoming ready, review vote changes, merging and closing.
@@ -90,7 +90,7 @@ This also works with Worker + Judge. If you plan to test an event automation man
 
 ### Automated PR reviews
 
-Choose **Isolated PR review checkout** as the **Run location** to review a PR in a separate checkout. This requires GitHub or Azure DevOps events for a new, ready or source-updated pull request, and a single Claude, Codex, Copilot or OpenCode agent.
+Choose **Isolated PR review checkout** as the **Run location** to review a PR in a separate checkout. This requires GitHub, Azure DevOps or GitLab events for a new, ready or source-updated pull request, and a single Claude, Codex, Copilot or OpenCode agent.
 
 The model and arguments come from the matching tab template. The agent saves local review drafts for a person to inspect and publish. A review run ends when its agent terminal exits; the result reports the number of drafts created. Reviews start from integration events, so **Run now** and **Save & test** are unavailable.
 

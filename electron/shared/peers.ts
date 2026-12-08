@@ -19,6 +19,14 @@ export const PEER_PROTOCOL_VERSION = 1;
  * `src/peer-api-contract.test.ts` fails when a route or method disappears while this is unchanged. It cannot see payload
  * shapes (they are only TypeScript types), so those need a manual bump. After a bump, regenerate the snapshot
  * `electron/shared/peer-api-contract.json` with `STRIDETERM_UPDATE_PEER_API_CONTRACT=1 npx vitest run --config vite.config.ts src/peer-api-contract.test.ts`.
+ *
+ * GitLab did not bump it. Adding `gitlab` to the provider enums, the `/api/gitlab/*` routes and the `gitlab` payload
+ * key is additive: nothing was removed or renamed. A client that predates GitLab knows only `azure | github` and would
+ * send a GitLab review through the Azure routes, but the Azure and GitHub handlers and managers refuse a prKey whose
+ * connection is not theirs ("Tento klient nezná GitLab, aktualizuj ho", `assertPrKeyBelongsToProvider`), so it fails
+ * safely without a write. A host that predates GitLab sends no `gitlab` payload, which the renderer reads as
+ * "GitLab is not on this host". A web tab reloads from the host's `dist/`, so only a tab that was not refreshed is
+ * affected.
  */
 export const PEER_API_VERSION = 1;
 export const PEER_SAS_DIGITS = 8;

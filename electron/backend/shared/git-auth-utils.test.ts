@@ -3,6 +3,7 @@ import {
   connectionGitAuthScopes,
   createGitConfigEnvProbe,
   encodeAuthHeader,
+  fallbackGitLogin,
   gitAuthEnvironment,
   gitSupportsConfigEnv,
   parseGitVersion,
@@ -77,6 +78,52 @@ describe("connectionGitAuthScopes", () => {
     [{ orgUrl: "not a url" }, []],
   ])("%j -> %j", (connection, expected) => {
     expect(connectionGitAuthScopes(connection)).toEqual(expected);
+  });
+});
+
+describe("connectionGitAuthScopes for GitLab", () => {
+  test.each([
+    [{ provider: "gitlab", hostUrl: "https://gitlab.com" }, ["https://gitlab.com"]],
+    [{ provider: "gitlab", hostUrl: "https://git.corp.example/gitlab/" }, ["https://git.corp.example"]],
+    [{ provider: "gitlab", hostUrl: "http://localhost:8080" }, ["http://localhost:8080"]],
+    // A GitLab connection never gets github.com (or any other) default scope.
+    [{ provider: "gitlab" }, []],
+    [{ provider: "gitlab", hostUrl: "" }, []],
+    [{ provider: "gitlab", hostUrl: "not a url" }, []],
+    [{ provider: "gitlab", hostUrl: "file:///etc" }, []],
+    [{ provider: "gitlab", hostUrl: "https://user:pw@git.corp.example" }, []],
+    // An orgUrl on a GitLab connection is not a GitLab host and must not widen the scope.
+    [
+      { provider: "gitlab", hostUrl: "https://gitlab.com", orgUrl: "https://dev.azure.com/acme" },
+      ["https://gitlab.com"],
+    ],
+  ])("%j -> %j", (connection, expected) => {
+    expect(connectionGitAuthScopes(connection)).toEqual(expected);
+  });
+
+  test("the provider can be passed explicitly (the manager's own label) and wins over the connection field", () => {
+    expect(connectionGitAuthScopes({ hostUrl: "https://git.corp.example" }, "gitlab")).toEqual([
+      "https://git.corp.example",
+    ]);
+    expect(connectionGitAuthScopes({ hostUrl: "https://ghe.corp.example", provider: "gitlab" }, "github")).toEqual([
+      "https://ghe.corp.example",
+    ]);
+  });
+
+  test("the other providers are unchanged when they pass their own provider label", () => {
+    expect(connectionGitAuthScopes({}, "github")).toEqual(["https://github.com"]);
+    expect(connectionGitAuthScopes({ orgUrl: "https://dev.azure.com/Acme/" }, "azure-devops")).toEqual([
+      "https://dev.azure.com",
+      "https://acme.visualstudio.com",
+    ]);
+  });
+});
+
+describe("fallbackGitLogin", () => {
+  test("oauth2 for GitLab, x-access-token for everything else", () => {
+    expect(fallbackGitLogin("gitlab")).toBe("oauth2");
+    expect(fallbackGitLogin("github")).toBe("x-access-token");
+    expect(fallbackGitLogin()).toBe("x-access-token");
   });
 });
 

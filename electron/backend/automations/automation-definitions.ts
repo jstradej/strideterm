@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { automationStateSchema, MAX_AUTOMATIONS_PER_WORKSPACE, type AutomationState } from "../../shared/automation.js";
+import { REVIEW_WORKSPACE_KINDS, reviewProviderInfo } from "../../shared/review-providers.js";
 import type { AppState, WorkspaceState } from "../../shared/types/state.js";
 import { normalizeWorkspace } from "../default-state.js";
 import { insertWorkspace } from "../workspace-order.js";
@@ -40,12 +41,11 @@ export function assertAutomationEventScope(
 ): void {
   if (trigger.type !== "event") return;
   const integrations = state.settings.integrations;
-  const connections =
-    trigger.source === "github"
-      ? integrations.github.connections
-      : trigger.source === "azure-devops"
-        ? integrations.azureDevops.connections
-        : integrations.jira.connections;
+  const providerInfo = reviewProviderInfo(trigger.source);
+  // A provider source reads its connections through the registry; only Jira is not a review provider.
+  const connections = providerInfo
+    ? (integrations[providerInfo.settingsKey]?.connections ?? [])
+    : integrations.jira.connections;
   if (
     trigger.connectionId &&
     !connections.some(
@@ -80,7 +80,7 @@ export function assertAutomationParent(parent: WorkspaceState | undefined): asse
   if (
     !parent ||
     !parent.cwd ||
-    ["docker", "azure", "github", "jira", "jira-board", "task", "automation"].includes(parent.kind)
+    [...REVIEW_WORKSPACE_KINDS, "docker", "jira", "jira-board", "task", "automation"].includes(parent.kind)
   )
     throw new Error("Unsupported automation parent workspace");
   if (

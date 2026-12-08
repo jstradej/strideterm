@@ -1,11 +1,14 @@
 import type { AutomationEvent } from "../../shared/automation-events.js";
 import { clampJiraPollSeconds } from "../../shared/jira-poll-interval.js";
+import { reviewProviderInfo } from "../../shared/review-providers.js";
 import { computeMinPollSeconds } from "../shared/runtime-provider-guards.js";
 
 type Connection = { id: string; profileId?: string; enabled?: boolean; pollSeconds?: number };
+type ProviderSettings = { defaultPollSeconds: number; connections: Connection[] };
 type Settings = {
-  github: { defaultPollSeconds: number; connections: Connection[] };
-  azureDevops: { defaultPollSeconds: number; connections: Connection[] };
+  github: ProviderSettings;
+  azureDevops: ProviderSettings;
+  gitlab: ProviderSettings;
   jira: {
     defaultPollSeconds: number;
     connections: Connection[];
@@ -29,7 +32,9 @@ export function automationPollIntervalMs(event: AutomationEvent, settings: Setti
       clampJiraPollSeconds(query?.pollSeconds || connection?.pollSeconds || settings.jira.defaultPollSeconds) * 1000
     );
   }
-  const provider = event.source === "github" ? settings.github : settings.azureDevops;
+  const providerInfo = reviewProviderInfo(event.source);
+  if (!providerInfo) throw new Error(`Unknown automation event source: ${event.source}`);
+  const provider = settings[providerInfo.settingsKey];
   const enabled = provider.connections.filter((connection) => connection.enabled !== false);
   return (
     (enabled.length

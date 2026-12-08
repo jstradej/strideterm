@@ -1,5 +1,6 @@
 import type { AppState, WorkspaceState, PanelState } from "../shared/types/state.js";
 import type { Logger } from "./logger.js";
+import { isProviderInboxKind } from "../shared/review-providers.js";
 
 // Type returned by createSessionSignal in runtime-utils.ts
 type SessionSignal = ReturnType<typeof import("./runtime-utils.js").createSessionSignal>;
@@ -456,7 +457,7 @@ export function createRuntimeAttentionManager({
   function ensureVisibleSession(workspaceId = getState().activeWorkspaceId): string | null {
     const state = getState();
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
-    if (!workspace || workspace.kind === "azure") return null;
+    if (!workspace || isProviderInboxKind(workspace.kind)) return null;
     const recoveryIds = getRecoveryCandidateIds?.() || new Set<string>();
     if (recoveryIds.has(workspace.id)) {
       // Task workspace pending recovery: the dialog owns the spawn decision.
@@ -516,7 +517,7 @@ export function createRuntimeAttentionManager({
       if (
         workspace &&
         panel &&
-        workspace.kind !== "azure" &&
+        !isProviderInboxKind(workspace.kind) &&
         isAutoStartPanel(panel) &&
         !(getRecoveryCandidateIds?.() || new Set<string>()).has(workspace.id)
       ) {

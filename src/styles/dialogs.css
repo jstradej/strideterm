@@ -469,6 +469,7 @@ button.workspace-chip--alert:hover {
   [data-view-id^="docker:"],
   [data-view-id^="azure:"],
   [data-view-id^="github:"],
+  [data-view-id^="gitlab:"],
   [data-view-id^="review:"],
   [data-view-id^="files:"],
   [data-view-id^="browser:"],

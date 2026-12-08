@@ -48,6 +48,12 @@ function makeRuntime(port: number, allowedMobileProfiles: string[] = ["home"]) {
               { id: "jira-work", profileId: "work" },
             ],
           },
+          gitlab: {
+            connections: [
+              { id: "gl-home", profileId: "home", hostUrl: "https://gitlab.example", token: { scopes: ["api"] } },
+              { id: "gl-work", profileId: "work", hostUrl: "https://gitlab.example", token: { scopes: ["api"] } },
+            ],
+          },
         },
       },
       profiles: [
@@ -64,6 +70,17 @@ function makeRuntime(port: number, allowedMobileProfiles: string[] = ["home"]) {
       ],
     },
   };
+  const gitlabSnapshot = {
+    connections: payload.appState.settings.integrations.gitlab.connections.map(({ token: _token, ...c }) => c),
+    inbox: { needsMyReview: [], myPullRequests: [], needsAttention: [] },
+    pullRequests: {
+      "gl-home:1:1": { prKey: "gl-home:1:1", connectionId: "gl-home", profileId: "home" },
+      "gl-work:2:2": { prKey: "gl-work:2:2", connectionId: "gl-work", profileId: "work" },
+    },
+    reviewActivity: [],
+    sync: {},
+  };
+  Object.assign(payload, { gitlab: gitlabSnapshot });
   const calls: Call[] = [];
   const handlers: Record<string, ((p: unknown) => void)[]> = {};
   let registry: RemoteClientRegistry | null = null;
@@ -311,6 +328,9 @@ describe("routes a mobile session may not call", () => {
     ],
     ["/api/azure/save-connection", "saveAzureConnection", { connection: { id: "a" } }],
     ["/api/github/delete-connection", "deleteGitHubConnection", { connectionId: "g" }],
+    ["/api/gitlab/save-connection", "saveGitLabConnection", { connection: { hostUrl: "https://gitlab.example" } }],
+    ["/api/gitlab/delete-connection", "deleteGitLabConnection", { connectionId: "gl-home" }],
+    ["/api/gitlab/verify-connection", "verifyGitLabConnection", { connection: { hostUrl: "https://gitlab.example" } }],
     ["/api/task/reject-verdict", "rejectTaskVerdict", { workspaceId: "ws-home" }],
     ["/api/task/resend-instruction", "resendTaskInstruction", { workspaceId: "ws-home" }],
     ["/api/terminal/restart", "restartTerminal", { sessionId: "ws-home:a" }],
@@ -640,5 +660,63 @@ describe("Jira issue writes over the remote API", () => {
     });
     expect(res.status).toBe(400);
     expect(f.calls.filter((c) => c.name.startsWith("jira"))).toEqual([]);
+  });
+});
+
+describe("GitLab over a mobile session", () => {
+  test("a phone on profile home is refused profile work's connection, an unknown one and a foreign prKey (403)", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    const refused = [
+      await post(f, "/api/gitlab/quickfix/list-repos", cookie, { connectionId: "gl-work" }),
+      await post(f, "/api/gitlab/quickfix/list-repos", cookie, { connectionId: "gl-nobody" }),
+      await post(f, "/api/gitlab/pull-request/seen", cookie, { prKey: "gl-work:2:2" }),
+      await post(f, "/api/gitlab/rerun-check", cookie, { prKey: "gl-work:2:2", checkItem: { kind: "job" } }),
+    ];
+    expect(refused.map((res) => res.status)).toEqual([403, 403, 403, 403]);
+    for (const res of refused) {
+      expect(((await res.json()) as { reason?: string }).reason).toBe("target-outside-profile");
+    }
+    expect(f.calls.filter((c) => /GitLab|gitlab/.test(c.name))).toEqual([]);
+  });
+
+  test("its own profile's connection and PR still work, as its own viewer", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    expect((await post(f, "/api/gitlab/quickfix/list-repos", cookie, { connectionId: "gl-home" })).status).toBe(200);
+    expect((await post(f, "/api/gitlab/pull-request/seen", cookie, { prKey: "gl-home:1:1" })).status).toBe(200);
+    const [seen] = f.called("markGitLabPullRequestSeen");
+    expect(String(seen.args[1])).toMatch(/^remote:/);
+  });
+
+  test("the job log and PR detail follow the PR's profile", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    const get = (route: string) => fetch(`${f.base}${route}`, { headers: { Cookie: cookie } });
+    expect((await get("/api/gitlab/pull-request-detail?prKey=gl-home%3A1%3A1")).status).toBe(200);
+    expect((await get("/api/gitlab/pull-request-detail?prKey=gl-work%3A2%3A2")).status).toBe(403);
+    expect((await get("/api/gitlab/job-log?prKey=gl-home%3A1%3A1&jobId=9")).status).toBe(200);
+    expect(f.called("readGitLabJobLog")).toHaveLength(1);
+    // The job log is read as the caller's viewer, so the runtime re-checks the MR against that profile.
+    expect(String(f.called("readGitLabJobLog")[0].args[1])).toMatch(/^remote:/);
+    expect((await get("/api/gitlab/job-log?prKey=gl-work%3A2%3A2&jobId=9")).status).toBe(403);
+    expect(f.called("readGitLabJobLog")).toHaveLength(1);
+  });
+
+  test("the remote core a phone receives scopes the GitLab summary to its profile and carries no token", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    const res = await fetch(`${f.base}/api/state`, { headers: { Cookie: cookie } });
+    const text = await res.text();
+    const core = JSON.parse(text) as {
+      gitlab: { connections: Array<{ id: string }> };
+      appState: { settings: { integrations: { gitlab?: { connections: Array<Record<string, unknown>> } } } };
+    };
+    expect(core.gitlab.connections.map((c) => c.id)).toEqual(["gl-home"]);
+    const settingsConnections = core.appState.settings.integrations.gitlab?.connections ?? [];
+    expect(settingsConnections.every((c) => !("token" in c) && !("pat" in c))).toBe(true);
+    // Settings connections are filtered per open profile by runtime.getPayload (this stub does not), so only the
+    // provider summary is asserted for the profile here.
+    expect(JSON.stringify(core.gitlab)).not.toContain("gl-work");
   });
 });

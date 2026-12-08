@@ -221,6 +221,19 @@ import {
   githubQuickFixListReposSchema,
   githubQuickFixListBranchesSchema,
   githubQuickFixCreateSchema,
+  gitlabConnectionSchema,
+  gitlabCommentSchema,
+  gitlabThreadStatusSchema,
+  gitlabReviewDecisionSchema,
+  gitlabJobLogSchema,
+  gitlabOpenByReferenceSchema,
+  gitlabAuditLogQuerySchema,
+  gitlabAuditLogStatsSchema,
+  gitlabQuickFixListReposSchema,
+  gitlabQuickFixListBranchesSchema,
+  gitlabQuickFixCreateSchema,
+  gitlabIdSchema,
+  gitProviderForRemoteSchema,
   rerunCheckSchema,
   taskWorkspaceCreateSchema,
   taskWorkspaceActionSchema,
@@ -262,6 +275,7 @@ import { shouldShowSystemNotification } from "./notifications/system-notificatio
 import { NOTIFICATION_TARGET_REMOVED_CHANNEL } from "../shared/notification-lifecycle.js";
 import { APPROVAL_RECORDED_CHANNEL } from "../shared/approval-events.js";
 import { AZURE_CLOSED_PR_CLEANUP_FINISHED_CHANNEL } from "../shared/azure-closed-pr-cleanup-events.js";
+import { CLOSED_PR_CLEANUP_FINISHED_CHANNEL } from "../shared/closed-pr-cleanup-events.js";
 import { OPERATION_FINISHED_CHANNEL } from "../shared/operation-events.js";
 import { REVIEW_GIT_OPERATION_CHANNEL } from "../shared/review-git-events.js";
 import { SANDBOX_DENIED_CHANNEL, SANDBOX_DENIED_SETTLED_CHANNEL } from "../shared/sandbox-events.js";
@@ -492,6 +506,10 @@ export function registerIpc(
     runtime.on(AZURE_CLOSED_PR_CLEANUP_FINISHED_CHANNEL, (payload: unknown) =>
       emitToRenderer(AZURE_CLOSED_PR_CLEANUP_FINISHED_CHANNEL, payload),
     ),
+    // The provider-neutral form of the same event (every provider's run, `provider` in the payload).
+    runtime.on(CLOSED_PR_CLEANUP_FINISHED_CHANNEL, (payload: unknown) =>
+      emitToRenderer(CLOSED_PR_CLEANUP_FINISHED_CHANNEL, payload),
+    ),
     // Every window, each filtering by the profile it is viewing: the result of a long operation
     // belongs to the profile it was accepted in, not to the window that happened to ask.
     runtime.on(OPERATION_FINISHED_CHANNEL, (payload: unknown) => emitToRenderer(OPERATION_FINISHED_CHANNEL, payload)),
@@ -580,7 +598,8 @@ export function registerIpc(
     channel === "task:create-workspace" ||
     channel === "task:start" ||
     channel === "azure:quickfix:create" ||
-    channel === "github:quickfix:create";
+    channel === "github:quickfix:create" ||
+    channel === "gitlab:quickfix:create";
   const registeredHandleChannels: string[] = [];
   const registeredListenerChannels: string[] = [];
   const peerRefusalsLogged = new Set<string>();
@@ -2247,6 +2266,157 @@ export function registerIpc(
     return withOperationPromise({ opId: "github:quickfix:create" }, () =>
       runtime.githubQuickFixCreate(
         validateIpc(githubQuickFixCreateSchema, payload, "github:quickfix:create"),
+        windowId,
+      ),
+    );
+  });
+
+  // --- GitLab ---
+  handle("gitlab:verify-connection", async (_event, connection) =>
+    withOperationPromise({ opId: "gitlab:verify-connection" }, () =>
+      runtime.verifyGitLabConnection(validateIpc(gitlabConnectionSchema, connection, "gitlab:verify-connection")),
+    ),
+  );
+  handle("gitlab:save-connection", async (event, connection) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:save-connection" }, () =>
+      runtime.saveGitLabConnection(validateIpc(gitlabConnectionSchema, connection, "gitlab:save-connection"), windowId),
+    );
+  });
+  handle("gitlab:delete-connection", async (event, connectionId) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:delete-connection" }, () =>
+      runtime.deleteGitLabConnection(validateIpc(gitlabIdSchema, connectionId, "gitlab:delete-connection"), windowId),
+    );
+  });
+  handle("gitlab:refresh", async () =>
+    withOperationPromise({ opId: "gitlab:refresh" }, () => runtime.refreshGitLabState()),
+  );
+  handle("gitlab:audit-log:query", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:audit-log:query" }, () =>
+      runtime.queryGitLabAuditLog(validateIpc(gitlabAuditLogQuerySchema, payload, "gitlab:audit-log:query"), windowId),
+    );
+  });
+  handle("gitlab:audit-log:stats", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:audit-log:stats" }, () =>
+      runtime.getGitLabAuditStats(validateIpc(gitlabAuditLogStatsSchema, payload, "gitlab:audit-log:stats"), windowId),
+    );
+  });
+  handle("gitlab:pull-request:seen", async (event, prKey) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:pull-request:seen" }, () =>
+      runtime.markGitLabPullRequestSeen(validateIpc(gitlabIdSchema, prKey, "gitlab:pull-request:seen"), windowId),
+    );
+  });
+  handle("gitlab:pull-request:open", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:pull-request:open" }, () =>
+      runtime.openGitLabPullRequest(validateIpc(openPrSchema, payload, "gitlab:pull-request:open"), windowId),
+    );
+  });
+  handle("gitlab:pull-request:open-by-reference", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:pull-request:open-by-reference" }, () =>
+      runtime.openGitLabPullRequestByReference(
+        validateIpc(gitlabOpenByReferenceSchema, payload, "gitlab:pull-request:open-by-reference"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:pull-request:comment", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:pull-request:comment" }, () =>
+      runtime.commentGitLabPullRequest(
+        validateIpc(gitlabCommentSchema, payload, "gitlab:pull-request:comment"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:pull-request:thread-status", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:pull-request:thread-status" }, () =>
+      runtime.updateGitLabThreadStatus(
+        validateIpc(gitlabThreadStatusSchema, payload, "gitlab:pull-request:thread-status"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:pull-request:review-decision", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:pull-request:review-decision" }, () =>
+      runtime.setGitLabReviewDecision(
+        validateIpc(gitlabReviewDecisionSchema, payload, "gitlab:pull-request:review-decision"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:rerun-check", async (event, prKey, checkItem) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:rerun-check" }, async () => {
+      const validated = validateIpc(rerunCheckSchema, { prKey, checkItem }, "gitlab:rerun-check");
+      return runtime.rerunGitLabCheck(validated.prKey, validated.checkItem, windowId);
+    });
+  });
+  handle("gitlab:cancel-check", async (event, prKey, checkItem) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:cancel-check" }, async () => {
+      const validated = validateIpc(rerunCheckSchema, { prKey, checkItem }, "gitlab:cancel-check");
+      return runtime.cancelGitLabCheck(validated.prKey, validated.checkItem, windowId);
+    });
+  });
+  handle("gitlab:job-log", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:job-log" }, () =>
+      runtime.readGitLabJobLog(validateIpc(gitlabJobLogSchema, payload, "gitlab:job-log"), windowId),
+    );
+  });
+  handle("gitlab:list-remote-branches", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:list-remote-branches" }, () =>
+      runtime.gitlabListRemoteBranches(validateIpc(gitPayloadSchema, payload, "gitlab:list-remote-branches"), windowId),
+    );
+  });
+  handle("gitlab:create-pull-request", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:create-pull-request" }, () =>
+      runtime.gitlabCreatePullRequest(validateIpc(gitPayloadSchema, payload, "gitlab:create-pull-request"), windowId),
+    );
+  });
+  handle("gitlab:quickfix:list-repos", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:quickfix:list-repos" }, () =>
+      runtime.gitlabQuickFixListRepos(
+        validateIpc(gitlabQuickFixListReposSchema, payload, "gitlab:quickfix:list-repos"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:quickfix:list-branches", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:quickfix:list-branches" }, () =>
+      runtime.gitlabQuickFixListBranches(
+        validateIpc(gitlabQuickFixListBranchesSchema, payload, "gitlab:quickfix:list-branches"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:quickfix:create", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:quickfix:create" }, () =>
+      runtime.gitlabQuickFixCreate(
+        validateIpc(gitlabQuickFixCreateSchema, payload, "gitlab:quickfix:create"),
+        windowId,
+      ),
+    );
+  });
+  handle("git:provider-for-remote", async (event, payload) => {
+    // The window decides which profile's connections are searched (the viewer-profile check in the runtime).
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "git:provider-for-remote" }, async () =>
+      runtime.gitProviderForRemote(
+        validateIpc(gitProviderForRemoteSchema, payload, "git:provider-for-remote"),
         windowId,
       ),
     );

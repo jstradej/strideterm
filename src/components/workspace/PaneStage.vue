@@ -70,15 +70,13 @@ import { computed, provide, watch, nextTick } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { useTerminalStore } from "../../stores/terminal.js";
+import { isGitViewId, isDockerViewId, isReviewViewId, isFilesViewId, isSftpViewId } from "../../app/helpers.js";
 import {
-  isGitViewId,
-  isDockerViewId,
-  isAzureViewId,
-  isGitHubViewId,
-  isReviewViewId,
-  isFilesViewId,
-  isSftpViewId,
-} from "../../app/helpers.js";
+  providerFromViewId,
+  REVIEW_PROVIDERS,
+  reviewProviderInfo,
+  type ReviewProviderId,
+} from "../../../electron/shared/review-providers.js";
 import PaneShell from "../layout/PaneShell.vue";
 import TerminalPane from "./TerminalPane.vue";
 import { resolvePaneComponent, resolvePaneProps } from "../../app/pane-resolver.js";
@@ -97,6 +95,13 @@ interface Tab {
   sessionId?: string;
   borrowed?: boolean;
 }
+
+/** What a provider's refresh button polls, for its tooltip. */
+const PROVIDER_REFRESH_SCOPE: Record<ReviewProviderId, string> = {
+  "azure-devops": "PRs, threads, votes, checks",
+  github: "PRs, reviews, threads, checks",
+  gitlab: "MRs, discussions, approvals, pipelines",
+};
 
 const store = useAppStore();
 provide(
@@ -333,36 +338,28 @@ function nonTerminalPaneBaseActions(tab: Tab) {
       },
     ];
   }
-  if (isAzureViewId(tab.id)) {
+  const inboxProvider = providerFromViewId(tab.id);
+  if (inboxProvider) {
+    const info = REVIEW_PROVIDERS[inboxProvider];
     return [
       {
         className: "workspace-pane__icon-btn",
-        action: "refresh-azure",
-        title:
-          "Force a fresh poll of every Azure DevOps connection (PRs, threads, votes, checks) and skip the configured poll interval.",
-        label: "↻",
-      },
-    ];
-  }
-  if (isGitHubViewId(tab.id)) {
-    return [
-      {
-        className: "workspace-pane__icon-btn",
-        action: "refresh-github",
-        title:
-          "Force a fresh poll of every GitHub connection (PRs, reviews, threads, checks) and skip the configured poll interval.",
+        action: `refresh-${info.workspaceKind}`,
+        title: `Force a fresh poll of every ${info.label} connection (${PROVIDER_REFRESH_SCOPE[inboxProvider]}) and skip the configured poll interval.`,
         label: "↻",
       },
     ];
   }
   if (isReviewViewId(tab.id)) {
     const ws = store.payload?.appState?.workspaces?.find((w) => w.id === tab.id.replace(/^review:/, ""));
-    const provider = ws?.review?.provider || "azure-devops";
+    // An unknown provider has nothing to refresh; never fall back to Azure.
+    const info = reviewProviderInfo(ws?.review?.provider);
+    if (!info) return [];
     return [
       {
         className: "workspace-pane__icon-btn",
-        action: provider === "github" ? "refresh-github" : "refresh-azure",
-        title: `Force a fresh poll of ${provider === "github" ? "GitHub" : "Azure DevOps"} so this PR's metadata, reviewers, comments, and checks update straight away.`,
+        action: `refresh-${info.workspaceKind}`,
+        title: `Force a fresh poll of ${info.label} so this ${info.prNounShort}'s metadata, reviewers, comments, and checks update straight away.`,
         label: "↻",
       },
     ];

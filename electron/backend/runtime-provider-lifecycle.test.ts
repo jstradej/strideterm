@@ -15,6 +15,7 @@ function makeState(overrides: Record<string, any> = {}): any {
       integrations: {
         azureDevops: { enabled: true, reviewRoot: "", defaultPollSeconds: 60, connections: [] },
         github: { enabled: true, reviewRoot: "", defaultPollSeconds: 60, connections: [] },
+        gitlab: { enabled: true, reviewRoot: "", defaultPollSeconds: 60, connections: [] },
       },
     },
     ...overrides,
@@ -49,6 +50,17 @@ function makeCtx(state: ReturnType<typeof makeState>) {
     configurePolling: vi.fn(),
     reviewStore: githubReviewStore,
   };
+  const gitlabReviewStore = {
+    upsertTrackedPullRequest: vi.fn().mockResolvedValue(undefined),
+  };
+  const gitlab = {
+    sync: vi.fn().mockResolvedValue(undefined),
+    getSnapshot: vi.fn().mockReturnValue({ pullRequests: {} }),
+    ensurePullRequestDetail: vi.fn().mockResolvedValue(undefined),
+    stopPolling: vi.fn(),
+    configurePolling: vi.fn(),
+    reviewStore: gitlabReviewStore,
+  };
   const git = { getProjectMap: vi.fn().mockReturnValue({}) };
   const store = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -62,6 +74,7 @@ function makeCtx(state: ReturnType<typeof makeState>) {
     store,
     azure,
     github,
+    gitlab,
     git,
     azureReviewStore,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -72,6 +85,10 @@ function makeCtx(state: ReturnType<typeof makeState>) {
     getGitHubSettings: (s: any = state) => s.settings.integrations.github,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     getGitHubConnections: (s: any = state) => s.settings.integrations.github.connections,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    getGitLabSettings: (s: any = state) => s.settings.integrations.gitlab,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    getGitLabConnections: (s: any = state) => s.settings.integrations.gitlab.connections,
 
     parseAzureReviewWorkspaceHint: (_workspace: WorkspaceState) => ({ prId: 0, connectionPathKey: "" }),
     normalizeFsPath: (p: string) => p,
@@ -82,7 +99,7 @@ function makeCtx(state: ReturnType<typeof makeState>) {
       (s as unknown as { workspaces: WorkspaceState[] }).workspaces.find((w) => w.id === workspaceId) || null,
   };
 
-  return { ctx, azure, github, git, azureReviewStore, githubReviewStore, store };
+  return { ctx, azure, github, gitlab, git, azureReviewStore, githubReviewStore, gitlabReviewStore, store };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -430,5 +447,116 @@ describe("createProviderLifecycle — detaching attached reviews from terminal P
     await lifecycle.refreshGitHub();
 
     expect(state.workspaces[0].review).not.toBeNull();
+  });
+});
+
+describe("createProviderLifecycle — GitLab", () => {
+  test("ensureGitLabWorkspace creates a gitlab inbox workspace from the registry's facts", async () => {
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    const workspace = await createProviderLifecycle(ctx).ensureGitLabWorkspace("p1");
+    expect(workspace).toMatchObject({
+      kind: "gitlab",
+      name: "GitLab",
+      icon: "GL",
+      color: "#FC6D26",
+      notes: "GitLab inbox",
+      profileId: "p1",
+    });
+    expect(workspace.cwd).toBe(path.join(strideDataDir(), "gitlab-mr"));
+  });
+
+  test("the inbox of one provider is never returned for another, per profile", async () => {
+    const state = makeState();
+    const { ctx } = makeCtx(state);
+    const lifecycle = createProviderLifecycle(ctx);
+    const azure = await lifecycle.ensureAzureWorkspace();
+    const gitlab = await lifecycle.ensureGitLabWorkspace();
+    const gitlabAgain = await lifecycle.ensureGitLabWorkspace();
+    expect(gitlab.id).not.toBe(azure.id);
+    expect(gitlabAgain.id).toBe(gitlab.id);
+    expect(state.workspaces.map((ws: WorkspaceState) => ws.kind)).toEqual(["azure", "gitlab"]);
+  });
+
+  test("refreshGitLab syncs the GitLab manager with its own connections and leaves the other managers alone", async () => {
+    const state = makeState();
+    state.settings.integrations.gitlab.connections = [{ id: "gl-1" }];
+    const { ctx, azure, github, gitlab } = makeCtx(state);
+    const snapshot = { pullRequests: { x: 1 } };
+    gitlab.getSnapshot.mockReturnValue(snapshot);
+    expect(await createProviderLifecycle(ctx).refreshGitLab()).toBe(snapshot);
+    expect(gitlab.sync).toHaveBeenCalledWith(expect.objectContaining({ connections: [{ id: "gl-1" }] }));
+    expect(azure.sync).not.toHaveBeenCalled();
+    expect(github.sync).not.toHaveBeenCalled();
+  });
+
+  test("refreshGitLab re-fetches the detail of the active GitLab review workspace only", async () => {
+    const state = makeState({
+      workspaces: [
+        { id: "ws-gl", kind: "manual", profileId: "default", review: { provider: "gitlab", prKey: "gl-1:7:3" } },
+        { id: "ws-gh", kind: "manual", profileId: "default", review: { provider: "github", prKey: "gh:1" } },
+      ],
+      activeWorkspaceId: "ws-gl",
+    });
+    const { ctx, gitlab, github } = makeCtx(state);
+    await createProviderLifecycle(ctx).refreshGitLab();
+    expect(gitlab.ensurePullRequestDetail).toHaveBeenCalledWith("gl-1:7:3", expect.objectContaining({ force: true }));
+    expect(github.ensurePullRequestDetail).not.toHaveBeenCalled();
+  });
+
+  test("scheduleGitLabPolling stops without enabled connections and configures the interval otherwise", () => {
+    const state = makeState();
+    const { ctx, gitlab } = makeCtx(state);
+    const lifecycle = createProviderLifecycle(ctx);
+    lifecycle.scheduleGitLabPolling();
+    expect(gitlab.stopPolling).toHaveBeenCalledTimes(1);
+    state.settings.integrations.gitlab.connections = [
+      { id: "a", enabled: true, pollSeconds: 90 },
+      { id: "b", enabled: false },
+    ];
+    lifecycle.scheduleGitLabPolling();
+    expect(gitlab.configurePolling).toHaveBeenCalledWith(90_000, expect.any(Function));
+  });
+
+  describe("detaching attached reviews from terminal merge requests", () => {
+    const attached = () =>
+      makeState({
+        workspaces: [
+          {
+            id: "ws-attached",
+            name: "orders",
+            kind: "terminal",
+            profileId: "default",
+            panels: [],
+            review: {
+              provider: "gitlab",
+              prKey: "gl-1:7:3",
+              checkout: { mode: "linked-existing-workspace", rootPath: "/w", cacheRepoPath: "" },
+            },
+          },
+        ],
+      });
+
+    test.each([
+      ["merged", true],
+      ["closed", true],
+      ["opened", false],
+      ["locked", false],
+      ["", false],
+    ])("GitLab state %j -> detached: %s", async (glState, detached) => {
+      const state = attached();
+      const { ctx, gitlab, gitlabReviewStore } = makeCtx(state);
+      gitlab.getSnapshot.mockReturnValue({ pullRequests: { "gl-1:7:3": { pullRequest: { state: glState } } } });
+      await createProviderLifecycle(ctx).refreshGitLab();
+      expect(state.workspaces[0].review === null).toBe(detached);
+      expect(gitlabReviewStore.upsertTrackedPullRequest).toHaveBeenCalledTimes(detached ? 1 : 0);
+    });
+
+    test("an absent summary is never terminal", async () => {
+      const state = attached();
+      const { ctx } = makeCtx(state);
+      await createProviderLifecycle(ctx).refreshGitLab();
+      expect(state.workspaces[0].review).not.toBeNull();
+    });
   });
 });

@@ -76,6 +76,7 @@ describe("preload Jira failure envelope", () => {
       ["startTask", "task:start"],
       ["azureQuickFixCreate", "azure:quickfix:create"],
       ["githubQuickFixCreate", "github:quickfix:create"],
+      ["gitlabQuickFixCreate", "gitlab:quickfix:create"],
     ] as const) {
       invoke.mockResolvedValueOnce({ [JIRA_IPC_FAILURE_MARKER]: 1, message: "Sign in again.", code: "auth-expired" });
       const error = (await exposed[method]({}).catch((cause: unknown) => cause)) as {

@@ -449,6 +449,43 @@ describe("buildWorkspaceCards", () => {
   });
 });
 
+describe("buildWorkspaceCards GitLab", () => {
+  test("gitlab inbox and managed merge-request worktrees render through the registry", () => {
+    const [inbox, review, unknown] = buildWorkspaceCards({
+      workspaces: [
+        { id: "gl", name: "GitLab", kind: "gitlab", icon: "GL", cwd: "", panels: [] } as unknown as WorkspaceState,
+        {
+          id: "mr-1",
+          name: "project !7",
+          kind: "terminal",
+          panels: [{ id: "shell", title: "", command: "" }],
+          review: {
+            provider: "gitlab",
+            pullRequest: { title: "Fix" },
+            checkout: { mode: "managed-worktree", rootPath: "", cacheRepoPath: "" },
+          },
+        } as unknown as WorkspaceState,
+        {
+          id: "x-1",
+          name: "other",
+          kind: "terminal",
+          panels: [{ id: "shell", title: "", command: "" }],
+          review: { provider: "bitbucket", checkout: { mode: "managed-worktree", rootPath: "", cacheRepoPath: "" } },
+        } as unknown as WorkspaceState,
+      ],
+      activeWorkspaceId: "gl",
+      getGitSnapshot: () => ({ branch: "feature", dirty: false, dirtyCount: 0 }) as never,
+      getWorkspaceAttention: () => null,
+    });
+
+    expect(inbox.summary).toBe("GitLab inbox");
+    expect(review.depth).toBe(1);
+    expect(review.summary).toBe("GitLab review · feature");
+    // An unknown provider is not treated as a managed review child (and never as Azure).
+    expect(unknown.depth).toBe(0);
+  });
+});
+
 describe("buildWorkspaceCards groups", () => {
   const base = { color: "#fff", icon: "x", profileId: "default", panels: [] };
   const build = (workspaces: unknown[], activeWorkspaceId = "") =>

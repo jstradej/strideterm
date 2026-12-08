@@ -1,0 +1,10 @@
+{
+  "_source": "https://docs.gitlab.com/api/metadata/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "GET /version is documented together with /metadata on this page.",
+  "data": {
+    "version": "17.9.2",
+    "revision": "1a2b3c4d"
+  }
+}

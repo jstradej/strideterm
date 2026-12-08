@@ -21,10 +21,12 @@ const getGitSnapshot = vi.fn(() => ({ aheadCount: 1, behindCount: 1 }));
 // button is enabled unless a test overrides it.
 const gitCompareBranch = vi.fn(async () => ({ ok: true, aheadCount: 0, behindCount: 1 }));
 const getJiraIssue = vi.fn();
+const gitlabReviewDecision = vi.fn();
 
 vi.mock("../../../stores/app.js", () => ({
   useAppStore: () => ({
     azureVote,
+    gitlabReviewDecision,
     rebaseReviewCheckout,
     pushReviewCheckout,
     getGitSnapshot,
@@ -43,9 +45,10 @@ const PULL_REQUEST = {
   mergeStatus: "succeeded",
 };
 
-function mountTab() {
+function mountTab(overrides: Record<string, unknown> = {}) {
   return mount(ReviewSummaryTab, {
     props: {
+      provider: "azure-devops",
       detail: { role: "reviewer", author: { displayName: "Alice" } },
       pullRequest: PULL_REQUEST,
       reviewers: [{ displayName: "Bob", vote: 0, isRequired: true }],
@@ -60,6 +63,7 @@ function mountTab() {
           status: "Open",
         },
       ],
+      ...overrides,
     },
   });
 }
@@ -301,5 +305,164 @@ describe("ReviewSummaryTab — rebase-on-target uses the PR target compare, not 
 
     const rebaseBtn = wrapper.findAll("button").find((b) => b.text().includes("Rebase"))!;
     expect(rebaseBtn.attributes("disabled")).toBeUndefined();
+  });
+});
+
+const GITLAB_DETAIL = {
+  role: "reviewer",
+  author: { displayName: "Alice" },
+  state: "opened",
+  headSha: "abc123def456",
+  reviewerSummary: { myState: "pending" },
+  capabilities: { requestChanges: "yes", approvalState: "yes" },
+  approvals: { approvedBy: [{ username: "carol", name: "Carol" }], approved: false, required: 2 },
+  reviewers: [{ username: "bob", name: "Bob", reviewState: "unreviewed" }],
+  mergeReadiness: { state: "blocked", reason: "More approvals are required" },
+  hasConflicts: false,
+};
+
+function mountGitLab(detail: Record<string, unknown> = {}) {
+  return mountTab({
+    provider: "gitlab",
+    detail: { ...GITLAB_DETAIL, ...detail },
+    pullRequest: { ...PULL_REQUEST, headSha: "abc123def456" },
+    reviewers: [],
+  });
+}
+
+const buttonLabels = (wrapper: ReturnType<typeof mountTab>) => wrapper.findAll("button").map((b) => b.text());
+
+describe("ReviewSummaryTab — each provider calls its own decision action", () => {
+  beforeEach(() => {
+    gitlabReviewDecision.mockReset();
+  });
+
+  test("GitLab shows its approval block, never the Azure votes, and Approve calls gitlabReviewDecision with the head sha", async () => {
+    gitlabReviewDecision.mockResolvedValueOnce(undefined);
+    const wrapper = mountGitLab();
+    const labels = buttonLabels(wrapper);
+    expect(labels).toContain("Approve");
+    expect(labels).not.toContain("Approve with suggestions");
+    expect(labels).not.toContain("Wait");
+    expect(labels).not.toContain("Reject");
+    expect(labels).not.toContain("Clear vote");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "Approve")!
+      .trigger("click");
+    await flushPromises();
+    expect(gitlabReviewDecision).toHaveBeenCalledWith("pr-1", "approve", "abc123def456");
+    expect(azureVote).not.toHaveBeenCalled();
+  });
+
+  test("GitLab tooltips of the checkout actions say merge request, Azure keeps pull request", () => {
+    const titles = (wrapper: ReturnType<typeof mountTab>) =>
+      wrapper
+        .findAll("button")
+        .map((b) => b.attributes("title") || "")
+        .join(" | ");
+    const gitlab = titles(mountGitLab());
+    expect(gitlab).toContain("source branch of the merge request");
+    expect(gitlab).not.toContain("pull request");
+    expect(titles(mountTab())).toContain("source branch of the pull request");
+  });
+
+  test("GitLab lists each approval rule with its progress and approvers, and nothing when GitLab sent none", () => {
+    const wrapper = mountGitLab({
+      approvals: {
+        approvedBy: [],
+        approved: false,
+        required: 3,
+        rules: [
+          {
+            id: 1,
+            name: "Security team",
+            approvalsRequired: 2,
+            approved: false,
+            approvedBy: [{ username: "bob", name: "Bob Example" }],
+            eligibleApprovers: [{ username: "carol" }],
+          },
+          { id: 2, name: "All Members", approvalsRequired: 1, approved: true, approvedBy: [{ username: "dave" }] },
+        ],
+      },
+    });
+    const rows = wrapper.findAll('[data-testid="gitlab-approval-rules"] li');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain("Security team");
+    expect(rows[0].text()).toContain("1 of 2 required");
+    expect(rows[0].text()).toContain("Approved by Bob Example");
+    expect(rows[0].text()).toContain("Can approve: carol");
+    expect(rows[1].text()).toContain("1 of 1 required");
+    expect(mountGitLab().find('[data-testid="gitlab-approval-rules"]').exists()).toBe(false);
+  });
+
+  test("GitLab shows Revoke approval once I approved, and it calls unapprove", async () => {
+    gitlabReviewDecision.mockResolvedValueOnce(undefined);
+    const wrapper = mountGitLab({ reviewerSummary: { myState: "approved" } });
+    expect(buttonLabels(wrapper)).not.toContain("Approve");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "Revoke approval")!
+      .trigger("click");
+    await flushPromises();
+    expect(gitlabReviewDecision).toHaveBeenCalledWith("pr-1", "unapprove", "abc123def456");
+  });
+
+  test("Request changes and Mark as reviewed appear only when the connection supports them", async () => {
+    gitlabReviewDecision.mockResolvedValue(undefined);
+    const supported = mountGitLab();
+    expect(buttonLabels(supported)).toEqual(expect.arrayContaining(["Request changes", "Mark as reviewed"]));
+    await supported
+      .findAll("button")
+      .find((b) => b.text() === "Request changes")!
+      .trigger("click");
+    await flushPromises();
+    expect(gitlabReviewDecision).toHaveBeenCalledWith("pr-1", "request_changes", "abc123def456");
+
+    for (const requestChanges of ["unknown", "no"]) {
+      const wrapper = mountGitLab({ capabilities: { requestChanges } });
+      expect(buttonLabels(wrapper)).not.toContain("Request changes");
+      expect(buttonLabels(wrapper)).not.toContain("Mark as reviewed");
+    }
+  });
+
+  test("a failing GitLab decision is surfaced as a toast and the button is usable again", async () => {
+    gitlabReviewDecision.mockRejectedValueOnce(new Error("sha mismatch"));
+    const wrapper = mountGitLab();
+    const approve = wrapper.findAll("button").find((b) => b.text() === "Approve")!;
+    await approve.trigger("click");
+    await flushPromises();
+    const notifications = useNotificationStore();
+    expect(notifications.sessions[0].events[0].title).toBe("Approve failed");
+    expect(approve.attributes("disabled")).toBeUndefined();
+  });
+
+  test("GitLab approval rules are read only and a closed merge request cannot be decided", () => {
+    const wrapper = mountGitLab();
+    expect(wrapper.get("[data-testid=gitlab-approval-state]").text()).toContain("1 of 2 required");
+    expect(wrapper.get("[data-testid=gitlab-reviewers]").text()).toContain("Carol");
+    const closed = mountGitLab({ state: "merged" });
+    expect(
+      closed
+        .findAll("button")
+        .find((b) => b.text() === "Approve")!
+        .attributes("disabled"),
+    ).toBeDefined();
+    const noSha = mountTab({ provider: "gitlab", detail: { ...GITLAB_DETAIL, headSha: "" }, reviewers: [] });
+    expect(
+      noSha
+        .findAll("button")
+        .find((b) => b.text() === "Approve")!
+        .attributes("disabled"),
+    ).toBeDefined();
+  });
+
+  test("GitHub keeps the buttons it always had, and an unknown provider gets no decision buttons at all", () => {
+    const github = mountTab({ provider: "github" });
+    expect(buttonLabels(github)).toContain("Approve with suggestions");
+    expect(github.text()).not.toContain("Azure DevOps does not allow");
+    const unknown = mountTab({ provider: "bitbucket" });
+    expect(buttonLabels(unknown)).not.toContain("Approve");
+    expect(unknown.text()).toContain("not available");
   });
 });

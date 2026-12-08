@@ -1,4 +1,14 @@
 import path from "node:path";
+import { REVIEW_PROVIDER_IDS, REVIEW_PROVIDERS, requireReviewProvider } from "../shared/review-providers.js";
+import type { GitLabThread } from "../shared/gitlab-types.js";
+
+/** "Azure DevOps / GitHub / GitLab": the provider names for agent-facing text, from the registry. */
+export const REVIEW_PROVIDER_LABELS_TEXT = REVIEW_PROVIDER_IDS.map((id) => REVIEW_PROVIDERS[id].label).join(" / ");
+
+/** `#12` for pull requests, `!12` for GitLab merge requests; the reference an agent and a user both recognise. */
+export function pullRequestReference(provider: unknown, id: unknown): string {
+  return `${requireReviewProvider(provider).prIdPrefix}${id}`;
+}
 
 interface ReviewAuthor {
   id?: string;
@@ -124,6 +134,36 @@ function safeSegment(value: unknown, fallback = "unknown"): string {
   return normalized || fallback;
 }
 
+/**
+ * A GitLab discussion in the shape `syncPullRequest` imports (the Azure-style thread the bridge stores and
+ * the agent reads): the discussion id stays an opaque string, `n/a` (a non-resolvable overview comment) counts
+ * as an active thread like Azure's `unknown`, and the line range becomes `lineStart`/`lineEnd`.
+ * System notes are not threads (they belong to the timeline) and are never passed in.
+ */
+export function gitlabThreadToBridgeThread(thread: GitLabThread): ReviewThread {
+  const start = thread.lineRange?.startLine ?? thread.line;
+  const end = thread.lineRange?.endLine ?? thread.line;
+  const comments = thread.comments.filter((comment) => !comment.system);
+  return {
+    id: thread.id,
+    status: thread.status === "n/a" ? "unknown" : thread.status,
+    filePath: thread.filePath || "",
+    lineStart: Number.isInteger(start) ? (start as number) : null,
+    lineEnd: Number.isInteger(end) ? (end as number) : null,
+    publishedDate: comments[0]?.createdAt || null,
+    lastUpdatedDate: comments.at(-1)?.updatedAt || comments.at(-1)?.createdAt || null,
+    comments: comments.map((comment, index) => ({
+      id: comment.id,
+      parentCommentId: index === 0 ? 0 : Number(comments[0].id) || 0,
+      content: comment.body,
+      publishedDate: comment.createdAt || null,
+      lastUpdatedDate: comment.updatedAt || comment.createdAt || null,
+      commentType: "text",
+      author: { id: comment.authorUsername || "", displayName: comment.author, uniqueName: comment.authorUsername },
+    })),
+  };
+}
+
 export function collapseText(value: unknown): string {
   return String(value || "")
     .replaceAll(/\s+/g, " ")
@@ -161,7 +201,7 @@ export function buildCommentSummary(thread: ReviewThread): string {
         Date.parse(right?.lastUpdatedDate || right?.publishedDate || "") -
         Date.parse(left?.lastUpdatedDate || left?.publishedDate || ""),
     )[0];
-  return collapseText(latestComment?.content || "") || "Reviewer feedback imported from Azure DevOps.";
+  return collapseText(latestComment?.content || "") || "Reviewer feedback imported from the pull request provider.";
 }
 
 export function toThreadExport(thread: ReviewThread): {
@@ -212,7 +252,8 @@ export function buildPrExportDir(rootPath: string, summary: PrExportSummary): st
   return path.join(
     rootPath,
     "exports",
-    safeSegment(summary.provider || "azure-devops"),
+    // An unknown provider is an error: a missing one used to land in the Azure DevOps export directory.
+    safeSegment(requireReviewProvider(summary.provider).id),
     safeSegment(summary.connectionId || "connection"),
     safeSegment(summary.repository?.id || summary.repository?.name || "repository"),
     `pr-${safeSegment(summary.pullRequest?.id || "unknown")}`,
@@ -243,7 +284,8 @@ export function buildLocalCommentSummary(body: unknown): string {
 
 function buildThreadMarkdown(thread: ReviewThread): string {
   const headerParts = [
-    `Thread #${thread.id}`,
+    // GitLab discussion ids are opaque strings, not numbers.
+    `Thread ${typeof thread.id === "string" && !/^\d+$/u.test(thread.id) ? thread.id : `#${thread.id}`}`,
     thread.status ? `[${thread.status}]` : "",
     thread.filePath ? `${thread.filePath}${thread.lineStart ? `:${thread.lineStart}` : ""}` : "",
   ].filter(Boolean);
@@ -267,7 +309,7 @@ export function buildBriefMarkdown(context: BriefContext): string {
     "",
     `- Provider: ${context.provider}`,
     `- PR Key: ${context.prKey}`,
-    `- PR: #${context.pullRequest.id} ${context.pullRequest.title}`,
+    `- ${requireReviewProvider(context.provider).prNounShort}: ${pullRequestReference(context.provider, context.pullRequest.id)} ${collapseText(context.pullRequest.title)}`,
     `- Repository: ${context.repository.name || context.repository.id}`,
     `- Source -> Target: ${context.pullRequest.sourceRefName} -> ${context.pullRequest.targetRefName}`,
     `- Last Imported: ${context.lastImportedAt || ""}`,
@@ -307,7 +349,7 @@ export function buildBriefMarkdown(context: BriefContext): string {
 
   lines.push("", "## Changed Files", "");
   if (!context.changedFiles.length) {
-    lines.push("No Azure diff metadata imported yet.");
+    lines.push("No diff metadata imported yet.");
   } else {
     for (const file of context.changedFiles) {
       lines.push(`- ${file.changeType || "edit"} ${file.path || ""}`.trim());
@@ -384,8 +426,7 @@ export function buildAgentInstructions(context: AgentInstructionsContext): {
   env: Record<string, string>;
 } {
   return {
-    purpose:
-      "Read review comments, prepare draft answers, create follow-up draft comments when needed, and never call the pull request provider (Azure DevOps / GitHub) directly.",
+    purpose: `Read review comments, prepare draft answers, create follow-up draft comments when needed, and never call the pull request provider (${REVIEW_PROVIDER_LABELS_TEXT}) directly.`,
     mcp: {
       mode: "embedded-review-tab",
       tools: [
@@ -406,7 +447,7 @@ export function buildAgentInstructions(context: AgentInstructionsContext): {
       "If a follow-up is needed and no imported comment exists for it, create a draft comment in the bridge. Always provide filePath and lineNumber so the comment is anchored to the code. Create one comment per finding — never combine multiple findings into a single comment.",
       "Prepare or refine a draft response for each active comment.",
       "Clean up after yourself: rewrite a draft comment that came out wrong with update_review_comment, and drop one that turned out to be wrong or duplicated with delete_review_comment, instead of leaving it for the user to remove by hand.",
-      "Do not post to the pull request provider (Azure DevOps / GitHub) directly; save drafts to the bridge and queue them for publishing.",
+      `Do not post to the pull request provider (${REVIEW_PROVIDER_LABELS_TEXT}) directly; save drafts to the bridge and queue them for publishing.`,
       "Queue a draft for sync only when the response is ready for review or publishing.",
     ],
     naturalPrompts: [
@@ -426,7 +467,7 @@ export function buildAgentInstructions(context: AgentInstructionsContext): {
       cli: context.cliPath || "",
     },
     env: {
-      STRIDETERM_REVIEW_PROVIDER: context.provider || "azure-devops",
+      STRIDETERM_REVIEW_PROVIDER: requireReviewProvider(context.provider).id,
       STRIDETERM_REVIEW_PR_KEY: context.prKey || "",
       STRIDETERM_REVIEW_ROOT: context.rootPath || "",
       STRIDETERM_REVIEW_DB: context.databasePath || "",

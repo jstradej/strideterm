@@ -25,6 +25,10 @@ export const reviewGitOperationKindSchema = z.enum([
   "force-push",
   "push-and-publish",
   "force-push-and-publish",
+  /** GitLab "Send as review" (draft notes → one bulk publication → optional approve) and its recovery. A person's action only. */
+  "submit-review",
+  "finish-review",
+  "discard-review",
   "stage",
   "unstage",
   "commit",
@@ -32,6 +36,20 @@ export const reviewGitOperationKindSchema = z.enum([
   "skip",
   "abort",
 ]);
+/** Options of the GitLab review operations (`submit-review`: decision + expected SHA + note; finish / discard: the journalled operation id). */
+export const reviewGitReviewInputSchema = z
+  .object({
+    decision: z.enum(["none", "approve", "request_changes", "reviewed"]).optional(),
+    expectedSha: z.string().trim().max(100).optional(),
+    note: z.string().max(20_000).optional(),
+    operationId: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict();
+export type ReviewGitReviewInput = z.infer<typeof reviewGitReviewInputSchema>;
+
+/** The kinds of the GitLab review flow; never available to an agent. */
+export const REVIEW_GIT_REVIEW_KINDS = ["submit-review", "finish-review", "discard-review"] as const;
+
 export type ReviewGitOperationKind = z.infer<typeof reviewGitOperationKindSchema>;
 
 const proposalFactValueSchema = z.union([

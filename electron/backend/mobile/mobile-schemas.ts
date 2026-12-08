@@ -24,6 +24,7 @@
  * separated.
  */
 import { z } from "zod";
+import { REVIEW_PROVIDER_IDS } from "../../shared/review-providers.js";
 import type { MobileCommandType } from "../../shared/types/notifications.js";
 
 // ---------------------------------------------------------------------------
@@ -263,8 +264,11 @@ export const NotificationAcknowledgePayloadSchema = z.object({
 });
 export type NotificationAcknowledgePayload = z.infer<typeof NotificationAcknowledgePayloadSchema>;
 
+/** Mirrors `MobileNotificationFeature`; `review-provider-gitlab-v1` gates every GitLab event and `review.start`. */
+export const MOBILE_NOTIFICATION_FEATURES = ["review-comment-target-v1", "review-provider-gitlab-v1"] as const;
+
 export const NotificationFeaturesPayloadSchema = z.object({
-  supportedFeatures: z.array(z.enum(["review-comment-target-v1"])),
+  supportedFeatures: z.array(z.enum(MOBILE_NOTIFICATION_FEATURES)),
 });
 export type NotificationFeaturesPayload = z.infer<typeof NotificationFeaturesPayloadSchema>;
 
@@ -350,7 +354,7 @@ export const WorkspaceStatusGetPayloadSchema = z.object({
 export type WorkspaceStatusGetPayload = z.infer<typeof WorkspaceStatusGetPayloadSchema>;
 
 export const ReviewStartPayloadSchema = z.object({
-  provider: z.enum(["azure-devops", "github"]),
+  provider: z.enum(REVIEW_PROVIDER_IDS),
   prKey: z.string().min(1).max(500),
 });
 export type ReviewStartPayload = z.infer<typeof ReviewStartPayloadSchema>;
@@ -577,15 +581,22 @@ export const NotificationPayloadSchema = z.object({
   prompt: z.string().max(500).optional(),
   exitCode: z.number().int().optional(),
   durationMs: z.number().int().min(0).optional(),
-  provider: z.enum(["azure-devops", "github"]).optional(),
+  provider: z.enum(REVIEW_PROVIDER_IDS).optional(),
   connectionId: z.string().max(200).min(1).optional(),
   reviewWorkspaceId: z.string().max(200).min(1).optional(),
   commentTarget: z
-    .object({
-      kind: z.enum(["azure-thread-comment", "github-issue-comment", "github-review-comment"]),
-      commentId: z.string().min(1).max(200),
-      threadId: z.string().min(1).max(200).optional(),
-    })
+    .union([
+      z.object({
+        kind: z.enum(["azure-thread-comment", "github-issue-comment", "github-review-comment"]),
+        commentId: z.string().min(1).max(200),
+        threadId: z.string().min(1).max(200).optional(),
+      }),
+      z.object({
+        kind: z.enum(["gitlab-discussion-note", "gitlab-overview-note"]),
+        discussionId: z.string().min(1).max(200),
+        noteId: z.string().min(1).max(200),
+      }),
+    ])
     .optional(),
   prKey: z.string().min(1).max(500).optional(),
   draftState: z.enum(["draft", "ready"]).optional(),
@@ -1341,7 +1352,7 @@ export const MobileDeviceRecordSchema = z.object({
   remoteUiPaused: z.boolean().default(false),
   notificationFilter: MobileNotificationFilterSchema,
   /** Optional on old records; absent means no opt-in for notification payload extensions. */
-  notificationFeatures: z.array(z.enum(["review-comment-target-v1"])).default([]),
+  notificationFeatures: z.array(z.enum(MOBILE_NOTIFICATION_FEATURES)).default([]),
   /**
    * The invitation this device claimed, and the server's digest of the grants that invitation
    * approved (review 3 §P0.1).

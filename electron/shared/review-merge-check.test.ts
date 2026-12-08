@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mapAzureConflicts, parseMergeTreeConflicts } from "./review-merge-check.js";
+import { gitlabServerHasConflicts, mapAzureConflicts, parseMergeTreeConflicts } from "./review-merge-check.js";
 
 describe("parseMergeTreeConflicts", () => {
   test("drops the tree id, keeps each conflicted path once", () => {
@@ -27,5 +27,22 @@ describe("mapAzureConflicts", () => {
       { path: "pom.xml", type: "editEdit" },
       { path: "streams/docker-compose-streams.yml", type: "editEdit" },
     ]);
+  });
+});
+
+describe("gitlabServerHasConflicts", () => {
+  test.each([
+    [{ hasConflicts: true }, true],
+    [{ detailedMergeStatus: "conflict" }, true],
+    [{ hasConflicts: true, detailedMergeStatus: "mergeable" }, true],
+    [{ hasConflicts: false, detailedMergeStatus: "mergeable" }, false],
+    [{ detailedMergeStatus: "need_rebase" }, false],
+    [{ detailedMergeStatus: "checking" }, false],
+    [{ detailedMergeStatus: "unchecked" }, false],
+    [{}, false],
+    [null, false],
+    [undefined, false],
+  ])("%j -> %s", (mr, expected) => {
+    expect(gitlabServerHasConflicts(mr)).toBe(expected);
   });
 });

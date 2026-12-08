@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import path from "node:path";
+import { reviewProviderInfo } from "../shared/review-providers.js";
 import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -18,6 +19,7 @@ import { reportGitReadProgress, timedGitRead } from "./git-read-progress.js";
 import {
   authHeaderConfigKeys,
   connectionGitAuthScopes,
+  fallbackGitLogin,
   createGitConfigEnvProbe,
   encodeAuthHeader,
   gitAuthEnvironment,
@@ -608,7 +610,14 @@ export class GitManager extends EventEmitter {
     if (!token) return null;
     const scopes = connectionGitAuthScopes(connection);
     if (!scopes.length) return null;
-    return { login: String(connection.login || connection.currentUserLogin || "x-access-token"), token, scopes };
+    // Per provider (registry): GitLab takes any non-empty user, so its fallback is `oauth2`, never GitHub's
+    // `x-access-token` or the web username. A connection without a provider is a legacy GitHub / Azure one.
+    const providerInfo = reviewProviderInfo(connection.provider);
+    const fromCurrentUser = providerInfo?.gitLoginFromCurrentUser ?? true;
+    const login = String(
+      connection.login || (fromCurrentUser ? connection.currentUserLogin : "") || fallbackGitLogin(connection.provider),
+    );
+    return { login, token, scopes };
   }
 
   private authLongpathsArgs(): string[] {

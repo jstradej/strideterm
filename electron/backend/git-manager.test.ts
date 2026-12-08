@@ -1575,6 +1575,55 @@ describe("GitManager", () => {
     expect(extractAuthCredentials(execGitImpl)).toBe("x-access-token:some-token");
   });
 
+  test("execAuthGit for a GitLab connection logs in as oauth2 and scopes the header to the connection's own origin", async () => {
+    const { root } = await createGitFixture();
+    const execGitImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+    const manager = new GitManager({
+      execGitImpl,
+      credentialStore: { getSecret: () => "glpat-token" },
+      gitVersionImpl: GIT_NEW,
+    });
+
+    await manager.execAuthGit(root, ["fetch"], {
+      // currentUserLogin is the web username; it is not what GitLab git auth is sent.
+      connection: {
+        provider: "gitlab",
+        tokenRef: "cred:gl-1",
+        hostUrl: "https://git.corp.example/gitlab",
+        currentUserLogin: "jdoe",
+      },
+    });
+
+    const [, args, options] = execGitImpl.mock.calls[0] as [string, string[], { env?: Record<string, string> }];
+    expect(args.some((a) => a.includes("extraheader") || a.includes("glpat"))).toBe(false);
+    expect(options.env?.GIT_CONFIG_COUNT).toBe("1");
+    expect(options.env?.GIT_CONFIG_KEY_0).toBe("http.https://git.corp.example/.extraheader");
+    expect(decodeAuthHeader(options.env!.GIT_CONFIG_VALUE_0)).toBe("oauth2:glpat-token");
+  });
+
+  test("execAuthGit for a GitLab connection keeps an explicit login, and sends no token without a valid host", async () => {
+    const { root } = await createGitFixture();
+    const execGitImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+    const manager = new GitManager({
+      execGitImpl,
+      credentialStore: { getSecret: () => "glpat-token" },
+      gitVersionImpl: GIT_NEW,
+    });
+
+    await manager.execAuthGit(root, ["fetch"], {
+      connection: { provider: "gitlab", tokenRef: "cred:gl-1", hostUrl: "https://gitlab.com", login: "robot" },
+    });
+    const [, , first] = execGitImpl.mock.calls[0] as [string, string[], { env?: Record<string, string> }];
+    expect(decodeAuthHeader(first.env!.GIT_CONFIG_VALUE_0)).toBe("robot:glpat-token");
+
+    execGitImpl.mockClear();
+    await manager.execAuthGit(root, ["fetch"], { connection: { provider: "gitlab", tokenRef: "cred:gl-1" } });
+    const [, args, options] = execGitImpl.mock.calls[0] as [string, string[], { env?: Record<string, string> }?];
+    // No host to scope the token to: plain git, no GitHub default, no token anywhere.
+    expect(JSON.stringify([args, options?.env?.GIT_CONFIG_VALUE_0])).not.toContain("glpat-token");
+    expect(options?.env?.GIT_CONFIG_KEY_0).toBeUndefined();
+  });
+
   test("execAuthGit on git >= 2.31 keeps the token out of argv and passes it via GIT_CONFIG_* env", async () => {
     const { root } = await createGitFixture();
     const execGitImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });

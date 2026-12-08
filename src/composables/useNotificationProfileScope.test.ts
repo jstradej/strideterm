@@ -81,6 +81,24 @@ describe("resolveEventProfileId", () => {
     expect(idGh).toBe("profile-a");
   });
 
+  it("resolves a GitLab connection through integrations.gitlab and never through Azure's list", () => {
+    const withGitLab = {
+      appState: {
+        workspaces: [],
+        settings: {
+          integrations: {
+            azureDevops: { connections: [{ id: "shared-id", profileId: "profile-az" }] },
+            gitlab: { connections: [{ id: "gl-1", profileId: "profile-gl" }] },
+          },
+        },
+      },
+    };
+    expect(resolveEventProfileId({ connectionId: "gl-1" }, "gitlab", withGitLab)).toBe("profile-gl");
+    expect(resolveEventProfileId({ connectionId: "shared-id" }, "gitlab", withGitLab)).toBe("");
+    // An unknown provider owns nothing: the event is dropped by the caller, not routed to Azure.
+    expect(resolveEventProfileId({ connectionId: "shared-id" }, "bitbucket", withGitLab)).toBe("");
+  });
+
   it("returns '' when nothing identifies an owner", () => {
     const id = resolveEventProfileId({ connectionId: "unknown" }, "github", payload);
     expect(id).toBe("");

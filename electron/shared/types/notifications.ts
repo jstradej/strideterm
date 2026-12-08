@@ -52,10 +52,10 @@ export type MobileCommandType =
 
 /** Priority bucket for mobile push delivery — see plan §7. */
 export type ExternalNotificationPriority = "high" | "normal" | "low";
-export type MobileReviewProvider = "azure-devops" | "github";
+export type MobileReviewProvider = "azure-devops" | "github" | "gitlab";
 export type MobilePullRequestDraftState = "draft" | "ready";
 export type MobileReviewLaunchStatus = "started" | "failed";
-export type MobileNotificationFeature = "review-comment-target-v1";
+export type MobileNotificationFeature = "review-comment-target-v1" | "review-provider-gitlab-v1";
 
 /**
  * Transport-neutral notification event (plan §10.1). Created once by the

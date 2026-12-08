@@ -1,5 +1,6 @@
 import { computed } from "vue";
 import { useAppStore } from "../stores/app.js";
+import { reviewProviderInfo } from "../../electron/shared/review-providers.js";
 
 /**
  * Profile-scoping helpers for the notification center.
@@ -44,7 +45,7 @@ export function resolveSessionProfileId(
  */
 export function resolveEventProfileId(ev: AnyApi, provider: string, payload: AnyApi): string {
   // Backend-stamped profileId is authoritative. The PR summary builders
-  // (azure-devops-pr-summary, github-pr-summary) pull it from the owning
+  // (azure-devops-pr-summary, github-pr-summary, gitlab-pr-summary) pull it from the owning
   // connection, so it survives even when the review/existing workspace
   // hasn't been created yet (or was just deleted).
   const stamped = ev?.profileId;
@@ -58,10 +59,9 @@ export function resolveEventProfileId(ev: AnyApi, provider: string, payload: Any
   const connectionId = ev?.connectionId || "";
   if (connectionId) {
     const settings = payload?.appState?.settings as AnyApi;
-    const conns: AnyApi[] =
-      provider === "github"
-        ? settings?.integrations?.github?.connections || []
-        : settings?.integrations?.azureDevops?.connections || [];
+    // An unknown provider owns no connection: no owner is resolved and the caller drops the event.
+    const info = reviewProviderInfo(provider);
+    const conns: AnyApi[] = (info && settings?.integrations?.[info.settingsKey]?.connections) || [];
     const conn = conns.find((c: AnyApi) => c.id === connectionId);
     if (conn) return conn.profileId || "default";
   }

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { REVIEW_PROVIDER_IDS, REVIEW_PROVIDERS } from "../shared/review-providers.js";
 import {
   REMOTE_CAPABILITIES,
   REMOTE_STATE_PROTOCOL,
+  STATE_PAYLOAD_KEYS,
+  buildCoreRevisions,
   buildProviderCoreSummary,
   buildRemoteCore,
   buildResourceDetail,
@@ -1132,5 +1135,150 @@ describe("buildRemoteCore: long operations", () => {
 
   test("the operations key is a known payload key, not a stray one", () => {
     expect(strayStatePayloadKeys({ ...fullPayload(), operations: { running: [], lastResults: [] } })).toEqual([]);
+  });
+});
+
+/**
+ * Every provider in the registry must be wired through the remote core. A provider added to
+ * REVIEW_PROVIDERS without its resource keys, profile check, token strip or payload key fails here
+ * instead of failing open on a phone (plan §10, §12.3).
+ */
+describe.each(REVIEW_PROVIDER_IDS)("remote core wiring for review provider %s", (provider) => {
+  const info = REVIEW_PROVIDERS[provider];
+  const mine = { prKey: "c1:7:1", connectionId: "c1", profileId: "p1", threads: ["HEAVY-THREAD"] };
+  const theirs = { prKey: "c2:8:2", connectionId: "c2", profileId: "p2" };
+  function payload(): Rec {
+    return {
+      ...fullPayload(),
+      [info.payloadKey]: {
+        connections: [
+          { id: "c1", profileId: "p1" },
+          { id: "c2", profileId: "p2" },
+        ],
+        inbox: { needsMyReview: [mine, theirs], myPullRequests: [], needsAttention: [] },
+        pullRequests: { "c1:7:1": mine, "c2:8:2": theirs },
+        reviewActivity: [],
+        sync: { lastCompletedAt: "2026-12-07T10:00:00Z" },
+      },
+    };
+  }
+
+  test("the payload key is in STATE_PAYLOAD_KEYS", () => {
+    expect(STATE_PAYLOAD_KEYS.has(info.payloadKey)).toBe(true);
+  });
+
+  test("its inbox and PR resource keys are known and served", () => {
+    expect(isKnownResourceKey(info.inboxResourceKey)).toBe(true);
+    expect(isKnownResourceKey(`${info.prResourcePrefix}c1:7:1`)).toBe(true);
+    expect(parseResourceKey(`${info.prResourcePrefix}c1:7:1`)).toEqual({
+      type: info.prResourcePrefix.replace(/:$/, ""),
+      id: "c1:7:1",
+    });
+    const p = payload();
+    expect(buildResourceDetail(p, "p1", info.inboxResourceKey)?.resource).toBe(info.inboxResourceKey);
+    expect(buildResourceDetail(p, "p1", `${info.prResourcePrefix}c1:7:1`)?.revision).not.toBe("");
+    expect(buildCoreRevisions(p, null)[info.inboxResourceKey]).toBe("2026-12-07T10:00:00Z|2,0,0,0");
+  });
+
+  test("the PR detail is authorised by the PR's profile only", () => {
+    const p = payload();
+    expect(resourceProfileAuthorized(p, "p1", `${info.prResourcePrefix}c1:7:1`)).toBe(true);
+    expect(resourceProfileAuthorized(p, "p1", `${info.prResourcePrefix}c2:8:2`)).toBe(false);
+    expect(resourceProfileAuthorized(p, "p2", `${info.prResourcePrefix}c1:7:1`)).toBe(false);
+    expect(resourceProfileAuthorized(p, "p1", `${info.prResourcePrefix}missing:1:1`)).toBe(false);
+    expect(resourceProfileAuthorized(p, null, `${info.prResourcePrefix}c1:7:1`)).toBe(false);
+  });
+
+  test("the inbox detail and the core summary are scoped to the profile's connections", () => {
+    const p = payload();
+    const inbox = buildResourceDetail(p, "p1", info.inboxResourceKey)!.data as Rec;
+    expect(inbox.connections.map((c: Rec) => c.id)).toEqual(["c1"]);
+    expect(inbox.inbox.needsMyReview.map((pr: Rec) => pr.prKey)).toEqual(["c1:7:1"]);
+    const core = buildRemoteCore(p, { profileId: "p1" }) as unknown as Rec;
+    expect(Object.keys(core[info.payloadKey].pullRequests)).toEqual(["c1:7:1"]);
+    expect(JSON.stringify(core[info.payloadKey])).not.toContain("HEAVY-THREAD");
+  });
+
+  test("the remote settings carry no secret for it", () => {
+    // Azure DevOps keeps its PAT in `pat`; GitHub and GitLab use `token` (GitLab's is metadata, never the secret).
+    const secretField = provider === "azure-devops" ? "pat" : "token";
+    const settings = slimRemoteSettings({
+      integrations: {
+        [info.settingsKey]: { connections: [{ id: "c1", profileId: "p1", [secretField]: "SECRET-VALUE" }] },
+      },
+    });
+    const dump = JSON.stringify(settings.integrations[info.settingsKey]);
+    expect(dump).toContain('"c1"');
+    expect(dump).not.toContain("SECRET-VALUE");
+  });
+});
+
+describe("GitLab remote core", () => {
+  test("a connection's token metadata and a stray pat never reach a remote client; no integration carries token/pat", () => {
+    const core = buildRemoteCore(
+      {
+        ...fullPayload(),
+        appState: {
+          ...fullPayload().appState,
+          settings: {
+            integrations: {
+              gitlab: {
+                enabled: true,
+                connections: [
+                  {
+                    id: "gl1",
+                    profileId: "p1",
+                    hostUrl: "https://gitlab.example",
+                    token: { scopes: ["api"], expiresAt: null, granular: false, checkedAt: "x" },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      { profileId: "p1" },
+    );
+    const integrations = (core.appState as Rec).settings.integrations as Rec;
+    for (const [name, cfg] of Object.entries(integrations)) {
+      for (const c of ((cfg as Rec)?.connections || []) as Rec[]) {
+        expect(c.token, `${name}.token`).toBeUndefined();
+        expect(c.pat, `${name}.pat`).toBeUndefined();
+      }
+    }
+    expect(integrations.gitlab.connections[0].hostUrl).toBe("https://gitlab.example");
+  });
+
+  test("the PR revision moves with a pipeline, a push, an approval or a resolved thread", () => {
+    const p = fullPayload() as Rec;
+    p.gitlab = {
+      connections: [],
+      pullRequests: {
+        "gl1:7:1": {
+          prKey: "gl1:7:1",
+          profileId: "p1",
+          lastActivityAt: "2026-12-07T10:00:00Z",
+          pullRequest: { state: "opened", headSha: "aaa", detailedMergeStatus: "mergeable" },
+          checks: [{ kind: "job", jobId: 5, state: "pending", rawStatus: "running" }],
+          threads: [{ id: "d1", status: "active", comments: [{ id: "n1" }] }],
+          approvals: { approvedBy: [] },
+        },
+      },
+    };
+    const key = "gitlab-pr:gl1:7:1";
+    const base = resourceRevision(p, key);
+    expect(base).not.toBe("");
+    const mutate = (fn: (e: Rec) => void): string => {
+      const copy = JSON.parse(JSON.stringify(p)) as Rec;
+      fn(copy.gitlab.pullRequests["gl1:7:1"]);
+      return resourceRevision(copy, key);
+    };
+    expect(mutate((e) => (e.checks[0].state = "success"))).not.toBe(base);
+    expect(mutate((e) => (e.checks[0].rawStatus = "manual"))).not.toBe(base);
+    expect(mutate((e) => (e.pullRequest.headSha = "bbb"))).not.toBe(base);
+    expect(mutate((e) => (e.pullRequest.detailedMergeStatus = "conflict"))).not.toBe(base);
+    expect(mutate((e) => e.approvals.approvedBy.push({ username: "u" }))).not.toBe(base);
+    expect(mutate((e) => (e.threads[0].status = "resolved"))).not.toBe(base);
+    expect(mutate(() => undefined)).toBe(base);
   });
 });

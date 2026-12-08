@@ -19,8 +19,27 @@ import {
   collapseText,
   firstNonEmpty,
   isActiveThread,
+  REVIEW_PROVIDER_LABELS_TEXT,
   toThreadExport,
 } from "./review-bridge-format.js";
+import { requireReviewProvider } from "../shared/review-providers.js";
+import { isGitLabDraftAnchor } from "../shared/review-draft-anchor.js";
+
+/**
+ * A remote thread id: a number for Azure DevOps and GitHub, GitLab's opaque string discussion id
+ * (40 hex characters). A numeric string is a number (callers have always been allowed to pass one);
+ * a digit string too long to be a safe integer stays a string so it is never rounded.
+ */
+function normalizeThreadId(value: unknown): number | string | null {
+  if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text) return null;
+  if (/^\d+$/u.test(text) && Number.isSafeInteger(Number(text))) return Number(text);
+  return text;
+}
+
+const isThreadId = (value: unknown): boolean => normalizeThreadId(value) !== null;
 
 // SQLite rows returned by DatabaseSync are plain objects; we cast to this
 // record type throughout to avoid per-field casts.
@@ -88,6 +107,19 @@ function fromJson<T>(value: unknown, fallback: T): T {
     return fallback;
   }
 }
+
+/** One row of the durable publish journal; `payload` fields (items, decision, expected SHA, …) are spread over the columns. */
+export interface StoredPublishOperation {
+  operationId: string;
+  prKey: string;
+  kind: string;
+  state: string;
+  createdAt: string;
+  updatedAt: string;
+  [key: string]: unknown;
+}
+
+const PUBLISH_OPERATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export async function createReviewBridgeStore(rootPath: string) {
   const normalizedRoot = path.resolve(rootPath);
@@ -206,6 +238,20 @@ export async function createReviewBridgeStore(rootPath: string) {
       payload_json TEXT DEFAULT '{}',
       created_at TEXT DEFAULT NULL,
       updated_at TEXT DEFAULT NULL
+    );
+
+    -- Durable journal of provider publish operations (GitLab "Send as review" and per-item publication): the
+    -- review-git operation registry keeps records for 24 h in memory only, so what a crash must not lose
+    -- (ids of the draft notes we created, the chosen decision, the expected SHA) lives here. Additive: an
+    -- older database gets the table on its next open and nothing existing changes.
+    CREATE TABLE IF NOT EXISTS publish_operations (
+      operation_id TEXT PRIMARY KEY,
+      pr_key TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      state TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT DEFAULT '{}'
     );
   `);
 
@@ -527,6 +573,31 @@ export async function createReviewBridgeStore(rootPath: string) {
     nextDisplayIndex: db.prepare(`
       SELECT COALESCE(MAX(display_index), 0) + 1 AS next_index FROM review_comments WHERE pr_key = ?
     `),
+    upsertPublishOperation: db.prepare(`
+      INSERT INTO publish_operations (operation_id, pr_key, kind, state, created_at, updated_at, payload_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(operation_id) DO UPDATE SET
+        state = excluded.state,
+        updated_at = excluded.updated_at,
+        payload_json = excluded.payload_json
+    `),
+    selectRunningPublishOperations: db.prepare(`SELECT * FROM publish_operations WHERE state = 'running'`),
+    selectPublishOperationById: db.prepare(`SELECT * FROM publish_operations WHERE operation_id = ?`),
+    selectPublishOperationsForPr: db.prepare(`
+      SELECT * FROM publish_operations
+      WHERE pr_key = ?1 AND (
+        state != 'done'
+        OR operation_id IN (
+          SELECT operation_id FROM publish_operations
+          WHERE pr_key = ?1 AND state = 'done' ORDER BY created_at DESC, operation_id DESC LIMIT 20
+        )
+      )
+      ORDER BY created_at DESC, operation_id DESC
+    `),
+    deletePublishOperation: db.prepare(`DELETE FROM publish_operations WHERE operation_id = ?`),
+    prunePublishOperations: db.prepare(`
+      DELETE FROM publish_operations WHERE state = 'done' AND updated_at < ?
+    `),
     selectDraftsForPr: db.prepare(`
       SELECT * FROM draft_responses WHERE pr_key = ? ORDER BY updated_at DESC, draft_id DESC
     `),
@@ -590,12 +661,25 @@ export async function createReviewBridgeStore(rootPath: string) {
     }
   }
 
-  function buildDismissMissingCommentsSql(threadIds: number[]): string {
+  function buildDismissMissingCommentsSql(threadIds: Array<number | string>): string {
     return `
       UPDATE review_comments
       SET status = 'dismissed', updated_at = ?
       WHERE pr_key = ? AND remote_thread_id IS NOT NULL AND remote_thread_id NOT IN (${threadIds.map(() => "?").join(", ")})
     `;
+  }
+
+  function mapPublishOperationRow(row: SqlRow): StoredPublishOperation {
+    const payload = fromJson<Record<string, unknown>>(row.payload_json, {});
+    return {
+      ...payload,
+      operationId: row.operation_id as string,
+      prKey: row.pr_key as string,
+      kind: row.kind as string,
+      state: row.state as string,
+      createdAt: row.created_at as string,
+      updatedAt: row.updated_at as string,
+    };
   }
 
   function readContext(prKey: string) {
@@ -647,7 +731,7 @@ export async function createReviewBridgeStore(rootPath: string) {
     const comments = (statements.selectCommentsForPr.all(prKey) as SqlRow[]).map((row) => ({
       commentKey: row.comment_key,
       prKey: row.pr_key,
-      remoteThreadId: Number.isInteger(row.remote_thread_id) ? (row.remote_thread_id as number) : null,
+      remoteThreadId: isThreadId(row.remote_thread_id) ? (row.remote_thread_id as number | string) : null,
       commentKind: (row.comment_kind as string) || "answer-question",
       displayIndex: Number.isInteger(row.display_index) ? (row.display_index as number) : 0,
       title: (row.title as string) || "",
@@ -684,6 +768,9 @@ export async function createReviewBridgeStore(rootPath: string) {
       updatedAt: row.updated_at || null,
       payload: fromJson(row.payload_json, {}),
     }));
+    const publishOperations = (statements.selectPublishOperationsForPr.all(prKey) as SqlRow[]).map(
+      mapPublishOperationRow,
+    );
     const exportDir =
       prRow.export_dir ||
       buildPrExportDir(normalizedRoot, {
@@ -694,7 +781,7 @@ export async function createReviewBridgeStore(rootPath: string) {
       });
 
     const context = {
-      provider: prRow.provider || "azure-devops",
+      provider: requireReviewProvider(prRow.provider).id,
       prKey,
       databasePath,
       rootPath: normalizedRoot,
@@ -734,6 +821,7 @@ export async function createReviewBridgeStore(rootPath: string) {
       comments,
       drafts,
       syncQueue,
+      publishOperations,
     };
     return {
       ...context,
@@ -792,13 +880,14 @@ export async function createReviewBridgeStore(rootPath: string) {
   }: {
     prKey?: string;
     commentKey?: string;
-    threadId?: number | null;
+    threadId?: number | string | null;
   }): SqlRow | null {
     if (commentKey) {
       return (statements.selectCommentByKey.get(commentKey) as SqlRow) || null;
     }
-    if (prKey && Number.isInteger(Number(threadId))) {
-      return (statements.selectCommentByThread.get(prKey, Number(threadId)) as SqlRow) || null;
+    const remoteThreadId = normalizeThreadId(threadId);
+    if (prKey && remoteThreadId !== null) {
+      return (statements.selectCommentByThread.get(prKey, remoteThreadId) as SqlRow) || null;
     }
     return null;
   }
@@ -868,7 +957,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         );
         const threads = [...reviewThreads, ...issueThreads];
         const exportDir = buildPrExportDir(normalizedRoot, {
-          provider: summary.provider || "azure-devops",
+          provider: requireReviewProvider(summary.provider).id,
           connectionId: summary.connectionId,
           repository: summary.repository,
           pullRequest: summary.pullRequest,
@@ -883,7 +972,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         withTransaction(() => {
           statements.upsertPullRequest.run(
             summary.prKey,
-            summary.provider || "azure-devops",
+            requireReviewProvider(summary.provider).id,
             summary.connectionId || "",
             summary.existingWorkspaceId || "",
             summary.reviewWorkspaceId || "",
@@ -917,11 +1006,11 @@ export async function createReviewBridgeStore(rootPath: string) {
           statements.deleteThreadCommentsForPr.run(summary.prKey);
           statements.deleteThreadsForPr.run(summary.prKey);
 
-          const activeThreadIds = [];
+          const activeThreadIds: Array<number | string> = [];
           for (const thread of threads) {
             statements.insertThread.run(
               summary.prKey,
-              Number(thread.id || 0),
+              normalizeThreadId(thread.id) ?? 0,
               thread.status || "unknown",
               Number(Boolean(thread.isDeleted)),
               thread.filePath || "",
@@ -932,14 +1021,15 @@ export async function createReviewBridgeStore(rootPath: string) {
               toJson({}),
             );
 
-            if (thread.id != null) {
-              activeThreadIds.push(Number(thread.id));
+            const threadId = normalizeThreadId(thread.id);
+            if (threadId !== null) {
+              activeThreadIds.push(threadId);
             }
 
             for (const comment of thread.comments || []) {
               statements.insertThreadComment.run(
                 summary.prKey,
-                Number(thread.id || 0),
+                threadId ?? 0,
                 Number(comment.id || 0),
                 Number(comment.parentCommentId ?? 0),
                 "remote",
@@ -969,7 +1059,7 @@ export async function createReviewBridgeStore(rootPath: string) {
             statements.upsertComment.run(
               commentKey,
               summary.prKey,
-              Number(thread.id || 0),
+              threadId ?? 0,
               "answer-question",
               displayIndex,
               buildCommentTitle(thread),
@@ -1027,6 +1117,7 @@ export async function createReviewBridgeStore(rootPath: string) {
       authorAgent = "",
       threadId = null,
       autoQueue = false,
+      anchor,
     }: {
       prKey?: string;
       body?: string;
@@ -1036,8 +1127,10 @@ export async function createReviewBridgeStore(rootPath: string) {
       lineSide?: "old" | "new";
       priority?: string;
       authorAgent?: string;
-      threadId?: number | null;
+      threadId?: number | string | null;
       autoQueue?: boolean;
+      /** GitLab inline anchor pinned to a diff version (plan §5.9); anything that is not a well-formed v2 anchor is dropped. */
+      anchor?: unknown;
     } = {}) {
       ensureOpen();
       if (!prKey) {
@@ -1052,7 +1145,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         const normalizedFilePath = String(filePath || "").trim();
         const normalizedLine =
           lineNumber !== null && Number.isInteger(lineNumber) && lineNumber > 0 ? lineNumber : null;
-        const resolvedThreadId = Number.isInteger(threadId) ? threadId : null;
+        const resolvedThreadId = normalizeThreadId(threadId);
 
         // Reply to existing thread — reuse existing comment row
         if (resolvedThreadId !== null) {
@@ -1115,6 +1208,7 @@ export async function createReviewBridgeStore(rootPath: string) {
           ...(normalizedFilePath ? { filePath: normalizedFilePath } : {}),
           ...(normalizedLine ? { lineNumber: normalizedLine } : {}),
           ...(lineSide === "old" || lineSide === "new" ? { lineSide } : {}),
+          ...(isGitLabDraftAnchor(anchor) ? { anchor } : {}),
         };
 
         const locationPrefix = normalizedFilePath
@@ -1209,7 +1303,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         if (!commentRow) {
           throw new Error("Review comment was not found for this pull request.");
         }
-        if (Number.isInteger(commentRow.remote_thread_id)) {
+        if (isThreadId(commentRow.remote_thread_id)) {
           throw new Error(
             "Only a local draft comment can be edited. Use saveDraftResponse to change the draft reply on a remote thread.",
           );
@@ -1254,7 +1348,7 @@ export async function createReviewBridgeStore(rootPath: string) {
     }: {
       prKey?: string;
       commentKey?: string;
-      threadId?: number | null;
+      threadId?: number | string | null;
       body?: string;
       authorAgent?: string;
       confidence?: number | null;
@@ -1276,7 +1370,7 @@ export async function createReviewBridgeStore(rootPath: string) {
         const draftId = (existingDraft?.draft_id as string | undefined) || `${resolvedCommentKey}:draft`;
         assertNotPublishing({ draftId });
         const draftPayload = {
-          threadId: Number.isInteger(commentRow.remote_thread_id) ? commentRow.remote_thread_id : null,
+          threadId: isThreadId(commentRow.remote_thread_id) ? commentRow.remote_thread_id : null,
           source: "local-bridge",
         };
 
@@ -1305,7 +1399,7 @@ export async function createReviewBridgeStore(rootPath: string) {
       draftId = "",
       commentKey = "",
       threadId = null,
-    }: { prKey?: string; draftId?: string; commentKey?: string; threadId?: number | null } = {}) {
+    }: { prKey?: string; draftId?: string; commentKey?: string; threadId?: number | string | null } = {}) {
       ensureOpen();
       if (!prKey) {
         throw new Error("Pull request key is required.");
@@ -1359,7 +1453,7 @@ export async function createReviewBridgeStore(rootPath: string) {
     }: {
       prKey?: string;
       commentKey?: string;
-      threadId?: number | null;
+      threadId?: number | string | null;
       body?: string;
       authorAgent?: string;
       autoQueue?: boolean;
@@ -1384,7 +1478,7 @@ export async function createReviewBridgeStore(rootPath: string) {
             (statements.selectLatestDraftByComment.get(resolvedCommentKey) as SqlRow | undefined) || null;
           const canReuse = existingDraft && existingDraft.status === "draft";
           const draftId = canReuse ? existingDraft.draft_id : `${resolvedCommentKey}:reply-changes:${randomUUID()}`;
-          const resolvedThreadId = Number.isInteger(commentRow.remote_thread_id) ? commentRow.remote_thread_id : null;
+          const resolvedThreadId = isThreadId(commentRow.remote_thread_id) ? commentRow.remote_thread_id : null;
           const draftPayload = { threadId: resolvedThreadId, source: "reply-with-changes" };
           statements.upsertDraft.run(
             draftId,
@@ -1502,7 +1596,7 @@ export async function createReviewBridgeStore(rootPath: string) {
           title: "Write a review comment",
           description: "Create a targeted comment about a specific concern",
           sort: 2,
-          template: `Write a review comment about [DESCRIBE YOUR CONCERN].\n\nUse create_review_comment to create a new comment, or save_review_draft to reply to an existing one.\nAlways provide filePath and lineNumber so the comment is anchored to the exact code location.\n\nFormat for the pull request provider (Azure DevOps / GitHub):\n- Start with severity: **CRITICAL:**, **MAJOR:**, or **MINOR:**\n- Explain the issue clearly\n- Suggest a fix with a code snippet if applicable\n- Use \`backticks\` for code references\n\nSave it as a draft for my review.`,
+          template: `Write a review comment about [DESCRIBE YOUR CONCERN].\n\nUse create_review_comment to create a new comment, or save_review_draft to reply to an existing one.\nAlways provide filePath and lineNumber so the comment is anchored to the exact code location.\n\nFormat for the pull request provider (${REVIEW_PROVIDER_LABELS_TEXT}):\n- Start with severity: **CRITICAL:**, **MAJOR:**, or **MINOR:**\n- Explain the issue clearly\n- Suggest a fix with a code snippet if applicable\n- Use \`backticks\` for code references\n\nSave it as a draft for my review.`,
         },
         {
           id: "process-comments",
@@ -1530,7 +1624,7 @@ export async function createReviewBridgeStore(rootPath: string) {
           title: "Create a review comment",
           description: "Add a review comment with a draft",
           sort: 6,
-          template: `Use create_review_comment to create a new review comment: "[YOUR QUESTION OR NOTE]"\n\nAlways provide filePath and lineNumber to anchor the comment to the code.\nA draft is auto-created so you can edit and queue it for publishing to the pull request provider (Azure DevOps / GitHub).`,
+          template: `Use create_review_comment to create a new review comment: "[YOUR QUESTION OR NOTE]"\n\nAlways provide filePath and lineNumber to anchor the comment to the code.\nA draft is auto-created so you can edit and queue it for publishing to the pull request provider (${REVIEW_PROVIDER_LABELS_TEXT}).`,
         },
       ];
       for (const d of defaults) {
@@ -1603,8 +1697,8 @@ export async function createReviewBridgeStore(rootPath: string) {
                 draftId: draftRow.draft_id,
                 commentKey: commentRow.comment_key,
                 body: (draftRow.body as string) || "",
-                remoteThreadId: Number.isInteger(commentRow.remote_thread_id)
-                  ? (commentRow.remote_thread_id as number)
+                remoteThreadId: isThreadId(commentRow.remote_thread_id)
+                  ? (commentRow.remote_thread_id as number | string)
                   : null,
                 parentCommentId,
                 comment: fromJson<Record<string, unknown>>(commentRow.payload_json, {}),
@@ -1670,12 +1764,48 @@ export async function createReviewBridgeStore(rootPath: string) {
       ensureOpen();
       return enqueue(async () => {
         const rows = statements.selectProcessingQueue.all() as SqlRow[];
-        if (!rows.length) return 0;
         const now = new Date().toISOString();
+        // The journal of provider publications: an operation still "running" was interrupted. A draft whose
+        // receipt (published / draft-created) was journalled before the stop IS on the provider, so it is
+        // finalised instead of being reported as "may be on the pull request".
+        const receipted = new Set<string>();
+        for (const row of statements.selectRunningPublishOperations.all() as SqlRow[]) {
+          const record = mapPublishOperationRow(row);
+          for (const item of (record.items as Array<Record<string, unknown>> | undefined) || []) {
+            if (item.state === "published" || item.state === "draft-created") receipted.add(String(item.commentKey));
+          }
+          statements.upsertPublishOperation.run(
+            row.operation_id,
+            row.pr_key,
+            row.kind,
+            "needs-attention",
+            row.created_at,
+            now,
+            row.payload_json || "{}",
+          );
+        }
+        const stillUnknown: SqlRow[] = [];
+        const finalised = new Set<string>();
+        withTransaction(() => {
+          for (const row of rows) {
+            const commentKey = String(row.comment_key || "");
+            const draftId = fromJson<Record<string, unknown>>(row.payload_json, {}).draftId as string | undefined;
+            if (commentKey && receipted.has(commentKey) && draftId) {
+              statements.deleteDraftById.run(draftId);
+              statements.deleteCommentByKey.run(commentKey);
+              statements.deleteQueueByDraft.run(row.queue_id);
+              finalised.add(String(row.pr_key));
+            } else {
+              stillUnknown.push(row);
+            }
+          }
+        });
+        for (const prKey of finalised) await finishAndExport(prKey);
+        if (!stillUnknown.length) return 0;
         const message =
           "Publishing was interrupted before the pull request answered (strIDEterm stopped while it ran). The comment may already be on the pull request: check there, and delete this draft if it is, before publishing again.";
         withTransaction(() => {
-          for (const row of rows) {
+          for (const row of stillUnknown) {
             const draftId = fromJson<Record<string, unknown>>(row.payload_json, {}).draftId as string | undefined;
             const draftRow = draftId ? (statements.selectDraftById.get(draftId) as SqlRow | undefined) : undefined;
             statements.updateQueueState.run(
@@ -1692,10 +1822,10 @@ export async function createReviewBridgeStore(rootPath: string) {
             if (row.comment_key) statements.updateCommentState.run("conflict", now, row.comment_key);
           }
         });
-        for (const prKey of new Set(rows.map((row) => String(row.pr_key)))) {
+        for (const prKey of new Set(stillUnknown.map((row) => String(row.pr_key)))) {
           await finishAndExport(prKey);
         }
-        return rows.length;
+        return stillUnknown.length;
       });
     },
     /**
@@ -1744,6 +1874,45 @@ export async function createReviewBridgeStore(rootPath: string) {
         }
         await finishAndExport(prKey);
         return { checked, stale };
+      });
+    },
+    /**
+     * Insert or update one publish operation. Called after EVERY step of a publication so a crash leaves the
+     * ids of everything already created on the provider. `record` is the whole operation; the columns
+     * (`operationId`, `prKey`, `kind`, `state`) are indexed copies of fields in it.
+     */
+    async savePublishOperation(record: StoredPublishOperation): Promise<void> {
+      ensureOpen();
+      const { operationId, prKey, kind, state, createdAt, updatedAt, ...rest } = record;
+      if (!operationId || !prKey || !kind || !state)
+        throw new Error("A publish operation needs an id, key, kind and state.");
+      const now = new Date().toISOString();
+      await enqueue(async () => {
+        statements.upsertPublishOperation.run(
+          operationId,
+          prKey,
+          kind,
+          state,
+          createdAt || now,
+          updatedAt || now,
+          toJson(rest),
+        );
+        statements.prunePublishOperations.run(new Date(Date.now() - PUBLISH_OPERATION_RETENTION_MS).toISOString());
+      });
+    },
+    getPublishOperation(operationId: string): StoredPublishOperation | null {
+      if (closed) return null;
+      const row = statements.selectPublishOperationById.get(operationId) as SqlRow | undefined;
+      return row ? mapPublishOperationRow(row) : null;
+    },
+    listPublishOperations(prKey: string): StoredPublishOperation[] {
+      if (closed) return [];
+      return (statements.selectPublishOperationsForPr.all(prKey) as SqlRow[]).map(mapPublishOperationRow);
+    },
+    async deletePublishOperation(operationId: string): Promise<void> {
+      ensureOpen();
+      await enqueue(async () => {
+        statements.deletePublishOperation.run(operationId);
       });
     },
     getSignalPath() {

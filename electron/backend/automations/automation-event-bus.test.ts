@@ -6,6 +6,7 @@ import {
   jiraPollToAutomationEvent,
   reviewActivityToAutomationEvent,
 } from "./automation-event-bus.js";
+import { normalizeGitLabChecksForAutomation } from "../gitlab-utils.js";
 
 describe("automation event bus", () => {
   it("emits completed checks only after a pending state for the same PR head", () => {
@@ -155,5 +156,71 @@ describe("automation event bus", () => {
       connectionId: "c",
       jira: { issueId: "12", issueKey: "PRJ-12", queryId: "q" },
     });
+  });
+});
+
+describe("GitLab automation events", () => {
+  it("converts GitLab review activity and tracks GitLab check completion", () => {
+    const publish = vi.fn();
+    const tracker = new AutomationCheckTracker(publish, Date.parse("2025-12-31T23:59:00Z"));
+    const summary = {
+      prKey: "c:42:7",
+      profileId: "p",
+      connectionId: "c",
+      role: "author",
+      repository: { fullName: "group/sub/project" },
+      pullRequest: { number: 7, title: "MR", headSha: "sha-1", targetRefName: "main" },
+      // The real GitLab shape: no id, `success` / `failure` / `pending` states.
+      checks: {
+        items: [
+          {
+            kind: "pipeline",
+            name: "Pipeline #9",
+            state: "pending",
+            rawStatus: "running",
+            projectId: 42,
+            pipelineId: 9,
+          },
+          {
+            kind: "job",
+            name: "build",
+            state: "pending",
+            rawStatus: "running",
+            projectId: 42,
+            pipelineId: 9,
+            jobId: 1,
+          },
+        ],
+      },
+    };
+    const at = "2026-01-01T00:00:00.000Z";
+    const observe = (state: string, rawStatus: string) =>
+      tracker.observe(
+        "gitlab",
+        normalizeGitLabChecksForAutomation({
+          ...summary,
+          checks: {
+            items: summary.checks.items.map((item) => ({ ...item, state, rawStatus })),
+          },
+        }),
+        at,
+      );
+    observe("pending", "running");
+    expect(publish).not.toHaveBeenCalled();
+    observe("failure", "failed");
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "gitlab",
+        kind: "pr-check-finished",
+        check: expect.objectContaining({ name: "build", result: "failed" }),
+      }),
+    );
+  });
+
+  it("drops activity from a provider outside the registry", () => {
+    expect(
+      reviewActivityToAutomationEvent({ provider: "bitbucket", kind: "pr-new" } as never, "2026-01-01T00:00:00.000Z"),
+    ).toBeNull();
   });
 });

@@ -17,6 +17,8 @@ import CustomSelect from "../common/CustomSelect.vue";
 import AzurePipelinesTab from "./azure/AzurePipelinesTab.vue";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
+import { useRemoteDetailsStore } from "../../stores/remote-details.js";
+import { REVIEW_PROVIDERS } from "../../../electron/shared/review-providers.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 
 declare const setMatchMediaResult: (query: string, matches: boolean) => void;
@@ -1282,5 +1284,315 @@ describe("InboxPane (github) — refresh and delete-connection surface failures 
     expect(notifications.sessions).toHaveLength(1);
     expect(notifications.sessions[0].events[0].title).toBe("Delete connection failed");
     expect(deleteBtn.attributes("disabled")).toBeUndefined();
+  });
+});
+
+describe("InboxPane (gitlab)", () => {
+  beforeEach(() => {
+    setMatchMediaResult("(max-width: 768px)", false);
+    setMatchMediaResult("(max-width: 768px), (max-height: 500px)", false);
+  });
+
+  const mr = (iid: number, path: string, extra: Record<string, unknown> = {}) => ({
+    prKey: `gl-1:7:${iid}`,
+    connectionId: "gl-1",
+    provider: "gitlab",
+    repository: { fullName: path, name: path.split("/").at(-1) },
+    pullRequest: {
+      id: iid,
+      iid,
+      title: `MR ${iid}`,
+      draft: false,
+      webUrl: `https://gitlab.example.com/${path}/-/merge_requests/${iid}`,
+    },
+    author: { login: "alice", displayName: "Alice" },
+    role: "reviewer",
+    hasAttention: true,
+    attentionReason: "review requested",
+    ...extra,
+  });
+
+  function buildGitLabPayload(connection: Record<string, unknown> = {}): StatePayload {
+    const items = [
+      mr(1, "platform/backend/services/api"),
+      mr(2, "platform/backend/services/api", { author: { login: "bob", displayName: "Bob" }, role: "observer" }),
+      mr(3, "tools/cli", { pullRequest: { id: 3, iid: 3, title: "Draft MR", draft: true } }),
+    ];
+    return {
+      appState: {
+        activeWorkspaceId: "ws-gitlab",
+        activeProfileId: "default",
+        workspaces: [{ id: "ws-gitlab", name: "GitLab Inbox", kind: "gitlab", panels: [] }],
+        profiles: [{ id: "default", name: "Default", color: "", workspaceIds: ["ws-gitlab"] }],
+        settings: { integrations: { gitlab: { reviewRoot: "/reviews" } } },
+      },
+      gitlab: {
+        connections: [
+          {
+            id: "gl-1",
+            label: "Self-managed",
+            hostUrl: "https://gitlab.example.com",
+            currentUserLogin: "me",
+            status: "ok",
+            enabled: true,
+            server: { version: "16.11.2", enterprise: true, checkedAt: "2026-01-01T00:00:00Z" },
+            token: { scopes: ["read_api"], expiresAt: "2020-01-01T00:00:00Z", granular: false, checkedAt: "x" },
+            ...connection,
+          },
+        ],
+        inbox: { recentlyUpdated: items, needsAttention: items.slice(0, 2), needsMyReview: [], myPullRequests: [] },
+      },
+    } as unknown as StatePayload;
+  }
+
+  function mountGitLab(payload = buildGitLabPayload()) {
+    const appStore = useAppStore();
+    appStore.payload = payload;
+    return mount(InboxPane, {
+      props: { workspaceId: "ws-gitlab", provider: "gitlab" },
+      global: { stubs: { PaneShell: true, AuditLog: true, AzurePipelinesTab: true } },
+    });
+  }
+
+  test("opens on Needs attention, has the author filter and no inbox Pipelines tab", async () => {
+    const wrapper = mountGitLab();
+    await flushPromises();
+    const tabs = wrapper.findAll(".azure-tab").map((t) => t.text());
+    expect(tabs.some((t) => t.startsWith("Needs attention"))).toBe(true);
+    expect(tabs.some((t) => t.startsWith("Pipelines"))).toBe(false);
+    expect(wrapper.get(".azure-tab--active").text()).toMatch(/^Needs attention/);
+    expect(wrapper.find('[aria-label="Author"]').exists()).toBe(true);
+    expect(wrapper.findComponent(AzurePipelinesTab).exists()).toBe(false);
+  });
+
+  test("groups by the full project path, keeping subgroups in the group heading", async () => {
+    const wrapper = mountGitLab();
+    await flushPromises();
+    await wrapper
+      .findAll(".azure-tab")
+      .find((t) => t.text().startsWith("All"))!
+      .trigger("click");
+    expect(wrapper.findAll(".azure-repo-group__project").map((t) => t.text())).toEqual([
+      "platform/backend/services /",
+      "tools /",
+    ]);
+    expect(wrapper.findAll(".azure-repo-group__name").map((t) => t.text())).toEqual(["api", "cli"]);
+    expect(wrapper.text()).toContain("MR 1");
+  });
+
+  test("Connections tab shows host, login, server version, scopes, token expiry and warnings", async () => {
+    const wrapper = mountGitLab();
+    await flushPromises();
+    await wrapper
+      .findAll(".azure-tab")
+      .find((t) => t.text().startsWith("Connections"))!
+      .trigger("click");
+    const text = wrapper.text();
+    expect(text).toContain("https://gitlab.example.com · me");
+    expect(wrapper.get("[data-testid=gitlab-connection-facts]").text()).toContain("GitLab 16.11.2 (Enterprise)");
+    expect(wrapper.get("[data-testid=gitlab-connection-facts]").text()).toContain("read_api");
+    expect(text).toContain("(expired)");
+    expect(text).toContain("older than the supported 17.0");
+    expect(text).toContain("The access token has expired");
+    expect(text).toContain("no api scope");
+  });
+
+  test("uses the GitLab store actions for refresh, mark as read and open", async () => {
+    const appStore = useAppStore();
+    const refresh = vi.spyOn(appStore, "refreshGitLab").mockResolvedValue(undefined as never);
+    const seen = vi.spyOn(appStore, "markGitLabPrSeen").mockResolvedValue(undefined as never);
+    const wrapper = mountGitLab();
+    vi.spyOn(appStore, "refreshAzure");
+    vi.spyOn(appStore, "refreshGitHub");
+    await flushPromises();
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text().includes("Refresh"))!
+      .trigger("click");
+    await flushPromises();
+    expect(refresh).toHaveBeenCalled();
+    expect(appStore.refreshAzure).not.toHaveBeenCalled();
+    expect(appStore.refreshGitHub).not.toHaveBeenCalled();
+    await wrapper.get('button[aria-label="Mark !1 as read"]').trigger("click");
+    expect(seen).toHaveBeenCalledWith("gl-1:7:1");
+  });
+
+  test("opens a merge request by link or reference and shows an error toast when it cannot be found", async () => {
+    const appStore = useAppStore();
+    const open = vi
+      .spyOn(appStore, "gitlabOpenByReference")
+      .mockRejectedValueOnce(new Error("Merge request not found"))
+      .mockResolvedValueOnce(undefined as never);
+    const wrapper = mountGitLab();
+    await flushPromises();
+    const input = wrapper.get(".azure-inbox__open-ref-input");
+    await input.setValue("group/project!99");
+    await wrapper.get("form.azure-inbox__open-ref").trigger("submit");
+    await flushPromises();
+    expect(open).toHaveBeenCalledWith({ reference: "group/project!99", connectionId: "gl-1" });
+    expect(wrapper.find("[data-testid=open-ref-connection]").exists()).toBe(false);
+    const notifications = useNotificationStore();
+    expect(notifications.sessions[0].events[0].title).toBe("Could not open the merge request");
+    // the typed reference stays so it can be corrected
+    expect((input.element as HTMLInputElement).value).toBe("group/project!99");
+
+    await wrapper.get("form.azure-inbox__open-ref").trigger("submit");
+    await flushPromises();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect((input.element as HTMLInputElement).value).toBe("");
+  });
+
+  test("a partial poll is announced per connection in the lists and on the connection card", async () => {
+    const wrapper = mountGitLab(
+      buildGitLabPayload({ partial: true, partialReason: "More merge requests than were read." }),
+    );
+    await flushPromises();
+    expect(wrapper.get('[data-testid="inbox-partial"]').text()).toContain("More merge requests than were read.");
+    await wrapper
+      .findAll(".azure-tab")
+      .find((t) => t.text().startsWith("Connections"))!
+      .trigger("click");
+    expect(wrapper.get(".azure-connection-warnings").text()).toContain("More merge requests than were read.");
+    const clean = mountGitLab();
+    await flushPromises();
+    expect(clean.find('[data-testid="inbox-partial"]').exists()).toBe(false);
+  });
+
+  test("the inbox subscribes to the registry's resource key and takes its accent from the registry", async () => {
+    const appStore = useAppStore();
+    appStore.isRemoteTransport = true;
+    const addInterest = vi.spyOn(useRemoteDetailsStore(), "addInterest").mockImplementation(() => {});
+    const wrapper = mountGitLab();
+    await flushPromises();
+    expect(addInterest).toHaveBeenCalledWith(REVIEW_PROVIDERS.gitlab.inboxResourceKey);
+    expect(addInterest).toHaveBeenCalledWith("gitlab-inbox");
+    await wrapper
+      .findAll(".azure-tab")
+      .find((t) => t.text().startsWith("Connections"))!
+      .trigger("click");
+    // jsdom serialises #FC6D26 as rgb(252, 109, 38)
+    expect(wrapper.html()).toContain("border-left: 3px solid rgb(252, 109, 38)");
+    expect(REVIEW_PROVIDERS.gitlab.color.toLowerCase()).toBe("#fc6d26");
+  });
+
+  test("with several connections the open-by-reference form asks which one and sends its id", async () => {
+    const appStore = useAppStore();
+    const open = vi.spyOn(appStore, "gitlabOpenByReference").mockResolvedValue(undefined as never);
+    const payload = buildGitLabPayload();
+    (payload as unknown as { gitlab: { connections: unknown[] } }).gitlab.connections.push({
+      id: "gl-2",
+      label: "gitlab.com",
+      hostUrl: "https://gitlab.com",
+      currentUserLogin: "me",
+      status: "ok",
+      enabled: true,
+    });
+    const wrapper = mountGitLab(payload);
+    await flushPromises();
+    await wrapper.get(".azure-inbox__open-ref-input").setValue("group/project!5");
+    const submit = wrapper.get("form.azure-inbox__open-ref button[type=submit]");
+    expect(submit.attributes("disabled")).toBeDefined();
+    (
+      wrapper.getComponent("[data-testid=open-ref-connection]") as unknown as {
+        vm: { $emit(e: string, v: string): void };
+      }
+    ).vm.$emit("update:modelValue", "gl-2");
+    await flushPromises();
+    expect(submit.attributes("disabled")).toBeUndefined();
+    await wrapper.get("form.azure-inbox__open-ref").trigger("submit");
+    await flushPromises();
+    expect(open).toHaveBeenCalledWith({ reference: "group/project!5", connectionId: "gl-2" });
+  });
+
+  test("with several connections a full link picks the connection whose host matches, and asks only when ambiguous", async () => {
+    const appStore = useAppStore();
+    const open = vi.spyOn(appStore, "gitlabOpenByReference").mockResolvedValue(undefined as never);
+    const payload = buildGitLabPayload();
+    const extra = (id: string, hostUrl: string) => ({
+      id,
+      label: id,
+      hostUrl,
+      currentUserLogin: "me",
+      status: "ok",
+      enabled: true,
+    });
+    (payload as unknown as { gitlab: { connections: unknown[] } }).gitlab.connections.push(
+      extra("gl-2", "https://gitlab.com"),
+      extra("gl-3", "https://gitlab.com"),
+    );
+    const wrapper = mountGitLab(payload);
+    await flushPromises();
+    const hostUrl = String(
+      (payload as unknown as { gitlab: { connections: Array<{ hostUrl: string }> } }).gitlab.connections[0].hostUrl,
+    );
+    const submit = wrapper.get("form.azure-inbox__open-ref button[type=submit]");
+    // Exactly one connection is on this host: no choice is needed.
+    await wrapper.get(".azure-inbox__open-ref-input").setValue(`${hostUrl}/group/project/-/merge_requests/5`);
+    expect(submit.attributes("disabled")).toBeUndefined();
+    await wrapper.get("form.azure-inbox__open-ref").trigger("submit");
+    await flushPromises();
+    expect(open).toHaveBeenCalledWith({
+      reference: `${hostUrl}/group/project/-/merge_requests/5`,
+      connectionId: "gl-1",
+    });
+    // Two connections share gitlab.com: the user has to choose.
+    await wrapper.get(".azure-inbox__open-ref-input").setValue("https://gitlab.com/group/project/-/merge_requests/6");
+    expect(submit.attributes("disabled")).toBeDefined();
+    // A link to a host nobody connected is not guessed onto another connection.
+    await wrapper.get(".azure-inbox__open-ref-input").setValue("https://elsewhere.example/g/p/-/merge_requests/7");
+    expect(submit.attributes("disabled")).toBeDefined();
+  });
+
+  test("an unknown provider is an error state, never another provider's inbox", async () => {
+    const appStore = useAppStore();
+    appStore.payload = buildGitLabPayload();
+    const wrapper = mount(InboxPane, {
+      props: { workspaceId: "ws-x", provider: "bitbucket" as never },
+      global: { stubs: { PaneShell: true, AuditLog: true, AzurePipelinesTab: true } },
+    });
+    await flushPromises();
+    expect(wrapper.find("[data-testid=inbox-unknown-provider]").exists()).toBe(true);
+    expect(wrapper.find(".azure-inbox").exists()).toBe(false);
+  });
+
+  test("the registry capabilities describe what each inbox really shows", () => {
+    expect(REVIEW_PROVIDERS["azure-devops"].capabilities).toEqual({
+      hasAuthorFilter: true,
+      hasPipelinesTab: true,
+      hasAttentionBuckets: true,
+      hasProjectLevel: true,
+      hasOpenThreadCount: true,
+      hasServerRepoSearch: false,
+      hasClosedPrCleanup: true,
+    });
+    expect(REVIEW_PROVIDERS.github.capabilities).toEqual({
+      hasAuthorFilter: false,
+      hasPipelinesTab: false,
+      hasAttentionBuckets: false,
+      hasProjectLevel: false,
+      hasOpenThreadCount: false,
+      hasServerRepoSearch: false,
+      hasClosedPrCleanup: false,
+    });
+    expect(REVIEW_PROVIDERS.gitlab.capabilities).toEqual({
+      hasAuthorFilter: true,
+      hasPipelinesTab: false,
+      hasAttentionBuckets: true,
+      hasProjectLevel: false,
+      hasOpenThreadCount: true,
+      hasServerRepoSearch: true,
+      hasClosedPrCleanup: true,
+    });
+  });
+
+  test("Azure DevOps and GitHub keep their own tab sets (registry flags are not read inverted)", async () => {
+    const azure = mountAzurePane();
+    await flushPromises();
+    expect(azure.findAll(".azure-tab").some((t) => t.text().startsWith("Pipelines"))).toBe(true);
+    expect(azure.get(".azure-tab--active").text()).toMatch(/^Needs attention/);
+    const github = mountGitHubPane();
+    await flushPromises();
+    expect(github.findAll(".azure-tab").some((t) => t.text().startsWith("Pipelines"))).toBe(false);
+    expect(github.get(".azure-tab--active").text()).toMatch(/^All/);
   });
 });

@@ -685,6 +685,67 @@ describe("SidebarPanel — Azure closed PR cleanup", () => {
     wrapper.unmount();
   });
 
+  it("GitLab inbox: offers the cleanup with merge request wording and starts it", async () => {
+    const store = useAppStore();
+    store.payload = makePayload({ workspaces: [{ ...BASE_WORKSPACES[0], kind: "gitlab" }, BASE_WORKSPACES[1]] });
+    const confirm = vi.spyOn(store, "confirmInApp").mockResolvedValue(true);
+    const cleanup = vi.spyOn(store, "cleanupAzureClosedPullRequests").mockResolvedValue({ started: true });
+    const wrapper = mount(SidebarPanel, { attachTo: document.body });
+    await wrapper.find('[data-workspace-id="ws-A"] .workspace-card__action--menu').trigger("click");
+    const button = [...document.querySelectorAll(".context-menu .context-menu__item")].find((el) =>
+      (el.textContent || "").includes("Delete closed MR workspaces"),
+    ) as HTMLElement;
+    button.click();
+    await flushPromises();
+
+    expect(confirm.mock.calls[0][0]).toMatchObject({
+      title: "Delete closed MR workspaces?",
+      danger: true,
+      confirmLabel: "Delete closed MRs",
+    });
+    expect(confirm.mock.calls[0][0].message).toContain("merged or closed GitLab merge request");
+    expect(cleanup).toHaveBeenCalledWith("ws-A");
+    wrapper.unmount();
+  });
+
+  it("GitLab inbox: a refused start is an error toast, and the spinner follows the payload", async () => {
+    const store = useAppStore();
+    store.payload = makePayload({ workspaces: [{ ...BASE_WORKSPACES[0], kind: "gitlab" }] });
+    vi.spyOn(store, "confirmInApp").mockResolvedValue(true);
+    vi.spyOn(store, "cleanupAzureClosedPullRequests").mockRejectedValue(new Error("GitLab refused."));
+    const wrapper = mount(SidebarPanel, { attachTo: document.body });
+    await wrapper.find('[data-workspace-id="ws-A"] .workspace-card__action--menu').trigger("click");
+    (
+      [...document.querySelectorAll(".context-menu .context-menu__item")].find((el) =>
+        (el.textContent || "").includes("Delete closed MR workspaces"),
+      ) as HTMLElement
+    ).click();
+    await flushPromises();
+    expect(useNotificationStore().persistentToasts).toEqual([
+      expect.objectContaining({ title: "Closed MR cleanup could not start", kind: "error", body: "GitLab refused." }),
+    ]);
+    wrapper.unmount();
+
+    store.payload = {
+      ...makePayload({ workspaces: [{ ...BASE_WORKSPACES[0], kind: "gitlab" }] }),
+      azureClosedPrCleanup: { parentWorkspaceIds: ["ws-A"], lastRuns: [] },
+    } as AnyApi;
+    const busy = mount(SidebarPanel, { attachTo: document.body });
+    expect(busy.find('[data-workspace-id="ws-A"] .workspace-card__cleanup-spinner').attributes("aria-label")).toContain(
+      "Cleaning closed GitLab merge request",
+    );
+    busy.unmount();
+  });
+
+  it("GitHub inbox has no closed PR cleanup item", async () => {
+    const store = useAppStore();
+    store.payload = makePayload({ workspaces: [{ ...BASE_WORKSPACES[0], kind: "github" }] });
+    const wrapper = mount(SidebarPanel, { attachTo: document.body });
+    await wrapper.find('[data-workspace-id="ws-A"] .workspace-card__action--menu').trigger("click");
+    expect((document.querySelector(".context-menu")?.textContent || "").includes("Delete closed")).toBe(false);
+    wrapper.unmount();
+  });
+
   it("shows a parent spinner and disables the cleanup menu item while the payload reports it running", async () => {
     const store = useAppStore();
     // The runtime-only field runtime.ts getPayload() broadcasts while a cleanup runs.
@@ -4788,5 +4849,86 @@ describe("SidebarPanel — workspace groups", () => {
     });
     const wrapper = mount(SidebarPanel);
     expect(wrapper.get("[data-role='all-workspaces-title']").text()).toBe("All workspaces (3)");
+  });
+});
+
+describe("SidebarPanel — GitLab", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "win-test" } };
+  });
+
+  const gitlabWorkspace = {
+    id: "ws-gl",
+    name: "GitLab",
+    cwd: "",
+    panels: [],
+    icon: "GL",
+    color: "#fc6d26",
+    profileId: "default",
+    kind: "gitlab",
+  };
+
+  async function openMenu(wrapper: AnyApi): Promise<HTMLElement[]> {
+    await wrapper.find('[data-workspace-id="ws-gl"] .workspace-card__action--menu').trigger("click");
+    await nextTick();
+    return [...document.querySelectorAll<HTMLElement>(".context-menu .context-menu__item")];
+  }
+
+  it("New branch opens the GitLab wizard, not Azure's or GitHub's, and automation is not offered on the inbox", async () => {
+    const store = useAppStore();
+    store.payload = makePayload({ workspaces: [BASE_WORKSPACES[0], gitlabWorkspace] });
+    const gitlab = vi.spyOn(store, "openGitLabQuickFixWizard").mockImplementation(() => {});
+    const github = vi.spyOn(store, "openGitHubQuickFixWizard").mockImplementation(() => {});
+    const azure = vi.spyOn(store, "openQuickFixWizard").mockImplementation(() => {});
+
+    const wrapper = mount(SidebarPanel, { attachTo: document.body });
+    const items = await openMenu(wrapper);
+    const labels = items.map((el) => (el.textContent || "").trim());
+    expect(labels.some((label) => label.includes("Create automation"))).toBe(false);
+    items.find((el) => (el.textContent || "").includes("New branch"))?.click();
+    await flushPromises();
+
+    expect(gitlab).toHaveBeenCalledTimes(1);
+    expect(github).not.toHaveBeenCalled();
+    expect(azure).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("does not offer the Azure-only closed PR cleanup on a GitLab inbox", async () => {
+    const store = useAppStore();
+    store.payload = makePayload({ workspaces: [BASE_WORKSPACES[0], gitlabWorkspace] });
+    const wrapper = mount(SidebarPanel, { attachTo: document.body });
+    const labels = (await openMenu(wrapper)).map((el) => (el.textContent || "").trim());
+    expect(labels.some((label) => label.includes("closed PR"))).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("shows a GitLab review child's merged state from the gitlab payload slice", async () => {
+    const store = useAppStore();
+    const payload = makePayload({
+      workspaces: [
+        BASE_WORKSPACES[0],
+        {
+          ...BASE_WORKSPACES[1],
+          review: { provider: "gitlab", prKey: "gl:7:3", checkout: { mode: "managed-worktree" } },
+        },
+      ],
+    }) as AnyApi;
+    payload.gitlab = {
+      pullRequests: {
+        "gl:7:3": {
+          pullRequest: { state: "merged", mergedAt: "2025-01-01T00:00:00Z" },
+          checks: { failedCount: 1, pendingCount: 0, passedCount: 0 },
+        },
+      },
+    };
+    store.payload = payload;
+    const wrapper = mount(SidebarPanel, { attachTo: document.body });
+    await flushPromises();
+    const card = wrapper.find(`[data-workspace-id="${BASE_WORKSPACES[1].id}"]`);
+    expect(card.classes()).toContain("workspace-card--pr-completed");
+    expect(card.find(".workspace-card__checks-dot--failed").exists()).toBe(true);
+    wrapper.unmount();
   });
 });

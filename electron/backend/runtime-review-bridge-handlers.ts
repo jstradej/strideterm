@@ -1,5 +1,8 @@
 import type { AppState } from "../shared/types/state.js";
 import { staleAnchorError } from "../shared/review-draft-anchor.js";
+import { requireReviewProvider, reviewProviderInfo, type ReviewProviderId } from "../shared/review-providers.js";
+import { reviewCommentPayload } from "./review-git/comment-payload.js";
+import { buildRangeFallbackBody } from "./gitlab-anchor.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyManager = any;
@@ -8,12 +11,15 @@ interface ReviewBridgeHandlerCtx {
   getState: () => AppState;
   azure: AnyManager;
   github: AnyManager;
+  /** Required to publish drafts of a GitLab merge request. */
+  gitlab?: AnyManager;
   git: AnyManager;
   reviewBridgeStore: AnyManager;
   getPayload: () => unknown;
   broadcastState: () => void;
   refreshAzure: () => Promise<unknown>;
   refreshGitHub: () => Promise<unknown>;
+  refreshGitLab?: () => Promise<unknown>;
   refreshGit: (workspaceId?: string | null) => Promise<void>;
   /** Throws when the workspace lives in a profile other than the caller
    * window's bound slot. No-op when windowId is missing (legacy / tests). */
@@ -32,22 +38,74 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     getState,
     azure,
     github,
+    gitlab,
     git,
     reviewBridgeStore,
     getPayload,
     broadcastState,
     refreshAzure,
     refreshGitHub,
+    refreshGitLab,
     refreshGit,
     assertWorkspaceInViewerProfile,
     assertPrInViewerProfile,
   } = ctx;
 
+  const managers: Record<ReviewProviderId, AnyManager | undefined> = {
+    "azure-devops": azure,
+    github,
+    gitlab,
+  };
+  const refreshers: Record<ReviewProviderId, (() => Promise<unknown>) | undefined> = {
+    "azure-devops": refreshAzure,
+    github: refreshGitHub,
+    gitlab: refreshGitLab,
+  };
+
+  /**
+   * The provider that owns a PR key: the bridge store's recorded provider, else whichever manager
+   * knows the PR. An unknown PR is an error; it is never assumed to be Azure DevOps.
+   */
+  function providerForPullRequest(prKey: string, recorded: unknown): ReviewProviderId {
+    const known = reviewProviderInfo(recorded);
+    if (known) return known.id;
+    if (recorded) throw new Error(`Unknown review provider: ${String(recorded)}`);
+    for (const [id, manager] of Object.entries(managers) as Array<[ReviewProviderId, AnyManager | undefined]>) {
+      if (manager?.findSummary?.(prKey)) return id;
+    }
+    throw new Error(`Pull request ${prKey} is not known to any connected provider.`);
+  }
+
+  /**
+   * A GitLab inline draft is pinned to a diff version (plan §5.9). The client names only the line; the SHAs
+   * come from the backend's own read of the newest version, so a client-supplied SHA is never trusted. A
+   * multi-line pick the API cannot anchor yet is sent as a comment on its last line with the range quoted.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function withResolvedAnchor(payload: any, windowId: string | undefined): Promise<any> {
+    if (!payload?.anchor) return payload;
+    const prKey = String(payload.prKey || "");
+    assertPrInViewerProfile(prKey, windowId);
+    const provider = providerForPullRequest(prKey, reviewBridgeStore.getPullRequestContext?.(prKey)?.provider);
+    if (provider !== "gitlab") throw new Error("Only a GitLab comment carries a diff anchor.");
+    if (!gitlab?.resolveInlineAnchor) throw new Error("GitLab is not available in this installation.");
+    const { oldPath, newPath, side, oldLine, newLine, lineRange } = payload.anchor;
+    const resolved = await gitlab.resolveInlineAnchor(prKey, { oldPath, newPath, side, oldLine, newLine, lineRange });
+    if (!resolved.ok) throw new Error(resolved.message);
+    return {
+      ...payload,
+      anchor: resolved.anchor,
+      ...(resolved.rangeFallback
+        ? { body: buildRangeFallbackBody(String(payload.body || ""), resolved.rangeFallback) }
+        : {}),
+    };
+  }
+
   return {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async createReviewBridgeDraftComment(payload: any, windowId?: string) {
       if (payload?.workspaceId) assertWorkspaceInViewerProfile(String(payload.workspaceId), windowId);
-      await reviewBridgeStore.createDraftComment(payload);
+      await reviewBridgeStore.createDraftComment(await withResolvedAnchor(payload, windowId));
       broadcastState();
       return getPayload();
     },
@@ -113,41 +171,29 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
       // prKey outside the caller viewer's profile.
       assertPrInViewerProfile(prKey, windowId);
       const prData = reviewBridgeStore.getPullRequestContext?.(prKey);
-      const isGitHub = prData?.provider === "github" || github.findSummary(prKey);
+      const provider = providerForPullRequest(prKey, prData?.provider);
+      const info = requireReviewProvider(provider);
+      const manager = managers[provider];
+      const refresh = refreshers[provider];
+      if (!manager || !refresh) throw new Error(`${info.label} is not available in this installation.`);
+      if (provider === "gitlab") {
+        // Per-item receipts and states live in the publish journal; a failed item stays queued with its reason.
+        await manager.publishReviewDrafts({ action: "queued", prKey });
+        await refresh();
+        broadcastState();
+        return getPayload();
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await reviewBridgeStore.syncPendingDrafts(prKey, async (entry: any) => {
         const stale = staleAnchorError(entry.comment);
         if (stale) throw new Error(stale);
-        if (isGitHub) {
-          await github.addPullRequestComment({
-            prKey,
-            body: entry.body,
-            threadId: entry.remoteThreadId,
-            filePath: entry.comment?.filePath,
-            lineNumber: entry.comment?.lineNumber,
-            lineSide: entry.comment?.lineSide,
-          });
-        } else {
-          await azure.addPullRequestComment({
-            prKey,
-            content: entry.body,
-            threadId: entry.remoteThreadId,
-            parentCommentId: entry.parentCommentId || 0,
-            filePath: entry.comment?.filePath,
-            lineNumber: entry.comment?.lineNumber,
-            lineSide: entry.comment?.lineSide,
-          });
-        }
+        await manager.addPullRequestComment(reviewCommentPayload(provider, prKey, entry));
         return {
           publishedAt: new Date().toISOString(),
           threadId: entry.remoteThreadId,
         };
       });
-      if (isGitHub) {
-        await refreshGitHub();
-      } else {
-        await refreshAzure();
-      }
+      await refresh();
       broadcastState();
       return getPayload();
     },

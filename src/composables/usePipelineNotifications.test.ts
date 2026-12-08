@@ -337,3 +337,71 @@ describe("usePipelineNotifications — profile scoping", () => {
     wrapper.unmount();
   });
 });
+
+describe("usePipelineNotifications — GitLab", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.clear();
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "slot1" } };
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-01-01T00:00:00Z"));
+  });
+
+  const gitlabPayload = (jobs: AnyApi[], extra: AnyApi = {}) =>
+    buildPayload({
+      gitlab: {
+        pullRequests: {
+          "gl-conn:7:3": {
+            pullRequest: { title: "MR three" },
+            connectionId: "gl-conn",
+            profileId: "p1",
+            checks: { items: jobs },
+            ...extra,
+          },
+        },
+      },
+    });
+  const job = (state: string, extra: AnyApi = {}) => ({
+    kind: "job",
+    name: "test",
+    state,
+    rawStatus: state,
+    projectId: 7,
+    pipelineId: 11,
+    jobId: 21,
+    ...extra,
+  });
+
+  test("notifies once when a GitLab job without an id goes from pending to failure, labelled with the registry provider", async () => {
+    const appStore = useAppStore();
+    appStore.payload = gitlabPayload([job("pending"), { ...job("pending"), kind: "pipeline", jobId: undefined }]);
+    const notifStore = useNotificationStore();
+    const wrapper = mountHarness();
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+
+    appStore.payload = gitlabPayload([job("failure"), { ...job("failure"), kind: "pipeline", jobId: undefined }]);
+    await nextTick();
+    await flushPromises();
+
+    // The pipeline row is skipped because its jobs are listed: one notification, not two.
+    expect(notifStore.sessions).toHaveLength(1);
+    expect(notifStore.sessions[0].events[0].title).toContain("MR three");
+    expect(notifStore.sessions[0].meta).toMatchObject({ provider: "gitlab", checkState: "failed", profileId: "p1" });
+    wrapper.unmount();
+  });
+
+  test("ignores retried attempts and does not notify for states that were already terminal", async () => {
+    const appStore = useAppStore();
+    appStore.payload = gitlabPayload([job("failure")]);
+    const notifStore = useNotificationStore();
+    const wrapper = mountHarness();
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+
+    appStore.payload = gitlabPayload([job("failure", { retried: true }), job("success", { jobId: 22 })]);
+    await nextTick();
+    await flushPromises();
+
+    expect(notifStore.sessions).toHaveLength(0);
+    wrapper.unmount();
+  });
+});

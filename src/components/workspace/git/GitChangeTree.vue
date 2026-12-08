@@ -52,6 +52,8 @@ interface TreeFile {
   statusTitle: string;
   codeColor?: string;
   namePrefix?: string;
+  /** Short labels shown as chips on the row (GitLab: "collapsed", "too large", "generated"). */
+  badges?: string[];
 }
 
 interface TreeDirectory {
@@ -214,6 +216,7 @@ function buildTree(files: Array<Record<string, unknown>>): TreeDirectory {
       code: scopeEntry.code,
       statusTitle: String(file.statusTitle || ""),
       codeColor: typeof file.codeColor === "string" ? file.codeColor : "",
+      badges: Array.isArray(file.badges) ? file.badges.map(String) : [],
     });
   }
   collapseSingleChildDirs(root);

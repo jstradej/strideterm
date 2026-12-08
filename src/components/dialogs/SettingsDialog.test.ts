@@ -609,6 +609,25 @@ describe("SettingsDialog — credentials tab", () => {
   });
 });
 
+describe("SettingsDialog — credentials tab, GitLab", () => {
+  test("Change on a GitLab connection opens the GitLab dialog, not another provider's", async () => {
+    const wrapper = await mountDialog(
+      {},
+      { listCredentials: vi.fn(async () => ({ rows: [], encryptionAvailable: true })) },
+      { initialTab: "credentials" },
+    );
+    const app = useAppStore();
+    const gitlab = vi.spyOn(app, "openGitLabConnectionDialog").mockImplementation(() => undefined);
+    const github = vi.spyOn(app, "openGitHubConnectionDialog").mockImplementation(() => undefined);
+    const azure = vi.spyOn(app, "openAzureConnectionDialog").mockImplementation(() => undefined);
+    wrapper.findComponent({ name: "SettingsCredentialsTab" }).vm.$emit("change", { system: "gitlab", ownerId: "gl-1" });
+    await flushPromises();
+    expect(gitlab).toHaveBeenCalledWith("gl-1");
+    expect(github).not.toHaveBeenCalled();
+    expect(azure).not.toHaveBeenCalled();
+  });
+});
+
 describe("palette", () => {
   afterEach(() => {
     document.documentElement.removeAttribute("data-palette");

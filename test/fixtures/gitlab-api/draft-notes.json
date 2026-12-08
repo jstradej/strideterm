@@ -1,0 +1,28 @@
+{
+  "_source": "https://docs.gitlab.com/api/draft_notes/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "data": [
+    {
+      "id": 5,
+      "author_id": 42,
+      "merge_request_id": 155012,
+      "resolve_discussion": false,
+      "discussion_id": null,
+      "note": "Example title",
+      "commit_id": null,
+      "line_code": null,
+      "position": {
+        "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "start_sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "old_path": "src/a.ts",
+        "new_path": "src/a.ts",
+        "position_type": "text",
+        "old_line": null,
+        "new_line": 2,
+        "line_range": null
+      }
+    }
+  ]
+}

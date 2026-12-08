@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { reactive } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 
-const azureCreatePullRequest = vi.fn();
+const createPullRequest = vi.fn();
 const jiraApi = {
   previewJiraWrite: vi.fn(),
   executeJiraWrite: vi.fn(),
@@ -33,10 +33,10 @@ const appStore = {
 
 vi.mock("../../../stores/git-ui.js", () => ({
   useGitUiStore: () => ({
-    azureCreatePullRequest,
+    createPullRequest,
     remoteBranches: [],
     remoteBranchesLoading: false,
-    azureListRemoteBranches: vi.fn(),
+    listRemoteBranches: vi.fn(),
   }),
 }));
 vi.mock("../../../stores/app.js", () => ({ useAppStore: () => appStore }));
@@ -62,8 +62,8 @@ function mountTab(gitUi: Record<string, unknown>, withRoutes = false, snapshot: 
       },
       gitUi,
       baseBranch: "main",
-      hasAzureConnection: true,
-      activeConnectionId: "conn-1",
+      reviewProvider: "azure-devops",
+      reviewConnectionId: "conn-1",
       activeConnectionLabel: "Azure — org/project",
       jiraRoutes: withRoutes
         ? [
@@ -131,15 +131,16 @@ describe("GitPullRequestTab — create PR submission", () => {
   });
   test("reports success via the shared submitPullRequest result", async () => {
     const gitUi = reactive<Record<string, unknown>>({ lastResult: null });
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: true, pullRequestId: 42, url: "https://dev.azure.com/pr/42" };
     });
 
     const wrapper = mountTab(gitUi);
     await fillAndSubmit(wrapper);
 
-    expect(azureCreatePullRequest).toHaveBeenCalledWith(
+    expect(createPullRequest).toHaveBeenCalledWith(
       "ws1",
+      "azure-devops",
       expect.objectContaining({ title: "My PR title", sourceBranch: "feature/x", connectionId: "conn-1" }),
     );
     const hint = wrapper.find(".git-pr-form .git-card__hint");
@@ -149,7 +150,7 @@ describe("GitPullRequestTab — create PR submission", () => {
 
   test("keeps Jira remote-link as an opt-in, separately confirmed action", async () => {
     const gitUi = reactive<Record<string, unknown>>({ lastResult: null });
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: true, pullRequestId: 42, url: "https://dev.azure.com/pr/42" };
     });
     jiraApi.previewJiraWrite.mockResolvedValue({
@@ -205,7 +206,7 @@ describe("GitPullRequestTab — create PR submission", () => {
     expect(jiraApi.getJiraIssue).toHaveBeenCalledWith({ connectionId: "jira-1", issueId: "100" });
     expect(wrapper.text()).toContain("Verified: ENG-1");
     await wrapper.find(".git-pr-jira-link input[type=checkbox]").setValue(true);
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: true, pullRequestId: 42, url: "https://dev.azure.com/pr/42" };
     });
     await fillAndSubmit(wrapper);
@@ -223,7 +224,7 @@ describe("GitPullRequestTab — create PR submission", () => {
 
   async function previewThenConfirm(executeResult: unknown) {
     const gitUi = reactive<Record<string, unknown>>({ lastResult: null });
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: true, pullRequestId: 42, url: "https://dev.azure.com/pr/42" };
     });
     jiraApi.previewJiraWrite.mockResolvedValue({ token: "t", intent: "Link PR", preview: "ENG-1 <- PR 42" });
@@ -270,7 +271,7 @@ describe("GitPullRequestTab — create PR submission", () => {
 
   test("reports Jira link preparation failure separately after successful PR creation", async () => {
     const gitUi = reactive<Record<string, unknown>>({ lastResult: null });
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: true, pullRequestId: 42, url: "https://dev.azure.com/pr/42" };
     });
     jiraApi.previewJiraWrite.mockRejectedValue(new Error("permission denied"));
@@ -283,7 +284,7 @@ describe("GitPullRequestTab — create PR submission", () => {
 
   test("reports failure via the shared submitPullRequest result", async () => {
     const gitUi = reactive<Record<string, unknown>>({ lastResult: null });
-    azureCreatePullRequest.mockImplementation(async () => {
+    createPullRequest.mockImplementation(async () => {
       gitUi.lastResult = { ok: false, summary: "A pull request already exists for this branch." };
     });
 
@@ -292,5 +293,91 @@ describe("GitPullRequestTab — create PR submission", () => {
 
     const hint = wrapper.find(".git-pr-form .git-card__hint--warning");
     expect(hint.text()).toContain("A pull request already exists for this branch.");
+  });
+});
+
+describe("GitPullRequestTab — provider by remote", () => {
+  function mountFor(reviewProvider: string | null, gitUi = reactive<Record<string, unknown>>({ lastResult: null })) {
+    return mount(GitPullRequestTab, {
+      props: {
+        workspaceId: "ws1",
+        snapshot: { branch: "feature/x", aheadCount: 0, upstream: "origin/feature/x", dirty: false, branchNames: [] },
+        gitUi,
+        baseBranch: "main",
+        reviewProvider: reviewProvider as never,
+        reviewConnectionId: "conn-9",
+      },
+    });
+  }
+
+  test("gitlab: wording is merge request and the create call names the gitlab provider and its connection", async () => {
+    const gitUi = reactive<Record<string, unknown>>({ lastResult: null });
+    createPullRequest.mockImplementation(async () => {
+      gitUi.lastResult = { ok: true, pullRequestId: 5, url: "https://gitlab.com/g/p/-/merge_requests/5" };
+    });
+    const wrapper = mountFor("gitlab", gitUi);
+
+    expect(wrapper.find(".eyebrow").text()).toBe("Create Merge Request");
+    expect(wrapper.text()).toContain("GitLab connection");
+    await wrapper.findAll("input.git-pr-form__input")[1].setValue("MR title");
+    expect(wrapper.find(".git-operation-actions button").text()).toBe("Create Merge Request");
+    await wrapper.find(".git-operation-actions button").trigger("click");
+    await flushPromises();
+
+    expect(createPullRequest).toHaveBeenCalledWith(
+      "ws1",
+      "gitlab",
+      expect.objectContaining({ title: "MR title", connectionId: "conn-9" }),
+    );
+    expect(wrapper.find(".git-pr-form .git-card__hint").text()).toContain("MR !5 created.");
+  });
+
+  test("gitlab fork: the target project select appears when targets load and its id is sent", async () => {
+    const gitUi = reactive<Record<string, unknown>>({ lastResult: null, remoteTargetProjects: [] });
+    createPullRequest.mockImplementation(async () => {
+      gitUi.lastResult = { ok: true, pullRequestId: 8, url: "https://gitlab.com/g/p/-/merge_requests/8" };
+    });
+    const wrapper = mountFor("gitlab", gitUi);
+    expect(wrapper.find('[data-testid="pr-target-project"]').exists()).toBe(false);
+
+    gitUi.remoteTargetProjects = [
+      { id: "11", label: "me/web (this fork)" },
+      { id: "22", label: "acme/web (upstream)" },
+    ];
+    await flushPromises();
+    const select = wrapper.get('[data-testid="pr-target-project"]').findComponent(CustomSelect);
+    expect((select.props() as Record<string, unknown>).modelValue).toBe("11");
+    select.vm.$emit("update:modelValue", "22");
+    await wrapper.findAll("input.git-pr-form__input")[1].setValue("MR title");
+    await wrapper.find(".git-operation-actions button").trigger("click");
+    await flushPromises();
+
+    expect(createPullRequest).toHaveBeenCalledWith("ws1", "gitlab", expect.objectContaining({ targetProjectId: "22" }));
+  });
+
+  test("a failed remote-branch load is shown in the tab", async () => {
+    const wrapper = mountFor("gitlab", reactive({ lastResult: null, remoteBranchesError: "GitLab said no" }));
+    expect(wrapper.get('[role="alert"]').text()).toBe("GitLab said no");
+  });
+
+  test("github: the create call names the github provider", async () => {
+    const gitUi = reactive<Record<string, unknown>>({ lastResult: null });
+    createPullRequest.mockImplementation(async () => {
+      gitUi.lastResult = { ok: true, pullRequestNumber: 3, url: "https://github.com/o/r/pull/3" };
+    });
+    const wrapper = mountFor("github", gitUi);
+    await wrapper.findAll("input.git-pr-form__input")[1].setValue("PR title");
+    await wrapper.find(".git-operation-actions button").trigger("click");
+    await flushPromises();
+
+    expect(createPullRequest).toHaveBeenCalledWith("ws1", "github", expect.anything());
+    expect(wrapper.find(".git-pr-form .git-card__hint").text()).toContain("PR #3 created.");
+  });
+
+  test("no provider owns the remote: offers to connect one instead of the form", () => {
+    const wrapper = mountFor(null);
+
+    expect(wrapper.text()).toContain("Connect Azure DevOps, GitHub or GitLab");
+    expect(wrapper.find(".git-pr-form").exists()).toBe(false);
   });
 });

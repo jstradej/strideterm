@@ -56,6 +56,21 @@ const taskInMain: TestWs = {
 };
 
 describe("resolveTelegramTaskTarget", () => {
+  test.each(["azure", "github", "gitlab"])(
+    "a %s inbox is not a project root: the review itself is the parent",
+    (kind) => {
+      const inbox = { id: "inbox", name: "Inbox", cwd: "/proj/inbox", kind };
+      const review = {
+        id: "review",
+        name: "Review",
+        cwd: "/proj/inbox/reviews/pr-1",
+        kind: "terminal",
+        review: { parentWorkspaceId: "inbox" },
+      };
+      const result = resolveTelegramTaskTarget({ workspaces: [inbox, review], sourceWorkspaceId: "review" });
+      expect(result.parentWorkspace?.id).toBe("review");
+    },
+  );
   test("uses the project as parent for an automation while retaining its worktree", () => {
     const automation = {
       id: "auto",

@@ -3,6 +3,7 @@ import { markRaw, ref, watch } from "vue";
 import type { Transport, CallableTransport } from "../transport.js";
 import type { StatePayload } from "../../electron/shared/types/state.js";
 import { operationFinishedSchema, type OperationFinished } from "../../electron/shared/operation-events.js";
+import type { ReviewProviderId } from "../../electron/shared/review-providers.js";
 import { rlog } from "../lib/renderer-log.js";
 import { userFacingMessage } from "../lib/error-message.js";
 import { isManagedReviewBranch, sourceBranchName } from "../../electron/shared/review-source-identity.js";
@@ -92,6 +93,8 @@ interface GitUiState {
   tagsLoading?: boolean;
   tagsError?: string;
   remoteBranches?: unknown[];
+  /** GitLab: the projects a merge request can target (this project and, for a fork, its upstream). */
+  remoteTargetProjects?: { id: string; label: string }[];
   remoteBranchesLoading?: boolean;
   remoteBranchesError?: string;
   branchesLoading?: boolean;
@@ -2299,8 +2302,16 @@ export const useGitUiStore = defineStore("git-ui", () => {
     }
   }
 
-  async function azureCreatePullRequest(
+  // Create-PR and list-remote-branches go through the transport method of the provider that owns the remote.
+  const PROVIDER_PR_METHODS = {
+    "azure-devops": { create: "azureCreatePullRequest", listBranches: "azureListRemoteBranches" },
+    github: { create: "githubCreatePullRequest", listBranches: "githubListRemoteBranches" },
+    gitlab: { create: "gitlabCreatePullRequest", listBranches: "gitlabListRemoteBranches" },
+  } as const satisfies Record<ReviewProviderId, { create: string; listBranches: string }>;
+
+  async function createPullRequest(
     workspaceId: string,
+    provider: ReviewProviderId,
     {
       title,
       description,
@@ -2308,6 +2319,7 @@ export const useGitUiStore = defineStore("git-ui", () => {
       targetBranch,
       connectionId,
       isDraft = false,
+      targetProjectId,
     }: {
       title: string;
       description: string;
@@ -2315,11 +2327,15 @@ export const useGitUiStore = defineStore("git-ui", () => {
       targetBranch: string;
       connectionId: string;
       isDraft?: boolean;
+      /** GitLab fork: the project the merge request targets; absent = the project of the remote. */
+      targetProjectId?: string;
     },
   ): Promise<unknown> {
     const rootPath = getActiveRoot(workspaceId);
+    // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
+    const method = PROVIDER_PR_METHODS[provider].create;
     return runGitAction(workspaceId, "create-pr", () =>
-      (_api as Transport & { azureCreatePullRequest: (p: unknown) => Promise<unknown> }).azureCreatePullRequest!({
+      (_api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method]!({
         workspaceId,
         title,
         description,
@@ -2327,27 +2343,38 @@ export const useGitUiStore = defineStore("git-ui", () => {
         targetBranch,
         connectionId,
         isDraft,
+        ...(targetProjectId ? { targetProjectId } : {}),
         rootPath,
       }),
     );
   }
 
-  async function azureListRemoteBranches(workspaceId: string): Promise<void> {
+  async function listRemoteBranches(workspaceId: string, provider: ReviewProviderId): Promise<void> {
     const ui = ensure(workspaceId);
     ui.remoteBranchesLoading = true;
     try {
       const rootPath = getActiveRoot(workspaceId);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const result = (await (_api as CallableTransport).azureListRemoteBranches({ workspaceId, rootPath })) as any;
+      // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
+      const method = PROVIDER_PR_METHODS[provider].listBranches;
+      const result = (await (_api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method]!({
+        workspaceId,
+        rootPath,
+      })) as { branches?: unknown[]; targetProjects?: { id: string; label: string }[] } | undefined;
       ui.remoteBranches = result?.branches || [];
+      ui.remoteTargetProjects = Array.isArray(result?.targetProjects) ? result.targetProjects : [];
       ui.remoteBranchesError = "";
     } catch (error) {
       ui.remoteBranches = [];
+      ui.remoteTargetProjects = [];
       ui.remoteBranchesError = userFacingMessage(error, "Failed to load remote branches.");
     } finally {
       ui.remoteBranchesLoading = false;
     }
   }
+
+  const azureCreatePullRequest = (workspaceId: string, payload: Parameters<typeof createPullRequest>[2]) =>
+    createPullRequest(workspaceId, "azure-devops", payload);
+  const azureListRemoteBranches = (workspaceId: string) => listRemoteBranches(workspaceId, "azure-devops");
 
   async function openLazygit(workspaceId: string): Promise<void> {
     const { useAppStore } = await import("./app.js");
@@ -2745,6 +2772,8 @@ export const useGitUiStore = defineStore("git-ui", () => {
     gitPushTag,
     gitPushAllTags,
     gitDeleteRemoteTag,
+    createPullRequest,
+    listRemoteBranches,
     azureCreatePullRequest,
     azureListRemoteBranches,
     // Azure review UI actions

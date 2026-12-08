@@ -47,6 +47,22 @@ export const startJiraDevelopmentSchema = z
           newBranchName: branch,
         })
         .strict(),
+      z
+        .object({
+          provider: z.literal("gitlab"),
+          connectionId: id,
+          /** Numeric GitLab project id: the identity of the repo, the path is display only. */
+          projectId: z
+            .string()
+            .trim()
+            .regex(/^\d{1,20}$/u),
+          /** `path_with_namespace`, used as the repository name. */
+          projectPath: id,
+          remoteUrl: z.string().max(2000).optional(),
+          baseBranch: branch,
+          newBranchName: branch,
+        })
+        .strict(),
     ]),
     /** The agent to start on the issue, or none: the workspace and the issue files are prepared either way. */
     agent: z.enum(["claude", "codex", "copilot", "opencode"]).nullable(),

@@ -72,12 +72,12 @@
         <div :class="['nb-step', hasCommits && 'nb-step--active']">
           <span class="nb-step__check">{{ "⬜" }}</span>
           <div>
-            <strong>3. Create a pull request</strong>
+            <strong>3. Create a {{ prNoun }}</strong>
             <p>
               {{
                 hasCommits
-                  ? "Fill in the form below and create your PR."
-                  : "Commit your changes first, then create a PR."
+                  ? `Fill in the form below and create your ${prNounShort}.`
+                  : `Commit your changes first, then create a ${prNounShort}.`
               }}
             </p>
           </div>
@@ -99,7 +99,7 @@
 
       <!-- PR creation form -->
       <div style="margin-top: 20px; border-top: 1px solid var(--border); padding-top: 16px">
-        <p class="eyebrow">Create Pull Request</p>
+        <p class="eyebrow">Create {{ titleCase(prNoun) }}</p>
         <h3 style="margin-top: 4px">{{ gitSnapshot?.branch || "?" }} &rarr; {{ prFormTarget || baseBranch || "?" }}</h3>
         <div class="git-pr-form" style="margin-top: 12px">
           <label class="git-pr-form__field">
@@ -128,7 +128,12 @@
           <p v-if="prFormBranchesError" class="git-pr-form__error" role="alert">{{ prFormBranchesError }}</p>
           <label class="git-pr-form__field">
             <span class="git-pr-form__label">Title</span>
-            <input v-model="prFormTitle" class="git-pr-form__input" type="text" placeholder="Pull request title" />
+            <input
+              v-model="prFormTitle"
+              class="git-pr-form__input"
+              type="text"
+              :placeholder="`${capFirst(prNoun)} title`"
+            />
           </label>
           <label class="git-pr-form__field">
             <span class="git-pr-form__label">Description</span>
@@ -145,7 +150,13 @@
           </label>
           <div class="git-operation-actions">
             <button type="button" class="button" :disabled="!prFormCanSubmit || prFormBusy" @click="handleCreatePr">
-              {{ prFormBusy ? "Creating…" : prFormDraft ? "Create Draft Pull Request" : "Create Pull Request" }}
+              {{
+                prFormBusy
+                  ? "Creating…"
+                  : prFormDraft
+                    ? `Create Draft ${titleCase(prNoun)}`
+                    : `Create ${titleCase(prNoun)}`
+              }}
             </button>
           </div>
           <p v-if="prFormResult" :class="['git-card__hint', prFormResult.ok ? '' : 'git-card__hint--warning']">
@@ -175,6 +186,7 @@ import CustomSelect from "../../common/CustomSelect.vue";
 import { openPathInFilesTab } from "../../../app/open-in-files-tab.js";
 import { jiraIssueFilePath } from "../../../../electron/shared/jira-development.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
+import { reviewProviderInfo, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
 
 const props = defineProps<{ workspaceId: string }>();
 
@@ -188,16 +200,47 @@ const api = inject<any>(apiKey);
 const workspace = computed(() =>
   (appStore.payload?.appState?.workspaces || []).find((ws) => ws.id === props.workspaceId),
 );
-const isGitHub = computed(() => workspace.value?.review?.provider === "github");
+// Per-provider calls, one entry per registry provider. An unknown provider has no entry: creating a pull request
+// then fails with a message instead of silently using Azure's endpoints.
+const providerInfo = computed(() => reviewProviderInfo(workspace.value?.review?.provider));
+const prNoun = computed(() => providerInfo.value?.prNoun ?? "pull request");
+const prNounShort = computed(() => providerInfo.value?.prNounShort ?? "PR");
+const capFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const titleCase = (text: string) => text.replace(/\b\w/g, (c) => c.toUpperCase());
+function providerCalls() {
+  const id = providerInfo.value?.id;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const calls: Record<ReviewProviderId, any> = {
+    "azure-devops": {
+      listBranches: api.azureListRemoteBranches,
+      create: api.azureCreatePullRequest,
+      refresh: () => appStore.refreshAzure(),
+      markSeen: (key: string) => appStore.markAzurePrSeen(key),
+    },
+    github: {
+      listBranches: api.githubListRemoteBranches,
+      create: api.githubCreatePullRequest,
+      refresh: () => appStore.refreshGitHub(),
+      markSeen: (key: string) => appStore.markGitHubPrSeen(key),
+    },
+    gitlab: {
+      listBranches: api.gitlabListRemoteBranches,
+      create: api.gitlabCreatePullRequest,
+      refresh: () => appStore.refreshGitLab(),
+      markSeen: (key: string) => appStore.markGitLabPrSeen(key),
+    },
+  };
+  if (!id) throw new Error(`Unsupported review provider: ${String(workspace.value?.review?.provider)}`);
+  // eslint-disable-next-line security/detect-object-injection -- id is a registry provider id
+  return calls[id];
+}
 const prKey = computed(() => workspace.value?.review?.prKey || "");
 // This component is only mounted while the workspace has no PR yet (see
 // AzureReviewPane's `v-if="!detail && isPrePrWorkspace"`), so this is always
 // true for the lifetime of the instance — kept as its own computed (rather
 // than assumed) so the watches below read the same way they did before the
 // extraction.
-const isPrePrWorkspace = computed(
-  () => !workspace.value?.review?.prKey && ["azure-devops", "github"].includes(workspace.value?.review?.provider || ""),
-);
+const isPrePrWorkspace = computed(() => !workspace.value?.review?.prKey && !!providerInfo.value);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const gitSnapshot = computed(() => appStore.getGitSnapshot(props.workspaceId) as Record<string, any> | null);
 const aheadCount = computed(() => gitSnapshot.value?.aheadCount || 0);
@@ -298,7 +341,7 @@ async function loadPrBranches() {
   prFormLoadingBranches.value = true;
   prFormBranchesError.value = "";
   try {
-    const listFn = isGitHub.value ? api.githubListRemoteBranches : api.azureListRemoteBranches;
+    const listFn = providerCalls().listBranches;
     const result = await listFn({ workspaceId: props.workspaceId });
     prFormBranches.value = result.branches || [];
     if (!prFormTarget.value) {
@@ -345,10 +388,12 @@ async function handleCreatePr() {
     const unpublished = gitSnapshot.value?.upstream === "";
     if (aheadCount.value > 0 || unpublished) {
       const pushConfirmed = await appStore.confirmInApp({
-        title: unpublished ? "Publish the branch before creating PR?" : "Push commits before creating PR?",
+        title: unpublished
+          ? `Publish the branch before creating ${prNounShort.value}?`
+          : `Push commits before creating ${prNounShort.value}?`,
         message: unpublished
-          ? "This branch is not on the remote yet. Push it before creating the PR?"
-          : `You have ${aheadCount.value} unpushed commit${aheadCount.value === 1 ? "" : "s"}. Push to remote before creating the PR?`,
+          ? `This branch is not on the remote yet. Push it before creating the ${prNounShort.value}?`
+          : `You have ${aheadCount.value} unpushed commit${aheadCount.value === 1 ? "" : "s"}. Push to remote before creating the ${prNounShort.value}?`,
         confirmLabel: "Push and create",
       });
       if (!pushConfirmed) {
@@ -367,7 +412,7 @@ async function handleCreatePr() {
       }
     }
 
-    const createFn = isGitHub.value ? api.githubCreatePullRequest : api.azureCreatePullRequest;
+    const createFn = providerCalls().create;
     const { result } = await createFn({
       workspaceId: props.workspaceId,
       targetBranch: prFormTarget.value,
@@ -375,15 +420,15 @@ async function handleCreatePr() {
       description: prFormDescription.value.trim(),
       isDraft: prFormDraft.value,
     });
-    const prId = result.pullRequestNumber || result.pullRequestId;
+    const prId = result.pullRequestNumber || result.pullRequestId || result.iid;
     prFormResult.value = {
       ok: true,
-      summary: `PR #${prId} created.`,
+      summary: `${prNounShort.value} ${providerInfo.value?.prIdPrefix ?? "#"}${prId} created.`,
       url: result.url,
     };
     offerJiraUpdate({ url: result.url, number: prId, title: prFormTitle.value.trim() });
   } catch (err) {
-    prFormResult.value = { ok: false, summary: userFacingMessage(err, "Failed to create pull request.") };
+    prFormResult.value = { ok: false, summary: userFacingMessage(err, `Failed to create ${prNoun.value}.`) };
   } finally {
     prFormBusy.value = false;
   }
@@ -415,13 +460,9 @@ async function handleRefresh() {
   busyAction.value = "refresh";
   try {
     await notifications.runWithToast("Refresh failed", async () => {
-      if (isGitHub.value) {
-        await appStore.refreshGitHub();
-        if (prKey.value) await appStore.markGitHubPrSeen(prKey.value);
-      } else {
-        await appStore.refreshAzure();
-        if (prKey.value) await appStore.markAzurePrSeen(prKey.value);
-      }
+      const calls = providerCalls();
+      await calls.refresh();
+      if (prKey.value) await calls.markSeen(prKey.value);
     });
   } finally {
     busyAction.value = "";

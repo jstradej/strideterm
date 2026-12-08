@@ -5,7 +5,7 @@
         <div class="section-head">
           <div>
             <p class="eyebrow">Overview</p>
-            <h3>{{ pullRequest.title || "Azure review" }}</h3>
+            <h3>{{ pullRequest.title || `${providerInfo?.label ?? "Pull request"} review` }}</h3>
           </div>
         </div>
         <div v-if="pullRequest.description" class="git-card__hint azure-review__description">
@@ -96,75 +96,152 @@
         </div>
 
         <div class="review-section-divider"><span>Review actions</span></div>
-        <div class="docker-card__actions docker-card__actions--end">
-          <button
-            type="button"
-            :class="['button', 'button--ghost', busyAction === 'vote-10' && 'button--busy']"
-            :disabled="!!busyAction || !canVote"
-            :title="
-              voteDisabledTitle(
-                'Vote +10: Approve this PR on Azure DevOps. The vote is recorded under your reviewer profile.',
-              )
-            "
-            @click="handleVote(prKey, 10, 'Approve')"
-          >
-            {{ busyAction === "vote-10" ? "Approving…" : "Approve" }}
-          </button>
-          <button
-            type="button"
-            :class="['button', 'button--ghost', busyAction === 'vote-5' && 'button--busy']"
-            :disabled="!!busyAction || !canVote"
-            :title="
-              voteDisabledTitle(
-                'Vote +5: Approve with suggestions — looks good but has minor feedback that the author can address before merge.',
-              )
-            "
-            @click="handleVote(prKey, 5, 'Approve')"
-          >
-            {{ busyAction === "vote-5" ? "Submitting…" : "Approve with suggestions" }}
-          </button>
-          <button
-            type="button"
-            :class="['button', 'button--ghost', busyAction === 'vote--5' && 'button--busy']"
-            :disabled="!!busyAction || !canVote"
-            :title="
-              voteDisabledTitle(
-                'Vote -5: Wait for author — changes needed before approval. Author should address comments and re-request review.',
-              )
-            "
-            @click="handleVote(prKey, -5, 'Wait')"
-          >
-            {{ busyAction === "vote--5" ? "Submitting…" : "Wait" }}
-          </button>
-          <button
-            type="button"
-            :class="['button', 'button--ghost', 'danger', busyAction === 'vote--10' && 'button--busy']"
-            :disabled="!!busyAction || !canVote"
-            :title="
-              voteDisabledTitle(
-                'Vote -10: Reject this PR. Strong signal — only Reset Vote or a new revision can clear it.',
-              )
-            "
-            @click="handleVote(prKey, -10, 'Reject')"
-          >
-            {{ busyAction === "vote--10" ? "Rejecting…" : "Reject" }}
-          </button>
-          <button
-            type="button"
-            :class="['button', 'button--ghost', busyAction === 'vote-0' && 'button--busy']"
-            :disabled="!!busyAction || !canVote"
-            :title="voteDisabledTitle('Reset your vote to 0 (no vote) on this PR.')"
-            @click="handleVote(prKey, 0, 'Clear')"
-          >
-            {{ busyAction === "vote-0" ? "Clearing…" : "Clear vote" }}
-          </button>
-        </div>
+        <!-- GitLab: approval, and the reviewer state when this GitLab supports it. Never the Azure votes. -->
+        <template v-if="decisionKind === 'gitlab'">
+          <p v-if="gitlabApprovalText" class="git-card__hint" data-testid="gitlab-approval-state">
+            {{ gitlabApprovalText }}
+          </p>
+          <ul v-if="gitlabApprovalRules.length" class="gitlab-approval-rules" data-testid="gitlab-approval-rules">
+            <li v-for="rule in gitlabApprovalRules" :key="rule.key" class="gitlab-approval-rules__item">
+              <span :class="['review-vote-badge', `review-vote-badge--${rule.approved ? 'approved' : 'none'}`]">{{
+                rule.approved ? "✓" : "•"
+              }}</span>
+              <div class="gitlab-approval-rules__body">
+                <span class="git-list__text">{{ rule.name }}</span>
+                <small class="gitlab-approval-rules__meta">{{ rule.progress }}</small>
+                <small v-if="rule.approvers" class="gitlab-approval-rules__meta"
+                  >Approved by {{ rule.approvers }}</small
+                >
+                <small v-if="rule.eligible" class="gitlab-approval-rules__meta">Can approve: {{ rule.eligible }}</small>
+              </div>
+            </li>
+          </ul>
+          <p v-if="gitlabDecisionDisabledReason" class="git-card__hint git-card__hint--warning">
+            {{ gitlabDecisionDisabledReason }}
+          </p>
+          <div class="docker-card__actions docker-card__actions--end">
+            <button
+              v-if="!approvedByMe"
+              type="button"
+              :class="['button', 'button--ghost', busyAction === 'gl-approve' && 'button--busy']"
+              :disabled="!!busyAction || !canDecide"
+              :title="
+                gitlabDecisionDisabledReason ||
+                'Approve this merge request on GitLab. The approval is recorded for the commit you are looking at.'
+              "
+              @click="handleGitLabDecision('approve', 'Approve')"
+            >
+              {{ busyAction === "gl-approve" ? "Approving…" : "Approve" }}
+            </button>
+            <button
+              v-else
+              type="button"
+              :class="['button', 'button--ghost', busyAction === 'gl-unapprove' && 'button--busy']"
+              :disabled="!!busyAction || !canDecide"
+              :title="gitlabDecisionDisabledReason || 'Revoke your approval of this merge request on GitLab.'"
+              @click="handleGitLabDecision('unapprove', 'Revoke approval')"
+            >
+              {{ busyAction === "gl-unapprove" ? "Revoking…" : "Revoke approval" }}
+            </button>
+            <button
+              v-if="canRequestChanges"
+              type="button"
+              :class="['button', 'button--ghost', 'danger', busyAction === 'gl-request_changes' && 'button--busy']"
+              :disabled="!!busyAction || !canDecide"
+              :title="
+                gitlabDecisionDisabledReason ||
+                'Request changes: mark this merge request as needing changes before it can be approved. Changes GitLab immediately.'
+              "
+              @click="handleGitLabDecision('request_changes', 'Request changes')"
+            >
+              {{ busyAction === "gl-request_changes" ? "Submitting…" : "Request changes" }}
+            </button>
+            <button
+              v-if="canRequestChanges"
+              type="button"
+              :class="['button', 'button--ghost', busyAction === 'gl-reviewed' && 'button--busy']"
+              :disabled="!!busyAction || !canDecide"
+              :title="gitlabDecisionDisabledReason || 'Mark this merge request as reviewed by you on GitLab.'"
+              @click="handleGitLabDecision('reviewed', 'Mark as reviewed')"
+            >
+              {{ busyAction === "gl-reviewed" ? "Submitting…" : "Mark as reviewed" }}
+            </button>
+          </div>
+        </template>
+        <p v-else-if="decisionKind === null" class="git-card__hint git-card__hint--warning" role="alert">
+          Review actions are not available: this version does not support the provider of this review.
+        </p>
+        <template v-else>
+          <div class="docker-card__actions docker-card__actions--end">
+            <button
+              type="button"
+              :class="['button', 'button--ghost', busyAction === 'vote-10' && 'button--busy']"
+              :disabled="!!busyAction || !canVote"
+              :title="
+                voteDisabledTitle(
+                  'Vote +10: Approve this PR on Azure DevOps. The vote is recorded under your reviewer profile.',
+                )
+              "
+              @click="handleVote(prKey, 10, 'Approve')"
+            >
+              {{ busyAction === "vote-10" ? "Approving…" : "Approve" }}
+            </button>
+            <button
+              type="button"
+              :class="['button', 'button--ghost', busyAction === 'vote-5' && 'button--busy']"
+              :disabled="!!busyAction || !canVote"
+              :title="
+                voteDisabledTitle(
+                  'Vote +5: Approve with suggestions — looks good but has minor feedback that the author can address before merge.',
+                )
+              "
+              @click="handleVote(prKey, 5, 'Approve')"
+            >
+              {{ busyAction === "vote-5" ? "Submitting…" : "Approve with suggestions" }}
+            </button>
+            <button
+              type="button"
+              :class="['button', 'button--ghost', busyAction === 'vote--5' && 'button--busy']"
+              :disabled="!!busyAction || !canVote"
+              :title="
+                voteDisabledTitle(
+                  'Vote -5: Wait for author — changes needed before approval. Author should address comments and re-request review.',
+                )
+              "
+              @click="handleVote(prKey, -5, 'Wait')"
+            >
+              {{ busyAction === "vote--5" ? "Submitting…" : "Wait" }}
+            </button>
+            <button
+              type="button"
+              :class="['button', 'button--ghost', 'danger', busyAction === 'vote--10' && 'button--busy']"
+              :disabled="!!busyAction || !canVote"
+              :title="
+                voteDisabledTitle(
+                  'Vote -10: Reject this PR. Strong signal — only Reset Vote or a new revision can clear it.',
+                )
+              "
+              @click="handleVote(prKey, -10, 'Reject')"
+            >
+              {{ busyAction === "vote--10" ? "Rejecting…" : "Reject" }}
+            </button>
+            <button
+              type="button"
+              :class="['button', 'button--ghost', busyAction === 'vote-0' && 'button--busy']"
+              :disabled="!!busyAction || !canVote"
+              :title="voteDisabledTitle('Reset your vote to 0 (no vote) on this PR.')"
+              @click="handleVote(prKey, 0, 'Clear')"
+            >
+              {{ busyAction === "vote-0" ? "Clearing…" : "Clear vote" }}
+            </button>
+          </div>
+        </template>
         <div class="docker-card__actions">
           <button
             type="button"
             class="button"
             :disabled="!!busyAction"
-            title="Create a new draft comment — saved locally, you can edit and publish to Azure later"
+            :title="`Create a new draft comment — saved locally, you can edit and publish to ${providerInfo?.label ?? 'the provider'} later`"
             @click="$emit('new-comment')"
           >
             New comment
@@ -180,7 +257,7 @@
             :title="
               !canPush
                 ? 'Nothing to push — no local commits ahead of the remote tracking branch.'
-                : 'Push the commits of this checkout to the source branch of the pull request. The runtime checks the real state first and only fast-forwards; it explains why when it cannot.'
+                : `Push the commits of this checkout to the source branch of the ${prNoun}. The runtime checks the real state first and only fast-forwards; it explains why when it cannot.`
             "
             @click="handlePush(workspaceId)"
           >
@@ -223,8 +300,8 @@
                 :disabled="!!busyAction || gitOperationRunning || !canRebase"
                 :title="
                   !canRebase
-                    ? 'Rebase is unnecessary — your branch is already up to date with the PR target.'
-                    : 'Rebase this checkout onto the latest pull request target branch (you are shown what is rewritten and asked first). It never pushes. Conflicts will be reported in the Conflicts tab.'
+                    ? `Rebase is unnecessary — your branch is already up to date with the ${prNounShort} target.`
+                    : `Rebase this checkout onto the latest ${prNoun} target branch (you are shown what is rewritten and asked first). It never pushes. Conflicts will be reported in the Conflicts tab.`
                 "
                 @click="handleRebase(workspaceId)"
               >
@@ -237,7 +314,7 @@
                 :title="
                   !canForcePush
                     ? 'Force push is unnecessary — local and remote agree.'
-                    : 'Force push to the source branch of the pull request, leasing the exact commit currently on the server. Use after a rebase; you are asked first if the server has commits you do not have.'
+                    : `Force push to the source branch of the ${prNoun}, leasing the exact commit currently on the server. Use after a rebase; you are asked first if the server has commits you do not have.`
                 "
                 @click="handleForcePush(workspaceId)"
               >
@@ -279,7 +356,20 @@
           <div class="section-head">
             <div><p class="eyebrow">Reviewers</p></div>
           </div>
-          <ul v-if="reviewers.length" class="git-list">
+          <ul
+            v-if="decisionKind === 'gitlab' && gitlabReviewerRows.length"
+            class="git-list"
+            data-testid="gitlab-reviewers"
+          >
+            <li v-for="r in gitlabReviewerRows" :key="r.key" style="display: flex; align-items: center; gap: 8px">
+              <span :class="['review-vote-badge', `review-vote-badge--${r.tone}`]">{{ r.badge }}</span>
+              <div style="min-width: 0">
+                <span class="git-list__text">{{ r.name }}</span>
+                <br /><small style="color: var(--muted)">{{ r.label }}</small>
+              </div>
+            </li>
+          </ul>
+          <ul v-else-if="decisionKind !== 'gitlab' && reviewers.length" class="git-list">
             <li v-for="r in reviewers" :key="r.displayName" style="display: flex; align-items: center; gap: 8px">
               <span :class="['review-vote-badge', `review-vote-badge--${voteClass(r.vote)}`]">{{ r.vote }}</span>
               <div>
@@ -306,6 +396,8 @@ import MarkdownContent from "./MarkdownContent.vue";
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { rlog } from "../../../lib/renderer-log.js";
 import { jiraFailureCode } from "../jira/pane/jira-failure.js";
+import { reviewProviderInfo, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
+import { gitlabMergeLabel } from "./gitlabReview.js";
 
 const props = defineProps<{
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -319,6 +411,8 @@ const props = defineProps<{
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   changedFiles: Array<Record<string, any>>;
   prKey: string;
+  /** Registry provider of this review; decides which decision block renders (an unknown one renders none). */
+  provider: string;
   workspaceId: string;
   jiraIssueRefs?: Array<{
     ref: { provider: "jira"; connectionId: string; issueId: string; issueKey: string };
@@ -449,11 +543,40 @@ watch(
   { immediate: true },
 );
 
+const providerInfo = computed(() => reviewProviderInfo(props.provider));
+const prNoun = computed(() => providerInfo.value?.prNoun ?? "pull request");
+const prNounShort = computed(() => providerInfo.value?.prNounShort ?? "PR");
+
+// Which decision block this provider gets. Azure keeps its votes and GitHub keeps what it always had (the same
+// buttons, gated by `voteDisabledReason`); GitLab has its own approve / revoke block and never reaches `azureVote`.
+// A provider this component does not know renders no decision block at all, never Azure's.
+const decisionKind = computed<"azure-votes" | "gitlab" | null>(() => {
+  switch (providerInfo.value?.id) {
+    case "azure-devops":
+    case "github":
+      return "azure-votes";
+    case "gitlab":
+      return "gitlab";
+    default:
+      return null;
+  }
+});
+
+// Exhaustive: a provider added to the registry fails typecheck here. GitLab has no vote buttons and never reads it.
+const NOT_REVIEWER_HINT: Record<ReviewProviderId, string> = {
+  "azure-devops":
+    "Only assigned reviewers can vote. Add yourself as a reviewer in Azure or via the &quot;Add me&quot; flow.",
+  github: "Only assigned reviewers can vote. Request a review from yourself on GitHub first.",
+  gitlab: "Only assigned reviewers can vote.",
+};
+
 const voteDisabledReason = computed(() => {
   if (busyAction.value) return "";
-  if (isOwnPr.value) return "Azure DevOps does not allow voting on your own pull request.";
-  if (!isReviewer.value)
-    return "Only assigned reviewers can vote. Add yourself as a reviewer in Azure or via the &quot;Add me&quot; flow.";
+  const label = providerInfo.value?.label ?? "This provider";
+  if (isOwnPr.value) return `${label} does not allow voting on your own ${prNoun.value}.`;
+  const id = providerInfo.value?.id;
+  // eslint-disable-next-line security/detect-object-injection -- id is a registry id
+  if (!isReviewer.value) return id ? NOT_REVIEWER_HINT[id] : "Only assigned reviewers can vote.";
   return "";
 });
 const canVote = computed(() => !voteDisabledReason.value);
@@ -473,6 +596,12 @@ const advancedMenuRef = ref<HTMLElement | null>(null);
 useDismissable(advancedMenuOpen, advancedMenuRef, { onDismiss: () => (advancedMenuOpen.value = false) });
 
 const conflictInfo = computed(() => {
+  if (decisionKind.value === "gitlab") {
+    const merge = gitlabMergeLabel(props.detail);
+    return { hasConflicts: merge.conflicts, label: merge.text || "Merge status: unknown" };
+  }
+  // An unknown provider has no merge status to read (never Azure's).
+  if (decisionKind.value === null) return { hasConflicts: false, label: "Merge status: unknown" };
   const status = props.pullRequest.mergeStatus || "";
   const conflictStatuses = ["conflicts", "rejectedByPolicy", "renamedSourceBranch", "manualMergeRequired"];
   const hasConflicts = conflictStatuses.includes(status);
@@ -486,8 +615,109 @@ const conflictInfo = computed(() => {
   };
 });
 
+// --- GitLab review decision ---
+const gitlabDetail = computed(() => {
+  if (decisionKind.value !== "gitlab") return null;
+  return props.detail ?? null;
+});
+const gitlabHeadSha = computed(() => String(props.pullRequest?.headSha || gitlabDetail.value?.headSha || ""));
+const approvedByMe = computed(() => gitlabDetail.value?.reviewerSummary?.myState === "approved");
+// `requestChanges` is probed per connection: only "yes" shows the buttons, "unknown" hides them.
+const canRequestChanges = computed(() => gitlabDetail.value?.capabilities?.requestChanges === "yes");
+
+const gitlabDecisionDisabledReason = computed(() => {
+  if (busyAction.value) return "";
+  const state = String(gitlabDetail.value?.state || "opened");
+  if (state !== "opened" && state !== "locked") return `This merge request is ${state}; it can no longer be reviewed.`;
+  if (!gitlabHeadSha.value) return "GitLab has not reported the head commit yet. Refresh and try again.";
+  return "";
+});
+const canDecide = computed(() => !gitlabDecisionDisabledReason.value);
+
+const gitlabApprovalText = computed(() => {
+  const approvals = gitlabDetail.value?.approvals as { approvedBy?: unknown[]; required?: number | null } | undefined;
+  if (!approvals) return "";
+  const count = approvals.approvedBy?.length ?? 0;
+  const rules = gitlabDetail.value?.capabilities?.approvalState === "yes" ? " Approval rules are set on GitLab." : "";
+  return approvals.required != null
+    ? `Approvals: ${count} of ${approvals.required} required.${rules}`
+    : `Approvals: ${count}.${rules}`;
+});
+
+// One row per `approval_state` rule; absent on Free and when GitLab sent none, so nothing is invented.
+const gitlabApprovalRules = computed(() => {
+  type UserLike = { name?: string; username?: string };
+  const rules = (gitlabDetail.value?.approvals as { rules?: unknown[] } | undefined)?.rules;
+  if (!Array.isArray(rules)) return [];
+  const names = (list: unknown) =>
+    (Array.isArray(list) ? (list as UserLike[]) : [])
+      .map((u) => u.name || u.username || "")
+      .filter(Boolean)
+      .join(", ");
+  return rules.map((raw, index) => {
+    const rule = raw as {
+      id?: string | number;
+      name?: string;
+      approved?: boolean;
+      approvalsRequired?: number;
+      approvedBy?: unknown[];
+      eligibleApprovers?: unknown[];
+    };
+    const have = Array.isArray(rule.approvedBy) ? rule.approvedBy.length : 0;
+    const required = Number(rule.approvalsRequired) || 0;
+    return {
+      key: `${rule.id ?? index}`,
+      name: String(rule.name || "Approval rule"),
+      approved: rule.approved === true,
+      progress: `${have} of ${required} required`,
+      approvers: names(rule.approvedBy),
+      eligible: names(rule.eligibleApprovers),
+    };
+  });
+});
+
+const gitlabReviewerRows = computed(() => {
+  const rows = new Map<string, { key: string; name: string; label: string; badge: string; tone: string }>();
+  const labels: Record<string, [string, string, string]> = {
+    approved: ["Approved", "✓", "approved"],
+    requested_changes: ["Requested changes", "!", "rejected"],
+    reviewed: ["Reviewed", "•", "none"],
+    review_started: ["Review started", "•", "none"],
+    unreviewed: ["Not reviewed yet", "–", "none"],
+    re_requested: ["Review requested again", "–", "none"],
+    unapproved: ["Approval revoked", "–", "none"],
+  };
+  for (const r of (gitlabDetail.value?.reviewers || []) as Array<Record<string, string>>) {
+    const [label, badge, tone] = labels[r.reviewState || ""] || ["Review requested", "–", "none"];
+    rows.set(r.username, { key: r.username, name: r.name || r.username, label, badge, tone });
+  }
+  for (const u of (gitlabDetail.value?.approvals?.approvedBy || []) as Array<Record<string, string>>) {
+    if (rows.has(u.username)) continue;
+    rows.set(u.username, {
+      key: u.username,
+      name: u.name || u.username,
+      label: "Approved",
+      badge: "✓",
+      tone: "approved",
+    });
+  }
+  return [...rows.values()];
+});
+
+async function handleGitLabDecision(decision: "approve" | "unapprove" | "request_changes" | "reviewed", label: string) {
+  if (!canDecide.value) return;
+  busyAction.value = `gl-${decision}`;
+  try {
+    await notifications.runWithToast(`${label} failed`, () =>
+      appStore.gitlabReviewDecision(props.prKey, decision, gitlabHeadSha.value),
+    );
+  } finally {
+    busyAction.value = "";
+  }
+}
+
 function checkIcon(state: unknown) {
-  if (state === "passed" || state === "approved") return "✓";
+  if (state === "passed" || state === "approved" || state === "succeeded") return "✓";
   if (state === "failed" || state === "rejected") return "✗";
   return "●";
 }
@@ -604,5 +834,26 @@ function stripRef(ref: unknown) {
   padding-top: 6px;
   border-top: 1px solid var(--border);
   font-size: 12px;
+}
+.gitlab-approval-rules {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.gitlab-approval-rules__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.gitlab-approval-rules__body {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gitlab-approval-rules__meta {
+  color: var(--muted);
 }
 </style>

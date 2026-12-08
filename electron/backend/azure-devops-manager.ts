@@ -2,6 +2,7 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileText } from "./process-utils.js";
+import { assertPrKeyBelongsToProvider } from "./shared/provider-utils.js";
 import { createAzureApi } from "./azure-devops-api.js";
 import type {
   AzurePipelineSummary,
@@ -13,7 +14,7 @@ import type {
   AzurePipelineCommit,
   AzureRunDetail,
 } from "../shared/types/azure-pipelines.js";
-import { BaseProviderManager } from "./shared/base-manager.js";
+import { BaseProviderManager, ownedReviewWorkspaceId } from "./shared/base-manager.js";
 import type { CredentialStore } from "./shared/credential-store.js";
 import { carryOverSourceBaseline } from "../shared/review-source-identity.js";
 import type { ReviewInfo, ReviewSourceRepository } from "../shared/types/state.js";
@@ -428,6 +429,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
   }
 
   async getPullRequestActionSnapshot(prKey: string, _options: { fresh: true }): Promise<ReviewPrActionSnapshot> {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     const current = this.findActionSummary(prKey);
     if (!current) throw new Error("Pull request is not available in the current Azure DevOps snapshot.");
     const connectionId = String(current.connectionId || "");
@@ -639,6 +641,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
     options?: ReviewPrActionOptions;
     expectedSnapshot: ReviewPrActionSnapshot;
   }): Promise<ReviewPrActionOutcome> {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     const snapshot = await this.getPullRequestActionSnapshot(prKey, { fresh: true });
     if (reviewPrActionSnapshotFingerprint(snapshot) !== reviewPrActionSnapshotFingerprint(expectedSnapshot)) {
       throw new Error("Pull request changed since the action was proposed. Refresh and propose it again.");
@@ -2218,6 +2221,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
     prKey: string,
     { workspaces = [] as ReviewWorkspace[], force = false } = {},
   ): Promise<AzurePrSummary> {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     const current = (this.snapshot.pullRequests[prKey] || this.findSummary(prKey)) as AzurePrSummary | null;
     if (!current) {
       throw new Error("Pull request is not available in the current Azure snapshot.");
@@ -2345,10 +2349,11 @@ export class AzureDevOpsManager extends BaseProviderManager {
       threads: enrichedThreads as AzureThread[],
       checks: checksResult as AzurePrSummary["checks"],
       existingWorkspaceId: workspace?.id || current.existingWorkspaceId || "",
-      reviewWorkspaceId:
-        (workspace as ReviewWorkspace)?.review?.provider === "azure-devops"
-          ? (workspace as ReviewWorkspace).id
-          : current.reviewWorkspaceId || "",
+      reviewWorkspaceId: ownedReviewWorkspaceId(
+        workspace as ReviewWorkspace | undefined,
+        "azure-devops",
+        current.reviewWorkspaceId,
+      ),
     };
 
     this.onAutomationChecks?.(next as unknown as Record<string, unknown>, new Date(this.now()).toISOString());
@@ -2371,6 +2376,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
   }
 
   async rerunCheck(prKey: string, checkItem: AzureCheckItem): Promise<AzurePrSummary> {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     const current = this.snapshot.pullRequests?.[prKey] as AzurePrSummary | undefined;
     if (!current) throw new Error(`PR ${prKey} not found in snapshot`);
     const connection = this.findConnection(current.connectionId) as AzureConnection | null;
@@ -2665,6 +2671,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
     forceReview?: boolean;
     isolated?: boolean;
   }) {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     return this.openReviewWorkspaceCore(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       { state: state as any, prKey, workspaceId, callerProfileId, forceReview, isolated },
@@ -2700,6 +2707,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
     lineNumber?: number;
     lineSide?: "old" | "new";
   }): Promise<void> {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     const summary = await this.ensurePullRequestDetail(prKey);
     this.setAuditContext({ connectionId: summary.connectionId || "", userInitiated: true });
     const connection = this.findAzureConnection(summary.connectionId);
@@ -2775,6 +2783,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
     threadId: string | number;
     status: string;
   }): Promise<void> {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     const summary = await this.ensurePullRequestDetail(prKey);
     this.setAuditContext({ connectionId: summary.connectionId || "", userInitiated: true });
     const connection = this.findAzureConnection(summary.connectionId);
@@ -2803,6 +2812,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
   }
 
   async setPullRequestVote({ prKey, vote }: { prKey: string; vote: number }): Promise<void> {
+    assertPrKeyBelongsToProvider("azure-devops", prKey);
     const summary = await this.ensurePullRequestDetail(prKey);
     this.setAuditContext({ connectionId: summary.connectionId || "", userInitiated: true });
     const connection = this.findAzureConnection(summary.connectionId);

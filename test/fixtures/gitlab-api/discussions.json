@@ -1,0 +1,174 @@
+{
+  "_source": "https://docs.gitlab.com/api/discussions/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "The documented example shows a plain discussion and, separately, a DiffNote with position; the system-note entry is added to cover the system:true path.",
+  "data": [
+    {
+      "id": "6a9c1750b37d513a43987b574953fceb50b03ce7",
+      "individual_note": false,
+      "notes": [
+        {
+          "id": 1,
+          "type": "DiscussionNote",
+          "body": "Please rename this.",
+          "author": {
+            "id": 42,
+            "username": "jane.doe",
+            "name": "Jane Doe",
+            "state": "active",
+            "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/42/avatar.png",
+            "web_url": "https://gitlab.example.com/jane.doe",
+            "bot": false
+          },
+          "created_at": "2026-12-03T10:00:00.000Z",
+          "updated_at": "2026-12-03T10:00:00.000Z",
+          "system": false,
+          "noteable_id": 155012,
+          "noteable_type": "MergeRequest",
+          "project_id": 3,
+          "noteable_iid": 12,
+          "resolvable": true,
+          "resolved": false,
+          "commands_changes": {}
+        }
+      ]
+    },
+    {
+      "id": "d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0",
+      "individual_note": true,
+      "notes": [
+        {
+          "id": 2,
+          "type": null,
+          "body": "Looks good overall.",
+          "author": {
+            "id": 42,
+            "username": "jane.doe",
+            "name": "Jane Doe",
+            "state": "active",
+            "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/42/avatar.png",
+            "web_url": "https://gitlab.example.com/jane.doe",
+            "bot": false
+          },
+          "created_at": "2026-12-03T10:00:00.000Z",
+          "updated_at": "2026-12-03T10:00:00.000Z",
+          "system": false,
+          "noteable_id": 155012,
+          "noteable_type": "MergeRequest",
+          "project_id": 3,
+          "noteable_iid": 12,
+          "resolvable": false,
+          "resolved": false,
+          "commands_changes": {}
+        }
+      ]
+    },
+    {
+      "id": "0f0e0d0c0b0a09080706050403020100ffeeddcc",
+      "individual_note": false,
+      "notes": [
+        {
+          "id": 3,
+          "type": "DiffNote",
+          "body": "Inline comment",
+          "author": {
+            "id": 42,
+            "username": "jane.doe",
+            "name": "Jane Doe",
+            "state": "active",
+            "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/42/avatar.png",
+            "web_url": "https://gitlab.example.com/jane.doe",
+            "bot": false
+          },
+          "created_at": "2026-12-03T10:00:00.000Z",
+          "updated_at": "2026-12-03T10:00:00.000Z",
+          "system": false,
+          "noteable_id": 155012,
+          "noteable_type": "MergeRequest",
+          "project_id": 3,
+          "noteable_iid": 12,
+          "resolvable": true,
+          "resolved": false,
+          "commands_changes": {},
+          "position": {
+            "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+            "start_sha": "cccccccccccccccccccccccccccccccccccccccc",
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "old_path": "src/a.ts",
+            "new_path": "src/a.ts",
+            "position_type": "text",
+            "old_line": null,
+            "new_line": 2,
+            "line_range": null
+          }
+        },
+        {
+          "id": 4,
+          "type": "DiffNote",
+          "body": "Reply",
+          "author": {
+            "id": 42,
+            "username": "jane.doe",
+            "name": "Jane Doe",
+            "state": "active",
+            "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/42/avatar.png",
+            "web_url": "https://gitlab.example.com/jane.doe",
+            "bot": false
+          },
+          "created_at": "2026-12-03T10:00:00.000Z",
+          "updated_at": "2026-12-03T10:00:00.000Z",
+          "system": false,
+          "noteable_id": 155012,
+          "noteable_type": "MergeRequest",
+          "project_id": 3,
+          "noteable_iid": 12,
+          "resolvable": true,
+          "resolved": false,
+          "commands_changes": {},
+          "position": {
+            "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+            "start_sha": "cccccccccccccccccccccccccccccccccccccccc",
+            "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "old_path": "src/a.ts",
+            "new_path": "src/a.ts",
+            "position_type": "text",
+            "old_line": null,
+            "new_line": 2,
+            "line_range": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "1111111111111111111111111111111111111111",
+      "individual_note": true,
+      "notes": [
+        {
+          "id": 5,
+          "type": null,
+          "body": "added 1 commit",
+          "author": {
+            "id": 42,
+            "username": "jane.doe",
+            "name": "Jane Doe",
+            "state": "active",
+            "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/42/avatar.png",
+            "web_url": "https://gitlab.example.com/jane.doe",
+            "bot": false
+          },
+          "created_at": "2026-12-03T10:00:00.000Z",
+          "updated_at": "2026-12-03T10:00:00.000Z",
+          "system": true,
+          "noteable_id": 155012,
+          "noteable_type": "MergeRequest",
+          "project_id": 3,
+          "noteable_iid": 12,
+          "resolvable": false,
+          "resolved": false,
+          "commands_changes": {}
+        }
+      ]
+    }
+  ]
+}

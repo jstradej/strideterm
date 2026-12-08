@@ -39,7 +39,7 @@
         v-if="workspace.cleanupBusy"
         class="workspace-card__cleanup-spinner"
         role="status"
-        aria-label="Cleaning closed Azure DevOps pull request workspaces"
+        :aria-label="`Cleaning closed ${workspace.cleanupLabel || 'pull request'} workspaces`"
         title="Cleaning closed pull request workspaces…"
       ></span>
       <span
@@ -163,7 +163,7 @@
         :title="
           workspace.isGroup
             ? 'Open the group actions menu — Edit or Delete the group.'
-            : 'Open the workspace actions menu — Edit, Delete, Star/Unstar, and (for Azure / GitHub workspaces) New branch / New worktree / Create task agent shortcuts.'
+            : 'Open the workspace actions menu — Edit, Delete, Star/Unstar, and (for Azure / GitHub / GitLab workspaces) New branch / New worktree / Create task agent shortcuts.'
         "
         @mousedown.stop
         @click.stop="$emit('open-menu', $event)"
@@ -224,6 +224,8 @@ interface WorkspaceCardData {
   lastActivity?: string;
   lastActivityTitle?: string;
   cleanupBusy?: boolean;
+  /** Provider and its noun for the spinner's label, e.g. "GitLab merge request". */
+  cleanupLabel?: string;
   workItems?: Array<{
     ref: { connectionId: string; issueId: string; issueKey: string };
     summary?: string;

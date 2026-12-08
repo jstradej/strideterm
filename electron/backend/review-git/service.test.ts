@@ -805,6 +805,285 @@ describe("anchors after a REAL paused rebase (real engine)", () => {
   });
 });
 
+describe("provider routing (registry)", () => {
+  async function withProvider(provider: string, ctxOverrides: Record<string, unknown> = {}) {
+    const f = await createFixture();
+    (f.workspace.review as { provider: string }).provider = provider;
+    const calls = { azure: 0, github: 0, gitlab: 0 };
+    const makeManager = (kind: keyof typeof calls) => ({
+      buildReviewSubject: f.manager.buildReviewSubject.bind(f.manager),
+      pushReviewWorkspace: vi.fn(async () => ({ status: "pushed", message: "ok" })),
+      addPullRequestComment: vi.fn(async (_input?: unknown) => undefined),
+      publishReviewDrafts: vi.fn(async (input: any): Promise<any> => ({
+        operationId: "op-1",
+        kind: input.action === "submit" ? "send-as-review" : "publish",
+        state: "done",
+        items: [],
+        published: ["g"],
+        failed: [],
+        bulk: input.action === "submit" ? { state: "published" } : undefined,
+      })),
+      getReviewGitEngine: () => f.manager.getReviewGitEngine(),
+      runGit: f.manager.runGit.bind(f.manager),
+      kind,
+    });
+    const managers = { azure: makeManager("azure"), github: makeManager("github"), gitlab: makeManager("gitlab") };
+    const published: Array<Record<string, unknown>> = [];
+    f.bridge.syncPendingDrafts.mockImplementation(async (_prKey: string, run: never) => {
+      for (const entry of published) {
+        // The real store records each failure and carries on with the next draft.
+        await (run as (e: unknown) => Promise<unknown>)(entry).catch(() => undefined);
+      }
+    });
+    const service = createReviewGitService({
+      getState: () => f.state,
+      azure: managers.azure,
+      github: managers.github,
+      gitlab: managers.gitlab,
+      reviewBridgeStore: f.bridge,
+      refreshGit: async () => {},
+      refreshAzure: async () => void (calls.azure += 1),
+      refreshGitHub: async () => void (calls.github += 1),
+      refreshGitLab: async () => void (calls.gitlab += 1),
+      broadcastState: () => {},
+      emit: () => {},
+      auditStores: {},
+      log: { info() {}, warn() {}, error() {} },
+      ...ctxOverrides,
+    } as never);
+    const run = async () => {
+      const started = service.start({ kind: "push-and-publish", workspaceId: "ws-1" }, ui);
+      await service.operations.idle();
+      return (service.lookup(started.operationId, "default", "ws-1") as { operation: { result: any } }).operation
+        .result;
+    };
+    return { managers, calls, published, run, service };
+  }
+
+  test("a GitHub workspace uses the GitHub manager, refresh and body/threadId payload (unchanged)", async () => {
+    const { managers, calls, published, run } = await withProvider("github");
+    published.push({ commentKey: "c1", body: "hi", remoteThreadId: 5, comment: { filePath: "a.txt", lineNumber: 2 } });
+    await run();
+    expect(managers.github.addPullRequestComment).toHaveBeenCalledWith({
+      prKey: "conn-1:repo:7",
+      body: "hi",
+      threadId: 5,
+      filePath: "a.txt",
+      lineNumber: 2,
+      lineSide: undefined,
+    });
+    expect(managers.azure.addPullRequestComment).not.toHaveBeenCalled();
+    expect(managers.gitlab.addPullRequestComment).not.toHaveBeenCalled();
+    expect(calls).toEqual({ azure: 0, github: 1, gitlab: 0 });
+  });
+
+  test("an Azure DevOps workspace uses the Azure manager, refresh and content/parentCommentId payload (unchanged)", async () => {
+    const { managers, calls, published, run } = await withProvider("azure-devops");
+    published.push({ commentKey: "c1", body: "hi", remoteThreadId: 5, parentCommentId: 3, comment: {} });
+    await run();
+    expect(managers.azure.addPullRequestComment).toHaveBeenCalledWith({
+      prKey: "conn-1:repo:7",
+      content: "hi",
+      threadId: 5,
+      parentCommentId: 3,
+      filePath: undefined,
+      lineNumber: undefined,
+      lineSide: undefined,
+    });
+    expect(calls).toEqual({ azure: 1, github: 0, gitlab: 0 });
+  });
+
+  test("gitlab-resolve-anchor pins an agent's draft through the GitLab manager and refuses other providers", async () => {
+    const gl = await withProvider("gitlab");
+    const anchor = { v: 2, provider: "gitlab", newPath: "a.txt", newLine: 2 };
+    (gl.managers.gitlab as unknown as Record<string, unknown>).resolveAgentDraftAnchor = vi.fn(async () => anchor);
+    const ok = await gl.service.read(
+      { operation: "gitlab-resolve-anchor", filePath: "a.txt", lineNumber: 2 },
+      "ws-1",
+      "default",
+    );
+    expect(ok).toEqual({ ok: true, anchor });
+    expect(
+      (gl.managers.gitlab as unknown as { resolveAgentDraftAnchor: ReturnType<typeof vi.fn> }).resolveAgentDraftAnchor,
+    ).toHaveBeenCalledWith("conn-1:repo:7", { filePath: "a.txt", lineNumber: 2 });
+
+    (gl.managers.gitlab as unknown as Record<string, unknown>).resolveAgentDraftAnchor = vi.fn(async () => {
+      throw new Error("Line 99 is not in a changed hunk.");
+    });
+    expect(
+      await gl.service.read(
+        { operation: "gitlab-resolve-anchor", filePath: "a.txt", lineNumber: 99 },
+        "ws-1",
+        "default",
+      ),
+    ).toEqual({ ok: false, message: "Line 99 is not in a changed hunk." });
+
+    const gh = await withProvider("github");
+    expect(
+      await gh.service.read(
+        { operation: "gitlab-resolve-anchor", filePath: "a.txt", lineNumber: 2 },
+        "ws-1",
+        "default",
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
+  test("a GitLab workspace publishes through the GitLab manager's per-item publication, never the generic payload path", async () => {
+    const { managers, calls, run } = await withProvider("gitlab");
+    const result = await run();
+    expect(managers.gitlab.publishReviewDrafts).toHaveBeenCalledWith({
+      action: "queued",
+      prKey: "conn-1:repo:7",
+      callerProfileId: "default",
+    });
+    expect(result.publish).toMatchObject({ attempted: true, published: ["g"], failed: [], operationId: "op-1" });
+    expect(managers.gitlab.addPullRequestComment).not.toHaveBeenCalled();
+    expect(managers.azure.addPullRequestComment).not.toHaveBeenCalled();
+    expect(managers.github.addPullRequestComment).not.toHaveBeenCalled();
+    expect(calls).toEqual({ azure: 0, github: 0, gitlab: 1 });
+  });
+
+  test("per-item states (needs-anchor, verify-on-gitlab) reach the result; a thrown publication is one failure, the push stands", async () => {
+    const { managers, run } = await withProvider("gitlab");
+    managers.gitlab.publishReviewDrafts.mockResolvedValueOnce({
+      operationId: "op-2",
+      kind: "publish",
+      state: "done",
+      items: [],
+      published: ["ok"],
+      failed: [
+        { commentKey: "a", error: "moved", state: "needs-anchor" },
+        { commentKey: "v", error: "lost", state: "verify-on-gitlab", url: "https://x/#note_1" },
+      ],
+    });
+    const result = await run();
+    expect(result.push.status).toBe("pushed");
+    expect(result.publish.failed.map((f: any) => [f.commentKey, f.state])).toEqual([
+      ["a", "needs-anchor"],
+      ["v", "verify-on-gitlab"],
+    ]);
+
+    managers.gitlab.publishReviewDrafts.mockRejectedValueOnce(new Error("GitLab unreachable"));
+    const failed = await run();
+    expect(failed.push.status).toBe("pushed");
+    expect(failed.publish).toMatchObject({ published: [], failed: [{ error: "GitLab unreachable", state: "failed" }] });
+  });
+
+  describe("Send as review (submit-review / finish-review / discard-review)", () => {
+    const startReview = async (
+      f: Awaited<ReturnType<typeof withProvider>>,
+      input: Record<string, unknown>,
+      caller: any = ui,
+    ) => {
+      const started = f.service.start({ workspaceId: "ws-1", ...input } as never, caller);
+      await f.service.operations.idle();
+      return (f.service.lookup(started.operationId, "default", "ws-1") as { operation: { result: any } }).operation
+        .result;
+    };
+
+    test("submits with the decision, expected SHA and note through the GitLab manager and reports each step", async () => {
+      const f = await withProvider("gitlab");
+      const result = await startReview(f, {
+        kind: "submit-review",
+        review: { decision: "approve", expectedSha: "a".repeat(40), note: "LGTM" },
+      });
+      expect(f.managers.gitlab.publishReviewDrafts).toHaveBeenCalledWith({
+        action: "submit",
+        prKey: "conn-1:repo:7",
+        callerProfileId: "default",
+        decision: "approve",
+        expectedSha: "a".repeat(40),
+        note: "LGTM",
+      });
+      expect(result).toMatchObject({
+        kind: "submit-review",
+        status: "completed",
+        review: { bulk: { state: "published" } },
+      });
+      expect(f.calls.gitlab).toBe(1); // the provider is re-read; the checkout is not touched
+      expect(f.managers.gitlab.pushReviewWorkspace).not.toHaveBeenCalled();
+    });
+
+    test("a review that stopped part-way is reported as needing attention, not as sent", async () => {
+      const f = await withProvider("gitlab");
+      f.managers.gitlab.publishReviewDrafts.mockResolvedValueOnce({
+        operationId: "op-3",
+        kind: "send-as-review",
+        state: "needs-attention",
+        items: [],
+        published: [],
+        failed: [],
+        approve: { state: "failed", message: "409" },
+      });
+      const result = await startReview(f, { kind: "submit-review", review: { decision: "none" } });
+      expect(result.status).toBe("needs-attention");
+    });
+
+    test("finish and discard pass the journalled operation id and need one", async () => {
+      const f = await withProvider("gitlab");
+      await startReview(f, { kind: "finish-review", review: { operationId: "op-9" } });
+      await startReview(f, { kind: "discard-review", review: { operationId: "op-9" } });
+      expect(f.managers.gitlab.publishReviewDrafts.mock.calls.map((c: any) => [c[0].action, c[0].operationId])).toEqual(
+        [
+          ["finish", "op-9"],
+          ["discard", "op-9"],
+        ],
+      );
+      expect(() => f.service.start({ kind: "discard-review", workspaceId: "ws-1" } as never, ui)).toThrow(
+        /review id is required/,
+      );
+    });
+
+    test("is refused for an agent, for a non-GitLab workspace and for a decision without the head SHA", async () => {
+      const gitlab = await withProvider("gitlab");
+      const agent = { profileId: "default", requester: { source: "mcp" as const } };
+      expect(() =>
+        gitlab.service.start(
+          { kind: "submit-review", workspaceId: "ws-1", review: { decision: "none" } } as never,
+          agent,
+        ),
+      ).toThrow(/Only a person/);
+      expect(() =>
+        gitlab.service.start(
+          { kind: "submit-review", workspaceId: "ws-1", review: { decision: "approve" } } as never,
+          ui,
+        ),
+      ).toThrow(/head SHA is required/);
+      const github = await withProvider("github");
+      expect(() =>
+        github.service.start({ kind: "submit-review", workspaceId: "ws-1", review: { decision: "none" } } as never, ui),
+      ).toThrow(/GitLab merge requests only/);
+    });
+
+    test("an idempotency key returns the same operation: the review is not sent twice", async () => {
+      const f = await withProvider("gitlab");
+      const input = {
+        kind: "submit-review",
+        workspaceId: "ws-1",
+        idempotencyKey: "key-12345678",
+        review: { decision: "none" },
+      } as never;
+      const first = f.service.start(input, ui);
+      const second = f.service.start(input, ui);
+      expect(second.operationId).toBe(first.operationId);
+      await f.service.operations.idle();
+      expect(f.managers.gitlab.publishReviewDrafts).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test("a GitLab workspace without a GitLab manager is refused, never routed to another provider", async () => {
+    const { managers, run } = await withProvider("gitlab", { gitlab: undefined });
+    await expect(run()).rejects.toThrow(/GitLab is not available/);
+    expect(managers.azure.pushReviewWorkspace).not.toHaveBeenCalled();
+    expect(managers.github.pushReviewWorkspace).not.toHaveBeenCalled();
+  });
+
+  test("an unknown provider is an error, not Azure", async () => {
+    const { run } = await withProvider("bitbucket");
+    await expect(run()).rejects.toThrow(/not linked to a supported pull request provider/);
+  });
+});
+
 describe("capability liveness", () => {
   const grant = {
     sessionId: "ws-1:panel-1",

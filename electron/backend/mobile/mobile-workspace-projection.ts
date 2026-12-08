@@ -1,3 +1,4 @@
+import { assertNever, isReviewProviderId, reviewProviderInfo } from "../../shared/review-providers.js";
 import { formatWorkspaceDisplayName } from "../../shared/workspace-display.js";
 import { buildWorkspaceTree } from "../../shared/workspace-tree.js";
 import type { WorkspaceState } from "../../shared/types/state.js";
@@ -14,6 +15,7 @@ interface RuntimeProjectionPayload {
   };
   azureDevops?: { pullRequests?: Record<string, PullRequestSummary> };
   github?: { pullRequests?: Record<string, PullRequestSummary> };
+  gitlab?: { pullRequests?: Record<string, PullRequestSummary> };
 }
 
 interface GitWorkspaceSummary {
@@ -55,15 +57,23 @@ interface PullRequestSummary {
   lastActivityAt?: string;
 }
 
+export interface MobileProjectionOptions {
+  /**
+   * Whether the consumer announced `review-provider-gitlab-v1`. Without it a GitLab review row carries no
+   * `reviewProvider`: an older phone would reject (or mislabel) a provider outside the enum it knows. Defaults to
+   * false, so a caller that cannot name a device (the profile-shared system channel) never leaks the value.
+   */
+  supportsGitLabProvider?: boolean;
+}
+
 export function projectMobileWorkspaces(
   workspaces: WorkspaceState[],
   runtimePayload: RuntimeProjectionPayload,
+  options: MobileProjectionOptions = {},
 ): MobileWorkspaceRow[] {
   const gitWorkspaces = runtimePayload.git?.workspaces ?? {};
   const taskRunner = runtimePayload.taskRunner ?? {};
   const attention = runtimePayload.attention;
-  const azurePullRequests = runtimePayload.azureDevops?.pullRequests ?? {};
-  const githubPullRequests = runtimePayload.github?.pullRequests ?? {};
   const attentionActivity = new Map<string, { runningCount: number; doneCount: number }>();
   for (const session of Object.values(attention?.sessions ?? {})) {
     if (
@@ -106,30 +116,48 @@ export function projectMobileWorkspaces(
     const review = workspace.review;
     const reviewProvider = review?.provider;
     const reviewCheckoutMode = review?.checkout?.mode;
-    const isReviewChild =
-      (reviewProvider === "azure-devops" || reviewProvider === "github") && reviewCheckoutMode === "managed-worktree";
-    const reviewSummary = review?.prKey
-      ? reviewProvider === "github"
-        ? githubPullRequests[review.prKey]
-        : reviewProvider === "azure-devops"
-          ? azurePullRequests[review.prKey]
-          : undefined
+    const isReviewChild = isReviewProviderId(reviewProvider) && reviewCheckoutMode === "managed-worktree";
+    // Registry lookup, never `?? azure`: an unknown provider has no summary.
+    const providerInfo = reviewProviderInfo(reviewProvider);
+    const providerPullRequests: Record<string, PullRequestSummary> | undefined = providerInfo
+      ? runtimePayload[providerInfo.payloadKey]?.pullRequests
       : undefined;
+    const reviewSummary = review?.prKey ? providerPullRequests?.[review.prKey] : undefined;
     const reviewPr = reviewSummary?.pullRequest;
     let prStatus: string | undefined;
     let prClosedAt: string | undefined;
     if (isReviewChild && review?.prKey) {
-      if (reviewProvider === "azure-devops") {
-        prStatus = reviewPr?.status === "completed" || reviewPr?.status === "abandoned" ? reviewPr.status : "active";
-        if (prStatus !== "active" && reviewPr?.closedDate) prClosedAt = reviewPr.closedDate;
-      } else if (reviewProvider === "github") {
-        if (reviewPr?.mergedAt) {
-          prStatus = "completed";
-          prClosedAt = reviewPr.mergedAt;
-        } else if (reviewPr && reviewPr.state !== "open") {
-          prStatus = "abandoned";
-          prClosedAt = reviewPr.closedAt || reviewPr.updatedAt;
-        } else prStatus = "active";
+      // `isReviewChild` implies a registered provider, so `providerInfo` is set; an unknown one has no status.
+      const statusProvider = providerInfo?.id;
+      switch (statusProvider) {
+        case undefined:
+          break;
+        case "azure-devops":
+          prStatus = reviewPr?.status === "completed" || reviewPr?.status === "abandoned" ? reviewPr.status : "active";
+          if (prStatus !== "active" && reviewPr?.closedDate) prClosedAt = reviewPr.closedDate;
+          break;
+        case "gitlab":
+          // GitLab states are `opened | merged | closed | locked`; only merged and closed are terminal.
+          // (GitHub's "state !== open" test would wrongly treat every `opened` MR as abandoned.)
+          if (reviewPr?.state === "merged" || reviewPr?.mergedAt) {
+            prStatus = "completed";
+            prClosedAt = reviewPr.mergedAt || reviewPr.closedAt || reviewPr.updatedAt;
+          } else if (reviewPr?.state === "closed") {
+            prStatus = "abandoned";
+            prClosedAt = reviewPr.closedAt || reviewPr.updatedAt;
+          } else prStatus = "active";
+          break;
+        case "github":
+          if (reviewPr?.mergedAt) {
+            prStatus = "completed";
+            prClosedAt = reviewPr.mergedAt;
+          } else if (reviewPr && reviewPr.state !== "open") {
+            prStatus = "abandoned";
+            prClosedAt = reviewPr.closedAt || reviewPr.updatedAt;
+          } else prStatus = "active";
+          break;
+        default:
+          assertNever(statusProvider);
       }
     } else if (!isReviewChild && gitSummary?.branchMerged) prStatus = "completed";
     const checks = reviewSummary?.checks;
@@ -169,7 +197,7 @@ export function projectMobileWorkspaces(
             ...(gitLastChangeAt ? { gitLastChangeAt } : {}),
           }
         : {}),
-      ...(reviewProvider ? { reviewProvider } : {}),
+      ...(reviewProvider && (reviewProvider !== "gitlab" || options.supportsGitLabProvider) ? { reviewProvider } : {}),
       ...(reviewCheckoutMode ? { reviewCheckoutMode } : {}),
       ...(isReviewChild ? { reviewHasPullRequest: Boolean(review?.pullRequest) } : {}),
       ...(prStatus ? { prStatus } : {}),

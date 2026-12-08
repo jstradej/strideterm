@@ -1,0 +1,144 @@
+{
+  "_source": "https://docs.gitlab.com/api/merge_requests/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "data": [
+    {
+      "id": 155012,
+      "iid": 12,
+      "project_id": 3,
+      "title": "Add feature",
+      "description": "Implements the thing.",
+      "state": "opened",
+      "created_at": "2026-12-01T08:00:00.000Z",
+      "updated_at": "2026-12-06T09:30:00.000Z",
+      "merged_at": null,
+      "closed_at": null,
+      "target_branch": "main",
+      "source_branch": "feature/x",
+      "source_project_id": 3,
+      "target_project_id": 3,
+      "user_notes_count": 3,
+      "draft": false,
+      "work_in_progress": false,
+      "author": {
+        "id": 5,
+        "username": "john",
+        "name": "John Smith",
+        "state": "active",
+        "avatar_url": null,
+        "web_url": "https://gitlab.example.com/john"
+      },
+      "assignees": [],
+      "reviewers": [
+        {
+          "id": 42,
+          "username": "jane.doe",
+          "name": "Jane Doe",
+          "state": "active",
+          "avatar_url": null,
+          "web_url": "https://gitlab.example.com/jane.doe"
+        }
+      ],
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "merge_commit_sha": null,
+      "squash_commit_sha": null,
+      "detailed_merge_status": "mergeable",
+      "has_conflicts": false,
+      "blocking_discussions_resolved": true,
+      "merge_when_pipeline_succeeds": false,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/merge_requests/12",
+      "references": {
+        "short": "!12",
+        "relative": "!12",
+        "full": "group/sub/project!12"
+      },
+      "squash": false,
+      "labels": [],
+      "head_pipeline": {
+        "id": 77,
+        "iid": 9,
+        "project_id": 3,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ref": "feature/x",
+        "status": "success",
+        "source": "merge_request_event",
+        "web_url": "https://gitlab.example.com/group/sub/project/-/pipelines/77"
+      },
+      "diff_refs": {
+        "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "start_sha": "cccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "id": 155013,
+      "iid": 13,
+      "project_id": 4,
+      "title": "Fix bug",
+      "description": "Implements the thing.",
+      "state": "opened",
+      "created_at": "2026-12-01T08:00:00.000Z",
+      "updated_at": "2026-12-06T09:30:00.000Z",
+      "merged_at": null,
+      "closed_at": null,
+      "target_branch": "main",
+      "source_branch": "feature/x",
+      "source_project_id": 4,
+      "target_project_id": 4,
+      "user_notes_count": 3,
+      "draft": false,
+      "work_in_progress": false,
+      "author": {
+        "id": 5,
+        "username": "john",
+        "name": "John Smith",
+        "state": "active",
+        "avatar_url": null,
+        "web_url": "https://gitlab.example.com/john"
+      },
+      "assignees": [],
+      "reviewers": [
+        {
+          "id": 42,
+          "username": "jane.doe",
+          "name": "Jane Doe",
+          "state": "active",
+          "avatar_url": null,
+          "web_url": "https://gitlab.example.com/jane.doe"
+        }
+      ],
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "merge_commit_sha": null,
+      "squash_commit_sha": null,
+      "detailed_merge_status": "not_approved",
+      "has_conflicts": false,
+      "blocking_discussions_resolved": true,
+      "merge_when_pipeline_succeeds": false,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/merge_requests/13",
+      "references": {
+        "short": "!13",
+        "relative": "!13",
+        "full": "group/sub/project!13"
+      },
+      "squash": false,
+      "labels": [],
+      "head_pipeline": {
+        "id": 77,
+        "iid": 9,
+        "project_id": 4,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ref": "feature/x",
+        "status": "success",
+        "source": "merge_request_event",
+        "web_url": "https://gitlab.example.com/group/sub/project/-/pipelines/77"
+      },
+      "diff_refs": {
+        "base_sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "start_sha": "cccccccccccccccccccccccccccccccccccccccc"
+      }
+    }
+  ],
+  "_note": "Same field names as merge-request.json; `auto_merge_enabled` is not documented and not used."
+}

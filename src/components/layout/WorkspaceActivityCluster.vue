@@ -104,7 +104,7 @@ import { BADGE_GLYPHS } from "../../app/workspace-badge-glyphs.js";
  *   └
  *
  *   1. one outer box per CLUSTER, and inside it plain indentation — not a
- *      fresh rectangle per level, which would box a deep Azure/GitHub/task
+ *      fresh rectangle per level, which would box a deep Azure/GitHub/GitLab/task
  *      branch into unreadable nesting;
  *   2. every context and activity row is a SIBLING button. Never a button
  *      wrapping other buttons: clicking a parent is a legitimate navigation,

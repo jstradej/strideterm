@@ -18,7 +18,7 @@
       kept out of git.
     </p>
     <template v-if="!hasBranchConnections">
-      <p class="jira-help" role="status">There is no Azure DevOps or GitHub connection in this profile yet.</p>
+      <p class="jira-help" role="status">There is no Azure DevOps, GitHub or GitLab connection in this profile yet.</p>
       <div class="jira-branch-start__add">
         <button
           class="button button--ghost button--small"
@@ -36,19 +36,29 @@
         >
           Add GitHub connection…
         </button>
+        <button
+          class="button button--ghost button--small"
+          type="button"
+          title="Set up a GitLab connection so strIDEterm can list its projects and branches."
+          @click="addBranchConnection('gitlab')"
+        >
+          Add GitLab connection…
+        </button>
       </div>
     </template>
     <div v-else class="jira-branch-start__fields">
       <label
         v-if="branchConnectionOptions.length > 1"
-        title="The Azure DevOps or GitHub connection used to list repositories and branches. Changing it clears the choices below."
+        title="The Azure DevOps, GitHub or GitLab connection used to list repositories and branches. Changing it clears the choices below."
         >Connection<CustomSelect
           v-model="branchConnectionKey"
           :options="branchConnectionOptions"
           placeholder="Choose connection"
           @change="onBranchConnectionChange"
       /></label>
-      <label v-if="branchProvider === 'azure'" title="The Azure DevOps project that holds the repository."
+      <label
+        v-if="branchProviderFacts?.hasProjectLevel"
+        :title="`The ${branchProviderFacts.label} project that holds the repository.`"
         >Project<CustomSelect
           v-model="branchProjectId"
           :options="branchProjectOptions"
@@ -57,15 +67,40 @@
           :disabled="branchProjectsLoading || !branchConnectionKey"
           @change="loadBranchRepos"
       /></label>
+      <label
+        v-if="branchProviderFacts?.hasServerRepoSearch"
+        :title="`Search the projects you can push to on the ${branchProviderFacts.label} server by name or path.`"
+        >Search projects<input
+          v-model="branchRepoSearch"
+          type="search"
+          placeholder="Search projects…"
+          autocomplete="off"
+          data-testid="jira-branch-repo-search"
+          :disabled="!branchConnectionKey || branchReposLoading"
+          @input="searchBranchRepos"
+      /></label>
       <label title="The repository to clone into strIDEterm's own cache and create the branch in."
-        >Repository<CustomSelect
+        >{{ branchProviderFacts?.repoNounTitle ?? "Repository"
+        }}<CustomSelect
           v-model="branchRepoId"
           :options="branchRepoOptions"
-          :placeholder="branchReposLoading ? 'Loading repositories…' : 'Choose repository'"
+          :placeholder="
+            branchReposLoading
+              ? `Loading ${branchProviderFacts?.repoNounPlural ?? 'repositories'}…`
+              : `Choose ${branchProviderFacts?.repoNoun ?? 'repository'}`
+          "
           :loading="branchReposLoading"
-          :disabled="branchReposLoading || !branchConnectionKey || (branchProvider === 'azure' && !branchProjectId)"
+          :disabled="
+            branchReposLoading || !branchConnectionKey || (branchProviderFacts?.hasProjectLevel && !branchProjectId)
+          "
           @change="selectBranchRepo"
-      /></label>
+        /><span
+          v-if="branchProviderFacts?.hasServerRepoSearch && branchReposPartial"
+          class="field-hint"
+          data-testid="jira-branch-repos-partial"
+          >The project list is incomplete. Type in the search box to find the project.</span
+        ></label
+      >
       <label title="The new branch starts from the latest commit of this branch on the remote."
         >Base branch<CustomSelect
           v-model="branchBase"
@@ -206,9 +241,13 @@ const {
   branchProjectOptions,
   branchProjectsLoading,
   branchProvider,
+  branchProviderFacts,
   branchRepoId,
   branchRepoOptions,
   branchReposLoading,
+  branchReposPartial,
+  branchRepoSearch,
+  searchBranchRepos,
   branchTask,
   canStartBranch,
   closeBranchStart,

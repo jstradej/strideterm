@@ -6,6 +6,7 @@ import {
   PROVIDER_CHOICES,
   isValidModelId,
 } from "./agent-provider-catalog.js";
+import { REVIEW_PROVIDER_IDS } from "./review-providers.js";
 import { AUTOMATION_EVENT_CATALOG, AUTOMATION_EVENT_KINDS } from "./automation-events.js";
 import { isValidAutomationCron } from "./automation-schedule.js";
 
@@ -58,7 +59,7 @@ export type ScheduleTrigger = z.infer<typeof scheduleTriggerSchema>;
 export const eventTriggerSchema = z
   .object({
     type: z.literal("event"),
-    source: z.enum(["azure-devops", "github", "jira"]),
+    source: z.enum([...REVIEW_PROVIDER_IDS, "jira"]),
     kinds: z.array(z.enum(AUTOMATION_EVENT_KINDS)).min(1),
     connectionId: z.string().min(1).optional(),
     repositories: z.array(z.string().min(1)).optional(),

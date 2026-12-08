@@ -6,6 +6,7 @@ export function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
 
+import { REVIEW_PROVIDERS, REVIEW_PROVIDER_IDS, type ReviewProviderId } from "../../shared/review-providers.js";
 import { sanitizePathSegment } from "../../shared/review-source-identity.js";
 import { errorMessage } from "../../shared/error-message.js";
 
@@ -226,4 +227,48 @@ export function formatReviewWorkspaceError(error: unknown, reviewRoot: string, p
   }
 
   return "";
+}
+
+/** What an older client (or a stale web tab) sees when it drives a GitLab review through its Azure / GitHub routes. */
+export const GITLAB_UNKNOWN_TO_CLIENT_MESSAGE = "Tento klient nezná GitLab, aktualizuj ho";
+
+/**
+ * Entry guard of every Azure DevOps / GitHub per-PR mutation (plan §6.2).
+ *
+ * A renderer built before GitLab only knows `azure-devops | github`, so a GitLab review workspace would be
+ * treated as Azure and sent to `/api/azure/*` with a GitLab prKey. Refuse it here, before any lookup or write,
+ * with an actionable error instead of a "connection not found" somewhere deep.
+ *
+ * Two checks, because the managers do not see the whole state:
+ *  - with `state` (handlers): the prKey's connection must not belong to another provider's connections;
+ *  - always (managers too): the prKey shape. A GitLab key is `connectionId:<numeric projectId>:<iid>`, whereas an
+ *    Azure key carries a GUID repository id and a GitHub key carries `owner/repo`, so an all-digit middle part is
+ *    never one of theirs.
+ * A prKey that matches no known connection is left to the caller's own "not found" error.
+ */
+export function assertPrKeyBelongsToProvider(
+  provider: ReviewProviderId,
+  prKey: unknown,
+  state?: { settings?: { integrations?: object } } | null,
+): void {
+  if (typeof prKey !== "string" || !prKey) return;
+  const integrations = state?.settings?.integrations;
+  if (integrations) {
+    const connectionsByKey = integrations as Record<string, { connections?: Array<{ id?: unknown }> } | undefined>;
+    for (const other of REVIEW_PROVIDER_IDS) {
+      if (other === provider) continue;
+      // eslint-disable-next-line security/detect-object-injection -- keys come from the registry
+      const connections = connectionsByKey[REVIEW_PROVIDERS[other].settingsKey]?.connections ?? [];
+      if (connections.some((connection) => typeof connection?.id === "string" && prKey.startsWith(`${connection.id}:`)))
+        throw new Error(
+          REVIEW_PROVIDERS[other].knownToLegacyClients
+            ? `Pull request ${prKey} belongs to ${REVIEW_PROVIDERS[other].label}, not ${REVIEW_PROVIDERS[provider].label}.`
+            : GITLAB_UNKNOWN_TO_CLIENT_MESSAGE,
+        );
+    }
+  }
+  if (provider !== "gitlab") {
+    const parts = prKey.split(":");
+    if (parts.length >= 3 && /^\d+$/u.test(parts[parts.length - 2])) throw new Error(GITLAB_UNKNOWN_TO_CLIENT_MESSAGE);
+  }
 }

@@ -98,6 +98,7 @@
         :expanded="expanded"
         :compact="compact"
         :can-create-pr="canCreatePr"
+        :pr-noun="prNoun"
         :multi-selected-refs="multiSelectedRefs"
         @select="(ref) => emit('select', ref)"
         @toggle="(k) => emit('toggle', k)"
@@ -149,6 +150,8 @@ const props = defineProps<{
   expanded: Record<string, boolean>;
   compact: boolean;
   canCreatePr?: boolean;
+  /** What the provider calls a change request ("pull request" / "merge request"). */
+  prNoun?: string;
   multiSelectedRefs?: Set<string>;
 }>();
 
@@ -292,7 +295,7 @@ const actions = computed<MenuAction[]>(() => {
     }
     if (props.canCreatePr) {
       list.push({ id: "_divPr", label: "", divider: true });
-      list.push({ id: "create-pr", label: "Create pull request…", disabled: props.busy });
+      list.push({ id: "create-pr", label: `Create ${props.prNoun || "pull request"}…`, disabled: props.busy });
     }
     list.push({ id: "_div1", label: "", divider: true });
     // When the user has Ctrl/Cmd-clicked several branches and right-clicks
@@ -314,7 +317,7 @@ const actions = computed<MenuAction[]>(() => {
     }
     if (props.canCreatePr) {
       list.push({ id: "_divPr", label: "", divider: true });
-      list.push({ id: "create-pr", label: "Create pull request…", disabled: props.busy });
+      list.push({ id: "create-pr", label: `Create ${props.prNoun || "pull request"}…`, disabled: props.busy });
     }
     list.push({ id: "_div1", label: "", divider: true });
     list.push({ id: "delete-remote", label: "Delete on remote…", disabled: props.busy, danger: true });

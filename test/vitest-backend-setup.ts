@@ -9,14 +9,28 @@
  * (the Windows release build, twice). Outbound fetch now fails the way an
  * offline machine does; loopback servers started by the tests themselves stay
  * reachable, and a test that needs a remote answer stubs `fetch` itself.
+ *
+ * One opt-in exception: the live GitLab suite (`gitlab.live.e2e.test.ts`) may reach the host of
+ * `STRIDETERM_GITLAB_E2E_URL` when BOTH `STRIDETERM_GITLAB_E2E=1` and `STRIDETERM_GITLAB_E2E_ALLOW_REMOTE=1` are set
+ * (for gitlab.com, plan §12.5). Only that one hostname is let through, and the variables are read per request.
  */
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const realFetch = globalThis.fetch;
 
+/** Hostname of the live-suite GitLab when the remote opt-in is on, else `null`. */
+function liveGitLabHost(): string | null {
+  if (process.env.STRIDETERM_GITLAB_E2E !== "1" || process.env.STRIDETERM_GITLAB_E2E_ALLOW_REMOTE !== "1") return null;
+  try {
+    return new URL(process.env.STRIDETERM_GITLAB_E2E_URL || "").hostname || null;
+  } catch {
+    return null;
+  }
+}
+
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
-  if (!LOOPBACK_HOSTS.has(url.hostname)) {
+  if (!LOOPBACK_HOSTS.has(url.hostname) && url.hostname !== liveGitLabHost()) {
     throw new TypeError(`fetch failed: backend tests do not reach the network (${url.origin})`);
   }
   return realFetch(input, init);

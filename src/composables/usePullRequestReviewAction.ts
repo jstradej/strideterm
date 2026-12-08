@@ -2,6 +2,7 @@ import { ref } from "vue";
 import type { OperationFinished } from "../../electron/shared/operation-events.js";
 import type { StartPullRequestReviewInput } from "../../electron/shared/pull-request-review.js";
 import type { Transport } from "../transport.js";
+import { isReviewProviderId } from "../../electron/shared/review-providers.js";
 
 const STORAGE_KEY = "strideterm-pr-review-starts-v1";
 const RECORD_TTL_MS = 24 * 60 * 60 * 1000;
@@ -29,7 +30,7 @@ function loadRecords(): ReviewStartRecords {
       if (!value || typeof value !== "object") continue;
       const record = value as Partial<ReviewStartRecord>;
       if (
-        (record.provider === "azure-devops" || record.provider === "github") &&
+        isReviewProviderId(record.provider) &&
         typeof record.prKey === "string" &&
         typeof record.idempotencyKey === "string" &&
         typeof record.profileId === "string" &&
@@ -77,7 +78,7 @@ export interface PullRequestReviewTarget {
 
 export function isStartReviewTarget(target: PullRequestReviewTarget | null | undefined): boolean {
   return (
-    (target?.provider === "azure-devops" || target?.provider === "github") &&
+    isReviewProviderId(target?.provider) &&
     typeof target.prKey === "string" &&
     target.prKey.length > 0 &&
     target.draftState === "ready" &&

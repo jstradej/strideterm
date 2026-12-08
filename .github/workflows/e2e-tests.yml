@@ -88,6 +88,8 @@ jobs:
           test/e2e/azure-review-mobile.spec.ts
           test/e2e/github-inbox-mobile.spec.ts
           test/e2e/github-review-mobile.spec.ts
+          test/e2e/gitlab-inbox-mobile.spec.ts
+          test/e2e/gitlab-review-mobile.spec.ts
       - name: Upload HTML report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

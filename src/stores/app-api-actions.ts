@@ -5,6 +5,12 @@ import type { Transport, CallableTransport, TransportPayload } from "../transpor
 import { useRemoteDetailsStore } from "./remote-details.js";
 import { adoptRestoredSession } from "./app-session-restore.js";
 import type { ReviewGitOperations, ReviewGitOutcome } from "./review-git-operations.js";
+import {
+  providerFromWorkspaceKind,
+  REVIEW_PROVIDERS,
+  type ReviewProviderId,
+  type ReviewWorkspaceKind,
+} from "../../electron/shared/review-providers.js";
 
 /**
  * Mirror of the backend `PruneResult` shape (electron/backend/docker-manager).
@@ -53,8 +59,8 @@ interface ApiActionsCtx {
 type AnyApi = any;
 
 /**
- * Azure DevOps / GitHub review-workspace + connection actions are structurally
- * identical between the two providers — only the transport method names and
+ * Azure DevOps / GitHub / GitLab review-workspace + connection actions are structurally
+ * identical between the providers — only the transport method names and
  * the connection-type display copy differ. `makeProviderApiActions` generates
  * the shared bodies once; `createApiActions` below assigns the results onto
  * the provider-specific exported names (refreshAzure/refreshGitHub, etc.) so
@@ -66,10 +72,24 @@ type AnyApi = any;
  * (Azure-only thread & vote model) vs githubSubmitReview (GitHub's review
  * event/body model).
  */
-type ProviderKind = "azure" | "github";
+export type ProviderKind = ReviewWorkspaceKind;
 
-/** A connection draft both providers' save schemas accept. */
-export type ConnectionDraft = TransportPayload<"saveAzureConnection"> & TransportPayload<"saveGitHubConnection">;
+/** Workspace-kind vocabulary (`azure`) for a registry provider id (`azure-devops`). */
+export function providerKindOf(provider: ReviewProviderId): ProviderKind {
+  return REVIEW_PROVIDERS[provider].workspaceKind;
+}
+
+/** Registry provider id for a workspace-kind value; throws for an unknown value (never falls back to Azure). */
+export function providerIdOfKind(kind: ProviderKind): ReviewProviderId {
+  const id = providerFromWorkspaceKind(kind);
+  if (!id) throw new Error(`Unknown review provider: ${String(kind)}`);
+  return id;
+}
+
+/** A connection draft every provider's save schema accepts. */
+export type ConnectionDraft = TransportPayload<"saveAzureConnection"> &
+  TransportPayload<"saveGitHubConnection"> &
+  TransportPayload<"saveGitLabConnection">;
 
 interface ProviderApiMethods {
   /** Human copy for the delete-connection confirm dialog, e.g. "Azure DevOps connection". */
@@ -101,6 +121,14 @@ const PROVIDER_API_METHODS: Record<ProviderKind, ProviderApiMethods> = {
     deleteConnection: (api, connectionId) => api.deleteGitHubConnection(connectionId),
     saveConnection: (api, draft) => api.saveGitHubConnection(draft),
   },
+  gitlab: {
+    displayName: "GitLab connection",
+    refresh: (api) => api.refreshGitLab(),
+    markPrSeen: (api, prKey) => api.markGitLabPullRequestSeen(prKey),
+    openPullRequest: (api, args) => api.openGitLabPullRequest(args),
+    deleteConnection: (api, connectionId) => api.deleteGitLabConnection(connectionId),
+    saveConnection: (api, draft) => api.saveGitLabConnection(draft),
+  },
 };
 
 export function makeProviderApiActions(
@@ -108,8 +136,9 @@ export function makeProviderApiActions(
   setPayload: (p: StatePayload) => void,
   provider: ProviderKind,
 ) {
-  // eslint-disable-next-line security/detect-object-injection -- provider is the narrow "azure" | "github" union, not user input
+  // eslint-disable-next-line security/detect-object-injection -- provider is the narrow ProviderKind union, not user input
   const m = PROVIDER_API_METHODS[provider];
+  if (!m) throw new Error(`Unknown review provider: ${String(provider)}`);
 
   async function refresh(): Promise<void> {
     setPayload((await m.refresh(ctx.getApi() as CallableTransport)) as StatePayload);
@@ -393,6 +422,28 @@ export function createApiActions(ctx: ApiActionsCtx) {
     return ctx.reviewGit.run(force ? "force-push-and-publish" : "push-and-publish", workspaceId);
   }
 
+  /**
+   * GitLab "Send as review" (plan §5.8): per-item draft notes, one publication, an optional approval. The outcome
+   * carries a result per step; a step that did not finish leaves the review recoverable (finish or discard).
+   */
+  async function gitlabSubmitReview(
+    workspaceId: string,
+    review: { decision: "none" | "approve" | "request_changes" | "reviewed"; expectedSha: string; note?: string },
+  ): Promise<ReviewGitOutcome> {
+    if (!workspaceId) return null;
+    return ctx.reviewGit.run("submit-review", workspaceId, { review });
+  }
+
+  async function gitlabFinishReview(workspaceId: string, operationId: string): Promise<ReviewGitOutcome> {
+    if (!workspaceId) return null;
+    return ctx.reviewGit.run("finish-review", workspaceId, { review: { operationId } });
+  }
+
+  async function gitlabDiscardReview(workspaceId: string, operationId: string): Promise<ReviewGitOutcome> {
+    if (!workspaceId) return null;
+    return ctx.reviewGit.run("discard-review", workspaceId, { review: { operationId } });
+  }
+
   function isReviewGitBusy(workspaceId: string, kinds?: string[]): boolean {
     return ctx.reviewGit.isBusy(workspaceId, kinds);
   }
@@ -419,6 +470,79 @@ export function createApiActions(ctx: ApiActionsCtx) {
         body,
       })) as StatePayload,
     );
+  }
+
+  // --- GitLab ------------------------------------------------------------
+
+  const gitlabApi = makeProviderApiActions(ctx, setPayload, "gitlab");
+
+  async function gitlabComment(params: TransportPayload<"commentGitLabPullRequest">): Promise<void> {
+    if (!params.prKey) return;
+    setPayload((await (ctx.getApi() as CallableTransport).commentGitLabPullRequest(params)) as StatePayload);
+  }
+
+  async function gitlabThreadStatus(prKey: string, discussionId: string, resolved: boolean): Promise<void> {
+    if (!prKey || !discussionId) return;
+    setPayload(
+      (await (ctx.getApi() as CallableTransport).updateGitLabThreadStatus({
+        prKey,
+        discussionId,
+        resolved,
+      })) as StatePayload,
+    );
+  }
+
+  async function gitlabReviewDecision(
+    prKey: string,
+    decision: TransportPayload<"setGitLabReviewDecision">["decision"],
+    expectedSha: string,
+  ): Promise<void> {
+    if (!prKey) return;
+    setPayload(
+      (await (ctx.getApi() as CallableTransport).setGitLabReviewDecision({
+        prKey,
+        decision,
+        expectedSha,
+      })) as StatePayload,
+    );
+  }
+
+  // Re-run / cancel return nothing the renderer adopts: the caller refreshes the PR detail afterwards, as for
+  // GitHub and Azure. A failure rejects so the pane shows it.
+  async function gitlabRerunCheck(
+    prKey: string,
+    checkItem: Parameters<CallableTransport["rerunGitLabCheck"]>[1],
+  ): Promise<void> {
+    if (!prKey) return;
+    await (ctx.getApi() as CallableTransport).rerunGitLabCheck(prKey, checkItem);
+  }
+
+  async function gitlabCancelCheck(
+    prKey: string,
+    checkItem: Parameters<CallableTransport["cancelGitLabCheck"]>[1],
+  ): Promise<void> {
+    if (!prKey) return;
+    await (ctx.getApi() as CallableTransport).cancelGitLabCheck(prKey, checkItem);
+  }
+
+  /** Reads one job log on demand; the log is never part of the state payload. */
+  async function gitlabJobLog(params: TransportPayload<"readGitLabJobLog">): Promise<unknown> {
+    return (ctx.getApi() as CallableTransport).readGitLabJobLog(params);
+  }
+
+  async function gitlabOpenByReference(params: TransportPayload<"openGitLabPullRequestByReference">): Promise<void> {
+    if (!params.reference) return;
+    setPayload((await (ctx.getApi() as CallableTransport).openGitLabPullRequestByReference(params)) as StatePayload);
+  }
+
+  /** Which provider and connection the profile has for a git remote URL; `null` when none matches. */
+  async function gitProviderForRemote(
+    params: TransportPayload<"gitProviderForRemote">,
+  ): Promise<{ provider: ReviewProviderId; connectionId: string } | null> {
+    return ((await (ctx.getApi() as CallableTransport).gitProviderForRemote(params)) ?? null) as {
+      provider: ReviewProviderId;
+      connectionId: string;
+    } | null;
   }
 
   // --- Agent prompts ---------------------------------------------------
@@ -871,6 +995,20 @@ export function createApiActions(ctx: ApiActionsCtx) {
     githubSubmitReview,
     deleteGitHubConnection: githubApi.deleteConnection,
     saveGitHubConnection: githubApi.saveConnection,
+    // GitLab
+    refreshGitLab: gitlabApi.refresh,
+    markGitLabPrSeen: gitlabApi.markPrSeen,
+    openGitLabPullRequest: gitlabApi.openPullRequest,
+    deleteGitLabConnection: gitlabApi.deleteConnection,
+    saveGitLabConnection: gitlabApi.saveConnection,
+    gitlabComment,
+    gitlabThreadStatus,
+    gitlabReviewDecision,
+    gitlabRerunCheck,
+    gitlabCancelCheck,
+    gitlabJobLog,
+    gitlabOpenByReference,
+    gitProviderForRemote,
     // Review bridge
     saveReviewBridgeDraft,
     deleteReviewBridgeDraft,
@@ -884,6 +1022,9 @@ export function createApiActions(ctx: ApiActionsCtx) {
     rebaseReviewCheckout,
     pushReviewCheckout,
     pushAndPublishReview,
+    gitlabSubmitReview,
+    gitlabFinishReview,
+    gitlabDiscardReview,
     isReviewGitBusy,
     // Agent prompts
     saveAgentPrompt,

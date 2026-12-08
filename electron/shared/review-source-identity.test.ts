@@ -123,6 +123,74 @@ describe("normalizeRemoteIdentity", () => {
   });
 });
 
+describe("normalizeRemoteIdentity for GitLab", () => {
+  test("without known hosts HTTPS and SSH spellings of a gitlab.com project fold onto one identity", () => {
+    const spellings = [
+      "https://gitlab.com/group/sub/project.git",
+      "git@gitlab.com:group/sub/project.git",
+      "ssh://git@gitlab.com:22/group/sub/project",
+      "https://oauth2:secret@gitlab.com/Group/Sub/Project/",
+    ];
+    for (const a of spellings) for (const b of spellings) expect(sameRemote(a, b)).toBe(true);
+    expect(normalizeRemoteIdentity(spellings[0])).toBe("gitlab.com/group/sub/project");
+  });
+
+  test("github.com and gitlab.com are never the same remote, with or without known hosts", () => {
+    expect(sameRemote("https://github.com/acme/repo", "https://gitlab.com/acme/repo")).toBe(false);
+    const gitlabHosts = [{ hostUrl: "https://gitlab.com" }];
+    expect(sameRemote("https://github.com/acme/repo", "https://gitlab.com/acme/repo", { gitlabHosts })).toBe(false);
+    expect(sameRemote("git@github.com:acme/repo", "git@gitlab.com:acme/repo", { gitlabHosts })).toBe(false);
+  });
+
+  test("a relative-URL prefix exists only in the HTTPS remote; the known host list folds it away", () => {
+    const gitlabHosts = [{ hostUrl: "https://git.corp.example/gitlab" }];
+    const https = "https://git.corp.example/gitlab/group/project.git";
+    const ssh = "git@git.corp.example:group/project.git";
+    expect(sameRemote(https, ssh)).toBe(false); // the pure function alone cannot know the prefix
+    expect(sameRemote(https, ssh, { gitlabHosts })).toBe(true);
+    expect(normalizeRemoteIdentity(https, { gitlabHosts })).toBe("git.corp.example/group/project");
+    expect(sameRemote(https, "https://git.corp.example/gitlab/group/other.git", { gitlabHosts })).toBe(false);
+  });
+
+  test("SSH may go to another host and port (sshHost); it still names the same project", () => {
+    const gitlabHosts = [{ hostUrl: "https://gitlab.corp.example", sshHost: "ssh.corp.example:2222" }];
+    const web = "https://gitlab.corp.example/group/sub/project.git";
+    expect(sameRemote(web, "ssh://git@ssh.corp.example:2222/group/sub/project.git", { gitlabHosts })).toBe(true);
+    expect(sameRemote(web, "git@ssh.corp.example:group/sub/project", { gitlabHosts })).toBe(true);
+  });
+
+  test("a remote on a host no known connection owns is left to the generic host/path form", () => {
+    const gitlabHosts = [{ hostUrl: "https://git.corp.example/gitlab" }];
+    expect(normalizeRemoteIdentity("https://github.com/acme/repo.git", { gitlabHosts })).toBe("github.com/acme/repo");
+    expect(normalizeRemoteIdentity("https://other.example/gitlab/g/p.git", { gitlabHosts })).toBe(
+      "other.example/gitlab/g/p",
+    );
+  });
+
+  test("a remote outside the instance's prefix is not folded onto it", () => {
+    const gitlabHosts = [{ hostUrl: "https://git.corp.example/gitlab" }];
+    expect(normalizeRemoteIdentity("https://git.corp.example/other/g/p.git", { gitlabHosts })).toBe(
+      "git.corp.example/other/g/p",
+    );
+  });
+
+  test("an invalid known host is ignored, not trusted", () => {
+    const gitlabHosts = [{ hostUrl: "data:text/html,x" }, { hostUrl: "" }];
+    expect(normalizeRemoteIdentity("git@gitlab.com:g/p.git", { gitlabHosts })).toBe("gitlab.com/g/p");
+  });
+
+  test("Azure and GitHub identities are unchanged by the known host list", () => {
+    const gitlabHosts = [{ hostUrl: "https://gitlab.com" }];
+    for (const remote of [
+      "git@ssh.dev.azure.com:v3/acme/Platform/web-app",
+      "https://x-access-token:secret@github.com:443/acme/repo.git/",
+      "/srv/git/repo.git/",
+    ]) {
+      expect(normalizeRemoteIdentity(remote, { gitlabHosts })).toBe(normalizeRemoteIdentity(remote));
+    }
+  });
+});
+
 describe("source identity and the baseline bound to it", () => {
   test("the key names provider, connection, PR, FULL source ref and the SOURCE repository", () => {
     expect(reviewSourceIdentityKey(review())).toBe("github|conn-1|conn-1:acme/repo:7|refs/heads/feature/login|id:100");

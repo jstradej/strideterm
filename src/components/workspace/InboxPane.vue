@@ -2,22 +2,20 @@
   <div ref="inboxRoot" class="workspace-pane__body workspace-pane__body--git">
     <PaneShell
       v-if="showHeader"
-      :title="isGitHub ? 'GitHub' : 'Azure DevOps'"
+      :title="ui?.label ?? 'Review provider'"
       :status="headerStatus"
       :actions="headerActions"
       @action="onHeaderAction"
     />
-    <div v-if="!connections.length" class="terminal-empty" style="align-content: start; padding-top: 32px">
-      <p>{{ isGitHub ? "No GitHub connections yet" : "No Azure DevOps connections yet" }}</p>
-      <small>{{
-        isGitHub
-          ? "Add a connection with host URL, PAT, and review checkout path."
-          : "Add a connection with organization URL, login, PAT and review checkout path."
-      }}</small>
+    <div v-if="!ui" class="terminal-empty" role="alert" data-testid="inbox-unknown-provider">
+      <p>Unsupported review provider</p>
+      <small>This version of strIDEterm does not know the provider “{{ String(props.provider) }}”.</small>
+    </div>
+    <div v-else-if="!connections.length" class="terminal-empty" style="align-content: start; padding-top: 32px">
+      <p>No {{ ui.label }} connections yet</p>
+      <small>{{ ui.emptyHint }}</small>
       <div class="docker-card__actions" style="margin-top: 12px">
-        <button type="button" class="button" @click="openConnectionDialog('')">
-          {{ isGitHub ? "Add GitHub connection" : "Add Azure connection" }}
-        </button>
+        <button type="button" class="button" @click="openConnectionDialog('')">{{ ui.addLabel }}</button>
       </div>
     </div>
     <div
@@ -75,27 +73,12 @@
           </button>
         </div>
         <div class="azure-inbox__actions">
-          <button
-            type="button"
-            class="button"
-            :title="
-              isGitHub
-                ? undefined
-                : 'Open the Quick-fix wizard: pick an Azure project & repo, branch off and start work without leaving the IDE.'
-            "
-            @click="openQuickFixWizard"
-          >
-            New Branch
-          </button>
+          <button type="button" class="button" :title="ui.quickFixTitle" @click="openQuickFixWizard">New Branch</button>
           <button
             type="button"
             :class="['button', 'button--ghost', busyAction === 'refresh' && 'button--busy']"
             :disabled="!!busyAction"
-            :title="
-              isGitHub
-                ? undefined
-                : 'Force re-poll all Azure DevOps connections now (PR list, comments, votes). Skips the configured poll interval.'
-            "
+            :title="ui.refreshTitle"
             @click="handleRefresh"
           >
             {{ busyAction === "refresh" ? "Refreshing…" : "Refresh" }}
@@ -103,17 +86,51 @@
           <button
             type="button"
             class="button button--ghost"
-            :title="
-              isGitHub
-                ? undefined
-                : 'Add a new Azure DevOps connection (organization URL, login, PAT, project filters).'
-            "
+            :title="ui.addConnectionTitle"
             @click="openConnectionDialog('')"
           >
             Add connection
           </button>
         </div>
       </div>
+
+      <form
+        v-if="ui?.hasOpenByReference"
+        class="azure-inbox__open-ref"
+        role="search"
+        aria-label="Open a merge request by link or reference"
+        @submit.prevent="handleOpenByReference"
+      >
+        <input
+          v-model="openReference"
+          type="text"
+          class="input azure-inbox__open-ref-input"
+          placeholder="Open a merge request: paste a link or group/project!123"
+          aria-label="Merge request link or group/project!iid"
+          autocomplete="off"
+          spellcheck="false"
+          :disabled="openingReference"
+        />
+        <CustomSelect
+          v-if="connections.length > 1"
+          :model-value="openTargetConnectionId"
+          class="azure-inbox__open-ref-connection"
+          aria-label="GitLab connection to open the merge request on"
+          data-testid="open-ref-connection"
+          placeholder="Choose connection…"
+          :options="openConnectionOptions"
+          :disabled="openingReference"
+          @update:model-value="openConnectionId = String($event ?? '')"
+        />
+        <button
+          type="submit"
+          :class="['button', 'button--ghost', openingReference && 'button--busy']"
+          :disabled="!openReference.trim() || openingReference || !!openingPrKey || !openTargetConnectionId"
+          title="Open this merge request even if it is not in the lists. It must be on a host you have a connection for."
+        >
+          {{ openingReference ? "Opening…" : "Open" }}
+        </button>
+      </form>
 
       <div
         v-if="openError"
@@ -127,7 +144,7 @@
           gap: 8px;
         "
       >
-        <span :style="{ color: 'var(--danger, #e53935)', whiteSpace: isGitHub ? 'normal' : 'pre-wrap' }">{{
+        <span :style="{ color: 'var(--danger, #e53935)', whiteSpace: ui?.preWrapErrors ? 'pre-wrap' : 'normal' }">{{
           openError
         }}</span>
         <button
@@ -138,6 +155,18 @@
         >
           Dismiss
         </button>
+      </div>
+
+      <!-- GitLab: a poll that hit its page limit lists only part of the merge requests. Said per connection, never hidden. -->
+      <div
+        v-for="conn in partialConnections"
+        :key="`partial-${conn.id}`"
+        class="azure-inbox__partial"
+        role="status"
+        data-testid="inbox-partial"
+      >
+        <strong>{{ conn.label || conn.hostUrl || conn.id }}:</strong>
+        {{ conn.partialReason || "This list is incomplete: GitLab returned more merge requests than were read." }}
       </div>
 
       <div class="azure-inbox__content subtabs-panel">
@@ -154,7 +183,7 @@
           <template v-if="tab.id === 'connections' && activeTab === 'connections'">
             <div class="section-head" style="padding: 0 0 8px">
               <div>
-                <p class="eyebrow">{{ isGitHub ? "GitHub" : "Azure DevOps" }} Connections</p>
+                <p class="eyebrow">{{ ui.label }} Connections</p>
                 <h3>{{ connections.length }} connection{{ connections.length !== 1 ? "s" : "" }}</h3>
               </div>
             </div>
@@ -168,7 +197,7 @@
                   conn.status === 'error' && 'connection-card--error',
                   highlightedConnectionId === conn.id && 'connection-card--focus',
                 ]"
-                :style="`border-left:3px solid ${conn.status === 'ok' ? (isGitHub ? '#238636' : 'var(--accent)') : conn.status === 'error' ? 'var(--danger)' : 'var(--muted)'};`"
+                :style="`border-left:3px solid ${conn.status === 'ok' ? ui.accent : conn.status === 'error' ? 'var(--danger)' : 'var(--muted)'};`"
               >
                 <div class="docker-card__head">
                   <div>
@@ -180,7 +209,7 @@
                         >❗</span
                       >{{ conn.label }}
                     </h4>
-                    <p v-if="isGitHub" class="docker-card__meta">
+                    <p v-if="ui?.connectionHost === 'host-url-and-login'" class="docker-card__meta">
                       {{ conn.hostUrl }} · {{ conn.currentUserLogin || "unknown user" }}
                     </p>
                     <p v-else class="docker-card__meta">{{ conn.orgUrl }}</p>
@@ -191,23 +220,82 @@
                     >{{ conn.status === "ok" ? "Connected" : conn.status || "idle" }}</span
                   >
                 </div>
-                <div v-if="isGitHub" style="font-size: 12px; color: var(--muted); padding: 4px 0">
+                <div
+                  v-if="ui?.connectionDetails === 'gitlab'"
+                  style="font-size: 12px; color: var(--muted); padding: 4px 0"
+                >
+                  {{ conn.projectFilters?.length ? conn.projectFilters.join(", ") : "all projects" }} · poll
+                  {{ conn.pollSeconds || 120 }}s
+                </div>
+                <dl
+                  v-if="ui?.connectionDetails === 'gitlab'"
+                  class="azure-connection-facts"
+                  data-testid="gitlab-connection-facts"
+                >
+                  <div v-if="conn.server?.version">
+                    <dt>Server</dt>
+                    <dd>
+                      GitLab {{ conn.server.version
+                      }}{{
+                        conn.server.enterprise
+                          ? " (Enterprise)"
+                          : conn.server.enterprise === false
+                            ? " (Community)"
+                            : ""
+                      }}
+                    </dd>
+                  </div>
+                  <div v-if="conn.token">
+                    <dt>Token scopes</dt>
+                    <dd>
+                      {{
+                        conn.token.scopes?.length
+                          ? conn.token.scopes.join(", ")
+                          : conn.token.granular
+                            ? "granular permissions"
+                            : "not reported"
+                      }}
+                    </dd>
+                  </div>
+                  <div v-if="conn.token">
+                    <dt>Token expires</dt>
+                    <dd>{{ tokenExpiryText(conn.token.expiresAt) }}</dd>
+                  </div>
+                  <div v-if="conn.isBot">
+                    <dt>Account</dt>
+                    <dd>project / group access token (bot user)</dd>
+                  </div>
+                </dl>
+                <ul
+                  v-if="ui?.connectionDetails === 'gitlab' && connectionWarnings(conn).length"
+                  class="azure-connection-warnings"
+                  role="list"
+                >
+                  <li v-for="warning in connectionWarnings(conn)" :key="warning">⚠ {{ warning }}</li>
+                </ul>
+                <div
+                  v-if="ui?.connectionDetails === 'github'"
+                  style="font-size: 12px; color: var(--muted); padding: 4px 0"
+                >
                   {{ conn.ownerFilters?.length ? conn.ownerFilters.join(", ") : "all owners"
                   }}{{ conn.repositoryFilters?.length ? ` · ${conn.repositoryFilters.join(", ")}` : "" }} · poll
                   {{ conn.pollSeconds || 120 }}s
                 </div>
-                <div v-else style="font-size: 12px; color: var(--muted); padding: 4px 0">
+                <div
+                  v-else-if="ui?.connectionDetails === 'azure'"
+                  style="font-size: 12px; color: var(--muted); padding: 4px 0"
+                >
                   {{ conn.login }} · {{ conn.projectFilters?.join(", ") || "all projects" }} · poll
                   {{ conn.pollSeconds || 120 }}s
                 </div>
                 <div
-                  v-if="!isGitHub && conn.groupMembership?.status === 'ok'"
+                  v-if="ui?.hasGroupMembership && conn.groupMembership?.status === 'ok'"
                   style="font-size: 11px; color: var(--muted); padding: 2px 0"
                 >
                   Reviewer groups: {{ conn.groupMembership.count }} recognised
                 </div>
                 <div
-                  v-else-if="!isGitHub && conn.groupMembership?.status === 'error'"
+                  v-else-if="ui?.hasGroupMembership && conn.groupMembership?.status === 'error'"
                   style="font-size: 11px; color: var(--danger-fg); padding: 2px 0"
                 >
                   Reviewer groups not recognised: {{ conn.groupMembership.error }}
@@ -216,15 +304,11 @@
                 <div v-if="conn.lastSyncAt" style="font-size: 11px; color: var(--muted); padding: 2px 0">
                   Last sync: {{ new Date(conn.lastSyncAt).toLocaleString() }}
                 </div>
-                <div :class="['docker-card__actions', !isGitHub && 'docker-card__actions--end']">
+                <div :class="['docker-card__actions', ui?.azureStyleCard && 'docker-card__actions--end']">
                   <button
                     type="button"
                     class="button button--ghost"
-                    :title="
-                      isGitHub
-                        ? undefined
-                        : 'Edit this connection (organization URL, PAT, project filters, poll interval, review root).'
-                    "
+                    :title="ui.editConnectionTitle"
                     @click="openConnectionDialog(conn.id)"
                   >
                     Edit
@@ -233,11 +317,7 @@
                     type="button"
                     :class="['button', 'button--ghost', 'danger', busyAction === `delete-${conn.id}` && 'button--busy']"
                     :disabled="!!busyAction"
-                    :title="
-                      isGitHub
-                        ? undefined
-                        : 'Delete this Azure DevOps connection. PR cache and audit log entries for it remain on disk.'
-                    "
+                    :title="ui.deleteConnectionTitle"
                     @click="handleDeleteConnection(conn.id)"
                   >
                     Delete
@@ -254,14 +334,14 @@
                 border-top: 1px solid var(--border);
               "
             >
-              {{ isGitHub ? "" : "📂 " }}Review root: <code>{{ reviewRoot || "not set" }}</code>
+              {{ ui?.azureStyleCard ? "📂 " : "" }}Review root: <code>{{ reviewRoot || "not set" }}</code>
             </div>
           </template>
           <!-- Activity log tab -->
           <template v-else-if="tab.id === 'activity' && activeTab === 'activity'">
             <AuditLog :provider="provider" />
           </template>
-          <!-- Pipelines tab (Azure only) -->
+          <!-- Pipelines tab (Azure only; GitLab's pipelines live in the merge request) -->
           <template v-else-if="tab.id === 'pipelines' && activeTab === 'pipelines'">
             <AzurePipelinesTab :connections="connections" :workspace-id="workspaceId" />
           </template>
@@ -279,7 +359,7 @@
                   type="button"
                   class="azure-inbox__chip"
                   :aria-pressed="!repoFilter.length"
-                  title="Show pull requests across every project / repository."
+                  :title="`Show ${ui.prNoun}s across every project / repository.`"
                   @click="repoFilter = []"
                 >
                   All repos
@@ -290,7 +370,7 @@
                   type="button"
                   class="azure-inbox__chip"
                   :aria-pressed="repoFilter.includes(repo.key)"
-                  :title="`Show PRs from ${repo.key}. Pick several repositories to see them together.`"
+                  :title="`Show ${ui.prNoun}s from ${repo.key}. Pick several repositories to see them together.`"
                   @click="repoFilter = toggled(repoFilter, repo.key)"
                 >
                   {{ repo.label }}
@@ -298,7 +378,7 @@
               </div>
               <div class="azure-inbox__filter-row azure-inbox__filter-row--split">
                 <div
-                  v-if="!isGitHub && (authorOptions.length > 1 || authorFilter.length)"
+                  v-if="ui.hasAuthorFilter && (authorOptions.length > 1 || authorFilter.length)"
                   :ref="setAuthorGroup"
                   class="azure-inbox__authors"
                   role="group"
@@ -320,7 +400,7 @@
                       type="button"
                       class="azure-inbox__chip azure-inbox__chip--counted"
                       :aria-pressed="authorFilter.includes(author.key)"
-                      :title="author.uniqueName || author.name"
+                      :title="author.uniqueName || author.login || author.name"
                       @click="authorFilter = toggled(authorFilter, author.key)"
                     >
                       <span>{{ author.label }}</span>
@@ -453,7 +533,7 @@
             </div>
             <div v-else class="azure-empty">
               <p>
-                {{ hasActiveFilters ? "No pull requests match the selected filters." : tab.emptyMessage }}
+                {{ hasActiveFilters ? `No ${ui.prNoun}s match the selected filters.` : tab.emptyMessage }}
               </p>
             </div>
           </template>
@@ -477,20 +557,120 @@ import PrRow from "./PrRow.vue";
 import { PR_ICONS, daysSince, isUnread } from "./prRowFormat.js";
 import AuditLog from "./azure/AzureAuditLog.vue";
 import AzurePipelinesTab from "./azure/AzurePipelinesTab.vue";
+import {
+  REVIEW_PROVIDERS,
+  providerFromWorkspaceKind,
+  type ReviewWorkspaceKind,
+} from "../../../electron/shared/review-providers.js";
+import { GITLAB_MIN_SUPPORTED_VERSION } from "../../../electron/shared/gitlab-types.js";
 
 const props = withDefaults(
-  defineProps<{ workspaceId: string; showHeader?: boolean; provider?: "azure" | "github" }>(),
+  defineProps<{ workspaceId: string; showHeader?: boolean; provider?: ReviewWorkspaceKind }>(),
   { showHeader: false, provider: "azure" },
 );
 
-const isGitHub = computed(() => props.provider === "github");
+// What each inbox offers: the feature flags (author filter, attention buckets, inbox Pipelines tab) come from the
+// registry's `capabilities`; this table only holds the per-kind copy. The record type makes a new provider a compile error.
+interface InboxUi {
+  accent: string;
+  emptyHint: string;
+  addLabel: string;
+  quickFixTitle?: string;
+  refreshTitle?: string;
+  addConnectionTitle?: string;
+  editConnectionTitle?: string;
+  deleteConnectionTitle?: string;
+  /** What a connection card shows under its name: the Azure organization URL, or host URL and signed-in login. */
+  connectionHost: "org-url" | "host-url-and-login";
+  /** Connection card body: which filters and facts it lists. */
+  connectionDetails: "azure" | "github" | "gitlab";
+  /** Open a merge request by pasted reference or URL (the form above the lists). */
+  hasOpenByReference: boolean;
+  /** Reviewer-group recognition status on the connection card (Azure DevOps). */
+  hasGroupMembership: boolean;
+  /** Azure DevOps errors carry multi-line server text. */
+  preWrapErrors: boolean;
+  /** Azure DevOps decorates the review root and right-aligns the card actions. */
+  azureStyleCard: boolean;
+}
+const INBOX_UI: Record<ReviewWorkspaceKind, InboxUi> = {
+  azure: {
+    accent: "var(--accent)",
+    emptyHint: "Add a connection with organization URL, login, PAT and review checkout path.",
+    addLabel: "Add Azure connection",
+    quickFixTitle:
+      "Open the Quick-fix wizard: pick an Azure project & repo, branch off and start work without leaving the IDE.",
+    refreshTitle:
+      "Force re-poll all Azure DevOps connections now (PR list, comments, votes). Skips the configured poll interval.",
+    addConnectionTitle: "Add a new Azure DevOps connection (organization URL, login, PAT, project filters).",
+    editConnectionTitle: "Edit this connection (organization URL, PAT, project filters, poll interval, review root).",
+    deleteConnectionTitle: "Delete this Azure DevOps connection. PR cache and audit log entries for it remain on disk.",
+    connectionHost: "org-url",
+    connectionDetails: "azure",
+    hasOpenByReference: false,
+    hasGroupMembership: true,
+    preWrapErrors: true,
+    azureStyleCard: true,
+  },
+  github: {
+    accent: REVIEW_PROVIDERS.github.color,
+    emptyHint: "Add a connection with host URL, PAT, and review checkout path.",
+    addLabel: "Add GitHub connection",
+    connectionHost: "host-url-and-login",
+    connectionDetails: "github",
+    hasOpenByReference: false,
+    hasGroupMembership: false,
+    preWrapErrors: false,
+    azureStyleCard: false,
+  },
+  gitlab: {
+    accent: REVIEW_PROVIDERS.gitlab.color,
+    emptyHint: "Add a connection with the GitLab host URL, an access token and a review checkout path.",
+    addLabel: "Add GitLab connection",
+    quickFixTitle:
+      "Open the Quick-fix wizard: pick a GitLab project, branch off and start work without leaving the IDE.",
+    refreshTitle: "Force re-poll all GitLab connections now. Skips the configured poll interval.",
+    addConnectionTitle: "Add a new GitLab connection (host URL, access token, project filters).",
+    editConnectionTitle: "Edit this connection (host URL, token, project filters, poll interval, review root).",
+    deleteConnectionTitle:
+      "Delete this GitLab connection. The token is removed from the credential store; the audit log entries remain.",
+    connectionHost: "host-url-and-login",
+    connectionDetails: "gitlab",
+    hasOpenByReference: true,
+    hasGroupMembership: false,
+    preWrapErrors: false,
+    azureStyleCard: false,
+  },
+};
+// An unknown provider is an error state, never another provider's inbox.
+const providerId = computed(() => providerFromWorkspaceKind(props.provider));
+const ui = computed(() => {
+  const id = providerId.value;
+  if (!id) return null;
+  // eslint-disable-next-line security/detect-object-injection -- keyed by a registry workspace kind
+  const info = REVIEW_PROVIDERS[id];
+  const { hasAuthorFilter, hasPipelinesTab, hasAttentionBuckets } = info.capabilities;
+  return {
+    ...INBOX_UI[info.workspaceKind],
+    hasAuthorFilter,
+    hasAttentionBuckets,
+    hasInboxPipelinesTab: hasPipelinesTab,
+    defaultTab: hasAttentionBuckets ? ("attention" as const) : ("all" as const),
+    label: info.label,
+    prNoun: info.prNoun,
+    color: info.color,
+    prNounShort: info.prNounShort,
+    repoOwnerSplit: info.repoOwnerSplit,
+    hasProjectLevel: info.capabilities.hasProjectLevel,
+  };
+});
 const provider = computed(() => props.provider);
 
 const appStore = useAppStore();
 const pipelinesStore = useAzurePipelinesStore();
 const notifications = useNotificationStore();
 // Fetch + keep this provider's inbox (lists + connections) current while mounted.
-useResourceInterest(() => `${props.provider}-inbox`);
+useResourceInterest(() => (providerId.value ? REVIEW_PROVIDERS[providerId.value].inboxResourceKey : []));
 const { isMobile, menuOpen, tabsMenuOpen, toggleActionsMenu, toggleTabsMenu, closeAllMenus, onTabClick } =
   useMobileShellMenus({
     onSelectTab: (id) => {
@@ -503,10 +683,9 @@ const busyAction = ref<string>("");
 // button so a slow clone/checkout can't be double-clicked. Single-flight:
 // while one PR is opening, other Review buttons are ignored too.
 const openingPrKey = ref<string>("");
-// Azure defaults to "Needs attention" so the most actionable items surface
-// first (it's the only provider with attention sub-bucketing); GitHub has no
-// equivalent tab content there, so it defaults to the generic All tab.
-const activeTab = ref<string>(isGitHub.value ? "all" : "attention");
+// Azure DevOps and GitLab default to "Needs attention" so the most actionable items surface first (they sub-bucket
+// it by role); GitHub has no equivalent tab content, so it defaults to the generic All tab.
+const activeTab = ref<string>(ui.value?.defaultTab ?? "all");
 const openError = ref<string>("");
 
 // Provider state = core badges/connections + the on-demand inbox detail
@@ -514,7 +693,10 @@ const openError = ref<string>("");
 // every open profile (see getAzureConnections/getGitHubConnections); each
 // window shows only its own profile's connections.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const providerData = computed<Record<string, any>>(() => (appStore.providerState(props.provider) as any) || {});
+const providerData = computed<Record<string, any>>(() =>
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ui.value ? (appStore.providerState(props.provider) as any) || {} : {},
+);
 const connections = computed(() => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const all = (providerData.value.connections || []) as any[];
@@ -527,6 +709,8 @@ const connections = computed(() => {
 // still showed PR counts and listings for profile B's connections — and
 // clicking Review on one of those leaked PRs created the review sub-
 // workspace under profile B, surfacing the cross-profile leak visibly.
+// Read defensively: only a GitLab snapshot sets these (`partial`, `partialReason`).
+const partialConnections = computed(() => connections.value.filter((c) => c.partial === true));
 const myConnectionIds = computed(() => new Set(connections.value.map((c) => c.id)));
 const inbox = computed(() => {
   const raw = providerData.value.inbox || {};
@@ -546,7 +730,10 @@ const inbox = computed(() => {
 });
 const reviewRoot = computed(
   () =>
-    appStore.payload?.appState?.settings?.integrations?.[isGitHub.value ? "github" : "azureDevops"]?.reviewRoot || "",
+    (providerId.value
+      ? appStore.payload?.appState?.settings?.integrations?.[REVIEW_PROVIDERS[providerId.value].settingsKey]
+      : undefined
+    )?.reviewRoot || "",
 );
 
 // Deep-link: when the user clicks a "connection error" notification, the
@@ -558,7 +745,7 @@ const { connectionListRef, highlightedConnectionId } = useInboxConnectionFocus(m
 // Pipelines tab badge so failures stand out without opening the tab. Reflects
 // whatever the pipelines store has loaded (see the eager background load below).
 const failingPipelineCount = computed(() => {
-  if (isGitHub.value) return 0;
+  if (!ui.value?.hasInboxPipelinesTab) return 0;
   let n = 0;
   for (const c of connections.value) {
     const entry = pipelinesStore.byConnection[c.id];
@@ -577,7 +764,7 @@ const failingPipelineCount = computed(() => {
 watch(
   () => connections.value.map((c) => c.id).join(","),
   () => {
-    if (isGitHub.value) return;
+    if (!ui.value?.hasInboxPipelinesTab) return;
     for (const c of connections.value) void pipelinesStore.load(c.id);
   },
   { immediate: true },
@@ -590,31 +777,31 @@ const inboxTabs = computed(() => {
       label: "All",
       count: inbox.value.recentlyUpdated?.length || 0,
       alert: false,
-      emptyMessage: "No active pull requests.",
+      emptyMessage: `No active ${ui.value?.prNoun ?? "pull request"}s.`,
     },
     {
       id: "attention",
       label: "Needs attention",
       count: inbox.value.needsAttention?.length || 0,
       alert: false,
-      emptyMessage: "No pull requests need your attention right now.",
+      emptyMessage: `No ${ui.value?.prNoun ?? "pull request"}s need your attention right now.`,
     },
     {
       id: "needs-review",
       label: "Needs review",
       count: inbox.value.needsMyReview?.length || 0,
       alert: false,
-      emptyMessage: "No pull requests waiting for your review.",
+      emptyMessage: `No ${ui.value?.prNoun ?? "pull request"}s waiting for your review.`,
     },
     {
       id: "my-prs",
-      label: "My PRs",
+      label: `My ${ui.value?.prNounShort ?? "PR"}s`,
       count: inbox.value.myPullRequests?.length || 0,
       alert: false,
-      emptyMessage: "You have no active pull requests.",
+      emptyMessage: `You have no active ${ui.value?.prNoun ?? "pull request"}s.`,
     },
   ];
-  if (!isGitHub.value) {
+  if (ui.value?.hasInboxPipelinesTab) {
     tabs.push({
       id: "pipelines",
       label: "Pipelines",
@@ -717,7 +904,7 @@ watch(
     connectionIds: myConnectionIds.value,
     items: inbox.value.recentlyUpdated,
   }),
-  async ({ request, provider: currentProvider, profileId: currentProfileId, connectionIds, items }) => {
+  async ({ request, profileId: currentProfileId, connectionIds, items }) => {
     if (!request) return;
     if (request.workspaceId !== props.workspaceId) return;
     if (Date.now() - request.ts > 15_000) {
@@ -733,7 +920,7 @@ watch(
         Math.max(0, 15_000 - (Date.now() - request.ts)),
       );
     }
-    const expectedProvider = currentProvider === "github" ? "github" : "azure-devops";
+    const expectedProvider = providerId.value;
     const profileId = currentProfileId || "default";
     if (
       request.provider !== expectedProvider ||
@@ -791,11 +978,11 @@ function tabItems(tabId: string) {
   return [];
 }
 
-// Azure groups by project/repository; GitHub identifies a repo by its full
-// "owner/repo" name — the two providers' PR summaries don't share a
-// repository shape, so the key has to branch on provider.
+// Azure groups by project/repository; GitHub identifies a repo by its full "owner/repo" name and GitLab by its full
+// project path (`group/sub/project`) — the providers' summaries don't share a repository shape, so the key has to
+// branch on provider.
 function repoKey(item: { project?: { name?: string }; repository?: { name?: string; fullName?: string } }) {
-  if (isGitHub.value) return item.repository?.fullName || "";
+  if (ui.value?.repoOwnerSplit !== "none") return item.repository?.fullName || "";
   return `${item.project?.name || ""}/${item.repository?.name || ""}`;
 }
 
@@ -839,7 +1026,7 @@ function facetItems(): InboxItem[] {
 const repoNames = computed(() => {
   const all = facetItems();
   const items =
-    !isGitHub.value && authorFilter.value.length
+    ui.value?.hasAuthorFilter && authorFilter.value.length
       ? all.filter((item) => authorFilter.value.includes(authorKey(item)))
       : all;
   return [...new Set([...items.map(repoKey), ...repoFilter.value])].sort();
@@ -848,7 +1035,7 @@ const repoNames = computed(() => {
 // When every Azure repo lives in one project the project becomes the row
 // prefix and the chips only carry the repo name.
 const repoPrefix = computed(() => {
-  if (isGitHub.value) return "";
+  if (!ui.value?.hasProjectLevel) return "";
   const projects = new Set(repoNames.value.map((key) => key.split("/")[0]));
   return projects.size === 1 && repoNames.value.length ? `${[...projects][0]} /` : "";
 });
@@ -860,18 +1047,18 @@ const repoChips = computed(() =>
   })),
 );
 
-function authorKey(item: { author?: { id?: string; uniqueName?: string; displayName?: string } }) {
+function authorKey(item: { author?: { id?: string; uniqueName?: string; login?: string; displayName?: string } }) {
   const author = item.author || {};
-  return author.id || author.uniqueName || author.displayName || "unknown-author";
+  return author.id || author.uniqueName || author.login || author.displayName || "unknown-author";
 }
 
-// Author filter (Azure only — GitHub's inbox has no author-filter axis).
+// Author filter (Azure DevOps and GitLab — GitHub's inbox has no author-filter axis).
 // The current user comes first as "You", then by PR count, then by name.
 const authorOptions = computed(() => {
-  if (isGitHub.value) return [];
+  if (!ui.value?.hasAuthorFilter) return [];
   const authors = new Map<
     string,
-    { key: string; name: string; label: string; uniqueName: string; count: number; isMe: boolean }
+    { key: string; name: string; label: string; uniqueName: string; login: string; count: number; isMe: boolean }
   >();
   for (const item of facetItems()) {
     if (repoFilter.value.length && !repoFilter.value.includes(repoKey(item))) continue;
@@ -879,7 +1066,15 @@ const authorOptions = computed(() => {
     let entry = authors.get(key);
     if (!entry) {
       const name = item.author?.displayName || item.author?.uniqueName || "Unknown author";
-      entry = { key, name, label: name, uniqueName: item.author?.uniqueName || "", count: 0, isMe: false };
+      entry = {
+        key,
+        name,
+        label: name,
+        uniqueName: item.author?.uniqueName || "",
+        login: item.author?.login || "",
+        count: 0,
+        isMe: false,
+      };
       authors.set(key, entry);
     }
     entry.count++;
@@ -892,7 +1087,7 @@ const authorOptions = computed(() => {
   for (const key of authorFilter.value) {
     if (authors.has(key)) continue;
     const name = authorNameOf(key);
-    authors.set(key, { key, name, label: name, uniqueName: "", count: 0, isMe: false });
+    authors.set(key, { key, name, label: name, uniqueName: "", login: "", count: 0, isMe: false });
   }
   return [...authors.values()].sort(
     (a, b) => Number(b.isMe) - Number(a.isMe) || b.count - a.count || a.name.localeCompare(b.name),
@@ -901,7 +1096,13 @@ const authorOptions = computed(() => {
 
 function authorNameOf(key: string): string {
   const item = (inbox.value.recentlyUpdated || []).find((entry: InboxItem) => authorKey(entry) === key);
-  return item?.author?.displayName || item?.author?.uniqueName || savedAuthorNames.value.get(key) || "Unknown author";
+  return (
+    item?.author?.displayName ||
+    item?.author?.uniqueName ||
+    item?.author?.login ||
+    savedAuthorNames.value.get(key) ||
+    "Unknown author"
+  );
 }
 
 // Author chips are fitted to the row: the ones that do not fit move into the
@@ -1004,13 +1205,13 @@ onMounted(() => {
 });
 
 const hasActiveFilters = computed(() =>
-  Boolean(repoFilter.value.length || (!isGitHub.value && authorFilter.value.length) || hideDrafts.value),
+  Boolean(repoFilter.value.length || (ui.value?.hasAuthorFilter && authorFilter.value.length) || hideDrafts.value),
 );
 
 function matchesActiveFilters(item: InboxItem) {
   if (repoFilter.value.length && !repoFilter.value.includes(repoKey(item))) return false;
   if (hideDrafts.value && isDraftItem(item)) return false;
-  return isGitHub.value || !authorFilter.value.length || authorFilter.value.includes(authorKey(item));
+  return !ui.value?.hasAuthorFilter || !authorFilter.value.length || authorFilter.value.includes(authorKey(item));
 }
 
 function sortItems(items: InboxItem[]): InboxItem[] {
@@ -1042,7 +1243,7 @@ function connectionLogin(connectionId: string): string {
   return (connections.value.find((c) => c.id === connectionId)?.currentUserLogin as string) || "";
 }
 
-// Sub-buckets for the "Needs attention" tab (Azure only): route reviews-of-mine /
+// Sub-buckets for the "Needs attention" tab (Azure DevOps and GitLab): route reviews-of-mine /
 // commented-on / mine-as-author into the same screen but split by source.
 // First-match wins (no double-counting); the catch-all "other" bucket
 // always returns true so anything that didn't match earlier falls through.
@@ -1099,7 +1300,7 @@ const reasonBuckets = [
 ];
 
 const attentionGroupedItems = computed(() => {
-  if (isGitHub.value) return [];
+  if (!ui.value?.hasAttentionBuckets) return [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const items: any[] = [...(inbox.value.needsAttention || [])].filter(matchesActiveFilters);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1185,10 +1386,10 @@ function buildGroup(
   };
 }
 
-// The Azure "Needs attention" tab groups by why a PR needs attention; every
-// other tab (and GitHub) groups by repository.
+// The "Needs attention" tab of Azure DevOps and GitLab groups by why a PR needs attention; every other tab (and
+// GitHub) groups by repository.
 const displayGroups = computed(() => {
-  if (!isGitHub.value && activeTab.value === "attention") {
+  if (ui.value?.hasAttentionBuckets && activeTab.value === "attention") {
     return attentionGroupedItems.value.map((bucket) =>
       buildGroup(
         {
@@ -1211,43 +1412,83 @@ const displayGroups = computed(() => {
   }
   return [...groups.entries()].map(([repo, items]) => {
     const first = items[0];
-    const [project, name] = isGitHub.value
-      ? repo.includes("/")
-        ? [repo.slice(0, repo.indexOf("/")), repo.slice(repo.indexOf("/") + 1)]
-        : ["", repo]
-      : [first.project?.name || "", first.repository?.name || ""];
+    // GitHub: owner / repo. GitLab: the group path (any number of subgroups) / project, split at the last slash.
+    const split = ui.value?.repoOwnerSplit ?? "none";
+    const slash = split === "last-slash" ? repo.lastIndexOf("/") : repo.indexOf("/");
+    const [project, name] =
+      split === "none"
+        ? [first.project?.name || "", first.repository?.name || ""]
+        : slash < 0
+          ? ["", repo]
+          : [repo.slice(0, slash), repo.slice(slash + 1)];
     return buildGroup({ key: repo, kind: "repo", project, label: name, hint: "" }, items);
   });
 });
 
 onUnmounted(() => resizeObserver?.disconnect());
 
-const headerStatus = computed(() => `${inbox.value.recentlyUpdated?.length || 0} PRs`);
+const headerStatus = computed(
+  () => `${inbox.value.recentlyUpdated?.length || 0} ${ui.value?.prNoun === "merge request" ? "MRs" : "PRs"}`,
+);
 const headerActions = computed(() => [
   {
     className: "workspace-pane__icon-btn",
-    action: isGitHub.value ? "refresh-github" : "refresh-azure",
-    title: isGitHub.value ? "Refresh GitHub" : "Refresh Azure DevOps",
+    action: `refresh-${props.provider}`,
+    title: `Refresh ${ui.value?.label ?? ""}`.trim(),
     label: "↻",
   },
 ]);
 
+// The provider's own store actions, one entry per workspace kind. An unknown provider has no entry and fails loudly
+// (the pane shows its error state long before any of these can be reached).
+function providerActions() {
+  const actions = {
+    azure: {
+      openConnectionDialog: (id: string) => appStore.openAzureConnectionDialog(id),
+      openQuickFixWizard: () => appStore.openQuickFixWizard(),
+      refresh: () => appStore.refreshAzure(),
+      deleteConnection: (id: string) => appStore.deleteAzureConnection(id),
+      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
+        appStore.openAzurePullRequest(key, ws, o),
+      markSeen: (key: string) => appStore.markAzurePrSeen(key),
+    },
+    github: {
+      openConnectionDialog: (id: string) => appStore.openGitHubConnectionDialog(id),
+      openQuickFixWizard: () => appStore.openGitHubQuickFixWizard(),
+      refresh: () => appStore.refreshGitHub(),
+      deleteConnection: (id: string) => appStore.deleteGitHubConnection(id),
+      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
+        appStore.openGitHubPullRequest(key, ws, o),
+      markSeen: (key: string) => appStore.markGitHubPrSeen(key),
+    },
+    gitlab: {
+      openConnectionDialog: (id: string) => appStore.openGitLabConnectionDialog(id),
+      openQuickFixWizard: () => appStore.openGitLabQuickFixWizard(),
+      refresh: () => appStore.refreshGitLab(),
+      deleteConnection: (id: string) => appStore.deleteGitLabConnection(id),
+      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
+        appStore.openGitLabPullRequest(key, ws, o),
+      markSeen: (key: string) => appStore.markGitLabPrSeen(key),
+    },
+  } satisfies Record<ReviewWorkspaceKind, unknown>;
+
+  const entry = actions[props.provider];
+  if (!entry) throw new Error(`Unsupported review provider: ${String(props.provider)}`);
+  return entry;
+}
+
 function openConnectionDialog(connectionId: string) {
-  if (isGitHub.value) appStore.openGitHubConnectionDialog(connectionId);
-  else appStore.openAzureConnectionDialog(connectionId);
+  providerActions().openConnectionDialog(connectionId);
 }
 
 function openQuickFixWizard() {
-  if (isGitHub.value) appStore.openGitHubQuickFixWizard();
-  else appStore.openQuickFixWizard();
+  providerActions().openQuickFixWizard();
 }
 
 async function handleRefresh() {
   busyAction.value = "refresh";
   try {
-    await notifications.runWithToast("Refresh failed", () =>
-      isGitHub.value ? appStore.refreshGitHub() : appStore.refreshAzure(),
-    );
+    await notifications.runWithToast("Refresh failed", () => providerActions().refresh());
   } finally {
     busyAction.value = "";
   }
@@ -1256,16 +1497,129 @@ async function handleRefresh() {
 async function handleDeleteConnection(connId: string) {
   busyAction.value = `delete-${connId}`;
   try {
-    await notifications.runWithToast("Delete connection failed", () =>
-      isGitHub.value ? appStore.deleteGitHubConnection(connId) : appStore.deleteAzureConnection(connId),
-    );
+    await notifications.runWithToast("Delete connection failed", () => providerActions().deleteConnection(connId));
   } finally {
     busyAction.value = "";
   }
 }
 
-function onHeaderAction(action: { action: string }) {
-  if (action.action === "refresh-azure" || action.action === "refresh-github") handleRefresh();
+async function onHeaderAction(action: { action: string }) {
+  if (action.action.startsWith("refresh-")) await handleRefresh();
+}
+
+// --- GitLab connection health (shown in the Connections tab) ---
+const TOKEN_EXPIRY_WARN_DAYS = 14;
+
+function tokenExpiryText(expiresAt: string | null | undefined): string {
+  if (!expiresAt) return "no expiry set";
+  const ms = Date.parse(expiresAt);
+  if (Number.isNaN(ms)) return expiresAt;
+  const days = Math.floor((ms - Date.now()) / 86_400_000);
+  const date = new Date(ms).toLocaleDateString();
+  if (days < 0) return `${date} (expired)`;
+  return days <= TOKEN_EXPIRY_WARN_DAYS ? `${date} (in ${days} day${days === 1 ? "" : "s"})` : date;
+}
+
+function versionBelow(version: string, minimum: string): boolean {
+  const parse = (value: string) => value.split(".").map((part) => Number.parseInt(part, 10) || 0);
+  const [a, b] = [parse(version), parse(minimum)];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
+  }
+  return false;
+}
+
+// Warnings come only from what the connection probe reported; nothing is guessed.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function connectionWarnings(conn: Record<string, any>): string[] {
+  const warnings: string[] = [];
+  const version = String(conn.server?.version || "");
+  if (version && versionBelow(version, GITLAB_MIN_SUPPORTED_VERSION)) {
+    warnings.push(
+      `GitLab ${version} is older than the supported ${GITLAB_MIN_SUPPORTED_VERSION}; some features may fail.`,
+    );
+  }
+  const expiresAt = conn.token?.expiresAt ? Date.parse(conn.token.expiresAt) : NaN;
+  if (!Number.isNaN(expiresAt)) {
+    const days = Math.floor((expiresAt - Date.now()) / 86_400_000);
+    if (days < 0) warnings.push("The access token has expired. Create a new one and edit this connection.");
+    else if (days <= TOKEN_EXPIRY_WARN_DAYS)
+      warnings.push(`The access token expires in ${days} day${days === 1 ? "" : "s"}.`);
+  }
+  const scopes: string[] = Array.isArray(conn.token?.scopes) ? conn.token.scopes : [];
+  if (conn.token && !conn.token.granular && scopes.length && !scopes.includes("api")) {
+    warnings.push(
+      "The token has no api scope: you can read merge requests, but comments, approvals and re-runs will fail.",
+    );
+  }
+  if (conn.partial === true) {
+    warnings.push(conn.partialReason || "The merge request list is incomplete: GitLab returned more than were read.");
+  }
+  if (conn.capabilities?.requestChanges === "no") {
+    warnings.push("This GitLab does not support “Request changes”; the button is hidden.");
+  }
+  return warnings;
+}
+
+// --- Open a merge request by link or group/project!iid (GitLab) ---
+const openReference = ref("");
+const openingReference = ref(false);
+// With one connection the open request names it; with several the user picks, because the backend refuses to guess
+// ("Several GitLab connections match").
+const openConnectionId = ref("");
+const openConnectionOptions = computed(() =>
+  connections.value.map((c) => ({ value: String(c.id), label: String(c.label || c.hostUrl || c.id) })),
+);
+// A full link names its host: the connections (already this profile's) whose host, and path prefix for an install under
+// a sub-path, match it. The longest prefix wins; the user is asked only when more than one is left.
+function connectionsMatchingReference(reference: string): string[] {
+  let url: URL;
+  try {
+    url = new URL(reference);
+  } catch {
+    return [];
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return [];
+  const matches: Array<{ id: string; prefixLength: number }> = [];
+  for (const c of connections.value) {
+    try {
+      const host = new URL(String(c.hostUrl || ""));
+      const prefix = host.pathname.replace(/\/+$/, "");
+      if (
+        host.origin.toLowerCase() === url.origin.toLowerCase() &&
+        (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))
+      )
+        matches.push({ id: String(c.id), prefixLength: prefix.length });
+    } catch {
+      // A connection without a usable host URL cannot match a link.
+    }
+  }
+  const longest = Math.max(0, ...matches.map((m) => m.prefixLength));
+  return matches.filter((m) => m.prefixLength === longest).map((m) => m.id);
+}
+const openTargetConnectionId = computed(() => {
+  if (connections.value.length === 1) return String(connections.value[0].id);
+  const byLink = connectionsMatchingReference(openReference.value.trim());
+  if (byLink.length === 1) return byLink[0];
+  const candidates = byLink.length ? byLink : connections.value.map((c) => String(c.id));
+  return candidates.includes(openConnectionId.value) ? openConnectionId.value : "";
+});
+
+async function handleOpenByReference() {
+  const reference = openReference.value.trim();
+  const connectionId = openTargetConnectionId.value;
+  if (!reference || !connectionId || openingReference.value || openingPrKey.value) return;
+  openError.value = "";
+  openingReference.value = true;
+  try {
+    // A merge request that cannot be found is an error toast (and a log line), never a quiet "closed".
+    const opened = await notifications.runWithToast("Could not open the merge request", () =>
+      appStore.gitlabOpenByReference({ reference, connectionId }),
+    );
+    if (opened) openReference.value = "";
+  } finally {
+    openingReference.value = false;
+  }
 }
 
 async function onOpenPr({
@@ -1281,8 +1635,7 @@ async function onOpenPr({
   openError.value = "";
   openingPrKey.value = prKey;
   try {
-    if (isGitHub.value) await appStore.openGitHubPullRequest(prKey, workspaceId, { forceReview });
-    else await appStore.openAzurePullRequest(prKey, workspaceId, { forceReview });
+    await providerActions().openPullRequest(prKey, workspaceId, { forceReview });
   } catch (err) {
     openError.value = (err as Error)?.message || "Failed to open review workspace.";
   } finally {
@@ -1295,8 +1648,7 @@ function onOpenBrowser(url: string) {
 }
 
 function onMarkSeen(prKey: string) {
-  if (isGitHub.value) appStore.markGitHubPrSeen(prKey);
-  else appStore.markAzurePrSeen(prKey);
+  providerActions().markSeen(prKey);
 }
 </script>
 

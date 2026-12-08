@@ -1052,7 +1052,8 @@ const CAPABILITY_OPTIONS: Array<{ id: MobileCapability; label: string; title: st
   {
     id: "review.start",
     label: "Start PR reviews",
-    title: "Ask this desktop to launch a basic review agent for a ready Azure DevOps or GitHub pull request.",
+    title:
+      "Ask this desktop to launch a basic review agent for a ready Azure DevOps or GitHub pull request or GitLab merge request.",
   },
   { id: "status.read", label: "Read status", title: "See workspace and remote-access status. Read-only." },
   {

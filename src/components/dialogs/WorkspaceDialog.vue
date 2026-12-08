@@ -13,7 +13,7 @@
       <label v-if="!isDocker">
         <span
           >{{
-            isAzure
+            isProviderInbox
               ? "Review checkout root"
               : isCreatingTask && draft.useWorktree
                 ? "Base repository"
@@ -242,15 +242,15 @@
 
       <!-- Terminal / Azure workspace: panel editor -->
       <template v-else>
-        <p v-if="isAzure" class="info-box">
-          This workspace is the Azure DevOps parent. Its checkout root is used for managed review checkouts, and these
-          tabs are copied into each new review subworkspace.
+        <p v-if="isProviderInbox" class="info-box">
+          This workspace is the {{ providerInfo?.label }} parent. Its checkout root is used for managed review
+          checkouts, and these tabs are copied into each new review subworkspace.
         </p>
         <label
           v-if="showInternalMcpOption"
           class="internal-mcp-option"
           :title="
-            isAzure
+            isProviderInbox
               ? 'Sets the default for newly created New Branch and manual PR workspaces. Existing workspaces keep their own setting. Restart open agent sessions after changing it.'
               : 'Controls whether agents in this workspace can access strIDEterm task tools. Restart open agent sessions after changing it.'
           "
@@ -266,7 +266,7 @@
             Lets directly launched local Claude Code, Codex, GitHub Copilot or OpenCode agents create and monitor tasks
             or companion reviews in strIDEterm.
             <template v-if="internalMcpLocked"> Desktop only — change it in the desktop app.</template>
-            <template v-if="isAzure">
+            <template v-if="isProviderInbox">
               Applies to new workspaces created with New Branch or opened manually for a PR. Existing workspaces keep
               their own setting.
             </template>
@@ -279,7 +279,7 @@
           v-if="showInternalMcpOption"
           class="internal-mcp-option"
           :title="
-            isAzure
+            isProviderInbox
               ? 'Sets the default for newly created New Branch and manual PR workspaces. Existing workspaces keep their own setting. Restart open agent sessions after changing it.'
               : 'Controls whether agents in this workspace can run commands and transfer files on your saved Built-in SSH hosts. Restart open agent sessions after changing it.'
           "
@@ -297,7 +297,7 @@
             Shell, WSL, SSH and custom-launcher tabs are not affected, and hosts using System SSH or WSL are not
             offered. To enable it for one tab only, use "SSH tools for this tab" in Edit tab instead.
             <template v-if="internalMcpLocked"> Desktop only — change it in the desktop app.</template>
-            <template v-if="isAzure">
+            <template v-if="isProviderInbox">
               Applies to new workspaces created with New Branch or opened manually for a PR. Existing workspaces keep
               their own setting.
             </template>
@@ -339,11 +339,11 @@
         <PanelEditor
           v-model:panels="draft.panels"
           :tab-templates="tabTemplates"
-          :heading="isAzure ? 'Review workspace tabs' : 'Terminal tabs'"
-          :allow-ssh="!isAzure"
+          :heading="isProviderInbox ? 'Review workspace tabs' : 'Terminal tabs'"
+          :allow-ssh="!isProviderInbox"
         />
         <section
-          v-if="isAzure && !isMobileSession"
+          v-if="isProviderInbox && !isMobileSession"
           class="review-agent-preparation"
           data-testid="review-agent-preparation"
         >
@@ -368,11 +368,7 @@
               temporary terminal.
             </p>
             <label
-              :title="
-                draft.kind === 'azure'
-                  ? 'Choose the Azure DevOps connection used to discover and prepare review repositories.'
-                  : 'Choose the GitHub connection used to discover and prepare review repositories.'
-              "
+              :title="`Choose the ${providerInfo?.label} connection used to discover and prepare review repositories.`"
             >
               <span>Connection</span>
               <CustomSelect
@@ -383,8 +379,8 @@
               />
             </label>
             <label
-              v-if="draft.kind === 'azure'"
-              title="Choose the Azure DevOps project whose repositories you want to prepare."
+              v-if="providerInfo?.capabilities.hasProjectLevel"
+              :title="`Choose the ${providerInfo?.label} project whose repositories you want to prepare.`"
             >
               <span>Project</span>
               <CustomSelect
@@ -416,6 +412,20 @@
                   }}
                 </button>
               </div>
+              <input
+                v-if="preparationServerSearch"
+                v-model="preparationSearch"
+                type="search"
+                placeholder="Search projects…"
+                aria-label="Search projects"
+                autocomplete="off"
+                data-testid="preparation-repo-search"
+                :disabled="preparationLoading || submitting"
+                @input="schedulePreparationSearch"
+              />
+              <p v-if="preparationPartial" class="field-hint" data-testid="preparation-repos-partial">
+                The project list is incomplete. Type in the search box to find the project.
+              </p>
               <label
                 v-for="repository in preparationRepositories"
                 :key="repository.key"
@@ -458,7 +468,7 @@
         </section>
       </template>
 
-      <!-- Detach review link — workspace is linked to a PR review -->
+      <!-- Detach review link — workspace is linked to a PR / MR review -->
       <div v-if="canDetachReview" class="review-link-section">
         <div class="review-link-banner">
           <strong>Linked to PR review</strong>
@@ -669,7 +679,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, computed, inject, ref, watch, onMounted, useAttrs } from "vue";
+import { reactive, computed, inject, ref, watch, onMounted, onBeforeUnmount, useAttrs } from "vue";
 import { apiKey } from "../../types/keys.js";
 import type { Transport } from "../../transport.js";
 import type { StartReviewAgentPreparation } from "../../../electron/backend/ipc-schemas.js";
@@ -684,6 +694,14 @@ import { rlog } from "../../lib/renderer-log.js";
 import { BADGE_ICONS } from "../../lib/badge-icons.js";
 import HelpTooltip from "../common/HelpTooltip.vue";
 import { PROVIDER_CHOICES, type ProviderConfig } from "../../lib/agent-providers.js";
+import {
+  REVIEW_PROVIDERS,
+  assertNever,
+  isProviderInboxKind,
+  providerFromWorkspaceKind,
+  reviewProviderInfo,
+  type ReviewProviderId,
+} from "../../../electron/shared/review-providers.js";
 import PanelEditor from "./PanelEditor.vue";
 import WorkspaceSandboxSection from "./WorkspaceSandboxSection.vue";
 import CustomSelect from "../common/CustomSelect.vue";
@@ -831,7 +849,7 @@ if (rawDraft.kind === "task") {
   rawDraft.internalMcpEnabled = rawDraft.internalMcpEnabled === true;
   rawDraft.sshMcpEnabled = rawDraft.sshMcpEnabled === true;
 }
-if (rawDraft.kind === "docker" || rawDraft.kind === "azure" || rawDraft.kind === "github") {
+if (rawDraft.kind === "docker" || isProviderInboxKind(rawDraft.kind)) {
   delete rawDraft.jiraMcpEnabled;
 } else rawDraft.jiraMcpEnabled = rawDraft.jiraMcpEnabled === true;
 if (rawDraft.kind === "docker") {
@@ -860,10 +878,11 @@ if (
 }
 
 const preparationConnections = computed(() => {
-  if (draft.kind !== "azure" && draft.kind !== "github") return [];
+  const provider = providerFromWorkspaceKind(draft.kind);
+  if (!provider) return [];
   const integrations = store.payload?.appState?.settings?.integrations as
     Record<string, { connections?: PreparationConnection[] }> | undefined;
-  const key = draft.kind === "github" ? "github" : "azureDevops";
+  const key = REVIEW_PROVIDERS[provider].settingsKey;
   const activeProfileId = String(draft.profileId || store.myActiveProfileId || "default");
   return (integrations?.[key]?.connections || []).filter(
     (connection) => connection.enabled !== false && String(connection.profileId || "default") === activeProfileId,
@@ -889,7 +908,10 @@ const preparationProjectName = ref("");
 const selectedPreparationRepositoryKeys = ref<string[]>([]);
 const preparationPanelId = ref("");
 const preparationProjects = ref<{ name: string }[]>([]);
-const preparationRepositories = ref<{ key: string; label: string; id?: string; owner?: string; repo?: string }[]>([]);
+const preparationRepositories = ref<PreparationRepository[]>([]);
+// GitLab: only the first pages of the project list are read; the server searches the rest.
+const preparationSearch = ref("");
+const preparationPartial = ref(false);
 const preparationLoading = ref(false);
 const preparationError = ref("");
 const preparationExpanded = ref(false);
@@ -898,7 +920,7 @@ const canPrepareAgent = computed(
   () =>
     !isMobileSession.value &&
     preparationConnections.value.some((connection) => connection.id === preparationConnectionId.value) &&
-    (draft.kind !== "azure" || !!preparationProjectName.value) &&
+    (!providerInfo.value?.capabilities.hasProjectLevel || !!preparationProjectName.value) &&
     selectedPreparationRepositoryKeys.value.length > 0 &&
     selectedPreparationRepositoryKeys.value.every((key) =>
       preparationRepositories.value.some((repository) => repository.key === key),
@@ -936,12 +958,18 @@ watch(preparationExpanded, (expanded) => {
 });
 
 const isDocker = computed(() => draft.kind === "docker");
-const isAzure = computed(() => draft.kind === "azure" || draft.kind === "github");
+const isProviderInbox = computed(() => isProviderInboxKind(draft.kind));
+const providerInfo = computed(() => {
+  const id = providerFromWorkspaceKind(draft.kind);
+  return id ? REVIEW_PROVIDERS[id] : null;
+});
+// GitLab lists can be huge: its project picker asks the server to search instead of filtering locally.
+const preparationServerSearch = computed(() => providerInfo.value?.capabilities.hasServerRepoSearch === true);
 const isTask = computed(() => draft.kind === "task");
 const isCreatingTask = computed(() => isTask.value && props.creating);
 const showInternalMcpOption = computed(() => !isTask.value && !isDocker.value);
 const showSandboxOption = computed(() => !isTask.value && !isDocker.value);
-const showJiraMcpOption = computed(() => !isDocker.value && !isAzure.value && !draft.quickfix);
+const showJiraMcpOption = computed(() => !isDocker.value && !isProviderInbox.value && !draft.quickfix);
 const internalMcpLocked = computed(() => store.isRemoteTransport);
 const taskDescriptionLength = computed(() => (draft.task?.description || "").length);
 
@@ -1104,7 +1132,7 @@ const childRepoCount = computed(() => cwdProbeResult.value?.childRepos?.length |
 const showMultiRepoSection = computed(
   () => !isReviewWorkspace.value && !isTask.value && !parentIsMultiRepo.value && childRepoCount.value >= 2,
 );
-const isReviewWorkspace = computed(() => isAzure.value || !!draft.review?.prKey);
+const isReviewWorkspace = computed(() => isProviderInbox.value || !!draft.review?.prKey);
 // True for workspaces linked to a specific PR (any provider, any checkout
 // mode). Azure parent workspaces (kind === "azure") don't have a prKey, so
 // they're correctly excluded.
@@ -1113,13 +1141,14 @@ const reviewLinkLabel = computed(() => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const r = draft.review as any;
   if (!r) return "";
-  const provider =
-    r.provider === "github" ? "GitHub" : r.provider === "azure-devops" ? "Azure DevOps" : r.provider || "";
+  const info = reviewProviderInfo(r.provider);
+  const provider = info?.label ?? r.provider ?? "";
   const repo = r.repository?.name || "";
   const prId = r.pullRequest?.number || r.pullRequest?.id || "";
+  const sigil = info?.prIdPrefix ?? "#";
   const title = r.pullRequest?.title || "";
   const head = [provider, repo].filter(Boolean).join(" ");
-  const tail = [prId ? `PR #${prId}` : "", title].filter(Boolean).join(" — ");
+  const tail = [prId ? `${info?.prNounShort ?? "PR"} ${sigil}${prId}` : "", title].filter(Boolean).join(" — ");
   return [head, tail].filter(Boolean).join(" · ");
 });
 function detachReview() {
@@ -1129,7 +1158,7 @@ function detachReview() {
   // re-attach the metadata.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (draft as any).review = null;
-  if (/^(Azure DevOps|GitHub) review workspace for /.test(draft.notes || "")) {
+  if (/^(Azure DevOps|GitHub|GitLab) review workspace for /.test(draft.notes || "")) {
     draft.notes = "";
   }
 }
@@ -1161,7 +1190,8 @@ const includeParentAsRepo = computed({
 
 const cwdHelp = computed(() => {
   if (isTask.value) return "";
-  if (isAzure.value) return "The folder under which strIDEterm creates the checkouts for pull-request reviews.";
+  if (isProviderInbox.value)
+    return `The folder under which strIDEterm creates the checkouts for ${providerInfo.value?.prNoun ?? "pull request"} reviews.`;
   return "The folder this workspace works in. New tabs start here unless a tab sets its own folder, and the Git and Files panes show this folder.";
 });
 
@@ -1355,26 +1385,99 @@ function onCwdChange() {
   }
 }
 
+type PreparationRepository = { key: string; label: string; id?: string; owner?: string; repo?: string };
+
+async function listPreparationProjects(
+  provider: ReviewProviderId,
+  connectionId: string,
+): Promise<{ projects?: { id?: string; name: string }[] } | undefined> {
+  switch (provider) {
+    case "azure-devops":
+      return (await api?.azureQuickFixListProjects?.({ connectionId })) as
+        { projects?: { id?: string; name: string }[] } | undefined;
+    case "github":
+    case "gitlab":
+      throw new Error(`${REVIEW_PROVIDERS[provider].label} has no project level to list.`);
+    default:
+      return assertNever(provider, "Unhandled review provider");
+  }
+}
+
+/** One provider's repository list, normalised to the picker's rows (and whether the server cut the list short). */
+async function listPreparationRepositories(
+  provider: ReviewProviderId,
+  connectionId: string,
+  projectName: string,
+  search = "",
+): Promise<{ repositories: PreparationRepository[]; partial: boolean } | undefined> {
+  switch (provider) {
+    case "azure-devops": {
+      const result = (await api?.azureQuickFixListRepositories?.({ connectionId, projectName })) as
+        { repositories?: { id?: string; name: string }[] } | undefined;
+      return {
+        partial: false,
+        repositories: (result?.repositories || [])
+          .filter((repository) => repository.id !== undefined)
+          .map((repository) => ({ key: String(repository.id), id: String(repository.id), label: repository.name })),
+      };
+    }
+    case "gitlab": {
+      const result = (await api?.gitlabQuickFixListRepos?.({
+        connectionId,
+        ...(search ? { search } : {}),
+      })) as
+        { repositories?: { id?: string | number; name: string; fullName?: string }[]; partial?: boolean } | undefined;
+      return {
+        partial: result?.partial === true,
+        repositories: (result?.repositories || [])
+          .filter((repository) => repository.id !== undefined)
+          .map((repository) => ({
+            key: String(repository.id),
+            id: String(repository.id),
+            label: repository.fullName || repository.name,
+          })),
+      };
+    }
+    case "github": {
+      const result = (await api?.githubQuickFixListRepos?.({ connectionId })) as
+        { repositories?: { name: string; fullName?: string; owner?: string }[] } | undefined;
+      return {
+        partial: false,
+        repositories: (result?.repositories || [])
+          .filter((repository) => repository.owner && repository.name)
+          .map((repository) => ({
+            key: `${repository.owner}/${repository.name}`,
+            owner: repository.owner,
+            repo: repository.name,
+            label: repository.fullName || `${repository.owner}/${repository.name}`,
+          })),
+      };
+    }
+    default:
+      return assertNever(provider, "Unhandled review provider");
+  }
+}
+
 async function loadPreparationProjects() {
   const generation = ++preparationLoadGeneration;
   const connectionId = preparationConnectionId.value;
   const profileId = String(draft.profileId || store.myActiveProfileId || "default");
   const kind = draft.kind;
+  const provider = providerFromWorkspaceKind(kind);
   preparationError.value = "";
-  if (kind === "azure") preparationProjectName.value = "";
+  if (provider && REVIEW_PROVIDERS[provider].capabilities.hasProjectLevel) preparationProjectName.value = "";
   selectedPreparationRepositoryKeys.value = [];
   preparationProjects.value = [];
   preparationRepositories.value = [];
-  if (store.isMobileSession() || !connectionId || !api || (kind !== "azure" && kind !== "github")) return;
-  if (kind === "github") {
+  if (store.isMobileSession() || !connectionId || !api || !provider) return;
+  // Providers without a project level (GitHub, GitLab) load their repositories straight after the connection.
+  if (!REVIEW_PROVIDERS[provider].capabilities.hasProjectLevel) {
     await loadPreparationRepositories();
     return;
   }
   preparationLoading.value = true;
   try {
-    const result = (await api.azureQuickFixListProjects?.({
-      connectionId,
-    })) as { projects?: { id?: string; name: string }[] } | undefined;
+    const result = await listPreparationProjects(provider, connectionId);
     if (
       generation !== preparationLoadGeneration ||
       preparationConnectionId.value !== connectionId ||
@@ -1401,21 +1504,17 @@ async function loadPreparationRepositories() {
   const projectName = preparationProjectName.value;
   const profileId = String(draft.profileId || store.myActiveProfileId || "default");
   const kind = draft.kind;
+  const provider = providerFromWorkspaceKind(kind);
   preparationError.value = "";
   selectedPreparationRepositoryKeys.value = [];
   preparationRepositories.value = [];
-  if (store.isMobileSession() || !connectionId || !api || (kind !== "azure" && kind !== "github")) return;
-  if (kind === "azure" && !projectName) return;
+  preparationSearch.value = "";
+  preparationPartial.value = false;
+  if (store.isMobileSession() || !connectionId || !api || !provider) return;
+  if (REVIEW_PROVIDERS[provider].capabilities.hasProjectLevel && !projectName) return;
   preparationLoading.value = true;
   try {
-    const result =
-      kind === "azure"
-        ? ((await api.azureQuickFixListRepositories?.({
-            connectionId,
-            projectName,
-          })) as { repositories?: { id?: string; name: string }[] } | undefined)
-        : ((await api.githubQuickFixListRepos?.({ connectionId })) as
-            { repositories?: { name: string; fullName?: string; owner?: string }[] } | undefined);
+    const result = await listPreparationRepositories(provider, connectionId, projectName);
     if (
       generation !== preparationLoadGeneration ||
       preparationConnectionId.value !== connectionId ||
@@ -1425,20 +1524,8 @@ async function loadPreparationRepositories() {
       !preparationConnections.value.some((connection) => connection.id === connectionId)
     )
       return;
-    const repositories = result?.repositories || [];
-    preparationRepositories.value =
-      kind === "azure"
-        ? (repositories as { id?: string; name: string }[])
-            .filter((repository) => repository.id !== undefined)
-            .map((repository) => ({ key: String(repository.id), id: String(repository.id), label: repository.name }))
-        : (repositories as { name: string; fullName?: string; owner?: string }[])
-            .filter((repository) => repository.owner && repository.name)
-            .map((repository) => ({
-              key: `${repository.owner}/${repository.name}`,
-              owner: repository.owner,
-              repo: repository.name,
-              label: repository.fullName || `${repository.owner}/${repository.name}`,
-            }));
+    preparationPartial.value = result?.partial === true;
+    preparationRepositories.value = result?.repositories ?? [];
     if (preparationRepositories.value.length === 1) {
       selectedPreparationRepositoryKeys.value = [preparationRepositories.value[0].key];
     }
@@ -1446,6 +1533,48 @@ async function loadPreparationRepositories() {
     if (generation === preparationLoadGeneration) reportPreparationError("Couldn't load review repositories", err);
   } finally {
     if (generation === preparationLoadGeneration) preparationLoading.value = false;
+  }
+}
+
+let preparationSearchTimer: ReturnType<typeof setTimeout> | null = null;
+function schedulePreparationSearch(): void {
+  if (preparationSearchTimer) clearTimeout(preparationSearchTimer);
+  preparationSearchTimer = setTimeout(() => {
+    preparationSearchTimer = null;
+    void searchPreparationRepositories();
+  }, 300);
+}
+onBeforeUnmount(() => {
+  if (preparationSearchTimer) clearTimeout(preparationSearchTimer);
+});
+
+// Server-side project search for GitLab. Ticked projects stay listed, so a search never drops the selection.
+async function searchPreparationRepositories(): Promise<void> {
+  const connectionId = preparationConnectionId.value;
+  const query = preparationSearch.value.trim();
+  const provider = providerFromWorkspaceKind(draft.kind);
+  if (
+    !provider ||
+    !REVIEW_PROVIDERS[provider].capabilities.hasServerRepoSearch ||
+    !connectionId ||
+    !api ||
+    store.isMobileSession()
+  )
+    return;
+  const generation = ++preparationLoadGeneration;
+  preparationError.value = "";
+  try {
+    const result = await listPreparationRepositories(provider, connectionId, "", query);
+    if (generation !== preparationLoadGeneration || preparationConnectionId.value !== connectionId) return;
+    const found = result?.repositories ?? [];
+    const kept = preparationRepositories.value.filter(
+      (entry) =>
+        selectedPreparationRepositoryKeys.value.includes(entry.key) && !found.some((other) => other.key === entry.key),
+    );
+    preparationRepositories.value = [...kept, ...found];
+    preparationPartial.value = result?.partial === true;
+  } catch (err) {
+    if (generation === preparationLoadGeneration) reportPreparationError("Couldn't search review projects", err);
   }
 }
 
@@ -1461,6 +1590,29 @@ function toggleAllPreparationRepositories(): void {
   const allKeys = preparationRepositories.value.map((repository) => repository.key);
   selectedPreparationRepositoryKeys.value =
     selectedPreparationRepositoryKeys.value.length === allKeys.length ? [] : allKeys;
+}
+
+function buildPreparationSelection(repository: PreparationRepository): ReviewAgentPreparationSelection {
+  const provider = providerFromWorkspaceKind(draft.kind);
+  if (!provider) throw new Error(`Cannot prepare an agent setup for a ${String(draft.kind)} workspace.`);
+  const connectionId = preparationConnectionId.value;
+  const panelId = preparationPanelId.value;
+  switch (provider) {
+    case "azure-devops":
+      return {
+        provider: "azure-devops",
+        connectionId,
+        projectName: preparationProjectName.value,
+        repositoryId: repository.id!,
+        panelId,
+      };
+    case "gitlab":
+      return { provider: "gitlab", connectionId, projectId: repository.id!, panelId };
+    case "github":
+      return { provider: "github", connectionId, owner: repository.owner!, repo: repository.repo!, panelId };
+    default:
+      return assertNever(provider, "Unhandled review provider");
+  }
 }
 
 async function prepareReviewAgent() {
@@ -1489,22 +1641,7 @@ async function prepareReviewAgent() {
       } as WorkspaceDraft,
       selections: repositories.map((repository) => ({
         repositoryName: repository.label,
-        selection:
-          draft.kind === "azure"
-            ? {
-                provider: "azure-devops" as const,
-                connectionId: preparationConnectionId.value,
-                projectName: preparationProjectName.value,
-                repositoryId: repository.id!,
-                panelId: preparationPanelId.value,
-              }
-            : {
-                provider: "github" as const,
-                connectionId: preparationConnectionId.value,
-                owner: repository.owner!,
-                repo: repository.repo!,
-                panelId: preparationPanelId.value,
-              },
+        selection: buildPreparationSelection(repository),
       })),
     } satisfies {
       workspace: WorkspaceDraft;

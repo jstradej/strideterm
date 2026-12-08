@@ -42,6 +42,9 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/github/save-connection",
   "/api/github/delete-connection",
   "/api/github/verify-connection",
+  "/api/gitlab/save-connection",
+  "/api/gitlab/delete-connection",
+  "/api/gitlab/verify-connection",
   "/api/task/reject-verdict",
   "/api/task/resend-instruction",
   "/api/terminal/restart",
@@ -151,6 +154,10 @@ export const MOBILE_GET_DETAIL_ROUTES: ReadonlySet<string> = new Set([
   "/api/github/inbox",
   "/api/azure/pull-request-detail",
   "/api/github/pull-request-detail",
+  "/api/gitlab/inbox",
+  "/api/gitlab/pull-request-detail",
+  // Authorised by prKey + the session's profile like the PR detail; the log is read on demand, never in the payload.
+  "/api/gitlab/job-log",
   "/api/review-bridge/pull-request",
   "/api/review-bridge/agent-prompts",
 ]);
@@ -224,7 +231,7 @@ export interface MobileRouteInput {
   capabilities?: readonly string[];
   /** Profile of an EXISTING workspace, or undefined when no workspace has that id. */
   workspaceProfile(workspaceId: string): string | undefined;
-  /** Profile of an EXISTING azure/github connection, or undefined. */
+  /** Profile of an EXISTING azure/github/gitlab/jira connection, or undefined. */
   connectionProfile(connectionId: string): string | undefined;
 }
 
@@ -290,6 +297,17 @@ export function evaluateMobileRoute(input: MobileRouteInput): MobileRouteDecisio
   for (const id of sessionIds) {
     if (id && !checkWorkspace(workspaceOfSessionId(id))) return outside("session", id);
   }
+  // GitLab routes: the connection a request names MUST exist and belong to the session's profile. For the other
+  // providers an unknown id is allowed (nothing behind it), but a GitLab id that matches no connection is
+  // refused, so a lookup gap can never fail open. The connection a prKey names counts as well.
+  if (pathname.startsWith("/api/gitlab/")) {
+    const named = [body.connectionId, typeof body.prKey === "string" ? gitlabPrKeyConnectionId(body.prKey) : undefined];
+    for (const connectionId of named) {
+      if (typeof connectionId !== "string" || !connectionId) continue;
+      const owner = input.connectionProfile(connectionId);
+      if (owner === undefined || owner !== profileId) return outside("connection", connectionId);
+    }
+  }
   const nestedRef = body.ref;
   const nestedConnectionId =
     nestedRef && typeof nestedRef === "object" ? (nestedRef as { connectionId?: unknown }).connectionId : undefined;
@@ -301,6 +319,12 @@ export function evaluateMobileRoute(input: MobileRouteInput): MobileRouteDecisio
   const asserted = body.profileId;
   if (typeof asserted === "string" && asserted && asserted !== profileId) return outside("profile", asserted);
   return { allow: true };
+}
+
+/** `${connectionId}:${projectId}:${iid}` → connectionId (the last two segments are numeric; the id itself may hold colons). */
+function gitlabPrKeyConnectionId(prKey: string): string | undefined {
+  const match = /^(.+):\d+:\d+$/.exec(prKey);
+  return match ? match[1] : undefined;
 }
 
 function isMobileTerminalFontSizeUpdate(body: Record<string, unknown>): boolean {

@@ -323,7 +323,8 @@
           :git-ui="gitUi"
           :active-root-path="activeRootPath"
           :profile-id="workspace?.profileId || 'default'"
-          :has-azure-connection="hasAzureConnection"
+          :review-provider="reviewProvider"
+          :review-connection-id="reviewConnectionId"
           :active-connection-id="activeConnectionId"
           :base-branch="effectiveBaseBranch"
           :compare="compare"
@@ -367,7 +368,8 @@
           :git-ui="gitUi"
           :base-branch="baseBranch"
           :has-no-remote="hasNoRemote"
-          :has-azure-connection="hasAzureConnection"
+          :review-provider="reviewProvider"
+          :review-connection-id="reviewConnectionId"
           :active-connection-id="activeConnectionId"
           :active-connection-label="activeConnectionLabel"
           :jira-routes="jiraIssueLinkRoutes.routes.value"
@@ -459,6 +461,9 @@ import Spinner from "../common/Spinner.vue";
 import { useMobileShellMenus } from "../../composables/useMobileShellMenus.js";
 import { useResourceInterest } from "../../composables/useResourceInterest.js";
 import { useNotificationStore } from "../../stores/notifications.js";
+import { rlog } from "../../lib/renderer-log.js";
+import { userFacingMessage } from "../../lib/error-message.js";
+import type { ReviewProviderId } from "../../../electron/shared/review-providers.js";
 import { isManagedReviewBranch } from "../../../electron/shared/review-source-identity.js";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
 
@@ -1011,22 +1016,38 @@ const baseBranchOptions = computed(() => {
   return filtered;
 });
 
-// Azure DevOps connection detection
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const azureSnapshot = computed<Record<string, any>>(() => (appStore.payload?.azureDevops as any) || {});
-const hasAzureConnection = computed(() => {
-  const remoteUrl = (snapshot.value?.remotes?.origin || "")
-    .toLowerCase()
-    .replace(/\.git$/i, "")
-    .replace(/\/+$/, "");
-  if (!remoteUrl) return false;
+// The review provider (Azure DevOps, GitHub, GitLab) that owns this repo's remote, resolved by the backend against
+// every provider's connections of the workspace's profile. The remote URL decides, never the workspace's git connection.
+const originRemoteUrl = computed(() => String(snapshot.value?.remotes?.origin || ""));
+const remoteReviewTarget = ref<{ provider: ReviewProviderId; connectionId: string } | null>(null);
+const connectionsSignature = computed(() =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const connections: any[] = azureSnapshot.value.connections || [];
-  return connections.some(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (c: any) => c.enabled && remoteUrl.startsWith(c.orgUrl?.toLowerCase().replace(/\/+$/, "") || "---"),
-  );
-});
+  (((appStore.payload?.git as any)?.connections || []) as any[])
+    .map((c) => `${c.id}:${c.provider}:${c.enabled}:${c.profileId}`)
+    .join("|"),
+);
+let remoteLookupGeneration = 0;
+watch(
+  [originRemoteUrl, connectionsSignature, () => props.workspaceId],
+  async ([remoteUrl]) => {
+    const generation = ++remoteLookupGeneration;
+    if (!remoteUrl) {
+      remoteReviewTarget.value = null;
+      return;
+    }
+    try {
+      const found = await appStore.gitProviderForRemote({ workspaceId: props.workspaceId, remoteUrl });
+      if (generation === remoteLookupGeneration) remoteReviewTarget.value = found;
+    } catch (error) {
+      // Background detection: the PR tab shows "connect a provider" instead of failing the whole pane.
+      rlog("warn", "[git] provider lookup for remote failed", { message: userFacingMessage(error, "unknown error") });
+      if (generation === remoteLookupGeneration) remoteReviewTarget.value = null;
+    }
+  },
+  { immediate: true },
+);
+const reviewProvider = computed<ReviewProviderId | null>(() => remoteReviewTarget.value?.provider ?? null);
+const reviewConnectionId = computed(() => remoteReviewTarget.value?.connectionId ?? "");
 
 // Connection selection for authenticated git operations (push/fetch/PR).
 // Scope to this workspace's profile — payload.git.connections now contains

@@ -1,0 +1,3423 @@
+{
+  "_note": "hand-built to gitlab-types.ts shapes",
+  "_source": "docs-derived: shapes follow electron/backend/gitlab-pr-summary.ts and GitLabManager.ensurePullRequestDetail (2026-12-07)",
+  "_label": "docs-derived (not recorded from a live GitLab)",
+  "meta": {
+    "appVersion": "1.3.1-test",
+    "repositoryUrl": "https://gitlab.example.test/acme/strideterm"
+  },
+  "appState": {
+    "activeWorkspaceId": "ws-gitlab",
+    "activeProjectId": "ws-gitlab",
+    "activeProfileId": "default",
+    "settings": {
+      "theme": "dark",
+      "sidebarWidth": 220,
+      "sidebarCollapsed": false,
+      "remoteAccess": {
+        "enabled": true,
+        "host": "127.0.0.1",
+        "port": 3999,
+        "token": "test-token",
+        "customPublicUrl": "",
+        "cloudflaredPath": ""
+      },
+      "integrations": {
+        "azureDevops": {
+          "enabled": false,
+          "connections": [],
+          "reviewRoot": "",
+          "defaultPollSeconds": 60
+        },
+        "github": {
+          "enabled": false,
+          "connections": [],
+          "reviewRoot": "",
+          "defaultPollSeconds": 60
+        },
+        "gitlab": {
+          "enabled": true,
+          "reviewRoot": "",
+          "defaultPollSeconds": 120,
+          "connections": [
+            {
+              "id": "gl-1",
+              "label": "Work GitLab (Ultimate)",
+              "hostUrl": "https://gitlab.example.test",
+              "apiBaseUrl": "https://gitlab.example.test/api/v4",
+              "currentUserId": "42",
+              "currentUserLogin": "mock-user",
+              "currentUserName": "Mock-User",
+              "enabled": true,
+              "profileId": "default",
+              "projectFilters": [],
+              "pollSeconds": 120,
+              "reviewRoot": "",
+              "tokenRef": "cred:gl-1"
+            },
+            {
+              "id": "gl-2",
+              "label": "Free self-managed",
+              "hostUrl": "https://gitlab.example.test",
+              "apiBaseUrl": "https://gitlab.example.test/api/v4",
+              "currentUserId": "42",
+              "currentUserLogin": "mock-user",
+              "currentUserName": "Mock-User",
+              "enabled": true,
+              "profileId": "default",
+              "projectFilters": [],
+              "pollSeconds": 120,
+              "reviewRoot": "",
+              "tokenRef": "cred:gl-2"
+            }
+          ]
+        }
+      },
+      "tabTemplates": [
+        {
+          "id": "shell",
+          "title": "Shell",
+          "command": "",
+          "icon": "terminal"
+        }
+      ]
+    },
+    "tabTemplates": [
+      {
+        "id": "shell",
+        "title": "Shell",
+        "command": "",
+        "icon": "terminal"
+      }
+    ],
+    "profiles": [
+      {
+        "id": "default",
+        "name": "Default",
+        "color": "",
+        "workspaceIds": ["ws-gitlab"],
+        "projectIds": ["ws-gitlab"]
+      }
+    ],
+    "workspaces": [
+      {
+        "id": "ws-gitlab",
+        "name": "GitLab Inbox",
+        "icon": "🦊",
+        "color": "#e24329",
+        "kind": "gitlab",
+        "source": "manual",
+        "pluginId": "",
+        "cwd": "",
+        "notes": "",
+        "profileId": "default",
+        "connectionId": "",
+        "activePanelId": "panel-inbox",
+        "panels": [
+          {
+            "id": "panel-inbox",
+            "title": "Inbox",
+            "command": "",
+            "launch": null,
+            "shell": false,
+            "startup": "default"
+          }
+        ],
+        "review": null,
+        "quickfix": null
+      }
+    ],
+    "projects": []
+  },
+  "workspace": {
+    "workspace": {
+      "id": "ws-gitlab",
+      "name": "GitLab Inbox",
+      "icon": "🐙",
+      "color": "#238636",
+      "kind": "gitlab",
+      "panels": [
+        {
+          "id": "panel-inbox",
+          "title": "Inbox",
+          "command": "",
+          "launch": null,
+          "shell": false,
+          "startup": "default"
+        }
+      ]
+    },
+    "project": null,
+    "sessions": []
+  },
+  "attention": {
+    "byWorkspace": {},
+    "byProject": {},
+    "activeWorkspace": null,
+    "activeProject": null
+  },
+  "docker": {
+    "containers": [],
+    "available": false,
+    "error": null
+  },
+  "git": {
+    "workspaces": {},
+    "projects": {},
+    "activeWorkspace": null,
+    "activeProject": null
+  },
+  "azureDevops": {
+    "connections": [],
+    "inbox": {
+      "needsMyReview": [],
+      "myPullRequests": [],
+      "recentlyUpdated": [],
+      "needsAttention": []
+    },
+    "trackedPullRequests": {},
+    "pullRequests": {},
+    "sync": {
+      "running": false,
+      "lastStartedAt": null,
+      "lastCompletedAt": null
+    }
+  },
+  "github": {
+    "connections": [],
+    "inbox": {
+      "needsMyReview": [],
+      "myPullRequests": [],
+      "recentlyUpdated": [],
+      "needsAttention": []
+    },
+    "trackedPullRequests": {},
+    "pullRequests": {},
+    "sync": {
+      "running": false,
+      "lastStartedAt": null,
+      "lastCompletedAt": null
+    }
+  },
+  "reviewBridge": {
+    "pullRequests": {},
+    "agentPrompts": []
+  },
+  "plugins": [],
+  "environment": {
+    "platform": "win32",
+    "shell": "bash"
+  },
+  "themeSource": "dark",
+  "remoteAccess": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 3999,
+    "urls": []
+  },
+  "gitlab": {
+    "connections": [
+      {
+        "id": "gl-1",
+        "label": "Work GitLab (Ultimate)",
+        "hostUrl": "https://gitlab.example.test",
+        "apiBaseUrl": "https://gitlab.example.test/api/v4",
+        "currentUserId": "42",
+        "currentUserLogin": "mock-user",
+        "currentUserName": "Mock-User",
+        "isBot": false,
+        "enabled": true,
+        "profileId": "default",
+        "projectFilters": [],
+        "pollSeconds": 120,
+        "reviewRoot": "",
+        "server": {
+          "version": "18.1.1",
+          "enterprise": true,
+          "plan": "ultimate",
+          "checkedAt": "2026-12-07T10:00:00.000Z"
+        },
+        "token": {
+          "scopes": ["api", "read_repository", "write_repository"],
+          "expiresAt": "2027-06-30",
+          "granular": false,
+          "checkedAt": "2026-12-07T10:00:00.000Z"
+        },
+        "capabilities": {
+          "requestChanges": "yes",
+          "autoMergeParam": "auto_merge",
+          "cancelAutoMerge": "legacy",
+          "approvalState": "yes"
+        },
+        "status": "ok",
+        "lastSyncAt": "2026-12-07T09:59:00.000Z",
+        "lastSuccessAt": "2026-12-07T09:59:00.000Z",
+        "lastError": ""
+      },
+      {
+        "id": "gl-2",
+        "label": "Free self-managed",
+        "hostUrl": "https://gitlab.example.test",
+        "apiBaseUrl": "https://gitlab.example.test/api/v4",
+        "currentUserId": "42",
+        "currentUserLogin": "mock-user",
+        "currentUserName": "Mock-User",
+        "isBot": false,
+        "enabled": true,
+        "profileId": "default",
+        "projectFilters": [],
+        "pollSeconds": 120,
+        "reviewRoot": "",
+        "server": {
+          "version": "17.4.2",
+          "enterprise": false,
+          "checkedAt": "2026-12-07T10:00:00.000Z"
+        },
+        "token": {
+          "scopes": ["api", "read_repository", "write_repository"],
+          "expiresAt": null,
+          "granular": false,
+          "checkedAt": "2026-12-07T10:00:00.000Z"
+        },
+        "capabilities": {
+          "requestChanges": "no",
+          "autoMergeParam": "auto_merge",
+          "cancelAutoMerge": "legacy",
+          "approvalState": "no"
+        },
+        "status": "ok",
+        "lastSyncAt": "2026-12-07T09:59:00.000Z",
+        "lastSuccessAt": "2026-12-07T09:59:00.000Z",
+        "lastError": ""
+      }
+    ],
+    "inbox": {
+      "needsMyReview": [
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:7",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 7,
+            "number": 7,
+            "iid": 7,
+            "title": "Add retry with jitter to invoice sender",
+            "body": "Retries the invoice sender with exponential backoff and jitter.\n\nSee the design note in the wiki.",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+            "sourceRefName": "feat/invoice-retry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T09:30:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "alice",
+            "displayName": "Alice Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 2,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "bob",
+                "displayName": "Bob Example",
+                "avatarUrl": "",
+                "state": "commented",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T09:30:00.000Z",
+          "lastActivityAt": "2026-12-06T09:30:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 2,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 0,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5001",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5001"
+              }
+            ]
+          },
+          "commentCount": 9,
+          "headPipeline": {
+            "id": 5001,
+            "projectId": 101,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/invoice-retry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5001",
+            "matchesHead": true
+          },
+          "iid": 7,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/invoice-retry",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            },
+            {
+              "id": 21,
+              "username": "bob",
+              "name": "Bob Example",
+              "reviewState": "reviewed"
+            }
+          ],
+          "userNotesCount": 9,
+          "unresolvedDiscussions": 3,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:8",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "777",
+            "name": "payments-service",
+            "fullName": "carol/payments-service",
+            "remoteUrl": "https://gitlab.example.test/carol/payments-service.git",
+            "sameAsTarget": false,
+            "canPush": false
+          },
+          "pullRequest": {
+            "id": 8,
+            "number": 8,
+            "iid": 8,
+            "title": "Handle SEPA mandate expiry (from fork)",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+            "sourceRefName": "carol/sepa-expiry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T12:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "not_approved"
+          },
+          "author": {
+            "login": "carol",
+            "displayName": "Carol Fork",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 2,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "dave",
+                "displayName": "Dave Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T12:00:00.000Z",
+          "lastActivityAt": "2026-12-06T12:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5002",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "pipelineId": 5002,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "carol/sepa-expiry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5002"
+              }
+            ]
+          },
+          "commentCount": 2,
+          "headPipeline": {
+            "id": 5002,
+            "projectId": 101,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "carol/sepa-expiry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5002",
+            "matchesHead": true
+          },
+          "iid": 8,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "carol/sepa-expiry",
+          "targetBranch": "main",
+          "sourceProjectId": 777,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "not_approved",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Not approved yet"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [
+              {
+                "id": 10,
+                "username": "dave",
+                "name": "Dave Example"
+              }
+            ],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 2,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:103:1204",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "103",
+            "owner": "acme/platform/infrastructure/kubernetes/clusters/production/observability",
+            "name": "very-long-project-name-for-layout-tests",
+            "fullName": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests.git",
+            "projectId": 103
+          },
+          "sourceRepository": {
+            "id": "103",
+            "name": "very-long-project-name-for-layout-tests",
+            "fullName": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 1204,
+            "number": 1204,
+            "iid": 1204,
+            "title": "Roll out the OpenTelemetry collector to every production cluster and remove the legacy Prometheus pushgateway sidecars in one change",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+            "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+            "sourceRefName": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-11-01T10:00:00.000Z",
+            "updatedAt": "2026-11-20T10:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "discussions_not_resolved"
+          },
+          "author": {
+            "login": "zoe",
+            "displayName": "Zoe Maximiliana Longname-Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-11-20T10:00:00.000Z",
+          "lastActivityAt": "2026-11-20T10:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5300",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 103,
+                "pipelineId": 5300,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/pipelines/5300"
+              }
+            ]
+          },
+          "commentCount": 12,
+          "headPipeline": {
+            "id": 5300,
+            "projectId": 103,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/pipelines/5300",
+            "matchesHead": true
+          },
+          "iid": 1204,
+          "projectId": 103,
+          "projectPath": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+          "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+          "targetBranch": "main",
+          "sourceProjectId": 103,
+          "targetProjectId": 103,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "discussions_not_resolved",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Discussions must be resolved"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 12,
+          "unresolvedDiscussions": 5,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-2:55:3",
+          "connectionId": "gl-2",
+          "profileId": "default",
+          "connectionLabel": "Free self-managed",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "55",
+            "owner": "team",
+            "name": "tools",
+            "fullName": "team/tools",
+            "remoteUrl": "https://gitlab.example.test/team/tools.git",
+            "projectId": 55
+          },
+          "sourceRepository": {
+            "id": "55",
+            "name": "tools",
+            "fullName": "team/tools",
+            "remoteUrl": "https://gitlab.example.test/team/tools.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 3,
+            "number": 3,
+            "iid": 3,
+            "title": "Bump the lint config",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+            "webUrl": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+            "sourceRefName": "chore/lint",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-03T10:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": true,
+            "mergeableState": "mergeable"
+          },
+          "author": {
+            "login": "erin",
+            "displayName": "Erin Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-03T10:00:00.000Z",
+          "lastActivityAt": "2026-12-03T10:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #6000",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 55,
+                "pipelineId": 6000,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "chore/lint",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/team/tools/-/pipelines/6000"
+              }
+            ]
+          },
+          "commentCount": 1,
+          "headPipeline": {
+            "id": 6000,
+            "projectId": 55,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "chore/lint",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/team/tools/-/pipelines/6000",
+            "matchesHead": true
+          },
+          "iid": 3,
+          "projectId": 55,
+          "projectPath": "team/tools",
+          "webUrl": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "chore/lint",
+          "targetBranch": "main",
+          "sourceProjectId": 55,
+          "targetProjectId": 55,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "mergeable",
+          "mergeReadiness": {
+            "state": "ready"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 1,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        }
+      ],
+      "myPullRequests": [
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:9",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 9,
+            "number": 9,
+            "iid": 9,
+            "title": "Draft: Migrate invoices to the new ledger",
+            "body": "",
+            "state": "open",
+            "draft": true,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/9",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/9",
+            "sourceRefName": "wip/ledger-migration",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T08:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "draft_status"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "alice",
+                "displayName": "Alice Example",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T08:00:00.000Z",
+          "lastActivityAt": "2026-12-06T08:00:00.000Z",
+          "hasAttention": false,
+          "attentionReason": "",
+          "attentionKind": "",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "pending",
+            "failedCount": 0,
+            "pendingCount": 1,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5003",
+                "state": "pending",
+                "rawStatus": "running",
+                "projectId": 101,
+                "pipelineId": 5003,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "wip/ledger-migration",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5003"
+              }
+            ]
+          },
+          "commentCount": 1,
+          "headPipeline": {
+            "id": 5003,
+            "projectId": 101,
+            "status": "running",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "wip/ledger-migration",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5003",
+            "matchesHead": true
+          },
+          "iid": 9,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/9",
+          "draft": true,
+          "state": "opened",
+          "sourceBranch": "wip/ledger-migration",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "draft_status",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Merge request is a draft"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "alice",
+              "name": "Alice Example",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 1,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:102:31",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "102",
+            "owner": "acme/web",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "projectId": 102
+          },
+          "sourceRepository": {
+            "id": "102",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 31,
+            "number": 31,
+            "iid": 31,
+            "title": "Rework checkout address form",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+            "sourceRefName": "feat/address-form",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-05T17:20:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "conflict"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 0,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "alice",
+                "displayName": "Alice Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-05T17:20:00.000Z",
+          "lastActivityAt": "2026-12-05T17:20:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "merge conflict",
+          "attentionKind": "conflict",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5200",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 102,
+                "pipelineId": 5200,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/address-form",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5200"
+              }
+            ]
+          },
+          "commentCount": 4,
+          "headPipeline": {
+            "id": 5200,
+            "projectId": 102,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/address-form",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5200",
+            "matchesHead": true
+          },
+          "iid": 31,
+          "projectId": 102,
+          "projectPath": "acme/web/storefront",
+          "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/address-form",
+          "targetBranch": "main",
+          "sourceProjectId": 102,
+          "targetProjectId": 102,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "conflict",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Merge conflicts must be resolved"
+          },
+          "hasConflicts": true,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "alice",
+              "name": "Alice Example",
+              "reviewState": "approved"
+            }
+          ],
+          "userNotesCount": 4,
+          "unresolvedDiscussions": 1,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:102:30",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "102",
+            "owner": "acme/web",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "projectId": 102
+          },
+          "sourceRepository": {
+            "id": "102",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 30,
+            "number": 30,
+            "iid": 30,
+            "title": "Upgrade the image optimiser",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+            "sourceRefName": "chore/image-optimiser",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-04T09:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 0,
+            "totalCount": 0,
+            "reviewers": []
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-04T09:00:00.000Z",
+          "lastActivityAt": "2026-12-04T09:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "pipeline failed",
+          "attentionKind": "pipeline-failed",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 0,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5201",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 102,
+                "pipelineId": 5201,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "chore/image-optimiser",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5201"
+              }
+            ]
+          },
+          "commentCount": 0,
+          "headPipeline": {
+            "id": 5201,
+            "projectId": 102,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "chore/image-optimiser",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5201",
+            "matchesHead": true
+          },
+          "iid": 30,
+          "projectId": 102,
+          "projectPath": "acme/web/storefront",
+          "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "chore/image-optimiser",
+          "targetBranch": "main",
+          "sourceProjectId": 102,
+          "targetProjectId": 102,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [],
+          "userNotesCount": 0,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        }
+      ],
+      "recentlyUpdated": [
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:7",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 7,
+            "number": 7,
+            "iid": 7,
+            "title": "Add retry with jitter to invoice sender",
+            "body": "Retries the invoice sender with exponential backoff and jitter.\n\nSee the design note in the wiki.",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+            "sourceRefName": "feat/invoice-retry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T09:30:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "alice",
+            "displayName": "Alice Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 2,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "bob",
+                "displayName": "Bob Example",
+                "avatarUrl": "",
+                "state": "commented",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T09:30:00.000Z",
+          "lastActivityAt": "2026-12-06T09:30:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 2,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 0,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5001",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5001"
+              }
+            ]
+          },
+          "commentCount": 9,
+          "headPipeline": {
+            "id": 5001,
+            "projectId": 101,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/invoice-retry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5001",
+            "matchesHead": true
+          },
+          "iid": 7,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/invoice-retry",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            },
+            {
+              "id": 21,
+              "username": "bob",
+              "name": "Bob Example",
+              "reviewState": "reviewed"
+            }
+          ],
+          "userNotesCount": 9,
+          "unresolvedDiscussions": 3,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:8",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "777",
+            "name": "payments-service",
+            "fullName": "carol/payments-service",
+            "remoteUrl": "https://gitlab.example.test/carol/payments-service.git",
+            "sameAsTarget": false,
+            "canPush": false
+          },
+          "pullRequest": {
+            "id": 8,
+            "number": 8,
+            "iid": 8,
+            "title": "Handle SEPA mandate expiry (from fork)",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+            "sourceRefName": "carol/sepa-expiry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T12:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "not_approved"
+          },
+          "author": {
+            "login": "carol",
+            "displayName": "Carol Fork",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 2,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "dave",
+                "displayName": "Dave Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T12:00:00.000Z",
+          "lastActivityAt": "2026-12-06T12:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5002",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "pipelineId": 5002,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "carol/sepa-expiry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5002"
+              }
+            ]
+          },
+          "commentCount": 2,
+          "headPipeline": {
+            "id": 5002,
+            "projectId": 101,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "carol/sepa-expiry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5002",
+            "matchesHead": true
+          },
+          "iid": 8,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "carol/sepa-expiry",
+          "targetBranch": "main",
+          "sourceProjectId": 777,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "not_approved",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Not approved yet"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [
+              {
+                "id": 10,
+                "username": "dave",
+                "name": "Dave Example"
+              }
+            ],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 2,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:9",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 9,
+            "number": 9,
+            "iid": 9,
+            "title": "Draft: Migrate invoices to the new ledger",
+            "body": "",
+            "state": "open",
+            "draft": true,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/9",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/9",
+            "sourceRefName": "wip/ledger-migration",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T08:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "draft_status"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "alice",
+                "displayName": "Alice Example",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T08:00:00.000Z",
+          "lastActivityAt": "2026-12-06T08:00:00.000Z",
+          "hasAttention": false,
+          "attentionReason": "",
+          "attentionKind": "",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "pending",
+            "failedCount": 0,
+            "pendingCount": 1,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5003",
+                "state": "pending",
+                "rawStatus": "running",
+                "projectId": 101,
+                "pipelineId": 5003,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "wip/ledger-migration",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5003"
+              }
+            ]
+          },
+          "commentCount": 1,
+          "headPipeline": {
+            "id": 5003,
+            "projectId": 101,
+            "status": "running",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "wip/ledger-migration",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5003",
+            "matchesHead": true
+          },
+          "iid": 9,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/9",
+          "draft": true,
+          "state": "opened",
+          "sourceBranch": "wip/ledger-migration",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "draft_status",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Merge request is a draft"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "alice",
+              "name": "Alice Example",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 1,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:102:31",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "102",
+            "owner": "acme/web",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "projectId": 102
+          },
+          "sourceRepository": {
+            "id": "102",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 31,
+            "number": 31,
+            "iid": 31,
+            "title": "Rework checkout address form",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+            "sourceRefName": "feat/address-form",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-05T17:20:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "conflict"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 0,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "alice",
+                "displayName": "Alice Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-05T17:20:00.000Z",
+          "lastActivityAt": "2026-12-05T17:20:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "merge conflict",
+          "attentionKind": "conflict",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5200",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 102,
+                "pipelineId": 5200,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/address-form",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5200"
+              }
+            ]
+          },
+          "commentCount": 4,
+          "headPipeline": {
+            "id": 5200,
+            "projectId": 102,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/address-form",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5200",
+            "matchesHead": true
+          },
+          "iid": 31,
+          "projectId": 102,
+          "projectPath": "acme/web/storefront",
+          "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/address-form",
+          "targetBranch": "main",
+          "sourceProjectId": 102,
+          "targetProjectId": 102,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "conflict",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Merge conflicts must be resolved"
+          },
+          "hasConflicts": true,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "alice",
+              "name": "Alice Example",
+              "reviewState": "approved"
+            }
+          ],
+          "userNotesCount": 4,
+          "unresolvedDiscussions": 1,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:102:30",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "102",
+            "owner": "acme/web",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "projectId": 102
+          },
+          "sourceRepository": {
+            "id": "102",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 30,
+            "number": 30,
+            "iid": 30,
+            "title": "Upgrade the image optimiser",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+            "sourceRefName": "chore/image-optimiser",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-04T09:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 0,
+            "totalCount": 0,
+            "reviewers": []
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-04T09:00:00.000Z",
+          "lastActivityAt": "2026-12-04T09:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "pipeline failed",
+          "attentionKind": "pipeline-failed",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 0,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5201",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 102,
+                "pipelineId": 5201,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "chore/image-optimiser",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5201"
+              }
+            ]
+          },
+          "commentCount": 0,
+          "headPipeline": {
+            "id": 5201,
+            "projectId": 102,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "chore/image-optimiser",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5201",
+            "matchesHead": true
+          },
+          "iid": 30,
+          "projectId": 102,
+          "projectPath": "acme/web/storefront",
+          "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "chore/image-optimiser",
+          "targetBranch": "main",
+          "sourceProjectId": 102,
+          "targetProjectId": 102,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [],
+          "userNotesCount": 0,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:103:1204",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "103",
+            "owner": "acme/platform/infrastructure/kubernetes/clusters/production/observability",
+            "name": "very-long-project-name-for-layout-tests",
+            "fullName": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests.git",
+            "projectId": 103
+          },
+          "sourceRepository": {
+            "id": "103",
+            "name": "very-long-project-name-for-layout-tests",
+            "fullName": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 1204,
+            "number": 1204,
+            "iid": 1204,
+            "title": "Roll out the OpenTelemetry collector to every production cluster and remove the legacy Prometheus pushgateway sidecars in one change",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+            "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+            "sourceRefName": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-11-01T10:00:00.000Z",
+            "updatedAt": "2026-11-20T10:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "discussions_not_resolved"
+          },
+          "author": {
+            "login": "zoe",
+            "displayName": "Zoe Maximiliana Longname-Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-11-20T10:00:00.000Z",
+          "lastActivityAt": "2026-11-20T10:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5300",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 103,
+                "pipelineId": 5300,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/pipelines/5300"
+              }
+            ]
+          },
+          "commentCount": 12,
+          "headPipeline": {
+            "id": 5300,
+            "projectId": 103,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/pipelines/5300",
+            "matchesHead": true
+          },
+          "iid": 1204,
+          "projectId": 103,
+          "projectPath": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+          "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+          "targetBranch": "main",
+          "sourceProjectId": 103,
+          "targetProjectId": 103,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "discussions_not_resolved",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Discussions must be resolved"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 12,
+          "unresolvedDiscussions": 5,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-2:55:3",
+          "connectionId": "gl-2",
+          "profileId": "default",
+          "connectionLabel": "Free self-managed",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "55",
+            "owner": "team",
+            "name": "tools",
+            "fullName": "team/tools",
+            "remoteUrl": "https://gitlab.example.test/team/tools.git",
+            "projectId": 55
+          },
+          "sourceRepository": {
+            "id": "55",
+            "name": "tools",
+            "fullName": "team/tools",
+            "remoteUrl": "https://gitlab.example.test/team/tools.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 3,
+            "number": 3,
+            "iid": 3,
+            "title": "Bump the lint config",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+            "webUrl": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+            "sourceRefName": "chore/lint",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-03T10:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": true,
+            "mergeableState": "mergeable"
+          },
+          "author": {
+            "login": "erin",
+            "displayName": "Erin Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-03T10:00:00.000Z",
+          "lastActivityAt": "2026-12-03T10:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #6000",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 55,
+                "pipelineId": 6000,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "chore/lint",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/team/tools/-/pipelines/6000"
+              }
+            ]
+          },
+          "commentCount": 1,
+          "headPipeline": {
+            "id": 6000,
+            "projectId": 55,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "chore/lint",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/team/tools/-/pipelines/6000",
+            "matchesHead": true
+          },
+          "iid": 3,
+          "projectId": 55,
+          "projectPath": "team/tools",
+          "webUrl": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "chore/lint",
+          "targetBranch": "main",
+          "sourceProjectId": 55,
+          "targetProjectId": 55,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "mergeable",
+          "mergeReadiness": {
+            "state": "ready"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 1,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        }
+      ],
+      "needsAttention": [
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:7",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "101",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 7,
+            "number": 7,
+            "iid": 7,
+            "title": "Add retry with jitter to invoice sender",
+            "body": "Retries the invoice sender with exponential backoff and jitter.\n\nSee the design note in the wiki.",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+            "sourceRefName": "feat/invoice-retry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T09:30:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "alice",
+            "displayName": "Alice Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 2,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "bob",
+                "displayName": "Bob Example",
+                "avatarUrl": "",
+                "state": "commented",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T09:30:00.000Z",
+          "lastActivityAt": "2026-12-06T09:30:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 2,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 0,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5001",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 101,
+                "pipelineId": 5001,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/invoice-retry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5001"
+              }
+            ]
+          },
+          "commentCount": 9,
+          "headPipeline": {
+            "id": 5001,
+            "projectId": 101,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/invoice-retry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5001",
+            "matchesHead": true
+          },
+          "iid": 7,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/invoice-retry",
+          "targetBranch": "main",
+          "sourceProjectId": 101,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            },
+            {
+              "id": 21,
+              "username": "bob",
+              "name": "Bob Example",
+              "reviewState": "reviewed"
+            }
+          ],
+          "userNotesCount": 9,
+          "unresolvedDiscussions": 3,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:101:8",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "101",
+            "owner": "acme/platform/backend",
+            "name": "payments-service",
+            "fullName": "acme/platform/backend/payments-service",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/backend/payments-service.git",
+            "projectId": 101
+          },
+          "sourceRepository": {
+            "id": "777",
+            "name": "payments-service",
+            "fullName": "carol/payments-service",
+            "remoteUrl": "https://gitlab.example.test/carol/payments-service.git",
+            "sameAsTarget": false,
+            "canPush": false
+          },
+          "pullRequest": {
+            "id": 8,
+            "number": 8,
+            "iid": 8,
+            "title": "Handle SEPA mandate expiry (from fork)",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+            "sourceRefName": "carol/sepa-expiry",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-06T12:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "not_approved"
+          },
+          "author": {
+            "login": "carol",
+            "displayName": "Carol Fork",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 2,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              },
+              {
+                "login": "dave",
+                "displayName": "Dave Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-06T12:00:00.000Z",
+          "lastActivityAt": "2026-12-06T12:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5002",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 101,
+                "pipelineId": 5002,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "carol/sepa-expiry",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5002"
+              }
+            ]
+          },
+          "commentCount": 2,
+          "headPipeline": {
+            "id": 5002,
+            "projectId": 101,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "carol/sepa-expiry",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/pipelines/5002",
+            "matchesHead": true
+          },
+          "iid": 8,
+          "projectId": 101,
+          "projectPath": "acme/platform/backend/payments-service",
+          "webUrl": "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/8",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "carol/sepa-expiry",
+          "targetBranch": "main",
+          "sourceProjectId": 777,
+          "targetProjectId": 101,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "not_approved",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Not approved yet"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [
+              {
+                "id": 10,
+                "username": "dave",
+                "name": "Dave Example"
+              }
+            ],
+            "approved": false,
+            "required": 2
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 2,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:102:31",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "102",
+            "owner": "acme/web",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "projectId": 102
+          },
+          "sourceRepository": {
+            "id": "102",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 31,
+            "number": 31,
+            "iid": 31,
+            "title": "Rework checkout address form",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+            "sourceRefName": "feat/address-form",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-05T17:20:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "conflict"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 1,
+            "changesRequestedCount": 0,
+            "pendingCount": 0,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "alice",
+                "displayName": "Alice Example",
+                "avatarUrl": "",
+                "state": "approved",
+                "isRequested": false
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-05T17:20:00.000Z",
+          "lastActivityAt": "2026-12-05T17:20:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "merge conflict",
+          "attentionKind": "conflict",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5200",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 102,
+                "pipelineId": 5200,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feat/address-form",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5200"
+              }
+            ]
+          },
+          "commentCount": 4,
+          "headPipeline": {
+            "id": 5200,
+            "projectId": 102,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feat/address-form",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5200",
+            "matchesHead": true
+          },
+          "iid": 31,
+          "projectId": 102,
+          "projectPath": "acme/web/storefront",
+          "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/31",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feat/address-form",
+          "targetBranch": "main",
+          "sourceProjectId": 102,
+          "targetProjectId": 102,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "conflict",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Merge conflicts must be resolved"
+          },
+          "hasConflicts": true,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "alice",
+              "name": "Alice Example",
+              "reviewState": "approved"
+            }
+          ],
+          "userNotesCount": 4,
+          "unresolvedDiscussions": 1,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:102:30",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "102",
+            "owner": "acme/web",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "projectId": 102
+          },
+          "sourceRepository": {
+            "id": "102",
+            "name": "storefront",
+            "fullName": "acme/web/storefront",
+            "remoteUrl": "https://gitlab.example.test/acme/web/storefront.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 30,
+            "number": 30,
+            "iid": 30,
+            "title": "Upgrade the image optimiser",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+            "sourceRefName": "chore/image-optimiser",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-04T09:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "ci_must_pass"
+          },
+          "author": {
+            "login": "mock-user",
+            "displayName": "You",
+            "avatarUrl": ""
+          },
+          "role": "author",
+          "reviewerSummary": {
+            "myState": "",
+            "myIsRequested": false,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 0,
+            "totalCount": 0,
+            "reviewers": []
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-04T09:00:00.000Z",
+          "lastActivityAt": "2026-12-04T09:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "pipeline failed",
+          "attentionKind": "pipeline-failed",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "failure",
+            "failedCount": 1,
+            "pendingCount": 0,
+            "passedCount": 0,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5201",
+                "state": "failure",
+                "rawStatus": "failed",
+                "projectId": 102,
+                "pipelineId": 5201,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "chore/image-optimiser",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5201"
+              }
+            ]
+          },
+          "commentCount": 0,
+          "headPipeline": {
+            "id": 5201,
+            "projectId": 102,
+            "status": "failed",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "chore/image-optimiser",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/web/storefront/-/pipelines/5201",
+            "matchesHead": true
+          },
+          "iid": 30,
+          "projectId": 102,
+          "projectPath": "acme/web/storefront",
+          "webUrl": "https://gitlab.example.test/acme/web/storefront/-/merge_requests/30",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "chore/image-optimiser",
+          "targetBranch": "main",
+          "sourceProjectId": 102,
+          "targetProjectId": 102,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "ci_must_pass",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Pipeline must succeed"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [],
+          "userNotesCount": 0,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-1:103:1204",
+          "connectionId": "gl-1",
+          "profileId": "default",
+          "connectionLabel": "Work GitLab (Ultimate)",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "103",
+            "owner": "acme/platform/infrastructure/kubernetes/clusters/production/observability",
+            "name": "very-long-project-name-for-layout-tests",
+            "fullName": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests.git",
+            "projectId": 103
+          },
+          "sourceRepository": {
+            "id": "103",
+            "name": "very-long-project-name-for-layout-tests",
+            "fullName": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+            "remoteUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 1204,
+            "number": 1204,
+            "iid": 1204,
+            "title": "Roll out the OpenTelemetry collector to every production cluster and remove the legacy Prometheus pushgateway sidecars in one change",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+            "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+            "sourceRefName": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-11-01T10:00:00.000Z",
+            "updatedAt": "2026-11-20T10:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": false,
+            "mergeableState": "discussions_not_resolved"
+          },
+          "author": {
+            "login": "zoe",
+            "displayName": "Zoe Maximiliana Longname-Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-11-20T10:00:00.000Z",
+          "lastActivityAt": "2026-11-20T10:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #5300",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 103,
+                "pipelineId": 5300,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/pipelines/5300"
+              }
+            ]
+          },
+          "commentCount": 12,
+          "headPipeline": {
+            "id": 5300,
+            "projectId": 103,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/pipelines/5300",
+            "matchesHead": true
+          },
+          "iid": 1204,
+          "projectId": 103,
+          "projectPath": "acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests",
+          "webUrl": "https://gitlab.example.test/acme/platform/infrastructure/kubernetes/clusters/production/observability/very-long-project-name-for-layout-tests/-/merge_requests/1204",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "feature/otel-collector-rollout-with-a-rather-long-branch-name",
+          "targetBranch": "main",
+          "sourceProjectId": 103,
+          "targetProjectId": 103,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "discussions_not_resolved",
+          "mergeReadiness": {
+            "state": "blocked",
+            "reason": "Discussions must be resolved"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": false,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 12,
+          "unresolvedDiscussions": 5,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        },
+        {
+          "provider": "gitlab",
+          "prKey": "gl-2:55:3",
+          "connectionId": "gl-2",
+          "profileId": "default",
+          "connectionLabel": "Free self-managed",
+          "hostUrl": "https://gitlab.example.test",
+          "repository": {
+            "id": "55",
+            "owner": "team",
+            "name": "tools",
+            "fullName": "team/tools",
+            "remoteUrl": "https://gitlab.example.test/team/tools.git",
+            "projectId": 55
+          },
+          "sourceRepository": {
+            "id": "55",
+            "name": "tools",
+            "fullName": "team/tools",
+            "remoteUrl": "https://gitlab.example.test/team/tools.git",
+            "sameAsTarget": true,
+            "canPush": true
+          },
+          "pullRequest": {
+            "id": 3,
+            "number": 3,
+            "iid": 3,
+            "title": "Bump the lint config",
+            "body": "",
+            "state": "open",
+            "draft": false,
+            "url": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+            "webUrl": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+            "sourceRefName": "chore/lint",
+            "targetRefName": "main",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "sourceCommitId": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "targetCommitId": "0123456789abcdef0123456789abcdef01234567",
+            "createdAt": "2026-12-01T08:00:00.000Z",
+            "updatedAt": "2026-12-03T10:00:00.000Z",
+            "mergedAt": null,
+            "closedAt": null,
+            "mergeable": true,
+            "mergeableState": "mergeable"
+          },
+          "author": {
+            "login": "erin",
+            "displayName": "Erin Example",
+            "avatarUrl": ""
+          },
+          "role": "reviewer",
+          "reviewerSummary": {
+            "myState": "pending",
+            "myIsRequested": true,
+            "approvedCount": 0,
+            "changesRequestedCount": 0,
+            "pendingCount": 1,
+            "totalCount": 1,
+            "reviewers": [
+              {
+                "login": "mock-user",
+                "displayName": "You",
+                "avatarUrl": "",
+                "state": "pending",
+                "isRequested": true
+              }
+            ]
+          },
+          "reviewWorkspaceId": "",
+          "existingWorkspaceId": "",
+          "lastSeenActivityAt": null,
+          "lastRemoteActivityAt": "2026-12-03T10:00:00.000Z",
+          "lastActivityAt": "2026-12-03T10:00:00.000Z",
+          "hasAttention": true,
+          "attentionReason": "needs your review",
+          "attentionKind": "needs-review",
+          "newCommentsCount": 0,
+          "threads": [],
+          "timeline": [],
+          "checks": {
+            "state": "success",
+            "failedCount": 0,
+            "pendingCount": 0,
+            "passedCount": 1,
+            "items": [
+              {
+                "kind": "pipeline",
+                "name": "Pipeline #6000",
+                "state": "success",
+                "rawStatus": "success",
+                "projectId": 55,
+                "pipelineId": 6000,
+                "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                "ref": "chore/lint",
+                "source": "merge_request_event",
+                "url": "https://gitlab.example.test/team/tools/-/pipelines/6000"
+              }
+            ]
+          },
+          "commentCount": 1,
+          "headPipeline": {
+            "id": 6000,
+            "projectId": 55,
+            "status": "success",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "ref": "chore/lint",
+            "source": "merge_request_event",
+            "webUrl": "https://gitlab.example.test/team/tools/-/pipelines/6000",
+            "matchesHead": true
+          },
+          "iid": 3,
+          "projectId": 55,
+          "projectPath": "team/tools",
+          "webUrl": "https://gitlab.example.test/team/tools/-/merge_requests/3",
+          "draft": false,
+          "state": "opened",
+          "sourceBranch": "chore/lint",
+          "targetBranch": "main",
+          "sourceProjectId": 55,
+          "targetProjectId": 55,
+          "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+          "diffRefs": {
+            "baseSha": "0123456789abcdef0123456789abcdef01234567",
+            "startSha": "0123456789abcdef0123456789abcdef01234567",
+            "headSha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+          },
+          "diffRefsPending": false,
+          "detailedMergeStatus": "mergeable",
+          "mergeReadiness": {
+            "state": "ready"
+          },
+          "hasConflicts": false,
+          "blockingDiscussionsResolved": true,
+          "approvals": {
+            "approvedBy": [],
+            "approved": false,
+            "required": null
+          },
+          "reviewers": [
+            {
+              "id": 20,
+              "username": "mock-user",
+              "name": "You",
+              "reviewState": "unreviewed"
+            }
+          ],
+          "userNotesCount": 1,
+          "unresolvedDiscussions": 0,
+          "autoMerge": false,
+          "mergedAt": null,
+          "closedAt": null,
+          "notificationInterest": "inbox"
+        }
+      ]
+    },
+    "trackedPullRequests": {},
+    "pullRequests": {},
+    "reviewActivity": [],
+    "sync": {
+      "running": false,
+      "lastStartedAt": "2026-12-07T09:58:00.000Z",
+      "lastCompletedAt": "2026-12-07T09:59:00.000Z"
+    }
+  }
+}

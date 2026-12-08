@@ -3,26 +3,28 @@
     v-if="proposals.length && minimized"
     type="button"
     class="review-pr-approvals__chip"
-    title="Show the pull request actions an agent is waiting for you to approve or reject"
+    title="Show the pull request / merge request actions an agent is waiting for you to approve or reject"
     @click="setAside.clear()"
   >
-    {{ proposals.length }} pull request {{ proposals.length === 1 ? "approval" : "approvals" }} waiting
+    {{ proposals.length }} {{ nouns.toLowerCase() }} {{ proposals.length === 1 ? "approval" : "approvals" }} waiting
   </button>
-  <aside v-else-if="proposals.length" class="review-pr-approvals" aria-label="Pull request approvals">
+  <aside v-else-if="proposals.length" class="review-pr-approvals" :aria-label="`${nouns} approvals`">
     <article v-for="proposal in proposals" :key="proposal.proposalId" class="review-pr-approval">
       <header class="review-pr-approval__header">
         <div>
           <p class="eyebrow">{{ providerName(proposal.provider) }} · Approval required</p>
           <h2>{{ proposal.title }}</h2>
         </div>
-        <span class="review-pr-approval__action">{{ actionLabel(proposal.action, proposal.options.mergeMethod) }}</span>
+        <span class="review-pr-approval__action">{{
+          actionLabel(proposal.action, proposal.options.mergeMethod, proposal.provider)
+        }}</span>
       </header>
 
       <p class="review-pr-approval__message">{{ proposal.message }}</p>
 
       <dl class="review-pr-approval__details">
         <div>
-          <dt>Pull request</dt>
+          <dt>{{ nounOf(proposal.provider, true) }}</dt>
           <dd>
             <a
               v-if="webUrl(proposal.snapshot.url)"
@@ -30,10 +32,10 @@
               target="_blank"
               rel="noopener noreferrer"
             >
-              {{ proposal.snapshot.repository }} #{{ proposal.snapshot.number }} · {{ proposal.snapshot.title }}
+              {{ proposal.snapshot.repository }} {{ numberOf(proposal) }} · {{ proposal.snapshot.title }}
             </a>
             <span v-else
-              >{{ proposal.snapshot.repository }} #{{ proposal.snapshot.number }} · {{ proposal.snapshot.title }}</span
+              >{{ proposal.snapshot.repository }} {{ numberOf(proposal) }} · {{ proposal.snapshot.title }}</span
             >
           </dd>
         </div>
@@ -91,7 +93,7 @@
       <ul
         v-if="proposal.snapshot.checks.items.length"
         class="review-pr-approval__checks"
-        aria-label="Pull request checks"
+        :aria-label="`${nounOf(proposal.provider, true)} checks`"
       >
         <li v-for="check in proposal.snapshot.checks.items" :key="`${check.name}:${check.state}`">
           <span>{{ check.name }}</span><span>{{ check.state }}</span>
@@ -102,7 +104,10 @@
         {{ errors.get(proposal.proposalId) }}
       </p>
       <footer class="review-pr-approval__footer">
-        <span>Review the live pull request before deciding. A changed proposal requires a new approval.</span>
+        <span
+          >Review the live {{ nounOf(proposal.provider) }} before deciding. A changed proposal requires a new
+          approval.</span
+        >
         <div>
           <button
             class="button button--ghost"
@@ -138,6 +143,7 @@
 <script setup lang="ts">
 import { computed, reactive } from "vue";
 import type { ReviewPrActionProposal, ReviewPrAction } from "../../../electron/shared/review-pr-actions.js";
+import { reviewProviderInfo } from "../../../electron/shared/review-providers.js";
 
 const props = defineProps<{
   proposals: ReviewPrActionProposal[];
@@ -156,25 +162,46 @@ function setAllAside(): void {
   for (const proposal of props.proposals) setAside.add(proposal.proposalId);
 }
 
+// Names and nouns come from the registry (a provider it does not know shows its raw id, never Azure DevOps).
 function providerName(provider: ReviewPrActionProposal["provider"]): string {
-  return provider === "github" ? "GitHub" : "Azure DevOps";
+  return reviewProviderInfo(provider)?.label ?? String(provider);
 }
 
-function actionLabel(action: ReviewPrAction, method?: string): string {
+/** "pull request" / "merge request"; capitalised for a heading. */
+function nounOf(provider: ReviewPrActionProposal["provider"], capitalise = false): string {
+  const noun = reviewProviderInfo(provider)?.prNoun ?? "change request";
+  return capitalise ? noun.charAt(0).toUpperCase() + noun.slice(1) : noun;
+}
+
+const nouns = computed(() => {
+  const set = [...new Set(props.proposals.map((proposal) => nounOf(proposal.provider, true)))];
+  return set.length === 1 ? set[0] : "Pull / merge request";
+});
+
+function numberOf(proposal: ReviewPrActionProposal): string {
+  return `${reviewProviderInfo(proposal.provider)?.prIdPrefix ?? ""}${proposal.snapshot.number}`;
+}
+
+function actionLabel(
+  action: ReviewPrAction,
+  method: string | undefined,
+  provider: ReviewPrActionProposal["provider"],
+): string {
+  const noun = nounOf(provider);
   const labels = new Map<ReviewPrAction, string>([
     ["approve", "Approve"],
-    ["complete", "Complete pull request"],
+    ["complete", `Complete ${noun}`],
     ["enable_auto_complete", "Enable auto-complete"],
     ["disable_auto_complete", "Disable auto-complete"],
-    ["merge", "Merge pull request"],
+    ["merge", `Merge ${noun}`],
     ["enable_auto_merge", "Enable auto-merge"],
     ["disable_auto_merge", "Disable auto-merge"],
     ["set_draft", "Mark as draft"],
     ["set_ready", "Mark ready for review"],
-    ["abandon", "Abandon pull request"],
-    ["reactivate", "Reactivate pull request"],
-    ["close", "Close pull request"],
-    ["reopen", "Reopen pull request"],
+    ["abandon", `Abandon ${noun}`],
+    ["reactivate", `Reactivate ${noun}`],
+    ["close", `Close ${noun}`],
+    ["reopen", `Reopen ${noun}`],
   ]);
   return `${labels.get(action) || action}${method ? ` · ${method}` : ""}`;
 }

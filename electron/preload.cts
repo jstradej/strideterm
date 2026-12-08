@@ -282,6 +282,27 @@ contextBridge.exposeInMainWorld("strideterm", {
   githubQuickFixListRepos: (payload) => ipcRenderer.invoke("github:quickfix:list-repos", payload),
   githubQuickFixListBranches: (payload) => ipcRenderer.invoke("github:quickfix:list-branches", payload),
   githubQuickFixCreate: (payload) => invokeJira("github:quickfix:create", payload),
+  verifyGitLabConnection: (connection) => ipcRenderer.invoke("gitlab:verify-connection", connection),
+  saveGitLabConnection: (connection) => ipcRenderer.invoke("gitlab:save-connection", connection),
+  deleteGitLabConnection: (connectionId) => ipcRenderer.invoke("gitlab:delete-connection", connectionId),
+  refreshGitLab: () => ipcRenderer.invoke("gitlab:refresh"),
+  queryGitLabAuditLog: (filters) => ipcRenderer.invoke("gitlab:audit-log:query", filters),
+  getGitLabAuditStats: (filters) => ipcRenderer.invoke("gitlab:audit-log:stats", filters),
+  markGitLabPullRequestSeen: (prKey) => ipcRenderer.invoke("gitlab:pull-request:seen", prKey),
+  openGitLabPullRequest: (payload) => ipcRenderer.invoke("gitlab:pull-request:open", payload),
+  openGitLabPullRequestByReference: (payload) => ipcRenderer.invoke("gitlab:pull-request:open-by-reference", payload),
+  commentGitLabPullRequest: (payload) => ipcRenderer.invoke("gitlab:pull-request:comment", payload),
+  updateGitLabThreadStatus: (payload) => ipcRenderer.invoke("gitlab:pull-request:thread-status", payload),
+  setGitLabReviewDecision: (payload) => ipcRenderer.invoke("gitlab:pull-request:review-decision", payload),
+  rerunGitLabCheck: (prKey, checkItem) => ipcRenderer.invoke("gitlab:rerun-check", prKey, checkItem),
+  cancelGitLabCheck: (prKey, checkItem) => ipcRenderer.invoke("gitlab:cancel-check", prKey, checkItem),
+  readGitLabJobLog: (payload) => ipcRenderer.invoke("gitlab:job-log", payload),
+  gitlabListRemoteBranches: (payload) => ipcRenderer.invoke("gitlab:list-remote-branches", payload),
+  gitlabCreatePullRequest: (payload) => ipcRenderer.invoke("gitlab:create-pull-request", payload),
+  gitlabQuickFixListRepos: (payload) => ipcRenderer.invoke("gitlab:quickfix:list-repos", payload),
+  gitlabQuickFixListBranches: (payload) => ipcRenderer.invoke("gitlab:quickfix:list-branches", payload),
+  gitlabQuickFixCreate: (payload) => invokeJira("gitlab:quickfix:create", payload),
+  gitProviderForRemote: (payload) => ipcRenderer.invoke("git:provider-for-remote", payload),
   verifyTelegramConnection: (connection) => ipcRenderer.invoke("telegram:verify-connection", connection),
   detectTelegramChats: (connection) => ipcRenderer.invoke("telegram:detect-chats", connection),
   saveTelegramConnection: (connection) => ipcRenderer.invoke("telegram:save-connection", connection),
@@ -596,6 +617,8 @@ contextBridge.exposeInMainWorld("strideterm", {
   stopReviewAgentPreparation: (payload) => ipcRenderer.invoke("review:agent-prepare:stop", payload),
   onAzureClosedPrCleanupFinished: (handler) =>
     ipcRenderer.on("azure:closed-pr-cleanup:finished", (_event, payload) => handler(payload)),
+  onClosedPrCleanupFinished: (handler) =>
+    ipcRenderer.on("closed-pr-cleanup:finished", (_event, payload) => handler(payload)),
   onSandboxDenied: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => handler(payload);
     ipcRenderer.on("sandbox:denied", listener);

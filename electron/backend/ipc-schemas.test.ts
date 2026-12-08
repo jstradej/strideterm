@@ -5,6 +5,8 @@ import {
   workspaceSchema,
   reviewBridgeQueueSchema,
   reviewGitStartSchema,
+  reviewBridgeDraftCommentSchema,
+  rerunCheckSchema,
   workspaceIdSchema,
   workspaceDeleteOptionsSchema,
   azureCommentSchema,
@@ -384,6 +386,71 @@ describe("ipc-schemas", () => {
     expect(reviewGitStartSchema.safeParse({ kind: "push", workspaceId: "ws-1", idempotencyKey: "short" }).success).toBe(
       false,
     );
+  });
+
+  test("Send as review starts carry a bounded review input; unknown fields are refused", () => {
+    const sha = "a".repeat(40);
+    expect(
+      reviewGitStartSchema.safeParse({
+        kind: "submit-review",
+        workspaceId: "ws-1",
+        review: { decision: "approve", expectedSha: sha, note: "LGTM" },
+      }).success,
+    ).toBe(true);
+    expect(
+      reviewGitStartSchema.safeParse({ kind: "finish-review", workspaceId: "ws-1", review: { operationId: "op-1" } })
+        .success,
+    ).toBe(true);
+    expect(
+      reviewGitStartSchema.safeParse({ kind: "submit-review", workspaceId: "ws-1", review: { decision: "merge" } })
+        .success,
+    ).toBe(false);
+    expect(
+      reviewGitStartSchema.safeParse({ kind: "submit-review", workspaceId: "ws-1", review: { token: "x" } }).success,
+    ).toBe(false);
+  });
+
+  test("a draft comment accepts a numeric thread id (Azure / GitHub), a string discussion id and a GitLab anchor", () => {
+    const base = { prKey: "c:1:2", body: "text" };
+    expect(reviewBridgeDraftCommentSchema.safeParse({ ...base, threadId: 12 }).success).toBe(true);
+    expect(reviewBridgeDraftCommentSchema.safeParse({ ...base, threadId: null }).success).toBe(true);
+    expect(
+      reviewBridgeDraftCommentSchema.safeParse({ ...base, threadId: "6a9c1750b37d513a43987b574953fceb50b03ce7" })
+        .success,
+    ).toBe(true);
+    expect(reviewBridgeDraftCommentSchema.safeParse({ ...base, threadId: "" }).success).toBe(false);
+    expect(reviewBridgeDraftCommentSchema.safeParse({ ...base, threadId: 1.5 }).success).toBe(false);
+    const anchor = { oldPath: "a.ts", newPath: "a.ts", side: "right", newLine: 3 };
+    expect(reviewBridgeDraftCommentSchema.safeParse({ ...base, anchor }).success).toBe(true);
+    expect(
+      reviewBridgeDraftCommentSchema.safeParse({
+        ...base,
+        anchor: {
+          ...anchor,
+          v: 2,
+          provider: "gitlab",
+          baseSha: "b",
+          startSha: "b",
+          headSha: "h",
+          lineRange: { startLine: 1, endLine: 3 },
+        },
+      }).success,
+    ).toBe(true);
+    expect(reviewBridgeDraftCommentSchema.safeParse({ ...base, anchor: { ...anchor, side: "middle" } }).success).toBe(
+      false,
+    );
+    expect(reviewBridgeDraftCommentSchema.safeParse({ ...base, anchor: { ...anchor, newLine: 0 } }).success).toBe(
+      false,
+    );
+  });
+
+  test("a check item needs no string id (GitLab identifies a check by kind and numeric ids)", () => {
+    expect(
+      rerunCheckSchema.safeParse({ prKey: "c:1:2", checkItem: { kind: "job", name: "build", jobId: 5, projectId: 1 } })
+        .success,
+    ).toBe(true);
+    expect(rerunCheckSchema.safeParse({ prKey: "c:1:2", checkItem: { id: "x", kind: "job" } }).success).toBe(true);
+    expect(rerunCheckSchema.safeParse({ prKey: "c:1:2", checkItem: { kind: "job", jobId: -1 } }).success).toBe(false);
   });
 
   test("validates stage-file paths and non-empty commit-staged messages", () => {

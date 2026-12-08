@@ -15,7 +15,9 @@ import {
   REVIEW_PR_INSPECT_OPERATION_KIND,
 } from "../../shared/review-pr-actions.js";
 import type { OperationRegistry } from "../operation-registry.js";
+import { assertNever, requireReviewProvider, type ReviewProviderId } from "../../shared/review-providers.js";
 import { reviewPrActionSnapshotFingerprint } from "../shared/review-pr-action-fingerprint.js";
+import { parseGitLabPrKey } from "../gitlab-utils.js";
 
 const PROPOSAL_TTL_MS = 10 * 60 * 1000;
 const PROPOSAL_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -117,16 +119,21 @@ function actionLabel(action: ReviewPrAction): string {
   return labels[action];
 }
 
+/** How each provider's approve action reads in the proposal text; GitLab approves the MR head SHA. */
+const APPROVE_TEXT: Record<ReviewProviderId, string> = {
+  "azure-devops":
+    "Submit an approval vote for this pull request after checking its current source commit; Azure DevOps applies the vote at PR level.",
+  github: "Submit an approval for this exact source commit.",
+  gitlab: "Submit an approval for this exact source commit (the merge request head SHA).",
+};
+
 function actionMessage(
   action: ReviewPrAction,
   snapshot: ReviewPrActionSnapshot,
   options: ReviewPrActionOptions,
 ): string {
   const actionText: Record<ReviewPrAction, string> = {
-    approve:
-      snapshot.provider === "github"
-        ? "Submit an approval for this exact source commit."
-        : "Submit an approval vote for this pull request after checking its current source commit; Azure DevOps applies the vote at PR level.",
+    approve: APPROVE_TEXT[snapshot.provider],
     complete: `Complete this pull request using ${options.mergeMethod || "merge"} strategy if provider policies allow it. No policy bypass or source branch deletion will be requested.`,
     enable_auto_complete: `Queue provider auto-complete using ${options.mergeMethod || "merge"} strategy. This accepts scheduling; the provider may complete it later when its policies pass.`,
     disable_auto_complete: "Cancel provider auto-complete.",
@@ -141,15 +148,78 @@ function actionMessage(
     reopen: "Reopen this pull request.",
   };
   const checks = snapshot.checks;
+  const providerInfo = requireReviewProvider(snapshot.provider);
+  // The texts are written for "pull request"; the provider's own noun replaces it (a no-op where it is the same).
+  const headline = actionText[action].replaceAll("pull request", providerInfo.prNoun);
   return [
-    actionText[action],
-    `PR #${snapshot.number}: ${snapshot.title} (${snapshot.repository})`,
+    headline,
+    `${providerInfo.prNounShort} ${providerInfo.prIdPrefix}${snapshot.number}: ${snapshot.title} (${snapshot.repository})`,
     `Source: ${snapshot.source.repository} ${snapshot.source.branch} @ ${snapshot.source.sha.slice(0, 12) || "unknown"}`,
     `Target: ${snapshot.target.repository} ${snapshot.target.branch} @ ${snapshot.target.sha.slice(0, 12) || "unknown"}`,
     `State: ${snapshot.state}${snapshot.isDraft ? " (draft)" : ""}; auto-merge: ${snapshot.autoMerge === null ? "unknown" : snapshot.autoMerge ? "on" : "off"}.`,
     `Checks: ${checks.state} — ${checks.successful} successful, ${checks.failed} failed, ${checks.pending} pending, ${checks.total} total.`,
     "Review this proposal in strIDEterm and confirm there before the action can start. An agent response cannot confirm it.",
   ].join("\n");
+}
+
+/** The provider-shaped repository columns of an audit row (Azure org/project, GitHub owner/repo, GitLab namespace/project). */
+function auditIdentity(
+  located: Located,
+  snapshot: ReviewPrActionSnapshot,
+): { organization: string; project: string; owner: string; repository: string } {
+  const empty = { organization: "", project: "", owner: "", repository: snapshot.repository };
+  switch (located.provider) {
+    case "azure-devops":
+      return {
+        ...empty,
+        organization: located.workspace.review?.orgUrl || "",
+        project: located.workspace.review?.project?.name || snapshot.repository.split("/")[0] || "",
+      };
+    case "github":
+      return {
+        ...empty,
+        owner: snapshot.repository.split("/")[0] || "",
+        repository: snapshot.repository.split("/").slice(1).join("/"),
+      };
+    case "gitlab":
+      // A project path has any depth: the namespace is everything before the last segment.
+      return {
+        ...empty,
+        owner: snapshot.repository.split("/").slice(0, -1).join("/"),
+        repository: snapshot.repository.split("/").at(-1) || "",
+      };
+    default:
+      return assertNever(located.provider);
+  }
+}
+
+/** The columns the GitLab audit table has instead of owner/repository: numeric project id, full path and MR iid. */
+function gitlabAuditTarget(
+  snapshot: ReviewPrActionSnapshot,
+  prKey: string,
+): { projectId: string; projectPath: string; mrIid: string } {
+  return {
+    projectId: String(parseGitLabPrKey(prKey)?.projectId ?? ""),
+    projectPath: snapshot.repository,
+    mrIid: String(snapshot.number),
+  };
+}
+
+/** Extra audit columns a provider's table has; only GitLab has any. Exhaustive: a new provider must decide. */
+function auditProviderColumns(
+  provider: ReviewProviderId,
+  snapshot: ReviewPrActionSnapshot,
+  prKey: string,
+): Record<string, string> {
+  switch (provider) {
+    case "azure-devops":
+    case "github":
+      return {};
+    case "gitlab":
+      return gitlabAuditTarget(snapshot, prKey);
+    default:
+      return assertNever(provider);
+  }
 }
 
 function proposalDedupeKey(
@@ -177,6 +247,7 @@ export function createReviewPrActionService({
   auditStores,
   refreshAzure,
   refreshGitHub,
+  refreshGitLab,
   broadcastState,
   log,
   now = Date.now,
@@ -184,9 +255,10 @@ export function createReviewPrActionService({
   getState: () => { workspaces: WorkspaceState[]; profiles: Array<{ id: string }> };
   locate: (workspaceId: string, profileId: string) => Located;
   operations: OperationRegistry;
-  auditStores: { azure?: AuditStore; github?: AuditStore };
+  auditStores: { azure?: AuditStore; github?: AuditStore; gitlab?: AuditStore };
   refreshAzure: () => Promise<unknown>;
   refreshGitHub: () => Promise<unknown>;
+  refreshGitLab?: () => Promise<unknown>;
   broadcastState: () => void;
   log: {
     info(message: string, meta?: Record<string, unknown>): void;
@@ -414,20 +486,18 @@ export function createReviewPrActionService({
     stored: StoredProposal,
     operationId: string,
   ): { store: AuditStore; id: number; startedAt: number } {
-    const store = auditStores[located.provider === "azure-devops" ? "azure" : "github"];
+    const store = {
+      "azure-devops": auditStores.azure,
+      github: auditStores.github,
+      gitlab: auditStores.gitlab,
+    }[located.provider];
     if (!store?.insertEntry || !store.finishEntry) throw new Error("The pull request action audit is unavailable.");
     const snapshot = stored.proposal.snapshot;
     const id = store.insertEntry({
       timestamp: new Date(now()).toISOString(),
       connectionId: snapshot.connectionId,
-      organization: located.provider === "azure-devops" ? located.workspace.review?.orgUrl || "" : "",
-      project:
-        located.provider === "azure-devops"
-          ? located.workspace.review?.project?.name || snapshot.repository.split("/")[0] || ""
-          : "",
-      owner: located.provider === "github" ? snapshot.repository.split("/")[0] || "" : "",
-      repository:
-        located.provider === "github" ? snapshot.repository.split("/").slice(1).join("/") : snapshot.repository,
+      ...auditIdentity(located, snapshot),
+      ...auditProviderColumns(located.provider, snapshot, stored.proposal.prKey),
       operation: `reviewPr${stored.proposal.action}`,
       category: "write",
       method: "MCP",
@@ -650,8 +720,11 @@ export function createReviewPrActionService({
       let warning = result.warning;
       if (!auditRecorded) log.warn("review PR action audit outcome could not be recorded", { operationId, proposalId });
       try {
-        if (proposal.provider === "azure-devops") await refreshAzure();
-        else await refreshGitHub();
+        const refresh = { "azure-devops": refreshAzure, github: refreshGitHub, gitlab: refreshGitLab }[
+          proposal.provider
+        ];
+        if (!refresh) throw new Error(`${requireReviewProvider(proposal.provider).label} refresh is not available.`);
+        await refresh();
       } catch (error) {
         warning = [
           warning,

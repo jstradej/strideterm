@@ -4,6 +4,7 @@ import type { SshConnectionSettings } from "../ssh-connection.js";
 import type { SshTmuxTarget } from "../ssh-tmux.js";
 import type { Alert } from "./notifications.js";
 import type { AzureClosedPrCleanupFinished } from "../azure-closed-pr-cleanup-events.js";
+import type { ClosedPrCleanupFinished } from "../closed-pr-cleanup-events.js";
 import type { OperationsState } from "../operation-events.js";
 import type { ReviewGitState } from "../review-git-events.js";
 import type { SshFileTransfersState } from "../ssh-file-events.js";
@@ -99,6 +100,13 @@ export interface GitHubIntegrationSettings {
   connections: GitHubConnection[];
 }
 
+export interface GitLabIntegrationSettings {
+  enabled: boolean;
+  reviewRoot: string;
+  defaultPollSeconds: number;
+  connections: GitLabConnection[];
+}
+
 export interface JiraConnection {
   id: string;
   profileId: string;
@@ -149,7 +157,7 @@ export interface JiraRepoBindingPreference {
   profileId: string;
   jiraConnectionId: string;
   projectKey: string;
-  provider: "azure" | "github";
+  provider: "azure" | "github" | "gitlab";
   connectionId: string;
   repoId: string;
   projectId?: string;
@@ -341,6 +349,7 @@ export interface RegistryIntegrationSettings {
 export interface IntegrationSettings {
   azureDevops: AzureIntegrationSettings;
   github: GitHubIntegrationSettings;
+  gitlab: GitLabIntegrationSettings;
   jira: JiraIntegrationSettings;
   telegram: TelegramIntegrationSettings;
   mobile: MobileIntegrationSettings;
@@ -655,7 +664,7 @@ export interface ReviewSourceRepository {
 export interface ReviewInfo {
   /** Automation and run that created this isolated review, if any. */
   automationRun?: { workspaceId: string; runId: string };
-  provider: string;
+  provider: import("../review-providers.js").ReviewProviderId;
   prKey: string;
   connectionId: string;
   orgUrl: string;
@@ -689,7 +698,7 @@ export interface QuickfixInfo {
   sourceBaselineSha?: string;
 }
 
-export type WorkspaceKind = "docker" | "azure" | "github" | "task" | "manual" | string;
+export type WorkspaceKind = "docker" | "azure" | "github" | "gitlab" | "task" | "manual" | string;
 export type WorkspaceSource = "plugin" | "manual";
 
 /** A saved Jira board view, represented as a child workspace of its Jira inbox. */
@@ -816,6 +825,41 @@ export interface GitHubConnection {
   enabled: boolean;
   /** Owning profile — see AzureConnection.profileId. */
   profileId?: string;
+}
+
+export interface GitLabConnectionCapabilities {
+  requestChanges: "yes" | "no" | "unknown";
+  autoMergeParam: "auto_merge" | "merge_when_pipeline_succeeds";
+  cancelAutoMerge: "cancel_auto_merge" | "legacy";
+  approvalState: "yes" | "no" | "unknown";
+}
+
+export interface GitLabConnection {
+  id: string;
+  label: string;
+  enabled: boolean;
+  /** Owning profile — see AzureConnection.profileId. */
+  profileId?: string;
+  /** Instance root, `https://gitlab.com` or a self-managed host (optionally with a relative-URL prefix). */
+  hostUrl: string;
+  /** Derived by the backend from `hostUrl` (`<hostUrl>/api/v4`); a stored value is never trusted. */
+  apiBaseUrl?: string;
+  /** Derived from the connection id by the backend, never taken from a request. */
+  tokenRef?: string;
+  /** Optional SSH host when it differs from the host in `hostUrl`. */
+  sshHost?: string;
+  currentUserId?: string;
+  /** GitLab username. */
+  currentUserLogin?: string;
+  currentUserName?: string;
+  /** `GET /user` answered with a bot user (project/group access token). */
+  isBot?: boolean;
+  projectFilters?: string[];
+  pollSeconds?: number;
+  reviewRoot?: string;
+  server?: { version: string; revision?: string; enterprise?: boolean; plan?: string; checkedAt: string };
+  token?: { scopes: string[]; expiresAt: string | null; granular: boolean; checkedAt: string };
+  capabilities?: GitLabConnectionCapabilities;
 }
 
 // ------- Workspace grid -------
@@ -1182,6 +1226,9 @@ export interface AzureDevopsState {
   error: string;
 }
 
+/** The snapshot shape every review provider (Azure DevOps, GitHub, GitLab) publishes. */
+export type ProviderSnapshotState = AzureDevopsState;
+
 export interface ReviewBridgeState {
   sessions: Record<string, unknown>;
   enabled: boolean;
@@ -1342,8 +1389,11 @@ export type RemoteResourceRevisions = Record<string, string>;
  */
 export interface AzureClosedPrCleanupState {
   parentWorkspaceIds: string[];
-  /** At most one per parent: the outcome its last run delivered as `azure:closed-pr-cleanup:finished`. */
-  lastRuns: AzureClosedPrCleanupFinished[];
+  /**
+   * At most one per parent: the outcome its last run delivered. An Azure DevOps run keeps the legacy shape
+   * (`azure:closed-pr-cleanup:finished`); any other provider's carries `provider`.
+   */
+  lastRuns: Array<AzureClosedPrCleanupFinished | ClosedPrCleanupFinished>;
 }
 
 // ------- Full payload broadcast to frontend -------
@@ -1353,7 +1403,12 @@ export interface AutomationUiState {
   byWorkspaceId: Record<string, unknown>;
   recentRuns: Array<Record<string, unknown>>;
   recentAgentChanges?: import("../automation-agent-change.js").AutomationAgentChange[];
-  connections?: Array<{ id: string; label: string; profileId: string; source: "github" | "azure-devops" | "jira" }>;
+  connections?: Array<{
+    id: string;
+    label: string;
+    profileId: string;
+    source: "github" | "gitlab" | "azure-devops" | "jira";
+  }>;
   queries?: Array<{ id: string; name: string; connectionId: string; profileId: string }>;
 }
 
@@ -1365,7 +1420,8 @@ export interface StatePayload {
   docker: DockerState;
   git: GitState;
   azureDevops: AzureDevopsState;
-  github: AzureDevopsState;
+  github: ProviderSnapshotState;
+  gitlab: ProviderSnapshotState;
   reviewBridge: ReviewBridgeState;
   plugins: unknown[];
   environment: Record<string, unknown>;
@@ -1506,6 +1562,7 @@ export interface RemoteStateV2 {
   git: { connections: unknown[] };
   azureDevops: RemoteProviderSummary;
   github: RemoteProviderSummary;
+  gitlab: RemoteProviderSummary;
   /** Per-PR badge counts/status only. agentPrompts + full contexts are detail. */
   reviewBridge: { pullRequests: Record<string, unknown> };
   docker: Record<string, unknown>;

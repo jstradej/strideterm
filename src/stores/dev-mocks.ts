@@ -1,12 +1,13 @@
 /**
- * Frontend-only mock fixtures for the Azure DevOps and GitHub integration
+ * Frontend-only mock fixtures for the Azure DevOps, GitHub and GitLab integration
  * panes. These are dev-debug helpers — the user explicitly asked for backend
  * mocks so the UI for those screens can be exercised and tuned without a
  * real Azure DevOps / GitHub backend wired up. Loaded via the URL hash:
  *
  *     #mock=azure-rich        — populate Azure inbox + a sample review PR
  *     #mock=github-rich       — populate GitHub inbox + a sample review PR
- *     #mock=both              — both above
+ *     #mock=gitlab-rich       — populate GitLab inbox + a sample review MR
+ *     #mock=both              — all of the above (also: all, rich)
  *     #mock=clear             — strip mocks back out (also: reload the app)
  *
  * Or call `injectAzureMocks(payload)` / `injectGitHubMocks(payload)` directly
@@ -355,6 +356,247 @@ function buildGitHubSnapshot(): AnyRecord {
   };
 }
 
+function buildGitLabSnapshot(): AnyRecord {
+  const conn = {
+    id: "mock-gitlab-1",
+    label: "Mock GitLab",
+    hostUrl: "https://gitlab.example.com",
+    apiBaseUrl: "https://gitlab.example.com/api/v4",
+    currentUserLogin: "mock-user",
+    currentUserName: "Mock User",
+    enabled: true,
+    // See buildAzureSnapshot for why profileId is needed on mock connections.
+    profileId: "default",
+    pollSeconds: 120,
+    projectFilters: ["mock-group/platform/tools/strideterm"],
+    capabilities: {
+      requestChanges: "yes",
+      autoMergeParam: "auto_merge",
+      cancelAutoMerge: "cancel_auto_merge",
+      approvalState: "yes",
+    },
+    status: "ok",
+    lastSyncAt: HOURS_AGO(0.05),
+    lastError: "",
+  };
+
+  // A deliberately long subgroup path exercises truncation in the inbox row and the review header.
+  const projectPath = "mock-group/platform/tools/strideterm";
+  const author = { displayName: "Alice Example", login: "alice", avatarUrl: "" };
+  const mrUrl = (iid: number) => `https://gitlab.example.com/${projectPath}/-/merge_requests/${iid}`;
+
+  const prRow = (overrides: AnyRecord) => {
+    const iid = overrides.iid as number;
+    return {
+      provider: "gitlab",
+      prKey: `${conn.id}:77:${iid}`,
+      connectionId: conn.id,
+      profileId: "default",
+      repository: {
+        id: "77",
+        owner: "mock-group/platform/tools",
+        name: "strideterm",
+        fullName: projectPath,
+        projectId: 77,
+      },
+      pullRequest: {
+        id: iid,
+        number: iid,
+        iid,
+        title: overrides.title,
+        state: "open",
+        draft: overrides.draft || false,
+        webUrl: mrUrl(iid),
+        sourceRefName: overrides.source || "feature/x",
+        targetRefName: "main",
+      },
+      author,
+      role: overrides.role || "reviewer",
+      hasAttention: !!overrides.hasAttention,
+      attentionReason: overrides.attentionReason || "",
+      hasConflicts: !!overrides.hasConflicts,
+      mergeReadiness: overrides.mergeReadiness || { state: "pending" },
+      unresolvedDiscussions: overrides.unresolved || 0,
+      approvals: { approvedBy: [], approved: false, required: 1 },
+      checks: {
+        state: overrides.failed ? "failure" : overrides.pending ? "pending" : "success",
+        failedCount: overrides.failed || 0,
+        pendingCount: overrides.pending || 0,
+        passedCount: 3,
+        items: [],
+      },
+      reviewerSummary: {
+        approvedCount: overrides.approved || 0,
+        changesRequestedCount: 0,
+        totalCount: 1,
+        reviewers: [],
+      },
+      ...overrides.extra,
+    };
+  };
+
+  const recentlyUpdated = [
+    prRow({
+      iid: 42,
+      title: "Mobile: collapsible inbox chrome for GitLab merge requests",
+      role: "author",
+      source: "feat/gitlab-inbox",
+      hasAttention: true,
+      attentionReason: "failed pipeline",
+      failed: 1,
+      unresolved: 2,
+      mergeReadiness: { state: "blocked", reason: "Pipeline failed" },
+    }),
+    prRow({ iid: 41, title: "Add /tunnel Telegram command", source: "feat/telegram-tunnel", approved: 1 }),
+    prRow({
+      iid: 40,
+      title: "Draft: fix WebGL fallback on integrated GPUs",
+      draft: true,
+      source: "fix/webgl-fallback",
+    }),
+    prRow({
+      iid: 39,
+      title: "Bump dependencies + lockfile",
+      source: "chore/deps",
+      pending: 2,
+      hasConflicts: true,
+      mergeReadiness: { state: "blocked", reason: "Merge conflicts" },
+    }),
+  ];
+
+  const needsAttention = recentlyUpdated.filter((p) => p.hasAttention);
+  const myPullRequests = recentlyUpdated.filter((p) => p.role === "author");
+  const needsMyReview = recentlyUpdated.filter((p) => p.role === "reviewer" && !p.pullRequest.draft);
+
+  const threadComment = (id: string, body: string, resolved: boolean) => ({
+    id,
+    author: "Bob Reviewer",
+    authorUsername: "bob",
+    body,
+    createdAt: HOURS_AGO(3),
+    system: false,
+    resolvable: true,
+    resolved,
+  });
+
+  const summary = recentlyUpdated[0];
+  const detail = {
+    ...summary,
+    pullRequest: {
+      ...summary.pullRequest,
+      body: "Mirrors the Git pane redesign. The actions menu and tab popover collapse on phones.",
+    },
+    headSha: "0123456789abcdef0123456789abcdef01234567",
+    diffRefs: {
+      baseSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      startSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      headSha: "0123456789abcdef0123456789abcdef01234567",
+    },
+    diffRefsPending: false,
+    capabilities: conn.capabilities,
+    threads: [
+      {
+        id: "d1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4",
+        status: "active",
+        isOutdated: false,
+        filePath: "src/components/workspace/InboxPane.vue",
+        side: "right",
+        line: 120,
+        comments: [threadComment("1001", "Please keep the chrome collapsible on narrow widths.", false)],
+        commentKind: "gitlab-discussion",
+        resolvable: true,
+        individualNote: false,
+      },
+      {
+        id: "e1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c5",
+        status: "resolved",
+        isOutdated: true,
+        filePath: "src/styles/review.css",
+        side: "right",
+        line: 12,
+        comments: [threadComment("1002", "Nit: use the shared token.", true)],
+        commentKind: "gitlab-discussion",
+        resolvable: true,
+        individualNote: false,
+      },
+      {
+        id: "f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c6",
+        status: "n/a",
+        isOutdated: false,
+        comments: [{ ...threadComment("1003", "Overall looks good.", false), resolvable: false }],
+        commentKind: "gitlab-overview",
+        resolvable: false,
+        individualNote: true,
+      },
+    ],
+    timeline: [{ id: "2001", author: "Alice Example", body: "added 2 commits", createdAt: HOURS_AGO(5) }],
+    checks: {
+      state: "failure",
+      failedCount: 1,
+      pendingCount: 0,
+      passedCount: 2,
+      items: [
+        {
+          kind: "job",
+          name: "test",
+          state: "failure",
+          rawStatus: "failed",
+          projectId: 77,
+          pipelineId: 900,
+          jobId: 5001,
+          stage: "test",
+        },
+        {
+          kind: "job",
+          name: "build",
+          state: "success",
+          rawStatus: "success",
+          projectId: 77,
+          pipelineId: 900,
+          jobId: 5000,
+          stage: "build",
+        },
+        {
+          kind: "job",
+          name: "lint",
+          state: "success",
+          rawStatus: "success",
+          projectId: 77,
+          pipelineId: 900,
+          jobId: 5002,
+          stage: "test",
+        },
+      ],
+    },
+    diffFiles: [
+      {
+        newPath: "src/components/workspace/InboxPane.vue",
+        oldPath: "src/components/workspace/InboxPane.vue",
+        newFile: false,
+        renamedFile: false,
+        deletedFile: false,
+      },
+      {
+        newPath: "src/styles/review.css",
+        oldPath: "src/styles/review.css",
+        newFile: false,
+        renamedFile: false,
+        deletedFile: false,
+      },
+    ],
+    changedFiles: [
+      { path: "src/components/workspace/InboxPane.vue", changeType: "edit" },
+      { path: "src/styles/review.css", changeType: "edit" },
+    ],
+  };
+
+  return {
+    connections: [conn],
+    inbox: { recentlyUpdated, needsAttention, needsMyReview, myPullRequests },
+    pullRequests: { [detail.prKey]: detail },
+  };
+}
+
 export function injectAzureMocks(payload: AnyRecord | null): AnyRecord | null {
   if (!payload) return payload;
   const next = { ...payload, azureDevops: buildAzureSnapshot() };
@@ -367,9 +609,15 @@ export function injectGitHubMocks(payload: AnyRecord | null): AnyRecord | null {
   return next;
 }
 
+export function injectGitLabMocks(payload: AnyRecord | null): AnyRecord | null {
+  if (!payload) return payload;
+  const next = { ...payload, gitlab: buildGitLabSnapshot() };
+  return next;
+}
+
 export function injectAllMocks(payload: AnyRecord | null): AnyRecord | null {
   if (!payload) return payload;
-  return injectGitHubMocks(injectAzureMocks(payload));
+  return injectGitLabMocks(injectGitHubMocks(injectAzureMocks(payload)));
 }
 
 /**
@@ -390,6 +638,7 @@ export function maybeApplyMockFromUrl(payload: AnyRecord | null): AnyRecord | nu
   if (kind === "clear" || kind === "off") return payload;
   if (kind === "azure" || kind === "azure-rich") return injectAzureMocks(payload);
   if (kind === "github" || kind === "github-rich") return injectGitHubMocks(payload);
+  if (kind === "gitlab" || kind === "gitlab-rich") return injectGitLabMocks(payload);
   if (kind === "both" || kind === "all" || kind === "rich") return injectAllMocks(payload);
   return payload;
 }

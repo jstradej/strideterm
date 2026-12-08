@@ -1869,6 +1869,28 @@ describe("review.start", () => {
     expect(runtime.calls).toContain("startPullRequestReview:github:org/repo#42:default");
   });
 
+  test("review.start for GitLab needs the device to have announced review-provider-gitlab-v1", async () => {
+    // The dispatcher re-reads the device record before executing, so the feature is set on that record.
+    let device = makeDevice({ capabilities: ["review.start"] });
+    const { dispatcher, runtime } = await createFixture({}, null, null, { currentDevice: () => device });
+    const command = makeCommand({
+      type: "review.start",
+      commandId: "review-command-gitlab",
+      payload: { provider: "gitlab", prKey: "conn:42:7" },
+    });
+    const old = await dispatcher.dispatch(command, device);
+    expect(old).toMatchObject({ status: "failed", errorCode: "review-provider-unsupported", data: null });
+    expect(runtime.calls).not.toContain("startPullRequestReview:gitlab:conn:42:7:default");
+    device = makeDevice({ capabilities: ["review.start"], notificationFeatures: ["review-provider-gitlab-v1"] });
+    // A new command id: a failed command id is replayed from the idempotency store, not re-run.
+    const current = await dispatcher.dispatch(
+      { ...command, commandId: "review-command-gitlab-2", idempotencyKey: "idem-gitlab-2" },
+      device,
+    );
+    expect(current).toMatchObject({ status: "succeeded", data: { provider: "gitlab", prKey: "conn:42:7" } });
+    expect(runtime.calls).toContain("startPullRequestReview:gitlab:conn:42:7:default");
+  });
+
   test("a successful terminal replay is returned as launched", async () => {
     const { dispatcher, runtime } = await createFixture();
     runtime.setReviewOutcome({

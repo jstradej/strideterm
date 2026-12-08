@@ -1,6 +1,11 @@
 import { defineAsyncComponent, type Component } from "vue";
 import { jiraViewIdFromTab } from "./jira-view-tabs.js";
 import PaneLoading from "../components/workspace/PaneLoading.vue";
+import {
+  REVIEW_PROVIDERS,
+  providerFromWorkspaceKind,
+  type ReviewWorkspaceKind,
+} from "../../electron/shared/review-providers.js";
 
 // A pane's chunk can take a moment on first open (the Files pane pulls in Monaco); show a spinner rather than an
 // empty panel. The short delay keeps a cached chunk from flashing it.
@@ -19,12 +24,18 @@ const AutomationDashboardPane = lazyPane(() => import("../components/workspace/A
 const TaskDashboardPane = lazyPane(() => import("../components/workspace/TaskDashboardPane.vue"));
 const HeadlessJudgePane = lazyPane(() => import("../components/workspace/HeadlessJudgePane.vue"));
 
+/** The inbox pane of every provider workspace kind; a new kind fails typecheck until it has a pane. */
+const PROVIDER_INBOX_PANES: Record<ReviewWorkspaceKind, unknown> = {
+  azure: InboxPane,
+  github: InboxPane,
+  gitlab: InboxPane,
+};
+
 const PANE_COMPONENTS: Record<string, unknown> = {
   git: GitPane,
   docker: DockerPane,
-  azure: InboxPane,
+  ...PROVIDER_INBOX_PANES,
   review: AzureReviewPane,
-  github: InboxPane,
   jira: JiraInboxPane,
   browser: BrowserPane,
   files: FileManagerPane,
@@ -41,8 +52,14 @@ export function resolvePaneComponent(type: string): unknown {
 export function resolvePaneProps(type: string, viewId: string, workspaceId: string): Record<string, unknown> {
   if (type === "git") return { workspaceId: viewId.replace(/^git:/, "") };
   if (type === "docker") return { workspaceId: viewId.replace(/^docker:/, "") };
-  if (type === "azure") return { workspaceId: viewId.replace(/^azure:/, ""), provider: "azure" };
-  if (type === "github") return { workspaceId: viewId.replace(/^github:/, ""), provider: "github" };
+  const provider = providerFromWorkspaceKind(type);
+  if (provider) {
+    const { viewPrefix, workspaceKind } = REVIEW_PROVIDERS[provider];
+    return {
+      workspaceId: viewId.startsWith(viewPrefix) ? viewId.slice(viewPrefix.length) : viewId,
+      provider: workspaceKind,
+    };
+  }
   if (type === "jira") {
     const jiraViewId = jiraViewIdFromTab(viewId, workspaceId) || "issues";
     return { workspaceId, jiraViewId };

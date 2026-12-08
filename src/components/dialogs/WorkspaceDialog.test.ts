@@ -64,7 +64,7 @@ async function expandPreparation(wrapper: ReturnType<typeof mountDialog>) {
 
 describe("WorkspaceDialog", () => {
   describe("review agent preparation", () => {
-    const parent = (kind: "azure" | "github") => ({
+    const parent = (kind: "azure" | "github" | "gitlab") => ({
       id: "parent-1",
       name: "Parent",
       icon: "AZ",
@@ -332,6 +332,114 @@ describe("WorkspaceDialog", () => {
           ],
         }),
       );
+    });
+
+    test("discovers GitLab projects without project steps and prepares by numeric project id", async () => {
+      const store = useAppStore();
+      store.payload = {
+        appState: {
+          settings: {
+            integrations: {
+              gitlab: { connections: [{ id: "gl-1", label: "GitLab", enabled: true, profileId: "default" }] },
+            },
+          },
+        },
+      } as never;
+      const gitlabQuickFixListRepos = vi
+        .fn()
+        .mockResolvedValue({ repositories: [{ id: 4242, name: "web", fullName: "acme/platform/web" }] });
+      const githubQuickFixListRepos = vi.fn();
+      const onPrepareAgent = vi.fn().mockResolvedValue({ operationId: "op-3" });
+      const wrapper = mountDialog(
+        { workspace: parent("gitlab"), onPrepareAgent },
+        { gitlabQuickFixListRepos, githubQuickFixListRepos },
+      );
+
+      await flushPromises();
+      expect(wrapper.text()).toContain("This workspace is the GitLab parent.");
+      await expandPreparation(wrapper);
+      expect(gitlabQuickFixListRepos).toHaveBeenCalledWith({ connectionId: "gl-1" });
+      expect(githubQuickFixListRepos).not.toHaveBeenCalled();
+      const selects = wrapper.findAllComponents({ name: "CustomSelect" });
+      expect(selects.find((select) => select.props("placeholder") === "Select a project…")).toBeUndefined();
+      await wrapper.get('[data-testid="prepare-review-agent"]').trigger("click");
+      await flushPromises();
+      expect(onPrepareAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selections: [
+            {
+              repositoryName: "acme/platform/web",
+              selection: { provider: "gitlab", connectionId: "gl-1", projectId: "4242", panelId: "agent-panel" },
+            },
+          ],
+        }),
+      );
+    });
+
+    test("GitLab project discovery says when the list is cut short and searches the server, keeping ticked projects", async () => {
+      vi.useFakeTimers();
+      try {
+        const store = useAppStore();
+        store.payload = {
+          appState: {
+            settings: {
+              integrations: {
+                gitlab: { connections: [{ id: "gl-1", label: "GitLab", enabled: true, profileId: "default" }] },
+              },
+            },
+          },
+        } as never;
+        const gitlabQuickFixListRepos = vi.fn().mockResolvedValueOnce({
+          repositories: [
+            { id: 4242, name: "web", fullName: "acme/platform/web" },
+            { id: 4243, name: "api", fullName: "acme/platform/api" },
+          ],
+          partial: true,
+        });
+        const wrapper = mountDialog(
+          { workspace: parent("gitlab"), onPrepareAgent: vi.fn() },
+          { gitlabQuickFixListRepos },
+        );
+        await flushPromises();
+        await expandPreparation(wrapper);
+        expect(wrapper.get('[data-testid="preparation-repos-partial"]').text()).toContain("incomplete");
+
+        await wrapper.get('.review-agent-repository input[value="4242"]').setValue(true);
+        gitlabQuickFixListRepos.mockResolvedValueOnce({
+          repositories: [{ id: 9, name: "ledger", fullName: "acme/ledger" }],
+        });
+        await wrapper.get('[data-testid="preparation-repo-search"]').setValue("ledger");
+        await vi.advanceTimersByTimeAsync(350);
+        await flushPromises();
+        expect(gitlabQuickFixListRepos).toHaveBeenLastCalledWith({ connectionId: "gl-1", search: "ledger" });
+        expect(wrapper.find('[data-testid="preparation-repos-partial"]').exists()).toBe(false);
+        expect(wrapper.findAll(".review-agent-repository").map((row) => row.text())).toEqual([
+          "acme/platform/web",
+          "acme/ledger",
+        ]);
+        expect((wrapper.get('.review-agent-repository input[value="4242"]').element as HTMLInputElement).checked).toBe(
+          true,
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("a workspace linked to a GitLab merge request is labelled with the provider and the MR number", async () => {
+      const wrapper = mountDialog({
+        workspace: {
+          ...parent("azure"),
+          kind: "terminal",
+          review: {
+            prKey: "gl-1:4242:7",
+            provider: "gitlab",
+            repository: { name: "acme/web" },
+            pullRequest: { number: 7, title: "Fix login" },
+          },
+        },
+      });
+      await flushPromises();
+      expect(wrapper.get(".review-link-banner__detail").text()).toBe("GitLab acme/web · MR !7 — Fix login");
     });
 
     test("updates an open agent selector immediately when a Codex command is edited", async () => {

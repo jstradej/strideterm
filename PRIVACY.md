@@ -38,7 +38,7 @@ automatically uploaded to us; optional features can transmit the data described 
 - **Workspaces and settings**: workspace names, project folders, notes, layout, profiles, SSH host
   entries and their key fingerprints, paired phones (name, type, public key, when last seen), and
   Telegram chat identifiers.
-- **Credentials**: access tokens you enter (GitHub, Azure DevOps, Telegram bot), SSH keys, passwords
+- **Credentials**: access tokens you enter (GitHub, Azure DevOps, GitLab, Telegram bot), SSH keys, passwords
   and passphrases, and the app's own device keys and account sign-in token. They are stored in
   `credentials.json`. When available, your operating system's secure storage protects them (Windows
   DPAPI, macOS Keychain, Linux Secret Service). If secure storage is unavailable, the app warns you
@@ -49,7 +49,7 @@ automatically uploaded to us; optional features can transmit the data described 
   common secrets, such as authorization tokens and credential fields. Redaction may not catch every
   sensitive value. When remote access is on, a separate log records each remote request with its
   time, path, result and the IP address of the device that made it.
-- **Activity records**: local databases of recent Git, GitHub, Azure DevOps, Telegram, phone and
+- **Activity records**: local databases of recent Git, GitHub, Azure DevOps, GitLab, Telegram, phone and
   AI-agent permission-approval activity, so you can review what happened. The app prunes records
   older than 30 days at startup; you can delete them earlier in the app.
 - **Pull-request review data**: pull requests, comments and drafts you work on in the review panel,
@@ -129,8 +129,8 @@ handled through service cleanup and the backup handling described below.
 
 These connect to third parties under **their** privacy policies. We do not receive this data.
 
-- **GitHub and Azure DevOps**: the app calls the GitHub or Azure DevOps server you configure with the
-  access token you provide, to show and work with pull requests, pipelines and repositories.
+- **GitHub, Azure DevOps and GitLab**: the app calls the GitHub, Azure DevOps or GitLab server you configure
+  with the access token you provide, to show and work with pull requests, pipelines and repositories.
 - **Telegram**: if you connect a Telegram bot, the app sends it the alerts you choose, and when you
   ask for them, window screenshots and task files. Telegram messages are **not end-to-end encrypted**
   and are processed by Telegram (`api.telegram.org`).
@@ -222,7 +222,7 @@ who has them can try to connect. To report a security problem, see [SECURITY.md]
 
 - **Use the app without an account.** Hosted features stay off until you sign in.
 - **Turn features off** in Settings: the phone integration, the managed relay, remote access, the
-  Cloudflare tunnel, Telegram, GitHub and Azure DevOps connections, and AI agent hooks. Turning a
+  Cloudflare tunnel, Telegram, GitHub, Azure DevOps and GitLab connections, and AI agent hooks. Turning a
   feature off stops future transfers initiated by that feature; data already sent remains subject to
   the retention periods above.
 - **Unpair a phone** in Remote Access → Mobile to revoke its pairing and remove its registered push token.

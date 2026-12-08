@@ -335,6 +335,47 @@ describe("GitPane repo picker", () => {
     ]);
   });
 
+  test("resolves the review provider of the origin remote through the backend and hands it to the PR surface", async () => {
+    const workspaceId = "ws-provider-remote";
+    const appStore = useAppStore();
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      listJiraConnections: vi.fn().mockResolvedValue([]),
+    } as unknown as ReturnType<typeof appStore.getApi>);
+    const lookup = vi
+      .spyOn(appStore, "gitProviderForRemote")
+      .mockResolvedValue({ provider: "gitlab", connectionId: "gl-1" });
+    const wrapper = mountPane(workspaceId, [buildWorkspace({ id: workspaceId })]);
+    await flushPromises();
+    expect(lookup).not.toHaveBeenCalled();
+
+    patchGitSnapshot(workspaceId, { remotes: { origin: "https://gitlab.example.com/acme/web.git" } });
+    await flushPromises();
+    await pickTab(wrapper, "Pull Request");
+
+    expect(lookup).toHaveBeenCalledWith({
+      workspaceId,
+      remoteUrl: "https://gitlab.example.com/acme/web.git",
+    });
+    const tab = wrapper.findComponent({ name: "GitPullRequestTab" });
+    expect(tab.props("reviewProvider")).toBe("gitlab");
+    expect(tab.props("reviewConnectionId")).toBe("gl-1");
+  });
+
+  test("a remote no connection owns leaves the PR surface without a provider", async () => {
+    const workspaceId = "ws-provider-none";
+    const appStore = useAppStore();
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      listJiraConnections: vi.fn().mockResolvedValue([]),
+    } as unknown as ReturnType<typeof appStore.getApi>);
+    vi.spyOn(appStore, "gitProviderForRemote").mockResolvedValue(null);
+    const wrapper = mountPane(workspaceId, [buildWorkspace({ id: workspaceId })]);
+    patchGitSnapshot(workspaceId, { remotes: { origin: "https://example.test/repo.git" } });
+    await flushPromises();
+    await pickTab(wrapper, "Pull Request");
+
+    expect(wrapper.findComponent({ name: "GitPullRequestTab" }).props("reviewProvider")).toBeNull();
+  });
+
   test("exposes the full active repository path and working branch in a focusable details control", async () => {
     const workspaceId = "ws-long-repository-details";
     const wrapper = mountPane(workspaceId, [buildWorkspace({ id: workspaceId })]);

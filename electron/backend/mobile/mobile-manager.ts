@@ -67,7 +67,7 @@ import type { MobileAuditLogEntry, MobileAuditLogFilters, MobileAuditLogStore } 
 import type { MobileCommandDispatcher } from "./mobile-command-dispatch.js";
 import type { MobileNotificationOriginStore } from "./mobile-notification-origin-store.js";
 import type { RelayReason } from "./mobile-relay-protocol.js";
-import { isDeviceUsable, type MobileDeviceStore } from "./mobile-device-store.js";
+import { deviceSupportsReviewProvider, isDeviceUsable, type MobileDeviceStore } from "./mobile-device-store.js";
 import type {
   CreateInvitationOptions,
   MobilePairing,
@@ -1155,6 +1155,8 @@ export class MobileManager extends EventEmitter {
     for (const device of this.deviceStore.listUsableDevices()) {
       if (!device.profileAllowlist.includes(event.profileId)) continue;
       if (!meetsNotificationFilter(device, event)) continue;
+      // A phone that has not announced `review-provider-gitlab-v1` would drop (or mis-label) a GitLab event.
+      if (!deviceSupportsReviewProvider(device, event.provider)) continue;
       await this.sendEventToDevice(device, event);
     }
   }

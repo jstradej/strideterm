@@ -1,0 +1,113 @@
+{
+  "_source": "https://docs.gitlab.com/api/jobs/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "include_retried=true returns older attempts as ordinary jobs; the docs examples show no `retried` field, so none is included. The older attempt of `rspec` (102) is told from its replacement (105) by id.",
+  "data": [
+    {
+      "id": 101,
+      "name": "build",
+      "stage": "build",
+      "status": "success",
+      "allow_failure": false,
+      "failure_reason": null,
+      "created_at": "2026-12-06T09:00:00.000Z",
+      "started_at": "2026-12-06T09:01:00.000Z",
+      "finished_at": "2026-12-06T09:05:00.000Z",
+      "duration": 240.0,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/jobs/101",
+      "ref": "feature/x",
+      "pipeline": {
+        "id": 77,
+        "project_id": 3,
+        "ref": "feature/x",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "running"
+      }
+    },
+    {
+      "id": 102,
+      "name": "rspec",
+      "stage": "test",
+      "status": "failed",
+      "allow_failure": false,
+      "failure_reason": "script_failure",
+      "created_at": "2026-12-06T09:00:00.000Z",
+      "started_at": "2026-12-06T09:01:00.000Z",
+      "finished_at": "2026-12-06T09:05:00.000Z",
+      "duration": 240.0,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/jobs/102",
+      "ref": "feature/x",
+      "pipeline": {
+        "id": 77,
+        "project_id": 3,
+        "ref": "feature/x",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "running"
+      }
+    },
+    {
+      "id": 103,
+      "name": "lint",
+      "stage": "test",
+      "status": "failed",
+      "allow_failure": true,
+      "failure_reason": "script_failure",
+      "created_at": "2026-12-06T09:00:00.000Z",
+      "started_at": "2026-12-06T09:01:00.000Z",
+      "finished_at": "2026-12-06T09:05:00.000Z",
+      "duration": 240.0,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/jobs/103",
+      "ref": "feature/x",
+      "pipeline": {
+        "id": 77,
+        "project_id": 3,
+        "ref": "feature/x",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "running"
+      }
+    },
+    {
+      "id": 104,
+      "name": "deploy",
+      "stage": "deploy",
+      "status": "manual",
+      "allow_failure": false,
+      "failure_reason": null,
+      "created_at": "2026-12-06T09:00:00.000Z",
+      "started_at": "2026-12-06T09:01:00.000Z",
+      "finished_at": "2026-12-06T09:05:00.000Z",
+      "duration": 240.0,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/jobs/104",
+      "ref": "feature/x",
+      "pipeline": {
+        "id": 77,
+        "project_id": 3,
+        "ref": "feature/x",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "running"
+      }
+    },
+    {
+      "id": 105,
+      "name": "rspec",
+      "stage": "test",
+      "status": "success",
+      "allow_failure": false,
+      "failure_reason": null,
+      "created_at": "2026-12-06T09:00:00.000Z",
+      "started_at": "2026-12-06T09:01:00.000Z",
+      "finished_at": "2026-12-06T09:05:00.000Z",
+      "duration": 240.0,
+      "web_url": "https://gitlab.example.com/group/sub/project/-/jobs/105",
+      "ref": "feature/x",
+      "pipeline": {
+        "id": 77,
+        "project_id": 3,
+        "ref": "feature/x",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "running"
+      }
+    }
+  ]
+}

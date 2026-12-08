@@ -780,6 +780,18 @@
   --item-tint: rgba(35, 134, 54, 0.12);
 }
 
+/* GitLab orange: the same value as REVIEW_PROVIDERS.gitlab.color. */
+:root {
+  --review-gitlab: #fc6d26;
+}
+.notification-item--review-gitlab {
+  border-left-color: var(--review-gitlab);
+  --item-tint: color-mix(in srgb, var(--review-gitlab) 6%, transparent);
+}
+.notification-item--review-gitlab:hover {
+  --item-tint: color-mix(in srgb, var(--review-gitlab) 12%, transparent);
+}
+
 .notification-item__provider-badge {
   display: inline-flex;
   align-items: center;
@@ -810,6 +822,9 @@
 }
 .notification-toast--review-github {
   border-left-color: #238636;
+}
+.notification-toast--review-gitlab {
+  border-left-color: var(--review-gitlab);
 }
 .notification-toast__pr-icon {
   width: 16px;

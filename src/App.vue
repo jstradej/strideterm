@@ -41,7 +41,7 @@
           <button
             type="button"
             class="sidebar__icon-btn sidebar__icon-btn--primary"
-            title="Open the New Workspace picker — pick an empty workspace, an Agent Task Runner, or one of the installed plugin templates (Azure DevOps, GitHub, Docker, System Monitor)."
+            title="Open the New Workspace picker — pick an empty workspace, an Agent Task Runner, or one of the installed plugin templates (Azure DevOps, GitHub, GitLab, Docker, System Monitor)."
             @click="store.openNewWorkspaceFlow()"
           >
             +
@@ -433,6 +433,7 @@ import { useSshStore } from "./stores/ssh.js";
 import { useSandboxRequestsStore } from "./stores/sandbox-requests.js";
 import { useReviewTrustStore } from "./stores/review-trust.js";
 import { activateReviewCommentQuery, parseReviewCommentQuery } from "./app/review-comment-query.js";
+import { openQuickFixWizardForKind } from "./app/review-provider-actions.js";
 
 const api = inject(apiKey);
 const store = useAppStore();
@@ -739,9 +740,7 @@ function onEditWorkspace(workspaceId: string): void {
 }
 
 function onToolbarQuickFix(): void {
-  const ws = store.activeWorkspace;
-  if (ws?.kind === "github") store.openGitHubQuickFixWizard();
-  else store.openQuickFixWizard();
+  openQuickFixWizardForKind(store, store.activeWorkspace?.kind);
 }
 
 function onToolbarCreateWorktree(): void {

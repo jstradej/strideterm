@@ -69,6 +69,40 @@ describe("buildExternalNotificationEvent", () => {
     ).not.toHaveProperty("issueKey");
   });
 
+  test("keeps a GitLab discussion note target (discussionId + noteId) only for the gitlab provider", () => {
+    const base = {
+      eventId: "gl-event",
+      profileId: "default",
+      workspaceId: "ws",
+      kind: "review",
+      title: "t",
+      connectionId: "c",
+      prKey: "c:42:7",
+      reviewWorkspaceId: "review-ws",
+    };
+    const target = { kind: "gitlab-discussion-note", discussionId: "a1b2", noteId: "55" } as const;
+    expect(
+      buildExternalNotificationEvent({ ...base, provider: "gitlab", commentTarget: target }).commentTarget,
+    ).toEqual(target);
+    expect(
+      buildExternalNotificationEvent({ ...base, provider: "github", commentTarget: target }).commentTarget,
+    ).toBeUndefined();
+    expect(
+      buildExternalNotificationEvent({
+        ...base,
+        provider: "gitlab",
+        commentTarget: { kind: "gitlab-discussion-note", discussionId: "", noteId: "55" },
+      }).commentTarget,
+    ).toBeUndefined();
+    expect(
+      buildExternalNotificationEvent({
+        ...base,
+        provider: "gitlab",
+        commentTarget: { kind: "github-issue-comment", commentId: "1" },
+      }).commentTarget,
+    ).toBeUndefined();
+  });
+
   test("waiting alerts are high priority with reply actions", () => {
     const event = buildExternalNotificationEvent({
       eventId: "evt-1",

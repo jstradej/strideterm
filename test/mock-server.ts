@@ -150,6 +150,8 @@ export interface MockServerHandle {
   terminalInputs: Array<{ sessionId: string; data: string; pointerArrival?: string }>;
   /** Every `terminal:submit` WS message (text + Enter as one operation), in arrival order. */
   terminalSubmits: Array<{ sessionId: string; text: string }>;
+  /** Every `POST /api/review-git/start` body (refresh, push-and-publish, submit-review, ...), in arrival order. */
+  reviewGitStarts: Array<Record<string, unknown>>;
   close(): Promise<void>;
 }
 
@@ -160,6 +162,7 @@ export async function startMockServer({
   delayApiStateMs = 0,
   terminalOutput = {},
   patchState,
+  reviewGitResult,
 }: {
   fixture?: string;
   port?: number;
@@ -181,6 +184,12 @@ export async function startMockServer({
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: fixture JSON is untyped server state blob
   patchState?: (_payload: any) => void;
+  /**
+   * Outcome of a review Git operation started through `POST /api/review-git/start`, like the runtime's one-event
+   * contract: the route answers `{ operationId }` at once and a `review-git:operation` WS event carries the result
+   * (or `{ error }` for a failed operation). Without it the operation succeeds with an empty result.
+   */
+  reviewGitResult?: (_start: Record<string, unknown>) => { result: unknown } | { error: string };
 } = {}): Promise<MockServerHandle> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: fixture JSON is untyped server state blob
   const payload: any = JSON.parse(JSON.stringify(loadFixture(fixture)));
@@ -201,6 +210,7 @@ export async function startMockServer({
   const sockets = new Set<WebSocket>();
   const terminalInputs: Array<{ sessionId: string; data: string; pointerArrival?: string }> = [];
   const terminalSubmits: Array<{ sessionId: string; text: string }> = [];
+  const reviewGitStarts: Array<Record<string, unknown>> = [];
   // Per-socket detail interests (resource keys the client's mounted panes render)
   // so state broadcasts can push resource:invalidate the same way remote-server
   // does. Keyed by the WebSocket instance.
@@ -274,6 +284,8 @@ export async function startMockServer({
         return "azure-inbox";
       case "/api/github/inbox":
         return "github-inbox";
+      case "/api/gitlab/inbox":
+        return "gitlab-inbox";
       case "/api/git/workspace-detail": {
         const id = u.searchParams.get("workspaceId");
         return id ? `git:${id}` : null;
@@ -285,6 +297,15 @@ export async function startMockServer({
       case "/api/github/pull-request-detail": {
         const k = u.searchParams.get("prKey");
         return k ? `github-pr:${k}` : null;
+      }
+      case "/api/gitlab/pull-request-detail": {
+        const k = u.searchParams.get("prKey");
+        return k ? `gitlab-pr:${k}` : null;
+      }
+      // Authorised like the PR detail (prKey + profile); answered below from the fixture, not from the payload.
+      case "/api/gitlab/job-log": {
+        const k = u.searchParams.get("prKey");
+        return k && /^\d+$/.test(u.searchParams.get("jobId") || "") ? `gitlab-pr:${k}` : null;
       }
       case "/api/review-bridge/pull-request": {
         const k = u.searchParams.get("prKey");
@@ -348,6 +369,29 @@ export async function startMockServer({
           res.end(JSON.stringify({ error: "Resource is not in your active profile" }));
           return;
         }
+        if (url.pathname === "/api/gitlab/job-log") {
+          // A fixture may carry `gitlabJobLogs: { "<prKey>#<jobId>": "<text>" }`; otherwise a stable stub.
+          const prKey = url.searchParams.get("prKey") || "";
+          const jobId = Number(url.searchParams.get("jobId"));
+          const logs = ((payload as { gitlabJobLogs?: Record<string, string> }).gitlabJobLogs || {}) as Record<
+            string,
+            string
+          >;
+          const text = logs[`${prKey}#${jobId}`] ?? `Running job ${jobId} (mock)\nDone.\n`;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              prKey,
+              jobId,
+              projectId: Number(prKey.split(":").at(-2)) || 0,
+              text,
+              truncated: false,
+              totalBytes: Buffer.byteLength(text),
+              webUrl: "",
+            }),
+          );
+          return;
+        }
         const detail = buildResourceDetail(payload, profileId, resourceKey);
         res.writeHead(detail ? 200 : 404, { "Content-Type": "application/json" });
         res.end(JSON.stringify(detail ?? { error: "Resource not available yet" }));
@@ -367,6 +411,79 @@ export async function startMockServer({
       req.on("end", () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: fixture JSON is untyped server state blob
         const body: any = raw ? JSON.parse(raw) : {};
+
+        // Review Git operations answer at once with an operation id; the outcome travels as a WS event.
+        if (url.pathname === "/api/review-git/start") {
+          reviewGitStarts.push(body);
+          const operationId = `mock-op-${reviewGitStarts.length}`;
+          const outcome = reviewGitResult?.(body) ?? { result: {} };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ operationId }));
+          const now = new Date().toISOString();
+          const event = {
+            operationId,
+            profileId,
+            workspaceId: String(body.workspaceId || "mock-workspace"),
+            kind: String(body.kind || "refresh"),
+            source: "ui",
+            state: "error" in outcome ? "failed" : "succeeded",
+            startedAt: now,
+            finishedAt: now,
+            ...("error" in outcome ? { error: outcome.error } : { result: outcome.result }),
+          };
+          setTimeout(() => {
+            for (const ws of sockets) {
+              if (ws.readyState === WebSocket.OPEN)
+                ws.send(JSON.stringify({ type: "review-git:operation", payload: event }));
+            }
+          }, 20);
+          return;
+        }
+
+        // Provider audit logs (Activity Log tab). A fixture may carry `__auditEntries`; stats are derived from them.
+        if (url.pathname.endsWith("/audit-log/query") || url.pathname.endsWith("/audit-log/stats")) {
+          const entries: Array<{ success?: boolean; category?: string; durationMs?: number }> =
+            payload.__auditEntries || [];
+          res.writeHead(200, { "Content-Type": "application/json" });
+          if (url.pathname.endsWith("/query")) {
+            res.end(JSON.stringify({ entries, total: entries.length }));
+            return;
+          }
+          const ok = entries.filter((e) => e.success !== false).length;
+          res.end(
+            JSON.stringify({
+              total: entries.length,
+              successCount: ok,
+              errorCount: entries.length - ok,
+              readCount: entries.filter((e) => e.category === "read").length,
+              writeCount: entries.filter((e) => e.category === "write").length,
+              avgDurationMs: entries.length
+                ? Math.round(entries.reduce((sum, e) => sum + (e.durationMs || 0), 0) / entries.length)
+                : 0,
+            }),
+          );
+          return;
+        }
+
+        // GitLab Quick Fix pickers. A fixture may carry `__gitlabQuickFix: { repositories, branches, partial }`; the
+        // project list is searched on the "server" (`search`) and reports `partial` until a search narrows it.
+        if (
+          url.pathname === "/api/gitlab/quickfix/list-repos" ||
+          url.pathname === "/api/gitlab/quickfix/list-branches"
+        ) {
+          const cfg = payload.__gitlabQuickFix || {};
+          res.writeHead(200, { "Content-Type": "application/json" });
+          if (url.pathname.endsWith("list-branches")) {
+            res.end(JSON.stringify({ branches: cfg.branches || ["main"] }));
+            return;
+          }
+          const search = String(body.search || "").toLowerCase();
+          const repositories = (cfg.repositories || []).filter(
+            (repo: { fullName: string }) => !search || repo.fullName.toLowerCase().includes(search),
+          );
+          res.end(JSON.stringify({ repositories, ...(cfg.partial && !search ? { partial: true } : {}) }));
+          return;
+        }
 
         // Workspace activation — switch active workspace and rebuild workspace view
         if (url.pathname.endsWith("/workspace/activate") || url.pathname.endsWith("/project/activate")) {
@@ -824,6 +941,7 @@ export async function startMockServer({
     browserUrl: `http://127.0.0.1:${actualPort}/?token=${TOKEN}`,
     terminalInputs,
     terminalSubmits,
+    reviewGitStarts,
     async close() {
       for (const ws of wss.clients) ws.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));

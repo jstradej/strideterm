@@ -4,10 +4,11 @@ import { useAppStore } from "../stores/app.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { fireNotificationAlert } from "./useNotificationSound.js";
 import { resolveEventProfileId } from "./useNotificationProfileScope.js";
+import { REVIEW_PROVIDER_IDS, REVIEW_PROVIDERS } from "../../electron/shared/review-providers.js";
 import { reviewNotificationText } from "../lib/review-notification-text.js";
 
 /**
- * Bridges backend `reviewActivity` deltas (emitted by Azure/GitHub sync) into
+ * Bridges backend `reviewActivity` deltas (emitted by Azure/GitHub/GitLab sync) into
  * the notification store so the user gets a notification-center entry and a
  * toast when a PR gets a new comment, review, push, etc.
  *
@@ -163,19 +164,17 @@ export function useReviewNotifications(latestToastRef: Ref<any> | null = null) {
     }
   }
 
-  watch(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    () => [(appStore.payload?.azureDevops as any)?.reviewActivity, appStore.activeProfile?.id],
-    ([events]) => processEvents(events || [], "azure-devops"),
-    { deep: false, immediate: true },
-  );
-
-  watch(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    () => [(appStore.payload?.github as any)?.reviewActivity, appStore.activeProfile?.id],
-    ([events]) => processEvents(events || [], "github"),
-    { deep: false, immediate: true },
-  );
+  for (const provider of REVIEW_PROVIDER_IDS) {
+    watch(
+      () => [
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (appStore.payload as any)?.[REVIEW_PROVIDERS[provider].payloadKey]?.reviewActivity,
+        appStore.activeProfile?.id,
+      ],
+      ([events]) => processEvents(events || [], provider),
+      { deep: false, immediate: true },
+    );
+  }
 }
 
 function loadSeenEventIds(): string[] {

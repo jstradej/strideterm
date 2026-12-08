@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { createHash } from "node:crypto";
 
 /**
  * Shared ETag-caching JSON HTTP client, factored out of azure-devops-api.ts
@@ -28,6 +29,8 @@ export interface EtagJsonAuditEntry {
   success: boolean;
   durationMs: number;
   errorMessage?: string;
+  /** Only set when the client is configured with `requestIdHeader` and the response carried that header. */
+  requestId?: string;
 }
 
 export type EtagJsonAuditLogger = (entry: EtagJsonAuditEntry) => void;
@@ -35,6 +38,24 @@ export type EtagJsonAuditLogger = (entry: EtagJsonAuditEntry) => void;
 interface EtagCacheEntry {
   etag: string;
   data: unknown;
+  headers: Headers;
+}
+
+/** What `requestJsonWithMeta` returns: the parsed body plus the response status and headers (pagination, rate limits). */
+export interface EtagJsonResponse {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: provider JSON is open-ended
+  data: any;
+  status: number;
+  headers: Headers;
+}
+
+/** Every response the client receives (also errors and 304), before it is interpreted. */
+export interface EtagJsonResponseInfo<TOptions> {
+  method: string;
+  url: string;
+  status: number;
+  headers: Headers;
+  options: TOptions;
 }
 
 /** Shape every provider's request-options type must satisfy. */
@@ -57,6 +78,19 @@ export interface EtagJsonClientConfig<TOptions extends EtagJsonRequestOptions> {
   treatNoContentAsNull?: boolean;
   auditLogger?: EtagJsonAuditLogger;
   maxCacheSize?: number;
+  /**
+   * Identity the ETag cache entry belongs to (connection id + token generation, ...). The cache key is
+   * `${scope}\n${url}`, so two connections (or two tokens) that read the same URL never replay each
+   * other's cached body. Optional: without it the scope is a hash of the request's `Authorization`
+   * header, which keeps the old providers token-scoped without any change on their side.
+   */
+  cacheScope?(options: TOptions): string;
+  /** Called with the status and headers of every response. Must not throw (a throw is swallowed). */
+  onResponse?(info: EtagJsonResponseInfo<TOptions>): void;
+  /** Build the error thrown for a non-2xx/304 response. Default: `new Error("${errorPrefix} request failed (...)")`. */
+  createError?(info: EtagJsonResponseInfo<TOptions> & { message: string }): Error;
+  /** Response header whose value is copied to the audit entry as `requestId`. */
+  requestIdHeader?: string;
 }
 
 const MAX_HTML_ERROR_TEXT_LENGTH = 500;
@@ -87,6 +121,11 @@ function htmlToText(html: string): string {
     : text;
 }
 
+/** Short, non-reversible tag of a secret-bearing header value; keeps tokens out of cache keys. */
+function fingerprint(value: string): string {
+  return createHash("sha256").update(value).digest("hex").slice(0, 16);
+}
+
 export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
   fetchImpl: typeof globalThis.fetch,
   config: EtagJsonClientConfig<TOptions>,
@@ -99,6 +138,10 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
     treatNoContentAsNull = false,
     auditLogger,
     maxCacheSize = 200,
+    cacheScope,
+    onResponse,
+    createError,
+    requestIdHeader,
   } = config;
 
   const etagCache = new Map<string, EtagCacheEntry>();
@@ -122,25 +165,42 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
     return message;
   }
 
-  // MIGRATION-EXEMPT: mirrors github-api.ts's pre-refactor Promise<any> — GitHub's
-  // higher-level methods read response properties (e.g. `result?.items`) without a
-  // cast, so this can't be narrowed to `unknown` without touching every call site.
-  async function requestJson(
+  function notifyResponse(info: EtagJsonResponseInfo<TOptions>): void {
+    if (!onResponse) return;
+    try {
+      onResponse(info);
+    } catch {}
+  }
+
+  function readHeader(response: Response, name: string): string | undefined {
+    return typeof response.headers?.get === "function" ? response.headers.get(name) || undefined : undefined;
+  }
+
+  async function requestJsonWithMeta(
     url: string,
     options: TOptions = {} as TOptions,
     allowStaleRetry = true,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ): Promise<any> {
+  ): Promise<EtagJsonResponse> {
     const startTime = Date.now();
     const method = options.method || "GET";
     let statusCode = 0;
+    let requestId: string | undefined;
 
     const requestHeaders = buildJsonHeaders(options);
+
+    // The cache key carries the identity the entry was fetched for, so another connection or token that
+    // reads the same URL can neither receive this body on a 304 nor reuse this ETag.
+    let cacheKey = url;
+    if (method === "GET") {
+      const authorization = Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === "authorization");
+      const scope = cacheScope ? cacheScope(options) : authorization ? fingerprint(authorization[1]) : "";
+      if (scope) cacheKey = `${scope}\n${url}`;
+    }
 
     // Add ETag/If-None-Match for GET requests (only when cached data exists to fall back to)
     let cached: EtagCacheEntry | undefined;
     if (method === "GET") {
-      cached = etagCache.get(url);
+      cached = etagCache.get(cacheKey);
       if (cached?.etag && cached?.data) {
         requestHeaders["If-None-Match"] = cached.etag;
       }
@@ -154,12 +214,14 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
       });
 
       statusCode = response.status;
+      if (requestIdHeader) requestId = readHeader(response, requestIdHeader);
+      notifyResponse({ method, url, status: response.status, headers: response.headers, options });
 
       // Return cached response on 304 Not Modified
       if (response.status === 304 && method === "GET") {
         if (cached?.data) {
-          logAudit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime });
-          return cached.data;
+          logAudit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime, requestId });
+          return { data: cached.data, status: 304, headers: cached.headers };
         }
 
         // The cache entry was evicted (LRU eviction under concurrent requests)
@@ -167,20 +229,23 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
         // nothing to return. Re-issue the same request once without
         // If-None-Match to force a full response with a real body.
         if (allowStaleRetry) {
-          logAudit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime });
-          return requestJson(url, options, false);
+          logAudit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime, requestId });
+          return requestJsonWithMeta(url, options, false);
         }
       }
 
       if (!response.ok && response.status !== 304) {
         const message = await parseErrorMessage(response);
-        throw new Error(`${errorPrefix} request failed (${response.status}): ${message}`);
+        throw (
+          createError?.({ method, url, status: response.status, headers: response.headers, options, message }) ??
+          new Error(`${errorPrefix} request failed (${response.status}): ${message}`)
+        );
       }
 
       // Some endpoints (GitHub) return 204 No Content
       if (treatNoContentAsNull && response.status === 204) {
-        logAudit({ method, url, statusCode, success: true, durationMs: Date.now() - startTime });
-        return null;
+        logAudit({ method, url, statusCode, success: true, durationMs: Date.now() - startTime, requestId });
+        return { data: null, status: response.status, headers: response.headers };
       }
 
       const data = await response.json();
@@ -194,12 +259,12 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
             const firstKey = etagCache.keys().next().value;
             etagCache.delete(firstKey!);
           }
-          etagCache.set(url, { etag, data });
+          etagCache.set(cacheKey, { etag, data, headers: response.headers });
         }
       }
 
-      logAudit({ method, url, statusCode, success: true, durationMs: Date.now() - startTime });
-      return data;
+      logAudit({ method, url, statusCode, success: true, durationMs: Date.now() - startTime, requestId });
+      return { data, status: response.status, headers: response.headers };
     } catch (err) {
       logAudit({
         method,
@@ -208,9 +273,18 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
         success: false,
         errorMessage: (err as Error).message,
         durationMs: Date.now() - startTime,
+        requestId,
       });
       throw err;
     }
+  }
+
+  // MIGRATION-EXEMPT: mirrors github-api.ts's pre-refactor Promise<any> — GitHub's
+  // higher-level methods read response properties (e.g. `result?.items`) without a
+  // cast, so this can't be narrowed to `unknown` without touching every call site.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function requestJson(url: string, options: TOptions = {} as TOptions): Promise<any> {
+    return (await requestJsonWithMeta(url, options)).data;
   }
 
   // Plain-text fetch (e.g. Azure build logs). Audited like requestJson, but no
@@ -245,5 +319,5 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
     }
   }
 
-  return { requestJson, requestText };
+  return { requestJson, requestJsonWithMeta, requestText };
 }

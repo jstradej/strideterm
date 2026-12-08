@@ -325,12 +325,20 @@ export type JiraUiApi = {
     owner: string;
     repo: string;
   }) => Promise<{ branches?: string[] }>;
+  gitlabQuickFixListRepos?: (_payload: { connectionId: string; search?: string }) => Promise<{
+    repositories?: TaskRepo[];
+    /** Set by the backend when the project list was cut short; read defensively (`=== true`). */
+    partial?: boolean;
+  }>;
+  gitlabQuickFixListBranches?: (_payload: { connectionId: string; projectId: string }) => Promise<{
+    branches?: string[];
+  }>;
 };
 
 export type JiraIssueRef = { provider: "jira"; connectionId: string; issueId: string; issueKey: string };
 
 export type JiraRepoBindingPreference = {
-  provider: "azure" | "github";
+  provider: "azure" | "github" | "gitlab";
   connectionId: string;
   repoId: string;
   projectId?: string;

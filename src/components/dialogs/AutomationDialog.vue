@@ -195,7 +195,7 @@
                 ><span>Repositories (comma separated)</span
                 ><input
                   v-model="repositories"
-                  title="Exact repository names, including case. For GitHub use owner/repository. Separate names with commas; blank matches all. Wildcards are not supported." /></label
+                  title="Exact repository names, including case. For GitHub use owner/repository; for GitLab use group/project. Separate names with commas; blank matches all. Wildcards are not supported." /></label
               ><label
                 ><span>Role</span
                 ><CustomSelect
@@ -513,6 +513,7 @@ const intervalUnitOptions = [
 const sourceOptions = [
   { value: "github", label: "GitHub" },
   { value: "azure-devops", label: "Azure DevOps" },
+  { value: "gitlab", label: "GitLab" },
   { value: "jira", label: "Jira" },
 ];
 const roleOptions = [

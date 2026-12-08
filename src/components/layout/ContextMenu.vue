@@ -282,8 +282,7 @@ import type { PanelLaunch } from "../../../electron/shared/types/state.js";
 import {
   isGitViewId,
   isDockerViewId,
-  isAzureViewId,
-  isGitHubViewId,
+  isReviewProviderViewId,
   isJiraViewId,
   isReviewViewId,
   isFilesViewId,
@@ -292,6 +291,14 @@ import {
   isTaskDashboardViewId,
   isAutomationDashboardViewId,
 } from "../../app/helpers.js";
+import {
+  isProviderInboxKind,
+  providerFromViewId,
+  providerFromWorkspaceKind,
+  REVIEW_PROVIDERS,
+  reviewProviderInfo,
+  type ReviewWorkspaceKind,
+} from "../../../electron/shared/review-providers.js";
 import { jiraViewIdFromTab } from "../../app/jira-view-tabs.js";
 import { tabSessionId } from "../../app/selectors.js";
 
@@ -310,8 +317,7 @@ const isTerminal = computed(() => {
   return (
     !isGitViewId(id) &&
     !isDockerViewId(id) &&
-    !isAzureViewId(id) &&
-    !isGitHubViewId(id) &&
+    !isReviewProviderViewId(id) &&
     !isJiraViewId(id) &&
     !isReviewViewId(id) &&
     !isFilesViewId(id) &&
@@ -387,13 +393,14 @@ const canClose = computed(() => (currentTab.value ? currentTab.value.closable !=
 const refreshKind = computed(() => {
   const id = viewId.value;
   if (isDockerViewId(id)) return "docker";
-  if (isAzureViewId(id)) return "azure";
-  if (isGitHubViewId(id)) return "github";
+  const viewProvider = providerFromViewId(id);
+  if (viewProvider) return REVIEW_PROVIDERS[viewProvider].workspaceKind;
   if (isJiraViewId(id)) return "jira";
   if (isReviewViewId(id)) {
     const wsId = id.replace(/^review:/, "");
     const ws = store.payload?.appState?.workspaces?.find((w) => w.id === wsId);
-    return ws?.review?.provider === "github" ? "github" : "azure";
+    // An unknown provider has nothing to refresh; never fall back to Azure.
+    return reviewProviderInfo(ws?.review?.provider)?.workspaceKind || "";
   }
   return "";
 });
@@ -412,11 +419,11 @@ const reviewDetachWorkspaceId = computed(() => {
 const refreshLabel = computed(() => {
   const labels: Record<string, string> = {
     docker: "Docker",
-    azure: "Azure DevOps",
-    github: "GitHub",
     jira: "Jira",
   };
-  return labels[refreshKind.value] || "";
+  const kind = refreshKind.value;
+  const provider = providerFromWorkspaceKind(kind);
+  return (provider && REVIEW_PROVIDERS[provider].label) || labels[kind] || "";
 });
 
 // "Add companion agent…" — only for a real, addressable terminal panel that
@@ -718,14 +725,20 @@ function onClose() {
   store.closeTab(id);
 }
 
-function onRefresh() {
+async function onRefresh() {
   const kind = refreshKind.value;
   const id = viewId.value;
   store.hideContextMenu();
   if (kind === "docker") store.refreshDocker();
-  else if (kind === "azure") store.refreshAzure();
-  else if (kind === "github") store.refreshGitHub();
-  else if (kind === "jira") {
+  else if (isProviderInboxKind(kind)) {
+    const refreshByKind: Record<ReviewWorkspaceKind, () => Promise<unknown>> = {
+      azure: store.refreshAzure,
+      github: store.refreshGitHub,
+      gitlab: store.refreshGitLab,
+    };
+    const refresh = refreshByKind[kind];
+    await useNotificationStore().runWithToast("Refresh failed", () => refresh());
+  } else if (kind === "jira") {
     const workspaceId = store.myActiveWorkspaceId;
     const jiraViewId = jiraViewIdFromTab(id, workspaceId);
     const api = store.getApi();

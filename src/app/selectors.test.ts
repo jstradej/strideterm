@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   collectRunningAgents,
   collectSupervisedAgents,
@@ -288,6 +288,72 @@ describe("workspace selectors", () => {
     ]);
   });
 
+  test("returns a GitLab inbox tab for gitlab workspaces, scoped to the workspace's profile connections", () => {
+    const tabs = getWorkspaceTabs({
+      workspace: {
+        workspace: { id: "gl-1", kind: "gitlab", profileId: "p1", panels: [] } as unknown as WorkspaceState,
+        sessions: [],
+      },
+      payload: {
+        gitlab: {
+          connections: [
+            { id: "mine", profileId: "p1" },
+            { id: "theirs", profileId: "p2" },
+          ],
+          inbox: {
+            needsMyReview: [
+              { prKey: "mine:7:1", connectionId: "mine" },
+              { prKey: "theirs:8:2", connectionId: "theirs" },
+            ],
+            needsAttention: [],
+          },
+        },
+      } as unknown as StatePayload,
+      hiddenViewIds: new Set(),
+      isContainerRunning: () => false,
+    });
+
+    expect(tabs).toEqual([
+      expect.objectContaining({ id: "gitlab:gl-1", type: "gitlab", title: "GitLab", status: "1 reviews waiting" }),
+    ]);
+  });
+
+  test("builds the GitLab tab from the inbox accessor with the workspace kind, and tolerates a payload without gitlab", () => {
+    const providerInbox = vi.fn(() => ({ inbox: { needsMyReview: [], needsAttention: [] }, connections: [] }));
+    const base = {
+      workspace: {
+        workspace: { id: "gl-1", kind: "gitlab", panels: [] } as unknown as WorkspaceState,
+        sessions: [],
+      },
+      hiddenViewIds: new Set<string>(),
+      isContainerRunning: () => false,
+    };
+    const viaAccessor = getWorkspaceTabs({ ...base, payload: {} as StatePayload, accessors: { providerInbox } });
+    expect(providerInbox).toHaveBeenCalledWith("gitlab");
+    expect(viaAccessor[0]).toMatchObject({ id: "gitlab:gl-1", status: "0 reviews waiting" });
+    // An older host sends no `gitlab` key: still a tab, no throw.
+    expect(getWorkspaceTabs({ ...base, payload: {} as StatePayload })[0]).toMatchObject({ id: "gitlab:gl-1" });
+  });
+
+  test("names GitLab review tabs after merge requests and never falls back to Azure for an unknown provider", () => {
+    const tabsFor = (review: Record<string, unknown>, quickfix?: unknown) =>
+      getWorkspaceTabs({
+        workspace: {
+          workspace: { id: "r1", kind: "terminal", review, quickfix, panels: [] } as unknown as WorkspaceState,
+          sessions: [],
+        },
+        payload: { git: { workspaces: {} } } as unknown as StatePayload,
+        hiddenViewIds: new Set(),
+        isContainerRunning: () => false,
+      });
+    expect(tabsFor({ provider: "gitlab" })[0]).toMatchObject({ id: "review:r1", status: "GitLab review" });
+    expect(tabsFor({ provider: "gitlab" }, { baseBranch: "main" })[0]).toMatchObject({
+      title: "Merge request",
+      status: "No MR yet",
+    });
+    expect(tabsFor({ provider: "bitbucket" }).some((tab) => tab.id === "review:r1")).toBe(false);
+  });
+
   test("names the tab of a quickfix without a pull request after what it is for", () => {
     const tabFor = (review: Record<string, unknown>) =>
       getWorkspaceTabs({
@@ -406,8 +472,6 @@ describe("workspace selectors", () => {
       {
         isGitViewId: () => false,
         isDockerViewId: () => false,
-        isAzureViewId: (value) => String(value).startsWith("azure:"),
-        isGitHubViewId: (value) => String(value).startsWith("github:"),
         isReviewViewId: (value) => String(value).startsWith("review:"),
       },
     );

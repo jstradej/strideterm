@@ -144,3 +144,64 @@ describe("githubCreatePullRequest — a quickfix branch becomes a review workspa
     expect(promoted.review.sourceBaselineSha).toBeUndefined();
   });
 });
+
+describe("GitHub handlers refuse a GitLab prKey (older client against a GitLab-aware host)", () => {
+  const GITLAB_KEY = "gl-conn:42:7";
+  const message = "Tento klient nezná GitLab, aktualizuj ho";
+
+  function makeHandlers() {
+    const github = {
+      markPullRequestSeen: vi.fn(async () => {}),
+      addPullRequestComment: vi.fn(async () => {}),
+      submitPullRequestReview: vi.fn(async () => {}),
+      rerunCheck: vi.fn(async () => {}),
+      openReviewWorkspace: vi.fn(async () => ({})),
+    };
+    const handlers = createGitHubHandlers({
+      github,
+      getState: () => ({ settings: { integrations: { gitlab: { connections: [{ id: "gl-conn" }] } } } }),
+      getPayload: () => ({}),
+      getViewerProfileId: () => null,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    return { handlers, github };
+  }
+
+  test.each([
+    ["mark seen", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.markGitHubPullRequestSeen(GITLAB_KEY)],
+    ["comment", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.commentGitHubPullRequest({ prKey: GITLAB_KEY })],
+    [
+      "review",
+      (h: ReturnType<typeof makeHandlers>["handlers"]) => h.submitGitHubPullRequestReview({ prKey: GITLAB_KEY }),
+    ],
+    ["rerun", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.rerunGitHubCheck(GITLAB_KEY, {})],
+    ["open", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.openGitHubPullRequest({ prKey: GITLAB_KEY })],
+  ])("%s is refused before any provider call", async (_name, call) => {
+    const { handlers, github } = makeHandlers();
+    await expect(call(handlers)).rejects.toThrow(message);
+    for (const fn of Object.values(github)) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("githubListRemoteBranches — connection from the payload", () => {
+  test("a plain workspace uses the connection the renderer matched from the remote", async () => {
+    const listRemoteBranches = vi.fn(async () => ["main"]);
+    const handlers = createGitHubHandlers({
+      getState: () => ({ workspaces: [] }),
+      github: { listRemoteBranches },
+      git: { getSnapshot: () => ({ remotes: { origin: "https://github.com/acme/repo.git" } }) },
+      resolveGitWorkspace: () => ({ id: "ws-plain", profileId: "default" }),
+      resolveGitRootPath: () => "",
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    await expect(handlers.githubListRemoteBranches({ workspaceId: "ws-plain" })).rejects.toThrow(
+      /No GitHub connection/,
+    );
+    await expect(handlers.githubListRemoteBranches({ workspaceId: "ws-plain", connectionId: "gh-1" })).resolves.toEqual(
+      {
+        branches: ["main"],
+      },
+    );
+    expect(listRemoteBranches).toHaveBeenCalledWith("gh-1", "acme", "repo");
+  });
+});

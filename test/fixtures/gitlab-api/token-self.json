@@ -1,0 +1,18 @@
+{
+  "_source": "https://docs.gitlab.com/api/personal_access_tokens/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "The docs give no response example for /self; the shape is the documented list-endpoint item.",
+  "data": {
+    "id": 7,
+    "name": "strideterm",
+    "revoked": false,
+    "created_at": "2026-01-02T09:00:00.000Z",
+    "description": null,
+    "scopes": ["api"],
+    "user_id": 42,
+    "last_used_at": "2026-12-06T10:00:00.000Z",
+    "active": true,
+    "expires_at": "2027-01-02"
+  }
+}

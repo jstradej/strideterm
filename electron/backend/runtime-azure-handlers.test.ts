@@ -78,6 +78,7 @@ describe("markAzurePullRequestSeen — cross-profile viewer guard (#32/#63)", ()
     const markPullRequestSeen = vi.fn(async () => {});
     const handlers = createAzureHandlers({
       azure: { markPullRequestSeen },
+      getState: () => ({}),
       getPayload: () => ({ azureDevops: { pullRequests: { "azure:pr1": { prKey: "azure:pr1", profileId: "p1" } } } }),
       getViewerProfileId: () => callerProfileId,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -177,5 +178,48 @@ describe("azureCreatePullRequest — a quickfix branch becomes a review workspac
   test("nothing is invented for a quickfix that had no baseline", async () => {
     const promoted = await promote({}, { sourceBaselineSha: undefined });
     expect(promoted.review.sourceBaselineSha).toBeUndefined();
+  });
+});
+
+describe("Azure handlers refuse a GitLab prKey (older client against a GitLab-aware host)", () => {
+  const GITLAB_KEY = "gl-conn:42:7";
+  const message = "Tento klient nezná GitLab, aktualizuj ho";
+
+  function makeHandlers() {
+    const azure = {
+      markPullRequestSeen: vi.fn(async () => {}),
+      addPullRequestComment: vi.fn(async () => {}),
+      updateThreadStatus: vi.fn(async () => {}),
+      setPullRequestVote: vi.fn(async () => {}),
+      rerunCheck: vi.fn(async () => {}),
+      openReviewWorkspace: vi.fn(async () => ({})),
+    };
+    const handlers = createAzureHandlers({
+      azure,
+      getState: () => ({ settings: { integrations: { gitlab: { connections: [{ id: "gl-conn" }] } } } }),
+      getPayload: () => ({}),
+      getViewerProfileId: () => null,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    return { handlers, azure };
+  }
+
+  test.each([
+    ["mark seen", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.markAzurePullRequestSeen(GITLAB_KEY)],
+    ["comment", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.commentAzurePullRequest({ prKey: GITLAB_KEY })],
+    [
+      "thread status",
+      (h: ReturnType<typeof makeHandlers>["handlers"]) => h.updateAzureThreadStatus({ prKey: GITLAB_KEY }),
+    ],
+    [
+      "vote",
+      (h: ReturnType<typeof makeHandlers>["handlers"]) => h.voteAzurePullRequest({ prKey: GITLAB_KEY, vote: 10 }),
+    ],
+    ["rerun", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.rerunAzureCheck(GITLAB_KEY, {})],
+    ["open", (h: ReturnType<typeof makeHandlers>["handlers"]) => h.openAzurePullRequest({ prKey: GITLAB_KEY })],
+  ])("%s is refused before any provider call", async (_name, call) => {
+    const { handlers, azure } = makeHandlers();
+    await expect(call(handlers)).rejects.toThrow(message);
+    for (const fn of Object.values(azure)) expect(fn).not.toHaveBeenCalled();
   });
 });

@@ -1045,6 +1045,52 @@ describe("git-ui store", () => {
       });
     });
 
+    test.each([
+      ["azure-devops", "azureCreatePullRequest", "azureListRemoteBranches"],
+      ["github", "githubCreatePullRequest", "githubListRemoteBranches"],
+      ["gitlab", "gitlabCreatePullRequest", "gitlabListRemoteBranches"],
+    ] as const)(
+      "%s: create and branch listing use that provider's transport methods only",
+      async (provider, create, list) => {
+        const mockApi = {
+          azureCreatePullRequest: vi.fn().mockResolvedValue({}),
+          githubCreatePullRequest: vi.fn().mockResolvedValue({}),
+          gitlabCreatePullRequest: vi.fn().mockResolvedValue({}),
+          azureListRemoteBranches: vi.fn().mockResolvedValue({ branches: ["main"] }),
+          githubListRemoteBranches: vi.fn().mockResolvedValue({ branches: ["main"] }),
+          gitlabListRemoteBranches: vi.fn().mockResolvedValue({
+            branches: ["main"],
+            targetProjects: [{ id: "1", label: "g/p" }],
+          }),
+        } as unknown as Record<string, ReturnType<typeof vi.fn>>;
+        const store = useGitUiStore();
+        store.init(mockApi as unknown as Transport);
+
+        await store.createPullRequest("ws1", provider, {
+          title: "t",
+          description: "",
+          sourceBranch: "f",
+          targetBranch: "main",
+          connectionId: "c-1",
+          ...(provider === "gitlab" ? { targetProjectId: "22" } : {}),
+        });
+        await store.listRemoteBranches("ws1", provider);
+
+        for (const other of ["azureCreatePullRequest", "githubCreatePullRequest", "gitlabCreatePullRequest"])
+          expect(mockApi[other]).toHaveBeenCalledTimes(other === create ? 1 : 0);
+        for (const other of ["azureListRemoteBranches", "githubListRemoteBranches", "gitlabListRemoteBranches"])
+          expect(mockApi[other]).toHaveBeenCalledTimes(other === list ? 1 : 0);
+        if (provider === "gitlab") {
+          expect(mockApi[create]).toHaveBeenCalledWith(expect.objectContaining({ targetProjectId: "22" }));
+          expect(store.get("ws1").remoteTargetProjects).toEqual([{ id: "1", label: "g/p" }]);
+        } else {
+          expect(mockApi[create]).toHaveBeenCalledWith(
+            expect.not.objectContaining({ targetProjectId: expect.anything() }),
+          );
+        }
+      },
+    );
+
     test("azureCreatePullRequest forwards isDraft when provided", async () => {
       const mockApi = {
         azureCreatePullRequest: vi.fn().mockResolvedValue({ result: { ok: true, pullRequestId: 7 }, payload: null }),

@@ -1,0 +1,33 @@
+{
+  "_source": "https://docs.gitlab.com/api/merge_requests/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "Documented review states seen in the example: unreviewed, reviewed. Others (requested_changes, approved, ...) come from the webhook docs, not from this endpoint's page.",
+  "data": [
+    {
+      "user": {
+        "id": 42,
+        "username": "jane.doe",
+        "name": "Jane Doe",
+        "state": "active",
+        "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/42/avatar.png",
+        "web_url": "https://gitlab.example.com/jane.doe",
+        "bot": false
+      },
+      "state": "unreviewed",
+      "created_at": "2026-12-02T10:00:00.000Z"
+    },
+    {
+      "user": {
+        "id": 8,
+        "username": "alice",
+        "name": "Alice",
+        "state": "active",
+        "avatar_url": null,
+        "web_url": "https://gitlab.example.com/alice"
+      },
+      "state": "reviewed",
+      "created_at": "2026-12-02T10:00:00.000Z"
+    }
+  ]
+}

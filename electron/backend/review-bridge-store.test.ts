@@ -2,7 +2,10 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import { createReviewBridgeStore } from "./review-bridge-store.js";
+import { gitlabThreadToBridgeThread } from "./review-bridge-format.js";
+import type { GitLabThread } from "../shared/gitlab-types.js";
 
 const tempPaths: string[] = [];
 
@@ -723,6 +726,376 @@ describe("review bridge store — publishing drafts", () => {
     const deleted = await restarted.deleteDraft({ prKey, draftId });
     expect(deleted?.drafts.some((d) => d.draftId === draftId)).toBe(false);
     await restarted.close();
+    await store.close();
+  });
+});
+
+describe("review bridge store provider handling", () => {
+  test("a summary without a known provider is rejected instead of being filed under Azure DevOps", async () => {
+    const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-provider-"));
+    tempPaths.push(rootPath);
+    const store = await createReviewBridgeStore(rootPath);
+    const summary = {
+      prKey: "c:1:2",
+      connectionId: "c",
+      repository: { id: "1", name: "r" },
+      pullRequest: { id: 2, title: "T", status: "open", sourceRefName: "a", targetRefName: "b" },
+      role: "reviewer",
+      threads: [],
+    };
+    await expect(store.syncPullRequest({ ...summary, provider: "" } as never)).rejects.toThrow(
+      /Unknown review provider/,
+    );
+    await expect(store.syncPullRequest({ ...summary, provider: "bitbucket" } as never)).rejects.toThrow(
+      /Unknown review provider/,
+    );
+    const context = await store.syncPullRequest({ ...summary, provider: "gitlab" } as never);
+    expect(context?.provider).toBe("gitlab");
+    await store.close();
+  });
+
+  test("pull requests stored by an earlier run (Azure DevOps, GitHub) still read after reopening the database", async () => {
+    const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-legacy-"));
+    tempPaths.push(rootPath);
+    const first = await createReviewBridgeStore(rootPath);
+    const base = {
+      connectionId: "c",
+      repository: { id: "1", name: "r" },
+      pullRequest: { id: 2, title: "T", status: "active", sourceRefName: "a", targetRefName: "b" },
+      role: "reviewer",
+      threads: [],
+    };
+    await first.syncPullRequest({ ...base, provider: "azure-devops", prKey: "c:ado:2" } as never);
+    await first.syncPullRequest({ ...base, provider: "github", prKey: "c:gh:2" } as never);
+    await first.close();
+
+    const reopened = await createReviewBridgeStore(rootPath);
+    expect(reopened.getPullRequestContext("c:ado:2")?.provider).toBe("azure-devops");
+    expect(reopened.getPullRequestContext("c:gh:2")?.provider).toBe("github");
+    await reopened.close();
+  });
+});
+
+describe("review bridge store with GitLab discussions (string thread ids)", () => {
+  const prKey = "gl-1:77:5";
+  const discussionId = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+  const thread: GitLabThread = {
+    id: discussionId,
+    status: "active",
+    isOutdated: false,
+    filePath: "src/app.ts",
+    side: "right",
+    line: 12,
+    comments: [
+      {
+        id: "9001",
+        author: "Reviewer One",
+        authorUsername: "rev1",
+        body: "Please guard this call.",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        system: false,
+      },
+      {
+        id: "9002",
+        author: "Author",
+        authorUsername: "auth",
+        body: "Done in the next push.",
+        createdAt: "2026-12-01T11:00:00.000Z",
+        system: false,
+      },
+    ],
+    commentKind: "gitlab-discussion",
+    resolvable: true,
+    individualNote: false,
+  };
+  const overview: GitLabThread = {
+    ...thread,
+    id: "ffeeddccbbaa00112233445566778899aabbccdd",
+    status: "n/a",
+    filePath: undefined,
+    line: undefined,
+    comments: [{ ...thread.comments[0], id: "9100", body: "General remark." }],
+    commentKind: "gitlab-overview",
+    resolvable: false,
+    individualNote: true,
+  };
+  const summary = {
+    provider: "gitlab",
+    prKey,
+    connectionId: "gl-1",
+    repository: { id: "77", name: "group/project" },
+    pullRequest: {
+      id: 5,
+      title: "MR",
+      status: "opened",
+      sourceRefName: "refs/heads/f",
+      targetRefName: "refs/heads/main",
+    },
+    role: "reviewer",
+    threads: [thread, overview].map(gitlabThreadToBridgeThread),
+  };
+
+  test("imports a discussion with its string id, text, author and line, and keeps an overview comment active", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-gl-"));
+    tempPaths.push(root);
+    const store = await createReviewBridgeStore(root);
+    const context = await store.syncPullRequest(summary as never);
+    expect(context?.provider).toBe("gitlab");
+    const imported = context!.threads.find((entry) => entry.id === discussionId)!;
+    expect(imported).toMatchObject({ status: "active", filePath: "src/app.ts", lineStart: 12, lineEnd: 12 });
+    expect(imported.comments.map((c) => c.content)).toEqual(["Please guard this call.", "Done in the next push."]);
+    expect(imported.comments[0].author).toMatchObject({ displayName: "Reviewer One" });
+    const comment = context!.comments.find((entry) => entry.remoteThreadId === discussionId);
+    expect(comment).toBeTruthy();
+    // The overview comment (status n/a) is still something to answer, not dismissed.
+    expect(context!.comments.find((entry) => entry.remoteThreadId === overview.id)?.status).not.toBe("dismissed");
+    await store.close();
+  });
+
+  test("a reply drafted on a discussion reaches the publish callback with the discussion id, not null", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-gl-"));
+    tempPaths.push(root);
+    const store = await createReviewBridgeStore(root);
+    await store.syncPullRequest(summary as never);
+    await store.createDraftComment({ prKey, body: "Fixed, thanks.", threadId: discussionId, autoQueue: true });
+    const seen: Array<Record<string, unknown>> = [];
+    await store.syncPendingDrafts(prKey, async (entry) => {
+      seen.push(entry);
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].remoteThreadId).toBe(discussionId);
+    expect(seen[0].body).toBe("Fixed, thanks.");
+    await store.close();
+  });
+
+  test("a remote discussion is not editable as a local draft, and a re-sync keeps its comment (no duplicates)", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-gl-"));
+    tempPaths.push(root);
+    const store = await createReviewBridgeStore(root);
+    const first = await store.syncPullRequest(summary as never);
+    const comment = first!.comments.find((entry) => entry.remoteThreadId === discussionId)!;
+    await expect(
+      store.updateDraftComment({ prKey, commentKey: String(comment.commentKey), body: "overwrite" } as never),
+    ).rejects.toThrow(/Only a local draft comment can be edited/);
+    const second = await store.syncPullRequest(summary as never);
+    expect(second!.comments.filter((entry) => entry.remoteThreadId === discussionId)).toHaveLength(1);
+    expect(second!.comments.find((entry) => entry.remoteThreadId === discussionId)?.displayIndex).toBe(
+      comment.displayIndex,
+    );
+    await store.close();
+  });
+
+  test("a discussion that is gone on a later sync is dismissed", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-gl-"));
+    tempPaths.push(root);
+    const store = await createReviewBridgeStore(root);
+    await store.syncPullRequest(summary as never);
+    const later = await store.syncPullRequest({ ...summary, threads: [summary.threads[1]] } as never);
+    expect(later!.comments.find((entry) => entry.remoteThreadId === discussionId)?.status).toBe("dismissed");
+    expect(later!.comments.find((entry) => entry.remoteThreadId === overview.id)?.status).not.toBe("dismissed");
+    await store.close();
+  });
+
+  test("numeric thread ids (Azure DevOps, GitHub) still work, including as numeric strings", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-gl-"));
+    tempPaths.push(root);
+    const store = await createReviewBridgeStore(root);
+    await store.syncPullRequest({
+      provider: "azure-devops",
+      prKey: "ado:1:2",
+      connectionId: "ado",
+      repository: { id: "r", name: "r" },
+      pullRequest: { id: 2, title: "T", status: "active" },
+      threads: [
+        {
+          id: 42,
+          status: "active",
+          filePath: "a.ts",
+          lineStart: 1,
+          lineEnd: 1,
+          comments: [{ id: 1, content: "hi", author: { displayName: "A" } }],
+        },
+      ],
+    } as never);
+    await store.createDraftComment({ prKey: "ado:1:2", body: "reply", threadId: "42" as never, autoQueue: true });
+    const seen: Array<Record<string, unknown>> = [];
+    await store.syncPendingDrafts("ado:1:2", async (entry) => {
+      seen.push(entry);
+    });
+    expect(seen[0].remoteThreadId).toBe(42);
+    await store.close();
+  });
+});
+
+describe("review bridge store publish journal (GitLab)", () => {
+  const prKey = "gl-1:77:5";
+  const summary = {
+    provider: "gitlab",
+    prKey,
+    connectionId: "gl-1",
+    repository: { id: "77", name: "group/project" },
+    pullRequest: {
+      id: 5,
+      title: "MR",
+      status: "opened",
+      sourceRefName: "refs/heads/f",
+      targetRefName: "refs/heads/main",
+    },
+    role: "reviewer",
+    threads: [],
+  };
+  const anchor = {
+    v: 2,
+    provider: "gitlab",
+    baseSha: "b".repeat(40),
+    startSha: "b".repeat(40),
+    headSha: "a".repeat(40),
+    oldPath: "src/a.ts",
+    newPath: "src/a.ts",
+    newLine: 3,
+    side: "right",
+  };
+
+  async function open(root?: string) {
+    const dir = root ?? (await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-journal-")));
+    if (!root) tempPaths.push(dir);
+    const store = await createReviewBridgeStore(dir);
+    return { dir, store };
+  }
+
+  test("a database created before the journal existed gains the table additively and keeps its rows", async () => {
+    const { dir, store } = await open();
+    await store.syncPullRequest(summary as never);
+    await store.createDraftComment({ prKey, body: "Written by an older build.", autoQueue: true });
+    await store.close();
+
+    // Make it an old fixture: the journal table did not exist yet.
+    const raw = new DatabaseSync(path.join(dir, "review-bridge.db"));
+    raw.exec("DROP TABLE publish_operations");
+    raw.close();
+
+    const upgraded = (await open(dir)).store;
+    const context = upgraded.getPullRequestContext(prKey);
+    expect(context?.drafts.map((d) => d.body)).toEqual(["Written by an older build."]);
+    expect(context?.syncQueue).toHaveLength(1);
+    expect(context?.publishOperations).toEqual([]);
+
+    await upgraded.savePublishOperation({
+      operationId: "op-1",
+      prKey,
+      kind: "send-as-review",
+      state: "needs-attention",
+      createdAt: "2026-12-07T10:00:00.000Z",
+      updatedAt: "2026-12-07T10:00:00.000Z",
+      items: [{ commentKey: "k", state: "draft-created", draftNoteId: 901 }],
+      expectedSha: "a".repeat(40),
+      decision: "approve",
+    });
+    expect(upgraded.getPublishOperation("op-1")).toMatchObject({
+      state: "needs-attention",
+      decision: "approve",
+      expectedSha: "a".repeat(40),
+      items: [{ draftNoteId: 901 }],
+    });
+    expect(upgraded.getPullRequestContext(prKey)?.publishOperations).toHaveLength(1);
+    await upgraded.close();
+  });
+
+  test("a running operation becomes needs-attention on the next start, with its journalled ids intact", async () => {
+    const { dir, store } = await open();
+    await store.syncPullRequest(summary as never);
+    await store.savePublishOperation({
+      operationId: "op-run",
+      prKey,
+      kind: "send-as-review",
+      state: "running",
+      createdAt: "2026-12-07T10:00:00.000Z",
+      updatedAt: "2026-12-07T10:00:00.000Z",
+      items: [{ commentKey: "k", state: "draft-created", draftNoteId: 902 }],
+    });
+    await store.close();
+
+    const restarted = (await open(dir)).store;
+    await restarted.recoverInterruptedPublishes();
+    expect(restarted.getPublishOperation("op-run")).toMatchObject({
+      state: "needs-attention",
+      items: [{ state: "draft-created", draftNoteId: 902 }],
+    });
+    await restarted.close();
+  });
+
+  test("listPublishOperations keeps an unfinished operation however many finished ones follow it", async () => {
+    const { store } = await open();
+    await store.syncPullRequest(summary as never);
+    await store.savePublishOperation({
+      operationId: "op-old-unfinished",
+      prKey,
+      kind: "send-as-review",
+      state: "needs-attention",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      items: [{ commentKey: "k", state: "draft-created", draftNoteId: 1 }],
+    });
+    for (let i = 0; i < 25; i++) {
+      await store.savePublishOperation({
+        operationId: `op-done-${String(i).padStart(2, "0")}`,
+        prKey,
+        kind: "publish",
+        state: "done",
+        createdAt: new Date(Date.now() - (30 - i) * 1000).toISOString(),
+        updatedAt: new Date(Date.now() - (30 - i) * 1000).toISOString(),
+        items: [],
+      });
+    }
+    const ops = store.listPublishOperations(prKey);
+    expect(ops.map((op) => op.operationId)).toContain("op-old-unfinished");
+    expect(ops.filter((op) => op.state === "done")).toHaveLength(20);
+    await store.close();
+  });
+
+  test("an interrupted publish whose receipt was journalled is finalised, not reported as maybe-unsent", async () => {
+    const { dir, store } = await open();
+    await store.syncPullRequest(summary as never);
+    await store.createDraftComment({ prKey, body: "Sent just before the crash.", autoQueue: true });
+    let claimed: Record<string, unknown> | null = null;
+    void store.syncPendingDrafts(prKey, async (entry) => {
+      claimed = entry;
+      await store.savePublishOperation({
+        operationId: "op-pub",
+        prKey,
+        kind: "publish",
+        state: "running",
+        createdAt: "2026-12-07T10:00:00.000Z",
+        updatedAt: "2026-12-07T10:00:00.000Z",
+        items: [{ commentKey: String(entry.commentKey), state: "published", discussionId: "d1", noteId: "5" }],
+      });
+      await new Promise(() => {}); // the app stops before the store drops the draft
+    });
+    await vi.waitFor(() => expect(claimed).not.toBeNull());
+
+    const restarted = (await open(dir)).store;
+    expect(await restarted.recoverInterruptedPublishes()).toBe(0);
+    const context = restarted.getPullRequestContext(prKey);
+    expect(context?.syncQueue).toHaveLength(0);
+    expect(context?.drafts).toHaveLength(0);
+    await restarted.close();
+  });
+
+  test("a GitLab inline draft keeps its anchor; a malformed anchor is dropped, never stored", async () => {
+    const { store } = await open();
+    await store.syncPullRequest(summary as never);
+    const ok = await store.createDraftComment({ prKey, body: "Inline.", filePath: "src/a.ts", lineNumber: 3, anchor });
+    expect((ok?.comments.at(-1)?.payload as { anchor?: unknown }).anchor).toEqual(anchor);
+    const bad = await store.createDraftComment({
+      prKey,
+      body: "Inline 2.",
+      filePath: "src/a.ts",
+      lineNumber: 4,
+      anchor: { ...anchor, headSha: "" },
+    });
+    expect(
+      (bad?.comments.find((c) => c.title.includes("Inline 2"))?.payload as { anchor?: unknown }).anchor,
+    ).toBeUndefined();
     await store.close();
   });
 });

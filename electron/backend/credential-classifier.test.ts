@@ -42,6 +42,13 @@ const state: CredentialOwnerState = {
           { id: "gh-2", label: "GHE", hostUrl: "https://ghe.corp.test", tokenRef: "cred:gh-2", profileId: "default" },
         ],
       },
+      gitlab: {
+        connections: [
+          { id: "gl-1", label: "GitLab", hostUrl: "https://gitlab.com", tokenRef: "cred:gl-1", profileId: "default" },
+          { id: "gl-2", label: "Corp GitLab", hostUrl: "https://git.corp.test/gitlab/", profileId: "p2" },
+          { id: "gl-3", label: "Broken host", hostUrl: "data:text/html,x", tokenRef: "cred:gl-3" },
+        ],
+      },
       telegram: {
         connections: [{ id: "tg-1", label: "Alerts", botTokenRef: "cred:tg-1", profileId: "" }],
       },
@@ -102,6 +109,29 @@ describe("classifyCredentials", () => {
     expect(one("cred:ado-2").manageUrl).toBeUndefined();
     expect(one("cred:gh-1")).toMatchObject({ system: "github", manageUrl: "https://github.com/settings/tokens" });
     expect(one("cred:gh-2").manageUrl).toBeUndefined();
+  });
+
+  test("a GitLab connection's own ref is owned, with the token page of ITS host; nothing else reads as GitLab", () => {
+    expect(one("cred:gl-1")).toMatchObject({
+      system: "gitlab",
+      kind: "personal-access-token",
+      ownerId: "gl-1",
+      ownerLabel: "GitLab",
+      orphan: false,
+      manageUrl: "https://gitlab.com/-/user_settings/personal_access_tokens",
+    });
+    // The ref is derived from the id when the state carries none; a self-managed host and prefix are kept.
+    expect(one("cred:gl-2")).toMatchObject({
+      system: "gitlab",
+      profileName: "Client B",
+      orphan: false,
+      manageUrl: "https://git.corp.test/gitlab/-/user_settings/personal_access_tokens",
+    });
+    // An unusable host offers no link instead of a guessed one.
+    expect(one("cred:gl-3")).toMatchObject({ system: "gitlab", orphan: false });
+    expect(one("cred:gl-3").manageUrl).toBeUndefined();
+    // Not a connection's ref: still an orphan connection secret, never GitLab by prefix.
+    expect(one("cred:gl-other")).toMatchObject({ system: "connection", orphan: true });
   });
 
   test("a Telegram bot token with no profile belongs to all profiles and has no provider page", () => {

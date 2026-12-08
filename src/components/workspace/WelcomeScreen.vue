@@ -55,7 +55,7 @@
         <button
           type="button"
           class="button"
-          title="Open the New Workspace picker — choose a kind (terminal, Docker, Azure DevOps, GitHub, plugin) and a working directory to create your first workspace."
+          title="Open the New Workspace picker — choose a kind (terminal, Docker, Azure DevOps, GitHub, GitLab, plugin) and a working directory to create your first workspace."
           @click="$emit('new-workspace')"
         >
           + Create your first workspace

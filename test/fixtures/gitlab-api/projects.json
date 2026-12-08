@@ -1,0 +1,42 @@
+{
+  "_source": "https://docs.gitlab.com/api/projects/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "_note": "Whether simple=true returns default_branch/clone URL is unverified, so the client does not use it.",
+  "data": [
+    {
+      "id": 3,
+      "name": "project",
+      "path": "project",
+      "path_with_namespace": "group/sub/project",
+      "default_branch": "main",
+      "web_url": "https://gitlab.example.com/group/sub/project",
+      "http_url_to_repo": "https://gitlab.example.com/group/sub/project.git",
+      "ssh_url_to_repo": "git@gitlab.example.com:group/sub/project.git",
+      "permissions": {
+        "project_access": {
+          "access_level": 30,
+          "notification_level": 3
+        },
+        "group_access": null
+      }
+    },
+    {
+      "id": 4,
+      "name": "other",
+      "path": "other",
+      "path_with_namespace": "group/other",
+      "default_branch": "main",
+      "web_url": "https://gitlab.example.com/group/other",
+      "http_url_to_repo": "https://gitlab.example.com/group/other.git",
+      "ssh_url_to_repo": "git@gitlab.example.com:group/other.git",
+      "permissions": {
+        "project_access": {
+          "access_level": 30,
+          "notification_level": 3
+        },
+        "group_access": null
+      }
+    }
+  ]
+}

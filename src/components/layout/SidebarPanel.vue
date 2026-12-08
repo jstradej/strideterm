@@ -228,7 +228,7 @@
       @click.stop
     >
       <button
-        v-if="wsMenu.ws.kind === 'azure' || wsMenu.ws.kind === 'github'"
+        v-if="isProviderInboxKind(wsMenu.ws.kind)"
         type="button"
         class="context-menu__item"
         title="Open the New Branch wizard for this connection — pick project / repo / base branch, type a name, and a fresh worktree workspace is created off the chosen base."
@@ -261,9 +261,8 @@
       </button>
       <button
         v-if="
-          !['task', 'automation', 'docker', 'azure', 'github', 'jira', 'jira-board', 'group'].includes(
-            String(wsMenu.ws.kind),
-          )
+          !['task', 'automation', 'docker', 'jira', 'jira-board', 'group'].includes(String(wsMenu.ws.kind)) &&
+          !isProviderInboxKind(wsMenu.ws.kind)
         "
         type="button"
         class="context-menu__item"
@@ -348,18 +347,18 @@
         &#x2715; {{ wsMenu.ws.kind === "group" ? "Delete group" : "Delete" }}
       </button>
       <button
-        v-if="wsMenu.ws.kind === 'azure'"
+        v-if="closedPrCleanupProvider(wsMenu.ws.kind)"
         type="button"
         class="context-menu__item context-menu__item--danger"
         :disabled="store.isAzureClosedPrCleanupBusy(String(wsMenu.ws.id))"
-        title="Delete review workspaces for all completed or abandoned Azure DevOps pull requests. External checkouts and checkouts holding local work are skipped."
+        :title="`Delete review workspaces for all ${closedPrCleanupWords(wsMenu.ws.kind).closedStates} ${closedPrCleanupProvider(wsMenu.ws.kind)!.label} ${closedPrCleanupProvider(wsMenu.ws.kind)!.prNoun}s. External checkouts and checkouts holding local work are skipped.`"
         @click="onMenuAction('cleanup-closed-prs')"
       >
         <span aria-hidden="true">&#x1F5D1;</span>
         <span>{{
           store.isAzureClosedPrCleanupBusy(String(wsMenu.ws.id))
-            ? "Cleaning closed PRs…"
-            : "Delete closed PR workspaces"
+            ? `Cleaning closed ${closedPrCleanupProvider(wsMenu.ws.kind)!.prNounShort}s…`
+            : `Delete closed ${closedPrCleanupProvider(wsMenu.ws.kind)!.prNounShort} workspaces`
         }}</span>
       </button>
       <button
@@ -406,6 +405,16 @@ import WorkspaceActivityCluster from "./WorkspaceActivityCluster.vue";
 import RunningAgentsPanel from "./RunningAgentsPanel.vue";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
 import { jiraIssueUrl } from "../../lib/jira-issue-links.js";
+import { isPluginTemplateAvailable } from "../../app/helpers.js";
+import { openQuickFixWizardForKind } from "../../app/review-provider-actions.js";
+import {
+  assertNever,
+  isProviderInboxKind,
+  providerFromWorkspaceKind,
+  REVIEW_PROVIDERS,
+  reviewProviderInfo,
+  type ReviewProviderId,
+} from "../../../electron/shared/review-providers.js";
 
 interface LiveTask {
   state?: string;
@@ -460,7 +469,7 @@ interface PluginEntry {
   color: string;
   icon: string;
   error?: unknown;
-  workspaceDefaults?: { name?: string };
+  workspaceDefaults?: { name?: string; kind?: string };
 }
 
 const props = defineProps<{
@@ -488,8 +497,8 @@ const activatingWorkspaceId = ref<string | null>(null);
 const workspaceCards = computed((): WorkspaceCardData[] => {
   const payload = store.payload;
   if (!payload) return [];
-  const azureDevops = payload.azureDevops as AzureDevopsWithPrs | undefined;
-  const github = payload.github as AzureDevopsWithPrs | undefined;
+  const prEntries = (provider: ReviewProviderId): Record<string, PrEntry> | undefined =>
+    (payload[REVIEW_PROVIDERS[provider].payloadKey] as AzureDevopsWithPrs | undefined)?.pullRequests;
   const cards = buildWorkspaceCards({
     workspaces: store.filteredWorkspaces,
     activeWorkspaceId: store.myActiveWorkspaceId || "",
@@ -503,36 +512,38 @@ const workspaceCards = computed((): WorkspaceCardData[] => {
     getChecks: (workspace) => {
       const prKey = workspace.review?.prKey;
       if (!prKey) return null;
-      const provider = workspace.review?.provider;
-      if (provider === "azure-devops") return azureDevops?.pullRequests?.[prKey]?.checks || null;
-      if (provider === "github") return github?.pullRequests?.[prKey]?.checks || null;
-      return null;
+      const info = reviewProviderInfo(workspace.review?.provider);
+      return (info && prEntries(info.id)?.[prKey]?.checks) || null;
     },
     getPrStatus: (workspace) => {
       const prKey = workspace.review?.prKey;
       if (!prKey) return null;
-      const provider = workspace.review?.provider;
-      if (provider === "azure-devops") {
-        const entry = azureDevops?.pullRequests?.[prKey];
-        const prData = entry?.pullRequest;
-        const status = prData?.status;
-        const lastActivityAt = entry?.lastActivityAt;
-        if (status === "completed")
-          return { status: "completed", closedDate: prData?.closedDate || undefined, lastActivityAt };
-        if (status === "abandoned")
-          return { status: "abandoned", closedDate: prData?.closedDate || undefined, lastActivityAt };
-        return { status: "active", lastActivityAt };
+      const info = reviewProviderInfo(workspace.review?.provider);
+      if (!info) return null;
+      const entry = prEntries(info.id)?.[prKey];
+      const lastActivityAt = entry?.lastActivityAt;
+      switch (info.id) {
+        case "azure-devops": {
+          const prData = entry?.pullRequest;
+          const status = prData?.status;
+          if (status === "completed")
+            return { status: "completed", closedDate: prData?.closedDate || undefined, lastActivityAt };
+          if (status === "abandoned")
+            return { status: "abandoned", closedDate: prData?.closedDate || undefined, lastActivityAt };
+          return { status: "active", lastActivityAt };
+        }
+        case "github":
+        case "gitlab": {
+          // GitHub and GitLab share the merged / closed / open state vocabulary.
+          const pr = entry?.pullRequest;
+          if (pr?.mergedAt) return { status: "completed", closedDate: pr.mergedAt, lastActivityAt };
+          if (pr && pr.state !== "open")
+            return { status: "abandoned", closedDate: pr.closedAt || pr.updatedAt || undefined, lastActivityAt };
+          return { status: "active", lastActivityAt };
+        }
+        default:
+          return assertNever(info.id, "Unhandled review provider");
       }
-      if (provider === "github") {
-        const entry = github?.pullRequests?.[prKey];
-        const pr = entry?.pullRequest;
-        const lastActivityAt = entry?.lastActivityAt;
-        if (pr?.mergedAt) return { status: "completed", closedDate: pr.mergedAt, lastActivityAt };
-        if (pr && pr.state !== "open")
-          return { status: "abandoned", closedDate: pr.closedAt || pr.updatedAt || undefined, lastActivityAt };
-        return { status: "active", lastActivityAt };
-      }
-      return null;
     },
   }) as WorkspaceCardData[];
   return cards.map((card) => {
@@ -561,7 +572,10 @@ const workspaceCards = computed((): WorkspaceCardData[] => {
             automationDisabledReason: definition?.disabledReason,
           }
         : {}),
-      cleanupBusy: card.kind === "azure" && store.isAzureClosedPrCleanupBusy(card.id),
+      cleanupBusy: !!closedPrCleanupProvider(card.kind) && store.isAzureClosedPrCleanupBusy(card.id),
+      cleanupLabel: closedPrCleanupProvider(card.kind)
+        ? `${closedPrCleanupProvider(card.kind)!.label} ${closedPrCleanupProvider(card.kind)!.prNoun}`
+        : undefined,
     };
   });
 });
@@ -1265,7 +1279,7 @@ const suggestions = computed(() => {
   if (!payload) return [];
   const plugins = (payload.plugins || []).filter((p) => {
     const pe = p as PluginEntry;
-    return pe.workspaceDefaults && !pe.error;
+    return pe.workspaceDefaults && !pe.error && isPluginTemplateAvailable(pe, payload);
   }) as PluginEntry[];
   const existingNames = new Set(store.filteredWorkspaces.map((ws) => ws.name.toLowerCase()));
   return plugins
@@ -1725,8 +1739,7 @@ function onMenuAction(action: string, argument = ""): void {
   } else if (action === "new-group") {
     onNewGroup(ws.id as string);
   } else if (action === "quick-fix") {
-    if (ws.kind === "github") store.openGitHubQuickFixWizard();
-    else store.openQuickFixWizard();
+    openQuickFixWizardForKind(store, ws.kind);
   } else if (action === "create-worktree") {
     emit("create-worktree", ws.id as string);
   } else if (action === "create-automation") {
@@ -1745,15 +1758,27 @@ function onMenuAction(action: string, argument = ""): void {
   } else if (action === "detach-review") {
     void detachReview(ws.id as string);
   } else if (action === "cleanup-closed-prs") {
-    void cleanupClosedPullRequests(ws.id as string, String(ws.name || "Azure DevOps"));
+    void cleanupClosedPullRequests(ws.id as string, String(ws.name || ""), ws.kind);
   }
 }
 
-async function cleanupClosedPullRequests(parentWorkspaceId: string, parentName: string): Promise<void> {
+/** The providers whose inbox workspace offers the closed-PR cleanup (the ones with a backend adapter). */
+function closedPrCleanupProvider(kind: unknown) {
+  const info = reviewProviderInfo(providerFromWorkspaceKind(kind));
+  return info?.capabilities.hasClosedPrCleanup ? info : null;
+}
+
+function closedPrCleanupWords(kind: unknown): { closedStates: string } {
+  return { closedStates: closedPrCleanupProvider(kind)?.closedStatesLabel ?? "" };
+}
+
+async function cleanupClosedPullRequests(parentWorkspaceId: string, parentName: string, kind: unknown): Promise<void> {
+  const info = closedPrCleanupProvider(kind);
+  if (!info) return;
   const confirmed = await store.confirmInApp({
-    title: "Delete closed PR workspaces?",
-    message: `Delete the review workspaces and their owned checkout directories for every completed or abandoned Azure DevOps pull request under “${parentName}”? External or unmanaged checkout directories will be skipped and left untouched, and so will checkouts holding uncommitted changes, unpushed commits or other workspaces. This runs in the background and reports to the Notification Center when it finishes; other workspaces remain available.`,
-    confirmLabel: "Delete closed PRs",
+    title: `Delete closed ${info.prNounShort} workspaces?`,
+    message: `Delete the review workspaces and their owned checkout directories for every ${closedPrCleanupWords(kind).closedStates} ${info.label} ${info.prNoun} under “${parentName || info.label}”? External or unmanaged checkout directories will be skipped and left untouched, and so will checkouts holding uncommitted changes, unpushed commits or other workspaces. This runs in the background and reports to the Notification Center when it finishes; other workspaces remain available.`,
+    confirmLabel: `Delete closed ${info.prNounShort}s`,
     danger: true,
   });
   if (!confirmed) return;
@@ -1764,8 +1789,8 @@ async function cleanupClosedPullRequests(parentWorkspaceId: string, parentName: 
     await store.cleanupAzureClosedPullRequests(parentWorkspaceId);
   } catch (err) {
     notifications.pushEphemeralToast({
-      title: "Closed PR cleanup could not start",
-      body: (err as Error)?.message || "Could not start the closed Azure DevOps pull request cleanup.",
+      title: `Closed ${info.prNounShort} cleanup could not start`,
+      body: (err as Error)?.message || `Could not start the closed ${info.label} ${info.prNoun} cleanup.`,
       kind: "error",
       durationMs: 8000,
     });

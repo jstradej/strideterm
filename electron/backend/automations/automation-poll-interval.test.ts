@@ -11,6 +11,7 @@ const settings = {
     ],
   },
   azureDevops: { defaultPollSeconds: 90, connections: [{ id: "a", enabled: true }] },
+  gitlab: { defaultPollSeconds: 100, connections: [] },
   jira: {
     defaultPollSeconds: 900,
     connections: [{ id: "j", profileId: "p", enabled: true, pollSeconds: 1200 }],
@@ -35,5 +36,17 @@ describe("automation event polling interval", () => {
     };
     expect(automationPollIntervalMs(event, settings)).toBe(1_800_000);
     expect(automationPollIntervalMs({ ...event, profileId: "other" }, settings)).toBe(900_000);
+  });
+});
+
+describe("GitLab automation polling interval", () => {
+  it("follows the GitLab connections, never GitHub's or Azure's", () => {
+    const withGitlab = {
+      ...settings,
+      gitlab: { defaultPollSeconds: 75, connections: [{ id: "gl", enabled: true, pollSeconds: 45 }] },
+    };
+    expect(
+      automationPollIntervalMs({ ...base, source: "gitlab", kind: "pr-new", connectionId: "gl" }, withGitlab),
+    ).toBe(45_000);
   });
 });

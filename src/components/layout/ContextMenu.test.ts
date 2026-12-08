@@ -459,6 +459,39 @@ describe("ContextMenu", () => {
     wrapper.unmount();
   });
 
+  test("refreshes through the GitLab transport for a GitLab review tab and a gitlab inbox tab", async () => {
+    const store = useAppStore();
+    seedReviewWorkspace(store, { provider: "gitlab", prKey: "gl:7:3" });
+    const refreshGitLab = vi.fn(async () => undefined);
+    const refreshAzure = vi.fn(async () => undefined);
+    const refreshGitHub = vi.fn(async () => undefined);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    Object.assign(store as any, { refreshGitLab, refreshAzure, refreshGitHub });
+    for (const viewId of ["review:ws-pr", "gitlab:ws-inbox"]) {
+      store.contextMenu = { viewId, x: 0, y: 0 };
+      const wrapper = mount(ContextMenu, { attachTo: document.body });
+      const menu = document.querySelector(".context-menu") as Element;
+      expect(menu.textContent || "").toContain("Refresh GitLab");
+      const btn = Array.from(menu.querySelectorAll("button")).find((b) => b.textContent?.includes("Refresh GitLab"));
+      (btn as HTMLElement).click();
+      await wrapper.vm.$nextTick();
+      wrapper.unmount();
+    }
+    expect(refreshGitLab).toHaveBeenCalledTimes(2);
+    expect(refreshAzure).not.toHaveBeenCalled();
+    expect(refreshGitHub).not.toHaveBeenCalled();
+  });
+
+  test("offers no provider refresh for a review tab of an unknown provider (never Azure)", () => {
+    const store = useAppStore();
+    seedReviewWorkspace(store, { provider: "bitbucket", prKey: "x" });
+    store.contextMenu = { viewId: "review:ws-pr", x: 0, y: 0 };
+    const wrapper = mount(ContextMenu, { attachTo: document.body });
+    const menu = document.querySelector(".context-menu") as Element;
+    expect(menu.textContent || "").not.toContain("Refresh Azure DevOps");
+    wrapper.unmount();
+  });
+
   test("does not offer the detach on a terminal tab of the same workspace", () => {
     const store = useAppStore();
     seedReviewWorkspace(store, { provider: "azure-devops", prKey: "ado-main:repo-1:123" });

@@ -8,6 +8,7 @@ import {
   azureClosedPrCleanupFinishedSchema,
   type AzureClosedPrCleanupFinished,
 } from "../../electron/shared/azure-closed-pr-cleanup-events.js";
+import { closedPrCleanupFinishedSchema } from "../../electron/shared/closed-pr-cleanup-events.js";
 
 // The OS popup / ding a Notification Center arrival fires — observed, not played.
 vi.mock("../composables/useNotificationSound.js", async (importOriginal) => ({
@@ -27,6 +28,7 @@ function makeTransport(initialPayload: AnyApi, { isRemote = false } = {}) {
   let stateHandler: ((payload: AnyApi) => void) | null = null;
   let removalHandler: ((event: AnyApi) => void) | null = null;
   let cleanupFinishedHandler: ((event: AzureClosedPrCleanupFinished) => void) | null = null;
+  let genericCleanupFinishedHandler: ((event: AnyApi) => void) | null = null;
   return {
     isRemote,
     getState: vi.fn(() => Promise.resolve(initialPayload)),
@@ -40,6 +42,9 @@ function makeTransport(initialPayload: AnyApi, { isRemote = false } = {}) {
     onAzureClosedPrCleanupFinished: (fn: (event: AzureClosedPrCleanupFinished) => void) => {
       cleanupFinishedHandler = fn;
     },
+    onClosedPrCleanupFinished: (fn: (event: AnyApi) => void) => {
+      genericCleanupFinishedHandler = fn;
+    },
     activateWorkspace: vi.fn(() => Promise.resolve(initialPayload)),
     activateProfile: vi.fn(() => Promise.resolve(initialPayload)),
     activateSession: vi.fn(() => Promise.resolve(initialPayload)),
@@ -47,6 +52,8 @@ function makeTransport(initialPayload: AnyApi, { isRemote = false } = {}) {
     _removed: (event: AnyApi) => removalHandler?.(event),
     _hasRemovalHandler: () => removalHandler !== null,
     // What both transports hand a handler: the event after the schema parse.
+    _genericCleanupFinished: (event: unknown) =>
+      genericCleanupFinishedHandler?.(closedPrCleanupFinishedSchema.parse(event)),
     _cleanupFinished: (event: unknown) => cleanupFinishedHandler?.(azureClosedPrCleanupFinishedSchema.parse(event)),
   };
 }
@@ -345,6 +352,83 @@ describe("app store — background Azure closed PR cleanup in the Notification C
       sessionKey: "azure-closed-pr-cleanup:azure-root",
       dedupeKey: "azure-closed-pr-cleanup:run-1",
     });
+  });
+
+  it("an Azure run that arrives on both channels and in the payload is one entry", async () => {
+    const transport = makeTransport(azurePayload([]));
+    const store = useAppStore();
+    const notifications = useNotificationStore();
+    store.init(transport as AnyApi);
+    await settle();
+
+    transport._cleanupFinished(succeeded);
+    transport._genericCleanupFinished({ ...succeeded, provider: "azure-devops" });
+    transport._push(azurePayload([], [succeeded]));
+    await settle();
+
+    expect(cleanupEntries(notifications)).toHaveLength(1);
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(1);
+  });
+
+  function gitlabPayload(lastRuns: unknown[] = []): AnyApi {
+    const payload = azurePayload([], []);
+    payload.azureClosedPrCleanup = { parentWorkspaceIds: [], lastRuns };
+    payload.appState.workspaces[0].kind = "gitlab";
+    payload.appState.workspaces[0].name = "GitLab";
+    return payload;
+  }
+  const gitlabRun = {
+    provider: "gitlab",
+    runId: "run-gl",
+    parentWorkspaceId: "azure-root",
+    profileId: "p1",
+    finishedAt: "2026-10-14T10:00:00.000Z",
+    result: {
+      deleted: 1,
+      skipped: [{ workspaceId: "mr-1", name: "MR 1", reason: "Pull request is still active." }],
+      errors: [],
+    },
+  };
+
+  it("a GitLab run on the generic channel is reported with merge request wording, once with its payload copy", async () => {
+    const transport = makeTransport(gitlabPayload());
+    const store = useAppStore();
+    const notifications = useNotificationStore();
+    store.init(transport as AnyApi);
+    await settle();
+
+    transport._genericCleanupFinished(gitlabRun);
+    transport._push(gitlabPayload([gitlabRun]));
+    await settle();
+
+    expect(cleanupEntries(notifications)).toEqual([
+      expect.objectContaining({
+        title: "Closed MR cleanup finished",
+        body: "Deleted 1 closed MR workspace.\nSkipped 1 workspace: 1 active MRs.",
+        kind: "completed",
+        workspaceId: "azure-root",
+      }),
+    ]);
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(1);
+  });
+
+  const { result: _result, ...gitlabRunBase } = gitlabRun;
+  const gitlabFailure = { ...gitlabRunBase, error: "GitLab unavailable" };
+
+  it("a GitLab run known only from the payload (client was offline) is reported", async () => {
+    const transport = makeTransport(gitlabPayload([{ ...gitlabFailure }]));
+    const store = useAppStore();
+    const notifications = useNotificationStore();
+    store.init(transport as AnyApi);
+    await settle();
+
+    expect(cleanupEntries(notifications)).toEqual([
+      expect.objectContaining({
+        title: "Closed MR cleanup stopped unexpectedly",
+        kind: "error",
+        urgency: "urgent",
+      }),
+    ]);
   });
 
   it("per-PR errors are an urgent entry carrying the details", async () => {

@@ -1,4 +1,14 @@
 import type { WorkspaceState } from "../../shared/types/state.js";
+import { REVIEW_PROVIDERS, REVIEW_PROVIDER_IDS, type ReviewProviderId } from "../../shared/review-providers.js";
+
+/**
+ * The `snapshotKey` (payload slice) and `workspaceKind` (inbox kind) the guards below take for a
+ * provider, read from the registry so a new provider cannot be passed Azure's or GitHub's by copy.
+ */
+export function providerGuardDescriptor(provider: ReviewProviderId): { snapshotKey: string; workspaceKind: string } {
+  const info = REVIEW_PROVIDERS[provider];
+  return { snapshotKey: info.payloadKey, workspaceKind: info.workspaceKind };
+}
 
 /**
  * Cross-provider runtime-handler helpers shared identically by the Azure
@@ -36,7 +46,7 @@ export function resolveRootPath(
  * any external side effect.
  *
  * `snapshotKey` selects which provider's slice of the payload to check
- * (`"azureDevops"` or `"github"`) — the only thing that varied between the
+ * (`"azureDevops"`, `"github"` or `"gitlab"`) — the only thing that varied between the
  * two providers' original copies of this guard.
  */
 export function assertPrInViewerProfile(
@@ -47,6 +57,7 @@ export function assertPrInViewerProfile(
   snapshotKey: string,
   prKey: string,
   windowId?: string,
+  options: { requireKnown?: boolean } = {},
 ): void {
   const callerProfileId = deps.getViewerProfileId(windowId);
   if (!callerProfileId) return;
@@ -54,8 +65,44 @@ export function assertPrInViewerProfile(
     snapshotKey
   ];
   const pr = snapshot?.pullRequests?.[prKey];
+  if (!pr && options.requireKnown) {
+    throw new Error(`Cross-profile refused: pull request ${prKey} is not known in profile ${callerProfileId}.`);
+  }
   if (pr && String(pr.profileId || "default") !== callerProfileId) {
     throw new Error(`Cross-profile refused: pull request ${prKey} is not in profile ${callerProfileId}.`);
+  }
+}
+
+/**
+ * The provider-neutral guard for callers that hold a prKey but not its provider (review-bridge sync). Looks the PR
+ * up in EVERY registered provider's payload slice (registry `payloadKey`), so a provider added later is covered
+ * without touching this function. A caller with a viewer profile is refused when the PR is in another profile or in
+ * no slice at all (fail closed: an unknown key must not pass as "nothing to check"). No viewer id (desktop IPC) is
+ * unaffected.
+ */
+export function assertPrInViewerProfileAnyProvider(
+  deps: {
+    getPayload: () => unknown;
+    getViewerProfileId: (viewerId?: string) => string | null;
+  },
+  prKey: string,
+  windowId?: string,
+): void {
+  const callerProfileId = deps.getViewerProfileId(windowId);
+  if (!callerProfileId) return;
+  const payload = deps.getPayload() as Record<string, { pullRequests?: Record<string, { profileId?: string }> }>;
+  let found = false;
+  for (const id of REVIEW_PROVIDER_IDS) {
+    // eslint-disable-next-line security/detect-object-injection -- registry-derived key
+    const pr = payload?.[REVIEW_PROVIDERS[id].payloadKey]?.pullRequests?.[prKey];
+    if (!pr) continue;
+    found = true;
+    if (String(pr.profileId || "default") !== callerProfileId) {
+      throw new Error(`Cross-profile refused: pull request ${prKey} is not in profile ${callerProfileId}.`);
+    }
+  }
+  if (!found) {
+    throw new Error(`Cross-profile refused: pull request ${prKey} is not known in profile ${callerProfileId}.`);
   }
 }
 

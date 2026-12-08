@@ -3,7 +3,7 @@
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ providerLabel }}</p>
-        <h2>Create pull request</h2>
+        <h2>Create {{ prNoun }}</h2>
       </div>
     </div>
 
@@ -11,6 +11,14 @@
       <div class="create-pr__row">
         <label class="create-pr__label">Source</label>
         <input class="create-pr__input" type="text" :value="sourceBranch" disabled />
+      </div>
+
+      <div v-if="targetProjects.length > 1" class="create-pr__row">
+        <label class="create-pr__label">Project</label>
+        <CustomSelect
+          v-model="targetProjectId"
+          :options="targetProjects.map((project) => ({ value: project.id, label: project.label }))"
+        />
       </div>
 
       <div class="create-pr__row">
@@ -41,9 +49,9 @@
           class="create-pr__input"
           type="text"
           required
-          data-validation-required="Enter a title for the pull request."
+          :data-validation-required="`Enter a title for the ${prNoun}.`"
           maxlength="400"
-          placeholder="Pull request title"
+          :placeholder="`${prNounCapitalized} title`"
         />
       </div>
 
@@ -61,6 +69,7 @@
       <label class="create-pr__checkbox">
         <input v-model="isDraft" type="checkbox" />
         <span>Create as draft</span>
+        <small v-if="provider === 'gitlab'" class="create-pr__hint">(adds a Draft: prefix to the title)</small>
       </label>
 
       <p v-if="errorMessage" class="create-pr__error">{{ errorMessage }}</p>
@@ -68,7 +77,7 @@
       <footer class="dialog__footer">
         <button type="button" class="button button--ghost" :disabled="busy" @click="emit('cancel')">Cancel</button>
         <button type="submit" class="button" :disabled="!canSubmit || busy">
-          {{ busy ? "Creating…" : "Create pull request" }}
+          {{ busy ? "Creating…" : `Create ${prNoun}` }}
         </button>
       </footer>
     </form>
@@ -78,6 +87,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useAttrs, watch } from "vue";
 import CustomSelect from "../common/CustomSelect.vue";
+import { REVIEW_PROVIDERS, type ReviewProviderId } from "../../../electron/shared/review-providers.js";
 
 interface Props {
   workspaceId: string;
@@ -85,14 +95,18 @@ interface Props {
   defaultTargetBranch?: string;
   remoteBranches?: string[];
   loadingBranches?: boolean;
-  provider?: "azure" | "github";
+  /** Registry id of the provider that owns the remote. */
+  provider?: ReviewProviderId;
+  /** GitLab fork: the projects the merge request can target; the first one is the default. */
+  targetProjects?: { id: string; label: string }[];
 }
 
 const props = withDefaults(defineProps<Props>(), {
   defaultTargetBranch: "",
   remoteBranches: () => [],
   loadingBranches: false,
-  provider: "azure",
+  provider: "azure-devops",
+  targetProjects: () => [],
 });
 
 defineOptions({ inheritAttrs: false });
@@ -115,7 +129,11 @@ const isDraft = ref(false);
 const busy = ref(false);
 const errorMessage = ref("");
 
-const providerLabel = computed(() => (props.provider === "github" ? "GitHub" : "Azure DevOps"));
+const providerInfo = computed(() => REVIEW_PROVIDERS[props.provider]);
+const providerLabel = computed(() => providerInfo.value.label);
+const prNoun = computed(() => providerInfo.value.prNoun);
+const prNounCapitalized = computed(() => prNoun.value.charAt(0).toUpperCase() + prNoun.value.slice(1));
+const targetProjectId = ref(props.targetProjects[0]?.id ?? "");
 
 const targetOptions = computed(() => {
   const names = (props.remoteBranches || []).map((b) => b.replace(/^origin\//, ""));
@@ -142,20 +160,37 @@ async function onSubmit() {
     // dialog open with busy stuck true and no feedback about what went wrong.
     await (
       attrs.onSubmit as
-        | ((payload: { title: string; description: string; targetBranch: string; isDraft: boolean }) => Promise<void>)
+        | ((payload: {
+            title: string;
+            description: string;
+            targetBranch: string;
+            isDraft: boolean;
+            targetProjectId?: string;
+          }) => Promise<void>)
         | undefined
     )?.({
       title: title.value.trim(),
       description: description.value.trim(),
       targetBranch: targetBranch.value,
       isDraft: isDraft.value,
+      ...(props.targetProjects.length > 1 && targetProjectId.value ? { targetProjectId: targetProjectId.value } : {}),
     });
   } catch (err) {
-    errorMessage.value = (err as Error)?.message || "Failed to create pull request";
+    errorMessage.value = (err as Error)?.message || `Failed to create ${prNoun.value}`;
   } finally {
     busy.value = false;
   }
 }
+
+// The fork targets arrive after the branch list loads, usually after the dialog opened: seed the select then, and
+// re-seed when the chosen project is no longer offered.
+watch(
+  () => props.targetProjects,
+  (projects) => {
+    if (!projects.some((project) => project.id === targetProjectId.value))
+      targetProjectId.value = projects[0]?.id ?? "";
+  },
+);
 
 watch(
   () => props.defaultTargetBranch,

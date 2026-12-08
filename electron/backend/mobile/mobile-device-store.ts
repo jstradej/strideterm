@@ -393,6 +393,21 @@ export function deviceHasCapability(device: MobileDeviceRecord, capability: stri
   return (device.capabilities as readonly string[]).includes(capability);
 }
 
+/**
+ * Whether a phone can be sent events / commands naming `provider`.
+ *
+ * A phone built before GitLab drops a whole notification whose `provider` is outside its enum and sends
+ * `review.start` with an unknown provider as `azure-devops`, so a GitLab event or review start is routed
+ * only to a device that announced `review-provider-gitlab-v1` (`notification.features`). There is no
+ * "generic notification without provider" fallback for older phones: whether their parser accepts such an
+ * event cannot be verified from this repo, so they get nothing (plan §6.4 point 2, "otherwise nothing").
+ * Azure DevOps and GitHub need no feature.
+ */
+export function deviceSupportsReviewProvider(device: MobileDeviceRecord, provider: string | undefined): boolean {
+  if (provider !== "gitlab") return true;
+  return device.notificationFeatures.includes("review-provider-gitlab-v1");
+}
+
 export function deviceAllowsProfile(device: MobileDeviceRecord, profileId: string): boolean {
   return device.profileAllowlist.includes(profileId);
 }

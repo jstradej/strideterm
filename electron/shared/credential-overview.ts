@@ -1,7 +1,16 @@
 // Metadata about the credentials strIDEterm stores for external systems. Shared by runtime and renderer.
 // It never carries a secret value: a row says what is stored and who owns it, nothing more.
 
-export const CREDENTIAL_SYSTEMS = ["azure", "github", "jira", "registry", "ssh", "telegram", "connection"] as const;
+export const CREDENTIAL_SYSTEMS = [
+  "azure",
+  "github",
+  "gitlab",
+  "jira",
+  "registry",
+  "ssh",
+  "telegram",
+  "connection",
+] as const;
 export type CredentialSystem = (typeof CREDENTIAL_SYSTEMS)[number];
 
 export const CREDENTIAL_KINDS = [
@@ -23,6 +32,7 @@ export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
 export const CREDENTIAL_SYSTEM_LABELS: Record<CredentialSystem, string> = {
   azure: "Azure DevOps",
   github: "GitHub",
+  gitlab: "GitLab",
   jira: "Jira",
   registry: "Package registries",
   ssh: "SSH",

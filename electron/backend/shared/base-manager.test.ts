@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, test, vi, afterEach } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { BaseProviderManager } from "./base-manager.js";
+import { BaseProviderManager, terminalPullRequestKind } from "./base-manager.js";
 import { buildReviewActivityEvent } from "./review-activity.js";
 import { shortPathKey } from "./provider-utils.js";
 
@@ -1398,5 +1398,66 @@ describe("BaseProviderManager.markPullRequestSeen — attention reasons", () => 
     expect(snapshot?.pullRequests[prKey]).toMatchObject({ hasAttention: false, attentionReason: "" });
     expect(snapshot?.pullRequests[prKey]).not.toHaveProperty("attentionReasons");
     expect(snapshot?.inbox.needsAttention).toEqual([]);
+  });
+});
+
+describe("terminalPullRequestKind (automation closure, registry-driven)", () => {
+  test.each([
+    ["azure-devops", { status: "completed" }, "pr-merged"],
+    ["azure-devops", { status: "abandoned" }, "pr-closed"],
+    ["azure-devops", { status: "active" }, null],
+    // Azure reads `status` only: a stray `state` must not make an active PR terminal.
+    ["azure-devops", { status: "active", state: "closed" }, null],
+    ["github", { state: "closed" }, "pr-closed"],
+    ["github", { state: "closed", mergedAt: "2026-10-01T00:00:00Z" }, "pr-merged"],
+    ["github", { state: "open" }, null],
+    ["gitlab", { state: "merged" }, "pr-merged"],
+    ["gitlab", { state: "closed" }, "pr-closed"],
+    ["gitlab", { state: "opened" }, null],
+    // GitLab holds `locked` while it is merging: not terminal yet.
+    ["gitlab", { state: "locked" }, null],
+    ["gitlab", {}, null],
+    ["unknown-provider", { state: "closed", status: "completed" }, null],
+  ] as const)("%s %j -> %s", (provider, pr, expected) => {
+    expect(terminalPullRequestKind(provider, pr)).toBe(expected);
+  });
+});
+
+describe("review subject: provider-specific git identity", () => {
+  function subjectFor(providerLabel: string, connection: Record<string, unknown>) {
+    const manager = createManager({ execFileTextImpl: vi.fn(), secrets: { "tok-ref-1": "token" } });
+    manager.providerLabel = providerLabel;
+    manager.snapshot.connections = [{ id: "conn-1", tokenRef: "tok-ref-1", ...connection }];
+    return manager.buildReviewSubject({
+      id: "ws",
+      cwd: "/repo",
+      review: { connectionId: "conn-1", pullRequest: { id: 1, sourceRefName: "refs/heads/f" } },
+    });
+  }
+
+  test("a GitLab subject scopes the token to its own host and carries the host for remote comparison", () => {
+    const subject = subjectFor("gitlab", {
+      hostUrl: "https://git.corp.example/gitlab",
+      sshHost: "ssh.corp.example",
+    });
+    expect(subject.auth.authUrl).toEqual(["https://git.corp.example"]);
+    expect(subject.remoteIdentity).toEqual({
+      gitlabHosts: [{ hostUrl: "https://git.corp.example/gitlab", sshHost: "ssh.corp.example" }],
+    });
+  });
+
+  test("a GitLab connection without a valid host gets no token scope and no github.com default", () => {
+    const subject = subjectFor("gitlab", {});
+    expect(subject.auth.authUrl).toEqual([]);
+    expect(subject.remoteIdentity).toBeUndefined();
+  });
+
+  test("GitHub and Azure DevOps subjects are unchanged: their own scopes and no remote identity options", () => {
+    const github = subjectFor("github", {});
+    expect(github.auth.authUrl).toEqual(["https://github.com"]);
+    expect(github.remoteIdentity).toBeUndefined();
+    const azure = subjectFor("azure-devops", { orgUrl: "https://dev.azure.com/acme" });
+    expect(azure.auth.authUrl).toEqual(["https://dev.azure.com", "https://acme.visualstudio.com"]);
+    expect(azure.remoteIdentity).toBeUndefined();
   });
 });

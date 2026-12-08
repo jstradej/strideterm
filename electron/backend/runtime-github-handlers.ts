@@ -7,7 +7,7 @@ import { insertWorkspace } from "./workspace-order.js";
 import { ClientRequestError } from "./shared/client-request-error.js";
 import { errorMessage } from "../shared/error-message.js";
 import { connectionSecretRef, findOwnedConnection } from "./shared/connection-secret.js";
-import { trimTrailingSlash } from "./shared/provider-utils.js";
+import { assertPrKeyBelongsToProvider, trimTrailingSlash } from "./shared/provider-utils.js";
 import {
   resolveRootPath as resolveRootPathShared,
   assertPrInViewerProfile as assertPrInViewerProfileShared,
@@ -135,6 +135,8 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
    * payload slice.
    */
   function assertPrInViewerProfile(prKey: string, windowId?: string): void {
+    // First, so an older client driving a GitLab review through the GitHub routes fails before any lookup or write.
+    assertPrKeyBelongsToProvider("github", prKey, getState());
     assertPrInViewerProfileShared({ getPayload, getViewerProfileId }, "github", prKey, windowId);
   }
 
@@ -282,6 +284,7 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async openGitHubPullRequest(payload: any, windowId?: string) {
+      assertPrKeyBelongsToProvider("github", payload?.prKey, getState());
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let result: any;
       try {
@@ -367,8 +370,13 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async githubListRemoteBranches(payload: any) {
       const workspace = resolveGitWorkspace(payload.workspaceId);
+      // The renderer sends the connection it matched from the remote URL; a plain workspace has none of its own.
       const connectionId =
-        workspace.connectionId || workspace.review?.connectionId || workspace.quickfix?.connectionId || "";
+        (typeof payload.connectionId === "string" ? payload.connectionId : "") ||
+        workspace.connectionId ||
+        workspace.review?.connectionId ||
+        workspace.quickfix?.connectionId ||
+        "";
       if (!connectionId) throw new Error("No GitHub connection associated with this workspace.");
       const rootPath = resolveRootPath(workspace, payload.rootPath);
       const snapshot = git.getSnapshot(workspace.id, rootPath);
@@ -381,8 +389,13 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async githubCreatePullRequest(payload: any = {}) {
       const workspace = resolveGitWorkspace(payload.workspaceId);
+      // The renderer sends the connection it matched from the remote URL; a plain workspace has none of its own.
       const connectionId =
-        workspace.connectionId || workspace.review?.connectionId || workspace.quickfix?.connectionId || "";
+        (typeof payload.connectionId === "string" ? payload.connectionId : "") ||
+        workspace.connectionId ||
+        workspace.review?.connectionId ||
+        workspace.quickfix?.connectionId ||
+        "";
       if (!connectionId) throw new Error("No GitHub connection associated with this workspace.");
       const rootPath = resolveRootPath(workspace, payload.rootPath);
       const snapshot = git.getSnapshot(workspace.id, rootPath);

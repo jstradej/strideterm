@@ -1,0 +1,37 @@
+{
+  "_source": "https://docs.gitlab.com/api/pipelines/",
+  "_accessed": "2026-12-07",
+  "_label": "docs-derived: field names, enums and structure as documented on the page; values are synthetic and the file is not a verbatim copy of the docs example nor a recording from a live instance (plan P§12.1, P§12.4)",
+  "data": {
+    "id": 77,
+    "iid": 9,
+    "project_id": 3,
+    "status": "running",
+    "source": "merge_request_event",
+    "ref": "feature/x",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "before_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "tag": false,
+    "yaml_errors": null,
+    "user": {
+      "id": 42,
+      "username": "jane.doe",
+      "name": "Jane Doe",
+      "state": "active",
+      "avatar_url": "https://gitlab.example.com/uploads/-/system/user/avatar/42/avatar.png",
+      "web_url": "https://gitlab.example.com/jane.doe",
+      "bot": false
+    },
+    "started_at": "2026-12-06T09:00:00.000Z",
+    "finished_at": null,
+    "duration": null,
+    "queued_duration": 6,
+    "coverage": null,
+    "web_url": "https://gitlab.example.com/group/sub/project/-/pipelines/77",
+    "detailed_status": {
+      "text": "running",
+      "label": "running",
+      "group": "running"
+    }
+  }
+}

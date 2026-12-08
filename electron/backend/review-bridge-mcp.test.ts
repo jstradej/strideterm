@@ -110,6 +110,63 @@ describe("review bridge mcp handlers", () => {
     expect(store.queueDraftResponse).not.toHaveBeenCalled();
   });
 
+  describe("GitLab inline drafts are anchored at creation", () => {
+    const anchor = { v: 2, provider: "gitlab", headSha: "a".repeat(40), newPath: "src/a.ts", newLine: 5 };
+    const setup = (provider: string, resolve?: ReturnType<typeof vi.fn>) => {
+      const context = { ...createContext(), provider };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const store: any = {
+        getPullRequestContext: vi.fn(() => context),
+        createDraftComment: vi.fn().mockResolvedValue(context),
+      };
+      const handlers = createReviewBridgeMcpHandlers({
+        store,
+        prKey: context.prKey,
+        resolveGitLabAnchor: resolve as never,
+      });
+      return { store, handlers };
+    };
+    const text = (result: { content: unknown[] }) => String((result.content[0] as { text?: string }).text || "");
+
+    test("pins the anchor of filePath/lineNumber and stores it with the draft", async () => {
+      const resolve = vi.fn().mockResolvedValue({ ok: true, anchor });
+      const { store, handlers } = setup("gitlab", resolve);
+      await handlers.createDraftComment({ body: "Defect", filePath: "src/a.ts", lineNumber: 5 });
+      expect(resolve).toHaveBeenCalledWith({ prKey: "ado-main:repo-1:123", filePath: "src/a.ts", lineNumber: 5 });
+      expect(store.createDraftComment).toHaveBeenCalledWith(
+        expect.objectContaining({ anchor, filePath: "src/a.ts", lineNumber: 5, lineSide: "new" }),
+      );
+    });
+
+    test("refuses a line GitLab cannot anchor instead of creating an unpublishable draft", async () => {
+      const resolve = vi.fn().mockResolvedValue({ ok: false, message: "That line is not inside a changed hunk." });
+      const { store, handlers } = setup("gitlab", resolve);
+      await expect(handlers.createDraftComment({ body: "x", filePath: "src/a.ts", lineNumber: 99 })).rejects.toThrow(
+        /not inside a changed hunk[\s\S]*without filePath/,
+      );
+      expect(store.createDraftComment).not.toHaveBeenCalled();
+    });
+
+    test("an unreachable resolver still creates the draft and tells the agent it has no anchor", async () => {
+      const resolve = vi.fn().mockRejectedValue(new Error("broker down"));
+      const { store, handlers } = setup("gitlab", resolve);
+      const result = await handlers.createDraftComment({ body: "x", filePath: "src/a.ts", lineNumber: 5 });
+      expect(store.createDraftComment).toHaveBeenCalledWith(expect.not.objectContaining({ anchor: expect.anything() }));
+      expect(text(result)).toMatch(/no GitLab diff anchor/);
+      const none = setup("gitlab");
+      expect(text(await none.handlers.createDraftComment({ body: "x", filePath: "src/a.ts", lineNumber: 5 }))).toMatch(
+        /no GitLab diff anchor/,
+      );
+    });
+
+    test("other providers and comments without a line never call the resolver", async () => {
+      const resolve = vi.fn();
+      await setup("github", resolve).handlers.createDraftComment({ body: "x", filePath: "src/a.ts", lineNumber: 5 });
+      await setup("gitlab", resolve).handlers.createDraftComment({ body: "general" });
+      expect(resolve).not.toHaveBeenCalled();
+    });
+  });
+
   test("lists only active comments in order", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const store: any = {

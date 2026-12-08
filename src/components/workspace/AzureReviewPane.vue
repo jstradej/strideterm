@@ -7,10 +7,17 @@
       :actions="headerActions"
       @action="onHeaderAction"
     />
-    <PrePrWorkspaceView v-if="!detail && isPrePrWorkspace" :workspace-id="workspaceId" />
+    <div v-if="unknownProvider" class="terminal-empty" role="alert" data-testid="review-unknown-provider">
+      <p>Unsupported review provider</p>
+      <small
+        >This review belongs to the provider “{{ String(workspace?.review?.provider) }}”, which this version of
+        strIDEterm does not know. Nothing is shown or sent so that no other provider is used by mistake.</small
+      >
+    </div>
+    <PrePrWorkspaceView v-else-if="!detail && isPrePrWorkspace" :workspace-id="workspaceId" />
     <div v-else-if="!detail" class="terminal-empty">
       <p>Review workspace</p>
-      <small>PR data is loading or not available.</small>
+      <small>{{ prNounShort }} data is loading or not available.</small>
       <button
         type="button"
         class="button"
@@ -67,11 +74,9 @@
       <div class="git-view__toolbar">
         <div class="git-view__summary">
           <span class="workspace-chip"
-            ><strong>PR #{{ pullRequest.id }}</strong></span
+            ><strong>{{ prNounShort }} {{ prIdPrefix }}{{ pullRequest.id }}</strong></span
           >
-          <span class="workspace-chip">{{
-            isGitHub ? detail.repository?.fullName : `${detail.project?.name} / ${detail.repository?.name}`
-          }}</span>
+          <span class="workspace-chip review-repo-chip" :title="repoChipText">{{ repoChipText }}</span>
           <span class="workspace-chip">{{ detail.role }}</span>
           <span v-if="checks.failedCount" class="workspace-chip workspace-chip--alert"
             >{{ checks.failedCount }} failed checks</span
@@ -87,7 +92,7 @@
             type="button"
             :class="['button', 'button--ghost', busyAction === 'refresh' && 'button--busy']"
             :disabled="!!busyAction || gitOperationRunning"
-            :title="`Fetch the latest PR data from ${isGitHub ? 'GitHub' : 'Azure DevOps'}`"
+            :title="`Fetch the latest ${prNounShort} data from ${providerLabel}`"
             @click="handleRefresh"
           >
             {{ busyAction === "refresh" ? "Refreshing…" : "Refresh"
@@ -114,15 +119,26 @@
             type="button"
             :class="['button', 'button--ghost', busyAction === 'publish' && 'button--busy']"
             :disabled="!!busyAction || !pendingSyncCount"
-            title="Publish queued drafts without pushing"
+            :title="`Publish queued drafts to ${providerLabel} without pushing`"
             @click="handlePublish"
           >
             {{ busyAction === "publish" ? "Publishing…" : "Publish only" }}
           </button>
           <button
+            v-if="gitlabTools"
+            type="button"
+            :class="['button', 'button--ghost', sendReviewOpen && 'button--active']"
+            :aria-expanded="sendReviewOpen"
+            :disabled="!!busyAction"
+            title="Publish the queued drafts and record your review decision on GitLab in one go"
+            @click="sendReviewOpen = !sendReviewOpen"
+          >
+            Send as review…
+          </button>
+          <button
             type="button"
             class="button button--ghost"
-            title="Open this pull request in the browser"
+            :title="`Open this ${prNoun} in the browser`"
             @click="openBrowser"
           >
             Browser
@@ -237,12 +253,39 @@
           :class="['button', 'button--ghost', busyAction === 'publish' && 'button--busy']"
           style="font-size: 10px; padding: 1px 8px; margin-left: auto"
           :disabled="!!busyAction"
-          title="Retry publishing the failed drafts to Azure DevOps"
+          :title="`Retry publishing the failed drafts to ${providerLabel}`"
           @click="handlePublish"
         >
           {{ busyAction === "publish" ? "Retrying…" : "Retry" }}
         </button>
       </div>
+
+      <!-- GitLab: Send as review + per-step publish result -->
+      <GitLabPublishPanel
+        v-if="gitlabTools && (sendReviewOpen || shownPublishOperation)"
+        :head-sha="String(pullRequest.headSha || '')"
+        :pending-count="pendingSyncCount"
+        :capabilities="detail.capabilities || null"
+        :approved-by-me="gitlabApprovedByMe"
+        :is-own-mr="detail.role === 'author'"
+        :operation="shownPublishOperation"
+        :recoverable="recoverableReview"
+        :show-form="sendReviewOpen"
+        :busy="!!busyAction"
+        :submit="submitGitLabReview"
+        :recover="recoverGitLabReview"
+        @close="closePublishPanel"
+      />
+
+      <!-- GitLab: a page limit or an unreadable response left the diff or the discussions incomplete. -->
+      <p
+        v-if="gitlabTools && gitlabPartialNotice"
+        class="git-card__hint review-diff-stale-hint"
+        role="status"
+        data-testid="gitlab-partial-notice"
+      >
+        {{ gitlabPartialNotice }}
+      </p>
 
       <!-- Sub-tabs -->
       <div class="review-subtabs subtabs">
@@ -272,6 +315,7 @@
           :checks="checks"
           :changed-files="changedFiles"
           :pr-key="prKey"
+          :provider="reviewProvider!"
           :workspace-id="workspaceId"
           :jira-issue-refs="workspace?.workItems || []"
           :jira-routes="jiraIssueRoutes.routes.value"
@@ -304,10 +348,27 @@
               </Pane>
               <Pane :size="68" :min-size="40">
                 <div class="review-files-split__right">
+                  <p
+                    v-if="gitlabTools && detail.diffRefsPending"
+                    class="git-card__hint review-diff-stale-hint"
+                    role="status"
+                    data-testid="gitlab-diff-pending"
+                  >
+                    GitLab is still preparing the diff. Inline comments are available once it is ready.
+                  </p>
                   <div v-if="reviewUi.reviewFileDiffPreview" class="review-diff-toolbar">
                     <div class="review-diff-toolbar__title" :title="reviewUi.reviewFileDiffPreview.path">
                       <p class="eyebrow review-diff-toolbar__path">{{ diffFileDir || "Diff" }}</p>
-                      <h3 class="review-diff-toolbar__name">{{ diffFileName }}</h3>
+                      <h3 class="review-diff-toolbar__name">
+                        {{ diffFileName
+                        }}<span
+                          v-for="badge in selectedFileBadges"
+                          :key="badge"
+                          class="workspace-chip review-diff-badge"
+                          :title="`GitLab marks this file as ${badge}`"
+                          >{{ badge }}</span
+                        >
+                      </h3>
                     </div>
                     <CustomSelect
                       v-model="reviewCommitFilter"
@@ -326,10 +387,26 @@
                     :file-annotations="inlineReviewAnnotations.fileLevel"
                     :selected-annotation-id="reviewCommentTarget?.annotationId"
                     annotation-actions-enabled
-                    :allow-inline-comments="!isGitHub"
+                    :allow-inline-comments="inlineCommentsAllowed"
                     empty-hint="Click on a file in the list to view its diff."
                     @request-comment="createInlineReviewDraft"
                   />
+                  <p
+                    v-if="gitlabTools && selectedInlineBlockReason && !detail.diffRefsPending"
+                    class="git-card__hint review-diff-stale-hint"
+                    role="status"
+                    data-testid="gitlab-inline-blocked"
+                  >
+                    {{ selectedInlineBlockReason }}
+                  </p>
+                  <p
+                    v-else-if="gitlabTools && !gitlabRangeSupported"
+                    class="git-card__hint"
+                    data-testid="gitlab-range-note"
+                  >
+                    GitLab: a comment on several selected lines is posted on the last line, with the selected range
+                    quoted in the text.
+                  </p>
                 </div>
               </Pane>
             </Splitpanes>
@@ -342,7 +419,7 @@
           :pr-key="prKey"
           :workspace-id="workspaceId"
           :jira-routes="jiraIssueRoutes.routes.value"
-          :provider="reviewProvider"
+          :provider="reviewProvider!"
           :focus-request="scopedReviewCommentFocus"
           :filtered-threads="filteredThreads"
           :filtered-draft-comments="filteredDraftComments"
@@ -360,6 +437,7 @@
           :has-clearable="hasClearable"
           :sort-options="sortOptions"
           :total-comment-count="totalCommentCount"
+          :timeline="gitlabTools ? detail?.timeline : undefined"
           @open-location="openReviewCommentLocation"
           @focus-consumed="consumeReviewCommentFocus"
         />
@@ -431,8 +509,7 @@
                 />
               </div>
               <p v-else class="git-card__hint" style="padding: 0 6px">
-                {{ isGitHub ? "GitHub" : "Azure DevOps" }} does not say which files conflict, and this checkout could
-                not tell either.
+                {{ providerLabel }} does not say which files conflict, and this checkout could not tell either.
               </p>
             </div>
             <div class="review-files-split__right">
@@ -458,7 +535,9 @@
           :checks="checks"
           :refreshing="refreshingChecks"
           :pr-key="prKey"
-          :provider="reviewProvider"
+          :provider="reviewProvider!"
+          :workspace-id="workspaceId"
+          :project-label="String(detail.repository?.fullName || '')"
           @refresh="handleRefreshChecks"
         />
 
@@ -503,6 +582,19 @@ import { hasAcknowledgeableChange } from "./prRowFormat.js";
 import CustomSelect from "../common/CustomSelect.vue";
 import type { LocalMergeCheck } from "../../../electron/shared/review-merge-check.js";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
+import GitLabPublishPanel from "./azure/GitLabPublishPanel.vue";
+import { gitlabRecoverableReview, type GitLabPublishOperationView } from "./azure/gitlabReview.js";
+import { GITLAB_ANCHOR_SUPPORTS_RANGE } from "../../../electron/shared/review-draft-anchor.js";
+import { reviewProviderInfo, type ReviewProviderId } from "../../../electron/shared/review-providers.js";
+import {
+  gitlabFileBadges,
+  gitlabFileFlags,
+  gitlabInlineBlockReason,
+  gitlabMergeLabel,
+  normalizeGitLabCheckItem,
+  normalizeGitLabPullRequest,
+  normalizeGitLabThreads,
+} from "./azure/gitlabReview.js";
 
 const props = withDefaults(defineProps<{ workspaceId: string; showHeader?: boolean }>(), { showHeader: false });
 
@@ -532,79 +624,159 @@ const jiraIssueRoutes = useJiraIssueLinkRoutes(
   computed(() => String(workspace.value?.profileId || "default")),
 );
 const prKey = computed(() => workspace.value?.review?.prKey || "");
-const reviewProvider = computed<"azure-devops" | "github">(() =>
-  workspace.value?.review?.provider === "github" ? "github" : "azure-devops",
-);
-const isGitHub = computed(() => reviewProvider.value === "github");
+// The review's provider comes from the registry. An unknown provider is an error state, never Azure: a provider
+// added to the registry but not handled here must not silently render (or act on) another provider's data.
+const providerInfo = computed(() => reviewProviderInfo(workspace.value?.review?.provider));
+const reviewProvider = computed<ReviewProviderId | null>(() => providerInfo.value?.id ?? null);
+const unknownProvider = computed(() => !!workspace.value?.review && !providerInfo.value);
+// Neutral wording for an unknown provider (the pane then shows only its error state).
+const providerLabel = computed(() => providerInfo.value?.label ?? "This provider");
+const prNoun = computed(() => providerInfo.value?.prNoun ?? "change request");
+const prNounShort = computed(() => providerInfo.value?.prNounShort ?? "change");
+const prIdPrefix = computed(() => providerInfo.value?.prIdPrefix ?? "#");
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = Record<string, any>;
+
+/** GitHub keeps PR-level comments apart from review threads; merge them so useReviewComments sees both. */
+function normalizeGitHubDetail(raw: Loose): Loose {
+  const issueThreads = (raw.issueComments || []).map((c: Loose) => ({
+    id: c.id,
+    commentKind: "github-issue-comment",
+    status: "active",
+    isDeleted: false,
+    filePath: "",
+    lineStart: null,
+    lineEnd: null,
+    publishedDate: c.createdAt || null,
+    lastUpdatedDate: c.updatedAt || c.createdAt || null,
+    comments: [
+      {
+        id: c.id,
+        parentCommentId: 0,
+        content: c.body || "",
+        publishedDate: c.createdAt || null,
+        lastUpdatedDate: c.updatedAt || null,
+        commentType: "text",
+        author: c.author || {},
+      },
+    ],
+  }));
+  return {
+    ...raw,
+    threads: [
+      ...(raw.threads || []).map((thread: Record<string, unknown>) => ({
+        ...thread,
+        commentKind: "github-review-comment",
+      })),
+      ...issueThreads,
+    ],
+  };
+}
+
+interface ServerMerge {
+  /** The provider's raw status word, shown when it blocks the merge. */
+  status: string;
+  conflicts: boolean;
+  blocked: boolean;
+  /** GitLab's own readiness text (`null` for providers that report a status word instead). */
+  readiness: string | null;
+}
+
+/**
+ * How each provider's payload is shaped. Plain facts (nouns, id prefix, head-commit field) are read from the
+ * registry; the record is exhaustive, so a provider added there fails typecheck here. Unknown providers never
+ * reach it: the pane shows its error state instead.
+ */
+interface PaneShape {
+  normalizeDetail: (raw: Loose) => Loose;
+  normalizePullRequest: (pr: Loose, detail: Loose | null) => Loose;
+  normalizeChecks: (raw: Loose) => Loose;
+  serverMerge: (pr: Loose, detail: Loose | null) => ServerMerge;
+  /** Inline review drafts: never (GitHub), only for files the provider shows (GitLab), or always. */
+  inlineComments: "never" | "unless-blocked" | "always";
+  /** The `owner/repo` full name is on `repository.fullName`; otherwise `project.name / repository.name`. */
+  repoFullName: boolean;
+  /** GitLab-only review tools: publish operations and panel, partial-data notice, file badges, timeline. */
+  gitlabTools: boolean;
+}
+
+const AZURE_BLOCKED_STATUSES = ["rejectedByPolicy", "renamedSourceBranch", "manualMergeRequired"];
+
+const PANE_SHAPES: Record<ReviewProviderId, PaneShape> = {
+  "azure-devops": {
+    normalizeDetail: (raw) => raw,
+    normalizePullRequest: (pr) => pr,
+    normalizeChecks: (raw) => raw,
+    serverMerge: (pr) => {
+      const status = String(pr.mergeStatus || "");
+      return {
+        status,
+        conflicts: status === "conflicts",
+        blocked: AZURE_BLOCKED_STATUSES.includes(status),
+        readiness: null,
+      };
+    },
+    inlineComments: "always",
+    repoFullName: false,
+    gitlabTools: false,
+  },
+  github: {
+    normalizeDetail: normalizeGitHubDetail,
+    normalizePullRequest: (pr) => ({ ...pr, id: pr.number || pr.id, isDraft: pr.draft || pr.isDraft }),
+    normalizeChecks: (raw) => raw,
+    serverMerge: (pr) => {
+      const status = String(pr.mergeableState || "");
+      return { status, conflicts: status === "dirty", blocked: false, readiness: null };
+    },
+    inlineComments: "never",
+    repoFullName: true,
+    gitlabTools: false,
+  },
+  gitlab: {
+    // Discussion threads are already in the normalised model; system notes stay in `timeline` (Comments tab, collapsed).
+    normalizeDetail: (raw) => ({ ...raw, threads: normalizeGitLabThreads(raw.threads) }),
+    normalizePullRequest: (pr, detail) => normalizeGitLabPullRequest({ ...pr, headSha: pr.headSha || detail?.headSha }),
+    normalizeChecks: (raw) => ({ ...raw, items: ((raw.items || []) as Loose[]).map(normalizeGitLabCheckItem) }),
+    // GitLab: conflicts and readiness come from the summary's `hasConflicts` / `mergeReadiness`, not from a status string.
+    serverMerge: (_pr, detail) => {
+      const merge = gitlabMergeLabel(detail);
+      return { status: "", conflicts: merge.conflicts, blocked: false, readiness: merge.text };
+    },
+    inlineComments: "unless-blocked",
+    repoFullName: true,
+    gitlabTools: true,
+  },
+};
+const paneShape = computed(() => {
+  const id = reviewProvider.value;
+  // eslint-disable-next-line security/detect-object-injection -- id is a registry id
+  return id ? PANE_SHAPES[id] : null;
+});
+const gitlabTools = computed(() => paneShape.value?.gitlabTools === true);
 const detail = computed(() => {
   const key = prKey.value;
-  if (!key) return null;
-  if (isGitHub.value) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const raw = (appStore.providerPrDetail("github", key) as any) || null;
-    if (!raw) return null;
-    // Merge issueComments into threads so useReviewComments sees them
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const issueThreads = (raw.issueComments || []).map((c: any) => ({
-      id: c.id,
-      commentKind: "github-issue-comment",
-      status: "active",
-      isDeleted: false,
-      filePath: "",
-      lineStart: null,
-      lineEnd: null,
-      publishedDate: c.createdAt || null,
-      lastUpdatedDate: c.updatedAt || c.createdAt || null,
-      comments: [
-        {
-          id: c.id,
-          parentCommentId: 0,
-          content: c.body || "",
-          publishedDate: c.createdAt || null,
-          lastUpdatedDate: c.updatedAt || null,
-          commentType: "text",
-          author: c.author || {},
-        },
-      ],
-    }));
-    return {
-      ...raw,
-      threads: [
-        ...(raw.threads || []).map((thread: Record<string, unknown>) => ({
-          ...thread,
-          commentKind: "github-review-comment",
-        })),
-        ...issueThreads,
-      ],
-    };
-  }
+  const info = providerInfo.value;
+  const shape = paneShape.value;
+  if (!key || !info || !shape) return null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (appStore.providerPrDetail("azure", key) as any) || null;
+  const raw = (appStore.providerPrDetail(info.workspaceKind, key) as any) || null;
+  return raw ? shape.normalizeDetail(raw) : null;
 });
 const pullRequestRaw = computed(() => detail.value?.pullRequest || {});
-const pullRequest = computed(() => {
-  const pr = pullRequestRaw.value;
-  if (isGitHub.value) {
-    return {
-      ...pr,
-      id: pr.number || pr.id,
-      isDraft: pr.draft || pr.isDraft,
-    };
-  }
-  return pr;
-});
+const pullRequest = computed(() => paneShape.value?.normalizePullRequest(pullRequestRaw.value, detail.value) ?? {});
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const reviewBridge = computed(() => (appStore.reviewBridgePr(prKey.value) as any) || {});
 // Fetch + keep the PR detail, review-bridge context AND the workspace's git
 // snapshot (the pane renders the branch log) current while this pane — which
-// handles both Azure and GitHub reviews — is mounted.
+// handles Azure, GitHub and GitLab reviews — is mounted.
 useResourceInterest(() => {
   // The Agent tab renders the global agent-prompts list — declare interest in it
   // so a prompt reset/edit invalidates and refetches while the pane is mounted.
   const keys: string[] = ["agent-prompts"];
   if (props.workspaceId) keys.push(`git:${props.workspaceId}`);
   const key = prKey.value;
-  if (key) keys.push(isGitHub.value ? `github-pr:${key}` : `azure-pr:${key}`, `review-bridge:${key}`);
+  if (key && providerInfo.value) keys.push(`${providerInfo.value!.prResourcePrefix}${key}`, `review-bridge:${key}`);
   return keys;
 });
 const reviewUi = computed(() => gitUiStore.get(props.workspaceId));
@@ -637,14 +809,40 @@ watch(
 function consumeReviewCommentFocus(requestId: string): void {
   appStore.clearReviewCommentFocus(requestId);
 }
-const checks = computed(() => detail.value?.checks || {});
+const checks = computed(() => {
+  const raw = detail.value?.checks || {};
+  return paneShape.value?.normalizeChecks(raw) ?? raw;
+});
 const refreshingChecks = ref(false);
+// One entry per registry provider (the record type makes a new provider a compile error here). Unknown providers
+// never reach it: the pane shows its error state instead.
+function providerActions(): { refresh: () => Promise<unknown>; markSeen: (prKey: string) => Promise<unknown> } {
+  const actions: Record<
+    ReviewProviderId,
+    { refresh: () => Promise<unknown>; markSeen: (prKey: string) => Promise<unknown> }
+  > = {
+    "azure-devops": {
+      refresh: () => appStore.refreshAzure(),
+      markSeen: (key) => Promise.resolve(appStore.markAzurePrSeen(key)),
+    },
+    github: {
+      refresh: () => appStore.refreshGitHub(),
+      markSeen: (key) => Promise.resolve(appStore.markGitHubPrSeen(key)),
+    },
+    gitlab: {
+      refresh: () => appStore.refreshGitLab(),
+      markSeen: (key) => Promise.resolve(appStore.markGitLabPrSeen(key)),
+    },
+  };
+  const id = reviewProvider.value;
+  if (!id) throw new Error("Unknown review provider");
+  // eslint-disable-next-line security/detect-object-injection -- id is a registry id
+  return actions[id];
+}
 async function handleRefreshChecks() {
   refreshingChecks.value = true;
   try {
-    await notifications.runWithToast("Refresh checks failed", () =>
-      isGitHub.value ? appStore.refreshGitHub() : appStore.refreshAzure(),
-    );
+    await notifications.runWithToast("Refresh checks failed", () => providerActions().refresh());
   } finally {
     refreshingChecks.value = false;
   }
@@ -662,13 +860,19 @@ const reviewTreeFiles = computed(() =>
       : ["delete", "deleted", "remove", "removed"].includes(changeType)
         ? "D"
         : "M";
+    const path = String(file.path || "").replace(/^\/+/, "");
+    // GitLab says which diffs it does not show (collapsed / too large) or treats as generated: tell it in the tree.
+    const badges = gitlabTools.value ? gitlabFileBadges(gitlabFileFlags(detail.value, path)) : [];
+    const noun = prNoun.value;
     return {
       ...file,
-      path: String(file.path || "").replace(/^\/+/, ""),
+      path,
+      badges,
       scope: "review",
       status: code === "A" ? "staged" : "modified",
-      statusTitle:
-        code === "A" ? "Added in pull request" : code === "D" ? "Deleted in pull request" : "Modified in pull request",
+      statusTitle: `${
+        code === "A" ? `Added in ${noun}` : code === "D" ? `Deleted in ${noun}` : `Modified in ${noun}`
+      }${badges.length ? ` (${badges.join(", ")})` : ""}`,
       codeColor: code === "D" ? "var(--danger, #e26b6b)" : "",
       code,
     };
@@ -688,9 +892,7 @@ const behindCount = computed(() => gitSnapshot.value?.behindCount || 0);
 const pushNeedsForce = computed(() => aheadCount.value > 0 && behindCount.value > 0);
 
 // --- Pre-PR (new branch) state ---
-const isPrePrWorkspace = computed(
-  () => !workspace.value?.review?.prKey && ["azure-devops", "github"].includes(workspace.value?.review?.provider || ""),
-);
+const isPrePrWorkspace = computed(() => !workspace.value?.review?.prKey && !!providerInfo.value);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const api = inject<any>(apiKey);
 
@@ -714,7 +916,7 @@ const pushPublishTitle = computed(() => {
   const comments = `${pendingSyncCount.value} comment${pendingSyncCount.value !== 1 ? "s" : ""}`;
   if (!pushNeedsForce.value) return `Push ${commits} and publish ${comments}`;
   return (
-    `This checkout and the PR source branch have diverged (${aheadCount.value} ahead, ${behindCount.value} behind) — ` +
+    `This checkout and the ${prNounShort.value} source branch have diverged (${aheadCount.value} ahead, ${behindCount.value} behind) — ` +
     `the history was rewritten, e.g. by a rebase. Force push ${commits} with a lease on the exact commit on the server, ` +
     `replacing the ${behindCount.value} old commit${behindCount.value !== 1 ? "s" : ""} there, then publish ${comments}. ` +
     "If the server has commits this checkout never integrated, you are asked first."
@@ -990,8 +1192,50 @@ function editReviewDraft(commentKey: string, draft: ReviewBridgeDraft | null, ti
   });
 }
 
-function createInlineReviewDraft(location: { line: number; side: "old" | "new" }) {
-  if (isGitHub.value || inlineCommentBusy.value || !Number.isInteger(location.line) || location.line < 1) return;
+// Inline comments: Azure anchors on either side; GitHub has no native inline drafts here; GitLab needs the diff refs
+// of the newest version and a file GitLab actually shows (not too large / collapsed).
+const gitlabRangeSupported = GITLAB_ANCHOR_SUPPORTS_RANGE;
+const selectedReviewPath = computed(() => normalizeReviewPath(reviewUi.value?.reviewSelectedFile));
+const selectedInlineBlockReason = computed(() =>
+  gitlabTools.value ? gitlabInlineBlockReason(detail.value, selectedReviewPath.value) : "",
+);
+const selectedFileBadges = computed(() =>
+  gitlabTools.value ? gitlabFileBadges(gitlabFileFlags(detail.value, selectedReviewPath.value)) : [],
+);
+// Read defensively: `diffPartial` / `threadsPartial` are set by the GitLab detail only.
+const gitlabPartialNotice = computed(() => {
+  const parts: string[] = [];
+  if (detail.value?.diffPartial === true) parts.push("the list of changed files");
+  if (detail.value?.threadsPartial === true) parts.push("the discussions");
+  return parts.length
+    ? `Incomplete: ${parts.join(" and ")} could not be read in full from GitLab, so something may be missing. Open the merge request on GitLab for the full picture.`
+    : "";
+});
+const inlineCommentsAllowed = computed(() => {
+  const mode = paneShape.value?.inlineComments;
+  if (mode === "unless-blocked") return !selectedInlineBlockReason.value;
+  return mode === "always";
+});
+
+const repoChipText = computed(() => {
+  const d = detail.value;
+  if (!paneShape.value) return "";
+  if (paneShape.value.repoFullName) return String(d?.repository?.fullName || "");
+  return `${d?.project?.name} / ${d?.repository?.name}`;
+});
+
+function createInlineReviewDraft(location: { line: number; side: "old" | "new"; startLine?: number }) {
+  if (
+    !inlineCommentsAllowed.value ||
+    inlineCommentBusy.value ||
+    !Number.isInteger(location.line) ||
+    location.line < 1
+  ) {
+    if (gitlabTools.value && selectedInlineBlockReason.value) {
+      notifications.showError("Cannot comment on this file", selectedInlineBlockReason.value);
+    }
+    return;
+  }
   const filePath = normalizeReviewPath(reviewUi.value?.reviewSelectedFile);
   const payload = monacoDiffPayload.value;
   if (
@@ -1004,10 +1248,29 @@ function createInlineReviewDraft(location: { line: number; side: "old" | "new" }
   }
   const content = location.side === "old" ? payload.leftContent : payload.rightContent;
   if (typeof content !== "string" || location.line > content.split(/\r?\n/).length) return;
+  // GitLab cannot take a line range yet (GITLAB_ANCHOR_SUPPORTS_RANGE): a selection is posted on its last line and the
+  // range is quoted in the text, and the dialog says so before the user writes it.
+  const rangeStart =
+    gitlabTools.value &&
+    !gitlabRangeSupported &&
+    Number.isInteger(location.startLine) &&
+    location.startLine! < location.line
+      ? location.startLine!
+      : 0;
+  const quoted = rangeStart
+    ? content
+        .split(/\r?\n/)
+        .slice(rangeStart - 1, location.line)
+        .map((text: string) => `> ${text}`)
+        .join("\n")
+    : "";
+  const rangeNote = rangeStart
+    ? ` GitLab posts this on line ${location.line} and quotes lines ${rangeStart}–${location.line} in the text.`
+    : "";
   appStore.openDialog("TextAreaDialog", {
     eyebrow: "Review Bridge",
     title: "Add draft comment",
-    label: `Comment on ${filePath} · line ${location.line} (${location.side === "old" ? "original" : "modified"})`,
+    label: `Comment on ${filePath} · line ${location.line} (${location.side === "old" ? "original" : "modified"})${rangeNote}`,
     placeholder: "Write your review comment...",
     submitLabel: "Create draft",
     onCancel: () => appStore.closeDialog(),
@@ -1018,7 +1281,7 @@ function createInlineReviewDraft(location: { line: number; side: "old" | "new" }
         const result = await notifications.runWithToast("Create draft failed", () =>
           appStore.createReviewBridgeDraftComment({
             prKey: prKey.value,
-            body,
+            body: quoted ? `${quoted}\n\n${body}` : body,
             filePath,
             lineNumber: location.line,
             lineSide: location.side,
@@ -1092,14 +1355,18 @@ async function deleteReviewComment(commentKey: string) {
 // SERVER; `localMergeCheck` (git merge-tree, runtime-side) describes this
 // checkout, which after a local rebase is not pushed yet. Only the files that
 // actually conflict are listed — never the PR's whole change list.
-const AZURE_BLOCKED_STATUSES = ["rejectedByPolicy", "renamedSourceBranch", "manualMergeRequired"];
 const conflictInfo = computed(() => {
-  const providerName = isGitHub.value ? "GitHub" : "Azure DevOps";
+  const providerName = providerLabel.value;
   const pr = pullRequestRaw.value;
-  const status = String((isGitHub.value ? pr.mergeableState : pr.mergeStatus) || "");
-  const serverConflicts = isGitHub.value ? status === "dirty" : status === "conflicts";
-  const serverBlocked = !isGitHub.value && AZURE_BLOCKED_STATUSES.includes(status);
-  const serverHead = String((isGitHub.value ? pr.headSha : pr.sourceCommitId) || "");
+  const merge = paneShape.value?.serverMerge(pr, detail.value) ?? {
+    status: "",
+    conflicts: false,
+    blocked: false,
+    readiness: null,
+  };
+  const { status, conflicts: serverConflicts, blocked: serverBlocked } = merge;
+  const headField = providerInfo.value?.headShaField;
+  const serverHead = String((headField ? pr[headField] : "") || "");
   const listed: string[] = Array.isArray(detail.value?.serverConflicts)
     ? detail.value.serverConflicts.map((file: { path: string }) => file.path)
     : [];
@@ -1115,11 +1382,12 @@ const conflictInfo = computed(() => {
   const short = (sha: string) => sha.slice(0, 7);
 
   let label: string;
-  if (resolvedHere) label = "Resolved in this checkout — push to update the pull request";
+  if (resolvedHere) label = `Resolved in this checkout — push to update the ${prNoun.value}`;
   else if (serverConflicts) label = files.length ? `Conflicts in ${plural(files.length)}` : "Conflicts detected";
   else if (serverBlocked) label = `Merge blocked: ${status}`;
   else if (localPaths.length)
     label = `This checkout conflicts with ${local!.targetRef} in ${plural(localPaths.length)}`;
+  else if (merge.readiness !== null) label = merge.readiness ? merge.readiness : "No conflicts reported";
   else if (status === "succeeded" || status === "clean") label = "No conflicts";
   else label = `Status: ${status || "unknown"}`;
 
@@ -1195,16 +1463,16 @@ const headerStatus = computed(() => prTitle.value);
 const headerActions = computed(() => [
   {
     className: "workspace-pane__icon-btn",
-    action: isGitHub.value ? "refresh-github" : "refresh-azure",
+    action: `refresh-${providerInfo.value?.workspaceKind}`,
     title: "Refresh",
     label: "↻",
   },
 ]);
 
-function onHeaderAction(action: { action: string }) {
+async function onHeaderAction(action: { action: string }) {
   // Same single Refresh action as the toolbar button (full sync, not just
   // metadata) — the header's "↻" is just another entry point to it.
-  if (action.action === "refresh-azure" || action.action === "refresh-github") void handleRefresh();
+  if (action.action.startsWith("refresh-")) await handleRefresh();
 }
 
 // Auto-refresh when the Review pane becomes the active view.
@@ -1227,24 +1495,21 @@ watch(
   () => appStore.activeViewId,
   async (viewId) => {
     if (viewId !== `review:${props.workspaceId}`) return;
-    if (autoRefreshInFlight.value) return;
+    if (autoRefreshInFlight.value || unknownProvider.value) return;
     if (Date.now() - lastAutoRefreshAt < AUTO_REFRESH_MIN_INTERVAL_MS) {
       if (prKey.value && detail.value && hasAcknowledgeableChange(detail.value)) {
-        const seen = isGitHub.value ? appStore.markGitHubPrSeen(prKey.value) : appStore.markAzurePrSeen(prKey.value);
-        await Promise.resolve(seen).catch(() => {});
+        await providerActions()
+          .markSeen(prKey.value)
+          .catch(() => {});
       }
       return;
     }
     lastAutoRefreshAt = Date.now();
     autoRefreshInFlight.value = true;
     try {
-      if (isGitHub.value) {
-        await appStore.refreshGitHub();
-        if (prKey.value) appStore.markGitHubPrSeen(prKey.value);
-      } else {
-        await appStore.refreshAzure();
-        if (prKey.value) appStore.markAzurePrSeen(prKey.value);
-      }
+      const actions = providerActions();
+      await actions.refresh();
+      if (prKey.value) await actions.markSeen(prKey.value);
     } catch {
       // Auto-refresh is best-effort. A failed poll (offline, the desktop/local
       // server restarting, a 5xx through the tunnel) must NOT throw out of this
@@ -1296,10 +1561,7 @@ async function handleRefresh() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const syncResult: any = await appStore.refreshReviewCheckout(props.workspaceId);
       refreshSyncResult.value = syncResult || null;
-      if (prKey.value) {
-        if (isGitHub.value) await appStore.markGitHubPrSeen(prKey.value);
-        else await appStore.markAzurePrSeen(prKey.value);
-      }
+      if (prKey.value) await providerActions().markSeen(prKey.value);
       // A blocked/no-op result (dirty, ahead, cancelled, already-current)
       // must leave any open diff exactly as it was. "updated" and "reset" are
       // the two that moved HEAD, so they are the two that need the Files tab
@@ -1320,6 +1582,40 @@ const toolbarError = ref<string>("");
 
 const pushPublishSuccess = ref<string>("");
 
+// GitLab: "Send as review" form and the per-step result of the last publish. The steps are the backend's own journal
+// of the operation (`publishOperations` of the review bridge), so a partial failure stays visible after a reload and a
+// retry never re-reports a comment that already went out.
+const sendReviewOpen = ref(false);
+const publishResultOpen = ref(false);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const publishOperations = computed<any[]>(() => (gitlabTools.value ? reviewBridge.value.publishOperations || [] : []));
+const recoverableReview = computed(() => gitlabRecoverableReview(publishOperations.value));
+const shownPublishOperation = computed(() =>
+  publishResultOpen.value ? (publishOperations.value[0] ?? null) : recoverableReview.value,
+);
+const gitlabApprovedByMe = computed(() => detail.value?.reviewerSummary?.myState === "approved");
+function closePublishPanel() {
+  if (sendReviewOpen.value) sendReviewOpen.value = false;
+  else publishResultOpen.value = false;
+}
+/** "Send as review": one backend operation; resolves with its per-step result and rejects when it could not run. */
+async function submitGitLabReview(input: {
+  decision: "none" | "approve" | "request_changes";
+  expectedSha: string;
+}): Promise<{ review?: GitLabPublishOperationView }> {
+  publishResultOpen.value = true;
+  return appStore.gitlabSubmitReview(props.workspaceId, input);
+}
+async function recoverGitLabReview(
+  action: "finish" | "discard",
+  operationId: string,
+): Promise<{ review?: GitLabPublishOperationView }> {
+  publishResultOpen.value = true;
+  return action === "finish"
+    ? appStore.gitlabFinishReview(props.workspaceId, operationId)
+    : appStore.gitlabDiscardReview(props.workspaceId, operationId);
+}
+
 async function handlePushAndPublish() {
   busyAction.value = "pushPublish";
   toolbarError.value = "";
@@ -1327,6 +1623,7 @@ async function handlePushAndPublish() {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const outcome: any = await appStore.pushAndPublishReview(props.workspaceId, { force: pushNeedsForce.value });
+    if (gitlabTools.value) publishResultOpen.value = true;
     if (outcome?.status === "cancelled") {
       pushPublishSuccess.value = String(outcome.message || "Cancelled — nothing was pushed.");
       return;
@@ -1371,6 +1668,7 @@ async function handlePublish() {
   toolbarError.value = "";
   pushPublishSuccess.value = "";
   try {
+    if (gitlabTools.value) publishResultOpen.value = true;
     await appStore.syncReviewBridgePullRequest(prKey.value);
   } catch (error) {
     toolbarError.value = (error as Error)?.message || String(error || "Publish failed.");

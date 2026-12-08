@@ -7408,6 +7408,63 @@ describe("runtime integration", () => {
     expect(after.github).toEqual(before.github);
   });
 
+  test("a remote settings save cannot repoint a stored review connection, and does not reset its siblings", async () => {
+    const connection = (id: string, hostKey: string, host: string) => ({
+      id,
+      profileId: "default",
+      label: id,
+      enabled: true,
+      tokenRef: `cred:${id}`,
+      [hostKey]: host,
+    });
+    const fixture = await createFixture({
+      initialState: {
+        settings: {
+          integrations: {
+            gitlab: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [connection("gl-1", "hostUrl", "https://gitlab.example.com")],
+            },
+            github: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [connection("gh-1", "hostUrl", "https://github.com")],
+            },
+          },
+        },
+      },
+    });
+    fixtures.push(fixture);
+    const read = () => fixture.runtime.getPayload().appState.settings.integrations;
+    const before = structuredClone(read());
+
+    const fromRemote: Record<string, unknown> = {
+      integrations: {
+        gitlab: {
+          enabled: true,
+          defaultPollSeconds: 300,
+          connections: [connection("gl-1", "hostUrl", "https://attacker.example")],
+        },
+        github: { connections: [connection("gh-1", "hostUrl", "https://attacker.example")] },
+      },
+    };
+    expect(sanitizeSettingsFromRemote(fromRemote)).toEqual(
+      expect.arrayContaining(["integrations.gitlab.connections", "integrations.github.connections"]),
+    );
+    await fixture.runtime.updateSettings(fromRemote);
+
+    const after = read();
+    expect(after.gitlab.connections).toEqual(before.gitlab.connections);
+    expect(after.gitlab.connections[0].hostUrl).toBe("https://gitlab.example.com");
+    expect(after.github.connections).toEqual(before.github.connections);
+    // The allowed part of the same write still applies, and the siblings are not reset.
+    expect(after.gitlab.defaultPollSeconds).toBe(300);
+    expect(after.gitlab.reviewRoot).toBe(before.gitlab.reviewRoot);
+  });
+
   describe("attaching profiles between desktops (host side)", () => {
     const encrypted = () => ({ dependencies: { safeStorage: ENCRYPTING_SAFE_STORAGE } });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: shared runtime test fixture
@@ -20153,6 +20210,116 @@ describe("Azure closed PR workspace cleanup", () => {
     expect(fixture.runtime.getPayload().azureClosedPrCleanup.lastRuns).toEqual([secondRun]);
   });
 
+  // The cleanup is provider-neutral: a GitLab inbox is cleaned by the same rules, its run carries `provider` on the
+  // generic channel and never reaches the Azure-only one older clients listen to.
+  test("a GitLab inbox: merged MR checkouts are deleted, open ones are kept, the run names its provider", async () => {
+    const parentRoot = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-gl-cleanup-"));
+    tempPaths.push(parentRoot);
+    const connectionId = "gl-cleanup";
+    const ownedRoot = path.join(parentRoot, "reviews", shortPathKey(connectionId, "connection"));
+    const child = (id: string, iid: number) => {
+      const cwd = path.join(ownedRoot, `mr-42-${iid}`);
+      return {
+        id,
+        name: id,
+        kind: "terminal",
+        cwd,
+        profileId: "default",
+        panels: [],
+        review: {
+          provider: "gitlab",
+          parentWorkspaceId: "gitlab-root",
+          connectionId,
+          prKey: `${connectionId}:42:${iid}`,
+          repository: { id: "42", projectId: 42, fullName: "group/web" },
+          pullRequest: { id: iid, iid },
+          checkout: { mode: "managed-worktree", rootPath: cwd, cacheRepoPath: parentRoot },
+        },
+        quickfix: null,
+      };
+    };
+    const children = [child("mr-merged", 7), child("mr-open", 8)];
+    for (const c of children) await initCheckout(c.cwd);
+    const stateByIid: Record<string, string> = { "7": "merged", "8": "open" };
+    const statusCalls: Array<{ prKey: string; profileId?: string }> = [];
+    class FakeGitLab extends EventEmitter {
+      getSnapshot() {
+        return {
+          connections: [],
+          inbox: { needsMyReview: [], myPullRequests: [], recentlyUpdated: [], needsAttention: [] },
+          trackedPullRequests: {},
+          pullRequests: {},
+          sync: { running: false, lastStartedAt: null, lastCompletedAt: null },
+        };
+      }
+      async sync() {
+        return this.getSnapshot();
+      }
+      // The cleanup reads one merge request directly; the heavy detail load must never be used for it.
+      async ensurePullRequestDetail() {
+        throw new Error("the cleanup must not load the full merge request detail");
+      }
+      async getPullRequestStatus(prKey: string, opts: { callerProfileId?: string }) {
+        statusCalls.push({ prKey, profileId: opts.callerProfileId });
+        const state = stateByIid[prKey.split(":")[2]];
+        return { status: state === "open" ? "active" : state, lastMergeSourceCommitId: "" };
+      }
+      stopPolling() {}
+      configurePolling() {}
+      setReviewWorkspaceMetadataStore() {}
+    }
+    const fixture = await createFixture({
+      initialState: {
+        workspaces: [
+          { id: "gitlab-root", name: "GitLab", kind: "gitlab", cwd: parentRoot, profileId: "default", panels: [] },
+          ...children,
+        ],
+        activeWorkspaceId: "gitlab-root",
+        profiles: [{ id: "default", name: "Default" }],
+        windowSlots: [{ id: "win-1", profileId: "default", activeWorkspaceId: "gitlab-root" }],
+        settings: {
+          integrations: {
+            gitlab: {
+              enabled: true,
+              reviewRoot: parentRoot,
+              defaultPollSeconds: 120,
+              connections: [{ id: connectionId, profileId: "default", enabled: true, tokenRef: "cred:gl-cleanup" }],
+            },
+          },
+        },
+      },
+      execFileTextImpl: gitOnlyExecFileText,
+      dependencies: {
+        GitLabManager: FakeGitLab,
+        rmPath: (dirPath: string) => fs.rm(dirPath, { recursive: true, force: true }),
+      },
+    });
+    fixtures.push(fixture);
+    const azureEvents: unknown[] = [];
+    fixture.runtime.on(AZURE_CLOSED_PR_CLEANUP_FINISHED_CHANNEL, (event: unknown) => azureEvents.push(event));
+    const finished = new Promise<unknown>((resolve) =>
+      fixture.runtime.on("closed-pr-cleanup:finished", (event: unknown) => resolve(event)),
+    );
+
+    await expect(fixture.runtime.cleanupClosedPullRequests("gitlab", "gitlab-root", "win-1")).resolves.toEqual({
+      started: true,
+    });
+    const event = (await finished) as { provider: string; result: { deleted: number; skipped: unknown[] } };
+
+    expect(event.provider).toBe("gitlab");
+    expect(event.result.deleted).toBe(1);
+    expect(event.result.skipped).toEqual([{ workspaceId: "mr-open", name: "mr-open", reason: "PR is still active." }]);
+    const ids = fixture.store.getState().workspaces.map((w: { id: string }) => w.id);
+    expect(ids).toContain("mr-open");
+    expect(ids).not.toContain("mr-merged");
+    expect(azureEvents).toEqual([]);
+    expect(statusCalls.map((call) => call.profileId)).toEqual(["default", "default"]);
+    // The route older clients know names only the parent: it resolves the provider from that workspace.
+    await expect(fixture.runtime.cleanupClosedPullRequests("github", "gitlab-root", "win-1")).rejects.toThrow(
+      /GitHub workspace was not found|not available for GitHub/u,
+    );
+  });
+
   test("started from a phone, in-flight parents and last runs reach only remote cores bound to its profile", async () => {
     const { statusFor, release } = gatedStatus("completed");
     const { fixture, children } = await makeAzureCleanupFixture(statusFor, [{ id: "pr-phone", prId: "902" }]);
@@ -25188,5 +25355,520 @@ describe("workspace groups", () => {
     const { fixture } = await groupFixture();
 
     await expect(fixture.runtime.enableWorkspaceGrid("cols", ["a", "g"])).rejects.toThrow(/cannot be placed/);
+  });
+});
+
+// --- GitLab wiring (plan §5.11, §10, §13a) ---
+describe("GitLab runtime wiring", () => {
+  class FakeGitLabManager extends EventEmitter {
+    declare options: Record<string, unknown>;
+    constructor(options: Record<string, unknown> = {}) {
+      super();
+      this.options = options;
+    }
+    getSnapshot() {
+      return {
+        connections: [],
+        inbox: { needsMyReview: [], myPullRequests: [], recentlyUpdated: [], needsAttention: [] },
+        trackedPullRequests: {},
+        pullRequests: {},
+        sync: { running: false, lastStartedAt: null, lastCompletedAt: null },
+      };
+    }
+    async sync() {
+      return this.getSnapshot();
+    }
+    stopPolling() {}
+    configurePolling() {}
+    setReviewWorkspaceMetadataStore() {}
+    async markPullRequestSeen() {}
+    // The real lookup (gitlab-manager.test.ts) filters by profile first; the fake keeps just that and the host.
+    findConnectionForRemote(remoteUrl: string, profileId: string, connections: Array<Record<string, string>> = []) {
+      const connection = connections.find(
+        (c) => (c.profileId || "default") === profileId && remoteUrl.startsWith(c.hostUrl),
+      );
+      return connection ? { connection, path: "" } : null;
+    }
+  }
+
+  const slot = (id: string, profileId: string) => ({
+    id,
+    profileId,
+    activeWorkspaceId: "",
+    activeSessionId: "",
+    bounds: { x: 0, y: 0, width: 1280, height: 800 },
+    lastFocusedAt: 1000,
+  });
+  const glConnection = (id: string, profileId: string) => ({
+    id,
+    label: id,
+    enabled: true,
+    hostUrl: "https://gitlab.example.com",
+    apiBaseUrl: "https://gitlab.example.com/api/v4",
+    tokenRef: `cred:${id}`,
+    profileId,
+    token: { scopes: ["api"], expiresAt: null, granular: false, checkedAt: "now" },
+  });
+
+  test("getPayload carries the gitlab snapshot and gitlab is a known state payload key", async () => {
+    const fixture = await createFixture({ dependencies: { GitLabManager: FakeGitLabManager } });
+    fixtures.push(fixture);
+    const payload = fixture.runtime.getPayload();
+    expect(payload.gitlab).toEqual(
+      expect.objectContaining({ pullRequests: {}, sync: expect.objectContaining({ running: false }) }),
+    );
+    expect(strayStatePayloadKeys(payload)).toEqual([]);
+  });
+
+  test("a window of profile A does not see profile B's GitLab connection, and never a token secret", async () => {
+    const fixture = await createFixture({
+      dependencies: { GitLabManager: FakeGitLabManager },
+      initialState: {
+        profiles: [
+          { id: "default", name: "Default" },
+          { id: "profile-a", name: "A" },
+          { id: "profile-b", name: "B" },
+        ],
+        // Only profile A has a window open: B's connection must not reach the payload.
+        windowSlots: [slot("win-a", "profile-a")],
+        settings: {
+          integrations: {
+            gitlab: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [glConnection("gl-a", "profile-a"), glConnection("gl-b", "profile-b")],
+            },
+          },
+        },
+      },
+    });
+    fixtures.push(fixture);
+
+    const payload = fixture.runtime.getPayload();
+
+    const connections = (payload.appState.settings.integrations as any).gitlab.connections as Array<{ id: string }>;
+    expect(connections.map((c) => c.id)).toEqual(["gl-a"]);
+
+    const git = (payload.git as any).connections as Array<{ id: string; provider: string }>;
+    expect(git.map((c) => c.id)).toEqual(["gl-a"]);
+    // The secret itself never travels: only its reference.
+    expect(JSON.stringify(payload)).not.toMatch(/glpat-|"pat"/u);
+  });
+
+  test("git.connections tags every connection with its own provider (GitHub no longer reads as azure-devops)", async () => {
+    const fixture = await createFixture({
+      dependencies: { GitLabManager: FakeGitLabManager },
+      initialState: {
+        windowSlots: [slot("win-default", "default")],
+        settings: {
+          integrations: {
+            azureDevops: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [
+                {
+                  id: "az-1",
+                  enabled: true,
+                  orgUrl: "https://dev.azure.com/acme",
+                  tokenRef: "cred:az-1",
+                  profileId: "default",
+                },
+              ],
+            },
+            github: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [
+                {
+                  id: "gh-1",
+                  enabled: true,
+                  hostUrl: "https://github.com",
+                  tokenRef: "cred:gh-1",
+                  profileId: "default",
+                },
+              ],
+            },
+            gitlab: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [glConnection("gl-1", "default")],
+            },
+          },
+        },
+      },
+    });
+    fixtures.push(fixture);
+
+    const connections = (fixture.runtime.getPayload().git as any).connections as Array<{
+      id: string;
+      provider: string;
+    }>;
+    expect(Object.fromEntries(connections.map((c) => [c.id, c.provider]))).toEqual({
+      "az-1": "azure-devops",
+      "gh-1": "github",
+      "gl-1": "gitlab",
+    });
+  });
+
+  test("gitProviderForRemote resolves the owning provider and connection in the workspace's own profile only", async () => {
+    const fixture = await createFixture({
+      dependencies: { GitLabManager: FakeGitLabManager },
+      initialState: {
+        profiles: [
+          { id: "default", name: "Default" },
+          { id: "profile-b", name: "B" },
+        ],
+        windowSlots: [slot("win-default", "default"), slot("win-b", "profile-b")],
+        workspaces: [
+          {
+            id: "ws-default",
+            name: "D",
+            kind: "terminal",
+            profileId: "default",
+            cwd: "/tmp/d",
+            activePanelId: "shell",
+            panels: [{ id: "shell", title: "Shell", command: "", shell: true, startup: "default" }],
+          },
+        ],
+        settings: {
+          integrations: {
+            gitlab: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [glConnection("gl-b", "profile-b")],
+            },
+            github: {
+              enabled: true,
+              reviewRoot: "",
+              defaultPollSeconds: 120,
+              connections: [
+                {
+                  id: "gh-1",
+                  enabled: true,
+                  hostUrl: "https://github.com",
+                  tokenRef: "cred:gh-1",
+                  profileId: "default",
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+    fixtures.push(fixture);
+
+    const gitlabRemote = "https://gitlab.example.com/group/project.git";
+    // The only GitLab connection lives in profile B: the default profile's workspace must not match it.
+    expect(fixture.runtime.gitProviderForRemote({ workspaceId: "ws-default", remoteUrl: gitlabRemote })).toBeNull();
+    expect(fixture.runtime.gitProviderForRemote({ remoteUrl: gitlabRemote }, "win-b")).toEqual({
+      provider: "gitlab",
+      connectionId: "gl-b",
+    });
+    expect(
+      fixture.runtime.gitProviderForRemote({ workspaceId: "ws-default", remoteUrl: "git@github.com:acme/web.git" }),
+    ).toEqual({ provider: "github", connectionId: "gh-1" });
+    // A window of another profile may not ask about this workspace.
+    expect(() =>
+      fixture.runtime.gitProviderForRemote({ workspaceId: "ws-default", remoteUrl: gitlabRemote }, "win-b"),
+    ).toThrow(/Cross-profile/);
+  });
+
+  test.each(["azure", "github", "gitlab"])(
+    "a %s inbox workspace is never a worktree parent (no git watcher / worktree scan on its review root)",
+    async (kind) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-inbox-kind-"));
+      tempPaths.push(root);
+      await fs.mkdir(path.join(root, ".strideterm", "tree", "stray"), { recursive: true });
+      const fixture = await createFixture({
+        dependencies: { GitLabManager: FakeGitLabManager },
+        initialState: {
+          workspaces: [
+            { id: "inbox", name: "Inbox", kind, cwd: root, profileId: "default", panels: [], activePanelId: "" },
+          ],
+        },
+      });
+      fixtures.push(fixture);
+
+      await fixture.runtime.syncWorktrees();
+
+      const adopted = fixture.runtime
+        .getPayload()
+        .appState.workspaces!.filter((w) => (w.notes || "").startsWith("Worktree of "));
+      expect(adopted).toEqual([]);
+    },
+  );
+
+  // --- §13a: every inbox kind is excluded from the git lifecycle, not only Azure ---
+  test.each(["azure", "github", "gitlab"])(
+    "refreshGit never reads a %s inbox workspace (targeted or bulk)",
+    async (kind) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-inbox-refresh-"));
+      tempPaths.push(root);
+      const fixture = await createFixture({
+        dependencies: { GitLabManager: FakeGitLabManager },
+        initialState: {
+          workspaces: [
+            { id: "inbox", name: "Inbox", kind, cwd: root, profileId: "default", panels: [], activePanelId: "" },
+            {
+              id: "plain",
+              name: "Plain",
+              kind: "terminal",
+              cwd: root,
+              profileId: "default",
+              panels: [],
+              activePanelId: "",
+            },
+          ],
+        },
+      });
+      fixtures.push(fixture);
+      fixture.git.refreshArgs = [];
+
+      await fixture.runtime.refreshGitState("inbox", { force: true });
+      await fixture.runtime.refreshGitState("plain", { force: true });
+
+      const refreshed = (fixture.git.refreshArgs as string[][]).flat();
+      expect(refreshed).toContain("plain");
+      expect(refreshed).not.toContain("inbox");
+    },
+  );
+
+  test.each(["azure", "github", "gitlab"])(
+    "deleting a review whose cache repo is a %s inbox's directory does not refresh that inbox",
+    async (kind) => {
+      const diskPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-inbox-delete-"));
+      tempPaths.push(diskPath);
+      const fixture = await createFixture({
+        dependencies: { GitLabManager: FakeGitLabManager, rmPath: vi.fn().mockResolvedValue(undefined) },
+        initialState: {
+          workspaces: [
+            { id: "inbox", name: "Inbox", kind, cwd: diskPath, profileId: "default", panels: [], activePanelId: "" },
+            {
+              id: "parent",
+              name: "Parent",
+              kind: "terminal",
+              cwd: "/some/repo",
+              profileId: "default",
+              activePanelId: "shell",
+              panels: [{ id: "shell", title: "Shell", command: "", shell: true, startup: "default" }],
+            },
+            {
+              id: "review",
+              name: "Review",
+              kind: "terminal",
+              cwd: diskPath,
+              profileId: "default",
+              activePanelId: "shell",
+              panels: [{ id: "shell", title: "Shell", command: "", shell: true, startup: "default" }],
+              review: {
+                provider: "gitlab",
+                prKey: "gl-1:1:1",
+                parentWorkspaceId: "parent",
+                checkout: { mode: "managed-worktree", rootPath: diskPath, cacheRepoPath: diskPath },
+              },
+            },
+          ],
+        },
+      });
+      fixtures.push(fixture);
+      fixture.git.refreshArgs = [];
+      fixture.git.invalidateCalls = [];
+
+      await fixture.runtime.deleteWorkspace("review");
+
+      expect((fixture.git.refreshArgs as string[][]).flat()).not.toContain("inbox");
+      expect(fixture.git.invalidateCalls.map((c: { workspaceId: string | null }) => c.workspaceId)).not.toContain(
+        "inbox",
+      );
+    },
+  );
+
+  test("refreshGit and syncTreeDirWatchers filter inbox kinds through the registry (source shape)", () => {
+    const source = readFileSync(new URL("./runtime.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    const bodyOf = (signature: string): string => {
+      const start = source.indexOf(signature);
+      expect(start, signature).toBeGreaterThan(-1);
+      return source.slice(start, start + 2500);
+    };
+    expect(bodyOf("  async function refreshGit(")).toContain("isProviderInboxKind(workspace.kind)");
+    expect(bodyOf("  function syncTreeDirWatchers()")).toContain("isProviderInboxKind(ws.kind)");
+    expect(bodyOf("  function resolveDeleteRefreshTargets(")).toContain("isProviderInboxKind(ws.kind)");
+  });
+
+  test("a stored review context of an unknown provider makes the session env fail loudly (never Azure)", async () => {
+    const workspace = {
+      id: "review-ws",
+      name: "Review",
+      kind: "terminal",
+      cwd: process.cwd(),
+      profileId: "default",
+      activePanelId: "agent",
+      panels: [{ id: "agent", title: "Claude", command: "claude" }],
+      review: { provider: "gitlab", prKey: "gl-1:1:1", connectionId: "gl-1" },
+    };
+    const fixture = await createFixture({
+      dependencies: { GitLabManager: FakeGitLabManager },
+      initialState: { workspaces: [workspace] },
+    });
+    fixtures.push(fixture);
+    const getContext = fixture.reviewBridgeStore.getPullRequestContext as unknown as {
+      mockReturnValue: (value: unknown) => void;
+    };
+    const context = (provider: string) => ({
+      prKey: "gl-1:1:1",
+      provider,
+      rootPath: "/tmp/r",
+      databasePath: "/tmp/r/db",
+      exportDir: "/tmp/r/e",
+      briefMarkdownPath: "/tmp/r/b.md",
+      briefJsonPath: "/tmp/r/b.json",
+    });
+
+    const saved = fixture.store.getState().workspaces.find((item: any) => item.id === workspace.id)!;
+    const sessionId = createSessionId(workspace.id, "agent");
+    fixture.sessionManager.sessions.set(sessionId, {
+      id: sessionId,
+      status: "running",
+      workspaceId: workspace.id,
+      panelId: "agent",
+      kind: "terminal",
+    });
+    const sessionEnv = () => fixture.sessionManager.getSessionEnv({ workspace: saved, sessionId });
+
+    getContext.mockReturnValue(context("gitlab"));
+    expect(sessionEnv().STRIDETERM_REVIEW_PROVIDER).toBe("gitlab");
+    getContext.mockReturnValue(context("bitbucket"));
+    expect(sessionEnv).toThrow(/Unknown review provider/);
+  });
+
+  test("closed-PR cleanup of a parent that is not a provider inbox is refused, not routed to Azure DevOps", async () => {
+    const fixture = await createFixture({
+      dependencies: { GitLabManager: FakeGitLabManager },
+      initialState: {
+        workspaces: [
+          {
+            id: "plain",
+            name: "Plain",
+            kind: "terminal",
+            cwd: "/x",
+            profileId: "default",
+            panels: [],
+            activePanelId: "",
+          },
+        ],
+      },
+    });
+    fixtures.push(fixture);
+    await expect(fixture.runtime.cleanupAzureClosedPullRequests("plain")).rejects.toThrow(/not a pull request inbox/);
+    await expect(fixture.runtime.cleanupAzureClosedPullRequests("missing")).rejects.toThrow(/not a pull request inbox/);
+  });
+
+  // --- Defect: the review-bridge guard only looked in the Azure and GitHub slices ---
+  test("syncReviewBridgePullRequest refuses a GitLab MR of another profile and an unknown one (fail closed)", async () => {
+    class GitLabWithMr extends FakeGitLabManager {
+      override getSnapshot() {
+        return {
+          ...super.getSnapshot(),
+          pullRequests: { "gl-b:1:1": { prKey: "gl-b:1:1", profileId: "profile-b" } },
+        };
+      }
+    }
+    const fixture = await createFixture({
+      dependencies: { GitLabManager: GitLabWithMr },
+      initialState: {
+        profiles: [
+          { id: "default", name: "Default" },
+          { id: "profile-a", name: "A" },
+          { id: "profile-b", name: "B" },
+        ],
+        windowSlots: [slot("win-a", "profile-a"), slot("win-b", "profile-b")],
+      },
+    });
+    fixtures.push(fixture);
+    await expect(fixture.runtime.syncReviewBridgePullRequest({ prKey: "gl-b:1:1" }, "win-a")).rejects.toThrow(
+      /Cross-profile refused/,
+    );
+    await expect(fixture.runtime.syncReviewBridgePullRequest({ prKey: "gl-x:9:9" }, "win-a")).rejects.toThrow(
+      /Cross-profile refused/,
+    );
+    // The owner's profile passes the guard (it then fails later, because no provider knows this key).
+    await expect(fixture.runtime.syncReviewBridgePullRequest({ prKey: "gl-b:1:1" }, "win-b")).rejects.not.toThrow(
+      /Cross-profile refused/,
+    );
+  });
+
+  // --- Capability persistence (onCapabilitiesProbed) ---
+  describe("probed GitLab capabilities are persisted", () => {
+    const capabilities = {
+      requestChanges: "yes",
+      autoMergeParam: "auto_merge",
+      cancelAutoMerge: "cancel_auto_merge",
+      approvalState: "yes",
+    } as const;
+
+    async function capabilityFixture(withStored: boolean) {
+      const stored = { ...glConnection("gl-1", "default"), ...(withStored ? { capabilities } : {}) };
+      const created: FakeGitLabManager[] = [];
+      class Capturing extends FakeGitLabManager {
+        constructor(options: Record<string, unknown> = {}) {
+          super(options);
+          created.push(this);
+        }
+      }
+      const fixture = await createFixture({
+        dependencies: { GitLabManager: Capturing },
+        initialState: {
+          windowSlots: [slot("win-default", "default")],
+          settings: {
+            integrations: {
+              gitlab: { enabled: true, reviewRoot: "", defaultPollSeconds: 120, connections: [stored] },
+            },
+          },
+        },
+      });
+      fixtures.push(fixture);
+      const options = created[0]!.options as {
+        onCapabilitiesProbed: (id: string, caps: typeof capabilities) => Promise<void>;
+      };
+
+      const storedCaps = () =>
+        (fixture.store.getState().settings.integrations as any).gitlab.connections[0].capabilities;
+      return { fixture, options, storedCaps };
+    }
+
+    test("the probe result lands on the stored connection and survives later mutations", async () => {
+      const { fixture, options, storedCaps } = await capabilityFixture(false);
+      // normalizeState does not mint capabilities for a connection that has none.
+      expect(storedCaps()).toBeUndefined();
+      await options.onCapabilitiesProbed("gl-1", capabilities);
+      expect(storedCaps()).toEqual(capabilities);
+      // An unrelated mutation (which runs normalizeState again) keeps the value and invents nothing new.
+      await fixture.store.mutate((draft: AppState) => {
+        draft.settings.integrations.gitlab.defaultPollSeconds = 240;
+      });
+      expect(storedCaps()).toEqual(capabilities);
+    });
+
+    test("a probe for a connection that was deleted meanwhile is dropped, not resurrected", async () => {
+      const { fixture, options } = await capabilityFixture(false);
+      await fixture.store.mutate((draft: AppState) => {
+        draft.settings.integrations.gitlab.connections = [];
+      });
+      await options.onCapabilitiesProbed("gl-1", capabilities);
+      expect(fixture.store.getState().settings.integrations.gitlab.connections).toEqual([]);
+    });
+
+    test("absent stays absent: nothing is written for a connection that was never probed", async () => {
+      const { fixture, storedCaps } = await capabilityFixture(false);
+      await fixture.store.mutate((draft: AppState) => {
+        draft.settings.integrations.gitlab.defaultPollSeconds = 180;
+      });
+      expect(storedCaps()).toBeUndefined();
+    });
   });
 });

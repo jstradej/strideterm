@@ -3,23 +3,20 @@
     <article class="git-card">
       <div class="section-head">
         <div>
-          <p class="eyebrow">Create Pull Request</p>
+          <p class="eyebrow">Create {{ prNounTitle }}</p>
           <h3>{{ snapshot.branch }} &rarr; {{ prTargetBranch || "?" }}</h3>
         </div>
       </div>
       <div v-if="hasNoRemote" class="git-card__hint git-card__hint--warning" style="margin-bottom: 8px">
         This repo has no remote. Add a remote before connecting a PR provider.
       </div>
-      <div
-        v-else-if="!activeConnectionId && !hasAzureConnection"
-        class="git-card__hint git-card__hint--warning"
-        style="margin-bottom: 8px"
-      >
-        Connect Azure DevOps or GitHub to create pull requests. Use the credentials dropdown in the toolbar.
+      <div v-else-if="!reviewProvider" class="git-card__hint git-card__hint--warning" style="margin-bottom: 8px">
+        Connect Azure DevOps, GitHub or GitLab to create pull or merge requests. Use the credentials dropdown in the
+        toolbar.
       </div>
       <template v-else>
         <p class="git-card__hint" style="margin-bottom: 8px">
-          Using connection: <strong>{{ activeConnectionLabel }}</strong>
+          {{ providerLabel }} connection: <strong>{{ connectionLabel }}</strong>
         </p>
         <div class="git-pr-form">
           <label class="git-pr-form__field">
@@ -73,15 +70,25 @@
               type="button"
               class="button button--ghost button--small"
               style="margin-left: 6px"
-              @click="gitUiStore.azureListRemoteBranches(workspaceId)"
+              @click="loadRemoteBranches"
             >
               Load remote branches
             </button>
             <span v-else style="font-size: 12px; color: var(--muted); margin-left: 6px">Loading...</span>
           </label>
+          <label v-if="remoteTargetProjects.length > 1" class="git-pr-form__field" data-testid="pr-target-project">
+            <span class="git-pr-form__label">Target project</span>
+            <CustomSelect
+              v-model="prTargetProjectId"
+              :options="remoteTargetProjects.map((project) => ({ value: project.id, label: project.label }))"
+            />
+          </label>
+          <p v-if="gitUi.remoteBranchesError" class="git-card__hint git-card__hint--warning" role="alert">
+            {{ gitUi.remoteBranchesError }}
+          </p>
           <label class="git-pr-form__field">
             <span class="git-pr-form__label">Title</span>
-            <input v-model="prTitle" class="git-pr-form__input" type="text" placeholder="Pull request title" />
+            <input v-model="prTitle" class="git-pr-form__input" type="text" :placeholder="`${prNounSentence} title`" />
           </label>
           <label class="git-pr-form__field">
             <span class="git-pr-form__label">Description</span>
@@ -94,7 +101,8 @@
           </label>
           <section v-if="jiraLinkIssues.length" class="git-pr-jira-link">
             <label v-if="canCreateJiraLink" class="git-pr-jira-check"
-              ><input v-model="addJiraLink" type="checkbox" /> Add a Jira link after the PR is created</label
+              ><input v-model="addJiraLink" type="checkbox" /> Add a Jira link after the {{ prNounShort }} is
+              created</label
             >
             <p v-else class="git-card__hint">Jira write actions are available in the desktop app.</p>
             <label v-if="jiraLinkIssues.length > 1" class="git-pr-jira-field">
@@ -121,16 +129,16 @@
               "
               :title="
                 !snapshot.upstream
-                  ? 'Publish the branch first before creating a PR'
+                  ? `Publish the branch first before creating a ${prNounShort}`
                   : snapshot.dirty
-                    ? 'Commit or stash changes before creating a PR'
+                    ? `Commit or stash changes before creating a ${prNounShort}`
                     : snapshot.aheadCount > 0
-                      ? 'Push your commits first — the PR is created from the branch on the remote'
+                      ? `Push your commits first — the ${prNounShort} is created from the branch on the remote`
                       : ''
               "
               @click="onCreatePr"
             >
-              {{ gitUi.busyAction === "create-pr" ? "Creating…" : "Create Pull Request" }}
+              {{ gitUi.busyAction === "create-pr" ? "Creating…" : `Create ${prNounTitle}` }}
             </button>
           </div>
           <p v-if="prResult" :class="['git-card__hint', prResult.ok ? '' : 'git-card__hint--warning']">
@@ -197,6 +205,7 @@ import { useAppStore } from "../../../stores/app.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 import Spinner from "../../common/Spinner.vue";
 import { submitPullRequest } from "./pull-request-submit.js";
+import { REVIEW_PROVIDERS, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { rlog } from "../../../lib/renderer-log.js";
 import { jiraFailureCode } from "../jira/pane/jira-failure.js";
@@ -210,7 +219,9 @@ const props = withDefaults(
     gitUi: Record<string, any>;
     baseBranch?: string;
     hasNoRemote?: boolean;
-    hasAzureConnection?: boolean;
+    /** The review provider that owns the remote (registry id); `null` when no connection matches. */
+    reviewProvider?: ReviewProviderId | null;
+    reviewConnectionId?: string;
     activeConnectionId?: string;
     activeConnectionLabel?: string;
     jiraRoutes?: Array<{ connectionId: string; label: string; webUrl: string; issueKeyPrefixes: string[] }>;
@@ -218,7 +229,8 @@ const props = withDefaults(
   {
     baseBranch: "",
     hasNoRemote: false,
-    hasAzureConnection: false,
+    reviewProvider: null,
+    reviewConnectionId: "",
     activeConnectionId: "",
     activeConnectionLabel: "",
     jiraRoutes: () => [],
@@ -229,6 +241,21 @@ const gitUiStore = useGitUiStore();
 const appStore = useAppStore();
 const api = appStore.getApi();
 const jiraRoutes = computed(() => props.jiraRoutes || []);
+const providerInfo = computed(() => (props.reviewProvider ? REVIEW_PROVIDERS[props.reviewProvider] : null));
+const providerLabel = computed(() => providerInfo.value?.label ?? "");
+const prNounShort = computed(() => providerInfo.value?.prNounShort ?? "PR");
+const prNounSentence = computed(() => {
+  const noun = providerInfo.value?.prNoun ?? "pull request";
+  return noun.charAt(0).toUpperCase() + noun.slice(1);
+});
+const prNounTitle = computed(() => {
+  const noun = providerInfo.value?.prNoun ?? "pull request";
+  return noun.replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+});
+const connectionLabel = computed(() => props.activeConnectionLabel || props.reviewConnectionId || "auto-detected");
+async function loadRemoteBranches() {
+  if (props.reviewProvider) await gitUiStore.listRemoteBranches(props.workspaceId, props.reviewProvider);
+}
 const jiraCandidateKeys = computed(() => {
   const candidateText = [props.snapshot?.branch || "", prTitle.value, prDescription.value]
     .join(" ")
@@ -338,6 +365,17 @@ const canCreateJiraLink = computed(
 const prTitle = ref<string>("");
 const prDescription = ref<string>("");
 const prTargetBranch = ref<string>("");
+// GitLab fork: the projects a merge request can target (filled by the remote-branch load); the first is the default.
+const remoteTargetProjects = computed<{ id: string; label: string }[]>(() => props.gitUi.remoteTargetProjects || []);
+const prTargetProjectId = ref<string>("");
+watch(
+  remoteTargetProjects,
+  (projects) => {
+    if (!projects.some((project) => project.id === prTargetProjectId.value))
+      prTargetProjectId.value = projects[0]?.id ?? "";
+  },
+  { immediate: true },
+);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const prResult = ref<Record<string, any> | null>(null);
 type LinkedJiraIssue = {
@@ -436,18 +474,23 @@ watch(
 );
 
 async function onCreatePr() {
+  if (!props.reviewProvider) return;
   prResult.value = null;
   jiraLinkResult.value = null;
   jiraLinkConfirmation.value = null;
   prResult.value = await submitPullRequest(
     gitUiStore,
     props.workspaceId,
+    props.reviewProvider,
     {
       title: prTitle.value.trim(),
       description: prDescription.value.trim(),
       sourceBranch: props.snapshot?.branch || "",
       targetBranch: prTargetBranch.value,
-      connectionId: props.activeConnectionId || "",
+      connectionId: props.reviewConnectionId || props.activeConnectionId || "",
+      ...(remoteTargetProjects.value.length > 1 && prTargetProjectId.value
+        ? { targetProjectId: prTargetProjectId.value }
+        : {}),
     },
     props.gitUi,
   );

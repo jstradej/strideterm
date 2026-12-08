@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dedupePrSummaries, buildInboxViews } from "./provider-utils.js";
+import { assertPrKeyBelongsToProvider, dedupePrSummaries, buildInboxViews } from "./provider-utils.js";
 
 describe("dedupePrSummaries", () => {
   it("collapses summaries with identical (orgUrl, repoId, prId) keeping the better one", () => {
@@ -177,5 +177,47 @@ describe("buildInboxViews", () => {
     buildInboxViews(input);
 
     expect(input).toEqual([a, b]);
+  });
+});
+
+describe("assertPrKeyBelongsToProvider", () => {
+  const state = {
+    settings: {
+      integrations: {
+        azureDevops: { connections: [{ id: "az-1" }] },
+        github: { connections: [{ id: "gh-1" }] },
+        gitlab: { connections: [{ id: "gl-1" }] },
+      },
+    },
+  };
+
+  it("refuses a GitLab connection's prKey for Azure DevOps and GitHub with the update-your-client message", () => {
+    for (const provider of ["azure-devops", "github"] as const) {
+      expect(() => assertPrKeyBelongsToProvider(provider, "gl-1:42:7", state)).toThrow(
+        "Tento klient nezná GitLab, aktualizuj ho",
+      );
+    }
+  });
+
+  it("refuses the other provider's key by connection, naming both providers", () => {
+    expect(() => assertPrKeyBelongsToProvider("github", "az-1:repo-guid:7", state)).toThrow(/Azure DevOps, not GitHub/);
+    expect(() => assertPrKeyBelongsToProvider("azure-devops", "gh-1:acme/web:7", state)).toThrow(
+      /GitHub, not Azure DevOps/,
+    );
+  });
+
+  it("accepts the provider's own keys and keys of unknown connections (left to the caller's not-found error)", () => {
+    expect(() => assertPrKeyBelongsToProvider("azure-devops", "az-1:9f3c-guid:7", state)).not.toThrow();
+    expect(() => assertPrKeyBelongsToProvider("github", "gh-1:acme/web:7", state)).not.toThrow();
+    expect(() => assertPrKeyBelongsToProvider("gitlab", "gl-1:42:7", state)).not.toThrow();
+    expect(() => assertPrKeyBelongsToProvider("github", "deleted:acme/web:7", state)).not.toThrow();
+  });
+
+  it("without state (managers) still recognises the GitLab key shape and never trips on Azure/GitHub shapes", () => {
+    expect(() => assertPrKeyBelongsToProvider("azure-devops", "any-conn:42:7")).toThrow(/GitLab/);
+    expect(() => assertPrKeyBelongsToProvider("github", "any-conn:42:7")).toThrow(/GitLab/);
+    expect(() => assertPrKeyBelongsToProvider("azure-devops", "conn-1::repo-1::42")).not.toThrow();
+    expect(() => assertPrKeyBelongsToProvider("github", "conn:acme/web:42")).not.toThrow();
+    expect(() => assertPrKeyBelongsToProvider("azure-devops", undefined)).not.toThrow();
   });
 });

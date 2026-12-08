@@ -15,6 +15,7 @@
         :expanded="effectiveExpanded"
         :compact="compact"
         :can-create-pr="canCreatePr"
+        :pr-noun="prNoun"
         :multi-selected-refs="multiSelectedRefs"
         @select="(ref) => emit('select', ref)"
         @toggle="onToggle"
@@ -58,6 +59,7 @@ const props = withDefaults(
     isDirty?: boolean;
     compact?: boolean;
     canCreatePr?: boolean;
+    prNoun?: string;
     multiSelectedRefs?: Set<string>;
   }>(),
   {

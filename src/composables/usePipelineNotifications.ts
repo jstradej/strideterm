@@ -3,9 +3,14 @@ import { useAppStore } from "../stores/app.js";
 import { useNotificationStore } from "../stores/notifications.js";
 import { fireNotificationAlert } from "./useNotificationSound.js";
 import { resolveEventProfileId } from "./useNotificationProfileScope.js";
+import {
+  REVIEW_PROVIDER_IDS,
+  REVIEW_PROVIDERS,
+  type ReviewProviderId,
+} from "../../electron/shared/review-providers.js";
 
 /**
- * Watches Azure DevOps and GitHub PR check states for transitions from
+ * Watches Azure DevOps, GitHub and GitLab PR check states for transitions from
  * "pending" to a terminal state (succeeded/failed) and raises a notification
  * center entry + toast for each completed check.
  *
@@ -15,8 +20,36 @@ import { resolveEventProfileId } from "./useNotificationProfileScope.js";
 
 const STARTUP_GRACE_MS = 5_000;
 
+/**
+ * GitLab check rows carry no `id` and use `success` / `failure` states. Derive a stable identity from the pipeline and
+ * job ids and map the state onto the `succeeded` / `failed` vocabulary of the other providers. A superseded (retried)
+ * attempt and a pipeline row whose jobs are listed are skipped so one run notifies once.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractChecks(prs: Record<string, any>): Array<{
+function normalizeGitLabChecks(items: any[]): any[] {
+  const hasJobs = items.some((item) => item?.kind === "job");
+  return items
+    .filter((item) => item && !item.retried && !(hasJobs && item.kind === "pipeline"))
+    .map((item) => ({
+      ...item,
+      id: `${item.kind}:${item.pipelineId ?? ""}:${item.jobId ?? ""}:${item.name}`,
+      state: item.state === "success" ? "succeeded" : item.state === "failure" ? "failed" : item.state,
+    }));
+}
+
+/** How each provider's check rows are read; a new provider id fails typecheck until it has an entry. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const CHECK_NORMALIZERS: Record<ReviewProviderId, (items: any[]) => any[]> = {
+  "azure-devops": (items) => items,
+  github: (items) => items,
+  gitlab: normalizeGitLabChecks,
+};
+
+function extractChecks(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  prs: Record<string, any>,
+  provider: ReviewProviderId,
+): Array<{
   prKey: string;
   prTitle: string;
   workspaceId: string;
@@ -34,8 +67,11 @@ function extractChecks(prs: Record<string, any>): Array<{
     const pr = summary as any;
     const prTitle: string = pr?.pullRequest?.title || prKey;
     const workspaceId: string = pr?.reviewWorkspaceId || pr?.existingWorkspaceId || "";
-    for (const check of pr?.checks?.items || []) {
-      if (!check?.id) continue;
+    const items: unknown[] = pr?.checks?.items || [];
+    for (const check of CHECK_NORMALIZERS[provider](items)) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const c = check as any;
+      if (!c?.id) continue;
       results.push({
         prKey,
         prTitle,
@@ -48,9 +84,9 @@ function extractChecks(prs: Record<string, any>): Array<{
         profileId: String(pr?.profileId || ""),
         reviewWorkspaceId: String(pr?.reviewWorkspaceId || ""),
         existingWorkspaceId: String(pr?.existingWorkspaceId || ""),
-        checkId: String(check.id),
-        checkName: String(check.name || check.displayName || "Check"),
-        state: String(check.state || ""),
+        checkId: String(c.id),
+        checkName: String(c.name || c.displayName || "Check"),
+        state: String(c.state || ""),
       });
     }
   }
@@ -65,25 +101,23 @@ export function usePipelineNotifications() {
   const seenStates = new Map<string, string>();
   const startupAt = Date.now();
 
-  function seedProvider(prs: Record<string, unknown>, prefix: string) {
-    for (const check of extractChecks(prs as Record<string, unknown>)) {
-      seenStates.set(`${prefix}:${check.prKey}:${check.checkId}`, check.state);
+  const pullRequestsOf = (provider: ReviewProviderId): Record<string, unknown> =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ((appStore.payload as any)?.[REVIEW_PROVIDERS[provider].payloadKey]?.pullRequests as Record<string, unknown>) || {};
+
+  // Seed initial states so we don't fire for checks already in terminal state at startup
+  for (const provider of REVIEW_PROVIDER_IDS) {
+    for (const check of extractChecks(pullRequestsOf(provider), provider)) {
+      seenStates.set(`${provider}:${check.prKey}:${check.checkId}`, check.state);
     }
   }
 
-  // Seed initial states so we don't fire for checks already in terminal state at startup
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  seedProvider((appStore.payload?.azureDevops as any)?.pullRequests || {}, "azure");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  seedProvider((appStore.payload?.github as any)?.pullRequests || {}, "github");
-
-  function processChecks(prs: Record<string, unknown>, prefix: string) {
+  function processChecks(prs: Record<string, unknown>, provider: ReviewProviderId) {
     const inStartupGrace = Date.now() - startupAt < STARTUP_GRACE_MS;
-    const provider = prefix === "azure" ? "azure-devops" : "github";
     const activeProfileId = appStore.activeProfile?.id || "default";
 
-    for (const check of extractChecks(prs)) {
-      const key = `${prefix}:${check.prKey}:${check.checkId}`;
+    for (const check of extractChecks(prs, provider)) {
+      const key = `${provider}:${check.prKey}:${check.checkId}`;
       const prev = seenStates.get(key);
       seenStates.set(key, check.state);
 
@@ -150,17 +184,11 @@ export function usePipelineNotifications() {
     }
   }
 
-  watch(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    () => (appStore.payload?.azureDevops as any)?.pullRequests,
-    (prs) => processChecks((prs as Record<string, unknown>) || {}, "azure"),
-    { deep: false },
-  );
-
-  watch(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    () => (appStore.payload?.github as any)?.pullRequests,
-    (prs) => processChecks((prs as Record<string, unknown>) || {}, "github"),
-    { deep: false },
-  );
+  for (const provider of REVIEW_PROVIDER_IDS) {
+    watch(
+      () => pullRequestsOf(provider),
+      (prs) => processChecks(prs, provider),
+      { deep: false },
+    );
+  }
 }

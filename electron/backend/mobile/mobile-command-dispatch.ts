@@ -55,7 +55,12 @@ import { createHash } from "node:crypto";
 import { buildWorkspaceTree } from "../../shared/workspace-tree.js";
 import type { WorkspaceState } from "../../shared/types/state.js";
 import { checkCommandPolicy, policyFor } from "./mobile-command-policy.js";
-import { deviceAllowsProfile, deviceHasCapability, isDeviceUsable } from "./mobile-device-store.js";
+import {
+  deviceAllowsProfile,
+  deviceHasCapability,
+  deviceSupportsReviewProvider,
+  isDeviceUsable,
+} from "./mobile-device-store.js";
 import { REMOTE_WEB_SESSION_CAPABILITY } from "./mobile-web-session-ticket-store.js";
 import { RELAY_MOBILE_SESSION_ABSOLUTE_TTL_MS, RELAY_MOBILE_SESSION_IDLE_TTL_MS } from "./mobile-relay-protocol.js";
 import {
@@ -74,6 +79,7 @@ import type { MobileNotificationOriginStore } from "./mobile-notification-origin
 import type { MobileIdempotencyStore } from "./mobile-idempotency-store.js";
 import type { Command, CommandResult, CommandTerminalState, MobileDeviceRecord } from "./mobile-schemas.js";
 import type { AppState } from "../../shared/types/state.js";
+import type { ReviewProviderId } from "../../shared/review-providers.js";
 import type { MobileCommandType } from "../../shared/types/notifications.js";
 import { projectMobileWorkspaces } from "./mobile-workspace-projection.js";
 
@@ -128,7 +134,7 @@ export interface MobileCommandRuntime {
   updateTaskDescription(workspaceId: string, description: string): Promise<TaskActionResult>;
   resendTaskInstruction(workspaceId: string, role: "worker" | "judge"): Promise<TaskActionResult>;
   startPullRequestReview?(
-    input: { provider: "azure-devops" | "github"; prKey: string; idempotencyKey: string },
+    input: { provider: ReviewProviderId; prKey: string; idempotencyKey: string },
     windowId?: number,
     profileId?: string,
   ):
@@ -175,6 +181,7 @@ export interface MobileCommandRuntime {
     };
     azureDevops?: { pullRequests?: Record<string, MobileCatalogReviewSummary> };
     github?: { pullRequests?: Record<string, MobileCatalogReviewSummary> };
+    gitlab?: { pullRequests?: Record<string, MobileCatalogReviewSummary> };
     remoteAccess?: {
       enabled?: boolean;
       host?: string;
@@ -616,6 +623,9 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
         if (!isDeviceUsable(fresh)) return failed("device-not-active");
         if (!deviceHasCapability(fresh, "review.start")) return failed("capability-missing");
         if (!deviceAllowsProfile(fresh, command.profileId)) return failed("profile-not-allowed");
+        // An older phone cannot have produced a GitLab review.start on purpose (it would send azure-devops).
+        if (!deviceSupportsReviewProvider(fresh, command.payload.provider))
+          return failed("review-provider-unsupported");
         if (!deps.runtime.startPullRequestReview) return failed("review-start-unavailable");
         const accepted = await deps.runtime.startPullRequestReview(
           {
@@ -689,6 +699,7 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
         const rows = projectMobileWorkspaces(
           profileWorkspaces,
           runtimePayload as Parameters<typeof projectMobileWorkspaces>[1],
+          { supportsGitLabProvider: deviceSupportsReviewProvider(device, "gitlab") },
         );
         const parents = workspaceParentIds(profileWorkspaces);
         const catalogToken = workspaceCatalogToken(profileWorkspaces, parents);
