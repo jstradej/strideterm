@@ -1,3 +1,8 @@
+import { matchesGitHubWorkspacePullRequestCheckout } from "../shared/github-workspace-pr.js";
+import {
+  REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY,
+  REVIEW_PR_TEAM_REVIEWERS_CAPABILITY,
+} from "../shared/review-pr-actions.js";
 /**
  * remote-core.ts — the slim remote-state contract (protocol 2) and its detail
  * resources.
@@ -25,6 +30,7 @@ import type {
   RemoteStateV2,
   RemoteCoreAppState,
   RemoteProviderSummary,
+  WorkspaceState,
 } from "../shared/types/state.js";
 
 import { REVIEW_PROVIDER_IDS, REVIEW_PROVIDERS, type ReviewProviderId } from "../shared/review-providers.js";
@@ -56,7 +62,11 @@ type AnyRecord = Record<string, any>;
  */
 export function selectCapabilities(advertised: string[] | null | undefined, protocol: number): string[] {
   if (advertised && advertised.length) {
-    const supported = new Set<string>(REMOTE_CAPABILITIES);
+    const supported = new Set<string>([
+      ...REMOTE_CAPABILITIES,
+      REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY,
+      REVIEW_PR_TEAM_REVIEWERS_CAPABILITY,
+    ]);
     return advertised.filter((c) => supported.has(c));
   }
   return protocol >= REMOTE_STATE_PROTOCOL ? [...REMOTE_CAPABILITIES] : [];
@@ -96,11 +106,23 @@ export function summarizeGit(snap: AnyRecord | null | undefined): GitSummary {
 export function buildGitSummaries(
   gitWorkspaces: Record<string, AnyRecord> | undefined,
   profileWorkspaceIds: Set<string> | null,
+  workspaces: WorkspaceState[] = [],
 ): Record<string, GitSummary> {
   const out: Record<string, GitSummary> = {};
+  const associations = new Map(
+    workspaces
+      .filter((workspace) => workspace.githubPullRequestLinks?.length && !workspace.review?.prKey)
+      .map((workspace) => [workspace.id, workspace.githubPullRequestLinks ?? []]),
+  );
   for (const [wsId, snap] of Object.entries(gitWorkspaces || {})) {
     if (profileWorkspaceIds && !profileWorkspaceIds.has(wsId)) continue;
-    out[wsId] = summarizeGit(snap);
+    const summary = summarizeGit(snap);
+    const roots = associations
+      .get(wsId)
+      ?.filter((link) => matchesGitHubWorkspacePullRequestCheckout(link, snap.roots ? snap.roots[link.rootPath] : snap))
+      .map((link) => link.rootPath);
+    if (roots?.length) summary.verifiedGitHubPullRequestRoots = roots;
+    out[wsId] = summary;
   }
   return out;
 }
@@ -324,6 +346,10 @@ export function resourceRevision(payload: AnyRecord, resourceKey: string): strin
     }
     case "docker":
       return String(payload?.docker?.lastUpdatedAt || "");
+    case "github-inbox":
+      return providerInboxRevision(payload?.github, true);
+    case "github-pr":
+      return providerPrRevision(buildGitHubPrDetail(payload?.github, id || ""), true);
     case "review-bridge":
       return reviewBridgePrRevision(payload?.reviewBridge?.pullRequests?.[id || ""]);
     case "agent-prompts":
@@ -366,14 +392,21 @@ function agentPromptsRevision(prompts: unknown): string {
   return `${prompts.length}|${parts.join(",")}`;
 }
 
-function providerInboxRevision(snapshot: AnyRecord | null | undefined): string {
+function providerInboxRevision(snapshot: AnyRecord | null | undefined, github = false): string {
   const snap = (snapshot || {}) as AnyRecord;
   const sync = (snap.sync || {}) as AnyRecord;
   const inbox = (snap.inbox || {}) as AnyRecord;
   const counts = ["needsMyReview", "myPullRequests", "recentlyUpdated", "needsAttention"]
     .map((k) => (Array.isArray(inbox[k]) ? inbox[k].length : 0))
     .join(",");
-  return `${sync.lastCompletedAt || ""}|${counts}`;
+  const revision = `${sync.lastCompletedAt || ""}|${counts}`;
+  if (!github) return revision;
+  const connections = ((snap.connections || []) as AnyRecord[]).map((account) => [
+    account.connectionScopeRevision,
+    account.accessDenied,
+    account.enabled,
+  ]);
+  return `${revision}|${JSON.stringify(connections)}`;
 }
 
 function reviewBridgePrRevision(ctx: AnyRecord | null | undefined): string {
@@ -420,7 +453,7 @@ function reviewBridgePrRevision(ctx: AnyRecord | null | undefined): string {
  * entry from the raw payload (every `resourceRevision` call site passes the full,
  * unslimmed payload — see `pushResourceInvalidations`/`buildResourceDetail`).
  */
-function providerPrRevision(entry: AnyRecord | null | undefined): string {
+function providerPrRevision(entry: AnyRecord | null | undefined, github = false): string {
   const e = (entry || {}) as AnyRecord;
   if (Object.keys(e).length === 0) return "";
   const size = (arr: unknown): number => (Array.isArray(arr) ? arr.length : 0);
@@ -458,6 +491,19 @@ function providerPrRevision(entry: AnyRecord | null | undefined): string {
         `${String(r?.id || r?.uniqueName || r?.login || r?.username || "")}:${String(r?.vote ?? r?.state ?? r?.reviewState ?? "")}`,
     )
     .join(",");
+  const githubThreadSig =
+    github && Array.isArray(e.threads)
+      ? JSON.stringify(
+          e.threads.map((thread: AnyRecord) => [
+            thread?.id,
+            thread?.status,
+            thread?.githubThreadId,
+            thread?.viewerCanResolve,
+            thread?.viewerCanUnresolve,
+            thread?.lineIsStale,
+          ]),
+        )
+      : "";
   const pr = (e.pullRequest || {}) as AnyRecord;
   const prSig = [pr.status, pr.mergeStatus, pr.state, pr.mergedAt, pr.closedAt, pr.isDraft ? 1 : 0]
     .map((v) => String(v ?? ""))
@@ -482,11 +528,15 @@ function providerPrRevision(entry: AnyRecord | null | undefined): string {
     .join(",");
   return [
     String(e.lastActivityAt || ""),
+    ...(github ? [e.connectionScopeRevision ?? ""] : []),
     checkSig,
     reviewerSig,
     prSig,
     size(e.threads),
+    githubThreadSig,
+    e.githubThreadsPartial === true ? "threads-partial" : "",
     newest(e.threads, ["lastUpdatedDate", "lastUpdatedAt", "updatedAt"]),
+    e.githubIssueCommentsPartial === true ? "issue-comments-partial" : "",
     size(e.issueComments),
     newest(e.issueComments, ["updatedAt", "createdAt"]),
     size(e.changedFiles),
@@ -860,7 +910,7 @@ export function buildRemoteCore(
     plugins: composed.plugins || [],
     environment: composed.environment || {},
     remoteAccess: reduceRemoteAccess(composed.remoteAccess),
-    gitSummaries: buildGitSummaries(composed.git?.workspaces, inProfile),
+    gitSummaries: buildGitSummaries(composed.git?.workspaces, inProfile, appState.workspaces),
     // git.connections entries are stamped with profileId in getPayload()
     // (runtime.ts) precisely so pickers can scope per profile — filter to the
     // client's profile like every other summary (an unbound scope matches
@@ -1077,6 +1127,16 @@ export function buildProviderPrDetail(snapshot: AnyRecord | null | undefined, pr
   return ((snapshot as AnyRecord)?.pullRequests?.[prKey] as AnyRecord) || null;
 }
 
+function buildGitHubPrDetail(snapshot: AnyRecord | null | undefined, prKey: string): AnyRecord | null {
+  const detail = buildProviderPrDetail(snapshot, prKey);
+  if (!detail) return null;
+  const accounts = (snapshot?.connections || []) as AnyRecord[];
+  const account = accounts.find(({ id }) => id === detail.connectionId);
+  if (account?.accessDenied === true || account?.enabled === false) return null;
+  const revision = account?.connectionScopeRevision;
+  return typeof revision === "number" ? { ...detail, connectionScopeRevision: revision } : detail;
+}
+
 /** Full per-PR review-bridge context (comments, drafts, syncQueue, mcpServerSpec).
  *  agentPrompts are NOT bundled here — they are a global install list served by
  *  the separate `agent-prompts` detail resource, so they stay current on
@@ -1110,6 +1170,12 @@ export function buildResourceDetail(
       break;
     case "docker":
       data = buildDockerDetail(payload);
+      break;
+    case "github-inbox":
+      data = buildProviderInboxDetail(payload?.github, profileId);
+      break;
+    case "github-pr":
+      data = buildGitHubPrDetail(payload?.github, id || "");
       break;
     case "review-bridge":
       data = buildReviewBridgePrDetail(payload, id || "");

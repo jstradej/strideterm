@@ -480,6 +480,53 @@ describe("BaseProviderManager git credentials scope", () => {
     },
   );
 
+  test.skipIf(!GIT_AVAILABLE)(
+    "starts the first commit of an empty repository on the branch it creates, and refuses once it has branches",
+    async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-empty-repo-"));
+      tempPaths.push(root);
+      const remote = path.join(root, "remote.git");
+      rg(root, ["init", "-q", "--bare", "--initial-branch=main", remote]);
+      const cache = path.join(root, "cache");
+      rg(root, ["clone", "-q", "--no-checkout", remote, cache]);
+      // Cloning an empty repository records tracking for its future default branch.
+      expect(rg(cache, ["config", "--get", "branch.main.merge"])).toBe("refs/heads/main");
+      const options = {
+        connection: { id: "c1" },
+        token: "",
+        reviewRoot: path.join(root, "reviews"),
+        baseBranch: "main",
+        newBranchName: "main",
+        repoPathSegment: "repo",
+        remoteUrl: remote,
+        ensureCacheRepo: async () => cache,
+        initialCommit: true,
+      };
+      await expect(realManager().prepareQuickFixCheckout({ ...options, newBranchName: "fix-1" })).rejects.toThrow(
+        "goes on the branch it creates",
+      );
+
+      const checkout = await realManager().prepareQuickFixCheckout(options);
+      expect(rg(checkout.rootPath, ["symbolic-ref", "HEAD"])).toBe("refs/heads/main");
+      expect(() => rg(checkout.rootPath, ["rev-parse", "--verify", "HEAD"])).toThrow();
+      // The branch claims no upstream before it is published, so it does not read as already published ("[gone]").
+      expect(() => rg(checkout.rootPath, ["config", "--get", "branch.main.merge"])).toThrow();
+      await fs.writeFile(path.join(checkout.rootPath, "README.md"), "first\n");
+      rg(checkout.rootPath, ["add", "README.md"]);
+      rg(checkout.rootPath, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "first"]);
+      // An ordinary publish creates the branch on the remote.
+      rg(checkout.rootPath, ["push", "-q", "--set-upstream", "origin", "main"]);
+      expect(rg(root, ["--git-dir", remote, "rev-parse", "--verify", "refs/heads/main"])).toBe(
+        rg(checkout.rootPath, ["rev-parse", "HEAD"]),
+      );
+
+      // The remote is not empty any more: a second start is refused before anything is created.
+      await expect(
+        realManager().prepareQuickFixCheckout({ ...options, newBranchName: "next", baseBranch: "next" }),
+      ).rejects.toThrow("no longer empty");
+    },
+  );
+
   test.skipIf(!GIT_AVAILABLE)("a quick-fix fetch from a repointed cache origin does not carry the token", async () => {
     const remote = await createRemote(tempPaths);
     const cache = path.join(remote.root, "cache");
@@ -1021,6 +1068,19 @@ describe("BaseProviderManager.syncCore", () => {
     expect(subscriber).toHaveBeenCalledWith([event], expect.any(String));
   });
 
+  test("publishes connection rows of the finished shape while a sync runs, so they do not flip at its start", async () => {
+    const manager = createSyncManager({ secrets: { "tok-1": "secret" } });
+    const seen: unknown[] = [];
+    manager.on("updated", (snapshot: { connections: unknown[] }) => seen.push(snapshot.connections[0]));
+    const shape = (connection: { id: string }) => ({ id: connection.id, revision: 0, label: connection.id });
+    await manager.syncCore(
+      { connections: [{ id: "conn-1", tokenRef: "tok-1" }] },
+      baseHooks({ createConnectionSnapshot: shape }),
+    );
+    expect(seen.length).toBeGreaterThan(1);
+    for (const row of seen) expect(row).toMatchObject({ id: "conn-1", revision: 0, label: "conn-1" });
+  });
+
   test("marks a connection ok and persists its state when fetchConnectionPrs succeeds", async () => {
     const upsertConnectionState = vi.fn(async () => {});
     const manager = createSyncManager({
@@ -1460,4 +1520,73 @@ describe("review subject: provider-specific git identity", () => {
     expect(azure.auth.authUrl).toEqual(["https://dev.azure.com", "https://acme.visualstudio.com"]);
     expect(azure.remoteIdentity).toBeUndefined();
   });
+});
+
+test("an issue checkout leaves an existing worktree path alone", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-issue-checkout-"));
+  const connection = { id: "gh" };
+  const branch = "issue-44";
+  const checkout = path.join(root, "quickfix", shortPathKey(connection.id, "connection"), "acme-widgets", branch);
+  await fs.mkdir(checkout, { recursive: true });
+  const marker = "gitdir: existing checkout";
+  await fs.writeFile(path.join(checkout, ".git"), marker);
+  const execFileTextImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+  try {
+    const manager = createManager({ execFileTextImpl });
+    await expect(
+      manager.prepareQuickFixCheckout({
+        connection,
+        token: "mock",
+        reviewRoot: root,
+        baseBranch: "main",
+        newBranchName: branch,
+        repoPathSegment: "acme-widgets",
+        remoteUrl: "https://github.com/acme/widgets.git",
+        ensureCacheRepo: async () => root,
+        refuseExistingWorktree: true,
+      }),
+    ).rejects.toThrow("A worktree already exists at the checkout path");
+    expect(execFileTextImpl.mock.calls.some(([, args]) => (args as string[]).includes("worktree"))).toBe(false);
+    expect(await fs.readFile(path.join(checkout, ".git"), "utf8")).toBe(marker);
+  } finally {
+    await fs.rm(root, { force: true, recursive: true });
+  }
+});
+
+test("persists a unique worktree path and the fetched base commit before Git creates the checkout", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-reserved-checkout-"));
+  const expectedHeadSha = "a".repeat(40);
+  const execFileTextImpl = vi.fn(async (_file: string, args: string[]) => ({
+    stdout: args.includes("rev-parse") ? expectedHeadSha : "",
+    stderr: "",
+  }));
+  const reserveCheckout = vi.fn(async (_checkout: { rootPath: string }) => {
+    expect(execFileTextImpl.mock.calls.some(([, args]) => args.includes("worktree"))).toBe(false);
+  });
+  try {
+    const checkout = await createManager({ execFileTextImpl }).prepareQuickFixCheckout({
+      connection: { id: "gh" },
+      token: "mock",
+      reviewRoot: root,
+      baseBranch: "main",
+      newBranchName: "fix/42",
+      repoPathSegment: "acme-widgets",
+      remoteUrl: "https://github.com/acme/widgets.git",
+      ensureCacheRepo: async () => root,
+      reserveCheckout,
+    });
+    expect(path.basename(checkout.rootPath)).toMatch(/^checkout-[0-9a-f-]{36}$/);
+    expect(reserveCheckout).toHaveBeenCalledExactlyOnceWith({ ...checkout, expectedHeadSha });
+    expect(execFileTextImpl.mock.calls.at(-1)?.[1]).toEqual([
+      "worktree",
+      "add",
+      "--force",
+      "-b",
+      "fix/42",
+      checkout.rootPath,
+      expectedHeadSha,
+    ]);
+  } finally {
+    await fs.rm(root, { force: true, recursive: true });
+  }
 });

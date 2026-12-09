@@ -2382,6 +2382,18 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       _gitConflictCalls: gitConflictCalls,
       _prMutationCalls: prMutationCalls,
       _reviewStartCalls: reviewStartCalls,
+      prepareReviewPrAction: vi.fn(async (input: { action?: string }, _viewerId?: string) =>
+        input.action
+          ? { proposed: true as const }
+          : {
+              snapshot: {
+                prKey: "gh:pr1",
+                teamReviewers: true,
+                supportedActions: ["approve", "request_review", "rerequest_review"],
+                mergeMethods: { allowed: ["squash"], viewerDefault: "squash" },
+              },
+            },
+      ),
       startPullRequestReview: async (input: { provider: string; prKey: string }, windowId?: string) => {
         reviewStartCalls.push({ provider: input.provider, prKey: input.prKey, windowId });
         return { started: true, operationId: "review-op-http", replayed: false };
@@ -2499,6 +2511,10 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       readGitLabJobLog: async (p: any, windowId?: string) => {
         prMutationCalls.push({ method: "gitlab-job-log", prKey: p?.prKey, windowId });
         return { prKey: p?.prKey, jobId: p?.jobId, projectId: 7, text: "build ok\n", truncated: false, totalBytes: 9 };
+      },
+      setGitHubReviewThreadResolved: async (p: { prKey: string }, windowId?: string) => {
+        prMutationCalls.push({ method: "github-thread-resolution", prKey: p.prKey, windowId });
+        return payload;
       },
       // Agent-prompt reset returns the full payload (a v2 client gets an ack that
       // NAMES the agent-prompts resource so the mounted review pane refetches it).
@@ -4547,9 +4563,19 @@ describe("terminal streaming — subscription routing + backpressure", () => {
         // rerun-check (both providers) is the same class of PR mutation.
         expect((await post("/api/azure/rerun-check", { prKey: "azure:pr1", checkItem: {} })).status).toBe(200);
         expect((await post("/api/github/rerun-check", { prKey: "gh:pr1", checkItem: {} })).status).toBe(200);
+        const resolution = { prKey: "gh:pr1", rootCommentId: 7, resolved: true };
+        expect((await post("/api/github/review-thread-resolution", resolution)).status).toBe(200);
+        expect((await post("/api/github/review-thread-resolution", resolution, false)).status).toBe(400);
         const calls = (runtime as unknown as { _prMutationCalls: { method: string; windowId?: string }[] })
           ._prMutationCalls;
-        for (const method of ["github-comment", "github-review", "review-sync", "azure-rerun", "github-rerun"]) {
+        for (const method of [
+          "github-comment",
+          "github-review",
+          "review-sync",
+          "azure-rerun",
+          "github-rerun",
+          "github-thread-resolution",
+        ]) {
           const call = calls.find((c) => c.method === method);
           expect(call, method).toBeDefined();
           expect(String(call!.windowId)).toMatch(/^remote:/);
@@ -4597,6 +4623,52 @@ describe("terminal streaming — subscription routing + backpressure", () => {
         expect(body.operationId).toContain("op-push-and-publish-ws1-");
         expect(body.operationId).not.toContain("-none");
         expect(body.payload).toBeUndefined();
+      });
+    });
+
+    test("GitHub PR action preparation requires a bound remote viewer and validates the input", async () => {
+      await withServer("tok-pr-prepare", async ({ port, runtime }) => {
+        const input = { workspaceId: "ws1", prKey: "gh:pr1", action: "enqueue_merge" };
+        const post = (body: unknown, authenticated: boolean, bound: boolean, capabilities?: string) =>
+          fetch(`http://127.0.0.1:${port}/api/review-pr-action/prepare`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(capabilities && { "X-Strideterm-Capabilities": capabilities }),
+              ...(authenticated && { Authorization: "Bearer tok-pr-prepare" }),
+              ...(bound && { "X-Strideterm-Client-Id": "prprep-aaaa", "X-Strideterm-State-Protocol": "2" }),
+            },
+            body: JSON.stringify(body),
+          });
+
+        expect((await post(input, false, false)).status).toBe(401);
+        expect((await post(input, true, false)).status).toBe(400);
+        expect((await post({ ...input, action: "unknown" }, true, true)).ok).toBe(false);
+        expect(runtime.prepareReviewPrAction).not.toHaveBeenCalled();
+
+        const result = await post(input, true, true);
+        expect(result.status).toBe(200);
+        expect(await result.json()).toEqual({ proposed: true });
+        expect(runtime.prepareReviewPrAction).toHaveBeenCalledExactlyOnceWith(input, expect.stringMatching(/^remote:/));
+
+        const inspect = { workspaceId: input.workspaceId, prKey: input.prKey };
+        const legacy = await post(inspect, true, true);
+        expect(await legacy.json()).toEqual({ snapshot: { prKey: input.prKey, supportedActions: ["approve"] } });
+        const capable = await post(inspect, true, true, "review-pr-merge-methods-v1,review-pr-reviewer-actions-v1");
+        expect(await capable.json()).toMatchObject({
+          snapshot: {
+            prKey: input.prKey,
+            supportedActions: ["approve", "request_review", "rerequest_review"],
+            mergeMethods: { allowed: ["squash"], viewerDefault: "squash" },
+          },
+        });
+        const teamCapable = await post(
+          inspect,
+          true,
+          true,
+          "review-pr-reviewer-actions-v1,review-pr-team-reviewers-v1",
+        );
+        expect(await teamCapable.json()).toMatchObject({ snapshot: { teamReviewers: true } });
       });
     });
 

@@ -13,17 +13,23 @@ import { apiKey } from "../../../types/keys.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
+import { useGitHubIssuesNavigation } from "../../../stores/github-issues-navigation.js";
 import type { StatePayload } from "../../../../electron/shared/types/state.js";
 
 function buildPayload(opts: {
   provider?: "azure-devops" | "github" | "gitlab";
   aheadCount?: number;
   upstream?: string;
+  upstreamGone?: boolean;
   dirty?: boolean;
   log?: Array<Record<string, unknown>>;
   baseBranch?: string;
+  hasGitHubIssueContext?: true;
   compareAhead?: number;
   workItems?: Array<Record<string, unknown>>;
+  githubWorkItems?: Array<Record<string, unknown>>;
+  quickfix?: Record<string, unknown>;
+  commitCount?: number;
 }): StatePayload {
   const provider = opts.provider || "azure-devops";
   return {
@@ -39,9 +45,17 @@ function buildPayload(opts: {
           activeViewId: "review:ws-review",
           panels: [],
           review: { provider },
-          quickfix: { baseBranch: opts.baseBranch || "" },
+          quickfix: {
+            baseBranch: opts.baseBranch || "",
+            hasGitHubIssueContext: opts.hasGitHubIssueContext,
+            ...opts.quickfix,
+          },
           ...(opts.workItems ? { workItems: opts.workItems } : {}),
+          ...(opts.githubWorkItems ? { githubWorkItems: opts.githubWorkItems } : {}),
         },
+        ...(opts.githubWorkItems
+          ? [{ id: "ws-gh-inbox", name: "GitHub", kind: "github", activeViewId: "", panels: [] }]
+          : []),
       ],
       profiles: [{ id: "default", name: "Default", color: "", workspaceIds: ["ws-review"] }],
     },
@@ -67,10 +81,12 @@ function buildPayload(opts: {
           branch: "feature/x",
           aheadCount: opts.aheadCount ?? 0,
           ...(opts.upstream !== undefined ? { upstream: opts.upstream } : {}),
+          ...(opts.upstreamGone !== undefined ? { upstreamGone: opts.upstreamGone } : {}),
           dirty: opts.dirty ?? false,
           dirtyCount: 0,
           log: opts.log || [],
           ...(opts.compareAhead !== undefined ? { compareWithBase: { aheadCount: opts.compareAhead } } : {}),
+          ...(opts.commitCount !== undefined ? { commitCount: opts.commitCount } : {}),
         },
       },
     },
@@ -98,6 +114,100 @@ function mountWizard(payloadOpts: Parameters<typeof buildPayload>[0], api: Recor
   });
 }
 
+describe("a workspace started in an empty repository", () => {
+  test("offers to publish the first commit instead of a pull request, and pushes the branch", async () => {
+    setActivePinia(createPinia());
+    const gitPush = vi.fn().mockResolvedValue({ result: { ok: true, summary: "Pushed" } });
+    const wrapper = mountWizard(
+      {
+        provider: "github",
+        baseBranch: "main",
+        quickfix: { initialCommit: true, remoteUrl: "https://github.com/jstradej/test2.git" },
+        upstream: "",
+        commitCount: 1,
+      },
+      { gitPush },
+    );
+    await flushPromises();
+
+    const section = wrapper.get('[data-testid="pre-pr-initial-commit"]');
+    expect(wrapper.text()).toContain("3. Publish the first commit");
+    expect(wrapper.text()).not.toContain("Create Pull Request");
+    const publish = section.findAll("button").find((button) => button.text().startsWith("Publish as"))!;
+    expect(publish.attributes("disabled")).toBeUndefined();
+    await publish.trigger("click");
+    await flushPromises();
+    expect(gitPush).toHaveBeenCalledWith({ workspaceId: "ws-review", rootPath: "" });
+    wrapper.unmount();
+  });
+
+  test("a gone upstream (inherited tracking config, nothing pushed) still offers to publish", async () => {
+    setActivePinia(createPinia());
+    const wrapper = mountWizard({
+      provider: "github",
+      baseBranch: "main",
+      quickfix: { initialCommit: true, remoteUrl: "https://github.com/jstradej/test2.git" },
+      upstream: "origin/main",
+      upstreamGone: true,
+      commitCount: 1,
+    });
+    await flushPromises();
+
+    const section = wrapper.get('[data-testid="pre-pr-initial-commit"]');
+    expect(section.text()).not.toContain("is published");
+    expect(wrapper.text()).not.toContain("Working tree is clean. Make some changes first.");
+    const publish = section.findAll("button").find((button) => button.text().startsWith("Publish as"))!;
+    expect(publish.attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  test("once published, every step reads as done (the branch is not compared with itself on the remote)", async () => {
+    setActivePinia(createPinia());
+    const wrapper = mountWizard({
+      provider: "github",
+      baseBranch: "main",
+      quickfix: { initialCommit: true, remoteUrl: "https://github.com/jstradej/test2.git" },
+      upstream: "origin/main",
+      commitCount: 1,
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="pre-pr-initial-commit"]').text()).toContain("feature/x is published");
+    expect(wrapper.text()).toContain("1 commit(s), all pushed.");
+    expect(wrapper.text()).not.toContain("Working tree is clean. Make some changes first.");
+    expect(wrapper.findAll(".nb-step--done")).toHaveLength(3);
+    wrapper.unmount();
+  });
+});
+
+describe("the repository of the workspace", () => {
+  test.each([
+    [
+      "github",
+      { owner: "jstradej", repo: "test1", remoteUrl: "https://github.com/jstradej/test1.git" },
+      "jstradej/test1",
+    ],
+    [
+      "gitlab",
+      { projectName: "team", repositoryName: "team/app", remoteUrl: "https://gl.example/team/app.git" },
+      "team/app",
+    ],
+    [
+      "azure-devops",
+      { projectName: "Proj", repositoryName: "Repo", remoteUrl: "https://dev.azure.com/o/Proj/_git/Repo" },
+      "Proj/Repo",
+    ],
+  ])("is shown with its host for %s and named as the pull request target", async (provider, quickfix, name) => {
+    setActivePinia(createPinia());
+    const wrapper = mountWizard({ provider: provider as never, baseBranch: "main", quickfix });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="pre-pr-repository"]').text()).toContain(name);
+    expect(wrapper.get('[data-testid="pre-pr-repository"]').text()).toContain(new URL(quickfix.remoteUrl).host);
+    expect(wrapper.text()).toContain(`${name} : main`);
+    wrapper.unmount();
+  });
+});
+
 function finishPushOperation(
   outcome: { result: Record<string, unknown> } | { error: { code: string; message: string } },
 ) {
@@ -122,6 +232,24 @@ function finishPushOperation(
 
 beforeEach(() => {
   setActivePinia(createPinia());
+});
+
+test("previews an agent prompt pointing to the approved local GitHub issue file", async () => {
+  const appStore = useAppStore();
+  const openDialog = vi.spyOn(appStore, "openDialog");
+  const wrapper = mountWizard({ provider: "github", hasGitHubIssueContext: true });
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Preview agent prompt")!
+    .trigger("click");
+  expect(openDialog).toHaveBeenCalledExactlyOnceWith(
+    "TextAreaDialog",
+    expect.objectContaining({
+      value: expect.stringContaining(".strideterm/github-issue/ISSUE.md"),
+      submitLabel: "Copy prompt",
+    }),
+  );
+  wrapper.unmount();
 });
 
 describe("PrePrWorkspaceView — workflow steps reflect git state", () => {
@@ -499,5 +627,295 @@ describe("PrePrWorkspaceView — a branch started from a Jira issue", () => {
       wrapper.unmount();
     }
     expect(openDialog).not.toHaveBeenCalled();
+  });
+});
+
+describe("PrePrWorkspaceView — a branch linked to a GitHub issue of another repository", () => {
+  const item = (status: "open" | "closed") => ({
+    ref: {
+      connectionId: "gh-a",
+      issueId: "5001",
+      repository: "acme/other-repo",
+      number: 12,
+      origin: "https://github.com",
+    },
+    summary: "Stored title",
+    status,
+  });
+  const liveIssue = (state: "open" | "closed") => ({
+    provider: "github",
+    connectionId: "gh-a",
+    repository: "acme/other-repo",
+    id: "5001",
+    number: 12,
+    title: "Live title",
+    state,
+    url: "https://github.com/acme/other-repo/issues/12",
+    updatedAt: "2026-01-01T00:00:00Z",
+  });
+  const search = (state: "open" | "closed" = "open") =>
+    vi.fn(() => Promise.resolve({ issues: [liveIssue(state)], partial: false, exact: true }));
+  const mountLinked = (status: "open" | "closed", api: Record<string, unknown> = {}) =>
+    mountWizard(
+      { githubWorkItems: [item(status)] },
+      { searchGitHubIssues: search(status), updateGitHubIssue: vi.fn(), unlinkGitHubIssue: vi.fn(), ...api },
+    );
+  const button = (wrapper: ReturnType<typeof mountLinked>, label: string) =>
+    wrapper.findAll("button").find((candidate) => candidate.text().includes(label));
+
+  test("shows the issue with its repository, the live title and its state", async () => {
+    const wrapper = mountLinked("open");
+    await flushPromises();
+    const card = wrapper.get(".nb-issue--github");
+    expect(card.text()).toContain("acme/other-repo#12");
+    expect(card.text()).toContain("Live title");
+    expect(card.get("[data-github-state]").attributes("data-github-state")).toBe("open");
+    expect(card.get("a").attributes("href")).toBe("https://github.com/acme/other-repo/issues/12");
+  });
+
+  test("reads an issue linked after the pane opened", async () => {
+    const searchGitHubIssues = search("open");
+    const wrapper = mountWizard({}, { searchGitHubIssues, updateGitHubIssue: vi.fn(), unlinkGitHubIssue: vi.fn() });
+    await flushPromises();
+    expect(wrapper.find(".nb-issue--github").exists()).toBe(false);
+    const appStore = useAppStore();
+    appStore.payload = buildPayload({ githubWorkItems: [item("open")] });
+    await flushPromises();
+    expect(wrapper.get(".nb-issue--github").text()).toContain("Live title");
+  });
+
+  test("keeps the stored title when the background read fails", async () => {
+    const wrapper = mountLinked("open", { searchGitHubIssues: () => Promise.reject(new Error("offline")) });
+    await flushPromises();
+    expect(wrapper.get(".nb-issue--github").text()).toContain("Stored title");
+    const titles = useNotificationStore().sessions.flatMap((session) => session.events.map((event) => event.title));
+    expect(titles.filter((title) => /GitHub issue/.test(title))).toEqual([]);
+  });
+
+  test("Open in inbox hands the issue to the navigation store", async () => {
+    const appStore = useAppStore();
+    const activate = vi.spyOn(appStore, "activateWorkspace").mockResolvedValue(undefined as never);
+    const wrapper = mountLinked("open");
+    await flushPromises();
+    await button(wrapper, "Open in inbox")!.trigger("click");
+    await flushPromises();
+    expect(activate).toHaveBeenCalledWith("ws-gh-inbox");
+    expect(useGitHubIssuesNavigation().request).toMatchObject({
+      workspaceId: "ws-gh-inbox",
+      issue: { repository: "acme/other-repo", number: 12 },
+    });
+  });
+
+  test("closing as not planned asks first, then sends the reason and shows the busy state", async () => {
+    let finish: (value: unknown) => void = () => {};
+    const updateGitHubIssue = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    const linkGitHubIssue = vi.fn(() => Promise.resolve({ ok: true }));
+    const wrapper = mountLinked("open", { updateGitHubIssue, linkGitHubIssue });
+    await flushPromises();
+    await button(wrapper, "Close as not planned")!.trigger("click");
+    expect(updateGitHubIssue).not.toHaveBeenCalled();
+    expect(wrapper.get(".nb-issue--github").text()).toContain("Close acme/other-repo#12 as not planned?");
+    await wrapper.get('[data-testid="github-issue-confirm"]').trigger("click");
+    await flushPromises();
+    expect(updateGitHubIssue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository: "acme/other-repo",
+        number: 12,
+        issueId: "5001",
+        action: "close",
+        reason: "not_planned",
+      }),
+    );
+    expect(button(wrapper, "Closing…")!.attributes("disabled")).toBeDefined();
+    finish({ state: "updated", issue: { ...liveIssue("closed"), closeReason: "not_planned" } });
+    await flushPromises();
+    expect(wrapper.get("[data-github-state]").attributes("data-github-state")).toBe("closed");
+    expect(linkGitHubIssue).toHaveBeenCalledWith({
+      workspaceId: "ws-review",
+      ref: { connectionId: "gh-a", issueId: "5001", repository: "acme/other-repo", number: 12 },
+    });
+  });
+
+  test("a closed issue offers Reopen and no close action", async () => {
+    const wrapper = mountLinked("closed");
+    await flushPromises();
+    expect(button(wrapper, "Reopen")).toBeTruthy();
+    expect(button(wrapper, "Close as completed")).toBeUndefined();
+    const open = mountLinked("open");
+    await flushPromises();
+    expect(button(open, "Reopen")).toBeUndefined();
+  });
+
+  test("a remote client without issue writes has no state control", async () => {
+    const wrapper = mountWizard(
+      { githubWorkItems: [item("open")] },
+      { searchGitHubIssues: search(), unlinkGitHubIssue: undefined },
+    );
+    await flushPromises();
+    expect(button(wrapper, "Close as")).toBeUndefined();
+    expect(button(wrapper, "Reopen")).toBeUndefined();
+    expect(button(wrapper, "Unlink")).toBeUndefined();
+  });
+
+  test("Unlink sends the origin and the reference of the issue", async () => {
+    const unlinkGitHubIssue = vi.fn(() => Promise.resolve({ ok: true }));
+    const wrapper = mountLinked("open", { unlinkGitHubIssue });
+    await flushPromises();
+    await button(wrapper, "Unlink")!.trigger("click");
+    await flushPromises();
+    expect(unlinkGitHubIssue).toHaveBeenCalledWith({
+      workspaceId: "ws-review",
+      ref: { connectionId: "gh-a", issueId: "5001", repository: "acme/other-repo", number: 12 },
+      origin: "https://github.com",
+    });
+  });
+
+  test("shows the GitHub status of the freshly read open issue in the state badge", async () => {
+    const searchGitHubIssues = vi.fn(() =>
+      Promise.resolve({
+        issues: [{ ...liveIssue("open"), status: { name: "In progress", category: "started" } }],
+        partial: false,
+        exact: true,
+      }),
+    );
+    const wrapper = mountLinked("open", { searchGitHubIssues });
+    await flushPromises();
+    const badge = wrapper.get(".nb-issue__state");
+    expect(badge.text()).toBe("In progress");
+    expect(badge.attributes("data-github-state")).toBe("open");
+    expect(badge.attributes("data-github-status-category")).toBe("started");
+    expect(badge.attributes("title")).toBe("Status on GitHub: In progress (open)");
+  });
+
+  describe("issue statuses", () => {
+    const statuses = [
+      { id: "S1", name: "In progress", category: "started", closes: false },
+      { id: "S2", name: "Done", category: "completed", closes: true, stateReason: "completed" },
+      { id: "S3", name: "Duplicate", category: "duplicate", closes: true, stateReason: "duplicate" },
+    ];
+    const withStatus = () =>
+      vi.fn(() =>
+        Promise.resolve({
+          issues: [{ ...liveIssue("open"), status: { name: "In progress", category: "started" } }],
+          partial: false,
+          exact: true,
+        }),
+      );
+    const mountStatuses = (api: Record<string, unknown> = {}) =>
+      mountLinked("open", {
+        searchGitHubIssues: withStatus(),
+        githubIssueFilterOptions: vi.fn(() => Promise.resolve({ labels: [], milestones: [], users: [], statuses })),
+        setGitHubIssueStatus: vi.fn(),
+        ...api,
+      });
+    const selectButton = (wrapper: ReturnType<typeof mountLinked>) => wrapper.find('button[aria-label="Issue status"]');
+    const optionLabels = async (wrapper: ReturnType<typeof mountLinked>) => {
+      await selectButton(wrapper).trigger("click");
+      const labels = Array.from(document.querySelectorAll(".custom-select__option")).map((item) =>
+        item.textContent?.trim(),
+      );
+      await selectButton(wrapper).trigger("click");
+      return labels;
+    };
+    const choose = async (wrapper: ReturnType<typeof mountLinked>, label: string) => {
+      await selectButton(wrapper).trigger("click");
+      const option = Array.from(document.querySelectorAll<HTMLElement>(".custom-select__option")).find((item) =>
+        item.textContent?.includes(label),
+      )!;
+      option.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      await flushPromises();
+    };
+
+    test("offers a picker without Duplicate in place of Close and Reopen", async () => {
+      const wrapper = mountStatuses();
+      await flushPromises();
+      expect(selectButton(wrapper).text()).toBe("In progress");
+      expect(await optionLabels(wrapper)).toEqual(["In progress", "Done"]);
+      await selectButton(wrapper).trigger("click");
+      expect(document.querySelector(".custom-select__option--selected")?.textContent?.trim()).toBe("In progress");
+      await selectButton(wrapper).trigger("click");
+      expect(button(wrapper, "Close as completed")).toBeUndefined();
+      expect(button(wrapper, "Reopen")).toBeUndefined();
+    });
+
+    test("keeps Close and Reopen without statuses or without the status write", async () => {
+      for (const api of [
+        { githubIssueFilterOptions: vi.fn(() => Promise.resolve({ labels: [], milestones: [], users: [] })) },
+        { githubIssueFilterOptions: vi.fn(() => Promise.reject(new Error("offline"))) },
+        { setGitHubIssueStatus: undefined },
+      ]) {
+        const wrapper = mountStatuses(api);
+        await flushPromises();
+        expect(selectButton(wrapper).exists()).toBe(false);
+        expect(button(wrapper, "Close as completed")).toBeTruthy();
+        wrapper.unmount();
+      }
+    });
+
+    test("a closing status asks first, then writes, shows the busy label and keeps the stored link to the backend", async () => {
+      let finish: (value: unknown) => void = () => {};
+      const setGitHubIssueStatus = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+      const linkGitHubIssue = vi.fn();
+      const wrapper = mountStatuses({ setGitHubIssueStatus, linkGitHubIssue });
+      await flushPromises();
+      await choose(wrapper, "Done");
+      expect(setGitHubIssueStatus).not.toHaveBeenCalled();
+      expect(wrapper.get(".nb-issue--github").text()).toContain('to "Done"');
+      await wrapper.get('[data-testid="github-issue-status-confirm"]').trigger("click");
+      await flushPromises();
+      expect(setGitHubIssueStatus).toHaveBeenCalledWith({
+        connectionId: "gh-a",
+        repository: "acme/other-repo",
+        number: 12,
+        issueId: "5001",
+        expectedUpdatedAt: "2026-01-01T00:00:00Z",
+        statusId: "S2",
+      });
+      expect(selectButton(wrapper).text()).toBe("Changing status…");
+      expect(selectButton(wrapper).attributes("disabled")).toBeDefined();
+      finish({
+        state: "confirmed",
+        issue: { ...liveIssue("closed"), status: { name: "Done", category: "completed" } },
+      });
+      await flushPromises();
+      expect(wrapper.get("[data-github-state]").attributes("data-github-state")).toBe("closed");
+      expect(linkGitHubIssue).not.toHaveBeenCalled();
+    });
+
+    test("an open status is written without a question, and a failure ends in an error toast", async () => {
+      const setGitHubIssueStatus = vi.fn(() => Promise.reject(new Error("Forbidden")));
+      const wrapper = mountStatuses({
+        setGitHubIssueStatus,
+        githubIssueFilterOptions: vi.fn(() =>
+          Promise.resolve({
+            labels: [],
+            milestones: [],
+            users: [],
+            statuses: [{ id: "S0", name: "Backlog", category: "backlog", closes: false }, ...statuses],
+          }),
+        ),
+      });
+      await flushPromises();
+      await choose(wrapper, "Backlog");
+      expect(setGitHubIssueStatus).toHaveBeenCalledWith(expect.objectContaining({ statusId: "S0" }));
+      const notifications = useNotificationStore();
+      expect(notifications.sessions.flatMap((session) => session.events.map((event) => event.title))).toContain(
+        "Could not change the status of the GitHub issue",
+      );
+    });
+  });
+
+  test("a failed write ends in an error toast", async () => {
+    const updateGitHubIssue = vi.fn(() => Promise.reject(new Error("Forbidden")));
+    const wrapper = mountLinked("open", { updateGitHubIssue });
+    await flushPromises();
+    await button(wrapper, "Close as completed")!.trigger("click");
+    await wrapper.get('[data-testid="github-issue-confirm"]').trigger("click");
+    await flushPromises();
+    const notifications = useNotificationStore();
+    expect(notifications.sessions.flatMap((session) => session.events.map((event) => event.title))).toContain(
+      "Could not close the GitHub issue",
+    );
+    expect(wrapper.get("[data-github-state]").attributes("data-github-state")).toBe("open");
   });
 });

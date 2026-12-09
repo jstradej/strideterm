@@ -12,6 +12,7 @@ export interface GitCacheIdentity {
 export interface GitCacheSummary {
   branch?: string | null;
   upstream?: string | null;
+  upstreamGone?: boolean;
   ahead?: number;
   behind?: number;
   dirtyCount?: number;
@@ -325,7 +326,7 @@ function boundedEntry(entry: GitCacheEntry): GitCacheEntry | null {
     )
       return null;
     const summary = entry.summary ?? {};
-    const allowed = ["branch", "upstream", "ahead", "behind", "dirtyCount", "headOid"] as const;
+    const allowed = ["branch", "upstream", "upstreamGone", "ahead", "behind", "dirtyCount", "headOid"] as const;
     const small: GitCacheSummary = {};
     for (const k of allowed) {
       const v = summary[k];
@@ -334,6 +335,8 @@ function boundedEntry(entry: GitCacheEntry): GitCacheEntry | null {
         const text = typeof v === "string" ? v.slice(0, 2048) : v;
         if (typeof text !== "string" || (!text.includes("://") && !/[^/\s]+:[^@\s]+@/u.test(text)))
           (small as Record<string, unknown>)[k] = text;
+      } else if (k === "upstreamGone" && typeof v === "boolean") {
+        small.upstreamGone = v;
       } else if (
         (k === "ahead" || k === "behind" || k === "dirtyCount") &&
         typeof v === "number" &&

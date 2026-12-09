@@ -1851,7 +1851,30 @@ export const useAppStore = defineStore("app", () => {
     if (!isRemoteTransport.value) return core;
     const detail = useRemoteDetailsStore().get(info.inboxResourceKey) as AnyApi;
     if (!detail) return core;
-    return { ...core, inbox: detail.inbox, connections: detail.connections || core.connections };
+    // Only GitHub scopes the on-demand inbox to the core's accounts and their scope revision (below).
+    if (info.id !== "github")
+      return { ...core, inbox: detail.inbox, connections: detail.connections || core.connections };
+    const accounts = new Map<string, AnyApi>((core.connections || []).map((account: AnyApi) => [account.id, account]));
+    const detailAccounts = new Map<string, AnyApi>(
+      (detail.connections || []).map((account: AnyApi) => [account.id, account]),
+    );
+    const inbox = Object.fromEntries(
+      Object.entries(detail.inbox || {}).map(([category, items]) => [
+        category,
+        (Array.isArray(items) ? items : []).filter((item) => {
+          const account = accounts.get(item?.connectionId);
+          const prior = detailAccounts.get(item?.connectionId);
+          return (
+            account &&
+            account.enabled !== false &&
+            account.accessDenied !== true &&
+            prior &&
+            account.connectionScopeRevision === prior.connectionScopeRevision
+          );
+        }),
+      ]),
+    );
+    return { ...core, inbox };
   }
 
   /** {inbox, connections} slice the tab-strip selector needs. */
@@ -1865,7 +1888,18 @@ export const useAppStore = defineStore("app", () => {
   function providerPrDetail(provider: ProviderRef, prKey: string): AnyApi {
     const info = resolveProvider(provider);
     if (isRemoteTransport.value) {
-      return (useRemoteDetailsStore().get(`${info.prResourcePrefix}${prKey}`) as AnyApi) || null;
+      const detail = (useRemoteDetailsStore().get(`${info.prResourcePrefix}${prKey}`) as AnyApi) || null;
+      if (info.id !== "github" || !detail) return detail;
+      const core = (payload.value as AnyApi)?.[info.payloadKey];
+      const current = core?.pullRequests?.[prKey];
+      if (!current || current.connectionId !== detail.connectionId) return null;
+      const account = (core.connections || []).find((entry: AnyApi) => entry.id === current.connectionId);
+      return account &&
+        account.enabled !== false &&
+        account.accessDenied !== true &&
+        account.connectionScopeRevision === detail.connectionScopeRevision
+        ? detail
+        : null;
     }
     return (payload.value as AnyApi)?.[info.payloadKey]?.pullRequests?.[prKey] || null;
   }
@@ -1953,6 +1987,7 @@ export const useAppStore = defineStore("app", () => {
     withSuppressedBroadcast,
     getPanelByViewId,
     createWorktree: workspaceActions.createWorktree,
+    activateWorkspace,
     createWorkspaceGroup: workspaceActions.createWorkspaceGroup,
     setWorkspaceGroup: workspaceActions.setWorkspaceGroup,
     subscribeReviewAgentPreparation: workspaceActions.subscribeReviewAgentPreparation,
@@ -2368,10 +2403,16 @@ export const useAppStore = defineStore("app", () => {
     confirmInApp: workspaceActions.confirmInApp,
   });
 
-  const reviewPrActionApprovals = createReviewPrActionApprovals({ payload, myActiveProfileId, getApi });
+  const reviewPrActionApprovals = createReviewPrActionApprovals({
+    payload,
+    myActiveProfileId,
+    getApi,
+    getGitHubPrDetail: (prKey) => providerPrDetail("github", prKey),
+  });
   const {
     pendingProposals: reviewPrActionProposals,
     approve: approveReviewPrAction,
+    canSaveCheckpoint: canSaveReviewPrActionCheckpoint,
     reject: rejectReviewPrAction,
     isBusy: isReviewPrActionBusy,
   } = reviewPrActionApprovals;
@@ -2780,6 +2821,7 @@ export const useAppStore = defineStore("app", () => {
   return {
     reviewPrActionProposals,
     approveReviewPrAction,
+    canSaveReviewPrActionCheckpoint,
     rejectReviewPrAction,
     isReviewPrActionBusy,
     // State

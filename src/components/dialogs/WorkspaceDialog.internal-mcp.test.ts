@@ -129,4 +129,72 @@ describe("WorkspaceDialog internal MCP option", () => {
     const review = mountDialog({ workspace: { ...existing, kind: "github", jiraMcpEnabled: true } });
     expect(review.wrapper.find('[data-testid="jira-mcp-checkbox"]').exists()).toBe(false);
   });
+
+  test("GitHub MCP is its own opt-in, defaults off, says it writes, and is saved per workspace", async () => {
+    const { wrapper, onSubmit } = mountDialog({ workspace: existing });
+    const box = wrapper.get('[data-testid="github-mcp-checkbox"]');
+    expect((box.element as HTMLInputElement).checked).toBe(false);
+    const label = wrapper.get('[data-testid="github-mcp-checkbox"]').element.closest("label")!;
+    expect(label.textContent).toContain("read and write");
+    expect(label.getAttribute("title")).toContain("write GitHub");
+    expect(label.getAttribute("title")).toContain("without asking you");
+    await box.setValue(true);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      githubMcpEnabled: true,
+      jiraMcpEnabled: false,
+      internalMcpEnabled: false,
+    });
+  });
+
+  test("GitHub MCP is preserved on edit and is not offered for Docker or Azure workspaces", async () => {
+    const { wrapper, onSubmit } = mountDialog({ workspace: { ...existing, githubMcpEnabled: true } });
+    expect((wrapper.get('[data-testid="github-mcp-checkbox"]').element as HTMLInputElement).checked).toBe(true);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ githubMcpEnabled: true });
+    for (const kind of ["docker", "azure"]) {
+      const other = mountDialog({ workspace: { ...existing, kind } });
+      expect(other.wrapper.find('[data-testid="github-mcp-checkbox"]').exists(), kind).toBe(false);
+    }
+  });
+
+  test("remote transport: GitHub MCP can be turned off while it is on, and cannot be turned on", async () => {
+    useAppStore().isRemoteTransport = true;
+    const on = mountDialog({ workspace: { ...existing, githubMcpEnabled: true } });
+    const box = on.wrapper.get('[data-testid="github-mcp-checkbox"]');
+    expect((box.element as HTMLInputElement).disabled).toBe(false);
+    expect(box.element.closest("label")!.textContent).toContain("only the desktop app can turn it on");
+    await box.setValue(false);
+    await on.wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(on.onSubmit.mock.calls[0]?.[0]).toMatchObject({ githubMcpEnabled: false });
+    expect((on.wrapper.get('[data-testid="github-mcp-checkbox"]').element as HTMLInputElement).disabled).toBe(true);
+
+    const off = mountDialog({ workspace: { ...existing, githubMcpEnabled: false } });
+    expect((off.wrapper.get('[data-testid="github-mcp-checkbox"]').element as HTMLInputElement).disabled).toBe(true);
+    await off.wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(off.onSubmit.mock.calls[0]?.[0]).toMatchObject({ githubMcpEnabled: false });
+  });
+
+  test("the GitHub MCP hint says when a change takes effect", () => {
+    const { wrapper } = mountDialog({ workspace: existing });
+    const hint = wrapper.get('[data-testid="github-mcp-checkbox"]').element.closest("label")!.textContent || "";
+    expect(hint).toContain("applies to agent tabs started after saving");
+    expect(hint).toContain("disconnects strIDEterm tools in open agent tabs until they are restarted");
+  });
+
+  test("GitHub MCP stays visible on a quick-fix workspace so it can be turned off", async () => {
+    const { wrapper, onSubmit } = mountDialog({
+      workspace: { ...existing, quickfix: { prId: 1 }, githubMcpEnabled: true },
+    });
+    const box = wrapper.get('[data-testid="github-mcp-checkbox"]');
+    expect((box.element as HTMLInputElement).checked).toBe(true);
+    await box.setValue(false);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ githubMcpEnabled: false });
+  });
 });

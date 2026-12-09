@@ -97,18 +97,29 @@ export function usePipelineNotifications() {
   const appStore = useAppStore();
   const notifStore = useNotificationStore();
 
-  // provider:prKey:checkId → last known state
-  const seenStates = new Map<string, string>();
+  // provider:prKey:checkId → last known state and owning connection
+  const seenStates = new Map<string, { state: string; connectionId: string }>();
   const startupAt = Date.now();
 
   const pullRequestsOf = (provider: ReviewProviderId): Record<string, unknown> =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ((appStore.payload as any)?.[REVIEW_PROVIDERS[provider].payloadKey]?.pullRequests as Record<string, unknown>) || {};
 
+  type DeniableConnection = { id: string; accessDenied?: boolean } | null;
+  // Only GitHub connections report `accessDenied` (a token that lost access); the other providers have no such state.
+  const deniableConnectionsOf: Record<ReviewProviderId, () => DeniableConnection[] | undefined> = {
+    github: () => appStore.payload?.github?.connections as DeniableConnection[] | undefined,
+    "azure-devops": () => undefined,
+    gitlab: () => undefined,
+  };
+
   // Seed initial states so we don't fire for checks already in terminal state at startup
   for (const provider of REVIEW_PROVIDER_IDS) {
     for (const check of extractChecks(pullRequestsOf(provider), provider)) {
-      seenStates.set(`${provider}:${check.prKey}:${check.checkId}`, check.state);
+      seenStates.set(`${provider}:${check.prKey}:${check.checkId}`, {
+        state: check.state,
+        connectionId: check.connectionId,
+      });
     }
   }
 
@@ -116,10 +127,22 @@ export function usePipelineNotifications() {
     const inStartupGrace = Date.now() - startupAt < STARTUP_GRACE_MS;
     const activeProfileId = appStore.activeProfile?.id || "default";
 
+    const deniedConnections = new Set(
+      deniableConnectionsOf[provider]()?.flatMap((connection) =>
+        connection?.accessDenied === true ? [connection.id] : [],
+      ),
+    );
+    if (deniedConnections.size) {
+      for (const [key, state] of seenStates) {
+        if (key.startsWith(`${provider}:`) && deniedConnections.has(state.connectionId)) seenStates.delete(key);
+      }
+    }
+
     for (const check of extractChecks(prs, provider)) {
+      if (deniedConnections.has(check.connectionId)) continue;
       const key = `${provider}:${check.prKey}:${check.checkId}`;
-      const prev = seenStates.get(key);
-      seenStates.set(key, check.state);
+      const prev = seenStates.get(key)?.state;
+      seenStates.set(key, { state: check.state, connectionId: check.connectionId });
 
       if (inStartupGrace) continue;
       if (prev === undefined) continue; // first time — don't notify
@@ -168,6 +191,7 @@ export function usePipelineNotifications() {
         meta: {
           provider,
           prKey: check.prKey,
+          connectionId: check.connectionId,
           kind: "pipeline",
           checkId: check.checkId,
           checkName: check.checkName,
@@ -186,8 +210,9 @@ export function usePipelineNotifications() {
 
   for (const provider of REVIEW_PROVIDER_IDS) {
     watch(
-      () => pullRequestsOf(provider),
-      (prs) => processChecks(prs, provider),
+      // The connections that can be access-denied are watched too: an access-denied flip must re-run the check pass.
+      [() => pullRequestsOf(provider), () => deniableConnectionsOf[provider]()],
+      ([prs]) => processChecks(prs as Record<string, unknown>, provider),
       { deep: false },
     );
   }

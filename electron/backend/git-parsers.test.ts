@@ -13,6 +13,21 @@ import {
   resolveSkipArgs,
 } from "./git-parsers.js";
 
+describe("parsePorcelainV2 upstream", () => {
+  const head = ["# branch.oid abc", "# branch.head main"];
+  test("a configured upstream without branch.ab is gone", () => {
+    const parsed = parsePorcelainV2([...head, "# branch.upstream origin/main"].join("\n"));
+    expect(parsed).toMatchObject({ upstream: "origin/main", upstreamGone: true, aheadCount: 0, behindCount: 0 });
+  });
+  test("an existing upstream with +0 -0 is not gone", () => {
+    const parsed = parsePorcelainV2([...head, "# branch.upstream origin/main", "# branch.ab +0 -0"].join("\n"));
+    expect(parsed).toMatchObject({ upstream: "origin/main", upstreamGone: false });
+  });
+  test("no upstream is not gone", () => {
+    expect(parsePorcelainV2(head.join("\n")).upstreamGone).toBe(false);
+  });
+});
+
 describe("parsePorcelainV2 path delimiters", () => {
   test("preserves spaces and tabs in NUL-delimited paths and rename source", () => {
     const parsed = parsePorcelainV2(

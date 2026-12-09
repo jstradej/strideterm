@@ -60,13 +60,17 @@
         :key="`split-${entry.slotIndex}-${entry.card.id}`"
         :workspace="{ ...entry.card, depth: 0, inGrid: true, slotIndex: entry.slotIndex + 1 }"
         :jira-routes="jiraRoutes.routes.value"
+        :github-hosts="githubHosts"
+        :show-git-hub-issue-details="canShowGitHubIssueDetails()"
         :data-workspace-id="entry.card.id"
         @activate="onActivate(entry.card.id)"
+        @open-checks="onActivate(entry.card.id, true)"
         @open-menu="onOpenMenu($event, entry.card)"
         @toggle-star="handleToggleStar(entry.card)"
         @task-toggle="handleTaskToggle(entry.card)"
         @task-stop="handleTaskStop(entry.card)"
         @open-jira-issue="onOpenJiraIssue"
+        @open-github-issue="onOpenGitHubIssue(entry.card.id, $event)"
       />
       <hr class="workspace-list__divider" />
     </div>
@@ -144,13 +148,17 @@
       :key="ws.id"
       :workspace="ws"
       :jira-routes="jiraRoutes.routes.value"
+      :github-hosts="githubHosts"
+      :show-git-hub-issue-details="canShowGitHubIssueDetails()"
       :data-workspace-id="ws.id"
       @activate="onActivate(ws.id)"
+      @open-checks="onActivate(ws.id, true)"
       @open-menu="onOpenMenu($event, ws)"
       @toggle-star="handleToggleStar(ws)"
       @task-toggle="handleTaskToggle(ws)"
       @task-stop="handleTaskStop(ws)"
       @open-jira-issue="onOpenJiraIssue"
+      @open-github-issue="onOpenGitHubIssue(ws.id, $event)"
     />
     <p v-if="searchQuery && treeCards.length === 0" class="workspace-list__no-match">
       No workspace matches “{{ store.workspaceSearchQuery.trim() }}”.
@@ -347,6 +355,14 @@
         &#x2715; {{ wsMenu.ws.kind === "group" ? "Delete group" : "Delete" }}
       </button>
       <button
+        v-if="wsMenuCanCleanGitHubReview"
+        type="button"
+        class="context-menu__item context-menu__item--danger"
+        @click="onMenuAction('cleanup-github-review')"
+      >
+        Clean up closed GitHub review
+      </button>
+      <button
         v-if="closedPrCleanupProvider(wsMenu.ws.kind)"
         type="button"
         class="context-menu__item context-menu__item--danger"
@@ -378,6 +394,7 @@
 import { computed, ref, inject, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
+import { useGitUiStore } from "../../stores/git-ui.js";
 import { useAutomationsStore } from "../../stores/automations.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { userFacingMessage } from "../../lib/error-message.js";
@@ -415,6 +432,11 @@ import {
   reviewProviderInfo,
   type ReviewProviderId,
 } from "../../../electron/shared/review-providers.js";
+import { gitHubWorkItemOrigin, type GitHubWorkItem } from "../../../electron/shared/github-work-item.js";
+import {
+  matchesGitHubWorkspacePullRequestCheckout,
+  type GitHubWorkspacePullRequest,
+} from "../../../electron/shared/github-workspace-pr.js";
 
 interface LiveTask {
   state?: string;
@@ -460,6 +482,7 @@ interface WorkspaceCardData {
   attentionFresh: boolean;
   depth: number;
   name: string;
+  githubPullRequestLink?: GitHubWorkspacePullRequest;
   [key: string]: unknown;
 }
 
@@ -484,6 +507,7 @@ const props = defineProps<{
 }>();
 
 const store = useAppStore();
+const gitUiStore = useGitUiStore();
 const automations = useAutomationsStore();
 const jiraRoutes = useJiraIssueLinkRoutes(
   store.getApi(),
@@ -493,6 +517,27 @@ const notifications = useNotificationStore();
 const listRef = ref<HTMLElement | null>(null);
 const dragDrop = useWorkspaceDragDrop(listRef);
 const activatingWorkspaceId = ref<string | null>(null);
+
+const githubHosts = computed(() => {
+  const profileId = String(store.myActiveProfileId || "default");
+  const connections = (store.payload?.github?.connections || []) as Array<{
+    id: string;
+    profileId?: string;
+    enabled?: boolean;
+    accessDenied?: boolean;
+    hostUrl?: string;
+  }>;
+  return new Map(
+    connections
+      .filter(
+        (connection) =>
+          connection.enabled !== false &&
+          connection.accessDenied !== true &&
+          (connection.profileId || "default") === profileId,
+      )
+      .map((connection) => [connection.id, connection.hostUrl || "https://github.com"]),
+  );
+});
 
 const workspaceCards = computed((): WorkspaceCardData[] => {
   const payload = store.payload;
@@ -549,7 +594,8 @@ const workspaceCards = computed((): WorkspaceCardData[] => {
   return cards.map((card) => {
     const status = payload.automations?.byWorkspaceId[card.id] as
       { state?: string; nextRunAt?: string | null } | undefined;
-    const definition = store.filteredWorkspaces.find((workspace) => workspace.id === card.id)?.automation;
+    const workspace = store.filteredWorkspaces.find((workspace) => workspace.id === card.id);
+    const definition = workspace?.automation;
     const automationSummary =
       card.kind === "automation"
         ? status?.state === "awaiting-user"
@@ -576,6 +622,8 @@ const workspaceCards = computed((): WorkspaceCardData[] => {
       cleanupLabel: closedPrCleanupProvider(card.kind)
         ? `${closedPrCleanupProvider(card.kind)!.label} ${closedPrCleanupProvider(card.kind)!.prNoun}`
         : undefined,
+      githubPullRequestLink: workspace && visibleWorkspacePullRequest(workspace),
+      githubPullRequestSource: workspace?.quickfix?.githubPullRequestSource,
     };
   });
 });
@@ -1303,6 +1351,39 @@ function onCreateEmptyWorkspace(): void {
   store.openWorkspaceDialog();
 }
 
+function visibleWorkspacePullRequest(workspace: WorkspaceState): GitHubWorkspacePullRequest | undefined {
+  const links = workspace.githubPullRequestLinks;
+  if (!links?.length || workspace.review?.prKey) return undefined;
+  const snapshot = store.isRemoteTransport
+    ? null
+    : (store.getActiveGitSnapshot(workspace.id) as Parameters<typeof matchesGitHubWorkspacePullRequestCheckout>[1]);
+  const root = store.isRemoteTransport
+    ? gitUiStore.getActiveRoot(workspace.id) || workspace.activeRootPath || workspace.gitRoots?.[0] || workspace.cwd
+    : snapshot?.rootPath;
+  const link = links.find((item) => item.rootPath === root);
+  if (
+    !link ||
+    link.requiresVerification ||
+    gitHubWorkItemOrigin(githubHosts.value.get(link.connectionId)) !== link.origin
+  )
+    return undefined;
+  const boundConnection = workspace.review?.connectionId || workspace.quickfix?.connectionId || workspace.connectionId;
+  if (boundConnection && boundConnection !== link.connectionId) return undefined;
+  if (store.isRemoteTransport) {
+    return store.getGitSummary(workspace.id)?.verifiedGitHubPullRequestRoots?.includes(link.rootPath)
+      ? link
+      : undefined;
+  }
+  return matchesGitHubWorkspacePullRequestCheckout(link, snapshot) ? link : undefined;
+}
+
+function canShowGitHubIssueDetails() {
+  return typeof store.getApi()?.searchGitHubIssues === "function";
+}
+function onOpenGitHubIssue(workspaceId: string, item: GitHubWorkItem): void {
+  store.openDialog("GitHubIssueDetailDialog", { workspaceId, issueRef: { ...item.ref } });
+}
+
 async function onOpenJiraIssue(ref: { connectionId: string; issueId: string; issueKey: string }): Promise<void> {
   try {
     const route = jiraRoutes.routes.value.find((item) => item.connectionId === ref.connectionId);
@@ -1354,7 +1435,7 @@ async function onOpenJiraInbox(): Promise<void> {
   }
 }
 
-async function onActivate(workspaceId: string): Promise<void> {
+async function onActivate(workspaceId: string, openChecks = false): Promise<void> {
   // A group is never opened: clicking its header folds or unfolds it.
   if (store.filteredWorkspaces.find((workspace) => workspace.id === workspaceId)?.kind === "group") {
     toggleGroupCollapsed(workspaceId);
@@ -1381,7 +1462,13 @@ async function onActivate(workspaceId: string): Promise<void> {
     // Emit immediately so the mobile sidebar drawer closes without waiting for
     // the server round-trip.
     emit("activate", workspaceId);
-    await notifications.runWithToast("Activate workspace failed", () => store.activateWorkspace(workspaceId));
+    await notifications.runWithToast("Activate workspace failed", async () => {
+      await store.activateWorkspace(workspaceId);
+      if (openChecks && store.myActiveWorkspaceId === workspaceId) {
+        gitUiStore.reviewSwitchTab(workspaceId, "pipelines");
+        await store.activateView(`review:${workspaceId}`);
+      }
+    });
   } finally {
     activatingWorkspaceId.value = null;
   }
@@ -1669,6 +1756,16 @@ interface WsMenuState {
 const wsMenu = ref<WsMenuState | null>(null);
 const wsMenuRef = ref<HTMLElement | null>(null);
 
+const wsMenuCanCleanGitHubReview = computed(() => {
+  const workspace = store.payload?.appState?.workspaces.find((item) => item.id === wsMenu.value?.ws.id);
+  return Boolean(
+    store.getApi()?.cleanupGitHubReviewWorktree &&
+    workspace?.review?.provider === "github" &&
+    workspace.review.checkout?.mode === "managed-worktree" &&
+    !workspace.quickfix,
+  );
+});
+
 const wsMenuHasChildren = computed<boolean>(() => {
   const ws = wsMenu.value?.ws;
   if (!ws) return false;
@@ -1757,8 +1854,31 @@ function onMenuAction(action: string, argument = ""): void {
     openInGrid(ws.id as string);
   } else if (action === "detach-review") {
     void detachReview(ws.id as string);
+  } else if (action === "cleanup-github-review") {
+    void cleanupGitHubReview(String(ws.id), String(ws.name || "GitHub review"));
   } else if (action === "cleanup-closed-prs") {
     void cleanupClosedPullRequests(ws.id as string, String(ws.name || ""), ws.kind);
+  }
+}
+
+async function cleanupGitHubReview(workspaceId: string, name: string): Promise<void> {
+  const api = store.getApi();
+  if (!api?.cleanupGitHubReviewWorktree) return;
+  try {
+    const preview = await api.cleanupGitHubReviewWorktree(workspaceId);
+    const confirmed = await store.confirmInApp({
+      title: "Delete closed GitHub review worktree?",
+      message: `Delete “${name}” and its local review worktree?\n\n${preview.path}`,
+      confirmLabel: "Delete worktree",
+      danger: true,
+    });
+    if (!confirmed) return;
+    const result = await api.cleanupGitHubReviewWorktree(workspaceId, preview.confirmation);
+    if (result.error) {
+      notifications.showError("Workspace removed, but the worktree could not be deleted", result.error);
+    }
+  } catch (error) {
+    notifications.showError("Could not clean up GitHub review worktree", error);
   }
 }
 

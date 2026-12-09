@@ -16,10 +16,19 @@ interface ConnectionState {
   [key: string]: unknown;
 }
 
+export interface GitHubCheckRerunReceipt {
+  target: string;
+  suite?: string;
+  suiteIdentity?: string;
+  suiteIdentities?: string[];
+  status: "pending" | "accepted" | "rejected";
+}
+
 interface AzureReviewState {
   version: number;
   trackedPullRequests: Record<string, TrackedPullRequest>;
   connections: Record<string, ConnectionState>;
+  githubCheckReruns?: Record<string, GitHubCheckRerunReceipt>;
 }
 
 function createDefaultState(): AzureReviewState {
@@ -59,7 +68,11 @@ async function loadState(filePath: string): Promise<AzureReviewState> {
   }
 
   try {
-    const parsed = JSON.parse(raw) as { trackedPullRequests?: unknown; connections?: unknown };
+    const parsed = JSON.parse(raw) as {
+      trackedPullRequests?: unknown;
+      connections?: unknown;
+      githubCheckReruns?: unknown;
+    };
     return {
       version: 1,
       trackedPullRequests:
@@ -70,6 +83,10 @@ async function loadState(filePath: string): Promise<AzureReviewState> {
         typeof parsed?.connections === "object" && parsed.connections
           ? (parsed.connections as Record<string, ConnectionState>)
           : {},
+      ...(typeof parsed?.githubCheckReruns === "object" &&
+        parsed.githubCheckReruns !== null && {
+          githubCheckReruns: parsed.githubCheckReruns as Record<string, GitHubCheckRerunReceipt>,
+        }),
     };
   } catch (error) {
     log.error("failed to parse azure review state file, quarantining corrupt file", {
@@ -99,7 +116,9 @@ export async function createAzureReviewStore(filePath: string) {
 
   async function persist(): Promise<void> {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, JSON.stringify(state, null, 2));
+    const temporary = `${filePath}.tmp`;
+    await fs.writeFile(temporary, JSON.stringify(state, null, 2));
+    await fs.rename(temporary, filePath);
   }
 
   function enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -114,20 +133,81 @@ export async function createAzureReviewStore(filePath: string) {
     getState(): AzureReviewState {
       return state;
     },
+    getGitHubCheckRerun(id: string): GitHubCheckRerunReceipt | undefined {
+      return state.githubCheckReruns?.[id];
+    },
+    async recordGitHubCheckRerun(id: string, receipt: GitHubCheckRerunReceipt): Promise<void> {
+      await enqueue(async () => {
+        const previous = state.githubCheckReruns;
+        const existing = previous?.[id];
+        if (existing) {
+          if (
+            existing.target !== receipt.target ||
+            (existing.suite && receipt.suite && existing.suite !== receipt.suite) ||
+            (existing.suiteIdentity && receipt.suiteIdentity && existing.suiteIdentity !== receipt.suiteIdentity) ||
+            (existing.suiteIdentities &&
+              receipt.suiteIdentities &&
+              JSON.stringify(existing.suiteIdentities) !== JSON.stringify(receipt.suiteIdentities))
+          ) {
+            throw new Error("The GitHub check rerun request ID has a different target.");
+          }
+          if (receipt.status === "pending") {
+            throw new Error("A GitHub check rerun with this request ID was already recorded.");
+          }
+          if (existing.status !== "pending") {
+            if (existing.status === receipt.status) return;
+            throw new Error("The GitHub check rerun already has a final outcome.");
+          }
+        }
+        const entries = Object.entries(previous || {}).filter(([key]) => key !== id);
+        while (entries.length >= 200) {
+          const oldestSettled = entries.findIndex(([, value]) => value?.status !== "pending");
+          if (oldestSettled === -1) {
+            throw new Error("The GitHub check rerun history is full of unconfirmed requests.");
+          }
+          entries.splice(oldestSettled, 1);
+        }
+        const updated = {
+          ...receipt,
+          suite: receipt.suite ?? existing?.suite,
+          ...(existing?.suiteIdentity && { suiteIdentity: existing.suiteIdentity }),
+          ...(existing?.suiteIdentities && { suiteIdentities: existing.suiteIdentities }),
+        };
+        state.githubCheckReruns = Object.fromEntries([...entries, [id, updated]]);
+        try {
+          await persist();
+        } catch (error) {
+          state.githubCheckReruns = previous;
+          throw error;
+        }
+      });
+    },
     getTrackedPullRequest(key: string | undefined | null): TrackedPullRequest | null {
       return key ? state.trackedPullRequests[key] || null : null;
     },
-    async upsertTrackedPullRequest(key: string, patch: Record<string, unknown>): Promise<TrackedPullRequest> {
+    async upsertTrackedPullRequest(
+      key: string,
+      patch: Record<string, unknown>,
+      assertCurrent?: (current: TrackedPullRequest | undefined) => void,
+    ): Promise<TrackedPullRequest> {
       if (!key) {
         throw new Error("Tracked pull request key is required.");
       }
       return enqueue(async () => {
+        const current = state.trackedPullRequests[key];
+        assertCurrent?.(current);
         state.trackedPullRequests[key] = {
-          ...(state.trackedPullRequests[key] || {}),
+          ...current,
           ...patch,
           key,
         };
-        await persist();
+        try {
+          await persist();
+        } catch (error) {
+          if (current) state.trackedPullRequests[key] = current;
+          else delete state.trackedPullRequests[key];
+          throw error;
+        }
         return state.trackedPullRequests[key];
       });
     },

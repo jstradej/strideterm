@@ -904,7 +904,7 @@ describe("internal MCP launch composition", () => {
       internalMcp,
     })!;
     expect(codex.args).toContain(
-      'mcp_servers.strideterm.env_vars=["STRIDETERM_INTERNAL_MCP_URL","STRIDETERM_INTERNAL_MCP_CAPABILITY","STRIDETERM_INTERNAL_MCP_TASKS_ENABLED","STRIDETERM_INTERNAL_MCP_JIRA_ENABLED"]',
+      'mcp_servers.strideterm.env_vars=["STRIDETERM_INTERNAL_MCP_URL","STRIDETERM_INTERNAL_MCP_CAPABILITY","STRIDETERM_INTERNAL_MCP_TASKS_ENABLED","STRIDETERM_INTERNAL_MCP_JIRA_ENABLED","STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED"]',
     );
     expect(codex.args).toContain(
       'mcp_servers.strideterm_ssh.env_vars=["STRIDETERM_SSH_MCP_URL","STRIDETERM_SSH_MCP_CAPABILITY"]',
@@ -953,6 +953,7 @@ describe("internal MCP launch composition", () => {
           STRIDETERM_INTERNAL_MCP_CAPABILITY: "${STRIDETERM_INTERNAL_MCP_CAPABILITY}",
           STRIDETERM_INTERNAL_MCP_TASKS_ENABLED: "${STRIDETERM_INTERNAL_MCP_TASKS_ENABLED}",
           STRIDETERM_INTERNAL_MCP_JIRA_ENABLED: "${STRIDETERM_INTERNAL_MCP_JIRA_ENABLED}",
+          STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED: "${STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED}",
         },
       });
       expect(launch.args.join(" ")).not.toContain("capability-value-xyz");
@@ -1330,6 +1331,75 @@ describe("an interactive agent started with its first message", () => {
     expect(launch.args[0]).toBe(prompt);
     const configIndex = launch.args.indexOf("--mcp-config");
     expect(launch.args.slice(configIndex + 1)).not.toContain(prompt);
+  });
+});
+
+describe("a development agent started by an unattended automation run", () => {
+  const prompt = "Implement the issue described in .strideterm/github-issue/ISSUE.md.";
+  const internalMcp = { command: "/usr/bin/node", args: ["/app/internal-mcp-stdio.js", "--internal-mcp"] };
+  const direct = (command: string, extra: Record<string, unknown> = {}) =>
+    buildAgentMcpLaunch({
+      workspace: { cwd: "/work/dev" },
+      panel: { id: "agent", command },
+      processInfo: { platform: "linux", execPath: "/usr/bin/node" },
+      initialPrompt: prompt,
+      unattendedRun: true,
+      ...extra,
+    })!;
+  const viaReview = (command: string, extra: Record<string, unknown> = {}) =>
+    buildReviewAgentLaunch({
+      workspace: { id: "ws", cwd: "/work/dev", review: { provider: "github", prKey: "" } },
+      panel: { id: "agent", command },
+      context: { rootPath: "/data/review-bridge", workspaceId: "ws", prKey: "" },
+      processInfo: { platform: "linux", execPath: "/usr/bin/node" },
+      geminiSettingsPath: "/data/gemini/s.json",
+      initialPrompt: prompt,
+      unattendedRun: true,
+      ...extra,
+    })!;
+
+  test("each CLI runs the prompt as its only, non-interactive turn", () => {
+    expect(direct("claude --model sonnet").args).toEqual(["-p", prompt, "--model", "sonnet"]);
+    expect(direct("codex -m gpt-5").args).toEqual(["-m", "gpt-5", "exec", prompt]);
+    expect(direct("copilot").args).toEqual(["-p", prompt]);
+    expect(direct("opencode").args).toEqual(["run", prompt]);
+    expect(direct("gemini", { internalMcp, geminiSettingsPath: "/data/gemini/s.json" }).args).toEqual(["-p", prompt]);
+  });
+
+  test("the same holds in a review-kind workspace, where quick-fix checkouts live, with the grant servers kept", () => {
+    const claude = viaReview("claude --model sonnet", { internalMcp });
+    expect(claude.args[claude.args.indexOf("-p") + 1]).toBe(prompt);
+    expect(JSON.parse(claude.args[claude.args.indexOf("--mcp-config") + 1]).mcpServers.strideterm).toBeTruthy();
+    const codex = viaReview("codex", { internalMcp });
+    expect(codex.args).toContain("exec");
+    expect(codex.args.at(-1)).toBe(prompt);
+    expect(codex.args).not.toContain("--no-daemon");
+    const copilot = viaReview("copilot", { internalMcp });
+    expect(copilot.args.slice(-2)).toEqual(["-p", prompt]);
+    const opencode = viaReview("opencode", { internalMcp });
+    expect(opencode.args.slice(-2)).toEqual(["run", prompt]);
+    const gemini = viaReview("gemini", { internalMcp });
+    expect(gemini.args.slice(-2)).toEqual(["-p", prompt]);
+  });
+
+  test("nothing is pre-approved: no bypass flag is added and the template's own arguments decide", () => {
+    for (const command of ["claude", "codex", "copilot", "opencode"]) {
+      const args = viaReview(command, { internalMcp }).args.join(" ");
+      expect(args).not.toContain("--dangerously-skip-permissions");
+      expect(args).not.toContain("--allow-all");
+      expect(args).not.toContain("--yolo");
+    }
+  });
+
+  test("an interactive tab's launch is unchanged: the prompt is the first message of a live session", () => {
+    const launch = buildAgentMcpLaunch({
+      workspace: { cwd: "/work/dev" },
+      panel: { id: "agent", command: "claude" },
+      processInfo: { platform: "linux", execPath: "/usr/bin/node" },
+      initialPrompt: prompt,
+    })!;
+    expect(launch.args).toEqual([prompt]);
+    expect(viaReview("codex", { unattendedRun: false }).args).not.toContain("exec");
   });
 });
 

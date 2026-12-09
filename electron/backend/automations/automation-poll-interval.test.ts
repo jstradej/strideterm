@@ -26,6 +26,32 @@ describe("automation event polling interval", () => {
       automationPollIntervalMs({ ...base, source: "azure-devops", kind: "pr-new", connectionId: "a" }, settings),
     ).toBe(90_000);
   });
+  it("uses the issue connection's own frequency for GitHub issue events", () => {
+    const issue = {
+      host: "github.com",
+      repositoryName: "o/r",
+      number: 1,
+      title: "",
+      webUrl: "",
+      labels: [],
+      state: "open" as const,
+    };
+    expect(
+      automationPollIntervalMs({ ...base, profileId: "default", source: "github", kind: "issue-new", issue }, settings),
+    ).toBe(30_000);
+    expect(
+      automationPollIntervalMs(
+        { ...base, profileId: "default", source: "github", kind: "issue-new", connectionId: "g2", issue },
+        settings,
+      ),
+    ).toBe(60_000);
+    expect(
+      automationPollIntervalMs(
+        { ...base, profileId: "default", source: "github", kind: "issue-new", connectionId: "gone", issue },
+        settings,
+      ),
+    ).toBe(30_000);
+  });
   it("uses the Jira query frequency and never takes a different profile's query", () => {
     const event: AutomationEvent = {
       ...base,

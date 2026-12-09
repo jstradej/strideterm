@@ -35,6 +35,13 @@ export function automationPollIntervalMs(event: AutomationEvent, settings: Setti
   const providerInfo = reviewProviderInfo(event.source);
   if (!providerInfo) throw new Error(`Unknown automation event source: ${event.source}`);
   const provider = settings[providerInfo.settingsKey];
+  if (event.issue) {
+    // Issue activity is polled per connection, so its quiet window is that connection's own interval.
+    const connection = provider.connections.find(
+      (item) => item.id === event.connectionId && (item.profileId || "default") === event.profileId,
+    );
+    if (connection) return computeMinPollSeconds([connection], provider.defaultPollSeconds) * 1000;
+  }
   const enabled = provider.connections.filter((connection) => connection.enabled !== false);
   return (
     (enabled.length

@@ -180,14 +180,48 @@
   position: relative;
 }
 
+/* Details / GitHub menus read as chips beside the branch and worktree chips:
+   same pill, padding and size, with the shared chevron instead of the
+   browser's triangle. */
 .git-view__repo-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   cursor: pointer;
+  list-style: none;
   color: var(--muted);
   font-size: 11px;
-  list-style-position: inside;
-  padding: 3px 7px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  white-space: nowrap;
+  padding: 2px 9px 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgba(var(--tint), 0.07);
+  user-select: none;
+}
+
+.git-view__repo-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.git-view__repo-details > summary::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  background-color: currentColor;
+  -webkit-mask: var(--disclosure-chevron) center / contain no-repeat;
+  mask: var(--disclosure-chevron) center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+
+.git-view__repo-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.git-view__repo-details > summary:hover,
+.git-view__repo-details[open] > summary {
+  color: var(--text);
+  background: rgba(var(--tint), 0.12);
 }
 
 .git-view__repo-details-panel {
@@ -203,6 +237,14 @@
   background: var(--panel-elevated);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   font-size: 11px;
+}
+
+.git-view__github-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
 }
 
 .git-view__repo-details-panel dt {
@@ -1214,6 +1256,125 @@
   }
 }
 
+/* Pull Request tab: pane-sized meta text. `.git-card__hint` only sets the
+   colour, so a bare <p> hint here rendered at the browser's 16px. */
+.git-pr-tab .git-card__hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.git-pr-tab .git-card__hint p {
+  margin: 0;
+}
+
+/* Linked PR header: title and state on the left, the link actions on the
+   right — not spread across the row by .section-head's space-between. */
+.git-pr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.git-pr-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.git-pr-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.git-pr-meta {
+  display: grid;
+  gap: 2px;
+}
+
+/* Links styled as buttons (Open on GitHub, project views) — no browser underline. */
+.git-view a.button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.git-pr-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Lone action buttons in the GitHub search/stack boxes size to their label. */
+.git-pr-jira-link > .button {
+  justify-self: start;
+}
+
+/* Rows that belong to the field column (template picker, draft checkbox) line
+   up with the inputs instead of the labels. */
+.git-pr-form__aside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: 128px;
+  --cs-width: 280px;
+}
+
+/* A note under a field control: undo the uppercase `label span` field-label rule. */
+.git-pr-form__field > .git-pr-form__note {
+  grid-column: 2 / -1;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.git-pr-form__note code {
+  font-size: 11px;
+}
+
+/* "Load remote branches" / "Loading..." in the target-branch row's third column. */
+.git-pr-form__field-action {
+  margin-left: 6px;
+}
+
+.git-pr-form__loading {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Footer action row: right-aligned like .dialog__footer, primary last. */
+.git-operation-actions--end {
+  justify-content: flex-end;
+}
+
+/* GitHub labels / assignees / reviewer: compact disclosure cards with the
+   app's stacked field (label above the control). */
+.git-pr-meta-form {
+  max-width: 560px;
+  gap: 8px;
+}
+
+.git-pr-form__field--stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.git-pr-form__field--stacked .git-pr-form__label {
+  font-size: 11px;
+}
+
+.git-pr-meta-form textarea.git-pr-form__input {
+  min-height: 56px;
+  resize: vertical;
+}
+
+.git-pr-meta-form__preview {
+  display: grid;
+  gap: 4px;
+}
+
 .button--small {
   padding: 3px 8px;
   font-size: 11px;
@@ -1307,6 +1468,31 @@
     padding: 6px 10px;
     font-size: 12px;
     flex: 1 1 auto;
+  }
+  .git-view--menu-open .git-view__actions button,
+  .git-view--menu-open .git-view__actions a.button {
+    min-height: 34px;
+  }
+
+  /* Details chip inside the actions menu: a bigger tap area without a taller
+     chip, and the path panel opens in flow under the chips instead of as a
+     popover over the action buttons. */
+  .git-view--menu-open .git-view__repo-details > summary {
+    position: relative;
+  }
+  .git-view--menu-open .git-view__repo-details > summary::after {
+    content: "";
+    position: absolute;
+    inset: -8px -3px;
+  }
+  .git-view--menu-open .git-view__repo-details[open] {
+    flex-basis: 100%;
+  }
+  .git-view--menu-open .git-view__repo-details-panel {
+    position: static;
+    width: auto;
+    margin-top: 6px;
+    box-shadow: none;
   }
 
   .git-view--menu-open .git-view__actions .git-branch-select,
@@ -1455,6 +1641,48 @@
   .git-pr-form__textarea {
     grid-column: 1 / -1;
   }
+  .git-pr-form__aside {
+    margin-left: 0;
+  }
+  .git-pr-form__field > .git-pr-form__note {
+    grid-column: 1 / -1;
+  }
+  .git-pr-form__field-action {
+    margin-left: 0;
+  }
+
+  /* Phone Pull Request tab: touch-sized controls (>= 36px like the inbox
+     tools), and inputs as tall as the selects beside them. */
+  .git-pr-tab .button,
+  .git-pr-tab .git-pr-form__input:not(textarea),
+  .git-pr-tab .custom-select__button {
+    min-height: 36px;
+  }
+  .git-pr-tab .button--small {
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  .git-pr-tab .check-label {
+    min-height: 36px;
+  }
+  /* Template picker + Insert share one row and wrap together on narrow phones. */
+  .git-pr-form__aside {
+    --cs-width: auto;
+  }
+  .git-pr-form__aside > .custom-select {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+  /* Labels / assignees / reviewer: use the full card width like the create
+     form, and let the whole header row of a collapsed card take the tap. */
+  .git-pr-meta-form {
+    max-width: none;
+  }
+  .git-pr-meta-card > summary {
+    min-height: 34px;
+    margin: -9px -10px;
+    padding: 0 10px;
+  }
 
   /* Multi-column card grids collapse to single column. */
   .git-changes-grid,
@@ -1476,6 +1704,21 @@
 
   .section-head {
     flex-wrap: wrap;
+  }
+}
+
+/* Portrait phones: the linked PR header keeps title + state on one row and
+   puts the link actions on their own row of equal-width buttons instead of a
+   ragged wrap. Landscape phones have room for a single row. */
+@media (max-width: 640px) {
+  .git-pr-head__actions {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  .git-pr-head__actions > .button {
+    flex: 1 1 0;
+    justify-content: center;
+    white-space: nowrap;
   }
 }
 

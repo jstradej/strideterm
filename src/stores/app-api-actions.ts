@@ -98,7 +98,13 @@ interface ProviderApiMethods {
   markPrSeen: (api: CallableTransport, prKey: string) => Promise<AnyApi>;
   openPullRequest: (
     api: AnyApi,
-    args: { prKey: string; workspaceId: string; forceReview?: boolean },
+    args: {
+      prKey: string;
+      workspaceId: string;
+      forceReview?: boolean;
+      expectedNodeId?: string;
+      expectedRestId?: number;
+    },
   ) => Promise<AnyApi>;
   deleteConnection: (api: CallableTransport, connectionId: string) => Promise<AnyApi>;
   saveConnection: (api: CallableTransport, draft: ConnectionDraft) => Promise<AnyApi>;
@@ -152,7 +158,11 @@ export function makeProviderApiActions(
   async function openPullRequest(
     prKey: string,
     workspaceId: string,
-    { forceReview = false }: { forceReview?: boolean } = {},
+    {
+      forceReview = false,
+      expectedNodeId,
+      expectedRestId,
+    }: { forceReview?: boolean; expectedNodeId?: string; expectedRestId?: number } = {},
   ): Promise<void> {
     if (!prKey) return;
     setPayload(
@@ -160,6 +170,8 @@ export function makeProviderApiActions(
         prKey,
         workspaceId: workspaceId || "",
         forceReview,
+        ...(expectedNodeId && { expectedNodeId }),
+        ...(expectedRestId !== undefined && { expectedRestId }),
       })) as StatePayload,
     );
   }
@@ -297,13 +309,28 @@ export function createApiActions(ctx: ApiActionsCtx) {
     setPayload((await (ctx.getApi() as CallableTransport).deleteReviewBridgeDraft({ prKey, draftId })) as StatePayload);
   }
 
-  async function queueReviewBridgeDraft(prKey: string, draftId?: string, commentKey?: string): Promise<void> {
+  async function queueReviewBridgeDraft(
+    prKey: string,
+    draftId?: string,
+    commentKey?: string,
+    confirmedUncertainAt?: string,
+  ): Promise<void> {
     if (!prKey || (!draftId && !commentKey)) return;
+    if (confirmedUncertainAt) {
+      if (!draftId) return;
+      const confirmed = await ctx.confirmInApp({
+        title: "Queue draft again?",
+        message: "Check the pull request on GitHub. Queue this draft again only if its comment is absent.",
+        confirmLabel: "Comment is absent",
+      });
+      if (!confirmed) return;
+    }
     const queueIdentifier = draftId ? { draftId } : { commentKey };
     setPayload(
       (await (ctx.getApi() as CallableTransport).queueReviewBridgeDraft({
         prKey,
         ...queueIdentifier,
+        ...(confirmedUncertainAt && { confirmedUncertainAt }),
       })) as StatePayload,
     );
   }
@@ -329,6 +356,12 @@ export function createApiActions(ctx: ApiActionsCtx) {
     params: TransportPayload<"createReviewBridgeDraftComment">,
   ): Promise<void> {
     setPayload((await (ctx.getApi() as CallableTransport).createReviewBridgeDraftComment(params)) as StatePayload);
+  }
+
+  async function syncGitHubInlineReview(params: TransportPayload<"syncGitHubInlineReview">): Promise<void> {
+    const api = ctx.getApi();
+    if (!api.syncGitHubInlineReview) throw new Error("Batch GitHub review requires the desktop app.");
+    setPayload((await api.syncGitHubInlineReview(params)) as StatePayload);
   }
 
   async function syncReviewBridgePullRequest(prKey: string): Promise<void> {
@@ -451,6 +484,25 @@ export function createApiActions(ctx: ApiActionsCtx) {
   // --- GitHub ------------------------------------------------------------
 
   const githubApi = makeProviderApiActions(ctx, setPayload, "github");
+
+  async function setGitHubFileViewed(payload: TransportPayload<"setGitHubFileViewed">) {
+    const api = ctx.getApi();
+    if (!api?.setGitHubFileViewed) throw new Error("Updating GitHub file viewed state is unavailable.");
+    setPayload((await api.setGitHubFileViewed(payload)) as StatePayload);
+  }
+
+  async function setGitHubCommentReaction(payload: TransportPayload<"setGitHubCommentReaction">) {
+    const api = ctx.getApi();
+    if (!api?.setGitHubCommentReaction) throw new Error("Updating GitHub reactions is unavailable.");
+    setPayload((await api.setGitHubCommentReaction(payload)) as StatePayload);
+  }
+
+  async function setGitHubReviewThreadResolved(prKey: string, rootCommentId: number, resolved: boolean) {
+    const api = ctx.getApi();
+    if (!api?.setGitHubReviewThreadResolved) throw new Error("Updating GitHub review threads is unavailable.");
+    const payload = await api.setGitHubReviewThreadResolved({ prKey, rootCommentId, resolved });
+    setPayload(payload as StatePayload);
+  }
 
   async function githubComment(prKey: string, body: string): Promise<void> {
     if (!prKey) return;
@@ -992,6 +1044,9 @@ export function createApiActions(ctx: ApiActionsCtx) {
     markGitHubPrSeen: githubApi.markPrSeen,
     openGitHubPullRequest: githubApi.openPullRequest,
     githubComment,
+    setGitHubFileViewed,
+    setGitHubCommentReaction,
+    setGitHubReviewThreadResolved,
     githubSubmitReview,
     deleteGitHubConnection: githubApi.deleteConnection,
     saveGitHubConnection: githubApi.saveConnection,
@@ -1016,6 +1071,7 @@ export function createApiActions(ctx: ApiActionsCtx) {
     deleteReviewBridgeComment,
     createReviewBridgeDraftComment,
     syncReviewBridgePullRequest,
+    syncGitHubInlineReview,
     reviewBridgeDeleteAllDrafts,
     reviewBridgeQueueAllDrafts,
     refreshReviewCheckout,

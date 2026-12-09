@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AutomationState } from "../../shared/automation.js";
-import type { AutomationEvent } from "../../shared/automation-events.js";
+import { isGitHubIssueEventKind, type AutomationEvent } from "../../shared/automation-events.js";
 import type { AutomationJournal } from "./automation-journal.js";
 
 export interface EventAutomation {
@@ -11,8 +11,62 @@ export interface EventAutomation {
 
 export function automationEventSubject(event: AutomationEvent): string | null {
   if (event.pr) return `pr:${event.source}:${event.pr.repositoryName.toLowerCase()}:${event.pr.pullRequestNumber}`;
-  if (event.jira) return `jira:${event.jira.issueId}`;
+  if (event.issue)
+    return `issue:github:${event.issue.host.toLowerCase()}/${event.issue.repositoryName.toLowerCase()}:${event.issue.number}`;
+  if (event.jira) return `jira:${event.connectionId}:${event.jira.issueId}`;
   return null;
+}
+
+/** A subject for people: "owner/repo #42" for pull requests and issues, the issue key for Jira. */
+export function automationSubjectLabel(subject: string, events: readonly unknown[]): string {
+  const event = events[0] as Partial<AutomationEvent> | undefined;
+  if (event?.pr) return `${event.pr.repositoryName} #${event.pr.pullRequestNumber}`;
+  if (event?.issue) return `${event.issue.repositoryName} #${event.issue.number}`;
+  if (event?.jira?.issueKey) return event.jira.issueKey;
+  const pr = /^pr:[^:]+:(.+):(\d+)$/u.exec(subject);
+  if (pr) return `${pr[1]} #${pr[2]}`;
+  const issue = /^issue:github:[^/]+\/(.+):(\d+)$/u.exec(subject);
+  if (issue) return `${issue[1]} #${issue[2]}`;
+  return subject.startsWith("jira:") ? "Jira issue" : subject;
+}
+
+/**
+ * Jira subjects used to omit the connection id, and journals persist subjects. The old form is still recognised
+ * so that a run recorded before the change keeps suppressing and cooling down the same issue.
+ */
+function legacyAutomationEventSubject(event: AutomationEvent): string | null {
+  return event.jira ? `jira:${event.jira.issueId}` : null;
+}
+
+/** An absent role keeps the original meaning: the user's own PRs and PRs they review, not observed ones. */
+export function matchesAutomationRole(
+  triggerRole: "author" | "reviewer" | "observer" | "any" | undefined,
+  role: "author" | "reviewer" | "observer" | undefined,
+): boolean {
+  if (!role) return false;
+  if (triggerRole === "any") return true;
+  if (!triggerRole) return role === "author" || role === "reviewer";
+  return triggerRole === role;
+}
+
+/** GitHub owner and repository names are case-insensitive; Azure DevOps names keep their exact comparison. */
+export function matchesAutomationRepository(
+  source: AutomationEvent["source"],
+  repositories: readonly string[],
+  repositoryName: string,
+): boolean {
+  if (source !== "github") return repositories.includes(repositoryName);
+  const wanted = repositoryName.toLowerCase();
+  return repositories.some((repository) => repository.toLowerCase() === wanted);
+}
+
+function matchesIssueLabels(trigger: { labels?: string[] }, event: AutomationEvent): boolean {
+  if (!trigger.labels?.length) return true;
+  const wanted = new Set(trigger.labels.map((label) => label.toLowerCase()));
+  const issue = event.issue;
+  if (!issue) return false;
+  if (event.kind === "issue-labeled") return Boolean(issue.label && wanted.has(issue.label.toLowerCase()));
+  return issue.labels.some((label) => wanted.has(label.toLowerCase()));
 }
 
 export function matchesAutomationEvent(rule: EventAutomation, event: AutomationEvent): boolean {
@@ -24,9 +78,18 @@ export function matchesAutomationEvent(rule: EventAutomation, event: AutomationE
   const detected = Date.parse(event.detectedAt);
   if (!Number.isFinite(detected) || detected < Date.parse(definition.enabledAt)) return false;
   if (trigger.connectionId && trigger.connectionId !== event.connectionId) return false;
-  if (trigger.repositories?.length && (!event.pr || !trigger.repositories.includes(event.pr.repositoryName)))
+  const repositoryName = event.pr?.repositoryName ?? event.issue?.repositoryName;
+  if (
+    trigger.repositories?.length &&
+    (!repositoryName || !matchesAutomationRepository(event.source, trigger.repositories, repositoryName))
+  )
     return false;
-  if (trigger.role && trigger.role !== event.pr?.role) return false;
+  // Issue kinds need an issue payload and an explicit repository (this bounds polling); PR kinds never carry one.
+  const issueEvent = isGitHubIssueEventKind(event.kind);
+  if (issueEvent !== Boolean(event.issue)) return false;
+  if (issueEvent && !trigger.repositories?.length) return false;
+  if (issueEvent && !matchesIssueLabels(trigger, event)) return false;
+  if (event.pr ? !matchesAutomationRole(trigger.role, event.pr.role) : trigger.role) return false;
   if (
     trigger.targetBranches?.length &&
     (!event.pr?.targetBranch ||
@@ -51,6 +114,9 @@ export class AutomationEventRouter {
     rule = structuredClone(rule);
     if (!matchesAutomationEvent(rule, event)) return;
     const subject = automationEventSubject(event)!;
+    const legacySubject = legacyAutomationEventSubject(event);
+    const sameSubject = (value: string | undefined) =>
+      value === subject || (legacySubject !== null && value === legacySubject);
     // Construct a fresh object so future source extensions cannot accidentally copy comment or issue bodies.
     const metadata: AutomationEvent = {
       id: event.id,
@@ -74,6 +140,22 @@ export class AutomationEventRouter {
             },
           }
         : {}),
+      ...(event.issue
+        ? {
+            issue: {
+              host: event.issue.host,
+              repositoryName: event.issue.repositoryName,
+              number: event.issue.number,
+              title: event.issue.title,
+              webUrl: event.issue.webUrl,
+              labels: [...event.issue.labels],
+              state: event.issue.state,
+              ...(event.issue.actor ? { actor: event.issue.actor } : {}),
+              ...(event.issue.label ? { label: event.issue.label } : {}),
+              ...(event.issue.assignee ? { assignee: event.issue.assignee } : {}),
+            },
+          }
+        : {}),
       ...(event.jira
         ? { jira: { issueId: event.jira.issueId, issueKey: event.jira.issueKey, queryId: event.jira.queryId } }
         : {}),
@@ -88,17 +170,17 @@ export class AutomationEventRouter {
       const at = Date.parse(event.detectedAt);
       const ownWindow = state.runs.some(
         (run) =>
-          run.subject === subject &&
+          sameSubject(run.subject) &&
           run.state !== "skipped" &&
           at >= Date.parse(run.startedAt) &&
           (!run.finishedAt || at <= Date.parse(run.finishedAt) + ownPollIntervalMs),
       );
       const previous = state.runs
-        .filter((run) => run.subject === subject && run.state !== "skipped" && Date.parse(run.startedAt) <= at)
+        .filter((run) => sameSubject(run.subject) && run.state !== "skipped" && Date.parse(run.startedAt) <= at)
         .at(-1);
       const inCooldown =
         previous && at - Date.parse(previous.startedAt) < rule.automation.policy.subjectCooldownMinutes * 60_000;
-      const pending = state.pendingEvents.find((item) => item.subject === subject);
+      const pending = state.pendingEvents.find((item) => sameSubject(item.subject));
       const reason =
         ownWindow || inCooldown ? "cooldown" : !pending && state.pendingEvents.length >= 20 ? "queue-full" : null;
       if (reason) {

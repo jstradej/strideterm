@@ -5,7 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AutomationState } from "../../shared/automation.js";
 import type { AutomationEvent } from "../../shared/automation-events.js";
 import { AutomationJournal } from "./automation-journal.js";
-import { AutomationEventRouter, matchesAutomationEvent, type EventAutomation } from "./automation-event-router.js";
+import {
+  AutomationEventRouter,
+  automationEventSubject,
+  automationSubjectLabel,
+  matchesAutomationEvent,
+  matchesAutomationRepository,
+  matchesAutomationRole,
+  type EventAutomation,
+} from "./automation-event-router.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -151,5 +159,202 @@ describe("automation event router", () => {
     const state = await journal.read("auto");
     expect(state.pendingEvents).toHaveLength(0);
     expect(state.runs.at(-1)).toMatchObject({ state: "skipped", reason: "cooldown" });
+  });
+
+  it("keeps the role semantics of existing triggers and adds observer and any", () => {
+    // No role: author or reviewer, as before observers were routed.
+    expect(matchesAutomationRole(undefined, "author")).toBe(true);
+    expect(matchesAutomationRole(undefined, "reviewer")).toBe(true);
+    expect(matchesAutomationRole(undefined, "observer")).toBe(false);
+    expect(matchesAutomationRole("author", "reviewer")).toBe(false);
+    expect(matchesAutomationRole("observer", "observer")).toBe(true);
+    expect(matchesAutomationRole("observer", "author")).toBe(false);
+    expect(matchesAutomationRole("any", "observer")).toBe(true);
+    expect(matchesAutomationRole("any", "author")).toBe(true);
+    const rule = structuredClone(definition);
+    const observed = { ...event, pr: { ...event.pr!, role: "observer" as const } };
+    expect(matchesAutomationEvent(rule, observed)).toBe(false);
+    Object.assign(rule.automation.trigger, { role: "observer" });
+    expect(matchesAutomationEvent(rule, observed)).toBe(true);
+    expect(matchesAutomationEvent(rule, event)).toBe(false);
+    Object.assign(rule.automation.trigger, { role: "any" });
+    expect(matchesAutomationEvent(rule, observed)).toBe(true);
+    expect(matchesAutomationEvent(rule, event)).toBe(true);
+  });
+  it("compares GitHub repositories case-insensitively and Azure DevOps exactly", () => {
+    expect(matchesAutomationRepository("github", ["Org/Repo"], "org/repo")).toBe(true);
+    expect(matchesAutomationRepository("github", ["org/repo"], "ORG/REPO")).toBe(true);
+    expect(matchesAutomationRepository("github", ["org/other"], "org/repo")).toBe(false);
+    expect(matchesAutomationRepository("azure-devops", ["Repo"], "repo")).toBe(false);
+    expect(matchesAutomationRepository("azure-devops", ["Repo"], "Repo")).toBe(true);
+    const rule = structuredClone(definition);
+    Object.assign(rule.automation.trigger, { repositories: ["ORG/Repo"] });
+    expect(matchesAutomationEvent(rule, event)).toBe(true);
+  });
+  it("includes the connection in Jira subjects and still honours runs recorded under the old subject", async () => {
+    const jira = {
+      id: "jira-1",
+      detectedAt: "2026-01-01T00:10:00Z",
+      source: "jira" as const,
+      kind: "jira-issue-changed" as const,
+      profileId: "p1",
+      connectionId: "conn-a",
+      jira: { issueId: "42", issueKey: "A-42", queryId: "query" },
+    };
+    expect(automationEventSubject(jira)).toBe("jira:conn-a:42");
+    expect(automationEventSubject({ ...jira, connectionId: "conn-b" })).toBe("jira:conn-b:42");
+    const rule = structuredClone(definition);
+    rule.automation.trigger = { type: "event", source: "jira", kinds: ["jira-issue-changed"] };
+    const { journal, router } = await setup();
+    // A journal written before the change recorded the subject without the connection.
+    await journal.update("auto", (state) =>
+      state.runs.push({
+        runId: "old",
+        state: "running",
+        trigger: { type: "event" },
+        subject: "jira:42",
+        startedAt: "2026-01-01T00:05:00Z",
+      }),
+    );
+    await router.route(rule, jira, 60_000);
+    const state = await journal.read("auto");
+    expect(state.pendingEvents).toHaveLength(0);
+    expect(state.runs.at(-1)).toMatchObject({ state: "skipped", reason: "cooldown", subject: "jira:conn-a:42" });
+    // The same issue key on another connection is a different subject and is not suppressed by an unrelated run.
+    const other = await setup();
+    await other.journal.update("auto", (current) =>
+      current.runs.push({
+        runId: "run",
+        state: "running",
+        trigger: { type: "event" },
+        subject: "jira:conn-b:42",
+        startedAt: "2026-01-01T00:05:00Z",
+      }),
+    );
+    await other.router.route(rule, jira, 60_000);
+    expect((await other.journal.read("auto")).pendingEvents[0]?.subject).toBe("jira:conn-a:42");
+  });
+  describe("GitHub issue events", () => {
+    const issueEvent: AutomationEvent = {
+      id: "issue:github.com/org/ideas:event:1",
+      detectedAt: "2026-01-01T00:10:00Z",
+      source: "github",
+      kind: "issue-labeled",
+      profileId: "p1",
+      connectionId: "a",
+      issue: {
+        host: "github.com",
+        repositoryName: "Org/Ideas",
+        number: 5,
+        title: "Idea",
+        webUrl: "https://github.com/org/ideas/issues/5",
+        labels: ["bug", "Ready"],
+        state: "open",
+        actor: "octocat",
+        label: "Ready",
+      },
+    };
+    function issueRule(trigger: Record<string, unknown>): EventAutomation {
+      const rule = structuredClone(definition);
+      rule.automation.trigger = {
+        type: "event",
+        source: "github",
+        kinds: ["issue-labeled"],
+        repositories: ["org/ideas"],
+        ...trigger,
+      } as AutomationState["trigger"];
+      return rule;
+    }
+    it("uses one subject per issue and host, case-insensitively", () => {
+      expect(automationEventSubject(issueEvent)).toBe("issue:github:github.com/org/ideas:5");
+      expect(automationEventSubject({ ...issueEvent, issue: { ...issueEvent.issue!, number: 6 } })).toBe(
+        "issue:github:github.com/org/ideas:6",
+      );
+      expect(automationEventSubject({ ...issueEvent, issue: { ...issueEvent.issue!, host: "GHE.example.com" } })).toBe(
+        "issue:github:ghe.example.com/org/ideas:5",
+      );
+    });
+    it("requires a repository and matches it case-insensitively", () => {
+      expect(matchesAutomationEvent(issueRule({}), issueEvent)).toBe(true);
+      expect(matchesAutomationEvent(issueRule({ repositories: ["ORG/IDEAS"] }), issueEvent)).toBe(true);
+      expect(matchesAutomationEvent(issueRule({ repositories: ["org/other"] }), issueEvent)).toBe(false);
+      expect(matchesAutomationEvent(issueRule({ repositories: undefined }), issueEvent)).toBe(false);
+    });
+    it("filters labels: the added label for issue-labeled, current labels for other kinds", () => {
+      expect(matchesAutomationEvent(issueRule({ labels: ["ready"] }), issueEvent)).toBe(true);
+      expect(matchesAutomationEvent(issueRule({ labels: ["bug"] }), issueEvent)).toBe(false);
+      expect(matchesAutomationEvent(issueRule({ labels: ["x", "READY"] }), issueEvent)).toBe(true);
+      const comment = { ...issueEvent, kind: "issue-new-comment" as const };
+      const commentRule = (labels: string[]) => issueRule({ kinds: ["issue-new-comment"], labels });
+      expect(matchesAutomationEvent(commentRule(["bug"]), comment)).toBe(true);
+      expect(matchesAutomationEvent(commentRule(["other"]), comment)).toBe(false);
+      expect(matchesAutomationEvent(issueRule({ kinds: ["issue-new-comment"] }), comment)).toBe(true);
+    });
+    it("matches kinds, source, connection and profile", () => {
+      expect(matchesAutomationEvent(issueRule({ kinds: ["issue-closed"] }), issueEvent)).toBe(false);
+      expect(matchesAutomationEvent(issueRule({ connectionId: "other" }), issueEvent)).toBe(false);
+      expect(matchesAutomationEvent(issueRule({ connectionId: "a" }), issueEvent)).toBe(true);
+      expect(matchesAutomationEvent(issueRule({}), { ...issueEvent, profileId: "p2" })).toBe(false);
+      // A PR trigger never receives issue events and vice versa.
+      expect(matchesAutomationEvent(definition, issueEvent)).toBe(false);
+      expect(matchesAutomationEvent(issueRule({}), event)).toBe(false);
+    });
+    it("copies issue metadata but never a body", async () => {
+      const { journal, router } = await setup();
+      await router.route(issueRule({}), { ...issueEvent, body: "secret issue body" } as AutomationEvent, 60_000);
+      const state = await journal.read("auto");
+      expect(state.pendingEvents[0]!.subject).toBe("issue:github:github.com/org/ideas:5");
+      expect(state.pendingEvents[0]!.events[0]).toMatchObject({
+        issue: { number: 5, label: "Ready", actor: "octocat", labels: ["bug", "Ready"] },
+      });
+      expect(JSON.stringify(state)).not.toContain("secret issue body");
+    });
+    it("suppresses an issue's own follow-up events while a run for that issue is active, but not other issues", async () => {
+      const { journal, router } = await setup();
+      await journal.update("auto", (state) =>
+        state.runs.push({
+          runId: "run",
+          state: "running",
+          trigger: { type: "event" },
+          subject: "issue:github:github.com/org/ideas:5",
+          startedAt: "2026-01-01T00:05:00Z",
+        }),
+      );
+      const rule = issueRule({ kinds: ["issue-new-comment", "issue-labeled"] });
+      await router.route(rule, { ...issueEvent, id: "c1", kind: "issue-new-comment" }, 60_000);
+      let state = await journal.read("auto");
+      expect(state.pendingEvents).toHaveLength(0);
+      expect(state.runs.at(-1)).toMatchObject({ state: "skipped", reason: "cooldown" });
+      await router.route(rule, { ...issueEvent, id: "c2", issue: { ...issueEvent.issue!, number: 6 } }, 60_000);
+      state = await journal.read("auto");
+      expect(state.pendingEvents.map((item) => item.subject)).toEqual(["issue:github:github.com/org/ideas:6"]);
+    });
+    it("routes only to the automation in the event's profile", async () => {
+      const { journal, router } = await setup();
+      const inOtherProfile: EventAutomation = { ...issueRule({}), profileId: "p2" };
+      await router.route(inOtherProfile, issueEvent, 60_000);
+      expect((await journal.read("auto")).pendingEvents).toHaveLength(0);
+      await router.route(issueRule({}), issueEvent, 60_000);
+      expect((await journal.read("auto")).pendingEvents).toHaveLength(1);
+    });
+  });
+});
+
+describe("automationSubjectLabel", () => {
+  it("shows people a repository and number or the Jira key, never the raw subject", () => {
+    expect(
+      automationSubjectLabel("issue:github:github.com/me/ideas:17", [
+        { issue: { repositoryName: "me/Ideas", number: 17 } },
+      ]),
+    ).toBe("me/Ideas #17");
+    expect(
+      automationSubjectLabel("pr:github:org/repo:42", [{ pr: { repositoryName: "org/repo", pullRequestNumber: 42 } }]),
+    ).toBe("org/repo #42");
+    expect(
+      automationSubjectLabel("jira:5c1b0a6e-0000-4000-8000-000000000000:10001", [{ jira: { issueKey: "PRJ-12" } }]),
+    ).toBe("PRJ-12");
+    expect(automationSubjectLabel("issue:github:github.com/me/ideas:17", [])).toBe("me/ideas #17");
+    expect(automationSubjectLabel("pr:azure-devops:proj/repo:9", [])).toBe("proj/repo #9");
+    expect(automationSubjectLabel("jira:abc:1", [])).toBe("Jira issue");
   });
 });

@@ -1,13 +1,65 @@
 <template>
   <div ref="commentsRoot" class="review-panel">
+    <p v-if="githubThreadsPartial" class="git-card__hint review-partial-hint" role="status">
+      GitHub could not confirm the status of every review thread.
+    </p>
+    <p v-if="githubIssueCommentsPartial" class="git-card__hint review-partial-hint" role="status">
+      GitHub returned an incomplete conversation. Showing available comments.
+      <a
+        v-if="githubConversationUrl"
+        :href="githubConversationUrl"
+        class="review-timeline__link"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        View conversation on GitHub
+      </a>
+    </p>
+    <details v-if="provider === 'github' && githubTimeline" class="git-card review-card disclosure review-timeline">
+      <summary>
+        Timeline<span v-if="githubTimeline.events.length" class="review-timeline__count">{{
+          githubTimeline.events.length
+        }}</span>
+      </summary>
+      <p v-if="githubTimeline.state === 'unavailable'" class="git-card__hint" role="status">
+        GitHub timeline could not be loaded.
+      </p>
+      <p v-else-if="githubTimeline.state === 'partial'" class="git-card__hint">Showing available events.</p>
+      <p v-else-if="!githubTimeline.events.length" class="git-card__hint">No supported events to show.</p>
+      <ul v-if="githubTimeline.events.length" class="plain-list review-timeline__list">
+        <li v-for="event in githubTimeline.events" :key="event.id" class="review-timeline__event">
+          <time :datetime="event.createdAt" class="review-timeline__date">{{ event.createdAt.slice(0, 10) }}</time>
+          <span>
+            {{ gitHubIssueEventLabels[event.kind] }}
+            <template v-if="event.url">
+              <a :href="event.url" class="review-timeline__link" target="_blank" rel="noopener noreferrer">{{
+                event.detail
+              }}</a>
+            </template>
+            <template v-else-if="event.detail"> · {{ event.detail }}</template>
+          </span>
+          <span v-if="event.actor" class="review-timeline__actor">{{ event.actor }}</span>
+        </li>
+      </ul>
+      <GitHubFailureCallout v-if="timelineError" :message="timelineError" />
+      <button
+        v-if="githubTimeline.nextPage && githubActivityTarget"
+        type="button"
+        class="button button--ghost button--small review-timeline__more"
+        :disabled="timelineLoading"
+        @click="loadMoreTimeline"
+      >
+        {{ timelineLoading ? "Loading timeline…" : "Load more timeline events" }}
+      </button>
+    </details>
     <article class="git-card review-card review-card--stack">
       <div class="section-head">
         <div>
           <p class="eyebrow">Comments</p>
           <h3>
-            {{ filteredThreads.length + filteredDraftComments.length }} conversation{{
-              filteredThreads.length + filteredDraftComments.length !== 1 ? "s" : ""
-            }}{{ isFiltered ? ` (${totalCommentCount} total)` : "" }}
+            {{ visibleThreads.length + filteredDraftComments.length }} conversation{{
+              visibleThreads.length + filteredDraftComments.length !== 1 ? "s" : ""
+            }}{{ isFiltered || showCheckpointThreads ? ` (${totalCommentCount} total)` : "" }}
           </h3>
         </div>
         <div class="docker-card__actions">
@@ -64,6 +116,17 @@
             }[f]
           }}
         </button>
+        <button
+          v-if="provider === 'github' && (checkpointThreadChanges?.size || showCheckpointThreads)"
+          type="button"
+          class="button button--ghost"
+          style="font-size: 11px; padding: 2px 8px"
+          :class="{ 'button--active': showCheckpointThreads }"
+          :aria-pressed="showCheckpointThreads"
+          @click="showCheckpointThreads = !showCheckpointThreads"
+        >
+          Changed since my review
+        </button>
         <span style="width: 1px; height: 16px; background: var(--border); margin: 0 2px"></span>
         <button
           v-for="s in sortOptions"
@@ -95,14 +158,16 @@
       <p v-if="focusNotice" class="review-comment-focus-notice" role="status">{{ focusNotice }}</p>
 
       <div class="docker-list review-card__list review-card__list--dense">
-        <template v-if="filteredThreads.length || filteredDraftComments.length">
+        <template v-if="visibleThreads.length || filteredDraftComments.length">
           <!-- ═══ Azure threads ═══ -->
           <article
-            v-for="thread in filteredThreads"
+            v-for="thread in visibleThreads"
             :key="`${thread.commentKind || 'azure-thread'}:${thread.id}`"
             class="docker-card review-comment-card"
             :data-thread-id="String(thread.id)"
             :data-thread-kind="threadKind(thread)"
+            :data-draft-comment-key="threadToCommentKey.get(String(thread.id))"
+            tabindex="-1"
           >
             <!-- Thread header: index badge, status chip, file path, relative time -->
             <div class="docker-card__head">
@@ -113,6 +178,37 @@
                 <span :class="['workspace-chip', statusChipClass(thread.status)]" style="font-size: 10px">{{
                   threadStatusLabel(thread)
                 }}</span>
+                <span v-if="hasMissingGitHubReplies(thread)" class="workspace-chip" style="font-size: 10px">
+                  Some replies unavailable
+                </span>
+                <a
+                  v-if="hasMissingGitHubReplies(thread) && githubConversationUrl"
+                  :href="githubConversationUrl"
+                  class="review-timeline__link review-thread-link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  View PR on GitHub
+                </a>
+                <button
+                  v-if="canLoadGitHubReplies(thread)"
+                  type="button"
+                  class="button button--ghost button--small"
+                  :disabled="loadingReplyThread !== null"
+                  @click="loadGitHubReplies(thread)"
+                >
+                  {{ loadingReplyThread === thread.githubThreadId ? "Loading replies…" : "Load more replies" }}
+                </button>
+                <span v-if="replyError?.threadId === thread.githubThreadId && replyError" role="alert">
+                  {{ replyError.message }}
+                </span>
+                <span
+                  v-if="checkpointLabel(thread)"
+                  class="workspace-chip workspace-chip--local"
+                  style="font-size: 10px"
+                >
+                  {{ checkpointLabel(thread) }}
+                </span>
                 <span
                   v-if="threadFixStatus.get(String(thread.id))"
                   class="workspace-chip workspace-chip--fixed"
@@ -168,11 +264,55 @@
                 <div>
                   <div class="review-comment__header">
                     <strong>{{ comment.author?.displayName || "Unknown author" }}</strong>
+                    <span
+                      v-if="checkpointChange(thread)?.newReplyIds.has(Number(comment.id))"
+                      class="workspace-chip workspace-chip--local"
+                      style="font-size: 10px"
+                      >New reply</span
+                    >
                     <span class="review-comment__date">{{ formatRelativeTime(comment.publishedDate) }}</span>
                   </div>
                   <div class="review-comment__body">
                     <MarkdownContent :text="comment.content || ''" :jira-routes="jiraRoutes" />
                   </div>
+                  <ul
+                    v-if="provider === 'github' && comment.reactions?.length"
+                    class="review-reactions"
+                    aria-label="Reactions"
+                  >
+                    <li
+                      v-for="reaction in comment.reactions"
+                      :key="reaction.kind"
+                      class="workspace-chip workspace-chip--local"
+                    >
+                      {{ gitHubReactionLabels[reaction.kind as GitHubReaction] }} {{ reaction.count }}
+                    </li>
+                  </ul>
+                  <details
+                    v-if="canReact && !comment.readOnlyReply && Number.isSafeInteger(comment.id) && comment.id > 0"
+                    class="disclosure review-reaction-picker"
+                  >
+                    <summary>React</summary>
+                    <div class="review-reaction-controls">
+                      <CustomSelect v-model="reactionKind" :options="reactionOptions" aria-label="Reaction" />
+                      <button
+                        type="button"
+                        class="button button--ghost button--small"
+                        :disabled="!!busyAction"
+                        @click="setCommentReaction(comment.id, thread.commentKind, true)"
+                      >
+                        Add reaction
+                      </button>
+                      <button
+                        type="button"
+                        class="button button--ghost button--small"
+                        :disabled="!!busyAction"
+                        @click="setCommentReaction(comment.id, thread.commentKind, false)"
+                      >
+                        Remove my reaction
+                      </button>
+                    </div>
+                  </details>
                 </div>
               </div>
             </div>
@@ -199,7 +339,14 @@
             >
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
                 <strong>Draft reply</strong>
-                <span class="workspace-chip workspace-chip--local" style="font-size: 10px">{{
+                <span
+                  v-if="draft.status === 'failed'"
+                  class="workspace-chip workspace-chip--alert"
+                  style="font-size: 10px"
+                  :title="lastSyncError(String(threadToCommentKey.get(String(thread.id)) || ''))"
+                  >failed</span
+                >
+                <span v-else class="workspace-chip workspace-chip--local" style="font-size: 10px">{{
                   draft.status === "queued" || draft.status === "ready-to-sync" ? "queued" : "draft"
                 }}</span>
                 <span v-if="draft.authorAgent" class="review-comment__date"
@@ -246,10 +393,14 @@
                 class="button button--ghost"
                 style="font-size: 11px"
                 :disabled="!!busyAction"
-                :title="`Write a reply to this thread — saved as a local draft, published to ${providerLabel} with Push & publish`"
+                :title="
+                  isGitHubConversation(thread)
+                    ? 'Quote this comment in a new draft'
+                    : `Write a reply to this thread — saved as a local draft, published to ${providerLabel} with Push & publish`
+                "
                 @click="replyToThread(thread)"
               >
-                Reply
+                {{ isGitHubConversation(thread) ? "Quote in new comment" : "Reply" }}
               </button>
               <template v-if="shape.threadActions === 'discussion'">
                 <button
@@ -304,6 +455,26 @@
                   Reactivate
                 </button>
               </template>
+              <template v-else-if="shape.threadActions === 'github'">
+                <button
+                  v-if="provider === 'github' && thread.status === 'active' && thread.viewerCanResolve === true"
+                  type="button"
+                  class="button button--ghost"
+                  :disabled="!!busyAction"
+                  @click="setGitHubThreadResolved(thread.id, true)"
+                >
+                  Resolve thread
+                </button>
+                <button
+                  v-if="provider === 'github' && thread.status === 'resolved' && thread.viewerCanUnresolve === true"
+                  type="button"
+                  class="button button--ghost"
+                  :disabled="!!busyAction"
+                  @click="setGitHubThreadResolved(thread.id, false)"
+                >
+                  Reopen thread
+                </button>
+              </template>
             </div>
           </article>
 
@@ -312,6 +483,8 @@
             v-for="comment in filteredDraftComments"
             :key="comment.commentKey"
             class="docker-card review-comment-card"
+            :data-draft-comment-key="comment.commentKey"
+            tabindex="-1"
           >
             <div class="docker-card__head">
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
@@ -330,7 +503,7 @@
                     $emit('open-location', {
                       filePath: comment.payload.filePath,
                       line: comment.payload.lineNumber == null ? null : Number(comment.payload.lineNumber),
-                      side: 'new',
+                      side: comment.payload.lineSide === 'old' ? 'old' : 'new',
                       stale: comment.payload.anchorStale === true,
                       annotationId: `draft:${comment.commentKey}`,
                     })
@@ -344,13 +517,13 @@
                 <span v-else class="review-comment-stale">{{ prNounShort }}-level comment · no file location</span>
                 <!-- A history rewrite (reset, rebase) can move the code out from under a draft's
                      anchor. It is marked, never moved to another line, and publishing refuses it
-                     until the author deletes it and adds it again. -->
+                     until the author moves it (GitHub) or deletes it and adds it again. -->
                 <span
                   v-if="comment.payload?.anchorStale"
                   class="review-comment-stale"
                   data-testid="stale-anchor"
                   :title="String(comment.payload.anchorStaleReason || '')"
-                  >Anchor out of date — delete this comment and add it again before publishing</span
+                  >{{ staleAnchorMessage }}</span
                 >
               </div>
             </div>
@@ -382,7 +555,14 @@
             >
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
                 <strong>Draft</strong>
-                <span class="workspace-chip workspace-chip--local" style="font-size: 10px">{{
+                <span
+                  v-if="draft.status === 'failed'"
+                  class="workspace-chip workspace-chip--alert"
+                  style="font-size: 10px"
+                  :title="lastSyncError(comment.commentKey)"
+                  >failed</span
+                >
+                <span v-else class="workspace-chip workspace-chip--local" style="font-size: 10px">{{
                   draft.status === "queued" || draft.status === "ready-to-sync" ? "queued" : "draft"
                 }}</span>
                 <span v-if="draft.authorAgent" class="review-comment__date"
@@ -403,6 +583,44 @@
                   @click="editLocalDraft(comment)"
                 >
                   Edit
+                </button>
+                <button
+                  v-if="canMoveAnchor(comment, draft)"
+                  type="button"
+                  class="button button--ghost"
+                  style="font-size: 11px; padding: 2px 8px"
+                  :disabled="!!busyAction"
+                  @click="
+                    $emit(
+                      'move-draft',
+                      String(comment.commentKey),
+                      String(draft.draftId),
+                      String(draft.updatedAt || ''),
+                    )
+                  "
+                >
+                  Move anchor
+                </button>
+                <button
+                  v-if="canPostAsGeneral(comment, draft)"
+                  type="button"
+                  :class="['button', 'button--ghost', busyAction === `post-general-${draft.draftId}` && 'button--busy']"
+                  style="font-size: 11px; padding: 2px 8px"
+                  :disabled="!!busyAction"
+                  title="GitHub accepts inline comments only on lines the pull request changes. Turn this draft into a PR conversation comment that names the file and line in its text; review it and queue it again."
+                  @click="handlePostAsGeneral(comment, draft)"
+                >
+                  Post as general comment
+                </button>
+                <button
+                  v-if="provider === 'github' && draft.status === 'draft' && !comment.payload?.anchorStale"
+                  type="button"
+                  class="button button--ghost"
+                  style="font-size: 11px; padding: 2px 8px"
+                  :disabled="!!busyAction"
+                  @click="handleQueueDraft(draft.draftId)"
+                >
+                  Queue for publishing
                 </button>
                 <button
                   type="button"
@@ -450,7 +668,9 @@
           </article>
         </template>
         <div v-else class="empty-card">
-          <p>{{ isFiltered ? "No comments match this filter." : "No comments or threads yet." }}</p>
+          <p>
+            {{ isFiltered || showCheckpointThreads ? "No comments match this filter." : "No comments or threads yet." }}
+          </p>
         </div>
       </div>
 
@@ -471,12 +691,26 @@
 </template>
 
 <script setup lang="ts">
+import {
+  collectGitHubIssueActivityEvent,
+  gitHubIssueEventLabels,
+  type GitHubIssue,
+} from "../../../../electron/shared/github-issue.js";
+import type { GitHubReviewThreadLookup } from "../../../../electron/shared/github-pr-lookup.js";
+import { gitHubReactionLabels, type GitHubReaction } from "../../../../electron/shared/github-reaction.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { ReviewNotificationCommentTarget } from "../../../../electron/shared/review-notification-target.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useGitUiStore } from "../../../stores/git-ui.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
+import type { ReviewCheckpointThreadChange } from "../../../lib/github-review-checkpoint.js";
 import MarkdownContent from "./MarkdownContent.vue";
+import GitHubFailureCallout from "../../common/GitHubFailureCallout.vue";
+import { userFacingMessage } from "../../../lib/error-message.js";
+import { isGitHubFailureText, readableGitHubFailure } from "../../../lib/github-failure.js";
+import { rlog } from "../../../lib/renderer-log.js";
+import { GITHUB_DRAFT_ANCHOR_HINT } from "../../../../electron/shared/review-draft-anchor.js";
+import CustomSelect from "../../common/CustomSelect.vue";
 import { formatRelativeUntil } from "./azurePipelineFormat.js";
 import { REVIEW_PROVIDERS, assertNever, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
 import { gitlabNoteKind } from "./gitlabReview.js";
@@ -486,6 +720,19 @@ const props = defineProps<{
   workspaceId: string;
   jiraRoutes?: Array<{ connectionId: string; label: string; webUrl: string; issueKeyPrefixes: string[] }>;
   provider: ReviewProviderId;
+  githubThreadsPartial?: boolean;
+  githubIssueCommentsPartial?: boolean;
+  githubConversationUrl?: string;
+  checkpointThreadChanges?: ReadonlyMap<number, ReviewCheckpointThreadChange>;
+  githubActivity?: GitHubIssue["activity"];
+  githubActivityTarget?: {
+    connectionId: string;
+    reference: string;
+    expectedHeadSha: string;
+    expectedBaseSha: string;
+    expectedActivityNodeId?: string;
+    expectedActivityRestId?: number;
+  };
   focusRequest: {
     requestId: string;
     target: ReviewNotificationCommentTarget;
@@ -518,6 +765,7 @@ const props = defineProps<{
   totalCommentCount: number;
   /** GitLab system notes (plain text, oldest first); other providers pass nothing. */
   timeline?: Array<{ id: string; author: string; body: string; createdAt: string }>;
+  syncQueue?: Array<{ commentKey?: string; status: string; lastError?: string }>;
 }>();
 const emit = defineEmits<{
   (
@@ -530,14 +778,261 @@ const emit = defineEmits<{
       annotationId: string;
     },
   ): void;
+  (event: "move-draft", commentKey: string, draftId: string, updatedAt: string): void;
   (event: "focus-consumed", requestId: string): void;
 }>();
 
 const appStore = useAppStore();
+const canReact = computed(() => props.provider === "github" && Boolean(appStore.getApi?.()?.setGitHubCommentReaction));
+const reactionKind = ref<GitHubReaction>("+1");
+const reactionOptions = Object.entries(gitHubReactionLabels).map(([value, label]) => ({ value, label }));
+
+/** The pull request's head or base moved since the pane loaded it: loading more pages can never succeed until a refresh. */
+class PullRequestChangedError extends Error {
+  constructor() {
+    super("The pull request changed since it was loaded. Refresh, then load more.");
+  }
+}
+
+const loadedReplyThreads = ref(new Map<string, GitHubReviewThreadLookup & { usedCursors: string[] }>());
+const loadingReplyThread = ref<string | null>(null);
+const replyError = ref<{ threadId: string; message: string }>();
+let replyGeneration = 0;
+let replyRead: AbortController | undefined;
+// The pane rebuilds `githubActivityTarget` (and `githubActivity`) as a new object on every state broadcast, so
+// these resets key on the values: only a different pull request or target identity drops loaded pages.
+const githubActivityTargetKey = computed(() => {
+  const target = props.githubActivityTarget;
+  return target
+    ? JSON.stringify([
+        target.connectionId,
+        target.reference,
+        target.expectedHeadSha,
+        target.expectedBaseSha,
+        target.expectedActivityNodeId ?? null,
+        target.expectedActivityRestId ?? null,
+      ])
+    : "";
+});
+const githubActivityKey = computed(() => (props.githubActivity ? JSON.stringify(props.githubActivity) : ""));
+watch(
+  [() => props.prKey, githubActivityTargetKey],
+  () => {
+    replyRead?.abort();
+    replyGeneration++;
+    loadedReplyThreads.value.clear();
+    loadingReplyThread.value = null;
+    replyError.value = undefined;
+  },
+  { flush: "sync" },
+);
+onBeforeUnmount(() => {
+  replyRead?.abort();
+  replyGeneration++;
+});
+
+function hasMissingGitHubReplies(thread: Record<string, unknown>): boolean {
+  return (
+    props.provider === "github" &&
+    thread.githubRepliesPartial === true &&
+    (typeof thread.githubReplyTotal !== "number" || threadComments(thread).length < thread.githubReplyTotal)
+  );
+}
+
+function canLoadGitHubReplies(thread: Record<string, unknown>): boolean {
+  if (typeof thread.githubThreadId !== "string") return false;
+  const previous = loadedReplyThreads.value.get(thread.githubThreadId);
+  return (
+    hasMissingGitHubReplies(thread) &&
+    Number.isSafeInteger(thread.id) &&
+    Boolean(props.githubActivityTarget && appStore.getApi()?.lookupGitHubPullRequest) &&
+    (!previous || Boolean(previous.nextCursor))
+  );
+}
+
+async function loadGitHubReplies(thread: Record<string, unknown>): Promise<void> {
+  const target = props.githubActivityTarget;
+  const api = appStore.getApi();
+  const threadId = thread.githubThreadId;
+  const rootId = thread.id;
+  if (
+    !target ||
+    !api?.lookupGitHubPullRequest ||
+    typeof threadId !== "string" ||
+    typeof rootId !== "number" ||
+    loadingReplyThread.value ||
+    !canLoadGitHubReplies(thread)
+  )
+    return;
+  const previous = loadedReplyThreads.value.get(threadId);
+  const cursor = previous?.nextCursor;
+  const current = replyGeneration;
+  const controller = new AbortController();
+  replyRead = controller;
+  loadingReplyThread.value = threadId;
+  replyError.value = undefined;
+  try {
+    const { prKey, headSha, baseSha, pullRequestNodeId, pullRequestRestId, reviewThread } =
+      await api.lookupGitHubPullRequest(
+        {
+          ...target,
+          reviewThread: {
+            threadId,
+            rootId,
+            ...(cursor &&
+              previous && {
+                continuation: { cursor, knownReplyIds: previous.replies.slice(-1000).map(({ id }) => id) },
+              }),
+          },
+        },
+        controller.signal,
+      );
+    if (current !== replyGeneration) return;
+    if (
+      prKey.toLowerCase() !== props.prKey.toLowerCase() ||
+      headSha !== target.expectedHeadSha ||
+      baseSha !== target.expectedBaseSha ||
+      (target.expectedActivityNodeId && pullRequestNodeId && pullRequestNodeId !== target.expectedActivityNodeId) ||
+      (target.expectedActivityRestId !== undefined && pullRequestRestId !== target.expectedActivityRestId)
+    ) {
+      // A retry can never work until the pane is refreshed: say so instead of blaming GitHub.
+      throw new PullRequestChangedError();
+    }
+    if (reviewThread?.threadId !== threadId || reviewThread.rootId !== rootId) {
+      throw new Error("GitHub did not return this review thread.");
+    }
+    const replies = new Map((previous?.replies || []).map((reply) => [reply.id, reply]));
+    for (const reply of reviewThread.replies) {
+      if (
+        !Number.isSafeInteger(reply.id) ||
+        reply.id <= 0 ||
+        reply.id === rootId ||
+        !Number.isSafeInteger(reply.parentCommentId) ||
+        reply.parentCommentId <= 0 ||
+        reply.parentCommentId === reply.id
+      ) {
+        throw new Error("GitHub returned an invalid review reply.");
+      }
+      if (!replies.has(reply.id)) replies.set(reply.id, reply);
+    }
+    const usedCursors = [...(previous?.usedCursors || []), ...(cursor ? [cursor] : [])];
+    const nextCursor =
+      reviewThread.nextCursor && !usedCursors.includes(reviewThread.nextCursor) ? reviewThread.nextCursor : undefined;
+    if (!previous && !replies.size && !nextCursor) throw new Error("No additional replies are available from GitHub.");
+    loadedReplyThreads.value.set(threadId, {
+      ...reviewThread,
+      replies: [...replies.values()],
+      nextCursor,
+      usedCursors,
+    });
+  } catch (error) {
+    if (current === replyGeneration) {
+      replyError.value = {
+        threadId,
+        message: readableGitHubFailure(userFacingMessage(error, "Could not load replies.")),
+      };
+      rlog("warn", "[github-review] could not load more replies", {
+        reason: error instanceof PullRequestChangedError ? "pull-request-changed" : "failed",
+        message: userFacingMessage(error, "unknown error"),
+      });
+    }
+  } finally {
+    if (replyRead === controller) replyRead = undefined;
+    if (current === replyGeneration) loadingReplyThread.value = null;
+  }
+}
+
+const moreTimeline = ref<GitHubIssue["activity"]>();
+const githubTimeline = computed(() => moreTimeline.value || props.githubActivity);
+const timelineLoading = ref(false);
+const timelineError = ref("");
+let timelineGeneration = 0;
+let timelineRead: AbortController | undefined;
+const conflictingTimelineEvents = new Set<string>();
+watch(
+  [() => props.prKey, githubActivityKey, githubActivityTargetKey],
+  () => {
+    timelineRead?.abort();
+    conflictingTimelineEvents.clear();
+    timelineGeneration++;
+    moreTimeline.value = undefined;
+    timelineLoading.value = false;
+    timelineError.value = "";
+  },
+  { flush: "sync" },
+);
+onBeforeUnmount(() => {
+  timelineRead?.abort();
+  timelineGeneration++;
+});
+
+async function loadMoreTimeline() {
+  const request = props.githubActivityTarget;
+  const previous = githubTimeline.value;
+  const prKey = props.prKey;
+  const activityPage = previous?.nextPage;
+  if (!request || !previous || !activityPage || timelineLoading.value) return;
+  const generation = timelineGeneration;
+  const controller = new AbortController();
+  timelineRead = controller;
+  timelineLoading.value = true;
+  timelineError.value = "";
+  try {
+    const page = await appStore.getApi()?.lookupGitHubPullRequest?.({ ...request, activityPage }, controller.signal);
+    if (generation !== timelineGeneration) return;
+    if (!page?.activity) throw new Error("Timeline page could not be verified.");
+    if (
+      page.prKey !== prKey ||
+      (request.expectedActivityNodeId &&
+        page.pullRequestNodeId &&
+        page.pullRequestNodeId !== request.expectedActivityNodeId) ||
+      (request.expectedActivityRestId !== undefined && page.pullRequestRestId !== request.expectedActivityRestId) ||
+      page.headSha !== request.expectedHeadSha ||
+      page.baseSha !== request.expectedBaseSha
+    ) {
+      throw new PullRequestChangedError();
+    }
+    if (page.activity.state === "unavailable") throw new Error("Timeline page is unavailable.");
+    const events = new Map(previous.events.map((event) => [event.id, event]));
+    for (const event of page.activity.events) collectGitHubIssueActivityEvent(events, conflictingTimelineEvents, event);
+    moreTimeline.value = {
+      ...page.activity,
+      events: [...events.values()],
+      ...(conflictingTimelineEvents.size && { state: "partial" as const }),
+    };
+    if (page.activity.nextPage === activityPage) {
+      timelineError.value = "Could not load more timeline events. Try again.";
+    }
+  } catch (error) {
+    if (generation === timelineGeneration) {
+      timelineError.value =
+        error instanceof PullRequestChangedError
+          ? error.message
+          : isGitHubFailureText(userFacingMessage(error))
+            ? readableGitHubFailure(userFacingMessage(error))
+            : "Could not load more timeline events. Try again.";
+      rlog("warn", "[github-review] could not load more timeline events", {
+        reason: error instanceof PullRequestChangedError ? "pull-request-changed" : "failed",
+        message: userFacingMessage(error, "unknown error"),
+      });
+    }
+  } finally {
+    if (timelineRead === controller) timelineRead = undefined;
+    if (generation === timelineGeneration) timelineLoading.value = false;
+  }
+}
+
 const jiraRoutes = computed(() => props.jiraRoutes || []);
 const gitUiStore = useGitUiStore();
 const notifications = useNotificationStore();
 
+// GitHub drafts can be re-anchored (Move anchor); the other providers' drafts must be deleted and added again.
+const STALE_ANCHOR_MESSAGES: Record<ReviewProviderId, string> = {
+  github: "Anchor out of date. Use Move anchor to place it on the current diff before publishing.",
+  "azure-devops": "Anchor out of date. Delete this comment and add it again before publishing.",
+  gitlab: "Anchor out of date. Delete this comment and add it again before publishing.",
+};
+const staleAnchorMessage = computed(() => STALE_ANCHOR_MESSAGES[props.provider]);
 const providerLabel = computed(() => REVIEW_PROVIDERS[props.provider]?.label ?? "the provider");
 
 const prNoun = computed(() => REVIEW_PROVIDERS[props.provider]?.prNoun ?? "pull request");
@@ -547,14 +1042,14 @@ const prNounShort = computed(() => REVIEW_PROVIDERS[props.provider]?.prNounShort
 /**
  * Per-provider thread wording and kinds. The record is exhaustive: a provider added to the registry fails typecheck
  * here. `threadActions` is how a thread is resolved (`discussion`: GitLab's resolvable discussions, `numeric`: the
- * numeric-id thread status of Azure DevOps and GitHub).
+ * numeric-id thread status of Azure DevOps, `github`: GitHub review threads, resolved through GitHub's own API).
  */
 interface CommentsShape {
   activeFilterTitle: string;
   activeFilterLabel: string;
   staleLabel: string;
   reactivateFailure: string;
-  threadActions: "discussion" | "numeric";
+  threadActions: "discussion" | "numeric" | "github";
   /** The kind a thread or comment gets when the payload names none. */
   defaultKind: string;
   /** Kinds are normalised from the payload's `commentKind` (GitLab's `gitlab-*-note`). */
@@ -574,11 +1069,11 @@ const COMMENTS_SHAPES: Record<ReviewProviderId, CommentsShape> = {
     discussionStatuses: false,
   },
   github: {
-    activeFilterTitle: "Show only threads with Active status",
+    activeFilterTitle: "Show only unresolved threads",
     activeFilterLabel: "Active",
     staleLabel: "older context",
     reactivateFailure: "Reactivate thread failed",
-    threadActions: "numeric",
+    threadActions: "github",
     defaultKind: "github-review-comment",
     normalizesKind: false,
     discussionStatuses: false,
@@ -612,6 +1107,34 @@ function commentKind(thread: Record<string, any>, comment: Record<string, any>):
 
 const busyAction = ref<string>("");
 const commentsRoot = ref<HTMLElement | null>(null);
+const showCheckpointThreads = defineModel<boolean>("checkpointOnly", { default: false });
+function checkpointChange(thread: { id?: unknown; filePath?: unknown }) {
+  return props.provider === "github" && thread.filePath
+    ? props.checkpointThreadChanges?.get(Number(thread.id))
+    : undefined;
+}
+
+function checkpointLabel(thread: { id?: unknown; filePath?: unknown }) {
+  const change = checkpointChange(thread);
+  if (!change) return "";
+  if (change.kind === "new") return "New since my review";
+  if (change.kind === "resolved") return "Resolved since my review";
+  if (change.kind === "reopened") return "Reopened since my review";
+  return change.newReplyIds.size ? "New replies since my review" : "Changed since my review";
+}
+
+const visibleThreads = computed(() =>
+  showCheckpointThreads.value
+    ? props.filteredThreads.filter((thread) => checkpointChange(thread))
+    : props.filteredThreads,
+);
+watch(
+  () => [props.prKey, props.provider, props.checkpointThreadChanges?.size] as const,
+  ([prKey, provider, count], previous) => {
+    if (prKey !== previous[0] || provider !== previous[1] || !count) showCheckpointThreads.value = false;
+  },
+);
+
 const focusNotice = ref("");
 let focusHighlightTimer: ReturnType<typeof setTimeout> | null = null;
 let focusExpiryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -641,6 +1164,7 @@ watch(
       scheduledFocusRequestId = "";
     }
     focusNotice.value = "";
+    showCheckpointThreads.value = false;
     await nextTick();
     if (props.focusRequest?.requestId !== request.requestId || request.expiresAt <= Date.now()) return;
     const target = request.target;
@@ -737,7 +1261,16 @@ function formatRelativeTime(dateStr: string) {
 /* ── Thread helpers ── */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function threadComments(thread: Record<string, any>): Array<Record<string, any>> {
-  return Array.isArray(thread.comments) ? thread.comments : [];
+  const comments = Array.isArray(thread.comments) ? thread.comments : [];
+  const extra = loadedReplyThreads.value.get(thread.githubThreadId);
+  if (!extra || extra.rootId !== thread.id || !extra.replies.length) return comments;
+  const existing = new Set(comments.map((comment) => Number(comment.id)));
+  const replies = extra.replies
+    .filter((comment) => !existing.has(comment.id))
+    .map((comment) => ({ ...comment, content: comment.body, publishedDate: comment.createdAt, readOnlyReply: true }));
+  return [...comments, ...replies].sort(
+    (a, b) => Date.parse(a.publishedDate || "") - Date.parse(b.publishedDate || ""),
+  );
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -764,6 +1297,7 @@ function shortFilePath(filePath: string) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function threadStatusLabel(thread: Record<string, any>): string {
   const s = String(thread.status || "active").toLowerCase();
+  if (s === "unknown") return "Status unavailable";
   if (shape.value.discussionStatuses) {
     if (s === "resolved") return "Resolved";
     if (s === "active") return "Unresolved";
@@ -784,6 +1318,102 @@ async function handleDeleteAllDrafts() {
   try {
     await notifications.runWithToast("Delete all drafts failed", () =>
       appStore.reviewBridgeDeleteAllDrafts(props.prKey),
+    );
+  } finally {
+    busyAction.value = "";
+  }
+}
+
+async function setCommentReaction(commentId: number, kind: unknown, present: boolean) {
+  if (!canReact.value || busyAction.value) return;
+  busyAction.value = `github-reaction-${commentId}`;
+  try {
+    await notifications.runWithToast("Update GitHub reaction failed", () =>
+      appStore.setGitHubCommentReaction({
+        prKey: props.prKey,
+        commentId,
+        commentKind: kind === "github-issue-comment" ? kind : "github-review-comment",
+        reaction: reactionKind.value,
+        present,
+      }),
+    );
+  } finally {
+    busyAction.value = "";
+  }
+}
+
+async function setGitHubThreadResolved(rootCommentId: number, resolved: boolean) {
+  if (busyAction.value) return;
+  busyAction.value = `github-thread-${rootCommentId}`;
+  try {
+    await notifications.runWithToast("Update GitHub review thread failed", () =>
+      appStore.setGitHubReviewThreadResolved(props.prKey, rootCommentId, resolved),
+    );
+  } finally {
+    busyAction.value = "";
+  }
+}
+
+async function handleQueueDraft(draftId: string) {
+  busyAction.value = `queue-${draftId}`;
+  try {
+    await notifications.runWithToast("Queue draft failed", () => appStore.queueReviewBridgeDraft(props.prKey, draftId));
+  } finally {
+    busyAction.value = "";
+  }
+}
+
+function syncRowsFor(commentKey: string) {
+  return (props.syncQueue || []).filter((row) => row.commentKey === commentKey);
+}
+
+function lastSyncError(commentKey: string): string {
+  return syncRowsFor(commentKey).find((row) => row.lastError)?.lastError || "";
+}
+
+// A GitHub inline draft whose anchor GitHub cannot accept: no verified patch
+// anchor, a stale one, or a publish that asked to re-anchor it. Never while
+// its publish is in flight or may already be on GitHub.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function canPostAsGeneral(comment: Record<string, any>, draft: Record<string, any>): boolean {
+  const payload = comment.payload || {};
+  if (props.provider !== "github" || comment.remoteThreadId != null) return false;
+  if (!payload.filePath && payload.lineNumber == null) return false;
+  if (!["draft", "ready-to-sync", "failed"].includes(draft.status)) return false;
+  const rows = syncRowsFor(String(comment.commentKey));
+  if (rows.some((row) => row.status === "processing" || row.status === "needs-verification")) return false;
+  return (
+    !payload.githubDiffAnchor ||
+    payload.anchorStale === true ||
+    // The backend asks for a new anchor with GITHUB_DRAFT_ANCHOR_HINT; rows saved by an older version say "re-anchor".
+    rows.some(
+      (row) => (row.lastError || "").includes(GITHUB_DRAFT_ANCHOR_HINT) || /re-anchor/i.test(row.lastError || ""),
+    )
+  );
+}
+
+// "Move anchor" is offered for every GitHub inline draft the backend lets the user move (draft, queued or failed),
+// but never while its publish is in flight or may already be on GitHub.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function canMoveAnchor(comment: Record<string, any>, draft: Record<string, any>): boolean {
+  if (props.provider !== "github" || !comment.payload?.filePath || !comment.payload?.lineNumber) return false;
+  if (!["draft", "ready-to-sync", "failed"].includes(draft.status)) return false;
+  return !syncRowsFor(String(comment.commentKey)).some((row) => !["pending", "failed"].includes(row.status));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function handlePostAsGeneral(comment: Record<string, any>, draft: Record<string, any>) {
+  busyAction.value = `post-general-${draft.draftId}`;
+  try {
+    await notifications.runWithToast("Post as general comment failed", () =>
+      appStore.createReviewBridgeDraftComment({
+        prKey: props.prKey,
+        postAsGeneral: {
+          commentKey: String(comment.commentKey),
+          draftId: String(draft.draftId),
+          draftUpdatedAt: String(draft.updatedAt || ""),
+        },
+      }),
     );
   } finally {
     busyAction.value = "";
@@ -872,23 +1502,31 @@ function openNewDraftComment() {
   });
 }
 
+function isGitHubConversation(thread: { commentKind?: unknown }) {
+  return props.provider === "github" && thread.commentKind === "github-issue-comment";
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function replyToThread(thread: Record<string, any>): void {
+  const prKey = props.prKey;
+  const quoteInNewComment = isGitHubConversation(thread);
+  const quote = quoteInNewComment ? String(threadComments(thread)[0]?.content || "").trim() : "";
   appStore.openDialog("TextAreaDialog", {
     eyebrow: "Review Bridge",
-    title: "Reply to thread",
-    label: "Reply",
-    placeholder: "Write your reply...",
-    submitLabel: "Create & queue",
+    title: quoteInNewComment ? "New comment with quote" : "Reply to thread",
+    label: quoteInNewComment ? "Comment" : "Reply",
+    value: quote ? `${quote.replace(/^/gm, "> ")}\n\n` : "",
+    placeholder: quoteInNewComment ? "Write your comment..." : "Write your reply...",
+    submitLabel: quoteInNewComment ? "Create draft" : "Create & queue",
     onCancel: () => appStore.closeDialog(),
     onSubmit: async (content: string) => {
       const created = await notifications.runWithToast("Create draft failed", () =>
         appStore.createReviewBridgeDraftComment({
-          prKey: props.prKey,
+          prKey,
           body: content,
-          threadId: thread.id,
+          ...(quoteInNewComment ? {} : { threadId: thread.id }),
           authorAgent: "human",
-          autoQueue: true,
+          autoQueue: !quoteInNewComment,
         }),
       );
       if (created) appStore.closeDialog();
@@ -950,6 +1588,130 @@ function editLocalDraft(comment: Record<string, any>): void {
 </script>
 
 <style scoped>
+.review-reaction-controls,
+.review-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+/* Separate the Timeline card from the Comments card below it. It keeps its
+   height: the panel is a flex column and would otherwise squeeze it. */
+.review-timeline {
+  flex: 0 0 auto;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.review-timeline > summary {
+  font-size: 12px;
+}
+.review-timeline__count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgba(var(--tint), 0.08);
+  font-size: 10px;
+}
+.review-timeline > .git-card__hint {
+  margin: 0 0 4px;
+  font-size: 11px;
+}
+.review-timeline__list {
+  display: grid;
+  gap: 3px;
+}
+.review-timeline__event {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.review-timeline__date,
+.review-timeline__actor {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.review-timeline__date {
+  font-variant-numeric: tabular-nums;
+}
+.review-timeline__link {
+  color: var(--accent);
+  text-decoration: none;
+}
+.review-timeline__link:hover {
+  text-decoration: underline;
+}
+.review-timeline__more {
+  justify-self: start;
+  margin-top: 6px;
+}
+.review-thread-link {
+  font-size: 11px;
+}
+.review-partial-hint {
+  flex: 0 0 auto;
+  margin: 0 0 6px;
+  font-size: 12px;
+}
+/* The Sync failed banner focuses the draft it links to. */
+.review-comment-card[tabindex="-1"]:focus {
+  outline: none;
+  border-left-color: var(--accent);
+}
+.review-reaction-picker {
+  margin-top: 4px;
+}
+.review-reaction-picker > summary {
+  font-size: 11px;
+}
+.review-reaction-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  --cs-width: 150px;
+}
+/* Same height as the small buttons beside it. */
+.review-reaction-controls :deep(.custom-select__button) {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+/* Phone layouts (the app's mobile query): the tab scrolls as one. A card that
+   shrinks to fit would leave its list a sliver under the Timeline and the
+   filter bar. Controls get 34px touch targets. */
+@media (max-width: 768px), (max-height: 500px) {
+  .review-card--stack {
+    flex: 0 0 auto;
+  }
+  .review-card__list--dense {
+    max-height: none;
+    overflow: visible;
+  }
+  .review-panel .button,
+  .review-reaction-controls :deep(.custom-select__button) {
+    min-height: 34px;
+  }
+  /* The search box ends the filter bar: as tall as the chips, filling its row. */
+  .review-panel input.input {
+    flex: 1 1 auto;
+    min-height: 34px;
+  }
+  .review-timeline > summary,
+  .review-reaction-picker > summary,
+  .review-thread-link {
+    min-height: 34px;
+  }
+  .review-thread-link {
+    display: inline-flex;
+    align-items: center;
+  }
+  .review-timeline[open] > summary,
+  .review-reaction-picker[open] > summary {
+    margin-bottom: 0;
+  }
+}
 .review-system-notes {
   margin: 6px 10px 10px;
   font-size: 12px;

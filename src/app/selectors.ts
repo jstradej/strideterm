@@ -80,6 +80,7 @@ export interface WorkspaceTab {
   closable?: boolean;
   /** Opaque SQLite-backed view id for native Jira tabs. */
   jiraViewId?: string;
+  isolatedBrowserSession?: boolean;
   url?: string;
   /**
    * Real PTY target. Equal to `id` for every ordinary terminal tab; only the
@@ -667,6 +668,7 @@ export function getWorkspaceTabs({
         persistent: true,
         closable: true,
         url: panel.command,
+        ...(panel.isolatedBrowserSession === true ? { isolatedBrowserSession: true } : {}),
       });
     }
   }

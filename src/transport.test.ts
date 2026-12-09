@@ -228,6 +228,27 @@ describe("remote transport endpoint routing", () => {
     ]);
   });
 
+  it("posts GitHub PR action proposals and explains an older host's missing route", async () => {
+    const transport = makeRemoteTransport();
+    const input = { workspaceId: "ws-review", prKey: "github:42", action: "enqueue_merge" } as const;
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(Response.json({ proposed: true }));
+    await expect(transport.prepareReviewPrAction?.(input)).resolves.toEqual({ proposed: true });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      "/api/review-pr-action/prepare",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify(input),
+        headers: expect.objectContaining({
+          "X-Strideterm-Capabilities": expect.stringContaining("review-pr-merge-methods-v1"),
+        }),
+      }),
+    );
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(Response.json({ error: "Not found" }, { status: 404 }));
+    await expect(transport.prepareReviewPrAction?.(input)).rejects.toThrow(
+      "The connected host does not support preparing pull request actions.",
+    );
+  });
+
   it("routes the installation note to its own endpoints", async () => {
     const transport = makeRemoteTransport();
     await transport.getInstallationNote?.();
@@ -2928,6 +2949,8 @@ describe("remote transport API parity — no method silently missing its remote 
   // Keep in sync with any legitimately desktop-only additions. Each entry
   // documents WHY the remote transport doesn't (or doesn't yet) implement it.
   const KNOWN_DESKTOP_ONLY_METHODS = new Set([
+    // Desktop IPC uses a request ID; remote clients abort their HTTP request directly.
+    "cancelGitHubCheckDetail",
     // Native OS integration with no remote-browser equivalent.
     "openTerminalPath",
     "pasteClipboardImageForTerminal",
@@ -3156,6 +3179,28 @@ describe("remote transport API parity — no method silently missing its remote 
     "accountDelete",
     "accountSubmitDiagnostics",
     "accountExportDiagnostics",
+    // Attaching Projects changes the saved GitHub account configuration.
+    "manageGitHubProject",
+    "setGitHubPullRequestFollow",
+    "cleanupGitHubReviewWorktree",
+    "syncGitHubInlineReview",
+    "previewGitHubStackBase",
+    "retryGitHubStackRegistration",
+    // PR metadata writes use the same desktop-only policy as issue metadata updates.
+    "githubUpdatePullRequestLabels",
+    "githubUpdatePullRequestAssignees",
+    "githubRequestPullRequestReviewer",
+    "runGitHubActionsCommand",
+    "setGitHubProjectCardField",
+    "setGitHubIssueState",
+    "updateGitHubIssue",
+    "setGitHubIssueStatus",
+    "createGitHubIssue",
+    // Attachments go through the host's own `gh` login, so adding them and asking about that login stay desktop only.
+    "getGitHubCliStatus",
+    "addGitHubIssueAttachments",
+    "linkGitHubIssue",
+    "unlinkGitHubIssue",
     // Jira auth/configuration and workspace/task mutations remain desktop-only; issue writes (comment,
     // status, assign, worklog, link) go through the remote preview/execute routes. The one remote workspace bootstrap is
     // profile-scoped and explicitly denied to paired mobile sessions.
@@ -3741,6 +3786,19 @@ describe("remote transport failure messages", () => {
     // A refusal is the desktop answering: the connection is fine, and saying otherwise cleared the
     // terminal's readiness proof and told the phone its transport had dropped.
     expect(states.filter((state) => !state.connected)).toEqual([]);
+  });
+
+  it("a quiet repository list leaves its failure to the field, and the default still reports it", async () => {
+    respondWith(500, '{"error":"GitHub did not answer"}');
+    const transport = makeRemoteTransport();
+    const issues: unknown[] = [];
+    transport.onRequestIssue!((issue) => issues.push(issue));
+    await expect(transport.githubQuickFixListRepos!({ connectionId: "gh" }, { quiet: true })).rejects.toThrow(
+      "GitHub did not answer",
+    );
+    expect(issues).toEqual([]);
+    await transport.githubQuickFixListRepos!({ connectionId: "gh" }).catch(() => {});
+    expect(issues).toHaveLength(1);
   });
 });
 

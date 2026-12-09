@@ -57,9 +57,10 @@ const PROVIDER_LABEL: Record<BranchProvider, string> = {
 function buildStartTarget(
   connection: { provider: BranchProvider; id: string },
   repo: TaskRepo,
-  fields: { baseBranch: string; newBranchName: string; projectName: string; repoId: string },
+  fields: { baseBranch: string; newBranchName: string; projectName: string; repoId: string; initialCommit?: true },
 ): StartJiraDevelopmentInput["target"] {
   const { baseBranch, newBranchName } = fields;
+  const first = fields.initialCommit ? { initialCommit: true as const } : {};
   switch (connection.provider) {
     case "azure":
       return {
@@ -71,6 +72,7 @@ function buildStartTarget(
         remoteUrl: repo.remoteUrl || "",
         baseBranch,
         newBranchName,
+        ...first,
       };
     case "gitlab":
       return {
@@ -81,6 +83,7 @@ function buildStartTarget(
         remoteUrl: repo.remoteUrl || "",
         baseBranch,
         newBranchName,
+        ...first,
       };
     case "github":
       return {
@@ -91,6 +94,7 @@ function buildStartTarget(
         remoteUrl: repo.remoteUrl || "",
         baseBranch,
         newBranchName,
+        ...first,
       };
     default:
       return assertNever(connection.provider, "Unhandled review provider");
@@ -170,6 +174,10 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   const branchBases = ref<string[]>([]);
   const branchBase = ref("");
   const branchName = ref("");
+  /** The branch list of the picked repository loaded without error; a failed load is never read as "empty". */
+  const branchesLoaded = ref(false);
+  /** Name of the first branch of an empty repository; it is both the base and the new branch. */
+  const initialBranch = ref("");
   let branchNameDefault = "";
   const branchError = ref("");
   const repoPreferenceNotice = ref("");
@@ -279,6 +287,16 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       label: repo.fullName || repo.name,
     })),
   );
+  /** Loaded fine and has no branch at all: the workspace starts the repository's first commit instead. */
+  const emptyRepository = computed(
+    () => Boolean(branchRepoId.value) && branchesLoaded.value && !branchBasesLoading.value && !branchBases.value.length,
+  );
+  const branchToCreate = computed(() => (emptyRepository.value ? initialBranch.value.trim() : branchName.value.trim()));
+  const baseForCreate = computed(() => (emptyRepository.value ? branchToCreate.value : branchBase.value));
+  const branchRepoName = computed(() => {
+    const repo = currentRepo();
+    return repo ? repo.fullName || repo.name : "";
+  });
   const branchBaseOptions = computed(() => branchBases.value.map((branch) => ({ value: branch, label: branch })));
   /** One entry per agent CLI that has a plain tab template, labelled with the template's own title. */
   const branchAgentOptions = computed<Array<{ value: JiraDevelopmentAgent | ""; label: string }>>(() => {
@@ -299,8 +317,8 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       ? {
           issueKey: issue.ref.issueKey,
           summary: issue.summary || issue.title || "",
-          branch: branchName.value.trim() || "(new branch)",
-          baseBranch: branchBase.value || "(base branch)",
+          branch: branchToCreate.value || "(new branch)",
+          baseBranch: baseForCreate.value || "(base branch)",
           repository: repo ? repo.fullName || repo.name : "(repository)",
         }
       : null;
@@ -334,8 +352,8 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       selected.value?.ref &&
       activeConnection.value &&
       branchRepoId.value &&
-      branchBase.value &&
-      branchName.value.trim(),
+      baseForCreate.value &&
+      branchToCreate.value,
     ),
   );
   const startBranchDisabledReason = computed(() => {
@@ -343,8 +361,9 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     if (!activeConnection.value) return "Choose a connection first.";
     if (branchProvider.value === "azure" && !branchProjectId.value) return "Choose a project first.";
     if (!branchRepoId.value) return "Choose a repository first.";
-    if (!branchBase.value) return "Choose a base branch first.";
-    if (!branchName.value.trim()) return "Enter a name for the new branch first.";
+    if (!baseForCreate.value)
+      return emptyRepository.value ? "Enter the first branch first." : "Choose a base branch first.";
+    if (!branchToCreate.value) return "Enter a name for the new branch first.";
     return "";
   });
 
@@ -372,6 +391,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     branchProjects.value = [];
     branchBases.value = [];
     branchBase.value = "";
+    branchesLoaded.value = false;
     projectsRequest++;
     reposRequest++;
     basesRequest++;
@@ -517,6 +537,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     branchError.value = "";
     const request = ++basesRequest;
     branchBasesLoading.value = true;
+    branchesLoaded.value = false;
     try {
       let result: { branches?: string[] } | undefined;
       switch (connection.provider) {
@@ -549,6 +570,8 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
         repo.defaultBranch && branchBases.value.includes(repo.defaultBranch)
           ? repo.defaultBranch
           : branchBases.value[0] || "";
+      initialBranch.value = branchBases.value.length ? "" : repo.defaultBranch || "main";
+      branchesLoaded.value = true;
       applyDefaultBranchName();
     } catch (cause) {
       if (!isStale()) reportFailure("Could not load repository branches", cause, branchError);
@@ -575,6 +598,8 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     if (!repo) throw new Error("The remembered repository is no longer available. Choose a repository again.");
     branchRepoId.value = repoKey(repo);
     await selectBranchRepo();
+    // An empty repository has no base to restore; it offers its first branch instead.
+    if (emptyRepository.value) return;
     if (!branchBases.value.includes(target.baseBranch))
       throw new Error("The remembered base branch is no longer available. Choose a branch again.");
     branchBase.value = target.baseBranch;
@@ -623,8 +648,9 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       issueId: issue.ref.issueId,
       issueKey: issue.ref.issueKey,
     };
-    const newBranchName = branchName.value.trim();
-    const baseBranch = branchBase.value;
+    const newBranchName = branchToCreate.value;
+    const baseBranch = baseForCreate.value;
+    const initialCommit = emptyRepository.value;
     const agent = branchAgent.value || null;
     const model = agent ? branchModel.value.trim() : "";
     const effort = agent ? branchEffort.value : "";
@@ -635,6 +661,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       newBranchName,
       projectName: branchProjectName.value,
       repoId: branchRepoId.value,
+      ...(initialCommit && { initialCommit: true as const }),
     });
     const endStart = beginBusy("branch-start");
     try {
@@ -812,6 +839,9 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     branchRepoId,
     branchBase,
     branchName,
+    emptyRepository,
+    initialBranch,
+    branchRepoName,
     branchError,
     repoPreferenceNotice,
     branchProjectsLoading,

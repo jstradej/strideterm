@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ReviewPrActionSnapshot } from "../../shared/review-pr-actions.js";
 import type { WorkspaceState } from "../../shared/types/state.js";
 import { createOperationRegistry } from "../operation-registry.js";
-import { createReviewPrActionService } from "./pr-actions.js";
+import { createReviewPrActionService, recoverReviewPrActionResult } from "./pr-actions.js";
 
 const profileId = "profile-a";
 const prKey = "conn:owner/repo:42";
@@ -37,7 +37,11 @@ function snapshot(sha = "head-a"): ReviewPrActionSnapshot {
 }
 
 async function harness(
-  options: { now?: () => number; audit?: { insertEntry: () => number | null; finishEntry: () => boolean } } = {},
+  options: {
+    now?: () => number;
+    audit?: { insertEntry: () => number | null; finishEntry: () => boolean };
+    refreshGitHub?: () => Promise<void>;
+  } = {},
 ) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "strideterm-pr-action-unit-"));
   rootPaths.push(dir);
@@ -62,6 +66,8 @@ async function harness(
     },
   })) as unknown as WorkspaceState[];
   const manager = {
+    getConnectionScopeRevision: vi.fn(() => 0),
+    validatePullRequestReviewer: vi.fn(async () => ({ login: "Verified-Reviewer", id: 123 })),
     getPullRequestActionSnapshot: vi.fn(async () => snapshot()),
     executePullRequestAction: vi.fn(async () => ({
       provider: "github",
@@ -81,7 +87,7 @@ async function harness(
     operations,
     auditStores: { github: options.audit || { insertEntry: () => 1, finishEntry: () => true } },
     refreshAzure: async () => {},
-    refreshGitHub: async () => {},
+    refreshGitHub: options.refreshGitHub ?? (async () => {}),
     broadcastState() {},
     log: noopLog,
     now: options.now,
@@ -113,6 +119,138 @@ async function finish(h: Awaited<ReturnType<typeof harness>>, operationId: strin
 }
 
 describe("review PR action service safety", () => {
+  test("expires an existing proposal after the GitHub connection changes without deduplicating the new proposal", async () => {
+    const h = await harness();
+    const previous = await proposal(h);
+    h.manager.getConnectionScopeRevision.mockReturnValue(1);
+
+    await h.service.prepareUserProposal("merge", {}, "workspace-a", profileId, () => {});
+    const next = h.service.stateFor().pending.find((item) => item.proposalId !== previous.proposalId);
+    expect(next).toBeDefined();
+    const expired = await h.service.confirm({ proposalId: previous.proposalId, approved: true }, profileId, "window-1");
+    expect(expired).toEqual({ status: "expired" });
+    expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+
+    const confirmed = await h.service.confirm({ proposalId: next!.proposalId, approved: true }, profileId, "window-1");
+    expect((await finish(h, confirmed.operationId!)).status).toBe("succeeded");
+    expect(h.manager.executePullRequestAction).toHaveBeenCalledTimes(1);
+  });
+
+  test("rejects a proposal when the workspace REST ID differs despite a matching node ID", async () => {
+    const h = await harness();
+    const pullRequest = h.workspaces[0].review!.pullRequest!;
+    pullRequest.nodeId = "shared-node";
+    pullRequest.restId = 700;
+    h.manager.getPullRequestActionSnapshot.mockResolvedValue({
+      ...snapshot(),
+      githubNodeId: "shared-node",
+      githubRestId: 701,
+    });
+
+    await expect(proposal(h)).rejects.toThrow("does not match this review workspace");
+    expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+  });
+
+  test("explains the GitHub merge queue handoff when a merge proposal is unavailable", async () => {
+    const h = await harness();
+    const reason = "Open the pull request on GitHub to add it to the merge queue.";
+    h.manager.getPullRequestActionSnapshot.mockResolvedValue({
+      ...snapshot(),
+      mergeReadiness: { state: "blocked", reason },
+      supportedActions: ["approve"],
+    });
+
+    await expect(proposal(h)).rejects.toThrow(reason);
+    expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+  });
+
+  test("expires a pending proposal when the review workspace moves to another checkout", async () => {
+    const h = await harness();
+    const previous = await proposal(h);
+    h.workspaces[0].cwd = "C:/fake/replacement-checkout";
+
+    await expect(
+      h.service.confirm({ proposalId: previous.proposalId, approved: true }, profileId, "window-1"),
+    ).resolves.toEqual({ status: "expired" });
+    expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+  });
+
+  test("requires confirmation for an enqueue proposal and preserves its queued outcome", async () => {
+    const h = await harness();
+    h.manager.getPullRequestActionSnapshot.mockResolvedValue({
+      ...snapshot(),
+      mergeReadiness: { state: "blocked", reason: "The target branch uses the GitHub merge queue." },
+      supportedActions: ["enqueue_merge"],
+    });
+    h.manager.executePullRequestAction.mockResolvedValue({
+      provider: "github",
+      prKey,
+      action: "enqueue_merge",
+      status: "queued",
+      message: "GitHub added the pull request to the merge queue.",
+    });
+    const started = await h.service.startProposal(
+      { action: "enqueue_merge", options: {}, idempotencyKey: "queue-confirmation" },
+      { profileId, workspaceId: "workspace-a", requester: { source: "mcp", agent: "test", panelId: "panel" } },
+    );
+    const proposed = await finish(h, started.operationId);
+    expect(proposed.status).toBe("succeeded");
+    const proposal = proposed.result?.proposal as { proposalId: string };
+    expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+
+    const decision = await h.service.confirm(
+      { proposalId: proposal.proposalId, approved: true },
+      profileId,
+      "window-1",
+    );
+    const finished = await finish(h, decision.operationId!);
+    expect(finished.result).toMatchObject({ action: "enqueue_merge", status: "queued" });
+    expect(h.manager.executePullRequestAction).toHaveBeenCalledTimes(1);
+  });
+
+  test("pins the preferred configured merge method and rejects a disabled choice", async () => {
+    const h = await harness();
+    h.manager.getPullRequestActionSnapshot.mockResolvedValue({
+      ...snapshot(),
+      mergeMethods: { allowed: ["squash", "rebase"], viewerDefault: "rebase" },
+    });
+    const caller = {
+      profileId,
+      workspaceId: "workspace-a",
+      requester: { source: "mcp", agent: "test", panelId: "panel" } as const,
+    };
+    const disallowed = await h.service.startProposal(
+      { action: "merge", options: { mergeMethod: "merge" }, idempotencyKey: "merge-disabled" },
+      caller,
+    );
+    expect((await finish(h, disallowed.operationId)).error?.message).toContain("merge method is unavailable");
+    const proposed = await proposal(h);
+    const pending = h.service.stateFor().pending.find((item) => item.proposalId === proposed.proposalId);
+    expect(pending?.options).toEqual({ mergeMethod: "rebase" });
+    expect(pending?.snapshot.mergeMethods).toBeUndefined();
+    expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+  });
+
+  test("includes the server-verified reviewer account in the confirmation", async () => {
+    const h = await harness();
+    const inspected = { ...snapshot(), supportedActions: ["request_review"] as const };
+    h.manager.getPullRequestActionSnapshot.mockResolvedValue({
+      ...inspected,
+      supportedActions: [...inspected.supportedActions],
+    });
+    await h.service.prepareUserProposal(
+      "request_review",
+      { reviewerLogin: "verified-reviewer" },
+      "workspace-a",
+      profileId,
+      () => {},
+    );
+    const pending = h.service.stateFor().pending[0];
+    expect(pending.options).toEqual({ reviewerLogin: "Verified-Reviewer", reviewerId: 123 });
+    expect(pending.message).toContain("@Verified-Reviewer");
+    expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+  });
+
   test("audit intent failure blocks remote mutation", async () => {
     const h = await harness({ audit: { insertEntry: () => null, finishEntry: () => true } });
     const p = await proposal(h);
@@ -219,6 +357,22 @@ describe("review PR action service safety", () => {
     expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
   });
 
+  test.each(["replacement-node", undefined])(
+    "marks a saved GitHub proposal stale when the provider node ID becomes %s",
+    async (githubNodeId) => {
+      const h = await harness();
+      h.manager.getPullRequestActionSnapshot.mockResolvedValue({ ...snapshot(), githubNodeId: "original-node" });
+      const p = await proposal(h);
+      const saved = h.service.stateFor().pending.find((item) => item.proposalId === p.proposalId);
+      expect(saved?.snapshot.githubNodeId).toBe("original-node");
+      h.manager.getPullRequestActionSnapshot.mockResolvedValue({ ...snapshot(), githubNodeId });
+      const decision = await h.service.confirm({ proposalId: p.proposalId, approved: true }, profileId, "window-1");
+      const result = await finish(h, decision.operationId!);
+      expect(result.result).toMatchObject({ status: "stale" });
+      expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+    },
+  );
+
   test("provider-side recheck drift is stale rather than an uncertain mutation failure", async () => {
     const h = await harness();
     const p = await proposal(h);
@@ -236,13 +390,14 @@ describe("review PR action service safety", () => {
     const first = snapshot();
     first.checks = {
       state: "success",
-      total: 2,
-      successful: 2,
+      total: 3,
+      successful: 3,
       failed: 0,
       pending: 0,
       items: [
         { name: "build", state: "success", kind: "check" },
-        { name: "test", state: "success", kind: "check" },
+        { name: "test", state: "success", kind: "check", details: "Linux" },
+        { name: "test", state: "success", kind: "check", details: "Windows" },
       ],
     };
     h.manager.getPullRequestActionSnapshot.mockResolvedValue(first);
@@ -258,23 +413,41 @@ describe("review PR action service safety", () => {
     expect(h.manager.executePullRequestAction).toHaveBeenCalledTimes(1);
   });
 
-  test("workspace relink while fresh state is loading prevents action against the new identity", async () => {
+  test.each(["PR relink", "checkout change", "connection revision"] as const)(
+    "%s while fresh state is loading prevents the provider action",
+    async (change) => {
+      const h = await harness();
+      const p = await proposal(h);
+      let release!: () => void;
+      let started!: () => void;
+      const entered = new Promise<void>((resolve) => (started = resolve));
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      h.manager.getPullRequestActionSnapshot.mockImplementation(async () => {
+        started();
+        await gate;
+        return snapshot();
+      });
+      const decision = await h.service.confirm({ proposalId: p.proposalId, approved: true }, profileId, "window-1");
+      await entered;
+      if (change === "PR relink") h.workspaces[0].review!.prKey = "conn:owner/repo:99";
+      if (change === "checkout change") h.workspaces[0].cwd = "C:/fake/replacement-checkout";
+      if (change === "connection revision") h.manager.getConnectionScopeRevision.mockReturnValue(1);
+      release();
+      const result = await finish(h, decision.operationId!);
+      expect(result.result).toMatchObject({ status: "stale" });
+      expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
+    },
+  );
+
+  test("preserves the provider read error when the review identity stays current", async () => {
     const h = await harness();
     const p = await proposal(h);
-    let release!: () => void;
-    let started!: () => void;
-    const entered = new Promise<void>((resolve) => (started = resolve));
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    h.manager.getPullRequestActionSnapshot.mockImplementation(async () => {
-      started();
-      await gate;
-      return snapshot();
-    });
+    h.manager.getPullRequestActionSnapshot.mockRejectedValueOnce(new Error("GitHub read timed out"));
+
     const decision = await h.service.confirm({ proposalId: p.proposalId, approved: true }, profileId, "window-1");
-    await entered;
-    h.workspaces[0].review!.prKey = "conn:owner/repo:99";
-    release();
-    await finish(h, decision.operationId!);
+    const result = await finish(h, decision.operationId!);
+    expect(result.status).toBe("failed");
+    expect(result.error?.message).toContain("GitHub read timed out");
     expect(h.manager.executePullRequestAction).not.toHaveBeenCalled();
   });
 
@@ -337,6 +510,67 @@ describe("review PR action service safety", () => {
     expect(h.manager.executePullRequestAction).toHaveBeenCalledTimes(1);
   });
 
+  test.each(["repository casing", "different accounts", "different hosts", "one missing node ID"] as const)(
+    "scopes the GitHub pull request action lock for %s",
+    async (variant) => {
+      const h = await harness();
+      const separateHosts = variant === "different hosts";
+      const acrossAccounts = variant !== "repository casing";
+      const secondConnection = acrossAccounts ? "conn-2" : "conn";
+      const secondKey = `${secondConnection}:OWNER/REPO:42`;
+      h.workspaces[1].review!.prKey = secondKey;
+      h.workspaces[1].review!.connectionId = secondConnection;
+      let changed = false;
+      h.manager.getPullRequestActionSnapshot.mockImplementation(async (key?: string) => ({
+        ...snapshot(changed ? "head-b" : "head-a"),
+        ...(acrossAccounts && {
+          ...(variant !== "one missing node ID" || key !== secondKey ? { githubNodeId: "pr-node-42" } : {}),
+          url: `https://${separateHosts && key === secondKey ? "ghe.example" : "github.com"}/owner/repo/pull/42`,
+        }),
+        ...(key === secondKey && { prKey: secondKey, connectionId: secondConnection, repository: "OWNER/REPO" }),
+      }));
+      const first = await proposal(h, "workspace-a");
+      const second = await proposal(h, "workspace-b");
+      let signalWrite!: () => void;
+      let finishWrite!: () => void;
+      const entered = new Promise<void>((resolve) => (signalWrite = resolve));
+      const gate = new Promise<void>((resolve) => (finishWrite = resolve));
+      h.manager.executePullRequestAction.mockImplementationOnce(async () => {
+        signalWrite();
+        await gate;
+        changed = true;
+        return { provider: "github", prKey, action: "merge", status: "completed", message: "Merged." };
+      });
+      h.manager.executePullRequestAction.mockResolvedValueOnce({
+        provider: "github",
+        prKey: secondKey,
+        action: "merge",
+        status: "completed",
+        message: "Merged.",
+      });
+
+      const a = await h.service.confirm({ proposalId: first.proposalId, approved: true }, profileId, "window-1");
+      await entered;
+      try {
+        const b = await h.service.confirm({ proposalId: second.proposalId, approved: true }, profileId, "window-2");
+        if (separateHosts) {
+          expect((await finish(h, b.operationId!)).result).toMatchObject({ status: "completed" });
+          expect(h.manager.executePullRequestAction).toHaveBeenCalledTimes(2);
+          finishWrite();
+          expect((await finish(h, a.operationId!)).result).toMatchObject({ status: "completed" });
+          return;
+        }
+        expect(h.manager.getPullRequestActionSnapshot).toHaveBeenCalledTimes(3);
+        finishWrite();
+        expect((await finish(h, a.operationId!)).result).toMatchObject({ status: "completed" });
+        expect((await finish(h, b.operationId!)).result).toMatchObject({ status: "stale" });
+        expect(h.manager.executePullRequestAction).toHaveBeenCalledOnce();
+      } finally {
+        finishWrite();
+      }
+    },
+  );
+
   test("audit outcome or refresh failure warns without hiding a completed provider action", async () => {
     const h = await harness({ audit: { insertEntry: () => 1, finishEntry: () => false } });
     const p = await proposal(h);
@@ -345,6 +579,47 @@ describe("review PR action service safety", () => {
     const result = await finish(h, accepted.operationId!);
     expect(result.result).toMatchObject({ status: "completed", warning: expect.stringContaining("audit outcome") });
     expect(h.manager.executePullRequestAction).toHaveBeenCalledTimes(1);
+  });
+
+  const identifiedSnapshot = {
+    ...snapshot(),
+    githubNodeId: "pr-node",
+    githubRestId: 700,
+    url: "https://github.com/owner/repo/pull/42",
+    source: { ...snapshot().source, repositoryId: 800 },
+    target: { ...snapshot().target, repositoryId: 900 },
+  };
+  test.each([
+    { prKey: "conn:owner/repo:99" },
+    { snapshot: { ...identifiedSnapshot, connectionId: "other-account" } },
+    { snapshot: { ...identifiedSnapshot, number: 99 } },
+    { snapshot: { ...identifiedSnapshot, repository: "owner/other-repo" } },
+    { snapshot: { ...identifiedSnapshot, url: "https://ghe.example/owner/repo/pull/42" } },
+    { snapshot: { ...identifiedSnapshot, githubNodeId: "different-node" } },
+    { snapshot: { ...identifiedSnapshot, githubRestId: 701 } },
+    { snapshot: { ...identifiedSnapshot, source: { ...identifiedSnapshot.source, repositoryId: 801 } } },
+    { snapshot: { ...identifiedSnapshot, target: { ...identifiedSnapshot.target, repositoryId: 901 } } },
+  ])("does not report success for provider output with a different PR identity (%o)", async (differentIdentity) => {
+    const h = await harness();
+    h.manager.getPullRequestActionSnapshot.mockResolvedValue(identifiedSnapshot);
+    const p = await proposal(h);
+    h.manager.executePullRequestAction.mockResolvedValueOnce({
+      provider: "github",
+      prKey,
+      action: "merge",
+      status: "completed",
+      message: "Merged.",
+      ...differentIdentity,
+    });
+
+    const action = await h.service.confirm({ proposalId: p.proposalId, approved: true }, profileId, "window-1");
+    const result = await finish(h, action.operationId!);
+    expect(result.result).toMatchObject({
+      prKey,
+      status: "accepted",
+      warning: "Provider returned an invalid action result.",
+    });
+    expect(h.manager.executePullRequestAction).toHaveBeenCalledOnce();
   });
 
   test("failed provider outcome is audited as failure", async () => {
@@ -367,7 +642,56 @@ describe("review PR action service safety", () => {
     expect(result.result).toMatchObject({ status: "failed" });
   });
 
-  test("a pending proposal from a prior runtime is reported expired, never restored for approval", async () => {
+  test.each(["completed", "accepted"] as const)(
+    "persists a %s provider outcome before GitHub refresh finishes",
+    async (status) => {
+      let finishRefresh = () => {};
+      const refresh = new Promise<void>((resolve) => {
+        finishRefresh = resolve;
+      });
+      const refreshGitHub = vi.fn(() => refresh);
+      const finishEntry = vi.fn(() => true);
+      const h = await harness({ refreshGitHub, audit: { insertEntry: () => 1, finishEntry } });
+      const message = status === "completed" ? "Merged." : "GitHub did not confirm the result.";
+      h.manager.executePullRequestAction.mockResolvedValueOnce({
+        provider: "github",
+        prKey,
+        action: "merge",
+        status,
+        message,
+      });
+      const pending = await proposal(h);
+      const confirmation = await h.service.confirm(
+        { proposalId: pending.proposalId, approved: true },
+        profileId,
+        "window-1",
+      );
+      try {
+        await vi.waitFor(() => expect(refreshGitHub).toHaveBeenCalledOnce());
+        const operation = JSON.parse(
+          await readFile(path.join(h.dir, "operations", `${confirmation.operationId}.json`), "utf8"),
+        );
+        expect(operation.status).toBe("running");
+        expect(recoverReviewPrActionResult(operation)).toMatchObject({
+          status: "succeeded",
+          result: { provider: "github", prKey, action: "merge", status },
+        });
+        expect(finishEntry).toHaveBeenLastCalledWith(
+          1,
+          expect.objectContaining({
+            success: status === "completed",
+            errorMessage: status === "accepted" ? message : null,
+            details: { outcome: status },
+          }),
+        );
+      } finally {
+        finishRefresh();
+        await finish(h, confirmation.operationId!);
+      }
+    },
+  );
+
+  test("a restarted service recovers the execution status by proposal ID and expires pending proposals", async () => {
     const h = await harness();
     const accepted = await h.service.startProposal(
       { action: "merge", options: {}, idempotencyKey: "restart-proposal-key" },
@@ -375,25 +699,102 @@ describe("review PR action service safety", () => {
     );
     const original = await finish(h, accepted.operationId);
     expect(original.status).toBe("succeeded");
-    const restarted = createReviewPrActionService({
-      getState: () => ({ workspaces: h.workspaces, profiles: [{ id: profileId }] }),
-      locate(workspaceId, requestedProfile) {
-        const workspace = h.workspaces.find((item) => item.id === workspaceId);
-        if (!workspace || requestedProfile !== profileId) throw new Error("Workspace unavailable.");
-        return { workspace, provider: "github", manager: h.manager, profileId };
-      },
-      operations: h.operations,
-      auditStores: { github: { insertEntry: () => 2, finishEntry: () => true } },
-      refreshAzure: async () => {},
-      refreshGitHub: async () => {},
-      broadcastState() {},
-      log: noopLog,
-    });
+    const emitFinished = vi.fn();
+    const restart = async (interruptedOperationId?: string) => {
+      const operations = createOperationRegistry({
+        dir: path.join(h.dir, "operations"),
+        log: noopLog,
+        emitFinished,
+        onChange() {},
+      });
+      await operations.load(async (record) => {
+        expect(record.operationId).toBe(interruptedOperationId);
+        return (
+          recoverReviewPrActionResult(record) ?? {
+            status: "interrupted",
+            error: { code: "interrupted", message: "Check the pull request before retrying." },
+          }
+        );
+      });
+      return createReviewPrActionService({
+        getState: () => ({ workspaces: h.workspaces, profiles: [{ id: profileId }] }),
+        locate(workspaceId, requestedProfile) {
+          const workspace = h.workspaces.find((item) => item.id === workspaceId);
+          if (!workspace || requestedProfile !== profileId) throw new Error("Workspace unavailable.");
+          return { workspace, provider: "github", manager: h.manager, profileId };
+        },
+        operations,
+        auditStores: { github: { insertEntry: () => 2, finishEntry: () => true } },
+        refreshAzure: async () => {},
+        refreshGitHub: async () => {},
+        broadcastState() {},
+        log: noopLog,
+      });
+    };
+    let restarted = await restart();
     expect(restarted.stateFor().pending).toEqual([]);
     expect(restarted.lookupStatus(accepted.operationId, profileId, "workspace-a")).toMatchObject({
       status: "expired",
       reason: "runtime_restarted",
     });
+    const proposalId = String(original.result?.proposalId);
+    expect(restarted.lookupProposalAccess(proposalId, profileId)).toEqual({ status: "expired" });
+    const decision = await h.service.confirm({ proposalId, approved: true }, profileId, "window-1");
+    const result = await finish(h, decision.operationId!);
+    expect(
+      recoverReviewPrActionResult({
+        ...result,
+        artifacts: {
+          providerOutcome: {
+            ...result.result,
+            snapshot: { ...snapshot(), connectionId: "another-connection" },
+          },
+        },
+      }),
+    ).toBeNull();
+    restarted = await restart();
+    expect(restarted.lookupStatus(proposalId, profileId, "workspace-a")).toMatchObject({
+      status: result.status,
+      operationId: decision.operationId,
+      result: result.result,
+    });
+    expect(restarted.lookupProposalAccess(proposalId, profileId)).toEqual({
+      status: "started",
+      operationId: decision.operationId,
+    });
+    expect(restarted.lookupProposalAccess(proposalId, "another-profile")).toBeNull();
+    expect(restarted.lookupStatus(proposalId, profileId, "workspace-b")).toEqual({
+      status: "unavailable",
+      reason: "unknown",
+    });
+    await writeFile(
+      path.join(h.dir, "operations", `${result.operationId}.json`),
+      JSON.stringify({ ...result, status: "running", result: undefined, finishedAt: undefined }),
+    );
+    restarted = await restart(result.operationId);
+    expect(emitFinished).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        operationId: result.operationId,
+        result: expect.objectContaining({ status: "completed" }),
+      }),
+    );
+    expect(restarted.lookupStatus(proposalId, profileId, "workspace-a")).toMatchObject({
+      status: "succeeded",
+      operationId: result.operationId,
+      result: result.result,
+    });
+    await writeFile(
+      path.join(h.dir, "operations", `${result.operationId}.json`),
+      JSON.stringify({ ...result, status: "running", artifacts: {}, result: undefined, finishedAt: undefined }),
+    );
+    restarted = await restart(result.operationId);
+    expect(restarted.lookupStatus(proposalId, profileId, "workspace-a")).toMatchObject({
+      status: "interrupted",
+      operationId: result.operationId,
+      error: { code: "interrupted" },
+    });
+    expect(restarted.lookupProposalAccess(proposalId, profileId)?.operationId).toBe(result.operationId);
+    expect(h.manager.executePullRequestAction).toHaveBeenCalledOnce();
   });
 });
 

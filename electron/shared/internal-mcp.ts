@@ -20,6 +20,7 @@ export const INTERNAL_MCP_URL_ENV = "STRIDETERM_INTERNAL_MCP_URL";
 export const INTERNAL_MCP_CAPABILITY_ENV = "STRIDETERM_INTERNAL_MCP_CAPABILITY";
 export const INTERNAL_MCP_TASKS_ENABLED_ENV = "STRIDETERM_INTERNAL_MCP_TASKS_ENABLED";
 export const INTERNAL_MCP_JIRA_ENABLED_ENV = "STRIDETERM_INTERNAL_MCP_JIRA_ENABLED";
+export const INTERNAL_MCP_GITHUB_ENABLED_ENV = "STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED";
 export const INTERNAL_MCP_ENV_PREFIX = "STRIDETERM_INTERNAL_MCP_";
 export const INTERNAL_MCP_SERVER_NAME = "strideterm";
 export const INTERNAL_MCP_ROUTE = "/internal-mcp";
@@ -46,6 +47,8 @@ export const INTERNAL_MCP_ERROR_CODES = [
   "file_not_accessible",
   "jira_unavailable",
   "jira_draft_not_saved",
+  "github_unavailable",
+  "github_unconfirmed",
   "operation_not_found",
   "task_not_found",
   "automation_not_found",
@@ -154,6 +157,7 @@ export const internalMcpAutomationCreateInputSchema = z
     definition: automationDefinitionInputSchema,
     isolated: z.boolean().optional(),
     jiraMcpEnabled: z.boolean().optional(),
+    githubMcpEnabled: z.boolean().optional(),
     sshMcpEnabled: z.boolean().optional(),
     checkout: checkoutSchema.optional(),
     idempotencyKey: z.string().regex(/^[A-Za-z0-9._:-]{8,200}$/u),
@@ -275,6 +279,284 @@ export const internalMcpJiraProposeCommentInputSchema = z
   })
   .strict();
 
+// ---------------------------------------------------------------------------
+// GitHub tools. `connectionId` may be left out when the profile has exactly one enabled GitHub connection.
+// ---------------------------------------------------------------------------
+const githubConnectionIdSchema = z.string().trim().min(1).max(200).optional();
+const githubRepositorySchema = z
+  .string()
+  .trim()
+  .max(200)
+  .regex(/^[a-z\d-]+\/(?!\.{1,2}$)[a-z\d_.-]+$/i, "Use the owner/repo form.");
+const githubNumberSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const githubNameListSchema = z.array(z.string().trim().min(1).max(100)).max(50);
+const githubPageSchema = z.number().int().min(1).max(50).optional();
+/** The three values github_list_workflow_runs returns for each run: its id, attempt and head commit. */
+const githubRunIdentitySchema = {
+  runId: githubNumberSchema,
+  attempt: githubNumberSchema,
+  headSha: z.string().regex(/^[a-f0-9]{40}$/iu),
+};
+const githubTarget = { connectionId: githubConnectionIdSchema, repository: githubRepositorySchema };
+const githubIssueTarget = { ...githubTarget, number: githubNumberSchema };
+
+export const internalMcpGithubEmptyInputSchema = z.object({}).strict();
+export const internalMcpGithubListRepositoriesInputSchema = z
+  .object({
+    connectionId: githubConnectionIdSchema,
+    query: z.string().trim().max(100).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+export const internalMcpGithubSearchIssuesInputSchema = z
+  .object({
+    connectionId: githubConnectionIdSchema,
+    query: z.string().trim().max(500).optional(),
+    repository: githubRepositorySchema.optional(),
+    state: z.enum(["open", "closed"]).optional(),
+    label: z.string().trim().min(1).max(100).optional(),
+    assignee: z.string().trim().min(1).max(100).optional(),
+    author: z.string().trim().min(1).max(100).optional(),
+    /** Exact issue status name; github_get_issue lists a repository's statuses. */
+    status: z.string().trim().min(1).max(100).optional(),
+    page: z.number().int().min(1).max(5).optional(),
+  })
+  .strict();
+export const internalMcpGithubGetIssueInputSchema = z
+  .object({ ...githubIssueTarget, commentsPage: z.number().int().min(2).max(10).optional() })
+  .strict();
+export const internalMcpGithubGetAttachmentInputSchema = z
+  .object({
+    ...githubTarget,
+    issueNumber: githubNumberSchema,
+    /** One of the `attachments[].assetUrl` values github_get_issue returned. */
+    assetUrl: z.string().trim().min(1).max(300),
+    fileName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._ -]*$/u)
+      .optional(),
+  })
+  .strict();
+export const internalMcpGithubSearchPullRequestsInputSchema = z
+  .object({
+    connectionId: githubConnectionIdSchema,
+    query: z.string().trim().max(120).optional(),
+    repository: githubRepositorySchema.optional(),
+    state: z.enum(["open", "closed", "merged", "all"]).optional(),
+    draft: z.boolean().optional(),
+    author: z.string().trim().min(1).max(100).optional(),
+    label: z.string().trim().min(1).max(100).optional(),
+    head: z.string().trim().min(1).max(256).optional(),
+    base: z.string().trim().min(1).max(256).optional(),
+    page: z.number().int().min(1).max(10).optional(),
+  })
+  .strict();
+export const internalMcpGithubPullRequestInputSchema = z.object(githubIssueTarget).strict();
+export const internalMcpGithubListWorkflowsInputSchema = z.object({ ...githubTarget, page: githubPageSchema }).strict();
+export const internalMcpGithubListWorkflowRunsInputSchema = z
+  .object({
+    ...githubTarget,
+    workflowId: githubNumberSchema.optional(),
+    branch: z.string().trim().min(1).max(256).optional(),
+    event: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9_]{1,80}$/u)
+      .optional(),
+    status: z.string().trim().min(1).max(40).optional(),
+    page: githubPageSchema,
+  })
+  .strict();
+export const internalMcpGithubGetWorkflowRunInputSchema = z
+  .object({ ...githubTarget, ...githubRunIdentitySchema })
+  .strict();
+export const internalMcpGithubGetJobLogInputSchema = z
+  .object({
+    ...githubTarget,
+    ...githubRunIdentitySchema,
+    jobId: githubNumberSchema,
+    /** The last N lines are returned (default 200). */
+    tailLines: z.number().int().min(1).max(1000).optional(),
+  })
+  .strict();
+export const internalMcpGithubProjectBoardInputSchema = z
+  .object({
+    connectionId: githubConnectionIdSchema,
+    /** Leave out to list the projects attached to the connection. */
+    projectId: z.string().trim().min(1).max(500).optional(),
+    viewId: z.string().trim().min(1).max(500).optional(),
+    cursor: z.string().trim().min(1).max(1000).optional(),
+  })
+  .strict();
+
+export const internalMcpGithubCreateIssueInputSchema = z
+  .object({
+    ...githubTarget,
+    title: z.string().trim().min(1).max(256),
+    body: z.string().max(40_000).optional(),
+    labels: githubNameListSchema.optional(),
+    assignees: githubNameListSchema.optional(),
+  })
+  .strict();
+export const internalMcpGithubUpdateIssueInputSchema = z
+  .object({
+    ...githubIssueTarget,
+    title: z.string().trim().min(1).max(256).optional(),
+    body: z.string().max(40_000).optional(),
+    state: z.enum(["open", "closed"]).optional(),
+    stateReason: z.enum(["completed", "not_planned"]).optional(),
+    /** Exact name of one of the repository's statuses (see github_get_issue); not together with `state`. */
+    status: z.string().trim().min(1).max(100).optional(),
+    addLabels: githubNameListSchema.optional(),
+    removeLabels: githubNameListSchema.optional(),
+    addAssignees: githubNameListSchema.optional(),
+    removeAssignees: githubNameListSchema.optional(),
+  })
+  .strict();
+export const internalMcpGithubCommentInputSchema = z
+  .object({ ...githubIssueTarget, body: z.string().trim().min(1).max(4_000) })
+  .strict();
+export const internalMcpGithubAddIssueAttachmentsInputSchema = z
+  .object({
+    ...githubTarget,
+    issueNumber: githubNumberSchema,
+    paths: z.array(z.string().trim().min(1).max(1024)).min(1).max(10),
+  })
+  .strict();
+export const internalMcpGithubCreatePullRequestInputSchema = z
+  .object({
+    ...githubTarget,
+    /** The source branch; when it lives in a fork, pass the fork as headRepository. */
+    head: z.string().trim().min(1).max(256),
+    headRepository: githubRepositorySchema.optional(),
+    base: z.string().trim().min(1).max(256),
+    title: z.string().trim().min(1).max(256),
+    body: z.string().max(40_000).optional(),
+    draft: z.boolean().optional(),
+    /** Free text appended to the description on its own line, e.g. "Closes owner/repo#12". */
+    closes: z.string().trim().min(1).max(500).optional(),
+  })
+  .strict();
+export const internalMcpGithubUpdatePullRequestInputSchema = z
+  .object({
+    ...githubIssueTarget,
+    /** Additions only, as in the app: labels and assignees are never removed by this tool. */
+    addLabels: githubNameListSchema.optional(),
+    addAssignees: githubNameListSchema.optional(),
+    requestReviewers: githubNameListSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) => Boolean(value.addLabels?.length || value.addAssignees?.length || value.requestReviewers?.length),
+    "Add at least one label, assignee or reviewer.",
+  );
+export const internalMcpGithubPullRequestActionInputSchema = z
+  .object({
+    ...githubIssueTarget,
+    action: z.enum(["merge", "ready", "close", "reopen", "enable_auto_merge", "disable_auto_merge"]),
+    mergeMethod: z.enum(["merge", "squash", "rebase"]).optional(),
+    /** Refuse unless the pull request still has this head commit. */
+    expectedHeadSha: z
+      .string()
+      .regex(/^[a-f0-9]{40,64}$/iu)
+      .optional(),
+  })
+  .strict();
+export const internalMcpGithubRerunWorkflowInputSchema = z
+  .object({
+    ...githubTarget,
+    ...githubRunIdentitySchema,
+    mode: z.enum(["failed", "all", "job"]).optional(),
+    jobId: githubNumberSchema.optional(),
+  })
+  .strict()
+  .refine((value) => (value.mode === "job") === (value.jobId !== undefined), "A job ID is required only for mode job.");
+export const internalMcpGithubCancelWorkflowRunInputSchema = z
+  .object({ ...githubTarget, ...githubRunIdentitySchema })
+  .strict();
+export const internalMcpGithubDispatchWorkflowInputSchema = z
+  .object({
+    ...githubTarget,
+    workflowId: githubNumberSchema,
+    ref: z.string().trim().min(1).max(256),
+    inputs: z.record(z.string().max(100), z.union([z.string().max(65535), z.boolean(), z.number()])).optional(),
+  })
+  .strict();
+export const internalMcpGithubUpdateProjectItemFieldInputSchema = z
+  .object({
+    connectionId: githubConnectionIdSchema,
+    projectId: z.string().trim().min(1).max(500),
+    viewId: z.string().trim().min(1).max(500).optional(),
+    itemId: z.string().trim().min(1).max(500),
+    fieldName: z.string().trim().min(1).max(500),
+    /** The option's name, or null to clear the field. */
+    optionName: z.string().trim().min(1).max(500).nullable(),
+  })
+  .strict();
+export const internalMcpGithubStartDevelopmentInputSchema = z
+  .object({
+    connectionId: githubConnectionIdSchema,
+    /** The issue the work is for. Optional: development without an issue is allowed. */
+    issue: z.object({ repository: githubRepositorySchema, number: githubNumberSchema }).strict().optional(),
+    /** Any repository the connection can reach; it may differ from the issue's repository. */
+    destinationRepository: githubRepositorySchema,
+    baseBranch: z.string().trim().min(1).max(256).optional(),
+    branch: branchSchema.min(1),
+    /** Default true when an issue is given. */
+    storeIssueContext: z.boolean().optional(),
+    agent: z.enum(["claude", "codex", "copilot", "opencode", "gemini"]).optional(),
+    prompt: z.string().trim().min(1).max(16_000).optional(),
+    /** For the NEW workspace. Both only narrow: they can never exceed what the calling workspace has. */
+    githubMcpEnabled: z.boolean().optional(),
+    jiraMcpEnabled: z.boolean().optional(),
+    idempotencyKey: z
+      .string()
+      .trim()
+      .min(8)
+      .max(128)
+      .regex(/^[A-Za-z0-9._:-]+$/u)
+      .optional(),
+  })
+  .strict();
+
+/** Operation name → input schema for every GitHub tool. */
+export const internalMcpGithubInputSchemas = {
+  github_list_connections: internalMcpGithubEmptyInputSchema,
+  github_list_repositories: internalMcpGithubListRepositoriesInputSchema,
+  github_search_issues: internalMcpGithubSearchIssuesInputSchema,
+  github_get_issue: internalMcpGithubGetIssueInputSchema,
+  github_get_attachment: internalMcpGithubGetAttachmentInputSchema,
+  github_search_pull_requests: internalMcpGithubSearchPullRequestsInputSchema,
+  github_get_pull_request: internalMcpGithubPullRequestInputSchema,
+  github_list_workflows: internalMcpGithubListWorkflowsInputSchema,
+  github_list_workflow_runs: internalMcpGithubListWorkflowRunsInputSchema,
+  github_get_workflow_run: internalMcpGithubGetWorkflowRunInputSchema,
+  github_get_job_log: internalMcpGithubGetJobLogInputSchema,
+  github_get_project_board: internalMcpGithubProjectBoardInputSchema,
+  github_create_issue: internalMcpGithubCreateIssueInputSchema,
+  github_update_issue: internalMcpGithubUpdateIssueInputSchema,
+  github_comment_issue: internalMcpGithubCommentInputSchema,
+  github_add_issue_attachments: internalMcpGithubAddIssueAttachmentsInputSchema,
+  github_create_pull_request: internalMcpGithubCreatePullRequestInputSchema,
+  github_comment_pull_request: internalMcpGithubCommentInputSchema,
+  github_update_pull_request: internalMcpGithubUpdatePullRequestInputSchema,
+  github_pull_request_action: internalMcpGithubPullRequestActionInputSchema,
+  github_rerun_workflow: internalMcpGithubRerunWorkflowInputSchema,
+  github_cancel_workflow_run: internalMcpGithubCancelWorkflowRunInputSchema,
+  github_dispatch_workflow: internalMcpGithubDispatchWorkflowInputSchema,
+  github_update_project_item_field: internalMcpGithubUpdateProjectItemFieldInputSchema,
+  github_start_development: internalMcpGithubStartDevelopmentInputSchema,
+} as const;
+export type InternalMcpGithubOperation = keyof typeof internalMcpGithubInputSchemas;
+export function isInternalMcpGithubOperation(operation: string): operation is InternalMcpGithubOperation {
+  return Object.hasOwn(internalMcpGithubInputSchemas, operation);
+}
+/** The operation kind of a `github_start_development` run, shared with the runtime's restart reconciliation. */
+export const OPERATION_KIND_GITHUB_MCP_DEVELOPMENT = "github-mcp-development";
+
 /** The one request envelope the stdio bridge sends to the broker. */
 export const internalMcpRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("prepare"), input: internalMcpPrepareInputSchema }).strict(),
@@ -310,6 +592,138 @@ export const internalMcpRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("jira_get_attachment"), input: internalMcpJiraAttachmentInputSchema }).strict(),
   z.object({ operation: z.literal("jira_linked_work"), input: internalMcpJiraLinkedWorkInputSchema }).strict(),
   z.object({ operation: z.literal("jira_propose_comment"), input: internalMcpJiraProposeCommentInputSchema }).strict(),
+  z
+    .object({
+      operation: z.literal("github_list_connections"),
+      input: internalMcpGithubInputSchemas.github_list_connections,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_list_repositories"),
+      input: internalMcpGithubInputSchemas.github_list_repositories,
+    })
+    .strict(),
+  z
+    .object({ operation: z.literal("github_search_issues"), input: internalMcpGithubInputSchemas.github_search_issues })
+    .strict(),
+  z
+    .object({ operation: z.literal("github_get_issue"), input: internalMcpGithubInputSchemas.github_get_issue })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_get_attachment"),
+      input: internalMcpGithubInputSchemas.github_get_attachment,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_search_pull_requests"),
+      input: internalMcpGithubInputSchemas.github_search_pull_requests,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_get_pull_request"),
+      input: internalMcpGithubInputSchemas.github_get_pull_request,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_list_workflows"),
+      input: internalMcpGithubInputSchemas.github_list_workflows,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_list_workflow_runs"),
+      input: internalMcpGithubInputSchemas.github_list_workflow_runs,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_get_workflow_run"),
+      input: internalMcpGithubInputSchemas.github_get_workflow_run,
+    })
+    .strict(),
+  z
+    .object({ operation: z.literal("github_get_job_log"), input: internalMcpGithubInputSchemas.github_get_job_log })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_get_project_board"),
+      input: internalMcpGithubInputSchemas.github_get_project_board,
+    })
+    .strict(),
+  z
+    .object({ operation: z.literal("github_create_issue"), input: internalMcpGithubInputSchemas.github_create_issue })
+    .strict(),
+  z
+    .object({ operation: z.literal("github_update_issue"), input: internalMcpGithubInputSchemas.github_update_issue })
+    .strict(),
+  z
+    .object({ operation: z.literal("github_comment_issue"), input: internalMcpGithubInputSchemas.github_comment_issue })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_add_issue_attachments"),
+      input: internalMcpGithubInputSchemas.github_add_issue_attachments,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_create_pull_request"),
+      input: internalMcpGithubInputSchemas.github_create_pull_request,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_comment_pull_request"),
+      input: internalMcpGithubInputSchemas.github_comment_pull_request,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_update_pull_request"),
+      input: internalMcpGithubInputSchemas.github_update_pull_request,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_pull_request_action"),
+      input: internalMcpGithubInputSchemas.github_pull_request_action,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_rerun_workflow"),
+      input: internalMcpGithubInputSchemas.github_rerun_workflow,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_cancel_workflow_run"),
+      input: internalMcpGithubInputSchemas.github_cancel_workflow_run,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_dispatch_workflow"),
+      input: internalMcpGithubInputSchemas.github_dispatch_workflow,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_update_project_item_field"),
+      input: internalMcpGithubInputSchemas.github_update_project_item_field,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal("github_start_development"),
+      input: internalMcpGithubInputSchemas.github_start_development,
+    })
+    .strict(),
 ]);
 export type InternalMcpRequest = z.infer<typeof internalMcpRequestSchema>;
 

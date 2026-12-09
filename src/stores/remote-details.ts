@@ -248,6 +248,16 @@ export const useRemoteDetailsStore = defineStore("remoteDetails", () => {
   }
 
   async function onInvalidate(msg: ResourceInvalidate): Promise<void> {
+    if (msg.resource.startsWith("github-pr:") && msg.revision === "") {
+      fetchSeq.set(msg.resource, (fetchSeq.get(msg.resource) || 0) + 1);
+      clearRetry(msg.resource);
+      if (cache.value.has(msg.resource)) {
+        const next = new Map(cache.value);
+        next.delete(msg.resource);
+        cache.value = next;
+      }
+      return;
+    }
     // Ignore resources we no longer render; skip a refetch when we already hold
     // the current revision (revalidation without change → keep cached data).
     if (!interests.has(msg.resource)) return;
@@ -277,6 +287,7 @@ export const useRemoteDetailsStore = defineStore("remoteDetails", () => {
       cache.value = next;
       clearRetry(resource); // succeeded — reset the retry backoff
     } catch {
+      if (fetchSeq.get(resource) !== seq) return;
       // Transient failure. If the resource is still visible, retry with backoff
       // so its pane doesn't stay blank (no invalidation is coming for an
       // unchanged resource). Correctness never depends on this succeeding —

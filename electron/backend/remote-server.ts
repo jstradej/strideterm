@@ -1,3 +1,15 @@
+import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
+import { gitHubActionsCatalogSchema, gitHubActionsJobLogSchema } from "../shared/github-actions-catalog.js";
+import {
+  REVIEW_PR_MERGE_METHODS_CAPABILITY,
+  REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY,
+  REVIEW_PR_TEAM_REVIEWERS_CAPABILITY,
+  isReviewPrReviewerAction,
+  withoutReviewPrMergeMethods,
+  withoutReviewPrReviewerActions,
+  withoutReviewPrTeamReviewers,
+  type ReviewPrActionsState,
+} from "../shared/review-pr-actions.js";
 import { AUTOMATION_RUN_FINISHED_CHANNEL } from "../shared/automation-events-channel.js";
 import {
   saveInstallationNoteSchema,
@@ -98,6 +110,7 @@ import {
   remoteClientTargetActivateSchema,
   azureClosedPrCleanupSchema,
   reviewGitStartSchema,
+  prepareReviewPrActionSchema,
   reviewPrActionConfirmSchema,
   startReviewAgentPreparationSchema,
   reviewAgentPreparationStopSchema,
@@ -192,6 +205,7 @@ import { isFileChangedOnDiskError } from "../shared/file-conflict.js";
 import { JiraRequestError, withinJiraCallBudget } from "./jira/jira-manager.js";
 import { errorMessage } from "../shared/error-message.js";
 import { NativeWorkspaceError } from "./native-workspace-errors.js";
+import type { GitHubCheckDetailRequest, GitHubFileViewed, GitHubReviewThreadResolution } from "./ipc-schemas.js";
 import { classifyMobileRoute, evaluateMobileRoute } from "./mobile-session-route-policy.js";
 import { NOTIFICATION_TARGET_REMOVED_CHANNEL } from "../shared/notification-lifecycle.js";
 import type { RemoteBrowserSession, RemoteSessionRevoke } from "../shared/remote-access.js";
@@ -1324,6 +1338,9 @@ const ACK_MUTATION_ROUTES = new Set<string>([
   // Re-run a CI check (renderer awaits + discards, then emits refresh).
   "/api/azure/rerun-check",
   "/api/github/rerun-check",
+  "/api/github/file-viewed",
+  "/api/github/comment-reaction",
+  "/api/github/review-thread-resolution",
   // GitHub PR / review domain mutations (renderer: setPayload no-op).
   "/api/github/pull-request/seen",
   "/api/github/pull-request/comment",
@@ -1420,6 +1437,9 @@ function changedResourcesForRoute(route: string, body: Record<string, unknown> |
     case "/api/github/pull-request/review":
     case "/api/github/pull-request/open":
     case "/api/github/rerun-check":
+    case "/api/github/file-viewed":
+    case "/api/github/comment-reaction":
+    case "/api/github/review-thread-resolution":
       return githubPr();
     case "/api/gitlab/pull-request/seen":
     case "/api/gitlab/pull-request/comment":
@@ -1548,6 +1568,24 @@ function composeAndSlim(payload: Record<string, unknown>, ctx: RemoteAdaptContex
           ([id, state]) => workspaceIds.has(id) && state.workspaceId === id && state.profileId === profileId,
         ),
       ),
+    };
+  }
+  const reviewPrActions = composed.reviewPrActions as ReviewPrActionsState | undefined;
+  const supportsReviewRequests = ctx.capabilities.includes(REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY);
+  const supportsTeamReviewers = ctx.capabilities.includes(REVIEW_PR_TEAM_REVIEWERS_CAPABILITY);
+  if (reviewPrActions && (!supportsReviewRequests || !supportsTeamReviewers)) {
+    composed = {
+      ...composed,
+      reviewPrActions: {
+        pending: reviewPrActions.pending
+          .filter((proposal) => supportsReviewRequests || !isReviewPrReviewerAction(proposal.action))
+          .filter((proposal) => supportsTeamReviewers || !proposal.options.reviewerLogin?.includes("/"))
+          .map((proposal) =>
+            supportsReviewRequests
+              ? proposal
+              : { ...proposal, snapshot: withoutReviewPrReviewerActions(proposal.snapshot) },
+          ),
+      },
     };
   }
   if (!servesRemoteCore(ctx.capabilities)) return composed;
@@ -2154,8 +2192,6 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   // from the remote-client registry and reject cross-profile PRs.
   // /api/github/rerun-check is handled in the outer dispatch (slotAwareRoute)
   // so it resolves the caller's viewer id and refuses a cross-profile prKey.
-  "/api/github/list-remote-branches": (runtime, body) => runtime.githubListRemoteBranches(body),
-  "/api/github/create-pull-request": (runtime, body) => runtime.githubCreatePullRequest(body),
   "/api/github/quickfix/list-repos": (runtime, body) => runtime.githubQuickFixListRepos(body),
   "/api/github/quickfix/list-branches": (runtime, body) => runtime.githubQuickFixListBranches(body),
   // /api/github/quickfix/create is handled in the outer dispatch (slot-aware).
@@ -4048,7 +4084,7 @@ export async function startRemoteServer({
   const slotAwareRoute: Record<
     string,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (body: any, windowId: string) => Promise<unknown>
+    (body: any, windowId: string, signal?: AbortSignal, capabilities?: string[]) => Promise<unknown>
   > = {
     "/api/ssh-file/realpath": sshFileRoute(
       "realpath",
@@ -4116,6 +4152,10 @@ export async function startRemoteServer({
     "/api/azure/pull-request/seen": (body, windowId) => runtime.markAzurePullRequestSeen(body.prKey, windowId),
     "/api/github/pull-request/seen": (body, windowId) => runtime.markGitHubPullRequestSeen(body.prKey, windowId),
     "/api/github/pull-request/comment": (body, windowId) => runtime.commentGitHubPullRequest(body, windowId),
+    "/api/github/workspace-pull-request": (body, windowId) => runtime.changeGitHubWorkspacePullRequest(body, windowId),
+    "/api/github/pull-request-template": (body, windowId) => runtime.githubGetPullRequestTemplate(body, windowId),
+    "/api/github/list-remote-branches": (body, windowId) => runtime.githubListRemoteBranches(body, windowId),
+    "/api/github/create-pull-request": (body, windowId) => runtime.githubCreatePullRequest(body, windowId),
     "/api/github/pull-request/review": (body, windowId) => runtime.submitGitHubPullRequestReview(body, windowId),
     // GitLab: the same viewer-aware path, with the payload validated here as well (strict, discriminated by kind).
     "/api/gitlab/pull-request/seen": (body, windowId) =>
@@ -4141,6 +4181,39 @@ export async function startRemoteServer({
     // Re-running a CI check queues an external pipeline run against the PR —
     // another cross-profile-visible side effect, so refuse a foreign prKey.
     "/api/azure/rerun-check": (body, windowId) => runtime.rerunAzureCheck(body.prKey, body.checkItem, windowId),
+    "/api/github/pull-request-lookup": (body, windowId, signal) =>
+      runtime.lookupGitHubPullRequest(body, windowId, signal),
+    "/api/github/actions-job-log": (body, windowId, signal) =>
+      runtime.getGitHubActionsJobLog(
+        validateIpc(gitHubActionsJobLogSchema, body, "POST /api/github/actions-job-log"),
+        windowId,
+        signal,
+      ),
+    "/api/github/actions-catalog": (body, windowId) =>
+      runtime.getGitHubActionsCatalog(
+        validateIpc(gitHubActionsCatalogSchema, body, "POST /api/github/actions-catalog"),
+        windowId,
+      ),
+    "/api/github/pull-request-search": (body, windowId) => runtime.searchGitHubPullRequests(body, windowId),
+    "/api/github/closed-pull-requests": (body, windowId) => runtime.listGitHubClosedPullRequests(body, windowId),
+    "/api/github/project-board": (body, windowId, signal) => runtime.getGitHubProjectBoard(body, windowId, signal),
+    "/api/github/issue-search": (body, windowId, signal) => runtime.searchGitHubIssues(body, windowId, signal),
+    "/api/github/issue-filter-options": (body, windowId) => runtime.githubIssueFilterOptions(body, windowId),
+    // A read with the connection's token, like issue-search. The writes (status of `gh`, adding attachments) have no
+    // route: issue changes and the host's own `gh` login are desktop only.
+    "/api/github/issue-attachment": (body, windowId) => runtime.getGitHubIssueAttachment(body, windowId),
+    "/api/github/file-viewed": (body: GitHubFileViewed, windowId) => runtime.setGitHubFileViewed(body, windowId),
+    "/api/github/comment-reaction": (body, windowId) => runtime.setGitHubCommentReaction(body, windowId),
+    "/api/github/review-thread-resolution": (body: GitHubReviewThreadResolution, windowId) =>
+      runtime.setGitHubReviewThreadResolved(body, windowId),
+    "/api/github/review-history": (body, windowId, signal) =>
+      runtime.getGitHubReviewHistory(
+        validateIpc(gitHubReviewHistorySchema, body, "POST /api/github/review-history"),
+        windowId,
+        signal,
+      ),
+    "/api/github/check-detail": (body: GitHubCheckDetailRequest, windowId, signal) =>
+      runtime.getGitHubCheckDetail(body, windowId, signal),
     "/api/github/rerun-check": (body, windowId) => runtime.rerunGitHubCheck(body.prKey, body.checkItem, windowId),
     "/api/gitlab/rerun-check": (body, windowId) => {
       const v = validateIpc(rerunCheckSchema, body, "POST /api/gitlab/rerun-check");
@@ -4190,6 +4263,20 @@ export async function startRemoteServer({
     // the caller's profile before anything starts.
     "/api/review-git/start": (body, windowId) =>
       runtime.startReviewGitOperation(validateIpc(reviewGitStartSchema, body, "POST /api/review-git/start"), windowId),
+    "/api/review-pr-action/prepare": async (body, windowId, _signal, capabilities) => {
+      const result = await runtime.prepareReviewPrAction(
+        validateIpc(prepareReviewPrActionSchema, body, "POST /api/review-pr-action/prepare"),
+        windowId,
+      );
+      if (!("snapshot" in result)) return result;
+      let snapshot = result.snapshot;
+      if (!capabilities?.includes(REVIEW_PR_MERGE_METHODS_CAPABILITY)) snapshot = withoutReviewPrMergeMethods(snapshot);
+      if (!capabilities?.includes(REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY))
+        snapshot = withoutReviewPrReviewerActions(snapshot);
+      if (!capabilities?.includes(REVIEW_PR_TEAM_REVIEWERS_CAPABILITY))
+        snapshot = withoutReviewPrTeamReviewers(snapshot);
+      return { snapshot };
+    },
     "/api/review-pr-action/confirm": (body, windowId) =>
       runtime.confirmReviewPrAction(
         validateIpc(reviewPrActionConfirmSchema, body, "POST /api/review-pr-action/confirm"),
@@ -5393,6 +5480,9 @@ export async function startRemoteServer({
               `op=${automationOperation} workspace=${auditDetailValue(target)}`,
             );
           };
+          const controller = new AbortController();
+          const onResponseClose = () => controller.abort();
+          response.once("close", onResponseClose);
           try {
             const mobile = auditedSession?.origin === "mobile";
             const result =
@@ -5409,13 +5499,20 @@ export async function startRemoteServer({
                       viewerId,
                       "mobile",
                     )
-                  : await slotAwareHandler(body, viewerId);
+                  : await slotAwareHandler(
+                      body,
+                      viewerId,
+                      controller.signal,
+                      requestCapabilities(request.url || "/", request.headers),
+                    );
             auditAutomation("success", result);
             json(response, 200, result);
           } catch (err) {
             auditAutomation("failure");
             const msg = errorMessage(err, "Slot operation failed");
             json(response, refusalStatus(err, msg), refusalBody(err, msg));
+          } finally {
+            response.removeListener("close", onResponseClose);
           }
           return;
         }

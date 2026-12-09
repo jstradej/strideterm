@@ -270,6 +270,30 @@ describe("operation registry", () => {
     await expect(fs.stat(path.join(dir, `${made.record.operationId}.json`))).rejects.toThrow();
   });
 
+  test("keeps the operation key when its durable record cannot be removed", async () => {
+    const registry = create();
+    const request = input({ idempotencyKey: "retained-key" });
+    const { record } = await registry.accept(request, async () => ({ kind: "stale" }));
+    await registry.waitForCompletion(record.operationId);
+    const file = path.join(dir, `${record.operationId}.json`);
+    const displaced = `${file}.backup`;
+    await fs.rename(file, displaced);
+    await fs.mkdir(file);
+
+    await expect(registry.discard(record.operationId, record.profileId)).resolves.toBe(false);
+    const retry = vi.fn(async () => ({ kind: "accepted" }));
+    await expect(registry.accept(request, retry)).resolves.toMatchObject({ record, replayed: true });
+    expect(retry).not.toHaveBeenCalled();
+
+    await fs.rmdir(file);
+    await fs.rename(displaced, file);
+    await expect(registry.discard(record.operationId, record.profileId)).resolves.toBe(true);
+    const replacement = await registry.accept(request, retry);
+    expect(replacement.replayed).toBe(false);
+    await registry.waitForCompletion(replacement.record.operationId);
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   test("a running operation can be neither discarded nor removed", async () => {
     const registry = create();
     let release!: () => void;

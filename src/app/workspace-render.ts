@@ -298,6 +298,7 @@ export function buildWorkspaceCards({
       attentionTooltip,
       kind: workspace.kind || "terminal",
       workItems,
+      githubWorkItems: workspace.githubWorkItems,
       inlineWorkItems: jiraBranch,
       gitAvailable: !!gitSnapshot?.available,
       depth,

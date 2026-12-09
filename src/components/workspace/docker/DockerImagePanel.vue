@@ -121,7 +121,6 @@ async function doPull(): Promise<void> {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #141416;
 }
 
 .image-panel__toolbar {

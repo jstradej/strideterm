@@ -3151,3 +3151,40 @@ describe("GitLab state normalization", () => {
     });
   });
 });
+
+test("keeps scoped GitHub issue links across normalization and drops unsafe origins", () => {
+  const item = {
+    ref: { origin: "https://ghe.example", connectionId: "gh", issueId: "100", repository: "acme/widgets", number: 44 },
+    summary: "Handle expired sessions",
+    status: "open",
+  };
+  const workspace = normalizeWorkspace({
+    id: "worktree",
+    githubWorkItems: [
+      item,
+      item,
+      { ...item, ref: { ...item.ref, origin: "https://secret@ghe.example" } },
+      { ...item, ref: { ...item.ref, origin: "data:text/html,invalid" } },
+    ],
+  });
+  expect(workspace.githubWorkItems).toEqual([item]);
+  expect(normalizeWorkspace(JSON.parse(JSON.stringify(workspace))).githubWorkItems).toEqual([item]);
+});
+
+const quickfix = {
+  connectionId: "gh",
+  remoteUrl: "https://github.com/acme/empty.git",
+  baseBranch: "main",
+  branchName: "main",
+  parentWorkspaceId: "",
+};
+
+test("keeps the first-commit marker of a workspace started in an empty repository, and never adds one", () => {
+  expect(
+    normalizeWorkspace({ id: "a", name: "a", quickfix: { ...quickfix, initialCommit: true } }).quickfix,
+  ).toMatchObject({ initialCommit: true });
+  expect(normalizeWorkspace({ id: "b", name: "b", quickfix }).quickfix).not.toHaveProperty("initialCommit");
+  expect(
+    normalizeWorkspace({ id: "c", name: "c", quickfix: { ...quickfix, initialCommit: "yes" } }).quickfix,
+  ).not.toHaveProperty("initialCommit");
+});

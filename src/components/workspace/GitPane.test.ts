@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import GitPane from "./GitPane.vue";
 import { useAppStore } from "../../stores/app.js";
 import { useGitUiStore } from "../../stores/git-ui.js";
+import { useGitHubProjectsNavigation } from "../../stores/github-projects-navigation.js";
 import { useRemoteDetailsStore } from "../../stores/remote-details.js";
 import type { StatePayload, GitSnapshot } from "../../../electron/shared/types/state.js";
 
@@ -296,6 +297,76 @@ describe("GitPane repo picker", () => {
     expect(wrapper.find(".git-view__refresh-error").text()).toContain("disk unavailable");
     expect(wrapper.find(".git-view__refresh-error").text()).toContain("last available Git data");
     expect(wrapper.find(".git-view--loading").exists()).toBe(false);
+  });
+
+  test("passes the GitHub tracking remote repository and remote branch to the PR tab", async () => {
+    const workspaceId = "ws-github-tracking";
+    const wrapper = mountPane(workspaceId, [buildWorkspace({ id: workspaceId })]);
+    patchGitSnapshot(workspaceId, {
+      branch: "local-name",
+      upstream: "fork/remote-name",
+      remotes: {
+        origin: "https://github.com/acme/web.git",
+        fork: "git@github.com:contributor/web.git",
+        mirror: "https://other.example/acme/web.git",
+        duplicate: "https://github.com/Acme/Web.git",
+      },
+    });
+    await pickTab(wrapper, "Pull Request");
+    expect(wrapper.findComponent({ name: "GitPullRequestTab" }).props("githubTrackingSource")).toEqual({
+      repository: "contributor/web",
+      branch: "remote-name",
+    });
+    expect(wrapper.findComponent({ name: "GitPullRequestTab" }).props("githubSearchRepositories")).toEqual([
+      { value: "acme/web", label: "acme/web · origin" },
+      { value: "contributor/web", label: "contributor/web · fork" },
+    ]);
+    wrapper.unmount();
+  });
+
+  test("opens a saved Projects view in the matching profile with the tracking fork filter", async () => {
+    const workspaceId = "ws-github-project";
+    const wrapper = mountPane(workspaceId, [
+      buildWorkspace({ id: workspaceId }),
+      buildWorkspace({ id: "foreign-inbox", kind: "github", profileId: "profile-b" }),
+      buildWorkspace({ id: "project-inbox", kind: "github" }),
+    ]);
+    try {
+      const store = useAppStore();
+      const activate = vi.spyOn(store, "activateWorkspace").mockResolvedValue(undefined);
+      store.payload = {
+        ...store.payload,
+        github: {
+          connections: [
+            {
+              id: "gh",
+              profileId: "default",
+              hostUrl: "https://github.com",
+              projects: [{ projectId: "project-1", viewId: "view-2", title: "Work", viewName: "Roadmap" }],
+            },
+          ],
+        },
+      } as unknown as StatePayload;
+      patchGitSnapshot(workspaceId, {
+        upstream: "fork/feature",
+        remotes: { origin: "https://github.com/acme/web.git", fork: "git@github.com:contributor/web.git" },
+      });
+      await flushPromises();
+      const project = wrapper.findAll("button").find((button) => button.text() === "Roadmap");
+      expect(project).toBeDefined();
+      await project?.trigger("click");
+      await flushPromises();
+      expect(activate).toHaveBeenCalledExactlyOnceWith("project-inbox");
+      expect(useGitHubProjectsNavigation().request).toEqual({
+        workspaceId: "project-inbox",
+        connectionId: "gh",
+        projectId: "project-1",
+        viewId: "view-2",
+        repository: "contributor/web",
+      });
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   test("passes active-profile Jira routes into the PR surface", async () => {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
+import { reactive } from "vue";
 import QuickFixWizardDialog from "./QuickFixWizardDialog.vue";
 import { apiKey } from "../../types/keys.js";
 
@@ -70,6 +71,51 @@ describe("QuickFixWizardDialog — GitLab", () => {
       newBranchName: "fix/login",
     });
     expect(onCreate).toHaveBeenCalledWith({ ok: true });
+  });
+
+  test("an empty project starts its first commit on the default branch, with no base to pick", async () => {
+    const api = { ...gitlabApi(), gitlabQuickFixListBranches: vi.fn().mockResolvedValue({ branches: [] }) };
+    const wrapper = mountWizard({ provider: "gitlab", connections: [connection] }, api);
+    await flushPromises();
+    await wrapper
+      .findAll(".nb-item")
+      .find((b) => b.text().includes("acme/platform/web"))!
+      .trigger("click");
+    await flushPromises();
+
+    const empty = wrapper.get('[data-testid="qf-no-branches"]');
+    expect(empty.text()).toContain("acme/platform/web is empty");
+    expect(wrapper.find('input[placeholder="Search branches…"]').exists()).toBe(false);
+    const first = empty.get("input");
+    expect((first.element as HTMLInputElement).value).toBe("develop");
+    await first.setValue("main");
+    await wrapper
+      .findAll("button")
+      .find((b) => b.text() === "Create workspace")!
+      .trigger("click");
+    await flushPromises();
+    expect(api.gitlabQuickFixCreate).toHaveBeenCalledWith({
+      connectionId: "gl-1",
+      projectId: "4242",
+      projectPath: "acme/platform/web",
+      remoteUrl: "https://gitlab.example.com/acme/platform/web.git",
+      baseBranch: "main",
+      newBranchName: "main",
+      initialCommit: true,
+    });
+  });
+
+  test("a project whose branches could not be loaded is not treated as empty", async () => {
+    const api = { ...gitlabApi(), gitlabQuickFixListBranches: vi.fn().mockRejectedValue(new Error("403 Forbidden")) };
+    const wrapper = mountWizard({ provider: "gitlab", connections: [connection] }, api);
+    await flushPromises();
+    await wrapper
+      .findAll(".nb-item")
+      .find((b) => b.text().includes("acme/platform/web"))!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="qf-no-branches"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("403 Forbidden");
   });
 
   test("project search asks the server (debounced) and ignores a stale answer", async () => {
@@ -178,4 +224,257 @@ describe("QuickFixWizardDialog — other providers keep their own path", () => {
     expect(api.githubQuickFixListRepos).not.toHaveBeenCalled();
     expect(api.gitlabQuickFixListRepos).not.toHaveBeenCalled();
   });
+});
+
+test("sends the GitHub request as plain data even when the issue comes from reactive store state", async () => {
+  // Electron's IPC clones with the structured clone algorithm, which refuses a Vue proxy.
+  const ref = reactive({
+    connectionId: "gh",
+    issueId: "7",
+    number: 7,
+    repository: "acme/tracker",
+    origin: "https://ghe.example",
+  });
+  const githubQuickFixCreate = vi.fn().mockResolvedValue({});
+  const wrapper = mount(QuickFixWizardDialog, {
+    props: {
+      provider: "github",
+      connections: [{ id: "gh", hostUrl: ref.origin }],
+      gitHubIssue: reactive({ ref, summary: "Fix it", status: "open" }),
+    },
+    global: {
+      provide: {
+        [apiKey as symbol]: {
+          githubQuickFixListRepos: vi.fn().mockResolvedValue({
+            repositories: [
+              {
+                owner: "acme",
+                name: "tracker",
+                fullName: "acme/tracker",
+                defaultBranch: "main",
+                remoteUrl: "https://ghe.example/acme/tracker.git",
+              },
+            ],
+          }),
+          githubQuickFixListBranches: vi.fn().mockResolvedValue({ branches: ["main"] }),
+          githubQuickFixCreate,
+        },
+      },
+    },
+  });
+  try {
+    await flushPromises();
+    await wrapper
+      .findAll("button")
+      .find((value) => value.text() === "Create workspace")!
+      .trigger("click");
+    await flushPromises();
+    const sent = githubQuickFixCreate.mock.calls[0]![0];
+    expect(() => structuredClone(sent)).not.toThrow();
+    expect(sent.githubIssueRef).toEqual({ ...ref });
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+test("prefills a GitHub issue branch and confirms a different repository by choosing it", async () => {
+  const ref = {
+    connectionId: "gh",
+    issueId: "100",
+    number: 44,
+    repository: "acme/tracker",
+    origin: "https://ghe.example",
+  };
+  const repositories = [
+    {
+      owner: "acme",
+      name: "tracker",
+      fullName: "acme/tracker",
+      defaultBranch: "main",
+      remoteUrl: "https://ghe.example/acme/tracker.git",
+    },
+    {
+      owner: "acme",
+      name: "widgets",
+      fullName: "acme/widgets",
+      defaultBranch: "main",
+      remoteUrl: "https://ghe.example/acme/widgets.git",
+    },
+  ];
+  const githubQuickFixListRepos = vi.fn().mockResolvedValue({ repositories });
+  const githubQuickFixListBranches = vi.fn().mockResolvedValue({ branches: ["main"] });
+  const githubQuickFixCreate = vi.fn().mockResolvedValue({});
+  const openLinkedWorkspace = vi.fn().mockRejectedValue(new Error("This workspace is no longer linked to the issue."));
+  const wrapper = mount(QuickFixWizardDialog, {
+    props: {
+      provider: "github",
+      agentTemplates: [{ command: "codex", title: "Codex" }],
+      connections: [{ id: "gh", hostUrl: ref.origin }],
+      gitHubIssue: { ref, summary: "Handle expired sessions", status: "open" },
+      getLinkedWorkspaces: () => [{ id: "ws-44", name: "Existing checkout" }],
+      openLinkedWorkspace,
+    },
+    global: {
+      provide: { [apiKey as symbol]: { githubQuickFixListRepos, githubQuickFixListBranches, githubQuickFixCreate } },
+    },
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.get('[data-testid="qf-repository"]').text()).toContain("acme/tracker");
+    expect(wrapper.find(".qf-notice").exists()).toBe(false);
+    expect(wrapper.get<HTMLInputElement>(".qf-branch-name__suffix").element.value).toBe(
+      "issue-44-handle-expired-sessions",
+    );
+    const button = (label: string) => wrapper.findAll("button").find((value) => value.text() === label)!;
+    await button("Open Existing checkout").trigger("click");
+    await flushPromises();
+    expect(openLinkedWorkspace).toHaveBeenCalledExactlyOnceWith("ws-44");
+    expect(githubQuickFixCreate).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("This workspace is no longer linked to the issue.");
+    await button("Change…").trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((value) => value.text().includes("acme/widgets"))!
+      .trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="qf-repository"]').text()).toContain("acme/widgets");
+    expect(wrapper.get(".qf-notice").text()).toContain("Different repository than the issue");
+    expect(wrapper.get(".qf-notice").text()).toContain("The issue stays in acme/tracker");
+    // Choosing the repository with "Change…" is the confirmation; nothing else to tick.
+    expect(wrapper.get(".qf-notice").find('input[type="checkbox"]').exists()).toBe(false);
+    expect(button("Create workspace").attributes()).not.toHaveProperty("disabled");
+    await wrapper
+      .findAll("label")
+      .find((label) => label.text().includes("Save the issue title and description"))!
+      .get("input")
+      .setValue(true);
+    const agent = wrapper.get('button[aria-label="Agent for the new workspace"]');
+    expect(agent.text()).toBe("Create without an agent");
+    await agent.trigger("keydown", { key: "ArrowDown" });
+    await agent.trigger("keydown", { key: "ArrowDown" });
+    await agent.trigger("keydown", { key: "Enter" });
+    expect(wrapper.text()).toContain("Prompt sent on startup");
+    await button("Create workspace").trigger("click");
+    await flushPromises();
+    expect(githubQuickFixCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        githubIssueRef: ref,
+        storeGitHubIssueContext: true,
+        githubIssueAgent: "codex",
+        confirmDifferentRepository: true,
+        owner: "acme",
+        repo: "widgets",
+        baseBranch: "main",
+      }),
+    );
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+test("uses the verified PR account, target repository and target branch as checkout defaults", async () => {
+  const webUrl = "https://ghe.example/acme/widgets/pull/42";
+  const githubQuickFixListRepos = vi.fn().mockResolvedValue({
+    repositories: [
+      { owner: "acme", name: "widgets", fullName: "acme/widgets", defaultBranch: "main", remoteUrl: "remote" },
+    ],
+  });
+  const githubQuickFixListBranches = vi.fn().mockResolvedValue({ branches: ["main", "release"] });
+  const githubQuickFixCreate = vi.fn().mockResolvedValue({});
+  const wrapper = mount(QuickFixWizardDialog, {
+    props: {
+      provider: "github",
+      connections: [{ id: "other" }, { id: "gh", hostUrl: "https://ghe.example" }],
+      gitHubPullRequest: {
+        connectionId: "gh",
+        prKey: "gh:acme/widgets:42",
+        repository: "acme/widgets",
+        sourceRepository: "author/widgets",
+        number: 42,
+        title: "Handle expired sessions",
+        webUrl,
+        state: "open",
+        draft: false,
+        body: "",
+        sourceBranch: "feature",
+        targetBranch: "release",
+      },
+    },
+    global: {
+      provide: { [apiKey as symbol]: { githubQuickFixListRepos, githubQuickFixListBranches, githubQuickFixCreate } },
+    },
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.text()).toContain("author/widgets:feature");
+    expect(wrapper.get<HTMLInputElement>(".qf-branch-name__suffix").element.value).toBe(
+      "pr-42-handle-expired-sessions",
+    );
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Create workspace")!
+      .trigger("click");
+    expect(githubQuickFixCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        githubPullRequestSource: { connectionId: "gh", reference: webUrl },
+        connectionId: "gh",
+        owner: "acme",
+        repo: "widgets",
+        baseBranch: "release",
+      }),
+    );
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+test("requires explicit repository selection even when a project draft account has one repository", async () => {
+  const githubQuickFixListRepos = vi.fn().mockResolvedValue({
+    repositories: [
+      { owner: "acme", name: "widgets", fullName: "acme/widgets", defaultBranch: "main", remoteUrl: "remote" },
+    ],
+  });
+  const githubQuickFixListBranches = vi.fn().mockResolvedValue({ branches: ["main"] });
+  const githubQuickFixCreate = vi.fn().mockResolvedValue({});
+  const wrapper = mount(QuickFixWizardDialog, {
+    props: {
+      provider: "github",
+      connections: [{ id: "gh" }],
+      gitHubProjectDraft: {
+        connectionId: "gh",
+        origin: "https://github.com",
+        projectId: "project-1",
+        viewId: "view-1",
+        itemId: "card-1",
+        title: "Draft work",
+      },
+    },
+    global: {
+      provide: { [apiKey as symbol]: { githubQuickFixListRepos, githubQuickFixListBranches, githubQuickFixCreate } },
+    },
+  });
+  try {
+    await flushPromises();
+    expect(githubQuickFixListBranches).not.toHaveBeenCalled();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("acme/widgets"))!
+      .trigger("click");
+    await flushPromises();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Create workspace")!
+      .trigger("click");
+    expect(githubQuickFixCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        githubProjectDraftSource: { connectionId: "gh", projectId: "project-1", viewId: "view-1", itemId: "card-1" },
+        owner: "acme",
+        repo: "widgets",
+        baseBranch: "main",
+      }),
+    );
+  } finally {
+    wrapper.unmount();
+  }
 });

@@ -145,10 +145,20 @@
           Open terminal
         </button>
       </div>
+      <div v-if="pollingProblems.length" class="polling-problems dashboard-section" role="status">
+        <h3>Issue polling</h3>
+        <ul>
+          <li v-for="item in pollingProblems" :key="item.repository">
+            {{ item.message }}<template v-if="item.retryTime"> Retrying at {{ item.retryTime }}.</template>
+          </li>
+        </ul>
+      </div>
       <div v-if="pendingEvents.length" class="pending dashboard-section">
         <h3>Pending events</h3>
         <ul>
-          <li v-for="item in pendingEvents" :key="item.subject">{{ item.subject }} · {{ item.eventCount }}</li>
+          <li v-for="item in pendingEvents" :key="item.subject">
+            {{ item.label || item.subject }} · {{ item.eventCount }}
+          </li>
         </ul>
       </div>
       <section class="dashboard-section">
@@ -427,7 +437,9 @@ interface Summary {
   state: string;
   nextRunAt?: string | null;
   currentRun?: Run | null;
-  pending?: Array<{ subject: string; eventCount: number }> | number;
+  pending?: Array<{ subject: string; label?: string; eventCount: number }> | number;
+  /** Why an issue trigger is not firing: unreadable repositories and failing polls. */
+  issuePolling?: Array<{ repository: string; message: string; nextRetryAt?: string }>;
   lastRun?: Run | null;
 }
 const props = defineProps<{ workspaceId: string }>();
@@ -486,6 +498,18 @@ const disabledReason = computed(() => {
   };
   return reasons[definition.value?.disabledReason || ""] || definition.value?.disabledReason;
 });
+const pollingProblems = computed(() =>
+  (summary.value?.issuePolling || []).map((item) => {
+    const retry = item.nextRetryAt ? new Date(item.nextRetryAt) : undefined;
+    return {
+      ...item,
+      retryTime:
+        retry && Number.isFinite(retry.getTime())
+          ? retry.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "",
+    };
+  }),
+);
 const pendingEvents = computed(() => (Array.isArray(summary.value?.pending) ? summary.value.pending : []));
 const statusLabel = computed(
   () =>
@@ -1040,7 +1064,8 @@ dd {
   font-size: 12px;
   line-height: 1.5;
 }
-.pending ul {
+.pending ul,
+.polling-problems ul {
   display: grid;
   gap: 6px;
   margin: 12px 0 0;
@@ -1048,6 +1073,9 @@ dd {
   list-style: none;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.polling-problems li {
+  color: var(--warning, #d18616);
 }
 .current strong {
   font-size: 13px;

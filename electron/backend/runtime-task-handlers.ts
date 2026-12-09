@@ -99,6 +99,8 @@ export interface InternalTaskCreate {
   worktreeCreated?: boolean;
   /** Runtime-only Jira opt-in inherited from an automation parent. */
   jiraMcpEnabled?: boolean;
+  /** Runtime-only GitHub tools opt-in inherited from an automation parent. */
+  githubMcpEnabled?: boolean;
   automationParent?: { id: string; profileId: string; cwd: string; updatedAt: string };
   /** Runs once TASK.md is on disk and before the workspace is saved (e.g. source snapshots). */
   afterFilesWritten?: (workspace: { cwd: string; task: { taskId: string } }) => Promise<void>;
@@ -1473,6 +1475,9 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
           jiraMcpEnabled:
             internal?.jiraMcpEnabled === true ||
             (config.jiraMcpEnabled === true && Boolean(windowId) && !parseRemoteViewerId(windowId)),
+          githubMcpEnabled:
+            internal?.githubMcpEnabled === true ||
+            (config.githubMcpEnabled === true && Boolean(windowId) && !parseRemoteViewerId(windowId)),
           isolated: config.isolated === true,
           callerProfileId,
           reservedIds: internal?.reservedIds,

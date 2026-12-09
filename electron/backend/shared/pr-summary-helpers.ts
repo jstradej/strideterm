@@ -11,6 +11,7 @@ interface WorkspaceEntry {
 
 export interface GitSnapshot {
   branch?: string;
+  upstream?: string;
   remotes?: Record<string, string>;
   [key: string]: unknown;
 }

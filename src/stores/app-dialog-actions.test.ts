@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { createDialogActions, makeOpenConnectionDialog, makeOpenQuickFixWizard } from "./app-dialog-actions.js";
 import { resolveViewerProfileId } from "./app.js";
 import { useNotificationStore } from "./notifications.js";
+import type { GitHubIssue } from "../../electron/shared/github-issue.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApi = any;
@@ -33,6 +34,106 @@ function makeCtx(payloadValue: AnyApi) {
   } as AnyApi;
   return ctx;
 }
+
+describe("createDialogActions.openGitHubIssueDevelopment", () => {
+  it("reopens a linked GitHub issue workspace only while the link and account remain in scope", async () => {
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "win-a" } };
+    const account = { id: "gh", enabled: true, profileId: "profile-a", hostUrl: "https://ghe.example" };
+    const issue: GitHubIssue = {
+      provider: "github",
+      connectionId: "gh",
+      repository: "acme/renamed",
+      id: "100",
+      number: 44,
+      url: "https://ghe.example/acme/renamed/issues/44",
+      title: "Handle expired sessions",
+      state: "open",
+      updatedAt: "",
+    };
+    const pullRequest = {
+      prKey: "gh:acme/renamed:42",
+      repository: "acme/renamed",
+      number: 42,
+      pullRequestNodeId: "PR_42",
+      title: "Handle expired sessions",
+      body: "",
+      webUrl: "https://ghe.example/acme/renamed/pull/42",
+      state: "open" as const,
+      draft: false,
+      sourceBranch: "fix/session",
+      targetBranch: "main",
+    };
+    const linked = {
+      id: "ws-a",
+      name: "Existing checkout",
+      kind: "workspace",
+      profileId: "profile-a",
+      gitRoots: ["/a"],
+      quickfix: {
+        githubPullRequestSource: {
+          connectionId: "gh",
+          origin: account.hostUrl,
+          repository: "acme/original",
+          nodeId: pullRequest.pullRequestNodeId,
+          number: pullRequest.number,
+        },
+      },
+      githubWorkItems: [
+        {
+          ref: {
+            origin: account.hostUrl,
+            connectionId: "gh",
+            issueId: "100",
+            repository: "acme/original",
+            number: 44,
+          },
+          summary: issue.title,
+          status: "open",
+        },
+      ],
+    };
+    const payload = {
+      github: { connections: [account] },
+      appState: {
+        activeProfileId: "profile-b",
+        windowSlots: [{ id: "win-a", profileId: "profile-a", activeWorkspaceId: "ws-a" }],
+        settings: { integrations: { github: { connections: [account] } } },
+        workspaces: [linked, { ...linked, id: "ws-b", profileId: "profile-b" }],
+      },
+    };
+    const ctx = makeCtx(payload);
+    ctx.activateWorkspace = vi.fn().mockResolvedValue(undefined);
+    const actions = createDialogActions(ctx);
+    actions.openGitHubIssueDevelopment(issue);
+    const { getLinkedWorkspaces, openLinkedWorkspace } = ctx.overlayProps.value;
+    expect(getLinkedWorkspaces().map(({ id }: { id: string }) => id)).toEqual(["ws-a"]);
+    await expect(openLinkedWorkspace("ws-b")).rejects.toThrow("no longer linked");
+
+    ctx.payload.value = { ...payload, github: { connections: [{ ...account, hostUrl: "https://other.example" }] } };
+    expect(getLinkedWorkspaces()).toEqual([]);
+    await expect(openLinkedWorkspace("ws-a")).rejects.toThrow("no longer linked");
+    expect(ctx.activateWorkspace).not.toHaveBeenCalled();
+
+    ctx.payload.value = payload;
+    await openLinkedWorkspace("ws-a");
+    expect(ctx.activateWorkspace).toHaveBeenCalledExactlyOnceWith("ws-a");
+    expect(ctx.overlay.value).toBeNull();
+
+    actions.openGitHubPullRequestDevelopment(account.id, { ...pullRequest, pullRequestNodeId: "PR_different" });
+    expect(ctx.overlayProps.value.getLinkedWorkspaces()).toEqual([]);
+    actions.openGitHubPullRequestDevelopment(account.id, pullRequest);
+    const prOptions = ctx.overlayProps.value;
+    expect(prOptions.getLinkedWorkspaces().map(({ id }: { id: string }) => id)).toEqual(["ws-a"]);
+    await expect(prOptions.openLinkedWorkspace("ws-b")).rejects.toThrow("no longer linked");
+    ctx.payload.value = { ...payload, github: { connections: [{ ...account, accessDenied: true }] } };
+    expect(prOptions.getLinkedWorkspaces()).toEqual([]);
+    await expect(prOptions.openLinkedWorkspace("ws-a")).rejects.toThrow("no longer linked");
+    ctx.payload.value = payload;
+    await prOptions.openLinkedWorkspace("ws-a");
+    expect(ctx.activateWorkspace).toHaveBeenCalledTimes(2);
+    expect(ctx.overlay.value).toBeNull();
+  });
+});
 
 describe("createDialogActions.openProfilesDialog", () => {
   beforeEach(() => {
@@ -567,10 +668,11 @@ describe("createDialogActions profile-aware saves", () => {
       task: { description: "Do work", maxRounds: 10 },
       panels: [],
       jiraMcpEnabled: true,
+      githubMcpEnabled: true,
     });
 
     expect(createTaskWorkspace).toHaveBeenCalledWith(
-      expect.objectContaining({ parentWorkspaceId: "ws-clicked", jiraMcpEnabled: true }),
+      expect.objectContaining({ parentWorkspaceId: "ws-clicked", jiraMcpEnabled: true, githubMcpEnabled: true }),
     );
   });
 

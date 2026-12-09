@@ -356,3 +356,92 @@ html.native-keyboard-viewport #app {
 .disclosure-chevron--down.disclosure-chevron--open {
   transform: rotate(-90deg);
 }
+
+/* Opt-in <details class="disclosure">: the shared chevron in place of the
+   browser's triangle, in the muted 13px of a secondary control. Opt-in, not a
+   bare `details` rule, because trees (.review-tree-dir) draw their own
+   chevron. Child combinators so a nested disclosure keeps its own state. */
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure > summary::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  -webkit-mask: var(--disclosure-chevron) center / contain no-repeat;
+  mask: var(--disclosure-chevron) center / contain no-repeat;
+  transition: transform 120ms ease;
+}
+
+.disclosure[open] > summary {
+  margin-bottom: 6px;
+}
+
+.disclosure[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.disclosure > summary:hover {
+  color: var(--text);
+}
+
+/* Opt-in list without bullets or the browser indent: compact rows in the
+   muted meta style. --numbered keeps the numerals where the order is content
+   (job steps, a stack). */
+.plain-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.plain-list--numbered {
+  padding-left: 2.2em;
+  list-style: decimal;
+}
+
+/* Opt-in <label class="check-label"><input type="checkbox"> text</label>:
+   undoes the global field-label rules (grid label, `input { width: 100% }`,
+   uppercase `label span`) so the box sits on one line with its text. Also
+   works on a <span> wrapping the checkbox inside a field label. */
+.check-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+}
+
+.check-label > input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.check-label > span {
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  color: inherit;
+}

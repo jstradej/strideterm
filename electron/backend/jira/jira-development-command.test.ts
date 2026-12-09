@@ -67,3 +67,47 @@ describe("startJiraDevelopmentSchema model and effort", () => {
     );
   });
 });
+
+describe("startJiraDevelopmentSchema initialCommit", () => {
+  const withTarget = (extra: Record<string, unknown>) => ({
+    ...base,
+    agent: null,
+    target: { ...base.target, ...extra },
+  });
+
+  test("accepts only the literal true on every provider's target", () => {
+    expect(startJiraDevelopmentSchema.safeParse(withTarget({ initialCommit: true })).success).toBe(true);
+    expect(startJiraDevelopmentSchema.safeParse(withTarget({ initialCommit: false })).success).toBe(false);
+    expect(
+      startJiraDevelopmentSchema.safeParse({
+        ...base,
+        agent: null,
+        target: {
+          provider: "gitlab",
+          connectionId: "g",
+          projectId: "7",
+          projectPath: "a/b",
+          baseBranch: "main",
+          newBranchName: "main",
+          initialCommit: true,
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      startJiraDevelopmentSchema.safeParse({
+        ...base,
+        agent: null,
+        target: {
+          provider: "azure",
+          connectionId: "g",
+          projectName: "p",
+          repositoryId: "r",
+          repositoryName: "r",
+          baseBranch: "main",
+          newBranchName: "main",
+          initialCommit: true,
+        },
+      }).success,
+    ).toBe(true);
+  });
+});

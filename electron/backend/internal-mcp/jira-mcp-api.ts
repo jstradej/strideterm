@@ -332,43 +332,13 @@ export function createJiraInternalMcpApi(options: JiraMcpApiOptions): JiraIntern
         await authorizeIssue(scope, input.connectionId, input.issueId);
         if (!(downloaded.bytes instanceof Uint8Array) || downloaded.bytes.byteLength > maxAttachmentBytes)
           throw new InternalMcpError("file_not_accessible", "The attachment exceeds the allowed size.");
-        await withAttachmentLock(actualRoot, attachmentLocks, async () => {
-          const limits = folderLimits();
-          if (downloaded.bytes.byteLength > limits.maxBytes)
-            throw new InternalMcpError(
-              "file_not_accessible",
-              `The attachment is larger than the ${Math.round(limits.maxBytes / (1024 * 1024))} MB agent attachment folder limit. Raise it in Settings → Jira → Agent attachment folder.`,
-            );
-          const files: Array<{ name: string; size: number; mtimeMs: number }> = [];
-          for (const name of await readdir(actualRoot)) {
-            const info = await lstat(path.join(actualRoot, name)).catch(() => null);
-            if (info?.isFile()) files.push({ name, size: info.size, mtimeMs: info.mtimeMs });
-          }
-          const existing = await lstat(target)
-            .then(() => true)
-            .catch((error: NodeJS.ErrnoException) => {
-              if (error.code === "ENOENT") return false;
-              throw error;
-            });
-          if (existing) throw new InternalMcpError("file_not_accessible", "The attachment target already exists.");
-          let totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-          files.sort((left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name));
-          while (
-            files.length > 0 &&
-            (files.length >= limits.maxFiles || totalBytes + downloaded.bytes.byteLength > limits.maxBytes)
-          ) {
-            const oldest = files.shift()!;
-            await unlink(path.join(actualRoot, oldest.name)).catch((error: NodeJS.ErrnoException) => {
-              if (error.code !== "ENOENT") throw error;
-            });
-            totalBytes -= oldest.size;
-          }
-          const handle = await open(target, "wx", 0o600);
-          try {
-            await handle.writeFile(downloaded.bytes);
-          } finally {
-            await handle.close();
-          }
+        await writeManagedAttachment({
+          root: actualRoot,
+          target,
+          bytes: downloaded.bytes,
+          limits: folderLimits(),
+          locks: attachmentLocks,
+          limitHint: "Raise it in Settings → Jira → Agent attachment folder.",
         });
         return jiraMcpAttachmentDtoSchema.parse({
           fileName,
@@ -407,6 +377,55 @@ export function createJiraInternalMcpApi(options: JiraMcpApiOptions): JiraIntern
   };
 }
 
+/**
+ * Writes one downloaded attachment into a managed folder under the folder limits (oldest files make room first).
+ * Shared by the Jira and GitHub tools; the target must be a new file directly inside `root`.
+ */
+export async function writeManagedAttachment(input: {
+  root: string;
+  target: string;
+  bytes: Uint8Array;
+  limits: { maxFiles: number; maxBytes: number };
+  locks: Map<string, Promise<void>>;
+  limitHint: string;
+}): Promise<void> {
+  const { root, target, bytes, limits, locks } = input;
+  await withAttachmentLock(root, locks, async () => {
+    if (bytes.byteLength > limits.maxBytes)
+      throw new InternalMcpError(
+        "file_not_accessible",
+        `The attachment is larger than the ${Math.round(limits.maxBytes / (1024 * 1024))} MB agent attachment folder limit. ${input.limitHint}`,
+      );
+    const files: Array<{ name: string; size: number; mtimeMs: number }> = [];
+    for (const name of await readdir(root)) {
+      const info = await lstat(path.join(root, name)).catch(() => null);
+      if (info?.isFile()) files.push({ name, size: info.size, mtimeMs: info.mtimeMs });
+    }
+    const existing = await lstat(target)
+      .then(() => true)
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+    if (existing) throw new InternalMcpError("file_not_accessible", "The attachment target already exists.");
+    let totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+    files.sort((left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name));
+    while (files.length > 0 && (files.length >= limits.maxFiles || totalBytes + bytes.byteLength > limits.maxBytes)) {
+      const oldest = files.shift()!;
+      await unlink(path.join(root, oldest.name)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      totalBytes -= oldest.size;
+    }
+    const handle = await open(target, "wx", 0o600);
+    try {
+      await handle.writeFile(bytes);
+    } finally {
+      await handle.close();
+    }
+  });
+}
+
 async function withAttachmentLock<T>(
   root: string,
   locks: Map<string, Promise<void>>,
@@ -428,9 +447,10 @@ async function withAttachmentLock<T>(
   }
 }
 
-async function attachmentDirectory(
+export async function attachmentDirectory(
   scope: InternalMcpScope,
   managedDataRoot: (scope: InternalMcpScope) => Promise<string>,
+  folder = "jira-attachments",
 ): Promise<string> {
   if (
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(scope.profileId) ||
@@ -441,7 +461,7 @@ async function attachmentDirectory(
   await mkdir(configuredRoot, { recursive: true });
   const base = await realpath(configuredRoot);
   let parent = base;
-  for (const segment of [scope.profileId, scope.workspaceId, "jira-attachments"]) {
+  for (const segment of [scope.profileId, scope.workspaceId, folder]) {
     const child = path.join(parent, segment);
     await mkdir(child).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST") throw error;

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseAgentCommand, SSH_MCP_CAPABILITY_ENV, SSH_MCP_URL_ENV } from "../shared/agent-ssh.js";
 import {
   INTERNAL_MCP_CAPABILITY_ENV,
+  INTERNAL_MCP_GITHUB_ENABLED_ENV,
   INTERNAL_MCP_JIRA_ENABLED_ENV,
   INTERNAL_MCP_SERVER_NAME,
   INTERNAL_MCP_TASKS_ENABLED_ENV,
@@ -64,6 +65,7 @@ function grantMcpInstalls({ sshMcp, internalMcp }: GrantMcpServers): AgentMcpIns
               INTERNAL_MCP_CAPABILITY_ENV,
               INTERNAL_MCP_TASKS_ENABLED_ENV,
               INTERNAL_MCP_JIRA_ENABLED_ENV,
+              INTERNAL_MCP_GITHUB_ENABLED_ENV,
               ...(internalMcp.forwardEnv || []),
             ],
           },
@@ -171,6 +173,13 @@ interface BuildLaunchInput extends GrantMcpServers {
    * first message. Without it a draft-only review is the automation's non-interactive one-shot run.
    */
   interactiveReview?: boolean;
+  /**
+   * A development agent an unattended automation run started: the CLI's non-interactive mode (`-p`, `exec`, `run`),
+   * with the template's own arguments and every granted MCP tool, and the prompt as its only turn. Nothing is
+   * pre-approved: no folder-trust answer is written and no Enter is sent, so what the template does not permit
+   * fails visibly in the run instead of waiting for somebody who is not there.
+   */
+  unattendedRun?: boolean;
   /** Where Gemini's per-launch settings file goes; its MCP servers are configured there and nowhere else. */
   geminiSettingsPath?: string;
   /** Claude only: the session plugin holding the project's skills at the review's merge base. */
@@ -537,6 +546,7 @@ function buildClaudeLaunch({
   initialPrompt,
   draftOnlyReview,
   interactiveReview,
+  unattendedRun,
   projectSkillsDir,
   ...grants
 }: BuildLaunchInput): AgentLaunch {
@@ -544,6 +554,7 @@ function buildClaudeLaunch({
   const mcp = buildMcpServerSpec({ context, processInfo, draftOnlyReview });
   const platform = processInfo?.platform || process.platform;
   const automaticReview = Boolean(initialPrompt?.trim() && draftOnlyReview && !interactiveReview);
+  const oneShot = Boolean(initialPrompt?.trim() && unattendedRun && !draftOnlyReview);
   const args = automaticReview
     ? buildBasicReviewAgentPolicy("claude", inheritedPanelArgs(panel)).args
     : [...inheritedPanelArgs(panel)];
@@ -573,7 +584,7 @@ function buildClaudeLaunch({
       Object.keys(grants.reviewGitEnv || {}).length > 0,
     ),
   );
-  if (automaticReview) args.push("-p", initialPrompt!.trim());
+  if (automaticReview || oneShot) args.push("-p", initialPrompt!.trim());
   else if (initialPrompt?.trim()) args.push(initialPrompt.trim());
 
   return finishLaunch({
@@ -600,6 +611,7 @@ function buildCodexLaunch({
   initialPrompt,
   draftOnlyReview,
   interactiveReview,
+  unattendedRun,
   codexNoDaemon,
   ...grants
 }: BuildLaunchInput): AgentLaunch {
@@ -607,6 +619,7 @@ function buildCodexLaunch({
   const mcp = buildMcpServerSpec({ context, processInfo, draftOnlyReview });
   const platform = processInfo?.platform || process.platform;
   const automaticReview = Boolean(initialPrompt?.trim() && draftOnlyReview && !interactiveReview);
+  const oneShot = Boolean(initialPrompt?.trim() && unattendedRun && !draftOnlyReview);
   const args = automaticReview
     ? buildBasicReviewAgentPolicy("codex", inheritedPanelArgs(panel)).args
     : [...inheritedPanelArgs(panel)];
@@ -615,14 +628,14 @@ function buildCodexLaunch({
     args.unshift("-s");
   }
   if (!automaticReview) pushWorkspaceScope(args, workspace?.cwd);
-  if (codexNoDaemon && !automaticReview) args.unshift(CODEX_NO_DAEMON_FLAG);
-  if (automaticReview) args.push("exec");
+  if (codexNoDaemon && !automaticReview && !oneShot) args.unshift(CODEX_NO_DAEMON_FLAG);
+  if (automaticReview || oneShot) args.push("exec");
   // Codex starts MCP servers with a scrubbed environment: the per-tab Git capability
   // variables are forwarded from the tab's PTY by name (the values never appear on the
   // command line); the spec's constant env goes by value.
   args.push(...codexMcpServerConfig("review", mcp, [REVIEW_GIT_URL_ENV, REVIEW_GIT_CAPABILITY_ENV]));
   pushCodexMcpInstalls(args, installs);
-  if (automaticReview) args.push(initialPrompt!.trim());
+  if (automaticReview || oneShot) args.push(initialPrompt!.trim());
   else if (initialPrompt?.trim()) args.push(initialPrompt.trim());
 
   return finishLaunch({
@@ -669,11 +682,13 @@ function buildCopilotLaunch({
   initialPrompt,
   draftOnlyReview,
   interactiveReview,
+  unattendedRun,
 }: BuildLaunchInput): AgentLaunch {
   const installs = grantMcpInstalls({ internalMcp });
   const mcp = buildMcpServerSpec({ context, processInfo, draftOnlyReview });
   const platform = processInfo?.platform || process.platform;
   const automaticReview = Boolean(initialPrompt?.trim() && draftOnlyReview && !interactiveReview);
+  const oneShot = Boolean(initialPrompt?.trim() && unattendedRun && !draftOnlyReview);
   const policy = automaticReview ? buildBasicReviewAgentPolicy("copilot", inheritedPanelArgs(panel)) : null;
   const args = policy ? [...policy.args] : [...inheritedPanelArgs(panel)];
   if (
@@ -721,7 +736,8 @@ function buildCopilotLaunch({
     args.push("--no-custom-instructions", "-p", initialPrompt!.trim());
   } else {
     args.push("--add-dir", String(workspace?.cwd || ""));
-    if (initialPrompt?.trim()) args.push("-i", initialPrompt.trim());
+    if (oneShot) args.push("-p", initialPrompt!.trim());
+    else if (initialPrompt?.trim()) args.push("-i", initialPrompt.trim());
   }
 
   return finishLaunch({
@@ -748,11 +764,13 @@ function buildOpencodeLaunch({
   initialPrompt,
   draftOnlyReview,
   interactiveReview,
+  unattendedRun,
 }: BuildLaunchInput): AgentLaunch {
   const installs = grantMcpInstalls({ internalMcp });
   const mcp = buildMcpServerSpec({ context, processInfo, draftOnlyReview });
   const platform = processInfo?.platform || process.platform;
   const automaticReview = Boolean(initialPrompt?.trim() && draftOnlyReview && !interactiveReview);
+  const oneShot = Boolean(initialPrompt?.trim() && unattendedRun && !draftOnlyReview);
   const policy = automaticReview ? buildBasicReviewAgentPolicy("opencode", inheritedPanelArgs(panel)) : null;
   const args = policy ? [...policy.args] : [...inheritedPanelArgs(panel)];
   // --yolo is a real flag but `hidden: true`, so it does NOT show up in
@@ -762,7 +780,7 @@ function buildOpencodeLaunch({
   // its yargs parser is strict (an unknown flag exits 1 with the help screen),
   // and --yolo starts the TUI normally.
   // A user's review keeps exactly the template's arguments: auto-approval inside a PR checkout only if they chose it.
-  if (!automaticReview && !interactiveReview && !args.includes("--yolo")) {
+  if (!automaticReview && !interactiveReview && !oneShot && !args.includes("--yolo")) {
     args.unshift("--yolo");
   }
 
@@ -804,7 +822,7 @@ function buildOpencodeLaunch({
     ...(internalMcpEnv || {}),
     OPENCODE_CONFIG_CONTENT: configContent,
   };
-  if (automaticReview) args.push("run", initialPrompt!.trim());
+  if (automaticReview || oneShot) args.push("run", initialPrompt!.trim());
   else if (initialPrompt?.trim()) args.push("--prompt", initialPrompt.trim());
 
   return finishLaunch({
@@ -838,6 +856,7 @@ function buildGeminiLaunch({
   reviewGitEnv,
   internalMcp,
   initialPrompt,
+  unattendedRun,
   geminiSettingsPath,
 }: BuildLaunchInput): AgentLaunch {
   if (!geminiSettingsPath) throw new Error("The Gemini MCP launch is missing its settings file path.");
@@ -845,7 +864,7 @@ function buildGeminiLaunch({
   const mcp = buildMcpServerSpec({ context, processInfo });
   const platform = processInfo?.platform || process.platform;
   const args = [...inheritedPanelArgs(panel)];
-  if (initialPrompt?.trim()) args.push("-i", initialPrompt.trim());
+  if (initialPrompt?.trim()) args.push(unattendedRun ? "-p" : "-i", initialPrompt.trim());
   // Gemini starts a server with the tab's environment plus the `env` its settings name, expanding ${VAR} from the tab:
   // the per-tab Git capability and the grants are named here by variable, never written into the file.
   const settings = geminiSettingsFile(geminiSettingsPath, [
@@ -920,6 +939,7 @@ export function buildReviewAgentLaunch({
   initialPrompt,
   draftOnlyReview,
   interactiveReview,
+  unattendedRun,
   geminiSettingsPath,
   projectSkillsDir,
 }: BuildLaunchInput): AgentLaunch | null {
@@ -940,6 +960,7 @@ export function buildReviewAgentLaunch({
       initialPrompt,
       draftOnlyReview,
       interactiveReview,
+      unattendedRun,
       projectSkillsDir,
     });
   }
@@ -955,6 +976,7 @@ export function buildReviewAgentLaunch({
       initialPrompt,
       draftOnlyReview,
       interactiveReview,
+      unattendedRun,
     });
   }
   if (agent === "copilot") {
@@ -969,6 +991,7 @@ export function buildReviewAgentLaunch({
       initialPrompt,
       draftOnlyReview,
       interactiveReview,
+      unattendedRun,
     });
   }
   if (agent === "opencode") {
@@ -983,6 +1006,7 @@ export function buildReviewAgentLaunch({
       initialPrompt,
       draftOnlyReview,
       interactiveReview,
+      unattendedRun,
     });
   }
   if (agent === "gemini" && !draftOnlyReview) {
@@ -995,6 +1019,7 @@ export function buildReviewAgentLaunch({
       reviewGitEnv,
       internalMcp,
       initialPrompt,
+      unattendedRun,
       geminiSettingsPath,
     });
   }
@@ -1073,6 +1098,7 @@ export function buildAgentMcpLaunch({
   internalMcpEnv,
   codexNoDaemon,
   initialPrompt,
+  unattendedRun,
   geminiSettingsPath,
 }: GrantMcpServers & {
   workspace?: { cwd?: string };
@@ -1083,6 +1109,8 @@ export function buildAgentMcpLaunch({
   internalMcpEnv?: Record<string, string>;
   /** First message of an interactive session a backend action started; the session stays interactive. */
   initialPrompt?: string;
+  /** Run the prompt as the agent's only turn in its non-interactive mode (see BuildLaunchInput). */
+  unattendedRun?: boolean;
   /** Where Gemini's per-launch settings file goes (required for a Gemini tab with MCP tools). */
   geminiSettingsPath?: string;
 }): AgentLaunch | null {
@@ -1095,15 +1123,18 @@ export function buildAgentMcpLaunch({
   const prompt = initialPrompt?.trim() || "";
   // Claude's --mcp-config takes several values, so a prompt after it would be read as one more config: the prompt
   // goes first (its CLI accepts options after the prompt). The others take it last, like the review launch.
-  if (prompt && parsed.provider === "claude") args.unshift(prompt);
+  if (prompt && parsed.provider === "claude") args.unshift(...(unattendedRun ? ["-p", prompt] : [prompt]));
   let envOnEveryPlatform = false;
   let files: AgentLaunch["files"];
+  const codexOneShot = Boolean(prompt && unattendedRun && parsed.provider === "codex");
   if (!installs.length) {
-    if (parsed.provider === "codex" && codexNoDaemon) args.unshift(CODEX_NO_DAEMON_FLAG);
+    if (parsed.provider === "codex" && codexNoDaemon && !codexOneShot) args.unshift(CODEX_NO_DAEMON_FLAG);
+    if (codexOneShot) args.push("exec");
   } else if (parsed.provider === "claude") {
     appendClaudeMcpServers(args, claudeMcpServerEntries(installs));
   } else if (parsed.provider === "codex") {
-    if (codexNoDaemon) args.unshift(CODEX_NO_DAEMON_FLAG);
+    if (codexNoDaemon && !codexOneShot) args.unshift(CODEX_NO_DAEMON_FLAG);
+    if (codexOneShot) args.push("exec");
     pushCodexMcpInstalls(args, installs);
   } else {
     if (sshMcp) throw new Error("SSH tools are available only for Claude Code and Codex tabs.");
@@ -1149,9 +1180,10 @@ export function buildAgentMcpLaunch({
     }
   }
   if (prompt && parsed.provider === "codex") args.push(prompt);
-  else if (prompt && parsed.provider === "copilot") args.push("-i", prompt);
-  else if (prompt && parsed.provider === "opencode") args.push("--prompt", prompt);
-  else if (prompt && parsed.provider === "gemini") args.push("-i", prompt);
+  else if (prompt && parsed.provider === "copilot") args.push(unattendedRun ? "-p" : "-i", prompt);
+  else if (prompt && parsed.provider === "opencode")
+    args.push(...(unattendedRun ? ["run", prompt] : ["--prompt", prompt]));
+  else if (prompt && parsed.provider === "gemini") args.push(unattendedRun ? "-p" : "-i", prompt);
 
   const explicitPath = /[\\/]/u.test(parsed.executable);
   if (explicitPath) {

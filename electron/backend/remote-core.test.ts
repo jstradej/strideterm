@@ -23,6 +23,46 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test casts over the intentionally-loose slim-core shapes
 type Rec = Record<string, any>;
 
+test("projects only verified checkout roots for connected-profile sidebar PRs", () => {
+  const payload = fullPayload() as Rec;
+  const origin = "https://ghe.example";
+  const link = {
+    connectionId: "gh",
+    origin,
+    repository: "acme/widgets",
+    number: 44,
+    rootPath: "/checkout",
+    sourceRepository: "contributor/widgets",
+    sourceBranch: "feature",
+    targetBranch: "main",
+    draft: false,
+    state: "open",
+  };
+  const relevantSnapshot = {
+    available: true,
+    rootPath: link.rootPath,
+    upstream: "fork/feature",
+    remotes: { fork: `${origin}/contributor/widgets.git`, upstream: `${origin}/acme/widgets.git` },
+  };
+  payload.appState.workspaces[0].githubPullRequestLinks = [link];
+  payload.appState.workspaces[1].githubPullRequestLinks = [link];
+  payload.git.workspaces.ws1 = {
+    primaryRoot: "/other",
+    roots: { "/checkout": relevantSnapshot, "/other": { ...relevantSnapshot, rootPath: "/other" } },
+  };
+  const core = buildRemoteCore(payload, { profileId: "p1" });
+  expect(core.gitSummaries.ws1.verifiedGitHubPullRequestRoots).toEqual(["/checkout"]);
+  expect(core.gitSummaries.ws1).not.toHaveProperty("remotes");
+  expect(core.gitSummaries).not.toHaveProperty("ws2");
+
+  payload.appState.workspaces[0].githubPullRequestLinks = [{ ...link, requiresVerification: true }];
+  expect(buildRemoteCore(payload, { profileId: "p1" }).gitSummaries.ws1.verifiedGitHubPullRequestRoots).toBeUndefined();
+
+  payload.appState.workspaces[0].githubPullRequestLinks = [link];
+  relevantSnapshot.upstream = "fork/another-feature";
+  expect(buildRemoteCore(payload, { profileId: "p1" }).gitSummaries.ws1.verifiedGitHubPullRequestRoots).toBeUndefined();
+});
+
 // A full desktop-shaped payload composed for a remote client on profile "p1".
 function fullPayload() {
   return {
@@ -1064,6 +1104,81 @@ describe("resourceRevision", () => {
     expect(after).not.toBe(before);
   });
 
+  test("invalidates GitHub detail when the same conversation becomes incomplete", () => {
+    const payload = fullPayload();
+    const prKey = "github:pr-conversation";
+    const resource = `github-pr:${prKey}`;
+    const detail: Rec = {
+      prKey,
+      profileId: "p1",
+      connectionId: "gh1",
+      issueComments: [{ id: 501, body: "Same comment" }],
+    };
+    (payload.github as Rec).pullRequests = { [prKey]: detail };
+
+    const complete = resourceRevision(payload, resource);
+    detail.githubIssueCommentsPartial = true;
+    const partial = buildResourceDetail(payload, "p1", resource);
+    expect(partial?.revision).not.toBe(complete);
+    expect(partial?.data).toMatchObject({ githubIssueCommentsPartial: true });
+    detail.githubIssueCommentsPartial = false;
+    expect(resourceRevision(payload, resource)).toBe(complete);
+  });
+
+  test("invalidates GitHub detail when thread capabilities change without new comments", () => {
+    const payload = fullPayload();
+    const prKey = "github:pr-thread";
+    const resource = `github-pr:${prKey}`;
+    const thread: Rec = {
+      id: 8,
+      status: "active",
+      githubThreadId: "thread-node",
+      viewerCanResolve: true,
+      viewerCanUnresolve: false,
+      comments: [{ id: 8, body: "Same comment" }],
+    };
+    const detail: Rec = { prKey, profileId: "p1", connectionId: "gh1", threads: [thread] };
+    (payload.github as Rec).pullRequests = { [prKey]: detail };
+
+    const enabled = resourceRevision(payload, resource);
+    thread.viewerCanResolve = false;
+    const restricted = resourceRevision(payload, resource);
+    expect(restricted).not.toBe(enabled);
+    thread.status = "unknown";
+    thread.githubThreadId = null;
+    thread.viewerCanResolve = null;
+    detail.githubThreadsPartial = true;
+    const partial = buildResourceDetail(payload, "p1", resource);
+    expect(partial?.revision).not.toBe(restricted);
+    expect(partial?.data).toMatchObject({
+      githubThreadsPartial: true,
+      threads: [{ status: "unknown", githubThreadId: null }],
+    });
+  });
+
+  test("invalidates GitHub inbox and PR resources when only the connection revision changes", () => {
+    const payload = fullPayload();
+    const account = { id: "gh1", profileId: "p1", connectionScopeRevision: 1, accessDenied: false };
+    const prKey = "gh1:acme/widgets:42";
+    const resource = `github-pr:${prKey}`;
+    const github = payload.github as Rec;
+    github.connections = [account];
+    github.pullRequests = { [prKey]: { prKey, profileId: "p1", connectionId: "gh1" } };
+    const first = buildResourceDetail(payload, "p1", resource);
+    const inboxRevision = resourceRevision(payload, "github-inbox");
+    expect(first?.data).toMatchObject({ connectionScopeRevision: 1 });
+
+    account.connectionScopeRevision++;
+    expect(resourceRevision(payload, "github-inbox")).not.toBe(inboxRevision);
+    const second = buildResourceDetail(payload, "p1", resource);
+    expect(second?.revision).not.toBe(first?.revision);
+    expect(second?.data).toMatchObject({ connectionScopeRevision: 2 });
+
+    account.accessDenied = true;
+    expect(resourceRevision(payload, resource)).toBe("");
+    expect(buildResourceDetail(payload, "p1", resource)).toBeNull();
+  });
+
   test("an absent provider PR yields an empty revision (no crash)", () => {
     expect(resourceRevision(fullPayload(), "azure-pr:azure:missing")).toBe("");
   });
@@ -1177,7 +1292,8 @@ describe.each(REVIEW_PROVIDER_IDS)("remote core wiring for review provider %s", 
     const p = payload();
     expect(buildResourceDetail(p, "p1", info.inboxResourceKey)?.resource).toBe(info.inboxResourceKey);
     expect(buildResourceDetail(p, "p1", `${info.prResourcePrefix}c1:7:1`)?.revision).not.toBe("");
-    expect(buildCoreRevisions(p, null)[info.inboxResourceKey]).toBe("2026-12-07T10:00:00Z|2,0,0,0");
+    // GitHub appends its connections' scope revisions, so a token or access change also invalidates the cache.
+    expect(buildCoreRevisions(p, null)[info.inboxResourceKey]?.startsWith("2026-12-07T10:00:00Z|2,0,0,0")).toBe(true);
   });
 
   test("the PR detail is authorised by the PR's profile only", () => {

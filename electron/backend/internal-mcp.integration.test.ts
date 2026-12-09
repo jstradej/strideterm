@@ -9,6 +9,7 @@ import { InternalMcpError } from "./internal-mcp/errors.js";
 import { createInternalMcpStdioHandlers, readInternalMcpStdioConfig } from "./internal-mcp/internal-mcp-stdio.js";
 import {
   INTERNAL_MCP_CAPABILITY_ENV,
+  INTERNAL_MCP_GITHUB_ENABLED_ENV,
   INTERNAL_MCP_JIRA_ENABLED_ENV,
   INTERNAL_MCP_TASKS_ENABLED_ENV,
   INTERNAL_MCP_URL_ENV,
@@ -227,6 +228,63 @@ describe("internal MCP stdio end-to-end", () => {
     expect(forged.status).toBe(403);
   });
 
+  test("GitHub-only discovery exposes the GitHub tools and operation_get, and a call reaches the API with the grant", async () => {
+    const execute = vi.fn(async () => ({ connections: [] }));
+    const broker = createInternalMcpBroker({
+      service: createService() as never,
+      github: { execute, operationGet: () => null },
+      isGrantLive: () => true,
+    });
+    await broker.start();
+    cleanups.push(() => broker.close());
+    const grant = broker.mintGrant({ ...context, tasksEnabled: false, jiraEnabled: false, githubEnabled: true });
+    const client = await connect({
+      [INTERNAL_MCP_URL_ENV]: grant.url,
+      [INTERNAL_MCP_CAPABILITY_ENV]: grant.capability,
+      [INTERNAL_MCP_TASKS_ENABLED_ENV]: "0",
+      [INTERNAL_MCP_JIRA_ENABLED_ENV]: "0",
+      [INTERNAL_MCP_GITHUB_ENABLED_ENV]: "1",
+    });
+    const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
+    expect(names.filter((name) => name.startsWith("github_"))).toHaveLength(25);
+    expect(names).toContain("github_start_development");
+    expect(names).toContain("operation_get");
+    expect(
+      names.some((name) => name.startsWith("jira_") || name.startsWith("task_") || name.startsWith("companion_")),
+    ).toBe(false);
+    const result = toolText(await client.callTool({ name: "github_list_connections", arguments: {} }));
+    expect(result.isError).toBe(false);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({ profileId: "profile-a", workspaceId: "parent", githubEnabled: true }),
+      { operation: "github_list_connections", input: {} },
+      expect.any(Function),
+    );
+    const widening = toolText(
+      await client.callTool({
+        name: "github_comment_issue",
+        arguments: { repository: "acme/widgets", number: 1, body: "x", profileId: "other" },
+      }),
+    );
+    // the tool layer drops fields the schema does not declare, so a scope the agent invents never reaches the API
+    expect(widening.isError).toBe(false);
+    expect(JSON.stringify(execute.mock.calls.at(-1))).not.toContain("other");
+  });
+
+  test("tools-only discovery omits the GitHub tools and the broker refuses forged GitHub operations", async () => {
+    const { grant } = await startBroker(createService(), () => true, { tasksEnabled: true, jiraEnabled: false });
+    const client = await connect({
+      [INTERNAL_MCP_URL_ENV]: grant.url,
+      [INTERNAL_MCP_CAPABILITY_ENV]: grant.capability,
+    });
+    expect((await client.listTools()).tools.some((tool) => tool.name.startsWith("github_"))).toBe(false);
+    const forged = await fetch(grant.url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${grant.capability}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ operation: "github_list_connections", input: {} }),
+    });
+    expect(forged.status).toBe(403);
+  });
+
   test("a broker refusal reaches the agent as a stable error code, not a crash", async () => {
     const { grant } = await startBroker();
     const client = await connect({
@@ -366,6 +424,7 @@ describe("internal MCP connection environment", () => {
       capability,
       tasksEnabled: false,
       jiraEnabled: true,
+      githubEnabled: false,
     });
     for (const bad of [
       "https://127.0.0.1:4010/internal-mcp",

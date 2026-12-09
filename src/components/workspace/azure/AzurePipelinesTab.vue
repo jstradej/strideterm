@@ -101,7 +101,7 @@
               :title="
                 row.queueStatus === 'disabled'
                   ? 'Disabled — queueing is turned off for this pipeline in Azure DevOps.'
-                  : 'Re-run this pipeline — opens a dialog pre-filled with the chosen run.'
+                  : 'Rerun this pipeline — opens a dialog pre-filled with the chosen run.'
               "
               @click.stop="onRerun({ pipeline: row, run: { id: row.lastRun.id } })"
             >

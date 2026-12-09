@@ -23,3 +23,38 @@ export function parseRemoteViewerId(viewerId: string | undefined | null): string
   const sessionId = viewerId.slice(REMOTE_VIEWER_PREFIX.length);
   return sessionId || null;
 }
+
+/**
+ * The viewer an agent's internal MCP tool calls act as: a desktop-class caller bound to the profile of the agent
+ * tab (the session) the grant was minted for. It is never a remote viewer, so the desktop-only handlers accept it,
+ * and it resolves to nothing once that session is gone.
+ */
+export const AGENT_VIEWER_PREFIX = "agent:";
+
+export function agentViewerId(sessionId: string): string {
+  return `${AGENT_VIEWER_PREFIX}${sessionId}`;
+}
+
+/** Returns the session id when `viewerId` is an agent viewer id, else null. */
+export function parseAgentViewerId(viewerId: string | undefined | null): string | null {
+  if (!viewerId || !viewerId.startsWith(AGENT_VIEWER_PREFIX)) return null;
+  return viewerId.slice(AGENT_VIEWER_PREFIX.length) || null;
+}
+
+/**
+ * The viewer a background operation started by an agent acts as. It is pinned to the profile the agent's grant was
+ * minted in, so the work does not depend on the agent's tab staying open: `agent:<sessionId>` resolves to nothing
+ * once that session stops, and the operation would then fall back to the default profile. Like an agent viewer it is
+ * desktop-class and never a remote viewer; the backend alone builds it, from a grant.
+ */
+export const AGENT_PROFILE_VIEWER_PREFIX = "agent-profile:";
+
+export function agentProfileViewerId(profileId: string): string {
+  return `${AGENT_PROFILE_VIEWER_PREFIX}${profileId}`;
+}
+
+/** Returns the profile id when `viewerId` is a pinned agent operation viewer id, else null. */
+export function parseAgentProfileViewerId(viewerId: string | undefined | null): string | null {
+  if (!viewerId || !viewerId.startsWith(AGENT_PROFILE_VIEWER_PREFIX)) return null;
+  return viewerId.slice(AGENT_PROFILE_VIEWER_PREFIX.length) || null;
+}

@@ -1,8 +1,13 @@
-import { computed, ref, shallowRef } from "vue";
+import { computed, nextTick, ref, shallowRef } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import { reviewPrActionConfirmSchema } from "../../electron/backend/ipc-schemas.js";
 import { reviewPrActionProposalSchema, type ReviewPrActionProposal } from "../../electron/shared/review-pr-actions.js";
+import { readPendingReviewCheckpoints } from "../lib/pending-review-checkpoints.js";
+import { reviewCheckpointStorageKey } from "../lib/github-review-checkpoint.js";
 import { createReviewPrActionApprovals } from "./review-pr-action-approvals.js";
+
+const showError = vi.hoisted(() => vi.fn());
+vi.mock("./notifications.js", () => ({ useNotificationStore: () => ({ showError }) }));
 
 function makeProposal(proposalId: string, profileId = "profile-a"): ReviewPrActionProposal {
   return reviewPrActionProposalSchema.parse({
@@ -101,6 +106,41 @@ describe("review PR action approvals", () => {
     });
   });
 
+  it.each([
+    ["expired", /expired or the pull request changed.*prepare it again/],
+    ["rejected", /already decided elsewhere/],
+  ])("tells the user when an approval comes back %s instead of dropping it silently", async (status, message) => {
+    showError.mockClear();
+    const proposal = makeProposal("proposal-a");
+    const { store, confirmReviewPrAction } = makeStore([proposal]);
+    confirmReviewPrAction.mockResolvedValueOnce({ status });
+    await store.approve(proposal);
+    expect(showError).toHaveBeenCalledExactlyOnceWith(
+      "Pull request action not approved",
+      expect.objectContaining({ message: expect.stringMatching(message) }),
+      { profileId: "profile-a" },
+    );
+    expect(store.isBusy("proposal-a")).toBe(false);
+  });
+
+  it.each(["rejected", "expired"])("a rejection that comes back %s raises no error", async (status) => {
+    showError.mockClear();
+    const proposal = makeProposal("proposal-a");
+    const { store, confirmReviewPrAction } = makeStore([proposal]);
+    confirmReviewPrAction.mockResolvedValueOnce({ status });
+    await store.reject(proposal);
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it("a started approval raises no error", async () => {
+    showError.mockClear();
+    const proposal = makeProposal("proposal-a");
+    const { store, confirmReviewPrAction } = makeStore([proposal]);
+    confirmReviewPrAction.mockResolvedValueOnce({ status: "started", operationId: "op-1" });
+    await store.approve(proposal);
+    expect(showError).not.toHaveBeenCalled();
+  });
+
   it("hides expired proposals recovered from an older payload", () => {
     const expired = reviewPrActionProposalSchema.parse({
       ...makeProposal("expired"),
@@ -128,4 +168,199 @@ describe("review PR action approvals", () => {
     release({ status: "accepted" });
     await first;
   });
+});
+
+function setupCheckpointApproval() {
+  const headSha = "a".repeat(40);
+  const baseSha = "b".repeat(40);
+  const original = makeProposal("checkpoint-proposal");
+  const proposal = reviewPrActionProposalSchema.parse({
+    ...original,
+    provider: "github",
+    action: "approve",
+    snapshot: {
+      ...original.snapshot,
+      provider: "github",
+      source: { ...original.snapshot.source, sha: headSha },
+      target: { ...original.snapshot.target, sha: baseSha },
+      supportedActions: ["approve"],
+    },
+  });
+  const revision = {
+    headSha,
+    baseSha,
+    profileId: proposal.profileId,
+    accountId: "7",
+    repositoryId: "501",
+    apiOrigin: "https://api.github.com",
+  };
+  const key = reviewCheckpointStorageKey(proposal.prKey, proposal.snapshot.connectionId, proposal.profileId, revision)!;
+  localStorage.clear();
+  const payload = shallowRef<unknown>({ reviewPrActions: { pending: [proposal] } });
+  const confirmReviewPrAction = vi.fn().mockResolvedValue({ status: "started", operationId: "op-checkpoint" });
+  const store = createReviewPrActionApprovals({
+    payload,
+    myActiveProfileId: ref(proposal.profileId),
+    getApi: () => ({ confirmReviewPrAction }) as never,
+    getGitHubPrDetail: () => ({
+      connectionId: proposal.snapshot.connectionId,
+      githubCheckpointComplete: true,
+      githubDiffRevision: revision,
+      changedFiles: [{ path: "verified.ts", reviewFileFingerprint: "c".repeat(64) }],
+    }),
+  });
+  function result(overrides: Record<string, unknown> = {}) {
+    const { githubReviewReceipt: overriddenReceipt, ...remaining } = overrides;
+    const requestId = confirmReviewPrAction.mock.calls[0]?.[0]?.reviewReceiptRequestId;
+    return {
+      operationId: "op-checkpoint",
+      kind: "review-pr-action",
+      profileId: proposal.profileId,
+      finishedAt: new Date().toISOString(),
+      result: {
+        provider: "github",
+        prKey: proposal.prKey,
+        action: "approve",
+        status: "completed",
+        message: "Approved",
+        snapshot: proposal.snapshot,
+        githubReviewReceipt: {
+          requestId,
+          accountId: "7",
+          commitSha: headSha,
+          ...(overriddenReceipt as object | undefined),
+        },
+        ...remaining,
+      },
+    };
+  }
+  return { proposal, revision, key, payload, confirmReviewPrAction, store, result };
+}
+
+it("saves the captured checkpoint only after the provider confirms the same account and revision", async () => {
+  const { proposal, revision, key, payload, confirmReviewPrAction, store, result } = setupCheckpointApproval();
+  expect(store.canSaveCheckpoint(proposal)).toBe(true);
+  await store.approve(proposal, true);
+  expect(confirmReviewPrAction).toHaveBeenCalledExactlyOnceWith({
+    proposalId: proposal.proposalId,
+    approved: true,
+    includeReviewReceipt: true,
+    reviewReceiptRequestId: expect.any(String),
+  });
+  expect(localStorage.getItem(key)).toBeNull();
+
+  payload.value = { operations: { lastResults: [result()] } };
+  await nextTick();
+  expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({
+    headSha: revision.headSha,
+    baseSha: revision.baseSha,
+    files: [{ path: "verified.ts" }],
+  });
+  localStorage.removeItem(key);
+});
+
+it.each(["accepted", "account", "commit", "base", "unselected", "newer"])(
+  "preserves the checkpoint on %s",
+  async (scenario) => {
+    const { proposal, revision, key, payload, store, result } = setupCheckpointApproval();
+    await store.approve(proposal, scenario !== "unselected");
+    if (scenario === "newer") localStorage.setItem(key, "saved while review was running");
+    const overrides = {
+      accepted: { status: "accepted" },
+      account: { githubReviewReceipt: { accountId: "8", commitSha: revision.headSha } },
+      commit: { githubReviewReceipt: { accountId: "7", commitSha: "d".repeat(40) } },
+      base: { snapshot: { ...proposal.snapshot, target: { ...proposal.snapshot.target, sha: "d".repeat(40) } } },
+    };
+    payload.value = { operations: { lastResults: [result(overrides[scenario as keyof typeof overrides])] } };
+    await nextTick();
+    expect(localStorage.getItem(key)).toBe(scenario === "newer" ? "saved while review was running" : null);
+    localStorage.removeItem(key);
+  },
+);
+
+it("uses the stored operation result if it arrives before the confirmation response", async () => {
+  const { proposal, key, payload, confirmReviewPrAction, store, result } = setupCheckpointApproval();
+  confirmReviewPrAction.mockImplementationOnce(async () => {
+    payload.value = { operations: { lastResults: [result()] } };
+    await nextTick();
+    expect(localStorage.getItem(key)).not.toBeNull();
+    expect(readPendingReviewCheckpoints(localStorage)).toHaveLength(0);
+    return { status: "started", operationId: "op-checkpoint" };
+  });
+  await store.approve(proposal, true);
+  expect(readPendingReviewCheckpoints(localStorage)).toHaveLength(0);
+  expect(localStorage.getItem(key)).not.toBeNull();
+  localStorage.removeItem(key);
+});
+
+it("recovers a verified checkpoint after reload even when the confirmation response was lost", async () => {
+  const { proposal, key, payload, confirmReviewPrAction, store, result } = setupCheckpointApproval();
+  confirmReviewPrAction.mockRejectedValueOnce(new Error("Connection reset"));
+  await expect(store.approve(proposal, true)).rejects.toThrow("Connection reset");
+  const pending = readPendingReviewCheckpoints(localStorage);
+  expect(pending).toMatchObject([{ prKey: proposal.prKey }]);
+  expect(pending[0]?.operationId).toBeUndefined();
+  expect(localStorage.getItem(key)).toBeNull();
+  const afterRestartConfirm = vi.fn();
+  const activeProfile = ref<string | null>("profile-b");
+  const afterRestart = shallowRef({ operations: { lastResults: [result()] } });
+  createReviewPrActionApprovals({
+    payload: afterRestart,
+    myActiveProfileId: activeProfile,
+    getApi: () => ({ confirmReviewPrAction: afterRestartConfirm }) as never,
+  });
+  expect(localStorage.getItem(key)).toBeNull();
+  activeProfile.value = proposal.profileId;
+  await nextTick();
+  expect(localStorage.getItem(key)).not.toBeNull();
+  expect(readPendingReviewCheckpoints(localStorage)).toHaveLength(0);
+  expect(afterRestartConfirm).not.toHaveBeenCalled();
+  expect(confirmReviewPrAction).toHaveBeenCalledOnce();
+  payload.value = { operations: { lastResults: [] } };
+});
+
+it("does not recover a receipt from a different confirmation of the same approval", async () => {
+  const { proposal, key, payload, confirmReviewPrAction, store, result } = setupCheckpointApproval();
+  confirmReviewPrAction.mockRejectedValueOnce(new Error("Connection reset"));
+  await expect(store.approve(proposal, true)).rejects.toThrow("Connection reset");
+  payload.value = {
+    operations: {
+      lastResults: [
+        result({
+          githubReviewReceipt: { requestId: "2cbe0a91-31cc-4752-bbf5-f04de7bdb5be" },
+        }),
+      ],
+    },
+  };
+  await nextTick();
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(readPendingReviewCheckpoints(localStorage)).toHaveLength(1);
+  localStorage.clear();
+});
+
+it("removes a failed approval from the journal after reload", async () => {
+  const { proposal, key, store } = setupCheckpointApproval();
+  await store.approve(proposal, true);
+  expect(readPendingReviewCheckpoints(localStorage)).toMatchObject([{ operationId: "op-checkpoint" }]);
+  const confirmReviewPrAction = vi.fn();
+  createReviewPrActionApprovals({
+    payload: shallowRef({
+      operations: {
+        lastResults: [
+          {
+            operationId: "op-checkpoint",
+            kind: "review-pr-action",
+            profileId: proposal.profileId,
+            finishedAt: new Date().toISOString(),
+            error: { code: "interrupted", message: "Restarted during approval" },
+          },
+        ],
+      },
+    }),
+    myActiveProfileId: ref(proposal.profileId),
+    getApi: () => ({ confirmReviewPrAction }) as never,
+  });
+  expect(confirmReviewPrAction).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(readPendingReviewCheckpoints(localStorage)).toHaveLength(0);
 });

@@ -1,3 +1,5 @@
+import { GitHubCommentPublishUncertainError } from "../github-comment-publish-error.js";
+import { matchesGitHubCommentReservation } from "../github-comment-receipt.js";
 import { stripRefsPrefix } from "../shared/provider-utils.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -22,7 +24,7 @@ import {
   sameRemote,
   sourceBranchName,
 } from "../../shared/review-source-identity.js";
-import { staleAnchorError } from "../../shared/review-draft-anchor.js";
+import { GITHUB_DRAFT_ANCHOR_HINT, staleAnchorError } from "../../shared/review-draft-anchor.js";
 import { sharedReviewGitLocks, type ReviewGitLocks } from "./locks.js";
 import {
   REVIEW_GIT_OPERATION_RETENTION_MS,
@@ -403,7 +405,11 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
     }
   }
 
-  async function publishDrafts(located: Located, requester: ReviewGitRequester) {
+  async function publishDrafts(
+    located: Located,
+    requester: ReviewGitRequester,
+    push: Extract<ReviewGitResult, { status: "pushed" | "up-to-date" }>,
+  ) {
     const { workspace, manager, provider } = located;
     const prKey = workspace.review!.prKey;
     if (provider === "gitlab") return publishGitLabDrafts(located, requester);
@@ -412,9 +418,41 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
     const run = async (entry: Record<string, unknown>) => {
       const commentKey = String(entry.commentKey || "");
       try {
-        const comment = (entry.comment || {}) as { anchorStale?: boolean; filePath?: string; lineNumber?: number };
+        const comment = (entry.comment || {}) as {
+          anchorStale?: boolean;
+          filePath?: string;
+          lineNumber?: number;
+          lineSide?: string;
+          githubDiffAnchor?: { headSha?: string };
+        };
         const stale = staleAnchorError(comment);
         if (stale) throw new Error(stale);
+        if (provider === "github") {
+          const inline = entry.remoteThreadId == null && (comment.filePath || comment.lineNumber != null);
+          if (inline && (!push.headSha || comment.githubDiffAnchor?.headSha !== push.headSha)) {
+            throw new Error(`This inline draft does not match the pushed GitHub revision. ${GITHUB_DRAFT_ANCHOR_HINT}`);
+          }
+          const receipt = await manager.addPullRequestComment({
+            prKey,
+            body: entry.body,
+            threadId: entry.remoteThreadId,
+            filePath: comment.filePath,
+            lineNumber: comment.lineNumber,
+            lineSide: comment.lineSide,
+            diffAnchor: comment.githubDiffAnchor,
+            viewerProfileId: located.profileId,
+            ...(typeof entry.reservedOperationId === "string" && { reservedOperationId: entry.reservedOperationId }),
+            ...(inline && push.status === "pushed" && push.liveSha && { previousPushedHeadSha: push.liveSha }),
+          });
+          if (
+            typeof entry.reservedOperationId === "string" &&
+            !matchesGitHubCommentReservation(receipt, entry.reservedOperationId, prKey)
+          ) {
+            throw new GitHubCommentPublishUncertainError();
+          }
+          published.push(commentKey);
+          return receipt;
+        }
         await manager.addPullRequestComment(reviewCommentPayload(provider, prKey, entry));
         published.push(commentKey);
         return { publishedAt: new Date(now()).toISOString(), threadId: entry.remoteThreadId };
@@ -520,10 +558,16 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
         })) as ReviewGitResult;
         const pushed = push.status === "pushed" || push.status === "up-to-date";
         const publish = pushed
-          ? await publishDrafts(located, requester)
+          ? await publishDrafts(located, requester, push)
           : { attempted: false, published: [] as string[], failed: [] as Array<{ commentKey: string; error: string }> };
-        // A push that was refused or only proposed published nothing either.
-        await afterOperation(located, push);
+        // A failed refresh must not turn a completed provider write into a failed operation.
+        try {
+          await afterOperation(located, push);
+        } catch (error) {
+          if (!pushed) throw error;
+          ctx.log.warn("Review push completed but the follow-up refresh failed", { workspaceId: workspace.id });
+          return { kind, push, publish, refreshWarning: "Could not refresh the pull request after pushing." };
+        }
         return { kind, push, publish };
       }
       case "submit-review":
@@ -764,14 +808,22 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
         };
       }
       case "refs": {
-        const trackingSource = await git(["rev-parse", "--verify", "-q", `refs/remotes/origin/${sourceBranch}`]).then(
-          (out) => out.trim(),
-          () => "",
-        );
         const facts = await inspectCheckout(run, cwd);
         const targetTracksOrigin =
           !liveSubject.targetRemoteUrl ||
           sameRemote(facts.originUrl, liveSubject.targetRemoteUrl, liveSubject.remoteIdentity);
+        // A fork checkout's origin is the base repository: its same-named branch is not the source.
+        const sourceRepo = liveSubject.sourceRepository;
+        const sourceTracksOrigin =
+          sourceRepo?.sameAsTarget === true
+            ? targetTracksOrigin
+            : !!sourceRepo?.remoteUrl && sameRemote(facts.originUrl, sourceRepo.remoteUrl, liveSubject.remoteIdentity);
+        const trackingSource = sourceTracksOrigin
+          ? await git(["rev-parse", "--verify", "-q", `refs/remotes/origin/${sourceBranch}`]).then(
+              (out) => out.trim(),
+              () => "",
+            )
+          : "";
         const trackingTarget = targetTracksOrigin
           ? await git(["rev-parse", "--verify", "-q", `refs/remotes/origin/${targetBranch}`]).then(
               (out) => out.trim(),

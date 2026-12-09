@@ -99,7 +99,6 @@ async function doRemove(): Promise<void> {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #141416;
 }
 
 .net-panel__toolbar {

@@ -320,6 +320,7 @@ export function createReviewBridgeMcpHandlers({
         priority,
         authorAgent: automationRunId ? `automation:${automationRunId}` : authorAgent,
         autoQueue: !draftOnly,
+        requireGitHubAnchor: true,
       });
       const latestComment =
         [...(context?.comments || [])]

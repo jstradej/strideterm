@@ -186,3 +186,15 @@ describe("ReviewPrActionApprovals", () => {
     expect(wrapper.text()).toContain("belongs to another profile");
   });
 });
+
+it("opts into the local checkpoint from the review confirmation", async () => {
+  const approve = vi.fn().mockResolvedValue(undefined);
+  const approval = { ...proposal, action: "approve" as const };
+  const wrapper = mount(ReviewPrActionApprovals, {
+    props: { proposals: [approval], approve, reject: vi.fn(), isBusy: () => false, canSaveCheckpoint: () => true },
+  });
+  await wrapper.get('input[type="checkbox"]').setValue(true);
+  await byText(wrapper, "Approve and run").trigger("click");
+  expect(approve).toHaveBeenCalledExactlyOnceWith(approval, true);
+  wrapper.unmount();
+});

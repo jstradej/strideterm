@@ -496,6 +496,31 @@ describe("PrRow — shared behavior across providers", () => {
     expect(actionButtons(open).map((b) => b.text())).toEqual(["Open", "", ""]);
   });
 
+  test("passes the verified IDs when opening or attaching an open GitHub PR", async () => {
+    const wrapper = mountRow(
+      {
+        ...baseItem,
+        role: "author",
+        existingWorkspaceId: "ws-42",
+        pullRequest: { ...baseItem.pullRequest, state: "open", nodeId: "pr-node", restId: 701 },
+      },
+      { provider: "github" },
+    );
+    for (const [label, workspaceId] of [
+      ["Review", ""],
+      ["Work here", "ws-42"],
+    ]) {
+      await actionButtons(wrapper)
+        .find((button) => button.text() === label)!
+        .trigger("click");
+      expect(wrapper.emitted("open")?.at(-1)?.[0]).toMatchObject({
+        workspaceId,
+        expectedNodeId: "pr-node",
+        expectedRestId: 701,
+      });
+    }
+  });
+
   test("a plain reviewer's Review click does not ask for forceReview", async () => {
     const wrapper = mountRow({ ...baseItem, role: "reviewer", existingWorkspaceId: "", reviewWorkspaceId: "" });
     await actionButtons(wrapper)[0].trigger("click");

@@ -75,6 +75,28 @@ describe("automation definitions", () => {
     expect(x.scope).toHaveBeenCalledWith("parent");
     expect(x.changed).toHaveBeenCalledOnce();
   });
+  it("GitHub tools are off unless asked for, need the parent's opt-in, and can only be narrowed by an update", async () => {
+    const x = setup();
+    const plain = await x.definitions.create("parent", "Plain", x.input, { kind: "agent", sessionId: "s" });
+    expect(x.state.workspaces.find((item) => item.id === plain)?.githubMcpEnabled).toBeFalsy();
+    await expect(
+      x.definitions.create("parent", "Denied", x.input, { kind: "desktop" }, false, { githubMcpEnabled: true }),
+    ).rejects.toThrow("Parent has not enabled GitHub tools");
+    x.state.workspaces.find((item) => item.id === "parent")!.githubMcpEnabled = true;
+    const id = await x.definitions.create("parent", "Gh", x.input, { kind: "desktop" }, false, {
+      githubMcpEnabled: true,
+    });
+    const workspace = x.state.workspaces.find((item) => item.id === id)!;
+    expect(workspace.githubMcpEnabled).toBe(true);
+    await x.definitions.update(
+      id,
+      workspace.automation!.updatedAt,
+      x.input,
+      { kind: "remote" },
+      { githubMcpEnabled: false },
+    );
+    expect(workspace.githubMcpEnabled).toBe(false);
+  });
   it("rejects stale edits and prevents tools from exceeding the parent", async () => {
     const x = setup();
     const id = await x.definitions.create("parent", "Job", x.input, { kind: "remote" });
@@ -195,5 +217,51 @@ describe("automation definitions", () => {
       { jiraMcpEnabled: false },
     );
     expect(task.jiraMcpEnabled).toBe(false);
+  });
+  it("stores GitHub issue and observer triggers, limited to connections of the automation's profile", async () => {
+    const x = setup();
+    x.state.settings.integrations.github.connections = [
+      { id: "mine", label: "Mine", enabled: true, profileId: "default" },
+      { id: "theirs", label: "Theirs", enabled: true, profileId: "other" },
+    ];
+    const issueTrigger = {
+      type: "event",
+      source: "github",
+      kinds: ["issue-labeled"],
+      repositories: ["Org/Ideas"],
+      labels: ["ready"],
+      connectionId: "mine",
+    };
+    const id = await x.definitions.create(
+      "parent",
+      "Factory",
+      { ...x.input, trigger: issueTrigger },
+      { kind: "agent" },
+    );
+    expect(x.state.workspaces.find((item) => item.id === id)!.automation!.trigger).toEqual(issueTrigger);
+    await expect(
+      x.definitions.create(
+        "parent",
+        "Foreign",
+        { ...x.input, trigger: { ...issueTrigger, connectionId: "theirs" } },
+        { kind: "agent" },
+      ),
+    ).rejects.toThrow("not available in this profile");
+    await expect(
+      x.definitions.create(
+        "parent",
+        "No repo",
+        { ...x.input, trigger: { ...issueTrigger, repositories: undefined } },
+        { kind: "agent" },
+      ),
+    ).rejects.toThrow();
+    const observed = { type: "event", source: "github", kinds: ["pr-new", "pr-checks-passed"], role: "observer" };
+    const observerId = await x.definitions.create(
+      "parent",
+      "Watcher",
+      { ...x.input, trigger: observed },
+      { kind: "desktop" },
+    );
+    expect(x.state.workspaces.find((item) => item.id === observerId)!.automation!.trigger).toEqual(observed);
   });
 });

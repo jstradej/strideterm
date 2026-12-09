@@ -1,6 +1,45 @@
 /// <reference types="node" />
+import type { SavedGitHubProject } from "../shared/github-project.js";
 import os from "node:os";
 import path from "node:path";
+
+export function matchesPinnedGitHubRepositories(
+  targetId: unknown,
+  sourceId: unknown,
+  pinned?: { repository?: { id?: unknown } | null; sourceRepository?: { id?: unknown } | null } | null,
+): boolean {
+  const expectedTargetId = exactGitHubRestId(pinned?.repository?.id);
+  const expectedSourceId = exactGitHubRestId(pinned?.sourceRepository?.id);
+  return (
+    (!expectedTargetId || exactGitHubRestId(targetId) === expectedTargetId) &&
+    (!expectedSourceId || exactGitHubRestId(sourceId) === expectedSourceId)
+  );
+}
+
+export function matchesPinnedPullRequest(
+  nodeId: unknown,
+  restId: unknown,
+  pinned?: { nodeId?: string; restId?: number } | null,
+): boolean {
+  return (!pinned?.nodeId || nodeId === pinned.nodeId) && (pinned?.restId === undefined || restId === pinned.restId);
+}
+
+export function gitHubPullRequestLockKeys(
+  scope: ReadonlyArray<string | number | boolean | null | undefined>,
+  repository: string,
+  number: number,
+  identity: { nodeId?: string; restId?: number },
+): string[] {
+  const keys = [JSON.stringify([...scope, "number", repository.toLowerCase(), number])];
+  if (identity.nodeId) keys.push(JSON.stringify([...scope, "node", identity.nodeId]));
+  if (identity.restId !== undefined) keys.push(JSON.stringify([...scope, "rest", identity.restId]));
+  return keys;
+}
+
+export function exactGitHubRestId(value: unknown): string | undefined {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
+  return typeof value === "string" && /^[1-9]\d*$/.test(value) ? value : undefined;
+}
 
 export { encodeAuthHeader, sanitizeGitEnvironment } from "./shared/git-auth-utils.js";
 
@@ -46,6 +85,11 @@ export function normalizeReviewRoot(value: unknown): string {
 /**
  * Build a pull request key: connectionId:owner/repo:number
  */
+export function sameGitHubPullRequestKey(left: string, right: string): boolean {
+  const normalizeRepository = (key: string) => key.replace(/:[^:]+\/[^:]+:[1-9]\d*$/, (suffix) => suffix.toLowerCase());
+  return normalizeRepository(left) === normalizeRepository(right);
+}
+
 export function createPullRequestKey(
   connectionId: string,
   owner: string,
@@ -162,6 +206,7 @@ export function createConnectionSnapshot(
     profileId?: string;
     ownerFilters?: string[];
     repositoryFilters?: string[];
+    projects?: SavedGitHubProject[];
     pollSeconds?: number;
     reviewRoot?: string;
   },
@@ -182,6 +227,7 @@ export function createConnectionSnapshot(
   profileId: string;
   ownerFilters: string[];
   repositoryFilters: string[];
+  projects?: SavedGitHubProject[];
   pollSeconds: number;
   reviewRoot: string;
   status: string;
@@ -202,6 +248,7 @@ export function createConnectionSnapshot(
     profileId: connection.profileId || "default",
     ownerFilters: [...(connection.ownerFilters || [])],
     repositoryFilters: [...(connection.repositoryFilters || [])],
+    ...(connection.projects?.length && { projects: connection.projects }),
     pollSeconds: Number(connection.pollSeconds) || 120,
     reviewRoot: normalizeReviewRoot(connection.reviewRoot),
     status: persistedState.status || "idle",

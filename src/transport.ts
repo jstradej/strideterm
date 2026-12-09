@@ -1,3 +1,20 @@
+import type { GitHubReviewHistoryResult } from "../electron/shared/github-review-history.js";
+import type { GitHubActionsCatalogResult, GitHubActionsJobLog } from "../electron/shared/github-actions-catalog.js";
+import {
+  prepareReviewPrActionResultSchema,
+  REVIEW_PR_MERGE_METHODS_CAPABILITY,
+  REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY,
+  REVIEW_PR_TEAM_REVIEWERS_CAPABILITY,
+} from "../electron/shared/review-pr-actions.js";
+import type {
+  GitHubClosedPullRequests,
+  GitHubPullRequestLookup,
+  GitHubPullRequestSearchResult,
+} from "../electron/shared/github-pr-lookup.js";
+import type { GitHubProjectBoard } from "../electron/shared/github-project.js";
+import type { GitHubIssueFilterOptions, GitHubIssueSearchResult } from "../electron/shared/github-issue.js";
+import type { GitHubIssueAttachmentResult } from "../electron/shared/github-issue-attachments.js";
+import type { GitHubCheckDetail } from "../electron/shared/github-check-detail.js";
 import {
   AUTOMATION_RUN_FINISHED_CHANNEL,
   automationRunFinishedSchema,
@@ -1629,7 +1646,12 @@ export function createRemoteTransport(
   // Capabilities this client can use. Advertised alongside the protocol version
   // (WS `?caps=`, HTTP `X-Strideterm-Capabilities`); the server intersects them
   // with what it supports and selects the response contract accordingly.
-  const STATE_CAPABILITIES = ["remote-core-v2", "resource-details-v1"];
+  const STATE_CAPABILITIES = [
+    "remote-core-v2",
+    "resource-details-v1",
+    REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY,
+    REVIEW_PR_TEAM_REVIEWERS_CAPABILITY,
+  ];
   // Highest coreRevision this client has received (bootstrap or WS). Echoed back
   // on the WS `?rev=` so a reconnecting socket only gets a catch-up when the
   // server has newer state (bootstrap→WS handoff). -1 until the first snapshot.
@@ -2829,12 +2851,12 @@ export function createRemoteTransport(
   async function fetchJson(
     pathname: string,
     payload?: unknown,
-    options: { signal?: AbortSignal; emitConnectionState?: boolean } = {},
+    options: { signal?: AbortSignal; emitConnectionState?: boolean; capabilities?: string[] } = {},
   ): Promise<unknown> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     headers["X-Strideterm-Client-Id"] = remoteClientId;
     headers["X-Strideterm-State-Protocol"] = String(STATE_PROTOCOL);
-    headers["X-Strideterm-Capabilities"] = STATE_CAPABILITIES.join(",");
+    headers["X-Strideterm-Capabilities"] = [...STATE_CAPABILITIES, ...(options.capabilities || [])].join(",");
     // GET revalidation: offer the ETag we last saw for this path so the server
     // can answer 304 (see json()/ETag in remote-server.ts). Never for POSTs.
     const isGet = !payload;
@@ -3271,8 +3293,26 @@ export function createRemoteTransport(
     sshFileUpload: (payload) => fetchJson("/api/ssh-file/upload", payload) as Promise<SshFileTransferStarted>,
     sshFileDownload: (payload) => fetchJson("/api/ssh-file/download", payload) as Promise<SshFileTransferStarted>,
     sshFileTransferCancel: (payload) => fetchJson("/api/ssh-file/transfer-cancel", payload) as Promise<{ ok: true }>,
-    confirmReviewPrAction: (payload: { proposalId: string; approved: boolean }) =>
-      fetchJson("/api/review-pr-action/confirm", payload) as Promise<ReviewPrActionConfirmationResult>,
+    prepareReviewPrAction: async (payload: Parameters<NonNullable<StridetermAPI["prepareReviewPrAction"]>>[0]) => {
+      try {
+        return prepareReviewPrActionResultSchema.parse(
+          await fetchJson("/api/review-pr-action/prepare", payload, {
+            capabilities: [REVIEW_PR_MERGE_METHODS_CAPABILITY],
+          }),
+        );
+      } catch (error) {
+        if ((error as Partial<RemoteError>)?.statusCode === 404) {
+          throw new Error("The connected host does not support preparing pull request actions.", { cause: error });
+        }
+        throw error;
+      }
+    },
+    confirmReviewPrAction: (payload: {
+      proposalId: string;
+      approved: boolean;
+      includeReviewReceipt?: true;
+      reviewReceiptRequestId?: string;
+    }) => fetchJson("/api/review-pr-action/confirm", payload) as Promise<ReviewPrActionConfirmationResult>,
     startPullRequestReview: (payload: StartPullRequestReviewInput) =>
       fetchJson(
         "/api/review/start",
@@ -3401,10 +3441,41 @@ export function createRemoteTransport(
     openGitHubPullRequest: (payload) => fetchJson("/api/github/pull-request/open", payload),
     commentGitHubPullRequest: (payload) => fetchJson("/api/github/pull-request/comment", payload),
     submitGitHubPullRequestReview: (payload) => fetchJson("/api/github/pull-request/review", payload),
+    lookupGitHubPullRequest: (payload, signal) =>
+      fetchJson("/api/github/pull-request-lookup", payload, { signal }) as Promise<GitHubPullRequestLookup>,
+    getGitHubActionsJobLog: (payload, signal) =>
+      fetchJson("/api/github/actions-job-log", payload, { signal }) as Promise<GitHubActionsJobLog>,
+    getGitHubActionsCatalog: (payload) =>
+      fetchJson("/api/github/actions-catalog", payload) as Promise<GitHubActionsCatalogResult>,
+    searchGitHubPullRequests: (payload) =>
+      fetchJson("/api/github/pull-request-search", payload) as Promise<GitHubPullRequestSearchResult>,
+    listGitHubClosedPullRequests: (payload) =>
+      fetchJson("/api/github/closed-pull-requests", payload) as Promise<GitHubClosedPullRequests>,
+    getGitHubProjectBoard: (payload, signal) =>
+      fetchJson("/api/github/project-board", payload, { signal }) as Promise<GitHubProjectBoard>,
+    searchGitHubIssues: (payload, signal) =>
+      fetchJson("/api/github/issue-search", payload, { signal }) as Promise<GitHubIssueSearchResult>,
+    githubIssueFilterOptions: (payload) =>
+      fetchJson("/api/github/issue-filter-options", payload) as Promise<GitHubIssueFilterOptions>,
+    getGitHubIssueAttachment: (payload) =>
+      fetchJson("/api/github/issue-attachment", payload) as Promise<GitHubIssueAttachmentResult>,
+    setGitHubCommentReaction: (payload) => fetchJson("/api/github/comment-reaction", payload),
+    setGitHubFileViewed: (payload) => fetchJson("/api/github/file-viewed", payload),
+    setGitHubReviewThreadResolved: (payload) => fetchJson("/api/github/review-thread-resolution", payload),
+    getGitHubReviewHistory: (payload, signal) =>
+      fetchJson("/api/github/review-history", payload, { signal }) as Promise<GitHubReviewHistoryResult>,
+    getGitHubCheckDetail: (payload, signal) =>
+      fetchJson("/api/github/check-detail", payload, { signal }) as Promise<GitHubCheckDetail>,
     rerunGitHubCheck: (prKey, checkItem) => fetchJson("/api/github/rerun-check", { prKey, checkItem }),
+    changeGitHubWorkspacePullRequest: (payload) => fetchJson("/api/github/workspace-pull-request", payload),
+    githubGetPullRequestTemplate: (payload) =>
+      fetchJson("/api/github/pull-request-template", payload) as ReturnType<
+        StridetermAPI["githubGetPullRequestTemplate"]
+      >,
     githubListRemoteBranches: (payload) => fetchJson("/api/github/list-remote-branches", payload),
     githubCreatePullRequest: (payload) => fetchJson("/api/github/create-pull-request", payload),
-    githubQuickFixListRepos: (payload) => fetchJson("/api/github/quickfix/list-repos", payload),
+    githubQuickFixListRepos: (payload, options) =>
+      fetchJson("/api/github/quickfix/list-repos", payload, { emitConnectionState: !options?.quiet }),
     githubQuickFixListBranches: (payload) => fetchJson("/api/github/quickfix/list-branches", payload),
     githubQuickFixCreate: (payload) => fetchJson("/api/github/quickfix/create", payload),
     // Connection CRUD is remote-mapped exactly like GitHub's (plan §2.7); mobile is refused server-side.

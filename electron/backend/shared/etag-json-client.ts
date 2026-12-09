@@ -22,6 +22,12 @@ import { createHash } from "node:crypto";
  * how the response body is parsed and in having no ETag cache.
  */
 
+export interface AuditClassification {
+  operation: string;
+  category: "read" | "write";
+  resourceType: string;
+}
+
 export interface EtagJsonAuditEntry {
   method: string;
   url: string;
@@ -31,6 +37,7 @@ export interface EtagJsonAuditEntry {
   errorMessage?: string;
   /** Only set when the client is configured with `requestIdHeader` and the response carried that header. */
   requestId?: string;
+  classification?: AuditClassification;
 }
 
 export type EtagJsonAuditLogger = (entry: EtagJsonAuditEntry) => void;
@@ -39,6 +46,7 @@ interface EtagCacheEntry {
   etag: string;
   data: unknown;
   headers: Headers;
+  scope?: string;
 }
 
 /** What `requestJsonWithMeta` returns: the parsed body plus the response status and headers (pagination, rate limits). */
@@ -60,9 +68,16 @@ export interface EtagJsonResponseInfo<TOptions> {
 
 /** Shape every provider's request-options type must satisfy. */
 export interface EtagJsonRequestOptions {
+  auditClassification?: AuditClassification;
+  auditResponseHasError?: (data: unknown) => boolean;
+  /** Turn a successful (2xx) response into a thrown error, e.g. a provider that reports failures in the body. */
+  successResponseError?: (response: Response, data: unknown) => Error | undefined;
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
+  cacheScope?: string;
+  signal?: AbortSignal;
+  onLink?(link: string | null): void;
 }
 
 export interface EtagJsonClientConfig<TOptions extends EtagJsonRequestOptions> {
@@ -80,17 +95,21 @@ export interface EtagJsonClientConfig<TOptions extends EtagJsonRequestOptions> {
   maxCacheSize?: number;
   /**
    * Identity the ETag cache entry belongs to (connection id + token generation, ...). The cache key is
-   * `${scope}\n${url}`, so two connections (or two tokens) that read the same URL never replay each
-   * other's cached body. Optional: without it the scope is a hash of the request's `Authorization`
-   * header, which keeps the old providers token-scoped without any change on their side.
+   * built from this scope, the request's `cacheScope` option, the method, the URL and the `Accept` header,
+   * so two connections (or two tokens) that read the same URL never replay each other's cached body.
+   * Optional: without it the scope is a hash of the request's `Authorization` header, which keeps the old
+   * providers token-scoped without any change on their side.
    */
   cacheScope?(options: TOptions): string;
   /** Called with the status and headers of every response. Must not throw (a throw is swallowed). */
   onResponse?(info: EtagJsonResponseInfo<TOptions>): void;
   /** Build the error thrown for a non-2xx/304 response. Default: `new Error("${errorPrefix} request failed (...)")`. */
   createError?(info: EtagJsonResponseInfo<TOptions> & { message: string }): Error;
+  /** Like `createError`, for providers that only need the response and the parsed message. `createError` wins. */
+  createHttpError?(response: Response, message: string): Error;
   /** Response header whose value is copied to the audit entry as `requestId`. */
   requestIdHeader?: string;
+  redirect?: NonNullable<Parameters<typeof globalThis.fetch>[1]>["redirect"];
 }
 
 const MAX_HTML_ERROR_TEXT_LENGTH = 500;
@@ -141,10 +160,18 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
     cacheScope,
     onResponse,
     createError,
+    createHttpError,
     requestIdHeader,
+    redirect,
   } = config;
 
   const etagCache = new Map<string, EtagCacheEntry>();
+
+  function clearCacheScope(scope: string): void {
+    for (const [key, entry] of etagCache) {
+      if (entry.scope === scope) etagCache.delete(key);
+    }
+  }
 
   function logAudit(entry: EtagJsonAuditEntry): void {
     if (!auditLogger) return;
@@ -182,45 +209,55 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
     allowStaleRetry = true,
   ): Promise<EtagJsonResponse> {
     const startTime = Date.now();
-    const method = options.method || "GET";
+    const method = (options.method || "GET").toUpperCase();
     let statusCode = 0;
     let requestId: string | undefined;
+    const audit = (entry: EtagJsonAuditEntry) =>
+      logAudit({
+        ...entry,
+        ...(requestId && { requestId }),
+        ...(options.auditClassification && { classification: options.auditClassification }),
+      });
 
     const requestHeaders = buildJsonHeaders(options);
 
     // The cache key carries the identity the entry was fetched for, so another connection or token that
-    // reads the same URL can neither receive this body on a 304 nor reuse this ETag.
-    let cacheKey = url;
+    // reads the same URL can neither receive this body on a 304 nor reuse this ETag. `Accept` is part of
+    // the key because the same URL can serve different media types.
+    let cacheKey: string | undefined;
     if (method === "GET") {
-      const authorization = Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === "authorization");
-      const scope = cacheScope ? cacheScope(options) : authorization ? fingerprint(authorization[1]) : "";
-      if (scope) cacheKey = `${scope}\n${url}`;
+      const headerValue = (wanted: string) =>
+        Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === wanted)?.[1];
+      const authorization = headerValue("authorization");
+      const scope = cacheScope ? cacheScope(options) : authorization ? fingerprint(authorization) : "";
+      cacheKey = createHash("sha256")
+        .update(JSON.stringify([scope, options.cacheScope, method, url, headerValue("accept")]))
+        .digest("hex");
     }
-
-    // Add ETag/If-None-Match for GET requests (only when cached data exists to fall back to)
-    let cached: EtagCacheEntry | undefined;
-    if (method === "GET") {
-      cached = etagCache.get(cacheKey);
-      if (cached?.etag && cached?.data) {
-        requestHeaders["If-None-Match"] = cached.etag;
-      }
-    }
+    const cached = cacheKey ? etagCache.get(cacheKey) : undefined;
+    if (cached) requestHeaders["If-None-Match"] = cached.etag;
 
     try {
+      options.signal?.throwIfAborted();
       const response = await fetchImpl(url, {
         method,
         headers: requestHeaders,
         body: options.body == null ? undefined : JSON.stringify(options.body),
+        ...(options.signal && { signal: options.signal }),
+        ...(redirect && { redirect }),
       });
+      options.signal?.throwIfAborted();
 
       statusCode = response.status;
       if (requestIdHeader) requestId = readHeader(response, requestIdHeader);
+      const link = response.headers?.get?.("link") ?? null;
       notifyResponse({ method, url, status: response.status, headers: response.headers, options });
 
       // Return cached response on 304 Not Modified
       if (response.status === 304 && method === "GET") {
-        if (cached?.data) {
-          logAudit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime, requestId });
+        if (cached && cacheKey && etagCache.get(cacheKey) === cached) {
+          audit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime });
+          options.onLink?.(link ?? cached.headers?.get?.("link") ?? null);
           return { data: cached.data, status: 304, headers: cached.headers };
         }
 
@@ -229,29 +266,45 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
         // nothing to return. Re-issue the same request once without
         // If-None-Match to force a full response with a real body.
         if (allowStaleRetry) {
-          logAudit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime, requestId });
+          audit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime });
           return requestJsonWithMeta(url, options, false);
         }
       }
 
       if (!response.ok && response.status !== 304) {
         const message = await parseErrorMessage(response);
+        const rateLimited =
+          response.headers?.get?.("x-ratelimit-remaining") === "0" || Boolean(response.headers?.get?.("retry-after"));
+        if (
+          cacheKey &&
+          (response.status === 401 || response.status === 404 || (response.status === 403 && !rateLimited))
+        ) {
+          etagCache.delete(cacheKey);
+        }
+        const info = { method, url, status: response.status, headers: response.headers, options, message };
         throw (
-          createError?.({ method, url, status: response.status, headers: response.headers, options, message }) ??
+          createError?.(info) ??
+          createHttpError?.(response, message) ??
           new Error(`${errorPrefix} request failed (${response.status}): ${message}`)
         );
       }
 
       // Some endpoints (GitHub) return 204 No Content
       if (treatNoContentAsNull && response.status === 204) {
-        logAudit({ method, url, statusCode, success: true, durationMs: Date.now() - startTime, requestId });
+        audit({ method, url, statusCode, success: true, durationMs: Date.now() - startTime });
         return { data: null, status: response.status, headers: response.headers };
       }
 
       const data = await response.json();
+      options.signal?.throwIfAborted();
+      const bodyError = options.successResponseError?.(response, data);
+      if (bodyError) {
+        if (cacheKey) etagCache.delete(cacheKey);
+        throw bodyError;
+      }
 
       // Cache ETag for GET responses
-      if (method === "GET") {
+      if (cacheKey) {
         const etag = typeof response.headers?.get === "function" ? response.headers.get("etag") : null;
         if (etag) {
           // Evict oldest entries if cache grows too large
@@ -259,14 +312,23 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
             const firstKey = etagCache.keys().next().value;
             etagCache.delete(firstKey!);
           }
-          etagCache.set(cacheKey, { etag, data, headers: response.headers });
+          etagCache.set(cacheKey, { etag, data, headers: response.headers, scope: options.cacheScope });
+        } else {
+          etagCache.delete(cacheKey);
         }
       }
 
-      logAudit({ method, url, statusCode, success: true, durationMs: Date.now() - startTime, requestId });
+      audit({
+        method,
+        url,
+        statusCode,
+        success: options.auditResponseHasError?.(data) !== true,
+        durationMs: Date.now() - startTime,
+      });
+      options.onLink?.(link);
       return { data, status: response.status, headers: response.headers };
     } catch (err) {
-      logAudit({
+      audit({
         method,
         url,
         statusCode,
@@ -319,5 +381,5 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
     }
   }
 
-  return { requestJson, requestJsonWithMeta, requestText };
+  return { requestJson, requestJsonWithMeta, requestText, clearCacheScope };
 }

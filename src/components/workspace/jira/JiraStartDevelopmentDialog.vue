@@ -101,7 +101,7 @@
           >The project list is incomplete. Type in the search box to find the project.</span
         ></label
       >
-      <label title="The new branch starts from the latest commit of this branch on the remote."
+      <label v-if="!emptyRepository" title="The new branch starts from the latest commit of this branch on the remote."
         >Base branch<CustomSelect
           v-model="branchBase"
           :options="branchBaseOptions"
@@ -109,7 +109,19 @@
           :loading="branchBasesLoading"
           :disabled="branchBasesLoading || !branchRepoId"
       /></label>
+      <p v-if="emptyRepository" class="jira-help" role="note" data-testid="jira-no-branches">
+        <strong>{{ branchRepoName }} is empty.</strong> The workspace starts its first commit on the branch below, and
+        publishing it creates that branch. A pull request needs a branch to merge into, so the first commit is published
+        without one.
+      </p>
       <label
+        v-if="emptyRepository"
+        class="jira-branch-name"
+        title="The branch that holds the first commit; it usually becomes the repository's default branch."
+        >First branch<input v-model="initialBranch" autocomplete="off" spellcheck="false"
+      /></label>
+      <label
+        v-else
         class="jira-branch-name"
         title="Name of the new branch. It is suggested from the issue key and summary; change it freely."
         >New branch<input v-model="branchName" placeholder="feature/ENG-1-login-fix"
@@ -237,6 +249,7 @@ const {
   branchConnectionOptions,
   branchError,
   branchName,
+  branchRepoName,
   branchProjectId,
   branchProjectOptions,
   branchProjectsLoading,
@@ -251,7 +264,9 @@ const {
   branchTask,
   canStartBranch,
   closeBranchStart,
+  emptyRepository,
   hasBranchConnections,
+  initialBranch,
   isBusy,
   loadBranchRepos,
   onBranchConnectionChange,
@@ -268,7 +283,7 @@ const taskPath = computed(() => jiraTaskFilePath(selected.value.ref?.issueKey ||
 const specPath = computed(() => jiraSpecFilePath(selected.value.ref?.issueKey || ""));
 const startTitle = computed(() =>
   canStartBranch.value
-    ? `Clone or update the repository, create ${branchName.value.trim()} from ${branchBase.value}, copy ${selected.value.ref?.issueKey} into it${branchAgent.value ? " and start the agent" : ""}. The dialog closes at once; the Notification Center says when it is ready.`
+    ? `Clone or update the repository, ${emptyRepository.value ? `start the first commit on ${initialBranch.value.trim()}` : `create ${branchName.value.trim()} from ${branchBase.value}`}, copy ${selected.value.ref?.issueKey} into it${branchAgent.value ? " and start the agent" : ""}. The dialog closes at once; the Notification Center says when it is ready.`
     : startBranchDisabledReason.value,
 );
 </script>

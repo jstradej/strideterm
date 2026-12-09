@@ -64,10 +64,20 @@ import {
 } from "./automations/automation-event-bus.js";
 import {
   AutomationEventRouter,
+  automationSubjectLabel,
   drainAutomationEventQueue,
   matchesAutomationEvent,
+  matchesAutomationRepository,
+  matchesAutomationRole,
 } from "./automations/automation-event-router.js";
 import { automationPollIntervalMs } from "./automations/automation-poll-interval.js";
+import {
+  GitHubIssueCursorStore,
+  GitHubIssuePoller,
+  type GitHubIssuePollHealth,
+  githubIssuePollingProblems,
+  planGitHubIssuePolling,
+} from "./automations/github-issue-poller.js";
 import { automationPrTerminalEvent, type AutomationPrReference } from "./automations/automation-pr-closure.js";
 import type { AutomationEvent } from "../shared/automation-events.js";
 import * as fm from "./file-manager.js";
@@ -83,7 +93,7 @@ import {
   strideDataDir,
   JIRA_POLLING_STATE_FILE_MIGRATION,
 } from "./default-state.js";
-import { parseRemoteViewerId } from "./viewer-id.js";
+import { agentViewerId, parseAgentProfileViewerId, parseAgentViewerId, parseRemoteViewerId } from "./viewer-id.js";
 import {
   NOTIFICATION_TARGET_REMOVED_CHANNEL,
   type NotificationTargetRemoved,
@@ -96,6 +106,7 @@ import {
 } from "../shared/mobile-session-events.js";
 import {
   assertPrInViewerProfileAnyProvider,
+  computeMinPollSeconds,
   filterConnectionsByOpenProfiles,
   mirrorActivationIntoSlot,
 } from "./shared/runtime-provider-guards.js";
@@ -148,7 +159,13 @@ import {
 import { ReviewTrustWatcher } from "./review-folder-trust.js";
 import { AzureDevOpsManager } from "./azure-devops-manager.js";
 import { GitHubManager } from "./github-manager.js";
-import { getDefaultReviewRoot as getDefaultGitHubReviewRoot } from "./github-utils.js";
+import { gitHubWorkItemOrigin } from "../shared/github-work-item.js";
+import {
+  getDefaultReviewRoot as getDefaultGitHubReviewRoot,
+  matchesPinnedPullRequest,
+  sanitizePathSegment,
+  stripRefsPrefix,
+} from "./github-utils.js";
 import { getDefaultReviewRoot as getDefaultGitLabReviewRoot } from "./gitlab-utils.js";
 import { createGitHubAuditLogStore } from "./github-audit-log-store.js";
 import {
@@ -300,6 +317,8 @@ import { createProviderHandlers } from "./runtime-provider-handlers.js";
 import { JiraManager, type JiraConnection } from "./jira/jira-manager.js";
 import { logJiraFailure, logJiraRecovered } from "./jira/jira-failure-log.js";
 import { createJiraCache } from "./jira/jira-cache.js";
+import { createGitHubIssueCache } from "./github-issue-cache.js";
+import { createGitHubIssueReads } from "./github-issue-reads.js";
 import { createJiraAttachmentCache } from "./jira/jira-attachment-cache.js";
 import {
   JiraPollingService,
@@ -311,6 +330,11 @@ import { writeFileAtomic } from "./shared/fs-durable.js";
 import { pollJiraQuery } from "./jira/jira-polling-runtime.js";
 import { stripJiraPrivatePayload } from "./jira/jira-payload.js";
 import { createJiraInternalMcpApi } from "./internal-mcp/jira-mcp-api.js";
+import {
+  createGitHubInternalMcpApi,
+  type GitHubDevelopmentFinish,
+  type GitHubMcpConnection,
+} from "./internal-mcp/github-mcp-api.js";
 import { normalizeJiraAgentAttachmentLimits } from "../shared/jira-agent-attachments.js";
 import type { CredentialStore } from "./shared/credential-store.js";
 import { createGitHandlers } from "./runtime-git-handlers.js";
@@ -339,14 +363,18 @@ import {
   getInternalMcpEligibility,
   INTERNAL_MCP_CAPABILITY_ENV,
   INTERNAL_MCP_JIRA_ENABLED_ENV,
+  INTERNAL_MCP_GITHUB_ENABLED_ENV,
+  OPERATION_KIND_GITHUB_MCP_DEVELOPMENT,
   INTERNAL_MCP_TASKS_ENABLED_ENV,
   INTERNAL_MCP_URL_ENV,
 } from "../shared/internal-mcp.js";
 import {
+  isGitHubDevelopmentOperation,
   OPERATION_FINISHED_CHANNEL,
   OPERATION_KIND_AUTOMATION_PROVISION,
   OPERATION_KIND_REVIEW_AGENT_PREPARE,
 } from "../shared/operation-events.js";
+import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../shared/github-issue-attachments.js";
 import { createRuntimeSandbox } from "./runtime-sandbox.js";
 import {
   OPERATION_KIND_REVIEW_START,
@@ -370,6 +398,7 @@ import {
   type StartJiraDevelopmentInput,
   type StartJiraDevelopmentResult,
 } from "../shared/jira-development.js";
+import { gitHubIssueDevelopmentPrompt } from "../shared/github-issue.js";
 import { JIRA_ATTACHMENT_MAX_BYTES, writeJiraIssueFiles } from "./jira/jira-development-files.js";
 import {
   excludeLocalDir,
@@ -380,7 +409,11 @@ import {
 } from "./pipeline-agent-files.js";
 import { createReviewGitBroker } from "./review-git/broker.js";
 import { createReviewGitService, isReviewGitGrantLive } from "./review-git/service.js";
-import { createReviewPrActionService, type ReviewPrActionService } from "./review-git/pr-actions.js";
+import {
+  createReviewPrActionService,
+  recoverReviewPrActionResult,
+  type ReviewPrActionService,
+} from "./review-git/pr-actions.js";
 import { createReviewMetadataStore } from "./review-metadata-store.js";
 import { REVIEW_GIT_CAPABILITY_ENV, REVIEW_GIT_URL_ENV } from "../shared/review-git-env.js";
 import { isVerifiedSshTestExit, SshTestMarkerCapture } from "./ssh/ssh-test-marker.js";
@@ -446,7 +479,12 @@ import {
   prePrSourceIdentityKey,
 } from "../shared/review-source-identity.js";
 import { reviewAgentPreparationStopSchema } from "./ipc-schemas.js";
-import type { ReviewGitStart, StartReviewAgentPreparation, ReviewPrActionConfirm } from "./ipc-schemas.js";
+import type {
+  ReviewGitStart,
+  StartReviewAgentPreparation,
+  ReviewPrActionConfirm,
+  PrepareReviewPrAction,
+} from "./ipc-schemas.js";
 import { formatWorkspaceDisplayName } from "../shared/workspace-display.js";
 import { isCompanionPrimaryHosted } from "../shared/companion-primary.js";
 import { sessionIdFor } from "../shared/task-states.js";
@@ -796,6 +834,11 @@ function jiraMcpWorkspaceSupported(workspace: Pick<WorkspaceState, "kind" | "rev
     !isProviderInboxKind(workspace.kind) &&
     ((!workspace.review && !workspace.quickfix) || workspace.kind === "terminal" || workspace.kind === "task")
   );
+}
+
+/** Same hosts as the Jira tools: a quick-fix or review workspace qualifies only as a terminal (or task). */
+function githubMcpWorkspaceSupported(workspace: Pick<WorkspaceState, "kind" | "review" | "quickfix">): boolean {
+  return jiraMcpWorkspaceSupported(workspace);
 }
 
 type LocalUsageSession = { kind?: string; wslDistro?: string | null; sshHostId?: string | null };
@@ -1334,7 +1377,10 @@ export async function createRuntime({
   // The first message of an interactive agent a backend action started (a pipeline run, …). Same lifetime as above:
   // consumed by the session's first launch, never persisted. Unlike the review launch it changes nothing else about
   // the session — the agent stays an ordinary interactive one.
-  const pendingAgentInitialPrompt = new Map<string, { prompt: string; agentName: string; executable: string }>();
+  const pendingAgentInitialPrompt = new Map<
+    string,
+    { prompt: string; agentName: string; executable: string; unattended?: boolean }
+  >();
   const automationSandboxRequests = new Map<string, Set<string>>();
   // Agent isolation: the sandbox service, the host gateway it reaches through, and their audit trail.
   const runtimeSandbox = createRuntimeSandbox({
@@ -1521,7 +1567,8 @@ export async function createRuntime({
         internalMcpBroker &&
         !pendingReview &&
         ((workspace?.internalMcpEnabled === true && internalMcpWorkspaceSupported(workspace)) ||
-          (workspace?.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace))) &&
+          (workspace?.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
+          (workspace?.githubMcpEnabled === true && githubMcpWorkspaceSupported(workspace))) &&
         !panelState.launch &&
         getInternalMcpEligibility(panelState.command).supported
       ) {
@@ -1534,12 +1581,14 @@ export async function createRuntime({
           command: panelState.command,
           tasksEnabled: workspace.internalMcpEnabled === true,
           jiraEnabled: workspace.jiraMcpEnabled === true,
+          githubEnabled: workspace.githubMcpEnabled === true,
         });
         internalMcpEnv = {
           [INTERNAL_MCP_URL_ENV]: grant.url,
           [INTERNAL_MCP_CAPABILITY_ENV]: grant.capability,
           [INTERNAL_MCP_TASKS_ENABLED_ENV]: workspace.internalMcpEnabled === true ? "1" : "0",
           [INTERNAL_MCP_JIRA_ENABLED_ENV]: workspace.jiraMcpEnabled === true ? "1" : "0",
+          [INTERNAL_MCP_GITHUB_ENABLED_ENV]: workspace.githubMcpEnabled === true ? "1" : "0",
         };
       }
       reviewGitBroker?.revokeSession(sessionId);
@@ -1643,7 +1692,7 @@ export async function createRuntime({
                   interactiveReview: pendingReview.interactive,
                 }
               : pendingPrompt
-                ? { initialPrompt: pendingPrompt.prompt }
+                ? { initialPrompt: pendingPrompt.prompt, ...(pendingPrompt.unattended ? { unattendedRun: true } : {}) }
                 : {}),
           });
           if (reviewLaunch && pendingPrompt) pendingAgentInitialPrompt.delete(sessionId);
@@ -1670,7 +1719,9 @@ export async function createRuntime({
           internalMcpEnv,
           codexNoDaemon: codexNoDaemonFor(panelState.command, sessionId),
           geminiSettingsPath,
-          ...(pendingPrompt ? { initialPrompt: pendingPrompt.prompt } : {}),
+          ...(pendingPrompt
+            ? { initialPrompt: pendingPrompt.prompt, ...(pendingPrompt.unattended ? { unattendedRun: true } : {}) }
+            : {}),
         });
         if (!launch)
           throw new Error(
@@ -1774,10 +1825,11 @@ export async function createRuntime({
       if (trigger.connectionId && trigger.connectionId !== summary.connectionId) return false;
       if (
         trigger.repositories?.length &&
-        !trigger.repositories.includes(repository?.fullName || repository?.name || "")
+        !matchesAutomationRepository(source, trigger.repositories, repository?.fullName || repository?.name || "")
       )
         return false;
-      if (trigger.role && trigger.role !== summary.role) return false;
+      if (!matchesAutomationRole(trigger.role, summary.role as "author" | "reviewer" | "observer" | undefined))
+        return false;
       if (
         trigger.targetBranches?.length &&
         !trigger.targetBranches.some((branch) => branch.replace(/^refs\/heads\//u, "") === targetBranch)
@@ -5328,6 +5380,7 @@ export async function createRuntime({
   const sidebarNotesRevisionBase = Date.now();
   let installationNoteRevision = sidebarNotesRevisionBase;
 
+  let githubIssuePollHealth: () => GitHubIssuePollHealth[] = () => [];
   let jiraWorkspaceViewsSnapshot: () => JiraWorkspaceViewsSnapshot = () => ({});
   let automationsSnapshot: () => import("../shared/types/state.js").AutomationUiState = () => ({
     paused: getState().settings.automations.paused,
@@ -5421,7 +5474,9 @@ export async function createRuntime({
         })),
       },
       azureDevops: azure.getSnapshot(),
-      github: github.getSnapshot(),
+      github: {
+        ...github.getSnapshot(),
+      },
       gitlab: gitlab.getSnapshot(),
       telegram: telegramManager.getSnapshot(),
       reviewBridge: getReviewBridgeSnapshot(state),
@@ -5970,6 +6025,10 @@ export async function createRuntime({
   };
   automationsSnapshot = () => {
     const state = getState();
+    const pollPlan = planGitHubIssuePolling(state);
+    const pollHealth = githubIssuePollHealth();
+    const issuePollingProblems = (workspace: (typeof state.workspaces)[number]) =>
+      githubIssuePollingProblems(workspace, pollPlan, pollHealth);
     const byWorkspaceId: Record<string, unknown> = {};
     const recentRuns: Array<Record<string, unknown>> = [];
     const cutoff = Date.now() - 24 * 60 * 60_000;
@@ -5986,8 +6045,15 @@ export async function createRuntime({
         nextRunAt: journal?.nextRunAt || null,
         currentRun: currentRun ? automationRunSummary(currentRun) : null,
         pending:
-          journal?.pendingEvents.map((item) => ({ subject: item.subject, eventCount: item.events.length })) || [],
+          journal?.pendingEvents.map((item) => ({
+            subject: item.subject,
+            label: automationSubjectLabel(item.subject, item.events),
+            eventCount: item.events.length,
+          })) || [],
         lastRun: lastRun ? automationRunSummary(lastRun) : null,
+        ...(workspace.automation.enabled && issuePollingProblems(workspace).length
+          ? { issuePolling: issuePollingProblems(workspace) }
+          : {}),
       };
       for (const run of runs) {
         if (!run.finishedAt || run.state === "skipped" || Date.parse(run.finishedAt) < cutoff) continue;
@@ -6285,6 +6351,7 @@ export async function createRuntime({
               swapTaskAgent(task, "worker", worker);
               swapTaskAgent(task, "judge", judge);
               task.jiraMcpEnabled = parent.jiraMcpEnabled === true;
+              task.githubMcpEnabled = parent.githubMcpEnabled === true;
               task.sandboxEnabled = true;
             });
             sessions.syncWithState(getState());
@@ -6311,6 +6378,7 @@ export async function createRuntime({
           {
             reservedIds,
             jiraMcpEnabled: workspace.jiraMcpEnabled === true,
+            githubMcpEnabled: workspace.githubMcpEnabled === true,
             automationParent: {
               id: workspaceId,
               profileId: workspace.profileId || "default",
@@ -6551,6 +6619,44 @@ export async function createRuntime({
         .catch((error) => reportAutomationError(workspace.id, error));
     }
   });
+  // Issue triggers poll only the repositories that enabled automations name, through the automation's own profile.
+  const githubIssuePoller = new GitHubIssuePoller({
+    targets: () => {
+      const { targets } = planGitHubIssuePolling(getState());
+      // Keep these connections' API sessions alive when a review sync only covers open profiles.
+      github.setIssuePollConnections(targets.map((item) => ({ id: item.connectionId, profileId: item.profileId })));
+      return targets;
+    },
+    unreachable: () => planGitHubIssuePolling(getState()).unreachable,
+    onHealthChange: () => broadcastState(),
+    resolve: (target) => {
+      const integrations = getState().settings.integrations;
+      const connection = integrations.github.connections.find(
+        (item) =>
+          item.id === target.connectionId &&
+          (item.profileId || "default") === target.profileId &&
+          item.enabled !== false,
+      );
+      if (!connection) return null;
+      const token = credentialStore.getSecret(connection.tokenRef || "");
+      if (!token) throw new Error("PAT is missing.");
+      const [owner, repo] = target.repositoryName.split("/");
+      return {
+        feed: github.issueActivityFeed(connection, token, owner!, repo!),
+        host: new URL(connection.hostUrl || "https://github.com").host,
+        intervalMs:
+          computeMinPollSeconds([connection as { pollSeconds?: number }], integrations.github.defaultPollSeconds) *
+          1000,
+      };
+    },
+    cursors: new GitHubIssueCursorStore(path.join(userDataPath, "github-issue-cursors.json"), (message) =>
+      log.warn(message),
+    ),
+    publish: (event) => automationEventBus.publish(event),
+    warn: (message, meta) => log.warn(message, meta),
+    info: (message, meta) => log.info(message, meta),
+  });
+  githubIssuePollHealth = () => githubIssuePoller.health();
   deliverAutomationClosure = async (event) => {
     await Promise.all(
       getState()
@@ -9080,11 +9186,15 @@ export async function createRuntime({
   });
 
   const jiraCache = createJiraCache(path.join(userDataPath, "jira-cache.sqlite"));
+  const githubIssueCache = createGitHubIssueCache(path.join(userDataPath, "github-issue-cache.sqlite"));
+  const githubIssueReads = createGitHubIssueReads(githubIssueCache);
   const jiraAttachmentCache = createJiraAttachmentCache(path.join(userDataPath, "jira-attachment-cache"));
   const jiraManager = new JiraManager(credentialStore, dependencies.fetchImpl, jiraCache);
   jiraManager.retainConfiguredScopes((getState().settings.integrations.jira?.connections || []) as JiraConnection[]);
   const providerHandlers = createProviderHandlers({
     log,
+    operations,
+    startGitHubIssueAgent,
     getState,
     store,
     azure,
@@ -9130,6 +9240,7 @@ export async function createRuntime({
     jiraCache,
     jiraAttachmentCache,
     jiraManager,
+    githubIssueReads,
     mirrorRemoteViewerWorkspace,
     recordWorkspaceWork,
     finalizeWorkspaceRemoval,
@@ -9373,6 +9484,32 @@ export async function createRuntime({
       return { draftId, createdAt };
     },
   });
+  const githubMcpApi = createGitHubInternalMcpApi({
+    handlers: providerHandlers as unknown as Parameters<typeof createGitHubInternalMcpApi>[0]["handlers"],
+    connections: () => getGitHubConnections(getState()) as unknown as GitHubMcpConnection[],
+    viewerProfile: getWindowProfileId,
+    operations,
+    log,
+    managedDataRoot: () => path.join(strideDataDir(), "agent-data"),
+    attachmentFolderLimits: () =>
+      normalizeJiraAgentAttachmentLimits(getState().settings.integrations.jira?.agentAttachments),
+    workspaceRoots: (scope) => {
+      const workspace = findGrantWorkspace(scope);
+      return workspace ? [...new Set([workspace.cwd, ...(workspace.gitRoots || [])].filter(Boolean))] : [];
+    },
+    callerFlags: (scope) => {
+      const workspace = findGrantWorkspace(scope);
+      const parent = workspace?.task
+        ? getState().workspaces.find((item) => item.id === workspace.task!.parentWorkspaceId)
+        : undefined;
+      return {
+        githubMcpEnabled: workspace?.githubMcpEnabled === true,
+        jiraMcpEnabled: workspace?.jiraMcpEnabled === true,
+        unattended: Boolean(workspace?.automation || parent?.automation),
+      };
+    },
+    finishDevelopment: finishGitHubMcpDevelopment,
+  });
   const jiraPollingStatePath = path.join(userDataPath, "jira-polling-state.json");
   let jiraPollingSaveQueue: Promise<unknown> = Promise.resolve();
   const loadJiraPollingStateFile = async (): Promise<JiraPollingState | undefined> => {
@@ -9575,6 +9712,7 @@ export async function createRuntime({
     internalMcpBroker = createInternalMcpBroker({
       service: taskService,
       jira: jiraMcpApi,
+      github: githubMcpApi,
       automation: createAutomationMcpApi({
         getState,
         snapshot: () => automationsSnapshot(),
@@ -9629,7 +9767,11 @@ export async function createRuntime({
                 input.definition,
                 actor,
                 input.isolated === true,
-                { jiraMcpEnabled: input.jiraMcpEnabled, sshMcpEnabled: input.sshMcpEnabled },
+                {
+                  jiraMcpEnabled: input.jiraMcpEnabled,
+                  githubMcpEnabled: input.githubMcpEnabled,
+                  sshMcpEnabled: input.sshMcpEnabled,
+                },
                 { workspaceId: reservedId, cwd: parentCwd, parentCwd, profileId: grant.profileId },
               );
               const workspace = getState().workspaces.find((item) => item.id === reservedId);
@@ -9674,6 +9816,7 @@ export async function createRuntime({
               name: input.name,
               isolated: input.isolated,
               jiraMcpEnabled: input.jiraMcpEnabled,
+              githubMcpEnabled: input.githubMcpEnabled,
               sshMcpEnabled: input.sshMcpEnabled,
             },
           );
@@ -9728,11 +9871,13 @@ export async function createRuntime({
           ((grant.tasksEnabled === true &&
             workspace.internalMcpEnabled === true &&
             internalMcpWorkspaceSupported(workspace)) ||
-            (grant.jiraEnabled === true &&
-              workspace.jiraMcpEnabled === true &&
-              jiraMcpWorkspaceSupported(workspace))) &&
+            (grant.jiraEnabled === true && workspace.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
+            (grant.githubEnabled === true &&
+              workspace.githubMcpEnabled === true &&
+              githubMcpWorkspaceSupported(workspace))) &&
           grant.tasksEnabled === (workspace.internalMcpEnabled === true) &&
           grant.jiraEnabled === (workspace.jiraMcpEnabled === true) &&
+          (grant.githubEnabled === true) === (workspace.githubMcpEnabled === true) &&
           panel &&
           !panel.launch &&
           panel.command === grant.command &&
@@ -9746,14 +9891,34 @@ export async function createRuntime({
     });
     await internalMcpBroker.start();
   }
-  await operations.load((record) =>
-    record.kind.startsWith("git.") ||
-    ["review-pr-action", "review-pr-action-proposal", "review-pr-inspect"].includes(record.kind)
+  await operations.load(async (record) => {
+    const recoveredReviewAction = recoverReviewPrActionResult(record);
+    if (recoveredReviewAction) return recoveredReviewAction;
+    if (record.kind === OPERATION_KIND_GITHUB_MCP_DEVELOPMENT)
+      return {
+        status: "interrupted" as const,
+        ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
+        error: {
+          code: "interrupted",
+          classification: "interrupted" as const,
+          message: record.workspaceId
+            ? "The runtime stopped after the workspace was saved. Open it to check the agent or continue development; the agent was not restarted."
+            : "The runtime stopped during the GitHub checkout. Run github_start_development again with the same settings to recover it.",
+        },
+      };
+    return record.kind.startsWith("git.") ||
+      record.kind.startsWith("github-actions-") ||
+      record.kind === "github-pr-create" ||
+      record.kind === OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS ||
+      isGitHubDevelopmentOperation(record.kind) ||
+      ["review-pr-action", "review-pr-action-proposal", "review-pr-inspect"].includes(record.kind)
       ? Promise.resolve({
           status: "interrupted" as const,
           ...(record.kind.startsWith("git.")
             ? { workspaceId: String(record.intent.workspaceId || "") || undefined }
-            : {}),
+            : isGitHubDevelopmentOperation(record.kind) && record.workspaceId
+              ? { workspaceId: record.workspaceId }
+              : {}),
           error: {
             code: "interrupted",
             ...(record.kind.startsWith("git.") ? { classification: "interrupted" as const } : {}),
@@ -9761,7 +9926,17 @@ export async function createRuntime({
               ? "The runtime stopped during this Git operation. Check the repository state before retrying."
               : record.kind === "review-pr-action"
                 ? "The runtime stopped while this provider action may have been applied. Inspect the pull request before retrying; it was not replayed."
-                : "The runtime stopped before the pull request inspection finished. Request a fresh inspection.",
+                : record.kind.startsWith("github-actions-")
+                  ? "The runtime stopped before confirming the GitHub Actions command. Check the run on GitHub."
+                  : record.kind === "github-pr-create"
+                    ? "The runtime stopped during pull request creation. Check the pull request on GitHub before retrying."
+                    : record.kind === OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS
+                      ? "The runtime stopped while attachments were being uploaded. Some may already be on the issue: check it on GitHub before retrying."
+                      : isGitHubDevelopmentOperation(record.kind)
+                        ? record.workspaceId
+                          ? "The workspace was saved before the runtime stopped. Open it to check the agent or continue development."
+                          : "The runtime stopped during the GitHub checkout. Repeat Start development with the same settings to recover it."
+                        : "The runtime stopped before the pull request inspection finished. Request a fresh inspection.",
           },
         })
       : record.kind === OPERATION_KIND_REVIEW_AGENT_PREPARE
@@ -9833,8 +10008,8 @@ export async function createRuntime({
                     };
                   })(),
                 )
-              : taskService.reconcile(record),
-  );
+              : taskService.reconcile(record);
+  });
   replayRecentReviewStartOutcomes = () => {
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     for (const profile of getState().profiles) {
@@ -9903,6 +10078,19 @@ export async function createRuntime({
    */
   function getWindowProfileId(windowId: string | undefined): string | null {
     if (!windowId) return null;
+    const pinnedProfileId = parseAgentProfileViewerId(windowId);
+    if (pinnedProfileId) {
+      // A background operation an agent started: its grant's profile, for as long as that profile exists.
+      return getState().profiles.some((profile) => profile.id === pinnedProfileId) ? pinnedProfileId : null;
+    }
+    const agentSessionId = parseAgentViewerId(windowId);
+    if (agentSessionId) {
+      // An agent tab's internal MCP calls: the profile of its live session's workspace, nothing once it is gone.
+      const session = sessions.sessions.get(agentSessionId);
+      if (session?.status !== "running" || session.kind === "ssh") return null;
+      const workspace = getState().workspaces.find((item) => item.id === session.workspaceId);
+      return workspace ? String(workspace.profileId || "default") : null;
+    }
     const remoteSessionId = parseRemoteViewerId(windowId);
     if (remoteSessionId) {
       const client = registryOwning(remoteSessionId)?.get(remoteSessionId);
@@ -10157,6 +10345,8 @@ export async function createRuntime({
       draft?: boolean;
       isDraft?: boolean;
       targetRefName?: string;
+      nodeId?: string;
+      restId?: number;
     };
     repository?: Record<string, unknown>;
     /** GitLab only: the newest MR version's refs, null until GitLab has computed the diff. */
@@ -10202,6 +10392,124 @@ export async function createRuntime({
    * Copilot / OpenCode call, the configured worker provider first, and only one whose executable is installed.
    */
   /** The first installed agent tab template, by the task Worker's provider then a fixed order, or only `provider`. */
+  async function startGitHubIssueAgent(
+    workspaceId: string,
+    profileId: string,
+    agent: JiraDevelopmentAgent,
+  ): Promise<void> {
+    const selected = await selectInstalledAgentTemplate(getState(), agent);
+    if (!selected) {
+      throw new Error(
+        `The ${agent} tab template or executable is unavailable. The workspace and issue context are ready.`,
+      );
+    }
+    const panelId = `panel-${randomUUID()}`;
+    const sessionId = createSessionId(workspaceId, panelId);
+    await store.mutate((draft: AppState) => {
+      const workspace = draft.workspaces.find(
+        (item) => item.id === workspaceId && (item.profileId || "default") === profileId,
+      );
+      if (!workspace?.quickfix?.hasGitHubIssueContext || workspace.review?.provider !== "github") {
+        throw new Error("The GitHub issue workspace changed before its agent could start.");
+      }
+      workspace.panels.push({
+        id: panelId,
+        title: selected.template.title,
+        command: selected.template.command,
+        startup: "manual",
+        cwd: workspace.cwd,
+      });
+      workspace.activePanelId = panelId;
+      workspace.activeViewId = sessionId;
+    });
+    const pending = {
+      prompt: gitHubIssueDevelopmentPrompt(),
+      agentName: selected.parsed.provider,
+      executable: selected.parsed.executable,
+    };
+    pendingAgentInitialPrompt.set(sessionId, pending);
+    try {
+      sessions.syncWithState(getState());
+      syncSessionSignalsWithState();
+      broadcastState();
+      const session = await sessions.restartSession(getState, sessionId);
+      if (session?.status !== "running") {
+        throw new Error(`The ${agent} session did not start. The workspace and issue context are ready.`);
+      }
+    } finally {
+      if (pendingAgentInitialPrompt.get(sessionId) === pending) pendingAgentInitialPrompt.delete(sessionId);
+    }
+  }
+
+  /**
+   * Finishes a development workspace the internal MCP started: applies the narrowed tool flags (only to a workspace it created), then starts the
+   * agent if one was asked for. An unattended caller (an automation run) gets the CLI's one-shot mode: nobody is
+   * there to answer its folder-trust dialog, and strIDEterm never answers it (see CLAUDE.md, Agent consent).
+   */
+  async function finishGitHubMcpDevelopment(
+    input: GitHubDevelopmentFinish,
+  ): Promise<{ path: string; agentRunId?: string }> {
+    let cwd = "";
+    await store.mutate((draft: AppState) => {
+      const workspace = draft.workspaces.find(
+        (item) => item.id === input.workspaceId && (item.profileId || "default") === input.profileId,
+      );
+      if (!workspace) throw new Error("The development workspace is unavailable.");
+      // A workspace this operation created starts from what the caller holds. One that already existed is the user's:
+      // its flags may only be narrowed here (stored && requested), never switched on.
+      workspace.githubMcpEnabled =
+        githubMcpWorkspaceSupported(workspace) &&
+        input.githubMcpEnabled &&
+        (!input.resumed || workspace.githubMcpEnabled === true);
+      workspace.jiraMcpEnabled =
+        jiraMcpWorkspaceSupported(workspace) &&
+        input.jiraMcpEnabled &&
+        (!input.resumed || workspace.jiraMcpEnabled === true);
+      cwd = workspace.cwd;
+    });
+    if (!input.agent || !input.prompt) return { path: cwd };
+    const selected = await selectInstalledAgentTemplate(getState(), input.agent);
+    if (!selected) {
+      throw new Error(`The ${input.agent} tab template or executable is unavailable. The workspace is ready.`);
+    }
+    const panelId = `panel-${randomUUID()}`;
+    const sessionId = createSessionId(input.workspaceId, panelId);
+    await store.mutate((draft: AppState) => {
+      const workspace = draft.workspaces.find(
+        (item) => item.id === input.workspaceId && (item.profileId || "default") === input.profileId,
+      );
+      if (!workspace) throw new Error("The development workspace changed before its agent could start.");
+      workspace.panels.push({
+        id: panelId,
+        title: selected.template.title,
+        command: selected.template.command,
+        startup: "manual",
+        cwd: workspace.cwd,
+      });
+      workspace.activePanelId = panelId;
+      workspace.activeViewId = sessionId;
+    });
+    const pending = {
+      prompt: input.prompt,
+      agentName: selected.parsed.provider,
+      executable: selected.parsed.executable,
+      ...(input.unattended ? { unattended: true } : {}),
+    };
+    pendingAgentInitialPrompt.set(sessionId, pending);
+    try {
+      sessions.syncWithState(getState());
+      syncSessionSignalsWithState();
+      broadcastState();
+      const session = await sessions.restartSession(getState, sessionId);
+      if (!session || (!input.unattended && session.status !== "running")) {
+        throw new Error(`The ${input.agent} session did not start. The workspace is ready.`);
+      }
+    } finally {
+      if (pendingAgentInitialPrompt.get(sessionId) === pending) pendingAgentInitialPrompt.delete(sessionId);
+    }
+    return { path: cwd, agentRunId: sessionId };
+  }
+
   async function selectInstalledAgentTemplate(state: AppState, provider?: string) {
     const configured = String(state.settings.taskDefaults?.workerProvider?.providerId || "");
     const supportedTemplates = (state.tabTemplates || [])
@@ -10213,7 +10521,7 @@ export async function createRuntime({
         };
         return Boolean(
           item.parsed &&
-          ["claude", "codex", "copilot", "opencode"].includes(item.parsed.provider) &&
+          ["claude", "codex", "copilot", "opencode", "gemini"].includes(item.parsed.provider) &&
           !("launch" in runtimeTemplate) &&
           runtimeTemplate.sshMcpEnabled !== true,
         );
@@ -10281,10 +10589,28 @@ export async function createRuntime({
     if (String(pr.profileId || "default") !== profileId) throw new Error("Cross-profile refused.");
     assertProfileExists(getState(), profileId);
     const expectedHead = reviewHead(pr);
+    // Only GitHub pull requests are pinned to a node / REST id.
+    let githubPullRequest: typeof pr.pullRequest | undefined;
+    if (input.provider === "github") githubPullRequest = pr.pullRequest;
+    const observedIdentity = { nodeId: githubPullRequest?.nodeId, restId: githubPullRequest?.restId };
+    const githubIdentity = {
+      ...(observedIdentity.nodeId && { githubNodeId: observedIdentity.nodeId }),
+      ...(observedIdentity.restId !== undefined && { githubRestId: observedIdentity.restId }),
+    };
+    const matchesReviewIdentity = (intent: Record<string, unknown>) =>
+      matchesPinnedPullRequest(intent.githubNodeId, intent.githubRestId, observedIdentity);
     if (automation && automation.expectedHead !== expectedHead)
       throw new Error("Pull request head changed before the automation could review it.");
     assertReadyPullRequest(input.provider, input.prKey, expectedHead);
-    const dedupe = `${profileId}:${input.provider}:${input.prKey}:${expectedHead}:${automation ? `${automation.workspaceId}:${automation.runId}` : "manual"}`;
+    const dedupe = JSON.stringify([
+      profileId,
+      input.provider,
+      input.prKey,
+      expectedHead,
+      githubIdentity,
+      automation?.workspaceId,
+      automation?.runId,
+    ]);
     const originWorkspaceId = `review:${input.provider}:${input.prKey}${automation ? `:automation:${automation.workspaceId}:${automation.runId}` : ""}`;
     const inFlight = pullRequestReviewFlights.get(dedupe);
     if (inFlight) {
@@ -10299,6 +10625,7 @@ export async function createRuntime({
           record.intent.provider === input.provider &&
           record.intent.prKey === input.prKey &&
           record.intent.headSha === expectedHead &&
+          matchesReviewIdentity(record.intent) &&
           String(record.intent.automationWorkspaceId || "") === (automation?.workspaceId || "") &&
           String(record.intent.automationRunId || "") === (automation?.runId || "") &&
           !["failed", "interrupted"].includes(record.status),
@@ -10333,6 +10660,8 @@ export async function createRuntime({
     });
     const exactRetry = operations.findByKey(profileId, originWorkspaceId, input.idempotencyKey);
     if (exactRetry) {
+      if (!matchesReviewIdentity(exactRetry.intent))
+        throw new Error("The GitHub pull request identity changed since this review was requested.");
       if (exactRetry.status === "succeeded") {
         const savedWorkspace = exactRetry.workspaceId
           ? getState().workspaces.find((item) => item.id === exactRetry.workspaceId)
@@ -10385,6 +10714,7 @@ export async function createRuntime({
           provider: input.provider,
           prKey: input.prKey,
           headSha: expectedHead,
+          ...githubIdentity,
           profileId,
           ...(automation ? { automationWorkspaceId: automation.workspaceId, automationRunId: automation.runId } : {}),
         }),
@@ -10422,15 +10752,24 @@ export async function createRuntime({
           beforePr.draft === true ||
           beforePr.isDraft === true ||
           !["open", "active"].includes(beforeState) ||
-          beforeHead !== expectedHead
+          beforeHead !== expectedHead ||
+          !matchesPinnedPullRequest(beforePr.nodeId, beforePr.restId, observedIdentity)
         )
           throw new Error("Pull request changed before its review checkout could be prepared. Refresh and retry.");
+        let pinnedIdentity: { nodeId: string | undefined; restId: number | undefined } | undefined;
+        if (input.provider === "github") {
+          pinnedIdentity = {
+            nodeId: typeof beforePr.nodeId === "string" ? beforePr.nodeId : undefined,
+            restId: typeof beforePr.restId === "number" ? beforePr.restId : undefined,
+          };
+        }
         const prepared = await manager.openReviewWorkspace({
           state: getState(),
           prKey: input.prKey,
           callerProfileId: profileId,
           forceReview: true,
           isolated: true,
+          ...(pinnedIdentity && { expectedNodeId: pinnedIdentity.nodeId, expectedRestId: pinnedIdentity.restId }),
         });
         workspaceId = String(prepared.workspace.id);
         const workspace = normalizeWorkspace(prepared.workspace);
@@ -10452,7 +10791,8 @@ export async function createRuntime({
           latestPr.draft === true ||
           latestPr.isDraft === true ||
           !["open", "active"].includes(latestState) ||
-          latestHead !== expectedHead
+          latestHead !== expectedHead ||
+          !matchesPinnedPullRequest(latestPr.nodeId, latestPr.restId, pinnedIdentity)
         )
           throw new Error(
             "Pull request changed while its isolated review checkout was being prepared. Refresh and retry.",
@@ -10640,7 +10980,8 @@ export async function createRuntime({
           preSpawnPr.draft === true ||
           preSpawnPr.isDraft === true ||
           !["open", "active"].includes(preSpawnStatus) ||
-          preSpawnHead !== expectedHead
+          preSpawnHead !== expectedHead ||
+          !matchesPinnedPullRequest(preSpawnPr.nodeId, preSpawnPr.restId, pinnedIdentity)
         )
           throw new Error(
             "Pull request changed before the review agent could start. The isolated checkout is saved for inspection; refresh and retry.",
@@ -10746,6 +11087,7 @@ export async function createRuntime({
             provider: input.provider,
             prKey: input.prKey,
             headSha: expectedHead,
+            ...githubIdentity,
             profileId,
             ...(automation ? { automationWorkspaceId: automation.workspaceId, automationRunId: automation.runId } : {}),
           },
@@ -11696,6 +12038,184 @@ export async function createRuntime({
     }
   }
 
+  const githubReviewCleanupInFlight = new Set<string>();
+
+  async function prepareGitHubReviewCleanup(workspaceId: string, windowId: string | undefined) {
+    const profileId = getWindowProfileId(windowId);
+    if (!profileId || windowId?.startsWith("remote:")) {
+      throw new Error("Clean up GitHub review worktrees from the desktop.");
+    }
+    const state = getState();
+    const workspace = state.workspaces.find(
+      (item) => item.id === workspaceId && (item.profileId || "default") === profileId,
+    );
+    const review = workspace?.review;
+    const checkout = review?.checkout;
+    const parent = state.workspaces.find((item) => item.id === review?.parentWorkspaceId);
+    const connection = getGitHubSettings(state).connections.find(
+      (item) =>
+        item.id === review?.connectionId && (item.profileId || "default") === profileId && item.enabled !== false,
+    ) as Parameters<GitHubManager["verifyClosedPullRequestForCleanup"]>[0] | undefined;
+    const repository = review?.repository?.fullName;
+    const number = review?.pullRequest?.number;
+    const repositoryId = String(review?.repository?.id || "");
+    if (
+      !workspace ||
+      workspace.quickfix ||
+      review?.provider !== "github" ||
+      checkout?.mode !== "managed-worktree" ||
+      !parent?.cwd ||
+      parent.kind !== "github" ||
+      (parent.profileId || "default") !== profileId ||
+      !path.isAbsolute(parent.cwd) ||
+      !connection ||
+      !repository ||
+      !gitHubWorkItemOrigin(review.pullRequest?.webUrl) ||
+      gitHubWorkItemOrigin(review.pullRequest?.webUrl) !==
+        gitHubWorkItemOrigin(connection.hostUrl || "https://github.com") ||
+      !number ||
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      review.prKey.toLowerCase() !== `${connection.id}:${repository}:${number}`.toLowerCase()
+    ) {
+      throw new Error("The workspace is not an owned GitHub review worktree in this profile.");
+    }
+
+    const connectionKey = shortPathKey(connection.id, "connection");
+    const reviewRoot = path.join(parent.cwd, "reviews", connectionKey);
+    const expectedCache = path.join(parent.cwd, "repos", connectionKey, shortPathKey(repository, "repository"));
+    const diskPath = checkout.rootPath;
+    const cacheRepoPath = checkout.cacheRepoPath;
+    const sourceBranch = stripRefsPrefix(review.pullRequest?.sourceRefName);
+    const [owner, repo] = repository.split("/");
+    const quickFixRoot = path.join(parent.cwd, "quickfix", connectionKey, sanitizePathSegment(`${owner}-${repo}`));
+    const promotedQuickFix = Boolean(
+      sourceBranch && diskPath === path.join(quickFixRoot, sanitizePathSegment(sourceBranch)),
+    );
+    const ownedRoot = promotedQuickFix ? quickFixRoot : reviewRoot;
+    const directories = promotedQuickFix
+      ? [path.join(parent.cwd, "quickfix"), path.dirname(quickFixRoot), quickFixRoot, diskPath]
+      : [path.dirname(reviewRoot), reviewRoot, diskPath];
+    if (
+      !path.isAbsolute(diskPath) ||
+      path.dirname(diskPath) !== ownedRoot ||
+      path.resolve(workspace.cwd) !== diskPath ||
+      (!promotedQuickFix && !new RegExp(`^pr-${number}(?:-review-[a-zA-Z0-9_-]+)?$`).test(path.basename(diskPath))) ||
+      path.resolve(cacheRepoPath) !== expectedCache
+    ) {
+      throw new Error("The workspace is not in its managed GitHub review directory.");
+    }
+    const token = credentialStore.getSecret(connection.tokenRef || "");
+    if (!token) throw new Error("The GitHub connection has no token.");
+    const connectionSnapshot = JSON.stringify(connection);
+    const connectionRevision = github.getConnectionScopeRevision?.(connection.id);
+    const checkoutSnapshot = JSON.stringify(review);
+    const assertCurrent = (workspaceRemoved: boolean) => {
+      const current = getState();
+      const liveParent = current.workspaces.find((item) => item.id === parent.id);
+      const liveWorkspace = current.workspaces.find((item) => item.id === workspaceId);
+      const liveConnection = getGitHubSettings(current).connections.find((item) => item.id === connection.id);
+      if (
+        getWindowProfileId(windowId) !== profileId ||
+        liveParent?.cwd !== parent.cwd ||
+        liveParent.kind !== "github" ||
+        (liveParent.profileId || "default") !== profileId ||
+        JSON.stringify(liveConnection) !== connectionSnapshot ||
+        github.getConnectionScopeRevision?.(connection.id) !== connectionRevision ||
+        credentialStore.getSecret(connection.tokenRef || "") !== token ||
+        (workspaceRemoved && Boolean(liveWorkspace)) ||
+        (!workspaceRemoved &&
+          (!liveWorkspace ||
+            liveWorkspace.cwd !== workspace.cwd ||
+            liveWorkspace.quickfix ||
+            (liveWorkspace.profileId || "default") !== profileId ||
+            JSON.stringify(liveWorkspace.review) !== checkoutSnapshot))
+      )
+        throw new Error("The workspace or GitHub connection changed during cleanup.");
+    };
+
+    const closedPullRequest = await github.verifyClosedPullRequestForCleanup(
+      connection,
+      token,
+      repository,
+      number,
+      repositoryId,
+      promotedQuickFix ? sourceBranch : undefined,
+      review.pullRequest?.nodeId,
+      review.pullRequest?.restId,
+    );
+    assertCurrent(false);
+    const originalDirectory = await lstat(diskPath);
+    const confirmation = createHash("sha256")
+      .update(
+        JSON.stringify([
+          windowId,
+          profileId,
+          workspaceId,
+          checkoutSnapshot,
+          connectionSnapshot,
+          connectionRevision,
+          closedPullRequest,
+          originalDirectory.dev,
+          originalDirectory.ino,
+        ]),
+      )
+      .digest("hex");
+    const checkLocalWorktree = async (workspaceRemoved = false) => {
+      assertCurrent(workspaceRemoved);
+      for (const dir of directories) {
+        const info = await lstat(dir);
+        if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("The managed review directory is unsafe.");
+      }
+      const liveDirectory = await lstat(diskPath);
+      if (liveDirectory.dev !== originalDirectory.dev || liveDirectory.ino !== originalDirectory.ino) {
+        throw new Error("The review worktree was replaced during cleanup.");
+      }
+      const realRoot = await realpath(ownedRoot);
+      const realTarget = await realpath(diskPath);
+      assertContainedPath(await realpath(parent.cwd), realRoot);
+      assertContainedPath(realRoot, realTarget);
+      assertContainedPath(await realpath(parent.cwd), await realpath(cacheRepoPath));
+      for (const other of getState().workspaces) {
+        if (other.id === workspaceId) continue;
+        for (const root of [other.cwd, ...(other.gitRoots || [])].filter(Boolean)) {
+          const realOther = await realpath(root).catch(() => null);
+          if (!realOther) continue;
+          const relative = path.relative(realTarget, realOther);
+          if (!relative || (relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative))) {
+            throw new Error(`Checkout is used by workspace "${other.name || other.id}".`);
+          }
+        }
+      }
+      const gitFile = await lstat(path.join(diskPath, ".git"));
+      if (!gitFile.isFile() || gitFile.isSymbolicLink())
+        throw new Error("The review checkout is not a linked worktree.");
+      const common = async (cwd: string) => {
+        const { stdout } = await execFileTextImpl("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+          cwd,
+          timeout: 30_000,
+        });
+        return realpath(stdout.trim());
+      };
+      if ((await common(diskPath)) !== (await common(cacheRepoPath))) {
+        throw new Error("The review worktree no longer belongs to its registered repository.");
+      }
+      if (promotedQuickFix) {
+        const { stdout } = await execFileTextImpl("git", ["branch", "--show-current"], {
+          cwd: diskPath,
+          timeout: 30_000,
+        });
+        if (stdout.trim() !== sourceBranch)
+          throw new Error("The Quick Fix worktree is no longer on the pull request's source branch.");
+      }
+      const localWork = await findClosedPrCleanupLocalWork(workspaceId, diskPath, closedPullRequest.headSha);
+      if (localWork) throw new Error(localWork);
+      assertCurrent(workspaceRemoved);
+    };
+    await checkLocalWorktree();
+    return { confirmation, diskPath, cacheRepoPath, checkLocalWorktree };
+  }
+
   /**
    * Shared tail for openDockerSession/openLazydockerSession/openLazygitSession:
    * create or update `panelId` on the target workspace with the caller's
@@ -12270,6 +12790,7 @@ export async function createRuntime({
         definition: unknown;
         isolated?: boolean;
         jiraMcpEnabled?: boolean;
+        githubMcpEnabled?: boolean;
         sshMcpEnabled?: boolean;
         checkout?: { mode: "here" } | { mode: "worktree"; repository?: string; branch: string };
         idempotencyKey?: string;
@@ -12282,6 +12803,8 @@ export async function createRuntime({
       const actor: AutomationActor = internal?.actor || {
         kind: parseRemoteViewerId(windowId) ? remoteOrigin || "remote" : "desktop",
       };
+      // GitHub write access is switched on only at the desktop (or by an agent that has it itself).
+      const githubOptIn = parseRemoteViewerId(windowId) ? false : input.githubMcpEnabled;
       if (input.checkout?.mode === "worktree") {
         if (internal) {
           internal.assertGrant();
@@ -12315,6 +12838,7 @@ export async function createRuntime({
         });
         assertAutomationEventScope(state, profileId, definition.trigger);
         if (input.jiraMcpEnabled && !parent.jiraMcpEnabled) throw new Error("Parent has not enabled Jira tools");
+        if (input.githubMcpEnabled && !parent.githubMcpEnabled) throw new Error("Parent has not enabled GitHub tools");
         if (input.sshMcpEnabled && !parent.sshMcpEnabled) throw new Error("Parent has not enabled SSH tools");
         if (
           state.workspaces.filter(
@@ -12381,7 +12905,11 @@ export async function createRuntime({
                   input.definition,
                   actor,
                   input.isolated === true,
-                  { jiraMcpEnabled: input.jiraMcpEnabled, sshMcpEnabled: input.sshMcpEnabled },
+                  {
+                    jiraMcpEnabled: input.jiraMcpEnabled,
+                    githubMcpEnabled: githubOptIn,
+                    sshMcpEnabled: input.sshMcpEnabled,
+                  },
                   { workspaceId: reservedWorkspaceId, cwd: worktree, parentCwd, profileId },
                 );
                 if (internal) {
@@ -12416,7 +12944,11 @@ export async function createRuntime({
         input.definition,
         actor,
         input.isolated === true,
-        { jiraMcpEnabled: input.jiraMcpEnabled, sshMcpEnabled: input.sshMcpEnabled },
+        {
+          jiraMcpEnabled: input.jiraMcpEnabled,
+          githubMcpEnabled: githubOptIn,
+          sshMcpEnabled: input.sshMcpEnabled,
+        },
       );
       return { workspaceId };
     },
@@ -12428,6 +12960,7 @@ export async function createRuntime({
         isolated?: boolean;
         definition: unknown;
         jiraMcpEnabled?: boolean;
+        githubMcpEnabled?: boolean;
         sshMcpEnabled?: boolean;
       },
       windowId?: string,
@@ -12441,6 +12974,12 @@ export async function createRuntime({
         actor,
         {
           jiraMcpEnabled: input.jiraMcpEnabled,
+          // A remote viewer may switch it off, never on.
+          githubMcpEnabled: parseRemoteViewerId(windowId)
+            ? input.githubMcpEnabled === false
+              ? false
+              : undefined
+            : input.githubMcpEnabled,
           sshMcpEnabled: input.sshMcpEnabled,
           name: input.name,
           isolated: input.isolated,
@@ -14800,7 +15339,26 @@ export async function createRuntime({
 
       await store.mutate((draft: AppState) => {
         const normalized = normalizeWorkspace(workspace);
-        const storedKind = draft.workspaces.find((item) => item.id === normalized.id)?.kind;
+        const storedWorkspace = draft.workspaces.find((item) => item.id === normalized.id);
+        const storedKind = storedWorkspace?.kind;
+        // Only the verified GitHub link action may change these associations.
+        delete normalized.githubPullRequestLinks;
+        if (storedWorkspace?.githubPullRequestLinks) {
+          normalized.githubPullRequestLinks = storedWorkspace.githubPullRequestLinks;
+        }
+        // Issue links and the development source are set only by the verified link/unlink and start
+        // development actions: they drive resuming a workspace, the issue agent and the "Fixes #N" picker.
+        delete normalized.githubWorkItems;
+        if (storedWorkspace?.githubWorkItems) normalized.githubWorkItems = storedWorkspace.githubWorkItems;
+        if (normalized.quickfix) {
+          const storedQuickfix = storedWorkspace?.quickfix;
+          delete normalized.quickfix.hasGitHubIssueContext;
+          if (storedQuickfix?.hasGitHubIssueContext) normalized.quickfix.hasGitHubIssueContext = true;
+          delete normalized.quickfix.initialCommit;
+          if (storedQuickfix?.initialCommit) normalized.quickfix.initialCommit = true;
+          normalized.quickfix.githubPullRequestSource = storedQuickfix?.githubPullRequestSource;
+          normalized.quickfix.githubProjectDraftSource = storedQuickfix?.githubProjectDraftSource;
+        }
         if (storedKind && (storedKind === "group") !== (normalized.kind === "group")) {
           throw new Error("A workspace cannot be turned into a group or the other way round.");
         }
@@ -14818,6 +15376,7 @@ export async function createRuntime({
           )
             throw new Error("Automation changed while creating its task");
           normalized.jiraMcpEnabled = normalized.jiraMcpEnabled === true && parent.jiraMcpEnabled === true;
+          normalized.githubMcpEnabled = normalized.githubMcpEnabled === true && parent.githubMcpEnabled === true;
           if (parent.sandboxEnabled && !normalized.sandboxEnabled) {
             normalized.sandboxEnabled = true;
             normalized.sandboxAllowedDomains = [...(parent.sandboxAllowedDomains || [])];
@@ -14836,6 +15395,7 @@ export async function createRuntime({
             });
             normalized.cwd = storedAutomation.cwd;
             normalized.jiraMcpEnabled = storedAutomation.jiraMcpEnabled;
+            normalized.githubMcpEnabled = storedAutomation.githubMcpEnabled;
             normalized.sshMcpEnabled = storedAutomation.sshMcpEnabled;
             normalized.internalMcpEnabled = false;
           } else {
@@ -14848,13 +15408,30 @@ export async function createRuntime({
           normalized.internalMcpEnabled = priorWorkspace?.internalMcpEnabled === true;
           normalized.sshMcpEnabled = priorWorkspace?.sshMcpEnabled === true;
           normalized.jiraMcpEnabled = priorWorkspace?.jiraMcpEnabled === true;
+          // GitHub write access only narrows from a remote viewer: it may switch it off, never on. Read from the
+          // raw request, because an older client that omits the field normalizes to false and must not switch it off.
+          normalized.githubMcpEnabled =
+            priorWorkspace?.githubMcpEnabled === true &&
+            (workspace as { githubMcpEnabled?: unknown }).githubMcpEnabled !== false;
           // Isolation is turned on, and its allowlist widened, only at the machine that runs the agents.
           normalized.sandboxEnabled = priorWorkspace?.sandboxEnabled === true;
           normalized.sandboxAllowedDomains = [...(priorWorkspace?.sandboxAllowedDomains ?? [])];
           const savedOptIns = new Map(
             (
-              (priorWorkspace?.panels || []) as Array<{ id: string; sshMcpEnabled?: boolean; sandboxShell?: boolean }>
-            ).map((panel) => [panel.id, { ssh: panel.sshMcpEnabled === true, shell: panel.sandboxShell === true }]),
+              (priorWorkspace?.panels || []) as Array<{
+                id: string;
+                sshMcpEnabled?: boolean;
+                sandboxShell?: boolean;
+                isolatedBrowserSession?: boolean;
+              }>
+            ).map((panel) => [
+              panel.id,
+              {
+                ssh: panel.sshMcpEnabled === true,
+                shell: panel.sandboxShell === true,
+                browser: panel.isolatedBrowserSession === true,
+              },
+            ]),
           );
           normalized.panels = normalized.panels.map((panel) => {
             const { sandboxShell: _clientShell, ...rest } = panel;
@@ -14862,6 +15439,8 @@ export async function createRuntime({
               ...rest,
               sshMcpEnabled: savedOptIns.get(panel.id)?.ssh === true,
               ...(savedOptIns.get(panel.id)?.shell ? { sandboxShell: true } : {}),
+              // Isolation only narrows: a remote viewer may isolate a browser tab, never share its session again.
+              ...(savedOptIns.get(panel.id)?.browser ? { isolatedBrowserSession: true } : {}),
             };
           });
         }
@@ -14982,10 +15561,18 @@ export async function createRuntime({
 
         if (
           normalized.kind !== "automation" &&
-          (normalized.jiraMcpEnabled !== true || normalized.sshMcpEnabled !== true)
+          (normalized.jiraMcpEnabled !== true ||
+            normalized.sshMcpEnabled !== true ||
+            normalized.githubMcpEnabled !== true)
         ) {
           for (const child of draft.workspaces) {
             if (child.kind !== "automation" || child.automation?.parentWorkspaceId !== normalized.id) continue;
+            if (normalized.githubMcpEnabled !== true) {
+              child.githubMcpEnabled = false;
+              for (const task of draft.workspaces) {
+                if (task.kind === "task" && task.task?.parentWorkspaceId === child.id) task.githubMcpEnabled = false;
+              }
+            }
             if (normalized.jiraMcpEnabled !== true) child.jiraMcpEnabled = false;
             if (normalized.sshMcpEnabled !== true) child.sshMcpEnabled = false;
             if (!child.jiraMcpEnabled) {
@@ -15092,6 +15679,46 @@ export async function createRuntime({
 
     gitProviderForRemote(input: { workspaceId?: string; remoteUrl: string }, windowId?: string) {
       return gitProviderForRemote(input, windowId);
+    },
+
+    async cleanupGitHubReviewWorktree(workspaceId: string, confirmation: string | undefined, windowId?: string) {
+      if (githubReviewCleanupInFlight.has(workspaceId)) throw new Error("GitHub review cleanup is already running.");
+      githubReviewCleanupInFlight.add(workspaceId);
+      try {
+        const target = await prepareGitHubReviewCleanup(workspaceId, windowId);
+        if (confirmation === undefined) return { path: target.diskPath, confirmation: target.confirmation };
+        if (confirmation !== target.confirmation)
+          throw new Error("The review worktree changed. Preview the cleanup again.");
+        if (pendingWorktreeDeletions.has(target.diskPath))
+          throw new Error("The review worktree is already being deleted.");
+        pendingWorktreeDeletions.add(target.diskPath);
+        try {
+          const payload = await this.deleteWorkspace(
+            workspaceId,
+            {
+              deleteFromDisk: true,
+              diskPath: target.diskPath,
+              removeGitHubReviewFiles: async () => {
+                await target.checkLocalWorktree(true);
+                await execFileTextImpl("git", ["worktree", "remove", "--", target.diskPath], {
+                  cwd: target.cacheRepoPath,
+                  timeout: 30_000,
+                });
+              },
+            },
+            windowId,
+          );
+          return {
+            path: target.diskPath,
+            confirmation: target.confirmation,
+            error: (payload as { deleteWorkspaceError?: string }).deleteWorkspaceError,
+          };
+        } finally {
+          pendingWorktreeDeletions.delete(target.diskPath);
+        }
+      } finally {
+        githubReviewCleanupInFlight.delete(workspaceId);
+      }
     },
 
     /**
@@ -15496,6 +16123,35 @@ export async function createRuntime({
         },
         { profileId: workspace.profileId || "default", requester: { source: "ui" } },
       );
+    },
+
+    async prepareReviewPrAction(input: PrepareReviewPrAction, windowId?: string) {
+      const profileId = getWindowProfileId(windowId);
+      if (!windowId || !profileId || !reviewPrActionService) {
+        throw new Error("Pull request actions require an authenticated application client.");
+      }
+      const assertTarget = () => {
+        if (getWindowProfileId(windowId) !== profileId) throw new Error("The calling profile changed.");
+        assertWorkspaceInViewerProfile(input.workspaceId, windowId);
+        const workspace = getState().workspaces.find((item) => item.id === input.workspaceId);
+        if (workspace?.review?.provider !== "github" || workspace.review.prKey !== input.prKey) {
+          throw new Error("The GitHub pull request for this workspace changed.");
+        }
+      };
+      assertTarget();
+      if (input.action) {
+        await reviewPrActionService.prepareUserProposal(
+          input.action,
+          input.options || {},
+          input.workspaceId,
+          profileId,
+          assertTarget,
+        );
+        return { proposed: true } as const;
+      }
+      const snapshot = await reviewPrActionService.inspect(input.workspaceId, profileId);
+      assertTarget();
+      return { snapshot };
     },
 
     async confirmReviewPrAction(input: ReviewPrActionConfirm, windowId?: string) {
@@ -16006,14 +16662,23 @@ export async function createRuntime({
           const primaryPath =
             workspace.review?.checkout?.rootPath || workspace.cwd || workspace.quickfix?.rootPath || "";
           const requestedPath = path.resolve(String(options.diskPath || primaryPath || "").trim());
-          diskDeleteError = await deleteWorkspaceFromDisk(
-            workspace,
-            String(workspaceId),
-            requestedPath,
-            sessionsExited,
-            String(options.cleanupRoot || ""),
-            options.cleanupExpected,
-          );
+          if (typeof options.removeGitHubReviewFiles === "function") {
+            try {
+              await sessionsExited;
+              await options.removeGitHubReviewFiles();
+            } catch (error) {
+              diskDeleteError = errorMessage(error);
+            }
+          } else {
+            diskDeleteError = await deleteWorkspaceFromDisk(
+              workspace,
+              String(workspaceId),
+              requestedPath,
+              sessionsExited,
+              String(options.cleanupRoot || ""),
+              options.cleanupExpected,
+            );
+          }
         }
 
         const refreshTargets = resolveDeleteRefreshTargets(workspace, getState().workspaces);
@@ -17357,7 +18022,7 @@ export async function createRuntime({
     async discardOperation(operationId: unknown, windowId?: string): Promise<boolean> {
       const id = String(operationId || "");
       const record = operations.find(id);
-      if (!record) return false;
+      if (!record || record.kind.startsWith("github-actions-")) return false;
       const viewerProfileId = getWindowProfileId(windowId);
       if (viewerProfileId && viewerProfileId !== record.profileId) {
         throw new Error(`Cross-profile refused: the operation belongs to profile ${record.profileId}.`);
@@ -17386,6 +18051,7 @@ export async function createRuntime({
       runtimePeers.dispose();
       unsubscribeSystemResume?.();
       automationScheduler.stop();
+      githubIssuePoller.stop();
       automationRunner?.dispose();
       reviewTrust.dispose();
       ++mobileReconfigureGeneration;
@@ -17398,6 +18064,7 @@ export async function createRuntime({
       jiraPolling = null;
       providerHandlers.stopJiraWorkspaceViewSync();
       jiraCache.close();
+      githubIssueCache.close();
       await timedStep("ssh/internal/review brokers", async () => {
         await sshMcpBroker?.close();
         await internalMcpBroker?.close();
@@ -17681,5 +18348,6 @@ export async function createRuntime({
     void drainAutomationEvents(workspace.id).catch((error) => reportAutomationError(workspace.id, error));
   }
   await automationScheduler.refresh(true).catch((error) => reportAutomationError("scheduler", error));
+  githubIssuePoller.start();
   return returnObj;
 }

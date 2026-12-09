@@ -15,10 +15,13 @@ import { createPinia, setActivePinia } from "pinia";
 import InboxPane from "./InboxPane.vue";
 import CustomSelect from "../common/CustomSelect.vue";
 import AzurePipelinesTab from "./azure/AzurePipelinesTab.vue";
+import GitHubProjectsPane from "./GitHubProjectsPane.vue";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { useRemoteDetailsStore } from "../../stores/remote-details.js";
 import { REVIEW_PROVIDERS } from "../../../electron/shared/review-providers.js";
+import { useGitHubProjectsNavigation } from "../../stores/github-projects-navigation.js";
+import { useGitHubIssuesNavigation } from "../../stores/github-issues-navigation.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 
 declare const setMatchMediaResult: (query: string, matches: boolean) => void;
@@ -131,12 +134,16 @@ function buildGitHubPayload(): StatePayload {
         recentlyUpdated: [
           {
             prKey: "github:42",
+            connectionId: "gh-1",
             repository: { fullName: "mock-org/strideterm" },
             pullRequest: {
               id: 42,
               number: 42,
               title: "Sample GitHub PR",
               draft: false,
+              state: "open",
+              nodeId: "pr-node",
+              restId: 701,
               webUrl: "https://github.com/mock-org/strideterm/pull/42",
             },
             author: { login: "alice", displayName: "Alice" },
@@ -144,7 +151,13 @@ function buildGitHubPayload(): StatePayload {
             hasAttention: true,
             attentionReason: "review state changed",
             checks: { failedCount: 0, pendingCount: 0, passedCount: 1 },
-            reviewerSummary: { approvedCount: 0, changesRequestedCount: 0, pendingCount: 1, totalCount: 1 },
+            reviewerSummary: {
+              approvedCount: 0,
+              changesRequestedCount: 0,
+              pendingCount: 1,
+              totalCount: 1,
+              myIsRequested: true,
+            },
           },
         ],
         needsMyReview: [],
@@ -177,9 +190,9 @@ function mountAzurePane(payload = buildAzurePayload()) {
   });
 }
 
-function mountGitHubPane() {
+function mountGitHubPane(payload = buildGitHubPayload()) {
   const appStore = useAppStore();
-  appStore.payload = buildGitHubPayload();
+  appStore.payload = payload;
   return mount(InboxPane, {
     props: { workspaceId: "ws-github", provider: "github" },
     global: {
@@ -197,6 +210,214 @@ beforeEach(() => {
   setActivePinia(createPinia());
   // The inbox remembers its filters per workspace; every test starts unfiltered.
   window.localStorage.clear();
+});
+
+test("keeps the newest Projects navigation when activations finish out of order", async () => {
+  const navigation = useGitHubProjectsNavigation();
+  const view = { workspaceId: "ws-github", connectionId: "gh-1", projectId: "project", repository: "acme/web" };
+  let resolveFirst!: () => void;
+  const first = navigation.open(
+    view,
+    () =>
+      new Promise<void>((resolve) => {
+        resolveFirst = resolve;
+      }),
+  );
+  const latest = { ...view, repository: "acme/other" };
+  await navigation.open(latest, vi.fn().mockResolvedValue(undefined));
+  resolveFirst();
+  await first;
+  expect(navigation.request).toEqual(latest);
+});
+
+test("consumes Projects navigation only in its destination inbox, even when the pane is reused", async () => {
+  const store = useAppStore();
+  store.payload = buildGitHubPayload();
+  const navigation = useGitHubProjectsNavigation();
+  const request = { workspaceId: "other-inbox", connectionId: "gh-1", projectId: "project", repository: "acme/web" };
+  navigation.request = request;
+  const wrapper = mount(InboxPane, {
+    props: { workspaceId: "ws-github", provider: "github" },
+    global: { stubs: { PaneShell: true, PrRow: true, AuditLog: true, GitHubProjectsPane: true } },
+  });
+  try {
+    expect(navigation.request).toEqual(request);
+    await wrapper.setProps({ workspaceId: "other-inbox" } as Parameters<typeof wrapper.setProps>[0]);
+    expect(wrapper.getComponent(GitHubProjectsPane).props()).toMatchObject({ initialView: request });
+    expect(navigation.request).toBeNull();
+    await wrapper.setProps({ workspaceId: "ws-github" } as Parameters<typeof wrapper.setProps>[0]);
+    expect(wrapper.getComponent(GitHubProjectsPane).props()).toMatchObject({ initialView: null });
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+test("labels cached GitHub results and distinguishes failed connections with no cached results", () => {
+  const payload = buildGitHubPayload();
+  payload.github.connections = [
+    { ...payload.github.connections[0], status: "error", inboxStale: true, lastError: "Rate limited." },
+    { id: "gh-2", label: "Other connection", enabled: true, status: "error", lastError: "Token expired." },
+    { id: "gh-3", label: "Foreign account", enabled: true, profileId: "other", status: "error" },
+  ] as unknown as typeof payload.github.connections;
+  const wrapper = mountGitHubPane(payload);
+  const callouts = wrapper.findAll('[data-testid="github-failure-callout"]');
+  expect(callouts).toHaveLength(2);
+  expect(callouts[0]!.text()).toContain("temporarily limiting requests");
+  expect(callouts[0]!.text()).toContain("Showing pull requests from the last successful sync");
+  expect(callouts[1]!.text()).toContain("Pull requests could not be refreshed.");
+  expect(callouts[1]!.text()).toContain("Token expired.");
+  expect(wrapper.text()).not.toContain("Foreign account");
+  wrapper.unmount();
+});
+
+describe("GitHub refresh failures", () => {
+  const retryAt = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const limited = (ms: number) =>
+    `GitHub request failed (403): Rate limited (secondary limit). Retry after ${retryAt(ms)}.`;
+
+  function failedPayload(over: Record<string, unknown>, emptyInbox: boolean) {
+    const payload = buildGitHubPayload();
+    payload.github.connections = [
+      { ...payload.github.connections[0], status: "error", ...over },
+    ] as unknown as typeof payload.github.connections;
+    if (emptyInbox) {
+      (payload.github as unknown as { inbox: unknown }).inbox = {
+        recentlyUpdated: [],
+        needsAttention: [],
+        needsMyReview: [],
+        myPullRequests: [],
+      };
+    }
+    return payload;
+  }
+
+  test("a first load that failed says the list could not be loaded yet, not that there are no pull requests", () => {
+    const wrapper = mountGitHubPane(failedPayload({ lastError: limited(180_000) }, true));
+    expect(wrapper.text()).toContain("Pull requests couldn't be loaded yet.");
+    expect(wrapper.text()).not.toContain("No active pull requests.");
+    expect(wrapper.get('[data-testid="github-failure-callout"]').text()).toMatch(/try again at .+ \(in [23] min\)/);
+    // The raw wording stays out of the pane and is kept for the details.
+    expect(wrapper.get('[data-testid="github-failure-callout"]').text()).not.toContain("GitHub request failed (403)");
+    wrapper.unmount();
+  });
+
+  test("a failure with an earlier list keeps showing that list with a note", () => {
+    const payload = failedPayload({ lastError: limited(180_000), inboxStale: true }, false);
+    const wrapper = mountGitHubPane(payload);
+    expect(wrapper.text()).not.toContain("couldn't be loaded yet");
+    expect(wrapper.text()).toContain("Showing pull requests from the last successful sync");
+    expect(wrapper.findAllComponents({ name: "PrRow" }).length + wrapper.findAll("prrow-stub").length).toBeGreaterThan(
+      0,
+    );
+    wrapper.unmount();
+  });
+
+  test("another kind of failure is readable and sits in the same callout", () => {
+    const wrapper = mountGitHubPane(
+      failedPayload({ lastError: "GitHub request failed (401): The token could not be authenticated." }, true),
+    );
+    const callout = wrapper.get('[data-testid="github-failure-callout"]');
+    expect(callout.text()).toContain("Pull requests could not be refreshed. The token could not be authenticated.");
+    expect(callout.text()).not.toContain("(401)");
+    expect(callout.attributes("title")).toContain("HTTP 401");
+    wrapper.unmount();
+  });
+
+  test("the countdown keeps running and turns into Retrying once the time has passed", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-09T17:46:00.000Z"));
+      const wrapper = mountGitHubPane(
+        failedPayload(
+          {
+            lastError:
+              "GitHub request failed (403): Rate limited (secondary limit). Retry after 2026-12-09T17:49:00.000Z.",
+          },
+          true,
+        ),
+      );
+      expect(wrapper.get('[data-testid="github-failure-callout"]').text()).toContain("(in 3 min)");
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      expect(wrapper.get('[data-testid="github-failure-callout"]').text()).toContain("(in 1 min)");
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(wrapper.get('[data-testid="github-failure-callout"]').text()).toContain("Retrying…");
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+test("Connections tab shows one meta line and one sync line, and a failed attempt as an error", async () => {
+  const payload = buildGitHubPayload();
+  const iso = (ms: number) => new Date(Date.now() - ms).toISOString();
+  payload.github.connections = [
+    {
+      ...payload.github.connections[0],
+      status: "ok",
+      lastError: "",
+      lastSuccessAt: iso(5 * 60_000),
+      lastSyncAt: iso(5 * 60_000),
+    },
+    {
+      ...payload.github.connections[0],
+      id: "gh-2",
+      label: "Failing",
+      status: "error",
+      lastError: "Bad credentials",
+      lastSuccessAt: iso(3 * 3600_000),
+      lastSyncAt: iso(60_000),
+    },
+  ] as unknown as typeof payload.github.connections;
+  const wrapper = mountGitHubPane(payload);
+  await wrapper
+    .findAll("button")
+    .find((b) => b.text().startsWith("Connections"))!
+    .trigger("click");
+  await flushPromises();
+  const cards = wrapper.findAll(".connection-card");
+  expect(cards).toHaveLength(2);
+  const ok = cards[0].get(".connection-card__sync");
+  expect(ok.text()).toBe("Synced 5m ago");
+  expect(ok.attributes("title")).toBe(
+    new Date((payload.github.connections[0] as unknown as { lastSuccessAt: string }).lastSuccessAt).toLocaleString(),
+  );
+  expect(cards[0].text()).not.toContain("Last sync");
+  const failed = cards[1].get(".connection-card__sync");
+  expect(failed.text()).toBe("Last attempt failed 1m ago · last success 3h ago");
+  expect(failed.classes()).toContain("connection-card__sync--failed");
+  expect(cards[1].get(".connection-error").text()).toContain("Bad credentials");
+  wrapper.unmount();
+});
+
+test("shows incomplete GitHub searches for enabled connections in the current profile", () => {
+  const payload = buildGitHubPayload();
+  payload.github.connections = [
+    { ...payload.github.connections[0], label: "Visible account", inboxSearchPartial: true },
+    { id: "gh-2", label: "Disabled account", enabled: false, inboxSearchPartial: true },
+    { id: "gh-3", label: "Foreign account", enabled: true, profileId: "other", inboxSearchPartial: true },
+  ] as unknown as typeof payload.github.connections;
+  const wrapper = mountGitHubPane(payload);
+  expect(wrapper.get('[role="status"]').text()).toBe("Visible account · GitHub inbox search results are incomplete.");
+  wrapper.unmount();
+});
+
+test("filters loaded GitHub pull requests and restores the query from a saved view", async () => {
+  const wrapper = mountGitHubPane(buildGitHubPayload());
+  const query = wrapper.get<HTMLInputElement>('input[aria-label="Filter loaded pull requests"]');
+  await query.setValue("sample ALICE #42");
+  expect(wrapper.text()).not.toContain("No pull requests match the selected filters.");
+  await wrapper.get('input[aria-label="Inbox view name"]').setValue("Alice reviews");
+  const form = wrapper.findAll("form").find((entry) => entry.find('input[aria-label="Inbox view name"]').exists())!;
+  await form.trigger("submit");
+
+  await query.setValue("unmatched");
+  expect(wrapper.text()).toContain("No pull requests match the selected filters.");
+  const saved = wrapper.findAll("button").find((button) => button.text() === "Alice reviews")!;
+  await saved.trigger("click");
+  expect(query.element.value).toBe("sample ALICE #42");
+  expect(wrapper.text()).not.toContain("No pull requests match the selected filters.");
+  wrapper.unmount();
 });
 
 describe("InboxPane (azure) responsive chrome", () => {
@@ -762,8 +983,8 @@ describe("InboxPane (azure) connections tab", () => {
     const failed = mountAzurePane(payload);
     await flushPromises();
     await openTab(failed, "Connections");
-    const line = failed.findAll("div").find((d) => d.text() === "Reviewer groups not recognised: 403 Forbidden")!;
-    expect(line.attributes("style")).toContain("var(--danger-fg)");
+    const line = failed.findAll("p").find((d) => d.text() === "Reviewer groups not recognised: 403 Forbidden")!;
+    expect(line.classes()).toContain("connection-card__meta--danger");
   });
 });
 
@@ -964,6 +1185,716 @@ describe("InboxPane (github) PR list", () => {
       global: { stubs: { PaneShell: true, AuditLog: true, AzurePipelinesTab: true } },
     });
   }
+
+  test("closes the pull request preview when another tab is chosen", async () => {
+    const wrapper = mountRealGitHub();
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text().startsWith(label))!;
+    await button("Find pull request").trigger("click");
+    expect(wrapper.find(".github-pr-lookup").exists()).toBe(true);
+    await button("Issues").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".github-pr-lookup").exists()).toBe(false);
+  });
+
+  test("keeps the newest closure when GitHub history pages overlap", async () => {
+    const appStore = useAppStore();
+    const item = {
+      repository: "acme/web",
+      number: 42,
+      webUrl: "https://github.com/acme/web/pull/42",
+      title: "Current closure",
+      closedAt: "2026-03-16T10:00:00Z",
+      merged: true,
+    };
+    const listGitHubClosedPullRequests = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [item], partial: false, nextPage: 2 })
+      .mockResolvedValueOnce({
+        items: [{ ...item, title: "Older closure", closedAt: "2026-03-15T10:00:00Z", merged: false }],
+        partial: false,
+      });
+    vi.spyOn(appStore, "getApi").mockReturnValue({ ...appStore.getApi(), listGitHubClosedPullRequests });
+    const wrapper = mountRealGitHub();
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label)!;
+    await button("Recently closed").trigger("click");
+    const history = wrapper.get('section[aria-label="Recently closed pull requests"]');
+    await history.get("form").trigger("submit");
+    await flushPromises();
+    await button("Load more closed PRs").trigger("click");
+    await flushPromises();
+    expect(history.findAll("article")).toHaveLength(1);
+    expect(history.get("article").text()).toContain("Current closure");
+    expect(history.text()).toContain("Showing partial results.");
+    wrapper.unmount();
+  });
+
+  test("uses the verified GitHub pull request when copying and opening lookup results", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const url = "https://github.com/mock-org/strideterm/pull/42";
+    const lookupGitHubPullRequest = vi.fn().mockResolvedValue({
+      prKey: "github:42",
+      repository: "mock-org/strideterm",
+      number: 42,
+      title: "Sample GitHub PR",
+      state: "open",
+      webUrl: url,
+      pullRequestNodeId: "pr-node",
+      pullRequestRestId: 701,
+    });
+    const openReview = vi.spyOn(appStore, "openGitHubPullRequest").mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    vi.spyOn(appStore, "getApi").mockReturnValue({ ...appStore.getApi(), lookupGitHubPullRequest } as ReturnType<
+      typeof appStore.getApi
+    >);
+    try {
+      await wrapper
+        .findAll("button")
+        .find((button) => button.text() === "Find pull request")!
+        .trigger("click");
+      await wrapper.get('input[aria-label="Pull request reference"]').setValue("mock-org/strideterm#42");
+      await wrapper.get(".github-pr-lookup__form").trigger("submit");
+      await flushPromises();
+
+      await wrapper
+        .findAll("button")
+        .find((button) => button.text() === "Copy PR link")!
+        .trigger("click");
+      await flushPromises();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+      expect(wrapper.get('[role="status"]').text()).toBe("Link copied");
+      await wrapper
+        .findAll("button")
+        .find((button) => button.text() === "Review in worktree")!
+        .trigger("click");
+      expect(openReview).toHaveBeenCalledExactlyOnceWith("github:42", "", {
+        forceReview: true,
+        expectedNodeId: "pr-node",
+        expectedRestId: 701,
+      });
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      wrapper.unmount();
+    }
+  });
+
+  test("follows and unfollows the verified GitHub pull request from its preview", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const url = "https://github.com/mock-org/strideterm/pull/42";
+    const lookupGitHubPullRequest = vi.fn().mockResolvedValue({
+      prKey: "gh-1:mock-org/strideterm:42",
+      repository: "mock-org/strideterm",
+      number: 42,
+      title: "Sample GitHub PR",
+      state: "open",
+      webUrl: url,
+      followed: false,
+    });
+    const setGitHubPullRequestFollow = vi
+      .fn()
+      .mockResolvedValueOnce({ followed: true })
+      .mockResolvedValueOnce({ followed: false });
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      lookupGitHubPullRequest,
+      setGitHubPullRequestFollow,
+    } as ReturnType<typeof appStore.getApi>);
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label)!;
+    await button("Find pull request").trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue("mock-org/strideterm#42");
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+    await button("Follow PR").trigger("click");
+    await flushPromises();
+    expect(button("Unfollow PR").attributes("aria-pressed")).toBe("true");
+    await button("Unfollow PR").trigger("click");
+    await flushPromises();
+    expect(button("Follow PR").attributes("aria-pressed")).toBe("false");
+    expect(setGitHubPullRequestFollow.mock.calls).toEqual([
+      [{ connectionId: "gh-1", reference: url, follow: true }],
+      [{ connectionId: "gh-1", reference: url, follow: false }],
+    ]);
+    wrapper.unmount();
+  });
+
+  test("shows the ordered GitHub stack and opens a verified layer in the same account", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const url = "https://github.com/mock-org/strideterm/pull/42";
+    const nextUrl = "https://github.com/mock-org/strideterm/pull/43";
+    const result = {
+      prKey: "gh-1:mock-org/strideterm:42",
+      repository: "mock-org/strideterm",
+      number: 42,
+      title: "Current PR",
+      state: "open",
+      webUrl: url,
+      headSha: "a".repeat(40),
+      baseSha: "c".repeat(40),
+      sourceBranch: "feature",
+      targetBranch: "main",
+      pullRequestNodeId: "original-node",
+      pullRequestRestId: 700,
+      stack: {
+        status: "member",
+        number: 9,
+        trunk: "main",
+        mergeScope: { stackId: 50, target: 42, layers: [{ number: 42, headSha: "a".repeat(40), draft: false }] },
+        layers: [
+          { number: 42, title: "Current PR", webUrl: url, state: "open" },
+          { number: 43, title: "Next PR", webUrl: nextUrl, state: "draft", nodeId: "next-node", restId: 702 },
+        ],
+      },
+    };
+    const changed = {
+      ...result,
+      headSha: "b".repeat(40),
+      stack: {
+        ...result.stack,
+        mergeScope: { ...result.stack.mergeScope, layers: [{ number: 42, headSha: "b".repeat(40), draft: false }] },
+      },
+    };
+    const rebasedLayer = {
+      ...changed,
+      stack: {
+        ...changed.stack,
+        mergeScope: {
+          ...changed.stack.mergeScope,
+          layers: changed.stack.mergeScope.layers.map((layer) => ({
+            ...layer,
+            baseSha: "d".repeat(40),
+            sourceBranch: "feature",
+            targetBranch: "main",
+          })),
+        },
+      },
+    };
+    const retargeted = { ...rebasedLayer, targetBranch: "release" };
+    const replacedLayer = {
+      ...retargeted,
+      stack: {
+        ...retargeted.stack,
+        mergeScope: {
+          ...retargeted.stack.mergeScope,
+          layers: retargeted.stack.mergeScope.layers.map((layer) => ({ ...layer, restId: 701 })),
+        },
+      },
+    };
+    const replaced = { ...retargeted, pullRequestRestId: 701 };
+    const lookupGitHubPullRequest = vi
+      .fn()
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce(changed)
+      .mockResolvedValueOnce(rebasedLayer)
+      .mockResolvedValueOnce(retargeted)
+      .mockResolvedValueOnce(replacedLayer)
+      .mockResolvedValueOnce({ ...replaced, mergeQueue: "enqueued" })
+      .mockResolvedValueOnce(replacedLayer)
+      .mockResolvedValueOnce(replacedLayer)
+      .mockResolvedValueOnce({
+        ...retargeted,
+        mergeRequest: {
+          request: { status: "pending", action: "direct_merge", expectedHeadSha: retargeted.headSha },
+          pullRequestState: "open",
+          queue: "not-enqueued",
+        },
+      })
+      .mockResolvedValueOnce({
+        ...retargeted,
+        sourceBranch: "replacement",
+        mergeRequest: { request: { status: "unavailable" }, pullRequestState: "open", queue: "not-enqueued" },
+      })
+      .mockResolvedValueOnce({ ...retargeted, mergeQueue: "enqueued" })
+      .mockResolvedValue({
+        ...result,
+        prKey: "gh-1:mock-org/strideterm:43",
+        number: 43,
+        webUrl: nextUrl,
+        pullRequestNodeId: "next-node",
+        pullRequestRestId: 702,
+      });
+    vi.spyOn(appStore, "getApi").mockReturnValue({ ...appStore.getApi(), lookupGitHubPullRequest });
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label)!;
+    await button("Find pull request").trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue(url);
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+
+    const stack = wrapper.get(".github-pr-lookup__stack");
+    expect(stack.get("summary").text()).toBe("Stack #9 · main");
+    expect(
+      stack
+        .get("ol")
+        .findAll("button")
+        .map((button) => button.text()),
+    ).toEqual(["#42 · Current PR", "#43 · Next PR"]);
+    expect(button("#42 · Current PR").attributes("aria-current")).toBe("true");
+    const scope = stack.get(".github-pr-lookup__merge-scope");
+    expect(scope.text()).toContain("Merge scope for #42 → main");
+    expect(scope.findAll("li").map((layer) => layer.text())).toEqual(["#42 aaaaaaa"]);
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Merge scope changed or could not be verified");
+    expect(scope.findAll("li").map((layer) => layer.text())).toEqual(["#42 bbbbbbb"]);
+    expect(scope.find("a").exists()).toBe(false);
+
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Merge scope changed or could not be verified");
+    expect(scope.find("a").exists()).toBe(false);
+    expect(scope.text()).toContain("feature → main");
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Merge scope changed or could not be verified");
+    expect(scope.find("a").exists()).toBe(false);
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Merge scope changed or could not be verified");
+    expect(scope.find("a").exists()).toBe(false);
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("GitHub did not confirm the selected pull request");
+    expect(wrapper.text()).not.toContain("In the GitHub merge queue");
+    expect(scope.find("a").exists()).toBe(false);
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(scope.get("a").text()).toBe("Review merge on GitHub");
+    expect(scope.get("a").attributes("href")).toBe(url);
+    await button("Find pull request").trigger("click");
+    await button("Find pull request").trigger("click");
+    expect(wrapper.find(".github-pr-lookup__merge-scope a").exists()).toBe(false);
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".github-pr-lookup__merge-scope a").attributes("href")).toBe(url);
+    const inspector = wrapper.get(".github-pr-lookup__merge-request");
+    await inspector.get("input").setValue("630b9d5e-3f2a-4f7e-8b0c-2d5f9a8c1e42");
+    await inspector.get("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find(".github-pr-lookup__merge-scope a").exists()).toBe(false);
+    expect(wrapper.text()).toContain("A merge request is pending for this revision.");
+    expect(wrapper.text()).not.toContain("Recheck merge scope");
+    await inspector.get("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Pull request state changed. Recheck the merge scope.");
+    await button("Recheck merge scope").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("In the GitHub merge queue");
+    expect(wrapper.text()).not.toContain("Recheck merge scope");
+    expect(wrapper.find(".github-pr-lookup__merge-scope a").exists()).toBe(false);
+    expect(inspector.get("input").element.value).toBe("630b9d5e-3f2a-4f7e-8b0c-2d5f9a8c1e42");
+
+    await button("#43 · Next PR").trigger("click");
+    await flushPromises();
+    expect(lookupGitHubPullRequest).toHaveBeenLastCalledWith(
+      {
+        connectionId: "gh-1",
+        reference: nextUrl,
+        includeStack: true,
+        expectedDiffNodeId: "next-node",
+        expectedDiffRestId: 702,
+      },
+      expect.any(AbortSignal),
+    );
+    expect(wrapper.get(".github-pr-lookup__merge-scope").find("a").exists()).toBe(false);
+    expect((wrapper.get(".github-pr-lookup__merge-request input").element as HTMLInputElement).value).toBe("");
+    wrapper.unmount();
+  });
+
+  test("shows the async request result separately from the current pull request state", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const webUrl = "https://github.com/mock-org/strideterm/pull/42";
+    const mergeRequestId = "630b9d5e-3f2a-4f7e-8b0c-2d5f9a8c1e42";
+    const preview = {
+      prKey: "gh-1:mock-org/strideterm:42",
+      repository: "mock-org/strideterm",
+      number: 42,
+      pullRequestNodeId: "pr-node",
+      title: "PR",
+      state: "open",
+      webUrl,
+    };
+    const lookupGitHubPullRequest = vi
+      .fn()
+      .mockResolvedValueOnce(preview)
+      .mockResolvedValueOnce({
+        ...preview,
+        mergeRequest: { request: { status: "enqueued" }, pullRequestState: "merged", queue: "unknown" },
+      })
+      .mockResolvedValueOnce({
+        ...preview,
+        headSha: "b".repeat(40),
+        mergeRequest: {
+          request: { status: "pending", action: "direct_merge", expectedHeadSha: "a".repeat(40) },
+          pullRequestState: "open",
+          queue: "unknown",
+        },
+      })
+      .mockResolvedValueOnce({
+        ...preview,
+        pullRequestNodeId: "replacement",
+        mergeRequest: { request: { status: "enqueued" }, pullRequestState: "open", queue: "enqueued" },
+      });
+    vi.spyOn(appStore, "getApi").mockReturnValue({ ...appStore.getApi(), lookupGitHubPullRequest });
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label)!;
+    await button("Find pull request").trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue(webUrl);
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+
+    const inspector = wrapper.get(".github-pr-lookup__merge-request");
+    expect(inspector.get("button").attributes("disabled")).toBeDefined();
+    await inspector.get("input").setValue("invalid-uuid");
+    expect(inspector.get("input").attributes("aria-invalid")).toBe("true");
+    const hintId = inspector.get("input").attributes("aria-describedby");
+    expect(inspector.get(`[id="${hintId}"]`).text()).toBe("Enter the complete request ID.");
+    expect(inspector.get("button").attributes("disabled")).toBeDefined();
+    await inspector.get("input").setValue(mergeRequestId);
+    expect(inspector.get("input").attributes("aria-describedby")).toBeUndefined();
+    await inspector.get("form").trigger("submit");
+    await flushPromises();
+    expect(lookupGitHubPullRequest).toHaveBeenLastCalledWith(
+      { connectionId: "gh-1", reference: webUrl, mergeRequestId, expectedDiffNodeId: "pr-node" },
+      expect.any(AbortSignal),
+    );
+    expect(inspector.findAll("dd").map((item) => item.text())).toEqual(["Added to merge queue", "merged"]);
+    await inspector.get("form").trigger("submit");
+    await flushPromises();
+    expect(inspector.findAll("code").map((item) => item.text())).toEqual(["a".repeat(40), "b".repeat(40)]);
+    await inspector.get("form").trigger("submit");
+    await flushPromises();
+    expect(inspector.text()).toContain("Merge request status is unavailable for the selected pull request");
+    expect(inspector.findAll("code").map((item) => item.text())).toEqual(["a".repeat(40), "b".repeat(40)]);
+    const oldReceipt = {
+      ...preview,
+      mergeRequest: { request: { status: "enqueued" }, pullRequestState: "open", queue: "enqueued" },
+    };
+    let finishOldReceipt!: (value: typeof oldReceipt) => void;
+    lookupGitHubPullRequest.mockReturnValueOnce(new Promise((resolve) => (finishOldReceipt = resolve)));
+    await inspector.get("form").trigger("submit");
+    const previousRead = lookupGitHubPullRequest.mock.calls.at(-1)?.[1] as AbortSignal;
+    expect(previousRead.aborted).toBe(false);
+    await inspector.get("input").setValue("02a2e3eb-26aa-4cae-865f-410f89ed451e");
+    expect(previousRead.aborted).toBe(true);
+    lookupGitHubPullRequest.mockResolvedValueOnce({
+      ...preview,
+      mergeRequest: { request: { status: "not-found" }, pullRequestState: "open", queue: "unknown" },
+    });
+    await inspector.get("form").trigger("submit");
+    await flushPromises();
+    finishOldReceipt(oldReceipt);
+    await flushPromises();
+    expect(inspector.text()).toContain("Result not found or expired");
+    expect(inspector.text()).not.toContain("Added to merge queue");
+    await inspector.get("input").setValue("");
+    expect(inspector.find("dl").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  test("retries a pending GitHub stack registration from the existing PR preview", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const webUrl = "https://github.com/mock-org/strideterm/pull/42";
+    const preview = {
+      prKey: "gh-1:mock-org/strideterm:42",
+      repository: "mock-org/strideterm",
+      number: 42,
+      pullRequestNodeId: "pr-node",
+      pullRequestRestId: 700,
+      title: "PR",
+      state: "open",
+      webUrl,
+      stackRegistrationPending: true,
+    };
+    const lookupGitHubPullRequest = vi
+      .fn()
+      .mockResolvedValueOnce(preview)
+      .mockResolvedValueOnce({
+        ...preview,
+        stackRegistrationPending: false,
+        stack: {
+          status: "member",
+          number: 9,
+          trunk: "main",
+          layers: [{ number: 42, title: "PR", webUrl, state: "open" }],
+        },
+      });
+    const retryGitHubStackRegistration = vi.fn().mockResolvedValue({ status: "registered", stackNumber: 9 });
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      lookupGitHubPullRequest,
+      retryGitHubStackRegistration,
+    });
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label);
+    await button("Find pull request")!.trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue(webUrl);
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+
+    await button("Retry stack registration")!.trigger("click");
+    await flushPromises();
+    expect(retryGitHubStackRegistration).toHaveBeenCalledExactlyOnceWith({
+      connectionId: "gh-1",
+      reference: webUrl,
+      expectedNodeId: "pr-node",
+      expectedRestId: 700,
+    });
+    expect(wrapper.text()).toContain("Registered in stack #9.");
+    expect(button("Retry stack registration")).toBeUndefined();
+    expect(lookupGitHubPullRequest).toHaveBeenLastCalledWith({
+      connectionId: "gh-1",
+      reference: webUrl,
+      includeStack: true,
+    });
+    expect(wrapper.get(".github-pr-lookup__stack summary").text()).toBe("Stack #9 · main");
+    wrapper.unmount();
+  });
+
+  test("shows why a pending GitHub stack registration retry failed", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const webUrl = "https://github.com/mock-org/strideterm/pull/42";
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      lookupGitHubPullRequest: vi.fn().mockResolvedValue({
+        prKey: "gh-1:mock-org/strideterm:42",
+        repository: "mock-org/strideterm",
+        number: 42,
+        title: "PR",
+        state: "open",
+        webUrl,
+        stackRegistrationPending: true,
+      }),
+      retryGitHubStackRegistration: vi.fn().mockRejectedValue(new Error("GitHub returned 403")),
+    });
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label);
+    await button("Find pull request")!.trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue(webUrl);
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+
+    await button("Retry stack registration")!.trigger("click");
+    await flushPromises();
+    const notifications = useNotificationStore();
+    expect(notifications.sessions).toHaveLength(1);
+    expect(notifications.sessions[0].events[0].title).toBe("Could not register the GitHub stack");
+    expect(JSON.stringify(notifications.sessions[0].events[0])).toContain("GitHub returned 403");
+    expect(wrapper.text()).not.toContain("Stack registration is still pending.");
+    expect(button("Retry stack registration")!.attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  test("can stop following a GitHub pull request after an unsuccessful lookup", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const reference = "mock-org/strideterm#42";
+    const setGitHubPullRequestFollow = vi.fn().mockResolvedValue({ followed: false });
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      lookupGitHubPullRequest: vi.fn().mockRejectedValue(new Error("Pull request is unavailable")),
+      setGitHubPullRequestFollow,
+    } as ReturnType<typeof appStore.getApi>);
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label)!;
+    await button("Find pull request").trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue(reference);
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+
+    await button("Unfollow this PR").trigger("click");
+    await flushPromises();
+    expect(setGitHubPullRequestFollow).toHaveBeenCalledExactlyOnceWith({
+      connectionId: "gh-1",
+      reference,
+      follow: false,
+    });
+    expect(wrapper.text()).toContain("This PR is no longer followed.");
+    wrapper.unmount();
+  });
+
+  test("discards pending pull request lookup results after the GitHub account scope changes", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const result = {
+      prKey: "github:42",
+      repository: "mock-org/strideterm",
+      number: 42,
+      title: "Old account scope lookup",
+      state: "open",
+      webUrl: "https://github.com/mock-org/strideterm/pull/42",
+    };
+    let finishLookup!: (_result: typeof result) => void;
+    const pending = new Promise<typeof result>((resolve) => {
+      finishLookup = resolve;
+    });
+    const lookupGitHubPullRequest = vi.fn().mockReturnValueOnce(pending);
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      lookupGitHubPullRequest,
+    } as ReturnType<typeof appStore.getApi>);
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Find pull request")!
+      .trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue("mock-org/strideterm#42");
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    expect(lookupGitHubPullRequest).toHaveBeenCalledOnce();
+    const signal = lookupGitHubPullRequest.mock.calls[0][1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    const state = appStore.payload as ReturnType<typeof buildGitHubPayload>;
+    const updatedConnection = { ...state.github.connections[0], repositoryFilters: ["mock-org/other"] };
+    appStore.payload = {
+      ...state,
+      github: {
+        ...state.github,
+        connections: [updatedConnection],
+      },
+    } as StatePayload;
+    await flushPromises();
+    expect(signal.aborted).toBe(true);
+    finishLookup(result);
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain("Old account scope lookup");
+    expect(wrapper.get(".github-pr-lookup__form button[type=submit]").text()).toBe("Look up");
+    wrapper.unmount();
+  });
+
+  test("refreshes the PR preview when the files response has a different revision", async () => {
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    const result = {
+      prKey: "github:42",
+      repository: "mock-org/strideterm",
+      number: 42,
+      title: "Sample GitHub PR",
+      state: "open",
+      webUrl: "https://github.com/mock-org/strideterm/pull/42",
+      headSha: "head-1",
+      baseSha: "base-1",
+      pullRequestRestId: 700,
+    };
+    const lookupGitHubPullRequest = vi
+      .fn()
+      .mockResolvedValueOnce(result)
+      .mockResolvedValueOnce({ ...result, headSha: "head-2", files: [{ path: "unexpected.ts", status: "modified" }] })
+      .mockResolvedValueOnce({ ...result, headSha: "head-2", title: "Updated GitHub PR" })
+      .mockResolvedValueOnce({
+        ...result,
+        headSha: "head-2",
+        files: [{ path: "app.ts", status: "modified" }],
+        filesTruncated: true,
+        filesNextPage: 4,
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        headSha: "head-2",
+        files: [
+          { path: "app.ts", status: "modified" },
+          { path: "more.ts", status: "added" },
+        ],
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        headSha: "head-2",
+        patch: "@@ -1 +1 @@\n-old\n+new",
+        patchAdditions: 1,
+        patchDeletions: 1,
+      });
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      lookupGitHubPullRequest,
+    } as ReturnType<typeof appStore.getApi>);
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Find pull request")!
+      .trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue("mock-org/strideterm#42");
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+
+    const details = wrapper.get<HTMLDetailsElement>(".github-pr-lookup__files");
+    details.element.open = true;
+    await vi.waitFor(() => expect(wrapper.text()).toContain("The pull request revision changed"));
+    expect(lookupGitHubPullRequest).toHaveBeenLastCalledWith(
+      {
+        connectionId: "gh-1",
+        reference: result.webUrl,
+        expectedHeadSha: "head-1",
+        expectedBaseSha: "base-1",
+        includeFiles: true,
+        expectedDiffRestId: 700,
+      },
+      expect.any(AbortSignal),
+    );
+    expect(wrapper.text()).toContain("The pull request revision changed");
+    expect(wrapper.find('[aria-label="Changed file"]').exists()).toBe(false);
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Refresh PR preview")!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Updated GitHub PR");
+    expect(wrapper.text()).not.toContain("The pull request revision changed");
+    wrapper.get<HTMLDetailsElement>(".github-pr-lookup__files").element.open = true;
+    await vi.waitFor(() => expect(wrapper.find('[aria-label="Changed file"]').exists()).toBe(true));
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Load more files")!
+      .trigger("click");
+    await flushPromises();
+    expect(lookupGitHubPullRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        includeFiles: true,
+        fileListPage: 4,
+        expectedHeadSha: "head-2",
+        expectedBaseSha: "base-1",
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(wrapper.text()).not.toContain("Load more files");
+    await wrapper.get('button[aria-label="Changed file"]').trigger("click");
+    await flushPromises();
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (item) => item.textContent?.trim() === "app.ts",
+    );
+    expect(option).toBeDefined();
+    option?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await flushPromises();
+
+    expect(wrapper.find('[aria-label="GitHub diff for app.ts"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("Comment on a range");
+    expect(wrapper.find('button[aria-label^="Draft comment"]').exists()).toBe(false);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Split diff")!
+      .trigger("click");
+    expect(wrapper.find('[aria-label="Split GitHub diff for app.ts"]').exists()).toBe(true);
+    const wrap = wrapper.findAll("button").find((button) => button.text() === "Wrap lines")!;
+    expect(wrap.attributes("aria-pressed")).toBe("true");
+    await wrap.trigger("click");
+    expect(wrap.attributes("aria-pressed")).toBe("false");
+    expect(wrapper.get('[aria-label="Split GitHub diff for app.ts"]').classes()).not.toContain(
+      "github-review-patch--wrap",
+    );
+    const requestCount = lookupGitHubPullRequest.mock.calls.length;
+    const findPr = wrapper.findAll("button").find((button) => button.text() === "Find pull request")!;
+    await findPr.trigger("click");
+    expect(wrapper.find(".github-pr-lookup__files").exists()).toBe(false);
+    await findPr.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get<HTMLDetailsElement>(".github-pr-lookup__files").element.open).toBe(true);
+    expect(wrapper.find('[aria-label="Split GitHub diff for app.ts"]').exists()).toBe(true);
+    expect(lookupGitHubPullRequest).toHaveBeenCalledTimes(requestCount);
+    wrapper.unmount();
+  });
 
   test("renders owner/repo groups and chips with the shared filter bar, but no author filter", async () => {
     const wrapper = mountRealGitHub();
@@ -1564,6 +2495,7 @@ describe("InboxPane (gitlab)", () => {
       hasOpenThreadCount: true,
       hasServerRepoSearch: false,
       hasClosedPrCleanup: true,
+      hasWaitingOnMe: true,
     });
     expect(REVIEW_PROVIDERS.github.capabilities).toEqual({
       hasAuthorFilter: false,
@@ -1573,6 +2505,7 @@ describe("InboxPane (gitlab)", () => {
       hasOpenThreadCount: false,
       hasServerRepoSearch: false,
       hasClosedPrCleanup: false,
+      hasWaitingOnMe: true,
     });
     expect(REVIEW_PROVIDERS.gitlab.capabilities).toEqual({
       hasAuthorFilter: true,
@@ -1582,6 +2515,7 @@ describe("InboxPane (gitlab)", () => {
       hasOpenThreadCount: true,
       hasServerRepoSearch: true,
       hasClosedPrCleanup: true,
+      hasWaitingOnMe: false,
     });
   });
 
@@ -1595,4 +2529,188 @@ describe("InboxPane (gitlab)", () => {
     expect(github.findAll(".azure-tab").some((t) => t.text().startsWith("Pipelines"))).toBe(false);
     expect(github.get(".azure-tab--active").text()).toMatch(/^All/);
   });
+});
+
+test("shows an issue handed over from quick search in the Issues tab", async () => {
+  const issue = {
+    provider: "github",
+    connectionId: "gh-1",
+    repository: "mock-org/strideterm",
+    id: "200",
+    number: 44,
+    title: "Handle expired sessions",
+    state: "open",
+    url: "https://github.com/mock-org/strideterm/issues/44",
+    updatedAt: "2026-03-01T00:00:00Z",
+  } as const;
+  const searchGitHubIssues = vi.fn(async (request: { includeBody?: boolean }) =>
+    request.includeBody
+      ? { exact: true, partial: false, issues: [{ ...issue, body: "Issue details" }] }
+      : { exact: false, partial: false, issues: [] },
+  );
+  const appStore = useAppStore();
+  vi.spyOn(appStore, "getApi").mockReturnValue({
+    ...appStore.getApi(),
+    searchGitHubIssues,
+    listJiraConnections: vi.fn(),
+  } as unknown as ReturnType<typeof appStore.getApi>);
+  const wrapper = mountGitHubPane();
+  try {
+    await flushPromises();
+    await useGitHubIssuesNavigation().open({ workspaceId: "ws-github", issue }, async () => undefined);
+    await flushPromises();
+    const pane = wrapper.get(".jira-header-search--standalone");
+    expect(pane.text()).toContain("Handle expired sessions");
+    expect(pane.text()).toContain("Issue details");
+    expect(searchGitHubIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ query: "mock-org/strideterm#44", expectedIssueId: "200", includeBody: true }),
+      expect.any(AbortSignal),
+    );
+    expect(useGitHubIssuesNavigation().request).toBeNull();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+test("opens GitHub Issues inline and searches a repository without opening the header popover", async () => {
+  const repository = "mock-org/strideterm";
+  const issue = {
+    provider: "github",
+    connectionId: "gh-1",
+    repository,
+    id: "200",
+    number: 44,
+    title: "Handle expired sessions",
+    state: "open",
+    url: `https://github.com/${repository}/issues/44`,
+  };
+  const searchGitHubIssues = vi
+    .fn()
+    .mockResolvedValueOnce({ exact: false, partial: false, issues: [] })
+    .mockResolvedValueOnce({ exact: false, partial: false, issues: [issue] })
+    .mockResolvedValueOnce({ exact: true, partial: false, issues: [{ ...issue, body: "Issue details" }] });
+  const listJiraConnections = vi.fn();
+  const appStore = useAppStore();
+  vi.spyOn(appStore, "getApi").mockReturnValue({
+    ...appStore.getApi(),
+    searchGitHubIssues,
+    listJiraConnections,
+  } as ReturnType<typeof appStore.getApi>);
+  const wrapper = mountGitHubPane();
+  try {
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Issues")!
+      .trigger("click");
+    await flushPromises();
+
+    const pane = wrapper.get(".jira-header-search--standalone");
+    expect(pane.find('[role="dialog"]').exists()).toBe(false);
+    expect(pane.find('[role="region"]').exists()).toBe(true);
+    expect(listJiraConnections).not.toHaveBeenCalled();
+    // Entering the tab searches by itself: open issues, since nothing else narrows the search.
+    expect(searchGitHubIssues).toHaveBeenNthCalledWith(
+      1,
+      { connectionId: "gh-1", pageSize: 50, cacheOnly: true, query: "", state: "open" },
+      expect.any(AbortSignal),
+    );
+    expect(pane.text()).toContain("No issues match these filters");
+    // The Issues tab has no Search button: a changed filter searches by itself once typing stops.
+    expect(pane.findAll("button").some((button) => button.text().startsWith("Search"))).toBe(false);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await pane.get('input[aria-label="GitHub search repository"]').setValue(repository);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    await flushPromises();
+    expect(searchGitHubIssues).toHaveBeenNthCalledWith(
+      2,
+      { connectionId: "gh-1", pageSize: 50, cacheOnly: true, repository, query: "", state: "open" },
+      expect.any(AbortSignal),
+    );
+
+    await pane.get(".jira-issue-row__main").trigger("click");
+    await flushPromises();
+    expect(searchGitHubIssues).toHaveBeenNthCalledWith(
+      3,
+      {
+        connectionId: "gh-1",
+        query: `${repository}#44`,
+        expectedIssueId: "200",
+        includeBody: true,
+      },
+      expect.any(AbortSignal),
+    );
+    expect(pane.text()).toContain("Issue details");
+    await pane
+      .findAll("button")
+      .find((button) => button.text() === "Back to results")!
+      .trigger("click");
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await flushPromises();
+    expect(pane.text()).toContain(issue.title);
+  } finally {
+    wrapper.unmount();
+    window.localStorage.removeItem("strideterm.github-issue-filters.default:gh-1");
+    vi.restoreAllMocks();
+  }
+});
+
+test("opens both providers from the Waiting on me tab and restores a profile filter", async () => {
+  vi.stubGlobal("strideterm", { startupFlags: { windowId: "waiting-window" } });
+  const azure = buildAzurePayload();
+  const github = buildGitHubPayload();
+  const payload = {
+    ...azure,
+    appState: {
+      ...azure.appState,
+      windowSlots: [{ id: "waiting-window", profileId: "default", activeWorkspaceId: "ws-azure", activeSessionId: "" }],
+    },
+    github: github.github,
+    reviewBridge: { pullRequests: { "ado:1": { draftCount: 1 } } },
+  } as unknown as StatePayload;
+  const store = useAppStore();
+  const openGitHub = vi.spyOn(store, "openGitHubPullRequest").mockResolvedValue(undefined);
+  const openAzure = vi.spyOn(store, "openAzurePullRequest").mockResolvedValue(undefined);
+  async function waiting(wrapper: ReturnType<typeof mountAzurePane>) {
+    const tab = wrapper.findAll("button").find((button) => button.text() === "Waiting on me");
+    expect(tab).toBeDefined();
+    await tab!.trigger("click");
+    await flushPromises();
+    return wrapper.get('[aria-label="Waiting on me"]');
+  }
+  const wrapper = mountAzurePane(payload);
+  const view = await waiting(wrapper);
+  expect(view.text()).toContain("Review requested");
+  expect(view.text()).toContain("Draft to publish");
+  const rows = view.findAll("li");
+  expect(rows).toHaveLength(2);
+  const gh = rows.find((row) => row.text().includes("GitHub"))!;
+  const ado = rows.find((row) => row.text().includes("Azure DevOps"))!;
+  expect(gh.get("a").attributes("href")).toBe("https://github.com/mock-org/strideterm/pull/42");
+  await gh.get("button").trigger("click");
+  await flushPromises();
+  await ado.get("button").trigger("click");
+  await flushPromises();
+  expect(openGitHub).toHaveBeenCalledExactlyOnceWith("github:42", "", {
+    forceReview: false,
+    expectedNodeId: "pr-node",
+    expectedRestId: 701,
+  });
+  expect(openAzure).toHaveBeenCalledExactlyOnceWith("ado:1", "", { forceReview: false });
+
+  const providerFilter = wrapper
+    .findAllComponents(CustomSelect)
+    .find((select) => (select.props() as { ariaLabel?: string }).ariaLabel === "Filter by provider");
+  expect(providerFilter).toBeDefined();
+  providerFilter!.vm.$emit("update:modelValue", "github");
+  await flushPromises();
+  expect(view.findAll("li")).toHaveLength(1);
+  wrapper.unmount();
+
+  const reopened = mountAzurePane(payload);
+  const restored = await waiting(reopened);
+  expect(restored.findAll("li")).toHaveLength(1);
+  expect(restored.text()).toContain("GitHub");
+  reopened.unmount();
+  vi.unstubAllGlobals();
 });

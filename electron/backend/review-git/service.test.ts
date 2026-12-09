@@ -370,6 +370,28 @@ describe("read tools", () => {
     expect(live.live.source).toBe(tip);
   });
 
+  test.each([
+    [
+      "another repository",
+      {
+        id: "900",
+        name: "repo",
+        fullName: "fork/repo",
+        remoteUrl: "https://git.example.invalid/fork/repo.git",
+        sameAsTarget: false,
+        canPush: null,
+      },
+    ],
+    ["a deleted fork", null],
+  ])("refs reports no tracking source when the source is %s", async (_case, sourceRepository) => {
+    const f = await createFixture();
+    expect(git(f.checkout, ["rev-parse", "refs/remotes/origin/feature"])).toBeTruthy();
+    (f.workspace.review as unknown as Record<string, unknown>).sourceRepository = sourceRepository;
+    const refs = (await f.service.read({ operation: "refs" }, "ws-1", "default")) as Record<string, any>;
+    expect(refs.trackingSourceSha).toBeNull();
+    expect(refs.trackingTargetSha).toBeTruthy();
+  });
+
   test("diff, history and checks are bounded, repository-relative and read-only", async () => {
     const f = await createFixture();
     await fs.writeFile(path.join(f.checkout, "a.txt"), "one\nTWO\nthree\n");
@@ -557,10 +579,18 @@ describe("push and publish", () => {
   }
 
   test("reports the push and each comment on its own: a failing comment never undoes the push", async () => {
-    const { service, fakeManager } = await withFakePush({ status: "pushed", message: "Pushed." }, async (run) => {
-      await run({ commentKey: "c1", body: "one", remoteThreadId: null, comment: { filePath: "a.txt", lineNumber: 1 } });
-      await run({ commentKey: "c2", body: "two", remoteThreadId: null, comment: {} }).catch(() => {});
-    });
+    const { service, fakeManager } = await withFakePush(
+      { status: "pushed", message: "Pushed.", headSha: "pushed-head", liveSha: "previous-head" },
+      async (run) => {
+        await run({
+          commentKey: "c1",
+          body: "one",
+          remoteThreadId: null,
+          comment: { filePath: "a.txt", lineNumber: 1, githubDiffAnchor: { headSha: "pushed-head" } },
+        });
+        await run({ commentKey: "c2", body: "two", remoteThreadId: null, comment: {} }).catch(() => {});
+      },
+    );
     fakeManager.addPullRequestComment
       .mockImplementationOnce(async () => undefined)
       .mockRejectedValueOnce(new Error("403 Forbidden"));
@@ -574,6 +604,33 @@ describe("push and publish", () => {
       failed: [{ commentKey: "c2", error: "403 Forbidden" }],
     });
     expect(fakeManager.pushReviewWorkspace).toHaveBeenCalledTimes(1);
+    expect(fakeManager.addPullRequestComment).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ previousPushedHeadSha: "previous-head" }),
+    );
+  });
+
+  test("does not submit a GitHub inline anchor from before the push even if the API lags", async () => {
+    const { service, fakeManager } = await withFakePush({ status: "pushed", headSha: "pushed-head" }, async (run) => {
+      await run({
+        commentKey: "old-anchor",
+        body: "Old diff comment",
+        remoteThreadId: null,
+        comment: { filePath: "a.txt", lineNumber: 1, githubDiffAnchor: { headSha: "previous-head" } },
+      }).catch(() => {});
+      await run({ commentKey: "discussion", body: "Conversation", remoteThreadId: null, comment: {} });
+    });
+
+    const result = await runPushAndPublish(service);
+
+    expect(result.push).toMatchObject({ status: "pushed", headSha: "pushed-head" });
+    expect(result.publish).toMatchObject({
+      published: ["discussion"],
+      failed: [{ commentKey: "old-anchor", error: expect.stringContaining("pushed GitHub revision") }],
+    });
+    expect(fakeManager.addPullRequestComment).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ body: "Conversation" }),
+    );
   });
 
   test("push-and-publish never forces; force-push-and-publish forces the push, then publishes", async () => {
@@ -625,6 +682,20 @@ describe("push and publish", () => {
     const { service, refreshProvider } = await withFakePush({ status: "pushed", message: "ok" }, async () => {});
     await runPushAndPublish(service);
     expect(refreshProvider).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps successful push and comment results when the provider refresh fails", async () => {
+    const { service, refreshProvider, fakeManager } = await withFakePush({ status: "pushed" }, async (run) => {
+      await run({ commentKey: "discussion", body: "Conversation", remoteThreadId: null, comment: {} });
+    });
+    refreshProvider.mockRejectedValueOnce(new Error("offline"));
+
+    await expect(runPushAndPublish(service)).resolves.toMatchObject({
+      push: { status: "pushed" },
+      publish: { published: ["discussion"], failed: [] },
+      refreshWarning: "Could not refresh the pull request after pushing.",
+    });
+    expect(fakeManager.addPullRequestComment).toHaveBeenCalledOnce();
   });
 
   test("a successful push does not re-validate (or heal) inline anchors", async () => {
@@ -871,6 +942,8 @@ describe("provider routing (registry)", () => {
       filePath: "a.txt",
       lineNumber: 2,
       lineSide: undefined,
+      diffAnchor: undefined,
+      viewerProfileId: "default",
     });
     expect(managers.azure.addPullRequestComment).not.toHaveBeenCalled();
     expect(managers.gitlab.addPullRequestComment).not.toHaveBeenCalled();

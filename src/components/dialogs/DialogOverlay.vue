@@ -52,6 +52,7 @@ const DIALOGS = {
   AzurePipelineRunDialog: defineAsyncComponent(() => import("./AzurePipelineRunDialog.vue")),
   QuickFixWizardDialog: defineAsyncComponent(() => import("./QuickFixWizardDialog.vue")),
   JiraUpdateDialog: defineAsyncComponent(() => import("./JiraUpdateDialog.vue")),
+  GitHubIssueDetailDialog: defineAsyncComponent(() => import("./GitHubIssueDetailDialog.vue")),
   BusyOverlay: defineAsyncComponent(() => import("./BusyOverlay.vue")),
   TaskHookCheckDialog: defineAsyncComponent(() => import("./TaskHookCheckDialog.vue")),
   TaskRecoveryDialog: defineAsyncComponent(() => import("./TaskRecoveryDialog.vue")),

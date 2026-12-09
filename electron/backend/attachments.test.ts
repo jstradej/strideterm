@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mkdtemp, readFile, rm, symlink, mkdir, writeFile, stat, rename } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, mkdir, writeFile, stat, rename, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -90,8 +90,10 @@ describe("attachments", () => {
     try {
       const orphan = path.join(root, ".strideterm/.attachment-transfers", id);
       await mkdir(orphan, { recursive: true });
+      const staleAt = new Date(Date.now() - 60_000);
+      await utimes(orphan, staleAt, staleAt);
       expect(await list(root)).toEqual([]);
-      expect((await cleanup(root, 0)).removed).toBe(1);
+      expect((await cleanup(root, 30_000)).removed).toBe(1);
       expect(await stat(orphan).catch(() => null)).toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });

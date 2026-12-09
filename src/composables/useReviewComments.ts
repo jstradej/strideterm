@@ -19,7 +19,9 @@ export function useReviewComments(detail: Ref<any>, reviewBridge: Ref<any>, revi
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: review thread shape is open-ended server JSON
     ((detail.value?.threads || []) as any[]).filter(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: review thread item is open-ended server JSON
-      (t: any) => String(t.status || "").toLowerCase() !== "unknown" && !t.isDeleted,
+      (t: any) =>
+        !t.isDeleted &&
+        (t.commentKind === "github-review-comment" || String(t.status || "").toLowerCase() !== "unknown"),
     ),
   );
   const draftComments = computed(() =>

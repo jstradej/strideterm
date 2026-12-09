@@ -88,7 +88,9 @@ describe("peer transport", () => {
     expect(request.pathname).toBe("/api/state");
     expect(request.headers["X-Strideterm-Client-Id"]).toBe(CLIENT_ID);
     expect(request.headers["X-Strideterm-State-Protocol"]).toBe("2");
-    expect(request.headers["X-Strideterm-Capabilities"]).toBe("remote-core-v2,resource-details-v1");
+    expect(request.headers["X-Strideterm-Capabilities"]).toBe(
+      "remote-core-v2,resource-details-v1,review-pr-reviewer-actions-v1,review-pr-team-reviewers-v1",
+    );
     expect(Object.keys(request.headers).map((name) => name.toLowerCase())).not.toContain("authorization");
   });
 
@@ -120,7 +122,13 @@ describe("peer transport", () => {
     createPeerTransport(bridge.api);
 
     expect(webSocketSpy).not.toHaveBeenCalled();
-    expect(bridge.wsOpens).toEqual([{ clientId: CLIENT_ID, sp: "2", caps: "remote-core-v2,resource-details-v1" }]);
+    expect(bridge.wsOpens).toEqual([
+      {
+        clientId: CLIENT_ID,
+        sp: "2",
+        caps: "remote-core-v2,resource-details-v1,review-pr-reviewer-actions-v1,review-pr-team-reviewers-v1",
+      },
+    ]);
     expect(Object.keys(bridge.wsOpens[0])).not.toContain("token");
   });
 

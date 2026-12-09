@@ -82,16 +82,24 @@
             d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
           />
         </svg>
+        <button
+          v-if="workspace.checksState === 'failed'"
+          type="button"
+          class="workspace-card__checks-action"
+          aria-label="Open failed pull request checks"
+          title="Open failed pull request checks"
+          @click.stop="$emit('open-checks')"
+        >
+          <span class="workspace-card__checks-dot workspace-card__checks-dot--failed"></span>
+        </button>
         <span
-          v-if="workspace.checksState"
+          v-else-if="workspace.checksState"
           v-heartbeat="workspace.checksState === 'pending'"
           :class="['workspace-card__checks-dot', `workspace-card__checks-dot--${workspace.checksState}`]"
           :title="
-            workspace.checksState === 'failed'
-              ? 'CI / pipeline checks for this workspace’s pull request are failing — open the Review pane to see which.'
-              : workspace.checksState === 'pending'
-                ? 'CI / pipeline checks for this workspace’s pull request are still running.'
-                : 'All required CI / pipeline checks for this workspace’s pull request passed.'
+            workspace.checksState === 'pending'
+              ? 'CI / pipeline checks for this workspace’s pull request are still running.'
+              : 'All required CI / pipeline checks for this workspace’s pull request passed.'
           "
         ></span>
         <span v-if="workspace.attentionCount" class="workspace-card__attention" :title="workspace.attentionTooltip">
@@ -128,6 +136,69 @@
         <span v-if="workspace.workItems.length > 3" class="workspace-card__jira-more"
           >+{{ workspace.workItems.length - 3 }}</span
         >
+      </span>
+      <span
+        v-if="workspace.githubWorkItems?.length"
+        class="workspace-card__jira-items"
+        aria-label="Linked GitHub issues"
+      >
+        <component
+          :is="githubIssueUrl(item) ? 'a' : 'span'"
+          v-for="item in workspace.githubWorkItems.slice(0, 3)"
+          :key="`${item.ref.origin}:${item.ref.connectionId}:${item.ref.issueId}`"
+          :href="githubIssueUrl(item)"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="workspace-card__jira-chip"
+          :title="`${item.ref.repository}#${item.ref.number} · ${item.status} — ${item.summary}`"
+          @click.stop="openGitHubIssue($event, item)"
+        >
+          <strong>{{ item.ref.repository }}#{{ item.ref.number }}</strong>
+        </component>
+        <span v-if="workspace.githubWorkItems.length > 3" class="workspace-card__jira-more">
+          +{{ workspace.githubWorkItems.length - 3 }}
+        </span>
+      </span>
+      <span v-if="workspace.githubPullRequestSource" class="workspace-card__pr-items">
+        <component
+          :is="sourcePullRequestUrl ? 'a' : 'span'"
+          :href="sourcePullRequestUrl"
+          class="workspace-card__jira-chip"
+          aria-label="Source pull request"
+          target="_blank"
+          rel="noopener noreferrer"
+          @click.stop
+        >
+          <strong
+            >Source PR {{ workspace.githubPullRequestSource.repository }}#{{
+              workspace.githubPullRequestSource.number
+            }}</strong
+          >
+        </component>
+      </span>
+      <span v-if="workspace.githubPullRequestLink" class="workspace-card__pr-items">
+        <a
+          class="workspace-card__jira-chip"
+          :href="gitHubWorkspacePullRequestUrl(workspace.githubPullRequestLink)"
+          :title="linkedPullRequestDescription"
+          :aria-label="linkedPullRequestDescription"
+          target="_blank"
+          rel="noopener noreferrer"
+          @click.stop
+        >
+          <strong>PR #{{ workspace.githubPullRequestLink.number }}</strong>
+          <span>{{ linkedPullRequestState }}</span>
+          <span v-if="workspace.githubPullRequestLink.checks?.incomplete">· CI incomplete</span>
+          <span v-else-if="workspace.githubPullRequestLink.checks?.failed">
+            · {{ workspace.githubPullRequestLink.checks.failed }} failed
+          </span>
+          <span v-else-if="workspace.githubPullRequestLink.checks?.pending">
+            · {{ workspace.githubPullRequestLink.checks.pending }} pending
+          </span>
+          <span v-else-if="workspace.githubPullRequestLink.checks?.passed">
+            · {{ workspace.githubPullRequestLink.checks.passed }} passed
+          </span>
+        </a>
       </span>
     </span>
     <span class="workspace-card__actions">
@@ -181,6 +252,16 @@
 </template>
 
 <script setup lang="ts">
+import {
+  gitHubWorkItemOrigin,
+  gitHubWorkItemUrl,
+  type GitHubWorkItem,
+} from "../../../electron/shared/github-work-item.js";
+import {
+  gitHubWorkspacePullRequestUrl,
+  type GitHubWorkspacePullRequest,
+  type GitHubPullRequestIdentity,
+} from "../../../electron/shared/github-workspace-pr.js";
 import { computed } from "vue";
 import { vHeartbeat } from "../../app/heartbeat-directive.js";
 import { BADGE_GLYPHS, type WorkspaceBadgeGlyph } from "../../app/workspace-badge-glyphs.js";
@@ -226,6 +307,9 @@ interface WorkspaceCardData {
   cleanupBusy?: boolean;
   /** Provider and its noun for the spinner's label, e.g. "GitLab merge request". */
   cleanupLabel?: string;
+  githubWorkItems?: GitHubWorkItem[];
+  githubPullRequestLink?: GitHubWorkspacePullRequest;
+  githubPullRequestSource?: GitHubPullRequestIdentity;
   workItems?: Array<{
     ref: { connectionId: string; issueId: string; issueKey: string };
     summary?: string;
@@ -236,7 +320,32 @@ interface WorkspaceCardData {
 const props = defineProps<{
   workspace: WorkspaceCardData;
   jiraRoutes?: JiraLinkRoute[];
+  githubHosts?: Map<string, string>;
+  showGitHubIssueDetails?: boolean;
 }>();
+const sourcePullRequestUrl = computed(() => {
+  const source = props.workspace.githubPullRequestSource;
+  return source && gitHubWorkItemOrigin(props.githubHosts?.get(source.connectionId)) === source.origin
+    ? gitHubWorkspacePullRequestUrl(source)
+    : undefined;
+});
+const linkedPullRequestState = computed(() => {
+  const link = props.workspace.githubPullRequestLink;
+  return link?.state === "open" && link.draft ? "Draft" : link?.state;
+});
+const linkedPullRequestDescription = computed(() => {
+  const link = props.workspace.githubPullRequestLink;
+  if (!link) return "";
+  const parts = [
+    `PR #${link.number} · ${linkedPullRequestState.value}`,
+    `${link.sourceRepository}:${link.sourceBranch} → ${link.repository}:${link.targetBranch}`,
+  ];
+  if (link.checks) {
+    const { passed, failed, pending, incomplete } = link.checks;
+    parts.push(`CI: ${passed} passed, ${failed} failed, ${pending} pending${incomplete ? " · Incomplete" : ""}`);
+  }
+  return parts.join(" · ");
+});
 type JiraWorkspaceItem = NonNullable<WorkspaceCardData["workItems"]>[number];
 function routeFor(item: JiraWorkspaceItem) {
   return (props.jiraRoutes || []).find((route) => route.connectionId === item.ref.connectionId);
@@ -244,6 +353,23 @@ function routeFor(item: JiraWorkspaceItem) {
 function jiraUrl(item: JiraWorkspaceItem) {
   const route = routeFor(item);
   return route ? (jiraIssueUrl(route, item.ref.issueKey) ?? undefined) : undefined;
+}
+function githubIssueUrl(item: GitHubWorkItem) {
+  const host = props.githubHosts?.get(item.ref.connectionId);
+  return host && gitHubWorkItemUrl(item, host);
+}
+function openGitHubIssue(event: MouseEvent, item: GitHubWorkItem) {
+  if (
+    !props.showGitHubIssueDetails ||
+    !githubIssueUrl(item) ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return;
+  event.preventDefault();
+  emit("open-github-issue", item);
 }
 function openJira(item: JiraWorkspaceItem) {
   emit("open-jira-issue", item.ref);
@@ -267,7 +393,9 @@ const rightTimestamp = computed((): { relative: string; title?: string } | null 
 
 const emit = defineEmits<{
   (e: "activate"): void;
+  (e: "open-checks"): void;
   (e: "open-jira-issue", ref: { connectionId: string; issueId: string; issueKey: string }): void;
+  (e: "open-github-issue", item: GitHubWorkItem): void;
   (e: "open-menu", event: MouseEvent): void;
   (e: "dragstart", event: DragEvent): void;
   (e: "dragover", event: DragEvent): void;

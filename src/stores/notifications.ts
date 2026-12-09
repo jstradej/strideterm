@@ -4,6 +4,7 @@ import type { StatePayload } from "../../electron/shared/types/state.js";
 import { hasMeaningfulUserInput } from "../../electron/shared/terminal-input.js";
 import { rlog } from "../lib/renderer-log.js";
 import { userFacingMessage } from "../lib/error-message.js";
+import { readableGitHubFailure } from "../lib/github-failure.js";
 import { errorMessage } from "../../electron/shared/error-message.js";
 import { useAppStore } from "./app.js";
 
@@ -881,6 +882,22 @@ export const useNotificationStore = defineStore("notifications", () => {
     broadcastSync({ type: "remove-by-workspace", workspaceId });
   }
 
+  function removeGitHubReviewNotifications(connectionId: string, profileId: string): void {
+    const matches = (entry: Pick<NotificationSession, "category"> & { meta?: NotificationSession["meta"] }) => {
+      const meta = entry.meta;
+      if (entry.category !== "review" || meta?.provider !== "github" || meta.profileId !== profileId) return false;
+      const prKey = typeof meta.prKey === "string" ? meta.prKey : "";
+      const legacyConnectionId = /^(.+):[^:]+\/[^:]+:\d+$/.exec(prKey)?.[1];
+      return (meta.connectionId || legacyConnectionId) === connectionId;
+    };
+    const removed = sessions.value.filter(matches);
+    if (removed.length && applyRemoval(matches)) {
+      broadcastSync({ type: "clear-sessions", sessionIds: removed.map(({ id }) => id) });
+    }
+    toastQueue.value = toastQueue.value.filter((toast) => !matches(toast));
+    if (latestToast.value && matches(latestToast.value)) dismissToast();
+  }
+
   /**
    * Reconnect reconciliation for workspace-level history.
    *
@@ -1034,7 +1051,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     }: { workspaceId?: string; workspaceName?: string; profileId?: string; viewId?: string } = {},
   ): NotificationEvent {
     const rawMessage = errorMessage(error, "Action failed");
-    const body = userFacingMessage(rawMessage, "Action failed");
+    const body = readableGitHubFailure(userFacingMessage(rawMessage, "Action failed"));
     const effectiveProfileId =
       profileId || useAppStore().myActiveProfileId || notificationCenterView.value.profileId || "default";
     const dedupeKey = [effectiveProfileId, workspaceId, title].join("|");
@@ -1273,6 +1290,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     remove,
     removeByViewId,
     removeByWorkspaceId,
+    removeGitHubReviewNotifications,
     reconcileWorkspaces,
     clearAll,
     clearOnBackend,

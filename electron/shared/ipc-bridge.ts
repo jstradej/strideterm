@@ -1,3 +1,37 @@
+import type { GitHubWorkspacePullRequestChange } from "./github-workspace-pr.js";
+import type { GitHubForkTarget } from "./github-repository-remote.js";
+import type { GitHubReactionRequest } from "./github-reaction.js";
+import type { GitHubReviewHistoryRequest, GitHubReviewHistoryResult } from "./github-review-history.js";
+import type {
+  GitHubActionsCatalogRequest,
+  GitHubActionsCatalogResult,
+  GitHubActionsJobLogRequest,
+  GitHubActionsCommandRequest,
+  GitHubActionsCommandResult,
+  GitHubActionsJobLog,
+} from "./github-actions-catalog.js";
+import type { PrepareReviewPrActionResult, ReviewPrAction, ReviewPrActionOptions } from "./review-pr-actions.js";
+import type {
+  GitHubClosedPullRequests,
+  GitHubPullRequestLookup,
+  GitHubPullRequestLabelsRequest,
+  GitHubPullRequestLabelsResult,
+  GitHubPullRequestAssigneesRequest,
+  GitHubPullRequestAssigneesResult,
+  GitHubPullRequestReviewerRequest,
+  GitHubPullRequestReviewerResult,
+  GitHubPullRequestSearchResult,
+  GitHubStackBasePreview,
+} from "./github-pr-lookup.js";
+import type { GitHubProjectBoard, SavedGitHubProject, GitHubProjectFieldChangeResult } from "./github-project.js";
+import type {
+  GitHubIssueCreateResult,
+  GitHubIssueFilterOptions,
+  GitHubIssueSearchResult,
+  GitHubIssueUpdateResult,
+} from "./github-issue.js";
+import type { GitHubCliStatus, GitHubIssueAttachmentResult } from "./github-issue-attachments.js";
+import type { GitHubCheckDetail } from "./github-check-detail.js";
 import type {
   AutomationCreateInput,
   AutomationUpdateInput,
@@ -90,6 +124,7 @@ import type {
   ReviewBridgeDeleteComment,
   ReviewBridgeReplyWithChanges,
   ReviewBridgeSync,
+  GitHubInlineReviewSync,
   ReviewGitStart,
   AgentPromptSave,
   AgentPromptDelete,
@@ -146,6 +181,29 @@ import type {
   NotificationShow,
   TelegramConnectionPayload,
   RerunCheck,
+  GitHubCheckDetailRequest,
+  GitHubReviewThreadResolution,
+  GitHubFileViewed,
+  GitHubIssueSearchRequest,
+  GitHubIssueFilterOptionsRequest,
+  GitHubIssueUpdateRequest,
+  GitHubIssueStatusChangeRequest,
+  GitHubIssueCreateRequest,
+  GitHubCliStatusRequest,
+  GitHubIssueAddAttachmentsRequest,
+  GitHubIssueAttachmentRequest,
+  GitHubIssueLinkRequest,
+  GitHubIssueUnlinkRequest,
+  GitHubIssueStateChangeRequest,
+  GitHubProjectBoardRequest,
+  GitHubProjectFieldChangeRequest,
+  GitHubProjectManageRequest,
+  GitHubPullRequestLookupRequest,
+  GitHubStackBasePreviewRequest,
+  GitHubStackRegistrationRetryRequest,
+  GitHubPullRequestFollowRequest,
+  GitHubClosedPullRequestsRequest,
+  GitHubPullRequestSearchRequest,
   SshHostCreate,
   SshHostUpdate,
   SshHostDelete,
@@ -338,6 +396,10 @@ export interface StridetermAPI {
   undoInstallationNote: (note: UndoInstallationNote) => Promise<InstallationNote>;
   saveWorkspace: (workspace: Workspace) => Promise<unknown>;
   saveProject: (project: Workspace) => Promise<unknown>;
+  cleanupGitHubReviewWorktree?: (
+    workspaceId: string,
+    confirmation?: string,
+  ) => Promise<{ path: string; confirmation: string; error?: string }>;
   deleteWorkspace: (workspaceId: string, options?: Record<string, unknown>) => Promise<unknown>;
   deleteProject: (projectId: string) => Promise<unknown>;
   reorderWorkspaces: (workspaceIds: string[]) => Promise<unknown>;
@@ -639,9 +701,17 @@ export interface StridetermAPI {
   cleanupAzureClosedPullRequests: (parentWorkspaceId: string) => Promise<AzureClosedPrCleanupStarted>;
   /** Starts a review Git operation and resolves at once; the outcome arrives via `onReviewGitOperation`. */
   startReviewGitOperation: (payload: ReviewGitStart) => Promise<ReviewGitStarted>;
+  prepareReviewPrAction?: (payload: {
+    workspaceId: string;
+    prKey: string;
+    action?: ReviewPrAction;
+    options?: ReviewPrActionOptions;
+  }) => Promise<PrepareReviewPrActionResult>;
   confirmReviewPrAction: (payload: {
     proposalId: string;
     approved: boolean;
+    includeReviewReceipt?: true;
+    reviewReceiptRequestId?: string;
   }) => Promise<ReviewPrActionConfirmationResult>;
   startPullRequestReview: (payload: StartPullRequestReviewInput) => Promise<StartPullRequestReviewResult>;
   trustReviewFolder: (payload: TrustReviewFolderInput) => Promise<{ trusted: true }>;
@@ -744,10 +814,74 @@ export interface StridetermAPI {
   openGitHubPullRequest: (payload: OpenPr) => Promise<unknown>;
   commentGitHubPullRequest: (payload: GithubComment) => Promise<unknown>;
   submitGitHubPullRequestReview: (payload: GithubReview) => Promise<unknown>;
+  lookupGitHubPullRequest: (
+    payload: GitHubPullRequestLookupRequest,
+    signal?: AbortSignal,
+  ) => Promise<GitHubPullRequestLookup>;
+  setGitHubPullRequestFollow?: (payload: GitHubPullRequestFollowRequest) => Promise<{ followed: boolean }>;
+  runGitHubActionsCommand?: (payload: GitHubActionsCommandRequest) => Promise<GitHubActionsCommandResult>;
+  getGitHubActionsJobLog?: (payload: GitHubActionsJobLogRequest, signal?: AbortSignal) => Promise<GitHubActionsJobLog>;
+  getGitHubActionsCatalog?: (payload: GitHubActionsCatalogRequest) => Promise<GitHubActionsCatalogResult>;
+  searchGitHubPullRequests: (payload: GitHubPullRequestSearchRequest) => Promise<GitHubPullRequestSearchResult>;
+  listGitHubClosedPullRequests: (payload: GitHubClosedPullRequestsRequest) => Promise<GitHubClosedPullRequests>;
+  getGitHubProjectBoard: (payload: GitHubProjectBoardRequest, signal?: AbortSignal) => Promise<GitHubProjectBoard>;
+  setGitHubProjectCardField?: (payload: GitHubProjectFieldChangeRequest) => Promise<GitHubProjectFieldChangeResult>;
+  manageGitHubProject?: (payload: GitHubProjectManageRequest) => Promise<SavedGitHubProject[]>;
+  setGitHubIssueState?: (
+    payload: GitHubIssueStateChangeRequest,
+  ) => Promise<Exclude<GitHubIssueUpdateResult, { state: "posted" }>>;
+  linkGitHubIssue?: (payload: GitHubIssueLinkRequest) => Promise<{ ok: true }>;
+  unlinkGitHubIssue?: (payload: GitHubIssueUnlinkRequest) => Promise<{ ok: true }>;
+  createGitHubIssue?: (payload: GitHubIssueCreateRequest) => Promise<GitHubIssueCreateResult>;
+  updateGitHubIssue?: (payload: GitHubIssueUpdateRequest) => Promise<GitHubIssueUpdateResult>;
+  setGitHubIssueStatus?: (payload: GitHubIssueStatusChangeRequest) => Promise<GitHubIssueUpdateResult>;
+  /** Desktop only: whether `gh` can upload attachments, and why not. */
+  getGitHubCliStatus?: (payload: GitHubCliStatusRequest) => Promise<GitHubCliStatus>;
+  /** Desktop only: adds files to an existing issue through `gh`; answers with an operation id at once. */
+  addGitHubIssueAttachments?: (payload: GitHubIssueAddAttachmentsRequest) => Promise<{ operationId: string }>;
+  /** One attachment of an issue for inline display, read with the connection's token. */
+  getGitHubIssueAttachment?: (payload: GitHubIssueAttachmentRequest) => Promise<GitHubIssueAttachmentResult>;
+  searchGitHubIssues: (payload: GitHubIssueSearchRequest, signal?: AbortSignal) => Promise<GitHubIssueSearchResult>;
+  /** Label, milestone and user suggestions for the issue filters. Optional: an older host does not have it. */
+  githubIssueFilterOptions?: (payload: GitHubIssueFilterOptionsRequest) => Promise<GitHubIssueFilterOptions>;
+  setGitHubFileViewed: (payload: GitHubFileViewed) => Promise<unknown>;
+  setGitHubCommentReaction: (payload: GitHubReactionRequest) => Promise<unknown>;
+  setGitHubReviewThreadResolved: (payload: GitHubReviewThreadResolution) => Promise<unknown>;
+  getGitHubReviewHistory?: (
+    payload: GitHubReviewHistoryRequest,
+    signal?: AbortSignal,
+  ) => Promise<GitHubReviewHistoryResult>;
+  getGitHubCheckDetail: (payload: GitHubCheckDetailRequest, signal?: AbortSignal) => Promise<GitHubCheckDetail>;
+  cancelGitHubCheckDetail?: (requestId: string) => Promise<void>;
   rerunGitHubCheck: (prKey: string, checkItem: RerunCheck["checkItem"]) => Promise<unknown>;
+  retryGitHubStackRegistration?: (
+    payload: GitHubStackRegistrationRetryRequest,
+  ) => Promise<{ status: "registered"; stackNumber: number } | { status: "pending" }>;
+  previewGitHubStackBase?: (payload: GitHubStackBasePreviewRequest) => Promise<GitHubStackBasePreview>;
+  githubUpdatePullRequestLabels?: (payload: GitHubPullRequestLabelsRequest) => Promise<GitHubPullRequestLabelsResult>;
+  githubUpdatePullRequestAssignees?: (
+    payload: GitHubPullRequestAssigneesRequest,
+  ) => Promise<GitHubPullRequestAssigneesResult>;
+  githubRequestPullRequestReviewer?: (
+    payload: GitHubPullRequestReviewerRequest,
+  ) => Promise<GitHubPullRequestReviewerResult>;
+  changeGitHubWorkspacePullRequest: (payload: GitHubWorkspacePullRequestChange) => Promise<unknown>;
+  githubGetPullRequestTemplate: (payload: {
+    workspaceId: string;
+    rootPath?: string;
+    connectionId: string;
+    expectedGitHubRepositoryUrl: string;
+    githubForkTarget?: GitHubForkTarget;
+    templatePath?: string;
+    includeAlternatives?: boolean;
+  }) => Promise<{
+    template: { path: string; body: string } | null;
+    alternatives?: { paths: string[]; partial: boolean };
+  }>;
   githubListRemoteBranches: (payload: Record<string, unknown>) => Promise<unknown>;
   githubCreatePullRequest: (payload: Record<string, unknown>) => Promise<unknown>;
-  githubQuickFixListRepos: (payload: GithubQuickFixListRepos) => Promise<unknown>;
+  /** `quiet`: a failure is the caller's to show; a remote client raises no request-issue banner for it. */
+  githubQuickFixListRepos: (payload: GithubQuickFixListRepos, options?: { quiet?: boolean }) => Promise<unknown>;
   githubQuickFixListBranches: (payload: GithubQuickFixListBranches) => Promise<unknown>;
   githubQuickFixCreate: (payload: GithubQuickFixCreate) => Promise<unknown>;
 
@@ -873,6 +1007,7 @@ export interface StridetermAPI {
   replyWithCodeChanges: (payload: ReviewBridgeReplyWithChanges) => Promise<unknown>;
   saveAgentPrompt: (payload: AgentPromptSave) => Promise<unknown>;
   deleteAgentPrompt: (payload: AgentPromptDelete) => Promise<unknown>;
+  syncGitHubInlineReview: (payload: GitHubInlineReviewSync) => Promise<unknown>;
   syncReviewBridgePullRequest: (payload: ReviewBridgeSync) => Promise<unknown>;
 
   // Agent hooks

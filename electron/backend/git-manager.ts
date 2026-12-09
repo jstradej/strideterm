@@ -1138,6 +1138,7 @@ export class GitManager extends EventEmitter {
             ...parsePorcelainV2(""),
             branch: String(reuseStatus.branch || ""),
             upstream: String(reuseStatus.upstream || ""),
+            upstreamGone: reuseStatus.upstreamGone === true,
             aheadCount: Number(reuseStatus.aheadCount || 0),
             behindCount: Number(reuseStatus.behindCount || 0),
             staged: (reuseStatus.staged || []) as ReturnType<typeof parsePorcelainV2>["staged"],
@@ -1160,6 +1161,8 @@ export class GitManager extends EventEmitter {
           ? parsedStatus.branch
           : branchResult.stdout.trim() || "HEAD";
       const upstream = parsedStatus.upstream || (await this.readUpstream(rootPath));
+      // Only the parser knows the upstream ref is missing; the readUpstream fallback never reports it.
+      const upstreamGone = Boolean(parsedStatus.upstream) && parsedStatus.upstreamGone;
       // For review workspaces, compare against the remote source branch (where we push to).
       // The target branch (where the PR merges into) is handled by the Summary tab's "Rebase on target".
       const reviewSourceRef = String(workspace.review?.pullRequest?.sourceRefName || "")
@@ -1360,6 +1363,7 @@ export class GitManager extends EventEmitter {
         mainWorktreePath: mainWorktree?.path || checkoutRoot,
         siblingWorktrees,
         upstream,
+        upstreamGone,
         baseBranch,
         defaultBranch: defaultBranchShort,
         defaultRemote: defaultRemoteName,
@@ -1845,6 +1849,7 @@ export class GitManager extends EventEmitter {
       available: true,
       branch: summary.branch || "",
       upstream: summary.upstream || "",
+      upstreamGone: summary.upstreamGone === true,
       aheadCount: summary.ahead || 0,
       behindCount: summary.behind || 0,
       dirtyCount: summary.dirtyCount || 0,
@@ -2700,7 +2705,7 @@ export class GitManager extends EventEmitter {
     const head = await this.execGit(root, ["rev-parse", "--verify", "HEAD"]).catch(() => ({ stdout: "", stderr: "" }));
     if (head.stdout.trim() !== String(previous.headOid || "")) return this._inspectRoot(workspace, root);
     const snapshot = await this._inspectRoot(workspace, root, previous);
-    if (snapshot.upstream && snapshot.available) {
+    if (snapshot.upstream && !snapshot.upstreamGone && snapshot.available) {
       const result = await this.execGit(root, ["rev-list", "--left-right", "--count", `HEAD...${snapshot.upstream}`]);
       const counts = parseRevListCount(result.stdout);
       snapshot.aheadCount = counts.left;
@@ -2751,6 +2756,7 @@ export class GitManager extends EventEmitter {
         ...previous,
         branch: parsed.branch && parsed.branch !== "(detached)" ? parsed.branch : previous.branch,
         upstream: parsed.upstream || "",
+        upstreamGone: parsed.upstreamGone,
         aheadCount: parsed.aheadCount,
         behindCount: parsed.behindCount,
         dirty: dirtyCount > 0,
@@ -2804,6 +2810,7 @@ export class GitManager extends EventEmitter {
       summary: {
         branch: String(snapshot.branch || ""),
         upstream: String(snapshot.upstream || ""),
+        upstreamGone: snapshot.upstreamGone === true,
         ahead: Number(snapshot.aheadCount || 0),
         behind: Number(snapshot.behindCount || 0),
         dirtyCount: Number(snapshot.dirtyCount || 0),

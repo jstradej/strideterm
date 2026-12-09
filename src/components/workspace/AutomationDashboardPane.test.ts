@@ -199,6 +199,39 @@ describe("AutomationDashboardPane", () => {
       expect.objectContaining({ workspaceId: "auto", idempotencyKey: expect.any(String) }),
     );
   });
+  it("shows why issue polling is not working and names pending subjects for people", async () => {
+    const wrapper = setup({ listAutomationRuns: vi.fn().mockResolvedValue({ runs: [], total: 0 }) });
+    const app = useAppStore();
+    app.payload = {
+      ...app.payload!,
+      automations: {
+        paused: false,
+        recentRuns: [],
+        byWorkspaceId: {
+          first: {
+            state: "idle",
+            pending: [{ subject: "issue:github:github.com/me/ideas:17", label: "me/ideas #17", eventCount: 2 }],
+            issuePolling: [
+              {
+                repository: "me/ideas",
+                message: "Issue polling for me/ideas is failing: the connection cannot see this repository.",
+                nextRetryAt: "2026-01-01T17:50:00.000Z",
+              },
+              { repository: "me/other", message: "No enabled GitHub connection in this profile can read me/other." },
+            ],
+          },
+        },
+      },
+    } as never;
+    await flushPromises();
+    const polling = wrapper.get(".polling-problems").text();
+    expect(polling).toContain("the connection cannot see this repository. Retrying at");
+    expect(polling).not.toContain("2026-01-01T");
+    expect(polling).toContain("can read me/other.");
+    expect(polling.match(/Retrying at/gu)).toHaveLength(1);
+    expect(wrapper.get(".pending").text()).toContain("me/ideas #17 · 2");
+    expect(wrapper.get(".pending").text()).not.toContain("issue:github");
+  });
   it("ignores history from a workspace that is no longer open", async () => {
     const first = deferred<{ runs: Array<{ runId: string; state: string; reason: string }> }>();
     const list = vi

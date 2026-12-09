@@ -99,6 +99,40 @@ describe("useReviewNotifications — profile scoping", () => {
     vi.setSystemTime(new Date("2025-01-01T00:00:00Z"));
   });
 
+  test("removes review history and toasts only for the revoked GitHub account", async () => {
+    const appStore = useAppStore();
+    const store = useNotificationStore();
+    const denied = { id: "gh", profileId: "p1", accessDenied: true };
+    const source = { provider: "github", profileId: "p1", connectionId: "gh", prKey: "gh:acme/widgets:42" };
+    const add = (title: string, meta: Record<string, string>) =>
+      store.add({ title, kind: "review", category: "review", viewId: title, meta });
+    const toast = add("Revoked review", source);
+    add("Legacy pipeline", { provider: "github", profileId: "p1", prKey: "gh:acme/widgets:42" });
+    add("Other profile", { ...source, profileId: "p2" });
+    add("Other account", { ...source, connectionId: "gh-backup" });
+    add("Azure review", { ...source, provider: "azure-devops" });
+    store.pushToast({ ...toast, meta: source, category: "review" });
+
+    appStore.payload = buildPayload();
+    const { wrapper } = mountHarness();
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+    appStore.payload = buildPayload({
+      github: {
+        connections: [denied],
+        reviewActivity: [{ ...source, id: "stale-event", title: "Stale review", kind: "pr-new" }],
+      },
+    });
+    await nextTick();
+    expect(store.sessions.map((session) => session.viewId).sort()).toEqual([
+      "Azure review",
+      "Other account",
+      "Other profile",
+    ]);
+    expect(store.latestToast).toBeNull();
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   test("drops events whose owning profile differs from the active profile", async () => {
     const appStore = useAppStore();
     appStore.payload = buildPayload();

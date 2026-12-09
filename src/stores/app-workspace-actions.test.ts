@@ -151,6 +151,27 @@ describe("operation notifications", () => {
     return useNotificationStore().sessions.flatMap((session: AnyApi) => session.events)[0];
   }
 
+  it("reports recovery of a previously failed GitHub checkout exactly once", () => {
+    const { ctx } = makeCtx({ appState: { workspaces: [{ id: "ws-a", name: "Fix checkout" }] } });
+    const actions = createWorkspaceActions(ctx);
+    const base = {
+      operationId: "op-github-retry",
+      kind: "github-issue-development",
+      profileId: "profile-a",
+      finishedAt: new Date().toISOString(),
+    };
+    actions.reportOperationFinished({ ...base, error: { code: "interrupted", message: "Checkout interrupted" } });
+    const recovered = { ...base, workspaceId: "ws-a", result: { workspaceId: "ws-a" } };
+    actions.reportOperationFinished(recovered);
+    actions.reportOperationRuns([recovered]);
+
+    const events = useNotificationStore().sessions.flatMap((session) => session.events);
+    expect(events).toHaveLength(2);
+    expect(events).toContainEqual(expect.objectContaining({ title: "GitHub workspace creation failed" }));
+    expect(events).toContainEqual(expect.objectContaining({ title: "GitHub development workspace ready" }));
+    expect(useNotificationStore().sessions.some((session) => session.workspaceId === "ws-a")).toBe(true);
+  });
+
   it("explains a stale provider recheck and says no action was applied", () => {
     const entry = report({
       operationId: "op-pr-stale",
@@ -687,6 +708,22 @@ describe("createWorkspaceActions.cleanupAzureClosedPullRequests", () => {
     payload.value = { appState, azureClosedPrCleanup: { parentWorkspaceIds: [], lastRuns: [] } };
     expect(actions.isAzureClosedPrCleanupBusy("ws-A")).toBe(false);
   });
+});
+
+it("opens an isolated browser tab only in the requested workspace", async () => {
+  const workspace = { id: "ws-a", kind: "terminal", profileId: "profile-a", panels: [] };
+  const saveWorkspace = vi.fn(async (next: AnyApi) => ({ workspace: { workspace: next } }));
+  const { ctx } = makeCtx({ workspace: { workspace } }, { saveWorkspace });
+  const actions = createWorkspaceActions(ctx);
+  const url = "https://github.com/acme/repo/pull/42";
+  await expect(
+    actions.quickAddTemplateTab(url, "PR #42", "", { workspaceId: "ws-b", isolatedBrowserSession: true }),
+  ).rejects.toThrow("original workspace");
+  expect(saveWorkspace).not.toHaveBeenCalled();
+  await actions.quickAddTemplateTab(url, "PR #42", "", { workspaceId: "ws-a", isolatedBrowserSession: true });
+  const [panel] = saveWorkspace.mock.calls[0][0].panels;
+  expect(panel).toMatchObject({ title: "PR #42", command: url, isolatedBrowserSession: true });
+  expect(ctx.activeViewId.value).toBe(`browser:${panel.id}`);
 });
 
 describe("quickAddTemplateTab SSH target scope", () => {

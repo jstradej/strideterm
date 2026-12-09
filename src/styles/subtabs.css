@@ -21,7 +21,9 @@
     padding: 5px 12px;
     border: 0;
     border-top: 2px solid transparent;
-    border-right: 1px solid rgba(var(--tint), 0.08);
+    /* Each separator belongs to the tab after it, so every line sits inside one tab's own box: a hover tint or the
+       selected tab's edge always ends exactly on a line, whatever fractional width the tabs have. */
+    border-left: 1px solid rgba(var(--tint), 0.08);
     border-radius: 0;
     background: transparent;
     font-size: 12.5px;
@@ -33,20 +35,42 @@
     background: rgba(var(--tint), 0.045);
   }
 
+  /* The last tab closes the strip with a separator (always there, so selecting it changes no width). */
+  .subtabs .subtabs__tab:not(:has(~ .subtabs__tab)) {
+    border-right: 1px solid rgba(var(--tint), 0.08);
+  }
+
   .subtabs .subtabs__tab--active,
   .subtabs .subtabs__tab--active:hover,
   .subtabs .subtabs__tab[aria-selected="true"] {
     border-top-color: var(--accent);
-    border-right-color: var(--tab-line);
+    border-left-color: var(--tab-line);
     background: var(--panel);
-    box-shadow: -1px 0 0 var(--tab-line);
+  }
+
+  .subtabs .subtabs__tab--active:not(:has(~ .subtabs__tab)),
+  .subtabs .subtabs__tab[aria-selected="true"]:not(:has(~ .subtabs__tab)) {
+    border-right-color: var(--tab-line);
+  }
+
+  /* The first tab has no separator before it; selected, it draws its left edge inside its own box (below). */
+  .subtabs .subtabs__tab:first-child {
+    border-left: 0;
+  }
+
+  /* The selected tab's right edge is the next tab's separator, in the frame's colour: no tab has a transparent border,
+     which would show the strip behind it beside a hover tint. */
+  .subtabs .subtabs__tab--active + .subtabs__tab,
+  .subtabs .subtabs__tab[aria-selected="true"] + .subtabs__tab {
+    border-left-color: var(--tab-line);
   }
 
   .subtabs .subtabs__tab--alert.subtabs__tab--active {
     border-top-color: var(--danger);
   }
 
-  .subtabs .subtabs__tab--active:first-child {
+  .subtabs .subtabs__tab--active:first-child,
+  .subtabs .subtabs__tab[aria-selected="true"]:first-child {
     box-shadow: inset 1px 0 0 var(--tab-line);
   }
 

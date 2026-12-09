@@ -126,7 +126,7 @@ describe("ConnectionDialog — provider=github", () => {
   test("does not render Azure-only tooltips on shared fields", () => {
     const wrapper = mountGitHub();
     const labelInput = wrapper.find('input[maxlength="60"]');
-    expect(labelInput.attributes("title")).toBeUndefined();
+    expect(labelInput.attributes("title")).not.toContain("Azure");
   });
 
   test("shows GitHub-only reviewer-count-style inline reviewer badges are not applicable here — verification panel renders an identity sentence instead", async () => {
@@ -293,4 +293,22 @@ describe("ConnectionDialog — unknown provider", () => {
     );
     quiet.mockRestore();
   });
+});
+
+describe("ConnectionDialog — use this connection", () => {
+  test.each(["azure", "github"] as const)(
+    "provider=%s: the switch comes first and an unused connection has no refresh interval to set",
+    async (provider) => {
+      const wrapper = mount(ConnectionDialog, {
+        props: { provider },
+        global: { provide: { [apiKey]: {} } },
+      });
+      const labels = wrapper.findAll("form label").map((label) => label.text());
+      expect(labels[0]).toBe("Use this connection");
+      const interval = wrapper.get('input[type="number"]');
+      expect(interval.attributes("disabled")).toBeUndefined();
+      await wrapper.get('input[type="checkbox"]').setValue(false);
+      expect(interval.attributes("disabled")).toBeDefined();
+    },
+  );
 });

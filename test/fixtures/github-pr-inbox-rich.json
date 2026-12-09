@@ -172,7 +172,17 @@
         "status": "ok",
         "lastSyncAt": "2026-05-04T11:55:00.000Z",
         "lastError": "",
-        "profileId": "default"
+        "profileId": "default",
+        "projects": [
+          {
+            "projectId": "project-1",
+            "viewId": "view-1",
+            "viewName": "Roadmap",
+            "title": "Engineering",
+            "url": "https://github.com/orgs/mock-org/projects/1/views/1",
+            "accountId": "mock-account"
+          }
+        ]
       }
     ],
     "inbox": {

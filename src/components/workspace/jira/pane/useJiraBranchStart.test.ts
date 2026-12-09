@@ -179,6 +179,46 @@ describe("useJiraBranchStart — GitLab", () => {
     scope.stop();
   });
 
+  it("an empty project starts its first commit: base and new branch are the first branch", async () => {
+    gitlabQuickFixListRepos.mockResolvedValue({
+      repositories: [{ id: 7, name: "web", fullName: "grp/web", defaultBranch: "trunk" }],
+    });
+    gitlabQuickFixListBranches.mockResolvedValue({ branches: [] });
+    startJiraDevelopment.mockResolvedValue({ operationId: "op-1", outcome: { operationId: "op-1", result: {} } });
+    const { api, scope } = setup({ gitlab: GITLAB });
+    api.branchConnectionKey.value = "gitlab:gl-1";
+    await api.onBranchConnectionChange();
+    api.branchRepoId.value = "7";
+    await api.selectBranchRepo();
+
+    expect(api.emptyRepository.value).toBe(true);
+    expect(api.initialBranch.value).toBe("trunk");
+    expect(api.canStartBranch.value).toBe(true);
+    await api.startBranch();
+    expect(startJiraDevelopment.mock.calls[0][0].target).toMatchObject({
+      provider: "gitlab",
+      baseBranch: "trunk",
+      newBranchName: "trunk",
+      initialCommit: true,
+    });
+    scope.stop();
+  });
+
+  it("a project whose branches could not be loaded is not treated as empty", async () => {
+    gitlabQuickFixListRepos.mockResolvedValue({ repositories: [{ id: 7, name: "web", fullName: "grp/web" }] });
+    gitlabQuickFixListBranches.mockRejectedValue(new Error("403 Forbidden"));
+    const { api, scope } = setup({ gitlab: GITLAB });
+    api.branchConnectionKey.value = "gitlab:gl-1";
+    await api.onBranchConnectionChange();
+    api.branchRepoId.value = "7";
+    await api.selectBranchRepo();
+
+    expect(api.branchError.value).toBe("403 Forbidden");
+    expect(api.emptyRepository.value).toBe(false);
+    expect(api.canStartBranch.value).toBe(false);
+    scope.stop();
+  });
+
   it("a failed repository load is reported in the dialog, not swallowed", async () => {
     gitlabQuickFixListRepos.mockRejectedValue(new Error("401 Unauthorized"));
     const { api, scope } = setup({ gitlab: GITLAB });

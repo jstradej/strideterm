@@ -30,7 +30,12 @@ function liveGitLabHost(): string | null {
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
-  if (!LOOPBACK_HOSTS.has(url.hostname) && url.hostname !== liveGitLabHost()) {
+  // The opt-in live GitHub tests (STRIDETERM_GH_LIVE=1) are the one place that talks to the real service.
+  if (
+    process.env.STRIDETERM_GH_LIVE !== "1" &&
+    !LOOPBACK_HOSTS.has(url.hostname) &&
+    url.hostname !== liveGitLabHost()
+  ) {
     throw new TypeError(`fetch failed: backend tests do not reach the network (${url.origin})`);
   }
   return realFetch(input, init);

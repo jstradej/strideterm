@@ -668,6 +668,7 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
           baseBranch: payload.baseBranch,
           newBranchName: payload.newBranchName,
           callerProfileId,
+          ...(payload.initialCommit === true && { initialCommit: true }),
         });
       } catch (err) {
         const message = errorMessage(err);

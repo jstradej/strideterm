@@ -2240,6 +2240,22 @@ export class AzureDevOpsManager extends BaseProviderManager {
       throw new Error("PAT is missing.");
     }
 
+    const workspace: ReviewWorkspace | undefined =
+      (findWorkspaceForPullRequest(workspaces as Array<{ id: string; [key: string]: unknown }>, prKey) as
+        ReviewWorkspace | undefined) ||
+      (current.existingWorkspaceId
+        ? (workspaces as ReviewWorkspace[]).find((entry) => entry.id === current.existingWorkspaceId)
+        : undefined);
+    // Local git reads (read-only: merge-tree leaves the worktree and index alone) do not depend on the remote
+    // reads, so they run alongside them. checkLocalMerge never rejects and the other read is caught, so an early
+    // remote failure leaves nothing unhandled.
+    const localReads = Promise.all([
+      workspace?.cwd
+        ? this.listLocalChangedFiles(workspace.cwd, current.pullRequest!.targetRefName || "").catch(() => [])
+        : [],
+      workspace?.cwd ? this.checkLocalMerge(workspace.cwd, current.pullRequest!.targetRefName || "") : null,
+    ]);
+
     const [changes, pullRequestStatuses, policyEvaluations, serverConflicts] = await Promise.all([
       this.azureApi
         .listIterationChanges(connection, token, current.project!.name, current.repository!.id, current.pullRequest!.id)
@@ -2269,18 +2285,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
             .catch((): ServerConflictFile[] | null => null)
         : ([] as ServerConflictFile[]),
     ]);
-    const workspace: ReviewWorkspace | undefined =
-      (findWorkspaceForPullRequest(workspaces as Array<{ id: string; [key: string]: unknown }>, prKey) as
-        ReviewWorkspace | undefined) ||
-      (current.existingWorkspaceId
-        ? (workspaces as ReviewWorkspace[]).find((entry) => entry.id === current.existingWorkspaceId)
-        : undefined);
-    const localChanges = workspace?.cwd
-      ? await this.listLocalChangedFiles(workspace.cwd, current.pullRequest!.targetRefName || "").catch(() => [])
-      : [];
-    const localMergeCheck = workspace?.cwd
-      ? await this.checkLocalMerge(workspace.cwd, current.pullRequest!.targetRefName || "")
-      : null;
+    const [localChanges, localMergeCheck] = await localReads;
 
     const enrichedThreads = workspace?.cwd
       ? await this.readThreadCodeSnippets(
@@ -3023,6 +3028,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
     baseBranch,
     newBranchName,
     callerProfileId = "",
+    initialCommit = false,
   }: {
     state: { workspaces: ReviewWorkspace[]; windowSlots?: Array<{ profileId?: string }>; tabTemplates?: unknown[] };
     connectionId: string;
@@ -3037,6 +3043,8 @@ export class AzureDevOpsManager extends BaseProviderManager {
      * mismatch keeps a remote/mobile client on profile B from spawning
      * a profile-A quickfix workspace on disk. */
     callerProfileId?: string;
+    /** Start the first commit of an empty repository (see `prepareQuickFixCheckout`). */
+    initialCommit?: boolean;
   }): Promise<{ workspace: ReviewWorkspace; parentWorkspaceId: string }> {
     const listed = (await this.listQuickFixRepositories(connectionId, projectName)).find((r) => r.id === repositoryId);
     const remoteUrl = listed?.remoteUrl || "";
@@ -3061,6 +3069,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
             reviewRoot,
             baseBranch,
             newBranchName,
+            initialCommit,
             repoPathSegment: repositoryName,
             remoteUrl,
             login: (connection as AzureConnection).login,
@@ -3093,6 +3102,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
             baseBranch,
             parentWorkspaceId,
             branchName: newBranchName,
+            ...(initialCommit && { initialCommit: true as const }),
           },
         }),
       },

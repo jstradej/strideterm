@@ -304,6 +304,7 @@ export function parseStatusEntries(rawText: string): Array<{ code: string; path:
 export function parsePorcelainV2(rawText: string): {
   branch: string;
   upstream: string;
+  upstreamGone: boolean;
   aheadCount: number;
   behindCount: number;
   staged: Array<{
@@ -364,6 +365,7 @@ export function parsePorcelainV2(rawText: string): {
   const summary: {
     branch: string;
     upstream: string;
+    upstreamGone: boolean;
     aheadCount: number;
     behindCount: number;
     staged: PorcelainEntry[];
@@ -373,6 +375,7 @@ export function parsePorcelainV2(rawText: string): {
   } = {
     branch: "",
     upstream: "",
+    upstreamGone: false,
     aheadCount: 0,
     behindCount: 0,
     staged: [],
@@ -381,6 +384,7 @@ export function parsePorcelainV2(rawText: string): {
     conflicts: [],
   };
 
+  let hasBranchAb = false;
   const nulDelimited = String(rawText || "").includes("\0");
   const records = nulDelimited ? String(rawText || "").split("\0") : String(rawText || "").split(/\r?\n/);
   for (let i = 0; i < records.length; i++) {
@@ -401,6 +405,7 @@ export function parsePorcelainV2(rawText: string): {
     }
 
     if (line.startsWith("# branch.ab ")) {
+      hasBranchAb = true;
       const match = line.match(/\+(\d+)\s+-(\d+)/);
       if (match) {
         summary.aheadCount = parseIntSafe(match[1]);
@@ -472,6 +477,8 @@ export function parsePorcelainV2(rawText: string): {
     }
   }
 
+  // git omits `# branch.ab` when the configured upstream ref does not exist (`[gone]`); `+0 -0` means it exists.
+  summary.upstreamGone = Boolean(summary.upstream) && !hasBranchAb;
   return summary;
 }
 

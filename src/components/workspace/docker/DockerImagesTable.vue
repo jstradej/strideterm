@@ -67,8 +67,14 @@
           <span v-if="isDangling(row)" class="img-list__dangling-badge" title="Dangling: no tag, no container">
             dangling
           </span>
-          <span>{{ row.Repository }}</span>
-          <span v-if="!hasNoneRepo(row)" class="img-list__tag">:{{ row.Tag }}</span>
+          <template v-if="hasNoneRepo(row)">
+            <span class="img-list__name">{{ row.Repository }}</span>
+          </template>
+          <template v-else>
+            <span v-if="repoParts(row).dir" class="img-list__dir">{{ repoParts(row).dir }}</span>
+            <span class="img-list__name">{{ repoParts(row).name }}</span>
+            <span class="img-list__tag">:{{ row.Tag }}</span>
+          </template>
         </span>
       </template>
       <template #cell-id="{ row }">
@@ -81,32 +87,20 @@
         <span v-else class="img-list__unused">—</span>
       </template>
       <template #row-actions="{ row }">
-        <button
-          type="button"
-          class="button button--ghost button--icon-only"
-          title="Open image details"
-          @click="onRowClick(row)"
-        >
-          ⤢
-        </button>
-        <button
-          type="button"
-          class="button button--ghost button--icon-only"
-          :title="`Pull ${row.Repository}:${row.Tag}`"
+        <DockerRowAction icon="open" label="Open image details" @click="onRowClick(row)" />
+        <DockerRowAction
+          icon="pull"
+          :label="hasNoneRepo(row) ? 'Untagged images cannot be pulled' : `Pull ${row.Repository}:${row.Tag}`"
           :disabled="hasNoneRepo(row) || busy"
           @click="pullOne(row)"
-        >
-          ⇩
-        </button>
-        <button
-          type="button"
-          class="button button--ghost button--icon-only button--danger"
-          :title="`Remove ${shortId(row.ID)}`"
+        />
+        <DockerRowAction
+          icon="remove"
+          danger
+          :label="hasNoneRepo(row) ? `Remove image ${shortId(row.ID)}` : `Remove image ${row.Repository}:${row.Tag}`"
           :disabled="busy"
           @click="askRemoveOne(row)"
-        >
-          ×
-        </button>
+        />
       </template>
       <template #empty>
         <span v-if="images.length === 0">No images in this context.</span>
@@ -132,6 +126,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import DockerResourceTable, { type Column } from "./DockerResourceTable.vue";
+import DockerRowAction from "./DockerRowAction.vue";
 import ConfirmDialog from "../../dialogs/ConfirmDialog.vue";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
@@ -185,6 +180,12 @@ const filteredRows = computed(() => {
     );
   });
 });
+
+/** Splits `registry/team/name` into the shrinkable prefix and the name, so a narrow column cuts the prefix first. */
+function repoParts(img: DockerImage): { dir: string; name: string } {
+  const cut = img.Repository.lastIndexOf("/");
+  return { dir: img.Repository.slice(0, cut + 1), name: img.Repository.slice(cut + 1) };
+}
 
 function shortId(id: string): string {
   return (id || "").replace(/^sha256:/, "").slice(0, 12);
@@ -363,7 +364,6 @@ async function runPending(): Promise<void> {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #141416;
 }
 
 .img-list__toolbar {
@@ -416,28 +416,35 @@ async function runPending(): Promise<void> {
 
 .button--sm {
   font-size: 11px;
-  padding: 3px 9px;
-}
-
-.button--icon-only {
-  padding: 0;
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  margin: 0 1px;
+  padding: 6px 10px;
+  line-height: 1.2;
 }
 
 .img-list__repo {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: inline-block;
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
   max-width: 100%;
 }
+.img-list__dir,
+.img-list__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The registry/team prefix gives way long before the image name; the tag never shrinks. */
+.img-list__dir {
+  flex: 0 100 auto;
+  min-width: 3ch;
+  color: var(--muted);
+}
+.img-list__name {
+  flex: 0 1 auto;
+  min-width: 10ch;
+}
 .img-list__tag {
-  color: #79c0ff;
+  flex: none;
+  color: var(--accent);
 }
 .img-list__id {
   font-family: "JetBrainsMono NFM", "CaskaydiaCove NFM", "Fira Code", "Consolas", monospace;
@@ -458,9 +465,9 @@ async function runPending(): Promise<void> {
 }
 
 .img-list__used-badge {
-  background: rgba(99, 179, 237, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent, #63b3ed);
-  border: 1px solid rgba(99, 179, 237, 0.4);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: 8px;
   padding: 1px 7px;
   font-size: 11px;
@@ -471,7 +478,7 @@ async function runPending(): Promise<void> {
 }
 
 :deep(.img-row--dangling) {
-  color: rgba(255, 255, 255, 0.6);
+  color: var(--muted);
 }
 
 .dialog-overlay {

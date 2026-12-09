@@ -160,6 +160,59 @@ describe("registerIpc teardown", () => {
     resetIpcMainMock();
   });
 
+  test.each([
+    {
+      channel: "github:review-history",
+      payload: {
+        prKey: "gh:pr",
+        accountId: "7",
+        repositoryId: "501",
+        headSha: "a".repeat(40),
+        baseSha: "b".repeat(40),
+        previousHeadSha: "c".repeat(40),
+      },
+    },
+    { channel: "github:check-detail", payload: { prKey: "gh:pr", checkRunId: 7, expectedHeadSha: "a".repeat(40) } },
+    {
+      channel: "github:actions-job-log",
+      payload: {
+        connectionId: "gh",
+        repository: "acme/widgets",
+        runId: 50,
+        attempt: 1,
+        jobId: 55,
+        headSha: "a".repeat(40),
+      },
+    },
+  ])("only the originating window can cancel a $channel request", async ({ channel, payload }) => {
+    const runtime = makeRuntimeStub();
+    const signals: AbortSignal[] = [];
+    const readStub = vi.fn(async (_payload: unknown, _windowId?: string, requestSignal?: AbortSignal) => {
+      if (!requestSignal) throw new Error("Missing check detail cancellation signal");
+      signals.push(requestSignal);
+      return new Promise((resolve) => requestSignal.addEventListener("abort", () => resolve(null), { once: true }));
+    });
+    runtime.getGitHubCheckDetail = readStub as typeof runtime.getGitHubCheckDetail;
+    runtime.getGitHubReviewHistory = readStub as typeof runtime.getGitHubReviewHistory;
+    runtime.getGitHubActionsJobLog = readStub as typeof runtime.getGitHubActionsJobLog;
+    const dispose = registerIpc(runtime, () => {}, { getWindowIdByWebContentsId: (id) => `window-${id}` });
+    const read = handleRegistry.get(channel) as (event: unknown, payload: unknown) => Promise<unknown>;
+    const cancel = handleRegistry.get("github:cancel-check-detail") as (
+      event: unknown,
+      requestId: string,
+    ) => Promise<unknown>;
+    const owner = { sender: { id: 1, once: vi.fn(), removeListener: vi.fn() } };
+    const requestId = "2b516fbd-4d0b-462d-b4a2-afff2d01d987";
+    const pending = read(owner, { requestId, ...payload });
+    await cancel({ sender: { id: 2 } }, requestId);
+    expect(signals[0]?.aborted).toBe(false);
+    await cancel(owner, requestId);
+    await expect(pending).resolves.toBeNull();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(owner.sender.removeListener).toHaveBeenCalledWith("destroyed", expect.any(Function));
+    dispose();
+  });
+
   test("every registered handle channel is torn down, and only those channels", () => {
     const dispose = registerIpc(makeRuntimeStub(), () => {});
 
@@ -1019,6 +1072,15 @@ describe("registerIpc — provider review mutations carry the viewer's window", 
         remoteUrl: "https://gitlab.com/g/p.git",
         baseBranch: "main",
         newBranchName: "fix",
+      },
+    },
+    {
+      channel: "review-bridge:github-inline-review:sync",
+      method: "syncGitHubInlineReview",
+      payload: {
+        prKey: "pr",
+        event: "APPROVE",
+        selection: [{ draftId: "draft", draftUpdatedAt: "draft-v1", queueUpdatedAt: "queue-v1" }],
       },
     },
   ];

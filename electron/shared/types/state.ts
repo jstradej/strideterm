@@ -1,3 +1,4 @@
+import type { SavedGitHubProject } from "../github-project.js";
 import type { TaskState } from "./task.js";
 import type { SshHost, SshKey, SshCert } from "./ssh.js";
 import type { SshConnectionSettings } from "../ssh-connection.js";
@@ -587,6 +588,7 @@ export interface PanelSftp {
 }
 
 export interface PanelState {
+  isolatedBrowserSession?: boolean;
   id: string;
   title: string;
   command: string;
@@ -622,6 +624,8 @@ export interface PanelState {
 export interface ReviewPrInfo {
   id: number;
   number: number;
+  restId?: number;
+  nodeId?: string;
   title: string;
   status: string;
   mergeStatus: string;
@@ -647,6 +651,7 @@ export interface ReviewProject {
 export interface ReviewRepository {
   id: string;
   name: string;
+  fullName?: string;
   remoteUrl: string;
 }
 
@@ -696,6 +701,14 @@ export interface QuickfixInfo {
   branchName?: string;
   /** The branch tip last integrated into or pushed from this checkout; same rules as `ReviewInfo.sourceBaselineSha`. */
   sourceBaselineSha?: string;
+  hasGitHubIssueContext?: true;
+  /**
+   * The workspace was started in an empty repository: its branch holds the repository's first commit and becomes the
+   * default branch when published. Drives the Pull request pane's copy only; Git outcomes come from the checkout.
+   */
+  initialCommit?: true;
+  githubPullRequestSource?: import("../github-workspace-pr.js").GitHubDevelopmentPullRequest;
+  githubProjectDraftSource?: import("../github-project.js").GitHubProjectDraftIdentity;
 }
 
 export type WorkspaceKind = "docker" | "azure" | "github" | "gitlab" | "task" | "manual" | string;
@@ -738,6 +751,8 @@ export interface WorkspaceState {
   automation?: import("../automation.js").AutomationState;
   /** Profile-scoped Jira work items linked to this workspace (no auth data). */
   workItems?: Array<{ ref: import("./task.js").JiraIssueRef; summary: string; status: string }>;
+  githubWorkItems?: import("../github-work-item.js").GitHubWorkItem[];
+  githubPullRequestLinks?: import("../github-workspace-pr.js").GitHubWorkspacePullRequest[];
   /** Profile-scoped saved Jira board view; only used by `kind: "jira-board"` workspaces. */
   jiraBoard?: JiraBoardWorkspaceInfo;
   /** Id of the `kind: "group"` workspace of the same profile this workspace is filed under. Purely organisational. */
@@ -750,6 +765,12 @@ export interface WorkspaceState {
   internalMcpEnabled?: boolean;
   /** Enables read-only Jira tools for agents in this workspace; off by default and never inherited. */
   jiraMcpEnabled?: boolean;
+  /**
+   * Lets agents in this workspace read AND write GitHub through the internal MCP (issues, comments, pull
+   * requests, workflows, start development) with the account of the profile's connection, without asking.
+   * Off by default, never inherited, desktop-only to turn on (a remote viewer may only turn it off).
+   */
+  githubMcpEnabled?: boolean;
   /** Jira MCP comment suggestions awaiting review; never posted automatically. */
   jiraMcpCommentDrafts?: import("./task.js").JiraCommentDraft[];
   /**
@@ -822,6 +843,13 @@ export interface GitHubConnection {
   id: string;
   label: string;
   token?: string;
+  tokenRef?: string;
+  hostUrl?: string;
+  apiBaseUrl?: string;
+  currentUserLogin?: string;
+  ownerFilters?: string[];
+  repositoryFilters?: string[];
+  projects?: SavedGitHubProject[];
   enabled: boolean;
   /** Owning profile — see AzureConnection.profileId. */
   profileId?: string;
@@ -1186,6 +1214,8 @@ export interface GitSnapshot {
   mainWorktreePath: string;
   siblingWorktrees: GitWorktreeEntry[];
   upstream: string;
+  /** The configured upstream ref does not exist on the remote (`[gone]`), e.g. before the first push. */
+  upstreamGone?: boolean;
   baseBranch: string;
   branchNames: string[];
   stashCount: number;
@@ -1358,6 +1388,7 @@ export interface MetaState {
  * six fields are read straight off `git.workspaces[id]`.
  */
 export interface GitSummary {
+  verifiedGitHubPullRequestRoots?: string[];
   available: boolean;
   branch: string;
   dirty: boolean;

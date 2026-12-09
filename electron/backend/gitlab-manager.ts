@@ -219,6 +219,8 @@ interface OpenQuickFixWorkspaceOptions {
   baseBranch: string;
   newBranchName: string;
   callerProfileId?: string;
+  /** Start the first commit of an empty repository (see `prepareQuickFixCheckout`). */
+  initialCommit?: boolean;
 }
 
 const MERGE_REQUEST_HYDRATION_BUDGET = 10;
@@ -1585,10 +1587,11 @@ export class GitLabManager extends BaseProviderManager {
       (current?.existingWorkspaceId ? profileWorkspaces.find((ws) => ws.id === current.existingWorkspaceId) : null);
     const workspaceCwd = (workspace as SyncWorkspace | undefined)?.cwd;
     const targetRef = String(summary.pullRequest.targetRefName || "");
-    const localChangedFiles = workspaceCwd
-      ? await this.listLocalChangedFiles(workspaceCwd, targetRef).catch(() => [])
-      : [];
-    const localMergeCheck = workspaceCwd ? await this.checkLocalMerge(workspaceCwd, targetRef) : null;
+    // Independent read-only git calls (merge-tree leaves the worktree and index alone): run them together.
+    const [localChangedFiles, localMergeCheck] = await Promise.all([
+      workspaceCwd ? this.listLocalChangedFiles(workspaceCwd, targetRef).catch(() => []) : [],
+      workspaceCwd ? this.checkLocalMerge(workspaceCwd, targetRef) : null,
+    ]);
 
     const next: Record<string, any> = {
       ...(current || {}),
@@ -2541,6 +2544,7 @@ export class GitLabManager extends BaseProviderManager {
     baseBranch,
     newBranchName,
     callerProfileId = "",
+    initialCommit = false,
   }: OpenQuickFixWorkspaceOptions): Promise<{
     workspace: Record<string, unknown>;
     parentWorkspaceId: string;
@@ -2567,6 +2571,7 @@ export class GitLabManager extends BaseProviderManager {
             reviewRoot,
             baseBranch,
             newBranchName,
+            initialCommit,
             repoPathSegment: `${numericId}-${String(project.path || "project")}`,
             remoteUrl,
             ensureCacheRepo: () =>
@@ -2607,6 +2612,7 @@ export class GitLabManager extends BaseProviderManager {
             baseBranch,
             parentWorkspaceId,
             branchName: newBranchName,
+            ...(initialCommit && { initialCommit: true }),
           },
         }),
       },

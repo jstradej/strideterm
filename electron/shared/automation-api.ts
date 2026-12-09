@@ -36,6 +36,7 @@ export const automationCreateSchema = z
     definition: automationDefinitionInputSchema,
     isolated: z.boolean().optional(),
     jiraMcpEnabled: z.boolean().optional(),
+    githubMcpEnabled: z.boolean().optional(),
     sshMcpEnabled: z.boolean().optional(),
     checkout: checkoutSchema.optional(),
     idempotencyKey: key.optional(),
@@ -53,6 +54,7 @@ export const automationUpdateSchema = z
     isolated: z.boolean().optional(),
     definition: automationDefinitionInputSchema,
     jiraMcpEnabled: z.boolean().optional(),
+    githubMcpEnabled: z.boolean().optional(),
     sshMcpEnabled: z.boolean().optional(),
   })
   .strict();

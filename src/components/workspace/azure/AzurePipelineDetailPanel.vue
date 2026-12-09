@@ -94,7 +94,7 @@
                 :title="rerunTitle"
                 @click="$emit('rerun', { pipeline, run })"
               >
-                ▶ Re-run
+                ▶ Rerun
               </button>
               <button
                 type="button"
@@ -232,7 +232,7 @@ const runsState = computed(
 const canQueue = computed(() => props.pipeline.queueStatus !== "disabled");
 const rerunTitle = computed(() =>
   canQueue.value
-    ? "Re-run this pipeline — opens a dialog pre-filled with the branch, parameters and variables of the chosen run so you can tweak before queueing."
+    ? "Rerun this pipeline — opens a dialog pre-filled with the branch, parameters and variables of the chosen run so you can tweak before queueing."
     : "Disabled — queueing is turned off for this pipeline in Azure DevOps.",
 );
 

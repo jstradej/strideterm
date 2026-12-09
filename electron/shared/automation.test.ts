@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { automationDefinitionInputSchema } from "./automation-api.js";
+import { AUTOMATION_EVENT_CATALOG } from "./automation-events.js";
 import { automationStateSchema } from "./automation.js";
 
 const definition = {
@@ -63,5 +65,72 @@ describe("automation definition", () => {
   it("does not allow a model id to become an extra CLI flag", () => {
     const agent = { ...definition.executor.agent, model: "--dangerously-bypass-approvals-and-sandbox" };
     expect(automationStateSchema.safeParse({ ...definition, executor: { type: "agent", agent } }).success).toBe(false);
+  });
+  describe("GitHub issue triggers", () => {
+    const parse = (trigger: Record<string, unknown>) =>
+      automationStateSchema.safeParse({ ...definition, trigger: { type: "event", source: "github", ...trigger } });
+    it("accepts every issue kind with repositories and labels", () => {
+      const kinds = [
+        "issue-new",
+        "issue-labeled",
+        "issue-assigned",
+        "issue-new-comment",
+        "issue-closed",
+        "issue-reopened",
+      ];
+      expect(parse({ kinds, repositories: ["Org/Ideas"], labels: ["ready", "bug"] }).success).toBe(true);
+      expect(
+        AUTOMATION_EVENT_CATALOG.filter((event) => event.kind.startsWith("issue-")).map((event) => event.kind),
+      ).toEqual(kinds);
+    });
+    it("requires owner/repository names, and refuses issue kinds for other sources", () => {
+      expect(parse({ kinds: ["issue-new"] }).success).toBe(false);
+      expect(parse({ kinds: ["issue-new"], repositories: [] }).success).toBe(false);
+      expect(parse({ kinds: ["issue-new"], repositories: ["ideas"] }).success).toBe(false);
+      expect(parse({ kinds: ["issue-new"], repositories: ["a/b/c"] }).success).toBe(false);
+      expect(
+        automationStateSchema.safeParse({
+          ...definition,
+          trigger: { type: "event", source: "azure-devops", kinds: ["issue-new"], repositories: ["o/r"] },
+        }).success,
+      ).toBe(false);
+    });
+    it("does not mix issue and pull request kinds or filters", () => {
+      expect(parse({ kinds: ["issue-new", "pr-new"], repositories: ["o/r"] }).success).toBe(false);
+      expect(parse({ kinds: ["issue-new"], repositories: ["o/r"], role: "author" }).success).toBe(false);
+      expect(parse({ kinds: ["issue-new"], repositories: ["o/r"], targetBranches: ["main"] }).success).toBe(false);
+      expect(parse({ kinds: ["pr-new"], labels: ["ready"] }).success).toBe(false);
+    });
+    it("is accepted by the MCP and UI definition input schema", () => {
+      const input: Record<string, unknown> = { ...definition };
+      for (const key of ["enabledAt", "createdAt", "updatedAt", "createdBy", "parentWorkspaceId"]) delete input[key];
+      expect(
+        automationDefinitionInputSchema.safeParse({
+          ...input,
+          trigger: {
+            type: "event",
+            source: "github",
+            kinds: ["issue-labeled"],
+            repositories: ["o/r"],
+            labels: ["ready"],
+          },
+        }).success,
+      ).toBe(true);
+    });
+  });
+  describe("PR roles", () => {
+    const parse = (role?: string) =>
+      automationStateSchema.safeParse({
+        ...definition,
+        trigger: { type: "event", source: "github", kinds: ["pr-new"], ...(role ? { role } : {}) },
+      }).success;
+    it("keeps triggers without a role valid and accepts observer and any", () => {
+      expect(parse()).toBe(true);
+      for (const role of ["author", "reviewer", "observer", "any"]) expect(parse(role)).toBe(true);
+      expect(parse("owner")).toBe(false);
+    });
+    it("catalogues pr-checks-passed for GitHub only", () => {
+      expect(AUTOMATION_EVENT_CATALOG.find((event) => event.kind === "pr-checks-passed")?.sources).toEqual(["github"]);
+    });
   });
 });

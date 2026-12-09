@@ -4,10 +4,13 @@ import { REVIEW_PROVIDER_IDS } from "./review-providers.js";
 export const reviewPrProviderSchema = z.enum(REVIEW_PROVIDER_IDS);
 export const reviewPrActionSchema = z.enum([
   "approve",
+  "request_review",
+  "rerequest_review",
   "complete",
   "enable_auto_complete",
   "disable_auto_complete",
   "merge",
+  "enqueue_merge",
   "enable_auto_merge",
   "disable_auto_merge",
   "set_draft",
@@ -48,8 +51,16 @@ export const reviewPrCheckSummarySchema = z
 const reviewPrRefSchema = z
   .object({
     repository: z.string(),
+    repositoryId: z.number().int().positive().optional(),
     branch: z.string(),
     sha: z.string(),
+  })
+  .strict();
+
+const reviewPrMergeMethodsSchema = z
+  .object({
+    allowed: z.array(reviewPrMergeMethodSchema),
+    viewerDefault: reviewPrMergeMethodSchema.optional(),
   })
   .strict();
 
@@ -60,15 +71,20 @@ export const reviewPrActionSnapshotSchema = z
     connectionId: z.string().min(1),
     repository: z.string().min(1),
     number: z.union([z.string(), z.number()]),
+    githubNodeId: z.string().min(1).optional(),
+    githubRestId: z.number().int().positive().optional(),
     url: z.string().optional(),
     title: z.string(),
     state: reviewPrStateSchema,
     isDraft: z.boolean(),
     autoMerge: z.boolean().nullable(),
+    autoMergeMethod: reviewPrMergeMethodSchema.optional(),
     source: reviewPrRefSchema,
     target: reviewPrRefSchema,
     checks: reviewPrCheckSummarySchema,
     mergeReadiness: reviewPrMergeReadinessSchema,
+    mergeMethods: reviewPrMergeMethodsSchema.optional(),
+    teamReviewers: z.literal(true).optional(),
     review: z
       .object({
         approvals: z.number().int().nonnegative(),
@@ -80,9 +96,23 @@ export const reviewPrActionSnapshotSchema = z
   })
   .strict();
 
+export const gitHubReviewerLoginSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(140)
+  .refine((value) => {
+    const [owner, team, extra] = value.split("/");
+    const valid = (part: string, maxLength: number) =>
+      part.length <= maxLength && /^[a-z0-9-]+$/i.test(part) && !part.startsWith("-") && !part.endsWith("-");
+    return extra === undefined && valid(owner, 39) && (team === undefined || valid(team, 100));
+  }, "Enter a GitHub login or an organization/team slug.");
+
 export const reviewPrActionOptionsSchema = z
   .object({
     mergeMethod: reviewPrMergeMethodSchema.optional(),
+    reviewerLogin: gitHubReviewerLoginSchema.optional(),
+    reviewerId: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -111,6 +141,14 @@ export const reviewPrActionOutcomeSchema = z
     action: reviewPrActionSchema,
     status: reviewPrActionOutcomeStatusSchema,
     message: z.string(),
+    githubReviewReceipt: z
+      .object({
+        requestId: z.uuid().optional(),
+        accountId: z.string().regex(/^[1-9]\d*$/),
+        commitSha: z.string().regex(/^[a-f0-9]{40}$/i),
+      })
+      .strict()
+      .optional(),
     warning: z.string().optional(),
     snapshot: reviewPrActionSnapshotSchema.optional(),
   })
@@ -137,3 +175,46 @@ export type ReviewPrActionSnapshot = z.infer<typeof reviewPrActionSnapshotSchema
 export type ReviewPrActionProposal = z.infer<typeof reviewPrActionProposalSchema>;
 export type ReviewPrActionOutcome = z.infer<typeof reviewPrActionOutcomeSchema>;
 export type ReviewPrActionsState = z.infer<typeof reviewPrActionsStateSchema>;
+
+export const prepareReviewPrActionResultSchema = z.union([
+  z.object({ snapshot: reviewPrActionSnapshotSchema }).strict(),
+  z.object({ proposed: z.literal(true) }).strict(),
+]);
+export type PrepareReviewPrActionResult = z.infer<typeof prepareReviewPrActionResultSchema>;
+
+export function selectReviewPrMergeMethod(
+  methods: ReviewPrActionSnapshot["mergeMethods"],
+  requested?: ReviewPrMergeMethod,
+): ReviewPrMergeMethod | undefined {
+  if (!methods) return requested ?? "merge";
+  if (requested) return methods.allowed.includes(requested) ? requested : undefined;
+  const preferred = methods.viewerDefault;
+  return preferred && methods.allowed.includes(preferred) ? preferred : methods.allowed[0];
+}
+
+export const REVIEW_PR_MERGE_METHODS_CAPABILITY = "review-pr-merge-methods-v1";
+
+export function withoutReviewPrMergeMethods(snapshot: ReviewPrActionSnapshot): ReviewPrActionSnapshot {
+  const { mergeMethods: _mergeMethods, ...compatibleSnapshot } = snapshot;
+  return compatibleSnapshot;
+}
+
+export const REVIEW_PR_REVIEWER_ACTIONS_CAPABILITY = "review-pr-reviewer-actions-v1";
+
+export function isReviewPrReviewerAction(action: ReviewPrAction): boolean {
+  return action === "request_review" || action === "rerequest_review";
+}
+
+export function withoutReviewPrReviewerActions(snapshot: ReviewPrActionSnapshot): ReviewPrActionSnapshot {
+  return {
+    ...snapshot,
+    supportedActions: snapshot.supportedActions.filter((action) => !isReviewPrReviewerAction(action)),
+  };
+}
+
+export const REVIEW_PR_TEAM_REVIEWERS_CAPABILITY = "review-pr-team-reviewers-v1";
+
+export function withoutReviewPrTeamReviewers(snapshot: ReviewPrActionSnapshot): ReviewPrActionSnapshot {
+  const { teamReviewers: _teamReviewers, ...compatibleSnapshot } = snapshot;
+  return compatibleSnapshot;
+}

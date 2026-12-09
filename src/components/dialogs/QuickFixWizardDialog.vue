@@ -3,12 +3,33 @@
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ providerLabel }}</p>
-        <h2>New Branch</h2>
+        <h2>{{ gitHubIssue || gitHubPullRequest || gitHubProjectDraft ? "Start development" : "New Branch" }}</h2>
+        <template v-if="gitHubIssue">
+          <p class="qf-source">
+            <strong>{{ gitHubIssue.summary }}</strong>
+            <span
+              >Issue {{ gitHubIssue.ref.repository }}#{{ gitHubIssue.ref.number }} · {{ gitHubIssue.ref.origin }}</span
+            >
+          </p>
+        </template>
+        <template v-else-if="gitHubPullRequest">
+          <p>Pull request · {{ gitHubPullRequest.repository }}#{{ gitHubPullRequest.number }} · {{ source?.origin }}</p>
+          <p>{{ gitHubPullRequest.title }}</p>
+          <p>
+            {{ gitHubPullRequest.sourceRepository || gitHubPullRequest.repository }}:{{
+              gitHubPullRequest.sourceBranch
+            }}
+            → {{ gitHubPullRequest.targetBranch }}
+          </p>
+        </template>
+        <template v-else-if="gitHubProjectDraft">
+          <p>Draft issue in a GitHub project · {{ gitHubProjectDraft.origin }}</p>
+          <p>{{ gitHubProjectDraft.title }}</p>
+        </template>
       </div>
     </div>
-
-    <!-- Step indicator -->
-    <div style="display: flex; gap: 4px; margin-top: 8px">
+    <!-- Step indicator; a source (issue, pull request, draft) goes straight to one page with a Change button. -->
+    <div v-if="!source" style="display: flex; gap: 4px; margin-top: 8px">
       <span
         v-for="(s, i) in visibleSteps"
         :key="s.id"
@@ -19,6 +40,31 @@
     </div>
 
     <div style="margin-top: 16px; min-height: 220px; max-height: 60vh; overflow-y: auto">
+      <div v-if="linkedWorkspaces.length" class="form" style="margin-bottom: 12px">
+        <p class="eyebrow">
+          {{
+            gitHubIssue
+              ? "Workspaces linked to this issue"
+              : gitHubProjectDraft
+                ? "Workspaces started from this draft"
+                : "Workspaces started from this pull request"
+          }}
+        </p>
+        <div class="nb-list">
+          <button
+            v-for="workspace in linkedWorkspaces"
+            :key="workspace.id"
+            type="button"
+            class="nb-item"
+            :title="`Switch to the workspace ${workspace.name}`"
+            :disabled="busy"
+            @click="resumeLinkedWorkspace(workspace.id)"
+          >
+            <span class="nb-item__name">Open {{ workspace.name }}</span>
+          </button>
+        </div>
+      </div>
+
       <!-- Step: Connection -->
       <div v-if="currentStep === 'connection'">
         <p class="eyebrow">Select connection</p>
@@ -58,6 +104,7 @@
         <p class="eyebrow">Select {{ repoNoun }}</p>
         <p v-if="loading" style="color: var(--muted)">Loading {{ repoNounPlural }}…</p>
         <div v-else>
+          <p v-if="sourceRepositoryHint" class="git-card__hint" role="status">{{ sourceRepositoryHint }}</p>
           <input
             v-if="repoSearchMode === 'server'"
             v-model="repoSearch"
@@ -99,8 +146,57 @@
 
       <!-- Step: Branch -->
       <div v-if="currentStep === 'branch'">
-        <p class="eyebrow">Branch setup</p>
+        <div v-if="selectedRepositoryName" class="qf-repository" data-testid="qf-repository">
+          <div class="qf-repository__name">
+            <span class="eyebrow">{{ repoNounTitle }}</span>
+            <strong>{{ selectedRepositoryName }}</strong>
+            <small v-if="source">{{ selectedHost }}</small>
+          </div>
+          <button
+            type="button"
+            class="button button--ghost button--small"
+            :disabled="loading || busy"
+            :title="`Choose another ${repoNoun} for the workspace and its pull request.`"
+            @click="changeRepository"
+          >
+            Change…
+          </button>
+        </div>
+        <div v-if="source && differentRepository" class="qf-notice" role="note">
+          <span class="qf-notice__icon" aria-hidden="true">⚠</span>
+          <div>
+            <strong class="qf-notice__title">Different {{ repoNoun }} than the {{ sourceNoun }}</strong>
+            <p>
+              Branch and {{ prNoun }} go to <strong>{{ selected.fullName }}</strong>. The {{ sourceNoun }} stays in
+              <strong>{{ source.repository || source.origin }}</strong>{{
+                source.label === "issue" ? " and is linked to the workspace" : ""
+              }}.
+            </p>
+          </div>
+        </div>
         <p v-if="loading" style="color: var(--muted)">Loading branches…</p>
+        <div v-else-if="emptyRepository" class="qf-empty" data-testid="qf-no-branches">
+          <p class="qf-notice" role="note">
+            <span class="qf-notice__icon" aria-hidden="true">ℹ</span>
+            <span>
+              <strong class="qf-notice__title">{{ selectedRepositoryName }} is empty</strong>
+              The workspace starts its first commit on the branch below, and publishing it creates that branch. A
+              {{ prNoun }} needs a branch to merge into, so the first commit is published without one.
+            </span>
+          </p>
+          <label class="form qf-field">
+            <span class="qf-label">First branch</span>
+            <input
+              v-model="initialBranch"
+              class="input"
+              autocomplete="off"
+              spellcheck="false"
+              title="The branch that holds the first commit; it usually becomes the repository's default branch."
+              @keydown.enter.prevent="canCreate && handleCreate()"
+            />
+            <small v-if="validationError" style="color: var(--danger); font-size: 12px">{{ validationError }}</small>
+          </label>
+        </div>
         <!-- Two-column layout so the base-branch combo and new-branch composer
              sit side-by-side instead of each spanning the whole 680 px dialog
              (5.2). The grid collapses to a single column on narrow widths. -->
@@ -169,13 +265,39 @@
         </div>
       </div>
 
+      <label v-if="gitHubIssue && currentStep === 'branch' && !loading" class="form">
+        <span class="check-label"
+          ><input v-model="storeIssueContext" type="checkbox" :disabled="busy" /> Save the issue title and description
+          as a local file</span
+        >
+        <small class="qf-hint">The file is ignored by Git and can be opened from the workspace.</small>
+      </label>
+
+      <template v-if="gitHubIssue && currentStep === 'branch' && storeIssueContext && gitHubIssueAgentOptions.length">
+        <div class="form qf-field">
+          <span class="qf-label">Agent for the new workspace</span>
+          <CustomSelect
+            :model-value="issueAgent"
+            :options="[{ value: '', label: 'Create without an agent' }, ...gitHubIssueAgentOptions]"
+            :disabled="busy"
+            aria-label="Agent for the new workspace"
+            @update:model-value="issueAgent = $event as JiraDevelopmentAgent | ''"
+          />
+        </div>
+        <details v-if="issueAgent" class="disclosure qf-prompt">
+          <summary>Prompt sent on startup</summary>
+          <pre>{{ gitHubIssueDevelopmentPrompt() }}</pre>
+        </details>
+      </template>
+
       <!-- Error -->
-      <p v-if="errorMessage" style="margin-top: 12px; color: var(--danger)">{{ errorMessage }}</p>
+      <p v-if="errorMessage" class="qf-error" role="alert">{{ errorMessage }}</p>
     </div>
 
     <footer class="dialog__footer qf-footer">
       <button
         v-if="canGoBack"
+        :disabled="loading || busy"
         type="button"
         class="button button--ghost"
         title="Return to the previous step. Your selections so far are preserved."
@@ -187,6 +309,7 @@
       <button
         type="button"
         class="button button--ghost"
+        :disabled="Boolean(source && busy)"
         title="Discard your selections and close the wizard."
         @click="emit('cancel')"
       >
@@ -199,20 +322,30 @@
         :disabled="!canCreate || busy"
         :title="
           !canCreate
-            ? 'Pick a base branch and type a valid branch name to enable.'
-            : `Clone (or reuse a cached clone of) the repository, create the branch '${fullBranchName}' off the chosen base, and open it as a new strIDEterm workspace.`
+            ? emptyRepository
+              ? 'Type a valid name for the first branch to enable.'
+              : 'Pick a base branch and type a valid branch name to enable.'
+            : emptyRepository
+              ? `Clone the empty repository and open a workspace whose first commit goes on '${branchToCreate}'.`
+              : `Clone (or reuse a cached clone of) the repository, create the branch '${fullBranchName}' off the chosen base, and open it as a new strIDEterm workspace.`
         "
         @click="handleCreate"
       >
-        {{ busy ? "Creating…" : "Create workspace" }}
+        {{ busy && !openingLinkedWorkspace ? "Creating…" : "Create workspace" }}
       </button>
     </footer>
   </div>
 </template>
 
 <script setup lang="ts">
+import type { GitHubProjectDraftIdentity } from "../../../electron/shared/github-project.js";
+import type { GitHubPullRequestLookup } from "../../../electron/shared/github-pr-lookup.js";
 import { ref, computed, inject, onMounted, onBeforeUnmount, nextTick, useAttrs } from "vue";
+import { parseAgentCommand } from "../../../electron/shared/agent-ssh.js";
+import { gitHubIssueDevelopmentPrompt } from "../../../electron/shared/github-issue.js";
+import type { JiraDevelopmentAgent } from "../../../electron/shared/jira-development.js";
 import { apiKey } from "../../types/keys.js";
+import { gitHubWorkItemOrigin, type GitHubWorkItem } from "../../../electron/shared/github-work-item.js";
 import type { Transport } from "../../transport.js";
 import {
   REVIEW_PROVIDERS,
@@ -221,6 +354,10 @@ import {
   type ReviewProviderId,
   type ReviewProviderInfo,
 } from "../../../electron/shared/review-providers.js";
+import CustomSelect from "../common/CustomSelect.vue";
+import { userFacingMessage } from "../../lib/error-message.js";
+import { readableGitHubFailure } from "../../lib/github-failure.js";
+import { rlog } from "../../lib/renderer-log.js";
 
 defineOptions({ inheritAttrs: false });
 
@@ -250,6 +387,12 @@ interface Props {
   connections?: Connection[];
   /** Workspace kind of the provider; required, so an omitted value is an error and never Azure DevOps. */
   provider: "azure" | "github" | "gitlab";
+  gitHubIssue?: GitHubWorkItem;
+  agentTemplates?: Array<{ command?: string; title?: string; launch?: unknown; sshMcpEnabled?: boolean }>;
+  gitHubPullRequest?: GitHubPullRequestLookup & { connectionId: string };
+  gitHubProjectDraft?: GitHubProjectDraftIdentity & { viewId?: string; title: string };
+  getLinkedWorkspaces?: () => Array<{ id: string; name: string }>;
+  openLinkedWorkspace?: (workspaceId: string) => Promise<void>;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -329,16 +472,72 @@ const currentStep = ref("connection");
 const loading = ref(false);
 const busy = ref(false);
 const errorMessage = ref("");
+const linkedWorkspaces = computed(() => props.getLinkedWorkspaces?.() || []);
+const openingLinkedWorkspace = ref(false);
+async function resumeLinkedWorkspace(workspaceId: string) {
+  if (busy.value || !props.openLinkedWorkspace) return;
+  busy.value = true;
+  openingLinkedWorkspace.value = true;
+  errorMessage.value = "";
+  try {
+    await props.openLinkedWorkspace(workspaceId);
+  } catch (error) {
+    errorMessage.value = readableGitHubFailure(userFacingMessage(error, "Could not open the linked workspace."));
+    // Raised by the app (for example "no longer linked to the source"), not by an IPC handler: log it here.
+    rlog("warn", "[quick-fix] could not open the linked workspace", { message: userFacingMessage(error, "") });
+  } finally {
+    busy.value = false;
+    openingLinkedWorkspace.value = false;
+  }
+}
 const repoSearch = ref("");
+// The issue's or pull request's own repository is missing from the connection's repository list.
+const sourceRepositoryHint = ref("");
 
 const projects = ref<ProjectEntry[]>([]);
 const repositories = ref<RepositoryEntry[]>([]);
 // GitLab: set when the backend cut the project list short; the search box then finds the rest.
 const repositoriesPartial = ref(false);
 const branches = ref<string[]>([]);
+const branchesLoadFailed = ref(false);
+/** The branch of the first commit in an empty repository; the provider's default branch name to begin with. */
+const initialBranch = ref("");
 
 const branchPrefix = ref(loadPrefixPreference());
-const branchSuffix = ref("");
+const source = computed(() => {
+  if (props.gitHubIssue) {
+    return { ...props.gitHubIssue.ref, label: "issue", title: props.gitHubIssue.summary };
+  }
+  if (props.gitHubProjectDraft) {
+    return { ...props.gitHubProjectDraft, label: "draft", repository: "", number: undefined };
+  }
+  const pr = props.gitHubPullRequest;
+  return pr ? { ...pr, origin: gitHubWorkItemOrigin(pr.webUrl), label: "pr" } : undefined;
+});
+const branchSuffix = ref(
+  source.value
+    ? [
+        source.value.number ? `${source.value.label}-${source.value.number}` : source.value.label,
+        ...(source.value.title.toLowerCase().match(/[a-z0-9]+/g) || []),
+      ]
+        .join("-")
+        .slice(0, 64)
+        .replace(/-+$/, "")
+    : "",
+);
+const storeIssueContext = ref(false);
+const issueAgent = ref<JiraDevelopmentAgent | "">("");
+const gitHubIssueAgentOptions = computed(() => {
+  const available: JiraDevelopmentAgent[] = ["claude", "codex", "copilot", "opencode"];
+  const templates = props.agentTemplates || [];
+  return available.flatMap((provider) => {
+    const template = templates.find(
+      (item) =>
+        !("launch" in item) && item.sshMcpEnabled !== true && parseAgentCommand(item.command)?.provider === provider,
+    );
+    return template ? [{ value: provider, label: template.title || provider }] : [];
+  });
+});
 const branchNameRef = ref<HTMLInputElement | null>(null);
 const baseBranchInputRef = ref<HTMLInputElement | null>(null);
 const baseBranchSearch = ref("");
@@ -381,7 +580,7 @@ const BRANCH_INVALID_CHARS = /[\x00-\x1f\x7f ~^:?*[\]\\{}@]/;
 const BRANCH_INVALID_PATTERNS = /\.\.|\/\/|^[./]|[./]$|\.lock$/;
 
 const validationError = computed(() => {
-  const name = fullBranchName.value;
+  const name = branchToCreate.value;
   if (!name) return "";
   if (BRANCH_INVALID_CHARS.test(name)) return "Contains invalid characters for a git branch name.";
   if (BRANCH_INVALID_PATTERNS.test(name))
@@ -396,7 +595,40 @@ const fullBranchName = computed(() => {
   return `${branchPrefix.value}${suffix}`;
 });
 
-const canCreate = computed(() => selected.value.baseBranch && fullBranchName.value && !validationError.value);
+const selectedHost = computed(() =>
+  gitHubWorkItemOrigin(
+    props.connections.find(({ id }) => id === selected.value.connectionId)?.hostUrl || "https://github.com",
+  ),
+);
+// Where the issue, pull request or draft lives, for the "different repository" checkbox.
+const sourceLocation = computed(() => {
+  const item = source.value;
+  if (!item) return "";
+  return item.repository ? `${item.repository} on ${item.origin}` : item.origin;
+});
+/** What the workspace starts from, as the notice names it. */
+const sourceNoun = computed(() =>
+  source.value?.label === "issue" ? "issue" : source.value?.label === "pr" ? "pull request" : "draft",
+);
+const prNoun = providerInfo.prNoun;
+const differentRepository = computed(() =>
+  Boolean(
+    source.value &&
+    ((source.value.repository && selected.value.fullName.toLowerCase() !== source.value.repository.toLowerCase()) ||
+      selectedHost.value !== source.value.origin),
+  ),
+);
+/**
+ * A repository whose branch list loaded empty: the workspace starts its first commit instead of a branch off a base.
+ * The backend checks the remote again before it creates anything.
+ */
+const emptyRepository = computed(
+  () => currentStep.value === "branch" && !loading.value && !branchesLoadFailed.value && !branches.value.length,
+);
+const branchToCreate = computed(() => (emptyRepository.value ? initialBranch.value.trim() : fullBranchName.value));
+// The first commit's branch is its own base: there is nothing to start from.
+const baseForCreate = computed(() => (emptyRepository.value ? branchToCreate.value : selected.value.baseBranch));
+const canCreate = computed(() => baseForCreate.value && branchToCreate.value && !validationError.value);
 
 // --- Branch filtering ---
 const filteredBranches = computed(() => {
@@ -439,9 +671,24 @@ const visibleSteps = computed(() => {
 });
 
 const currentVisibleIndex = computed(() => visibleSteps.value.findIndex((s) => s.id === currentStep.value));
-const canGoBack = computed(() => STEPS.value.indexOf(currentStep.value) > 0);
+// A source flow leaves the branch page through "Change…", not Back.
+const canGoBack = computed(
+  () => STEPS.value.indexOf(currentStep.value) > 0 && !(source.value && currentStep.value === "branch"),
+);
+/** The chosen repository as the branch page names it (Azure DevOps repositories have no owner path). */
+const selectedRepositoryName = computed(() => selected.value.fullName || selected.value.repositoryName);
+function changeRepository(): void {
+  errorMessage.value = "";
+  currentStep.value = "repo";
+}
 
 function goBack() {
+  // From "Change…" back to the branch page, keeping the repository and branch already chosen.
+  if (source.value && currentStep.value === "repo" && selectedRepositoryName.value && selected.value.baseBranch) {
+    currentStep.value = "branch";
+    errorMessage.value = "";
+    return;
+  }
   const idx = STEPS.value.indexOf(currentStep.value);
   if (idx > 0) {
     currentStep.value = STEPS.value[idx - 1];
@@ -473,7 +720,7 @@ async function loadProjects() {
       return;
     }
   } catch (err) {
-    errorMessage.value = (err as Error)?.message || "Failed to load projects.";
+    errorMessage.value = readableGitHubFailure(userFacingMessage(err, "Failed to load projects."));
   } finally {
     loading.value = false;
   }
@@ -513,12 +760,25 @@ async function loadRepositories() {
     }
     repositories.value = result?.repositories || [];
     repositoriesPartial.value = repoSearchMode === "server" && result?.partial === true;
-    if (repositories.value.length === 1 && !repoSearch.value.trim()) {
-      await selectRepository(repositories.value[0]);
+    sourceRepositoryHint.value = "";
+    const sourceRepo =
+      source.value?.repository && selected.value.connectionId === source.value.connectionId
+        ? repositories.value.find((repo) => repo.fullName?.toLowerCase() === source.value?.repository.toLowerCase())
+        : undefined;
+    if (
+      !sourceRepo &&
+      source.value?.repository &&
+      selected.value.connectionId === source.value.connectionId &&
+      providerId !== "azure-devops"
+    ) {
+      sourceRepositoryHint.value = `${source.value.repository} is not in this connection's repositories. Check the connection's owner and repository filters.`;
+    }
+    if (sourceRepo || (!source.value && repositories.value.length === 1 && !repoSearch.value.trim())) {
+      await selectRepository(sourceRepo || repositories.value[0]);
       return;
     }
   } catch (err) {
-    errorMessage.value = (err as Error)?.message || "Failed to load repositories.";
+    errorMessage.value = readableGitHubFailure(userFacingMessage(err, "Failed to load repositories."));
   } finally {
     loading.value = false;
   }
@@ -577,12 +837,14 @@ async function selectRepository(repo: RepositoryEntry) {
       return assertNever(providerId, "Unhandled quick-fix provider");
   }
   errorMessage.value = "";
-  await loadBranches(repo.defaultBranch ?? "");
+  const preferred = props.gitHubPullRequest && !differentRepository.value ? props.gitHubPullRequest.targetBranch : "";
+  await loadBranches(preferred, repo.defaultBranch);
 }
 
 // --- Branch step ---
-async function loadBranches(defaultBranch = ""): Promise<void> {
+async function loadBranches(preferredBranch = "", defaultBranch = ""): Promise<void> {
   loading.value = true;
+  branchesLoadFailed.value = false;
   currentStep.value = "branch";
   try {
     let result: { branches?: string[] } | undefined;
@@ -612,6 +874,7 @@ async function loadBranches(defaultBranch = ""): Promise<void> {
     }
     branches.value = result?.branches || [];
     const preferred =
+      (preferredBranch && branches.value.find((b) => b === preferredBranch)) ||
       (defaultBranch && branches.value.find((b) => b === defaultBranch)) ||
       branches.value.find((b) => b === "develop") ||
       branches.value.find((b) => b === "main") ||
@@ -619,8 +882,10 @@ async function loadBranches(defaultBranch = ""): Promise<void> {
       branches.value[0] ||
       "";
     selected.value.baseBranch = preferred;
+    initialBranch.value = branches.value.length ? "" : defaultBranch || "main";
   } catch (err) {
-    errorMessage.value = (err as Error)?.message || "Failed to load branches.";
+    branchesLoadFailed.value = true;
+    errorMessage.value = readableGitHubFailure(userFacingMessage(err, "Failed to load branches."));
   } finally {
     loading.value = false;
     await nextTick();
@@ -643,8 +908,9 @@ async function handleCreate() {
           repositoryId: selected.value.repositoryId,
           repositoryName: selected.value.repositoryName,
           remoteUrl: selected.value.remoteUrl,
-          baseBranch: selected.value.baseBranch,
-          newBranchName: fullBranchName.value,
+          baseBranch: baseForCreate.value,
+          newBranchName: branchToCreate.value,
+          ...(emptyRepository.value && { initialCommit: true as const }),
         });
         break;
       case "gitlab":
@@ -653,31 +919,73 @@ async function handleCreate() {
           projectId: selected.value.projectId,
           projectPath: selected.value.fullName,
           remoteUrl: selected.value.remoteUrl,
-          baseBranch: selected.value.baseBranch,
-          newBranchName: fullBranchName.value,
+          baseBranch: baseForCreate.value,
+          newBranchName: branchToCreate.value,
+          ...(emptyRepository.value && { initialCommit: true as const }),
         });
         break;
       case "github":
-        result = await api?.githubQuickFixCreate?.({
-          connectionId: selected.value.connectionId,
-          owner: selected.value.owner,
-          repo: selected.value.repo,
-          remoteUrl: selected.value.remoteUrl,
-          baseBranch: selected.value.baseBranch,
-          newBranchName: fullBranchName.value,
-        });
+        // The dialog's props come from reactive store state, and Electron's IPC can not clone a Vue proxy
+        // ("An object could not be cloned"), so the request is sent as plain data.
+        result = await api?.githubQuickFixCreate?.(
+          JSON.parse(
+            JSON.stringify({
+              connectionId: selected.value.connectionId,
+              owner: selected.value.owner,
+              repo: selected.value.repo,
+              remoteUrl: selected.value.remoteUrl,
+              baseBranch: baseForCreate.value,
+              newBranchName: branchToCreate.value,
+              ...(emptyRepository.value && { initialCommit: true }),
+              ...(props.gitHubIssue && {
+                githubIssueRef: props.gitHubIssue.ref,
+                ...(storeIssueContext.value && {
+                  storeGitHubIssueContext: true,
+                  ...(gitHubIssueAgentOptions.value.some(({ value }) => value === issueAgent.value) && {
+                    githubIssueAgent: issueAgent.value || undefined,
+                  }),
+                }),
+              }),
+              ...(props.gitHubPullRequest && {
+                githubPullRequestSource: {
+                  connectionId: props.gitHubPullRequest.connectionId,
+                  reference: props.gitHubPullRequest.webUrl,
+                },
+              }),
+              ...(props.gitHubProjectDraft && {
+                githubProjectDraftSource: {
+                  connectionId: props.gitHubProjectDraft.connectionId,
+                  projectId: props.gitHubProjectDraft.projectId,
+                  viewId: props.gitHubProjectDraft.viewId,
+                  itemId: props.gitHubProjectDraft.itemId,
+                },
+              }),
+              ...(source.value && {
+                // Picking another repository with "Change…" is the confirmation the backend asks for.
+                confirmDifferentRepository: differentRepository.value,
+              }),
+            }),
+          ),
+        );
         break;
       default:
         return assertNever(providerId, "Unhandled quick-fix provider");
     }
     (attrs.onCreate as ((result: unknown) => void) | undefined)?.(result);
   } catch (err) {
-    errorMessage.value = (err as Error)?.message || "Failed to create workspace.";
+    errorMessage.value = readableGitHubFailure(userFacingMessage(err, "Failed to create workspace."));
+    // A failure raised in this window (before or instead of the IPC handler) is logged nowhere else.
+    rlog("warn", "[quick-fix] creating the workspace failed", { provider: providerId, message: errorMessage.value });
     busy.value = false;
   }
 }
 
 onMounted(() => {
+  const preferred = source.value && props.connections.find(({ id }) => id === source.value?.connectionId);
+  if (preferred) {
+    void selectConnection(preferred);
+    return;
+  }
   if (props.connections.length === 1) {
     selectConnection(props.connections[0]);
   }
@@ -685,6 +993,137 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.qf-source {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.qf-source strong {
+  font-size: 15px;
+}
+
+.qf-source span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.qf-repository {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(var(--tint), 0.03);
+}
+
+.qf-repository__name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.qf-repository__name strong {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.qf-repository__name small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.qf-empty {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.qf-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent, #ffa424);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent, #ffa424) 8%, transparent);
+  font-size: 13px;
+}
+
+.qf-notice__icon {
+  color: var(--accent, #ffa424);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.qf-notice__title {
+  display: block;
+  font-size: 13px;
+}
+
+.qf-notice p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.qf-notice p strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Secondary text and field labels at the sizes the branch fields use. */
+.qf-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.qf-field {
+  display: grid;
+  gap: 4px;
+}
+
+.qf-label {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.qf-prompt {
+  margin-top: 8px;
+}
+
+.qf-prompt pre {
+  max-height: 160px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.05);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.qf-error {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Separate the footer from the scrolling body (the repo/branch list caps at
    60vh and scrolls). Without this the Back/Cancel/Create buttons glue to the
    last list row when the list is long. */

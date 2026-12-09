@@ -1,5 +1,15 @@
 import { z } from "zod";
 
+const gitHubDevelopmentOperationKinds = new Set([
+  "github-issue-development",
+  "github-pr-development",
+  "github-project-draft-development",
+]);
+
+export function isGitHubDevelopmentOperation(kind: string): boolean {
+  return gitHubDevelopmentOperationKinds.has(kind);
+}
+
 /**
  * "A long-running runtime operation finished."
  *

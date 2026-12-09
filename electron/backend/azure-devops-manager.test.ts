@@ -549,6 +549,35 @@ describe("AzureDevOpsManager", () => {
     );
   });
 
+  test("starts the local changed-files and merge checks together, before the remote reads finish", async () => {
+    const prKey = createPullRequestKey("ado-main", "repo-1", 123);
+    const { manager, fetchImpl } = createManager();
+    const workspaces = [{ id: "workspace-1", cwd: "/repo", review: { provider: "azure-devops", prKey } }];
+    await manager.sync({ connections: [connection], workspaces, gitSnapshots: {} });
+    const gates: Array<() => void> = [];
+    const started: string[] = [];
+    vi.spyOn(manager, "listLocalChangedFiles").mockImplementation(async () => {
+      started.push("files");
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return [{ changeType: "M", path: "src/auth.js" }];
+    });
+    vi.spyOn(manager, "checkLocalMerge").mockImplementation(async () => {
+      started.push("merge");
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return { state: "clean", paths: [], headSha: "head", targetRef: "origin/main" };
+    });
+    fetchImpl.mockClear();
+    const detail = manager.ensurePullRequestDetail(prKey, { workspaces, force: true });
+    await vi.waitFor(() => expect(started).toEqual(["files", "merge"]));
+    // The remote reads were issued while the local git reads were still pending.
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalled());
+    for (const gate of gates) gate();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: untyped snapshot in a test
+    const result = (await detail) as any;
+    expect(result.localChangedFiles).toEqual([expect.objectContaining({ path: "src/auth.js" })]);
+    expect(result.localMergeCheck).toMatchObject({ state: "clean" });
+  });
+
   test("a poll sync keeps the code snippets the detail fetch added (no strip-and-restore blink)", async () => {
     const prKey = createPullRequestKey("ado-main", "repo-1", 123);
     const execFileTextImpl = vi.fn(async (_bin: string, args: string[]) =>

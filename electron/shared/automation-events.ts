@@ -15,9 +15,28 @@ export interface AutomationEvent {
     title: string;
     webUrl: string;
     headSha: string;
-    role: "author" | "reviewer";
+    /** `observer`: an assigned, watched-repository or followed PR the user neither authored nor reviews. */
+    role: "author" | "reviewer" | "observer";
     targetBranch?: string;
     draft: boolean;
+  };
+  /** Metadata only. The issue body is never carried; the agent reads it with `github_get_issue`. */
+  issue?: {
+    /** Lowercase host of the GitHub connection, for example `github.com`. */
+    host: string;
+    repositoryName: string;
+    number: number;
+    title: string;
+    webUrl: string;
+    /** Current label names when the event was observed. */
+    labels: string[];
+    state: "open" | "closed";
+    /** Login of the user who caused the event, when GitHub reports one. */
+    actor?: string;
+    /** `issue-labeled`: the label that was added. */
+    label?: string;
+    /** `issue-assigned`: the login that was assigned. */
+    assignee?: string;
   };
   jira?: { issueId: string; issueKey: string; queryId: string };
   check?: { checkId: string; name: string; result: string };
@@ -42,7 +61,7 @@ const EVENT_CATALOG = [
     kind: "pr-source-updated",
     label: "Pull request source updated",
     sources: ["azure-devops", "github", "gitlab"],
-    restrictions: "GitHub: reviewer only; GitLab: merge requests you did not author",
+    restrictions: "GitHub: reviewer or followed PRs; GitLab: merge requests you did not author",
   },
   {
     kind: "pr-merge-status-changed",
@@ -50,10 +69,32 @@ const EVENT_CATALOG = [
     sources: ["azure-devops", "gitlab"],
     restrictions: "Author only",
   },
-  { kind: "pr-checks-failed", label: "Checks failed", sources: ["github", "gitlab"], restrictions: "Author only" },
+  {
+    kind: "pr-checks-failed",
+    label: "Checks failed",
+    sources: ["github", "gitlab"],
+    restrictions: "GitHub: authored or followed PRs; GitLab: author only",
+  },
+  {
+    kind: "pr-checks-passed",
+    label: "Checks passed",
+    sources: ["github"],
+    restrictions: "Followed PRs only",
+  },
   { kind: "pr-check-finished", label: "Check finished", sources: ["azure-devops", "github", "gitlab"] },
   { kind: "pr-merged", label: "Pull request merged", sources: ["azure-devops", "github", "gitlab"] },
   { kind: "pr-closed", label: "Pull request closed", sources: ["azure-devops", "github", "gitlab"] },
+  { kind: "issue-new", label: "Issue opened", sources: ["github"] },
+  {
+    kind: "issue-labeled",
+    label: "Issue labelled",
+    sources: ["github"],
+    restrictions: "Labels filter matches the added label",
+  },
+  { kind: "issue-assigned", label: "Issue assigned", sources: ["github"] },
+  { kind: "issue-new-comment", label: "Issue comment", sources: ["github"] },
+  { kind: "issue-closed", label: "Issue closed", sources: ["github"] },
+  { kind: "issue-reopened", label: "Issue reopened", sources: ["github"] },
   { kind: "jira-issue-added", label: "Jira issue added", sources: ["jira"] },
   { kind: "jira-issue-removed", label: "Jira issue removed", sources: ["jira"] },
   { kind: "jira-issue-changed", label: "Jira issue changed", sources: ["jira"] },
@@ -75,3 +116,22 @@ export const AUTOMATION_EVENT_KINDS = EVENT_CATALOG.map((event) => event.kind) a
   AutomationEventKind,
   ...AutomationEventKind[],
 ];
+
+export function isGitHubIssueEventKind(kind: AutomationEventKind): boolean {
+  return kind.startsWith("issue-");
+}
+
+/** Whether a GitHub connection's owner and repository filters allow it to read `owner/repository` (case-insensitive). */
+export function githubConnectionAllowsRepository(
+  connection: { repositoryFilters?: string[]; ownerFilters?: string[] },
+  repositoryName: string,
+): boolean {
+  const repository = repositoryName.toLowerCase();
+  const owner = repository.split("/")[0];
+  return (
+    (!connection.repositoryFilters?.length ||
+      connection.repositoryFilters.some((name) => typeof name === "string" && name.toLowerCase() === repository)) &&
+    (!connection.ownerFilters?.length ||
+      connection.ownerFilters.some((name) => typeof name === "string" && name.toLowerCase() === owner))
+  );
+}

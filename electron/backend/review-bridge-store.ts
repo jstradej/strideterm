@@ -5,6 +5,26 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  matchesGitHubCommentReservation,
+  matchesGitHubReceiptTarget,
+  type GitHubCommentReceipt,
+} from "./github-comment-receipt.js";
+import { gitHubReviewStates, type GitHubInlineReviewReceipt } from "./github-inline-review-receipt.js";
+import type { ReviewBridgePostAsGeneral, ReviewBridgeReanchor } from "./ipc-schemas.js";
+import {
+  GitHubCommentPublishUncertainError,
+  GitHubReviewPublishUncertainError,
+} from "./github-comment-publish-error.js";
+import {
+  buildGitHubReviewAnchor,
+  sameGitHubDiffIdentity,
+  sameGitHubDiffRevision,
+  type GitHubDiffIdentity,
+  type GitHubDiffRevision,
+  type GitHubDiffSnapshot,
+  type GitHubReviewAnchor,
+} from "./github-review-anchor.js";
+import {
   buildAgentInstructions,
   buildBriefMarkdown,
   buildDraftsMarkdown,
@@ -46,6 +66,18 @@ const isThreadId = (value: unknown): boolean => normalizeThreadId(value) !== nul
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SqlRow = Record<string, any>;
 
+interface ClaimedDraft {
+  queueEntry: SqlRow;
+  draftRow: SqlRow;
+  commentRow: SqlRow;
+}
+
+interface InlineReviewSelection {
+  draftId: string;
+  draftUpdatedAt: string;
+  queueUpdatedAt: string;
+}
+
 interface SyncSummary {
   prKey: string;
   provider?: string;
@@ -57,6 +89,8 @@ interface SyncSummary {
   pullRequest?: {
     id?: string | number;
     title?: string;
+    sourceCommitId?: string;
+    targetCommitId?: string;
     sourceRefName?: string;
     targetRefName?: string;
     status?: string;
@@ -69,6 +103,9 @@ interface SyncSummary {
   lastRemoteActivityAt?: string | null;
   lastSeenActivityAt?: string | null;
   changedFiles?: unknown[];
+  githubDiffRevision?: GitHubDiffSnapshot | null;
+  githubDiffIdentity?: GitHubDiffIdentity;
+  githubReviewCommentsPartial?: boolean;
   localChangedFiles?: unknown[];
   attentionReason?: string;
   myVote?: number;
@@ -253,6 +290,23 @@ export async function createReviewBridgeStore(rootPath: string) {
       updated_at TEXT NOT NULL,
       payload_json TEXT DEFAULT '{}'
     );
+    CREATE TABLE IF NOT EXISTS github_comment_receipts (
+      operation_id TEXT PRIMARY KEY,
+      pr_key TEXT NOT NULL,
+      draft_id TEXT NOT NULL,
+      comment_id INTEGER NOT NULL,
+      target_url TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS github_inline_review_receipts (
+      pr_key TEXT NOT NULL,
+      api_origin TEXT NOT NULL,
+      review_id INTEGER NOT NULL,
+      receipt_json TEXT NOT NULL,
+      draft_ids_json TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      PRIMARY KEY (pr_key, api_origin, review_id)
+    );
   `);
 
   // --- Deterministic migrations using PRAGMA user_version ---
@@ -326,6 +380,30 @@ export async function createReviewBridgeStore(rootPath: string) {
         db.exec("ALTER TABLE review_comments ADD COLUMN fix_summary TEXT DEFAULT NULL");
       }
     },
+    // Keep inline GitHub work invisible to the legacy publisher on downgrade.
+    () => {
+      db.exec(`
+        CREATE VIEW IF NOT EXISTS github_inline_review_comments AS
+          SELECT c.comment_key FROM review_comments c
+          JOIN pull_requests p ON p.pr_key = c.pr_key
+          WHERE p.provider = 'github' AND c.remote_thread_id IS NULL
+            AND (length(json_extract(c.payload_json, '$.filePath')) > 0
+              OR json_extract(c.payload_json, '$.lineNumber') IS NOT NULL);
+        UPDATE sync_queue SET status = CASE status
+          WHEN 'processing' THEN 'github-inline-uncertain'
+          ELSE 'github-inline-' || status END
+          WHERE comment_key IN (SELECT comment_key FROM github_inline_review_comments)
+            AND status IN ('pending', 'failed', 'processing');
+        CREATE TRIGGER IF NOT EXISTS guard_github_inline_queue_insert BEFORE INSERT ON sync_queue
+          WHEN NEW.status IN ('pending', 'failed', 'processing')
+            AND NEW.comment_key IN (SELECT comment_key FROM github_inline_review_comments)
+          BEGIN SELECT RAISE(ABORT, 'This GitHub inline draft requires a newer runtime to publish.'); END;
+        CREATE TRIGGER IF NOT EXISTS guard_github_inline_queue_update BEFORE UPDATE ON sync_queue
+          WHEN NEW.status IN ('pending', 'failed', 'processing')
+            AND NEW.comment_key IN (SELECT comment_key FROM github_inline_review_comments)
+          BEGIN SELECT RAISE(ABORT, 'This GitHub inline draft requires a newer runtime to publish.'); END;
+      `);
+    },
   ];
 
   const currentVersion = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
@@ -382,6 +460,10 @@ export async function createReviewBridgeStore(rootPath: string) {
     `),
     deleteThreadsForPr: db.prepare("DELETE FROM review_threads WHERE pr_key = ?"),
     deleteThreadCommentsForPr: db.prepare("DELETE FROM thread_comments WHERE pr_key = ?"),
+    deleteThreadById: db.prepare("DELETE FROM review_threads WHERE pr_key = ? AND remote_thread_id = ?"),
+    deleteThreadCommentById: db.prepare(
+      "DELETE FROM thread_comments WHERE pr_key = ? AND remote_thread_id = ? AND remote_comment_id = ?",
+    ),
     insertThread: db.prepare(`
       INSERT INTO review_threads (
         pr_key, remote_thread_id, status, is_deleted, file_path, line_start, line_end, published_at, updated_at, payload_json
@@ -465,24 +547,39 @@ export async function createReviewBridgeStore(rootPath: string) {
         payload_json = excluded.payload_json,
         updated_at = excluded.updated_at
     `),
+    selectGitHubInlineComment: db.prepare(`
+      SELECT comment_key FROM github_inline_review_comments WHERE comment_key = ?
+    `),
     selectPendingQueueByPr: db.prepare(`
       SELECT * FROM sync_queue
-      WHERE pr_key = ? AND status IN ('pending', 'failed')
+      WHERE pr_key = ? AND status IN ('pending', 'failed', 'github-inline-pending', 'github-inline-failed')
       ORDER BY created_at ASC, queue_id ASC
+    `),
+    insertGitHubCommentReceipt: db.prepare(`
+      INSERT INTO github_comment_receipts (operation_id, pr_key, draft_id, comment_id, target_url, recorded_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `),
+    insertGitHubInlineReviewReceipt: db.prepare(`
+      INSERT INTO github_inline_review_receipts (pr_key, api_origin, review_id, receipt_json, draft_ids_json, recorded_at)
+      VALUES (?, ?, ?, ?, ?, ?)
     `),
     updateQueueState: db.prepare(`
       UPDATE sync_queue
       SET status = ?, attempts = ?, last_error = ?, payload_json = ?, updated_at = ?
       WHERE queue_id = ?
     `),
+    selectUncertainQueueById: db.prepare(`
+      SELECT updated_at FROM sync_queue WHERE queue_id = ?
+        AND status IN ('github-inline-uncertain', 'github-comment-uncertain')
+    `),
     selectProcessingQueueById: db.prepare(`
-      SELECT queue_id FROM sync_queue WHERE queue_id = ? AND status = 'processing'
+      SELECT queue_id FROM sync_queue WHERE queue_id = ? AND status IN ('processing', 'github-inline-processing')
     `),
     selectProcessingQueueByComment: db.prepare(`
-      SELECT queue_id FROM sync_queue WHERE comment_key = ? AND status = 'processing' LIMIT 1
+      SELECT queue_id FROM sync_queue WHERE comment_key = ? AND status IN ('processing', 'github-inline-processing') LIMIT 1
     `),
     selectProcessingQueue: db.prepare(`
-      SELECT * FROM sync_queue WHERE status = 'processing' ORDER BY created_at ASC, queue_id ASC
+      SELECT * FROM sync_queue WHERE status IN ('processing', 'github-inline-processing') ORDER BY created_at ASC, queue_id ASC
     `),
     updateDraftState: db.prepare(`
       UPDATE draft_responses
@@ -626,6 +723,37 @@ export async function createReviewBridgeStore(rootPath: string) {
   // A draft whose publish is in flight is what the provider is being sent.
   // Editing, re-queueing or deleting it then would either be lost when the
   // publish is recorded (the draft is removed) or publish it a second time.
+  function finishClaimedPublish(
+    { queueEntry, draftRow, commentRow }: ClaimedDraft,
+    failure: string | null,
+    uncertain: boolean,
+  ): void {
+    if (failure === null) {
+      // The next provider sync will import the published comment.
+      statements.deleteDraftById.run(draftRow.draft_id);
+      statements.deleteCommentByKey.run(commentRow.comment_key);
+      statements.deleteQueueByDraft.run(`sync:${draftRow.draft_id}`);
+      return;
+    }
+    const failedAt = new Date().toISOString();
+    statements.updateQueueState.run(
+      String(queueEntry.status).startsWith("github-inline-")
+        ? uncertain
+          ? "github-inline-uncertain"
+          : "github-inline-failed"
+        : uncertain
+          ? "github-comment-uncertain"
+          : "failed",
+      Number(queueEntry.attempts || 0) + 1,
+      failure,
+      queueEntry.payload_json || "{}",
+      failedAt,
+      queueEntry.queue_id,
+    );
+    statements.updateDraftState.run("failed", failedAt, draftRow.payload_json || "{}", draftRow.draft_id);
+    statements.updateCommentState.run("conflict", failedAt, commentRow.comment_key);
+  }
+
   function assertNotPublishing({ draftId, commentKey }: { draftId?: string; commentKey?: string }): void {
     const busy =
       (draftId && statements.selectProcessingQueueById.get(`sync:${draftId}`)) ||
@@ -635,6 +763,24 @@ export async function createReviewBridgeStore(rootPath: string) {
         "This comment is being published to the pull request right now. Try again once publishing has finished.",
       );
     }
+  }
+
+  // A publish GitHub may or may not have recorded leaves an "uncertain" queue
+  // row. Only queueDraftResponse may queue that draft again, and only with the
+  // user's confirmation of that exact row; every other path that would reuse,
+  // edit or requeue the draft could post the reply twice.
+  function assertQueueable(draftId: string, confirmedUncertainAt = ""): void {
+    const uncertain = statements.selectUncertainQueueById.get(`sync:${draftId}`) as SqlRow | undefined;
+    if (uncertain && !confirmedUncertainAt) {
+      throw new Error("Check on GitHub that this draft was not published before queueing it again.");
+    }
+    if (confirmedUncertainAt && (!uncertain || uncertain.updated_at !== confirmedUncertainAt)) {
+      throw new Error("This draft's publish status changed. Refresh and check its latest status on GitHub.");
+    }
+  }
+
+  function isReusableDraft(draft: SqlRow | null): draft is SqlRow {
+    return !!draft && draft.status === "draft" && !statements.selectUncertainQueueById.get(`sync:${draft.draft_id}`);
   }
 
   function ensureOpen(): void {
@@ -761,7 +907,10 @@ export async function createReviewBridgeStore(rootPath: string) {
       queueId: row.queue_id,
       commentKey: row.comment_key,
       operation: row.operation || "",
-      status: row.status || "pending",
+      status:
+        row.status === "github-inline-uncertain" || row.status === "github-comment-uncertain"
+          ? "needs-verification"
+          : String(row.status || "pending").replace(/^github-inline-/, ""),
       attempts: row.attempts || 0,
       lastError: row.last_error || "",
       createdAt: row.created_at || null,
@@ -883,7 +1032,8 @@ export async function createReviewBridgeStore(rootPath: string) {
     threadId?: number | string | null;
   }): SqlRow | null {
     if (commentKey) {
-      return (statements.selectCommentByKey.get(commentKey) as SqlRow) || null;
+      const row = statements.selectCommentByKey.get(commentKey) as SqlRow | undefined;
+      return row && row.pr_key === prKey ? row : null;
     }
     const remoteThreadId = normalizeThreadId(threadId);
     if (prKey && remoteThreadId !== null) {
@@ -970,6 +1120,35 @@ export async function createReviewBridgeStore(rootPath: string) {
         );
 
         withTransaction(() => {
+          // Only GitHub contexts carry a diff revision and review-comment identity to merge with.
+          let previous: SqlRow | undefined;
+          if (summary.provider === "github") {
+            previous = statements.selectPullRequestContext.get(summary.prKey) as SqlRow | undefined;
+          }
+          const previousPayload = fromJson<{
+            githubDiffRevision?: GitHubDiffSnapshot;
+            githubReviewCommentIdentity?: GitHubDiffIdentity;
+          }>(previous?.payload_json, {});
+          const previousRevision = previousPayload.githubDiffRevision;
+          const commentIdentity = summary.githubDiffIdentity || summary.githubDiffRevision;
+          const partialReviewComments = summary.provider === "github" && summary.githubReviewCommentsPartial === true;
+          const mergePartialThreads = Boolean(
+            partialReviewComments &&
+            previous?.connection_id === summary.connectionId &&
+            commentIdentity &&
+            previousPayload.githubReviewCommentIdentity &&
+            sameGitHubDiffIdentity(previousPayload.githubReviewCommentIdentity, commentIdentity),
+          );
+          const preserveGitHubDiff =
+            summary.githubDiffRevision === undefined &&
+            Boolean(
+              previousRevision &&
+              summary.githubDiffIdentity &&
+              previous?.connection_id === summary.connectionId &&
+              sameGitHubDiffIdentity(previousRevision, summary.githubDiffIdentity) &&
+              previousRevision.headSha === summary.pullRequest?.sourceCommitId &&
+              previousRevision.baseSha === summary.pullRequest?.targetCommitId,
+            );
           statements.upsertPullRequest.run(
             summary.prKey,
             requireReviewProvider(summary.provider).id,
@@ -990,9 +1169,14 @@ export async function createReviewBridgeStore(rootPath: string) {
             summary.lastSeenActivityAt || null,
             now,
             exportDir,
-            toJson(summary.changedFiles || []),
+            preserveGitHubDiff ? previous?.changed_files_json : toJson(summary.changedFiles || []),
             toJson(summary.localChangedFiles || []),
             toJson({
+              githubDiffRevision: preserveGitHubDiff ? previousRevision : summary.githubDiffRevision,
+              ...(summary.provider === "github" && {
+                githubReviewCommentIdentity: commentIdentity || undefined,
+                githubReviewCommentsPartial: partialReviewComments,
+              }),
               webUrl: summary.pullRequest?.webUrl || summary.pullRequest?.url || "",
               attentionReason: summary.attentionReason || "",
               myVote: summary.myVote ?? 0,
@@ -1003,11 +1187,14 @@ export async function createReviewBridgeStore(rootPath: string) {
               reviewerSummary: summary.reviewerSummary || null,
             }),
           );
-          statements.deleteThreadCommentsForPr.run(summary.prKey);
-          statements.deleteThreadsForPr.run(summary.prKey);
+          if (!mergePartialThreads) {
+            statements.deleteThreadCommentsForPr.run(summary.prKey);
+            statements.deleteThreadsForPr.run(summary.prKey);
+          }
 
           const activeThreadIds: Array<number | string> = [];
           for (const thread of threads) {
+            if (mergePartialThreads) statements.deleteThreadById.run(summary.prKey, Number(thread.id || 0));
             statements.insertThread.run(
               summary.prKey,
               normalizeThreadId(thread.id) ?? 0,
@@ -1027,6 +1214,9 @@ export async function createReviewBridgeStore(rootPath: string) {
             }
 
             for (const comment of thread.comments || []) {
+              if (mergePartialThreads) {
+                statements.deleteThreadCommentById.run(summary.prKey, Number(thread.id || 0), Number(comment.id || 0));
+              }
               statements.insertThreadComment.run(
                 summary.prKey,
                 threadId ?? 0,
@@ -1075,6 +1265,8 @@ export async function createReviewBridgeStore(rootPath: string) {
             );
           }
 
+          if (partialReviewComments) return;
+
           if (activeThreadIds.length) {
             db.prepare(buildDismissMissingCommentsSql(activeThreadIds)).run(now, summary.prKey, ...activeThreadIds);
           } else {
@@ -1113,11 +1305,16 @@ export async function createReviewBridgeStore(rootPath: string) {
       filePath = "",
       lineNumber = null,
       lineSide,
+      startLine,
       priority = "medium",
       authorAgent = "",
       threadId = null,
       autoQueue = false,
       anchor,
+      expectedGitHubRevision,
+      expectedGitHubIdentity,
+      expectedGitHubMergeBaseSha,
+      requireGitHubAnchor = false,
     }: {
       prKey?: string;
       body?: string;
@@ -1125,12 +1322,18 @@ export async function createReviewBridgeStore(rootPath: string) {
       filePath?: string;
       lineNumber?: number | null;
       lineSide?: "old" | "new";
+      startLine?: number;
       priority?: string;
       authorAgent?: string;
       threadId?: number | string | null;
       autoQueue?: boolean;
       /** GitLab inline anchor pinned to a diff version (plan §5.9); anything that is not a well-formed v2 anchor is dropped. */
       anchor?: unknown;
+      expectedGitHubRevision?: GitHubDiffRevision;
+      expectedGitHubIdentity?: GitHubDiffIdentity;
+      expectedGitHubMergeBaseSha?: string;
+      /** Agent tools: refuse an inline GitHub draft that cannot be anchored to the PR diff. */
+      requireGitHubAnchor?: boolean;
     } = {}) {
       ensureOpen();
       if (!prKey) {
@@ -1158,7 +1361,7 @@ export async function createReviewBridgeStore(rootPath: string) {
             (statements.selectLatestDraftByComment.get(resolvedCommentKey) as SqlRow | undefined) || null;
           // Reuse existing draft only if it's still in editable "draft" state;
           // otherwise create a new one so multiple replies can be queued per thread.
-          const canReuse = existingDraft && existingDraft.status === "draft";
+          const canReuse = isReusableDraft(existingDraft);
           const draftId = canReuse ? (existingDraft.draft_id as string) : `${resolvedCommentKey}:draft:${randomUUID()}`;
           const draftPayload = { threadId: resolvedThreadId, source: "draft-comment" };
 
@@ -1178,6 +1381,7 @@ export async function createReviewBridgeStore(rootPath: string) {
             );
             statements.updateCommentState.run("draft-ready", now, resolvedCommentKey);
             if (autoQueue) {
+              assertQueueable(draftId);
               const queueId = `sync:${draftId}`;
               statements.upsertQueueItem.run(
                 queueId,
@@ -1201,7 +1405,53 @@ export async function createReviewBridgeStore(rootPath: string) {
 
         // New standalone draft comment (no thread)
         const commentKey = `${prKey}:local:${randomUUID()}`;
+        const context = normalizedFilePath || normalizedLine ? readContext(prKey) : null;
+        const isGitHubInline = context?.provider === "github";
+        const revision = (context?.payload as { githubDiffRevision?: GitHubDiffSnapshot } | undefined)
+          ?.githubDiffRevision;
+        const githubDiffAnchor =
+          isGitHubInline && revision?.accountId && revision.repositoryId && revision.apiOrigin && normalizedLine
+            ? buildGitHubReviewAnchor(
+                prKey,
+                revision,
+                context.changedFiles as [],
+                normalizedFilePath,
+                normalizedLine,
+                lineSide ?? "new",
+                startLine,
+              )
+            : null;
+        // GitHub accepts inline comments only on lines of the PR's patch; an
+        // agent's draft anchored elsewhere would fail with 422 when published.
+        // A person may keep such a draft and move it later.
+        if (
+          (requireGitHubAnchor || authorAgent) &&
+          isGitHubInline &&
+          revision?.accountId &&
+          revision.repositoryId &&
+          revision.apiOrigin &&
+          normalizedLine &&
+          !githubDiffAnchor &&
+          !expectedGitHubRevision &&
+          !expectedGitHubIdentity
+        ) {
+          throw new Error(
+            `${normalizedFilePath}:${normalizedLine} is not part of this pull request's diff. GitHub accepts inline comments only on changed lines; create a general comment without a file and line instead.`,
+          );
+        }
+        if (
+          (expectedGitHubRevision &&
+            (!githubDiffAnchor || !sameGitHubDiffRevision(githubDiffAnchor, expectedGitHubRevision))) ||
+          (expectedGitHubIdentity &&
+            (!githubDiffAnchor || !sameGitHubDiffIdentity(githubDiffAnchor, expectedGitHubIdentity))) ||
+          (expectedGitHubMergeBaseSha !== undefined && githubDiffAnchor?.mergeBaseSha !== expectedGitHubMergeBaseSha)
+        ) {
+          throw new Error(
+            "The displayed GitHub patch changed or could not be verified. Reload it before creating the draft.",
+          );
+        }
         const commentPayload = {
+          ...(githubDiffAnchor && { githubDiffAnchor }),
           source: "draft-comment",
           authorAgent: String(authorAgent || ""),
           questionBody: normalizedBody,
@@ -1256,13 +1506,14 @@ export async function createReviewBridgeStore(rootPath: string) {
             toJson(draftPayload),
           );
           if (autoQueue) {
+            assertQueueable(draftId);
             const queueId = `sync:${draftId}`;
             statements.upsertQueueItem.run(
               queueId,
               prKey,
               commentKey,
               "publish-comment",
-              "pending",
+              isGitHubInline ? "github-inline-pending" : "pending",
               0,
               "",
               toJson({ draftId }),
@@ -1274,6 +1525,159 @@ export async function createReviewBridgeStore(rootPath: string) {
           }
         });
 
+        return finishAndExport(prKey);
+      });
+    },
+    async reanchorDraftComment({ prKey, reanchor }: ReviewBridgeReanchor) {
+      ensureOpen();
+      return enqueue(async () => {
+        withTransaction(() => {
+          const comment = resolveCommentRow({ prKey, commentKey: reanchor.commentKey });
+          const draft = statements.selectLatestDraftByComment.get(reanchor.commentKey) as SqlRow | undefined;
+          const previous = fromJson<Record<string, unknown>>(comment?.payload_json, {});
+          // A queued or failed draft goes back to an unqueued draft when moved,
+          // so publish errors asking to re-anchor it can be acted on. Never one
+          // being published or whose publish GitHub may already have recorded.
+          const queued = (statements.selectQueueForPr.all(prKey) as SqlRow[]).filter(
+            (item) => item.comment_key === reanchor.commentKey,
+          );
+          if (
+            !comment ||
+            comment.remote_thread_id !== null ||
+            !["draft", "local-comment"].includes(comment.comment_kind) ||
+            !previous.filePath ||
+            !Number.isSafeInteger(previous.lineNumber) ||
+            !draft ||
+            draft.draft_id !== reanchor.draftId ||
+            draft.updated_at !== reanchor.draftUpdatedAt ||
+            !["draft", "ready-to-sync", "failed"].includes(draft.status as string) ||
+            queued.some(
+              (item) => !["pending", "failed", "github-inline-pending", "github-inline-failed"].includes(item.status),
+            )
+          ) {
+            throw new Error(
+              "The selected inline draft is unavailable or has changed. Refresh review before moving it.",
+            );
+          }
+          if (reanchor.lineSide === "old" && /^\s*`{3,}suggestion\b/m.test(String(draft.body || ""))) {
+            throw new Error("Move the suggestion to the modified side of the diff.");
+          }
+          const context = readContext(prKey);
+          const revision = (context?.payload as { githubDiffRevision?: GitHubDiffSnapshot } | undefined)
+            ?.githubDiffRevision;
+          if (
+            context?.provider !== "github" ||
+            !revision ||
+            !sameGitHubDiffRevision(revision, reanchor.revision) ||
+            (reanchor.revision.mergeBaseSha !== undefined &&
+              revision.mergeBaseSha !== reanchor.revision.mergeBaseSha) ||
+            !sameGitHubDiffIdentity(revision, reanchor.revision)
+          ) {
+            throw new Error(
+              "The displayed GitHub patch changed or could not be verified. Reload it before moving the draft.",
+            );
+          }
+          const anchor = buildGitHubReviewAnchor(
+            prKey,
+            revision,
+            context.changedFiles as [],
+            reanchor.filePath,
+            reanchor.lineNumber,
+            reanchor.lineSide,
+            reanchor.startLine,
+          );
+          if (!anchor) throw new Error("The requested line is outside the verified GitHub patch.");
+          const updated = {
+            ...previous,
+            anchorStale: false,
+            anchorStaleReason: undefined,
+            githubDiffAnchor: anchor,
+            filePath: anchor.path,
+            lineNumber: anchor.line,
+            lineSide: anchor.side,
+          };
+          const prefix = `${previous.filePath}:${previous.lineNumber} — `;
+          const title = String(comment.title || "");
+          const nextTitle = title.startsWith(prefix)
+            ? `${anchor.path}:${anchor.line} — ${title.slice(prefix.length)}`
+            : title;
+          const now = new Date().toISOString();
+          statements.updateLocalCommentText.run(nextTitle, comment.summary, toJson(updated), now, reanchor.commentKey);
+          statements.updateDraftState.run("draft", now, draft.payload_json || "{}", draft.draft_id);
+          if (queued.length || draft.status !== "draft") {
+            statements.deleteQueueByComment.run(reanchor.commentKey);
+            statements.updateCommentState.run("draft-ready", now, reanchor.commentKey);
+          }
+        });
+        return finishAndExport(prKey);
+      });
+    },
+    // GitHub accepts inline comments only on lines of the PR's patch, so a
+    // draft anchored to an unchanged file can never be published or moved.
+    // The user may turn it into a PR conversation comment instead: the
+    // location becomes a reference in the text and the draft goes back to an
+    // unqueued draft for the user to review and queue.
+    async postDraftAsGeneralComment({ prKey, postAsGeneral }: ReviewBridgePostAsGeneral) {
+      ensureOpen();
+      return enqueue(async () => {
+        withTransaction(() => {
+          const comment = resolveCommentRow({ prKey, commentKey: postAsGeneral.commentKey });
+          const draft = statements.selectLatestDraftByComment.get(postAsGeneral.commentKey) as SqlRow | undefined;
+          const previous = fromJson<Record<string, unknown>>(comment?.payload_json, {});
+          // Same guard as reanchorDraftComment: never a draft being published
+          // or whose publish GitHub may already have recorded.
+          const queued = (statements.selectQueueForPr.all(prKey) as SqlRow[]).filter(
+            (item) => item.comment_key === postAsGeneral.commentKey,
+          );
+          if (
+            !comment ||
+            comment.remote_thread_id !== null ||
+            !["draft", "local-comment"].includes(comment.comment_kind) ||
+            readContext(prKey)?.provider !== "github" ||
+            !(previous.filePath || Number.isSafeInteger(previous.lineNumber)) ||
+            !draft ||
+            draft.draft_id !== postAsGeneral.draftId ||
+            draft.updated_at !== postAsGeneral.draftUpdatedAt ||
+            !["draft", "ready-to-sync", "failed"].includes(draft.status as string) ||
+            queued.some(
+              (item) => !["pending", "failed", "github-inline-pending", "github-inline-failed"].includes(item.status),
+            )
+          ) {
+            throw new Error(
+              "The selected inline draft is unavailable or has changed. Refresh review before posting it as a general comment.",
+            );
+          }
+          const location = `${String(previous.filePath || "")}${
+            Number.isSafeInteger(previous.lineNumber) ? `:${previous.lineNumber}` : ""
+          }`;
+          const body = `\`${location}\` — ${String(draft.body || "").trim()}`;
+          const rest = { ...previous };
+          for (const key of [
+            "filePath",
+            "lineNumber",
+            "lineSide",
+            "startLine",
+            "githubDiffAnchor",
+            "anchorStale",
+            "anchorStaleReason",
+          ]) {
+            delete rest[key];
+          }
+          const now = new Date().toISOString();
+          // Drop the queue rows first: the inline-queue triggers follow the
+          // comment's file/line, so a leftover inline row would be orphaned.
+          statements.deleteQueueByComment.run(postAsGeneral.commentKey);
+          statements.updateLocalCommentText.run(
+            buildLocalCommentTitle(body),
+            buildLocalCommentSummary(body),
+            toJson({ ...rest, questionBody: body }),
+            now,
+            postAsGeneral.commentKey,
+          );
+          statements.updateDraftBody.run(body, now, draft.draft_id);
+          statements.updateDraftState.run("draft", now, draft.payload_json || "{}", draft.draft_id);
+          statements.updateCommentState.run("draft-ready", now, postAsGeneral.commentKey);
+        });
         return finishAndExport(prKey);
       });
     },
@@ -1369,6 +1773,10 @@ export async function createReviewBridgeStore(rootPath: string) {
           (statements.selectLatestDraftByComment.get(resolvedCommentKey) as SqlRow | undefined) || null;
         const draftId = (existingDraft?.draft_id as string | undefined) || `${resolvedCommentKey}:draft`;
         assertNotPublishing({ draftId });
+        // Resetting it to "draft" would let a reply path reuse and requeue it.
+        if (statements.selectUncertainQueueById.get(`sync:${draftId}`)) {
+          throw new Error("Check on GitHub that this draft was not published before changing it.");
+        }
         const draftPayload = {
           threadId: isThreadId(commentRow.remote_thread_id) ? commentRow.remote_thread_id : null,
           source: "local-bridge",
@@ -1399,7 +1807,14 @@ export async function createReviewBridgeStore(rootPath: string) {
       draftId = "",
       commentKey = "",
       threadId = null,
-    }: { prKey?: string; draftId?: string; commentKey?: string; threadId?: number | string | null } = {}) {
+      confirmedUncertainAt = "",
+    }: {
+      prKey?: string;
+      draftId?: string;
+      commentKey?: string;
+      threadId?: number | string | null;
+      confirmedUncertainAt?: string;
+    } = {}) {
       ensureOpen();
       if (!prKey) {
         throw new Error("Pull request key is required.");
@@ -1411,7 +1826,7 @@ export async function createReviewBridgeStore(rootPath: string) {
           : commentRow
             ? (statements.selectLatestDraftByComment.get(commentRow.comment_key) as SqlRow | undefined)
             : null;
-        if (!resolvedDraft) {
+        if (!resolvedDraft || resolvedDraft.pr_key !== prKey) {
           throw new Error("Draft response was not found.");
         }
         assertNotPublishing({ draftId: resolvedDraft.draft_id as string });
@@ -1419,12 +1834,14 @@ export async function createReviewBridgeStore(rootPath: string) {
         const now = new Date().toISOString();
         const queueId = `sync:${resolvedDraft.draft_id as string}`;
         withTransaction(() => {
+          // Confirming an uncertain publish needs the exact draft the user checked.
+          assertQueueable(resolvedDraft.draft_id as string, draftId ? confirmedUncertainAt : "");
           statements.upsertQueueItem.run(
             queueId,
             prKey,
             resolvedDraft.comment_key,
             "publish-comment",
-            "pending",
+            statements.selectGitHubInlineComment.get(resolvedDraft.comment_key) ? "github-inline-pending" : "pending",
             0,
             "",
             toJson({ draftId: resolvedDraft.draft_id }),
@@ -1476,8 +1893,10 @@ export async function createReviewBridgeStore(rootPath: string) {
           // Create a draft reply so it gets published to the Azure thread
           const existingDraft =
             (statements.selectLatestDraftByComment.get(resolvedCommentKey) as SqlRow | undefined) || null;
-          const canReuse = existingDraft && existingDraft.status === "draft";
-          const draftId = canReuse ? existingDraft.draft_id : `${resolvedCommentKey}:reply-changes:${randomUUID()}`;
+          const canReuse = isReusableDraft(existingDraft);
+          const draftId = canReuse
+            ? (existingDraft.draft_id as string)
+            : `${resolvedCommentKey}:reply-changes:${randomUUID()}`;
           const resolvedThreadId = isThreadId(commentRow.remote_thread_id) ? commentRow.remote_thread_id : null;
           const draftPayload = { threadId: resolvedThreadId, source: "reply-with-changes" };
           statements.upsertDraft.run(
@@ -1494,13 +1913,14 @@ export async function createReviewBridgeStore(rootPath: string) {
             toJson(draftPayload),
           );
           if (autoQueue) {
+            assertQueueable(draftId);
             const queueId = `sync:${draftId}`;
             statements.upsertQueueItem.run(
               queueId,
               prKey,
               resolvedCommentKey,
               "publish-comment",
-              "pending",
+              statements.selectGitHubInlineComment.get(resolvedCommentKey) ? "github-inline-pending" : "pending",
               0,
               "",
               toJson({ draftId }),
@@ -1523,6 +1943,10 @@ export async function createReviewBridgeStore(rootPath: string) {
         throw new Error("prKey and commentKey are required.");
       }
       return enqueue(async () => {
+        const comment = statements.selectCommentByKey.get(commentKey) as SqlRow | undefined;
+        if (comment && comment.pr_key !== prKey) {
+          throw new Error("Review comment was not found for this pull request.");
+        }
         assertNotPublishing({ commentKey });
         withTransaction(() => {
           statements.deleteDraftsByComment.run(commentKey);
@@ -1538,6 +1962,10 @@ export async function createReviewBridgeStore(rootPath: string) {
         throw new Error("prKey and draftId are required.");
       }
       return enqueue(async () => {
+        const draft = statements.selectDraftById.get(draftId) as SqlRow | undefined;
+        if (draft && draft.pr_key !== prKey) {
+          throw new Error("Draft response was not found for this pull request.");
+        }
         assertNotPublishing({ draftId });
         withTransaction(() => {
           statements.deleteDraftById.run(draftId);
@@ -1649,12 +2077,7 @@ export async function createReviewBridgeStore(rootPath: string) {
       // entry is claimed ('processing') it cannot be edited, re-queued or deleted
       // (`assertNotPublishing`), so what is recorded is what was sent.
       const claimed = await enqueue(async () => {
-        const entries: Array<{
-          queueEntry: SqlRow;
-          draftRow: SqlRow;
-          commentRow: SqlRow;
-          input: Record<string, unknown>;
-        }> = [];
+        const entries: Array<ClaimedDraft & { input: Record<string, unknown> }> = [];
         const context = readContext(prKey);
         const pendingEntries = statements.selectPendingQueueByPr.all(prKey) as SqlRow[];
         withTransaction(() => {
@@ -1668,7 +2091,7 @@ export async function createReviewBridgeStore(rootPath: string) {
               : null;
             if (!draftRow || !commentRow) {
               statements.updateQueueState.run(
-                "failed",
+                String(queueEntry.status).startsWith("github-inline-") ? "github-inline-failed" : "failed",
                 Number(queueEntry.attempts || 0) + 1,
                 "Draft or comment is missing.",
                 queueEntry.payload_json || "{}",
@@ -1679,20 +2102,27 @@ export async function createReviewBridgeStore(rootPath: string) {
             }
             const thread = context?.threads.find((entry) => entry.id === commentRow.remote_thread_id) || null;
             const parentCommentId = Number((thread?.comments || []).at(-1)?.id || 0);
+            // Only a GitHub publish reserves an audit operation id up front.
+            let reservedOperationId: string | undefined;
+            if (context?.provider === "github") reservedOperationId = randomUUID();
+            const reservedQueueEntry: SqlRow = reservedOperationId
+              ? { ...queueEntry, payload_json: toJson({ ...queuePayload, auditOperationId: reservedOperationId }) }
+              : queueEntry;
             statements.updateQueueState.run(
-              "processing",
+              String(queueEntry.status).startsWith("github-inline-") ? "github-inline-processing" : "processing",
               Number(queueEntry.attempts || 0) + 1,
               "",
-              queueEntry.payload_json || "{}",
+              reservedQueueEntry.payload_json || "{}",
               now,
               queueEntry.queue_id,
             );
             entries.push({
-              queueEntry,
+              queueEntry: reservedQueueEntry,
               draftRow,
               commentRow,
               input: {
                 prKey,
+                ...(reservedOperationId && { reservedOperationId }),
                 queueId: queueEntry.queue_id,
                 draftId: draftRow.draft_id,
                 commentKey: commentRow.comment_key,
@@ -1712,40 +2142,151 @@ export async function createReviewBridgeStore(rootPath: string) {
 
       for (const { queueEntry, draftRow, commentRow, input } of claimed) {
         let failure: string | null = null;
+        let uncertain = false;
+        let receipt: GitHubCommentReceipt | undefined;
         try {
-          await publishDraft(input);
+          const result = (await publishDraft(input)) as GitHubCommentReceipt | undefined;
+          if (input.reservedOperationId || result?.kind === "github-comment") {
+            if (!matchesGitHubCommentReservation(result, input.reservedOperationId, prKey)) {
+              throw new GitHubCommentPublishUncertainError();
+            }
+            receipt = result;
+          }
         } catch (error) {
+          uncertain = error instanceof GitHubCommentPublishUncertainError;
           failure = error instanceof Error ? error.message : String(error || "Sync failed.");
         }
-        await enqueue(async () => {
-          if (failure === null) {
-            withTransaction(() => {
-              // Remove the draft, local comment, and queue entry so the DB
-              // stays 1:1 with remote state.  The next syncPullRequest will
-              // re-import the published comment as a normal thread comment.
-              statements.deleteDraftById.run(draftRow.draft_id);
-              statements.deleteCommentByKey.run(commentRow.comment_key);
-              statements.deleteQueueByDraft.run(`sync:${draftRow.draft_id}`);
-            });
-            return;
-          }
-          const failedAt = new Date().toISOString();
+        await enqueue(async () =>
           withTransaction(() => {
-            statements.updateQueueState.run(
-              "failed",
-              Number(queueEntry.attempts || 0) + 1,
-              failure,
-              queueEntry.payload_json || "{}",
-              failedAt,
-              queueEntry.queue_id,
-            );
-            statements.updateDraftState.run("failed", failedAt, draftRow.payload_json || "{}", draftRow.draft_id);
-            statements.updateCommentState.run("conflict", failedAt, commentRow.comment_key);
-          });
-        });
+            if (receipt) {
+              statements.insertGitHubCommentReceipt.run(
+                receipt.auditOperationId,
+                prKey,
+                draftRow.draft_id,
+                receipt.commentId,
+                receipt.targetUrl,
+                new Date().toISOString(),
+              );
+            }
+            finishClaimedPublish({ queueEntry, draftRow, commentRow }, failure, uncertain);
+          }),
+        );
       }
 
       return enqueue(async () => finishAndExport(prKey));
+    },
+    async syncGitHubInlineReview(
+      prKey: string,
+      selection: readonly InlineReviewSelection[],
+      publish: (
+        drafts: readonly { body: string; anchor: GitHubReviewAnchor }[],
+        auditOperationId: string,
+      ) => Promise<GitHubInlineReviewReceipt>,
+      event: keyof typeof gitHubReviewStates,
+    ) {
+      ensureOpen();
+      if (!selection.length || new Set(selection.map(({ draftId }) => draftId)).size !== selection.length) {
+        throw new Error("Select at least one unique queued GitHub inline draft.");
+      }
+
+      const auditOperationId = randomUUID();
+      const claimed = await enqueue(async () =>
+        withTransaction(() => {
+          if (readContext(prKey)?.provider !== "github") throw new Error("A GitHub pull request is required.");
+          const queued = new Map(
+            (statements.selectPendingQueueByPr.all(prKey) as SqlRow[]).map((row) => [row.queue_id, row]),
+          );
+          const entries = selection.map(({ draftId, draftUpdatedAt, queueUpdatedAt }) => {
+            const queueEntry = queued.get(`sync:${draftId}`);
+            const draftRow = statements.selectDraftById.get(draftId) as SqlRow | undefined;
+            const commentRow = queueEntry?.comment_key
+              ? (statements.selectCommentByKey.get(queueEntry.comment_key) as SqlRow | undefined)
+              : undefined;
+            const anchor = fromJson<{ githubDiffAnchor?: GitHubReviewAnchor }>(
+              commentRow?.payload_json,
+              {},
+            ).githubDiffAnchor;
+            if (
+              (queueEntry?.status !== "github-inline-pending" && queueEntry?.status !== "github-inline-failed") ||
+              queueEntry.updated_at !== queueUpdatedAt ||
+              draftRow?.updated_at !== draftUpdatedAt ||
+              draftRow?.pr_key !== prKey ||
+              draftRow.comment_key !== queueEntry.comment_key ||
+              commentRow?.pr_key !== prKey ||
+              commentRow.remote_thread_id != null ||
+              anchor?.version !== 1 ||
+              anchor.prKey !== prKey
+            ) {
+              throw new Error("The selected GitHub inline drafts changed. Review the queue and confirm again.");
+            }
+            const payload = fromJson<Record<string, unknown>>(queueEntry.payload_json, {});
+            return {
+              queueEntry: { ...queueEntry, payload_json: toJson({ ...payload, auditOperationId }) } as SqlRow,
+              draftRow,
+              commentRow,
+              body: String(draftRow.body || ""),
+              anchor,
+            };
+          });
+          const now = new Date().toISOString();
+          for (const { queueEntry } of entries) {
+            statements.updateQueueState.run(
+              "github-inline-processing",
+              Number(queueEntry.attempts || 0) + 1,
+              "",
+              queueEntry.payload_json || "{}",
+              now,
+              queueEntry.queue_id,
+            );
+          }
+          return entries;
+        }),
+      );
+
+      let receipt: GitHubInlineReviewReceipt;
+      try {
+        receipt = await publish(
+          claimed.map(({ body, anchor }) => ({ body, anchor })),
+          auditOperationId,
+        );
+        if (
+          !Number.isSafeInteger(receipt?.reviewId) ||
+          receipt.reviewId < 1 ||
+          receipt.auditOperationId !== auditOperationId ||
+          receipt.state !== gitHubReviewStates[event] ||
+          !matchesGitHubReceiptTarget(receipt.pullRequestUrl, prKey, claimed[0].anchor.apiOrigin) ||
+          claimed.some(({ anchor }) => anchor.headSha !== receipt.commitId || anchor.accountId !== receipt.accountId)
+        ) {
+          throw new GitHubReviewPublishUncertainError(
+            new Error("The confirmed review did not match the reserved drafts."),
+          );
+        }
+      } catch (error) {
+        const failure = error instanceof Error ? error.message : String(error || "Sync failed.");
+        const uncertain = error instanceof GitHubReviewPublishUncertainError;
+        await enqueue(async () => {
+          withTransaction(() => {
+            for (const item of claimed) finishClaimedPublish(item, failure, uncertain);
+          });
+          await finishAndExport(prKey);
+        });
+        throw error;
+      }
+
+      return enqueue(async () => {
+        withTransaction(() => {
+          statements.insertGitHubInlineReviewReceipt.run(
+            prKey,
+            claimed[0].anchor.apiOrigin,
+            receipt.reviewId,
+            JSON.stringify(receipt),
+            JSON.stringify(selection.map(({ draftId }) => draftId)),
+            new Date().toISOString(),
+          );
+          for (const item of claimed) finishClaimedPublish(item, null, false);
+        });
+        return finishAndExport(prKey);
+      });
     },
     /**
      * A publish whose outcome was never recorded — the app stopped (or crashed)
@@ -1808,8 +2349,13 @@ export async function createReviewBridgeStore(rootPath: string) {
           for (const row of stillUnknown) {
             const draftId = fromJson<Record<string, unknown>>(row.payload_json, {}).draftId as string | undefined;
             const draftRow = draftId ? (statements.selectDraftById.get(draftId) as SqlRow | undefined) : undefined;
+            const context = statements.selectPullRequestContext.get(row.pr_key) as SqlRow | undefined;
+            // GitHub keeps an "uncertain" state for an interrupted publish; the other providers record a plain failure.
+            let queueState = "failed";
+            if (row.status === "github-inline-processing") queueState = "github-inline-uncertain";
+            else if (context?.provider === "github") queueState = "github-comment-uncertain";
             statements.updateQueueState.run(
-              "failed",
+              queueState,
               Number(row.attempts || 0),
               message,
               row.payload_json || "{}",
@@ -1867,7 +2413,7 @@ export async function createReviewBridgeStore(rootPath: string) {
           const next = {
             ...payload,
             anchorStale: true,
-            anchorStaleReason: `${filePath}:${lineNumber} no longer points at the same code after the history rewrite (the line is gone or now holds different code). Delete this comment and add it again on the current code.`,
+            anchorStaleReason: `${filePath}:${lineNumber} no longer points at the same code after the history rewrite (the line is gone or now holds different code).`,
           };
           stale.push(String(row.comment_key));
           statements.updateCommentPayload.run(JSON.stringify(next), new Date().toISOString(), row.comment_key);

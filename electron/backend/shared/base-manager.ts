@@ -29,6 +29,7 @@ import { getLogger } from "../logger.js";
 import type { CredentialStore } from "./credential-store.js";
 import {
   fullSourceRef,
+  isFullSha,
   prePrSourceIdentityKey,
   reviewSourceIdentityKey,
   sameRemote,
@@ -235,6 +236,12 @@ interface ConnectionSnapshotLike {
 }
 
 interface SyncHooks {
+  isCurrent?: () => boolean;
+  keepReviewActivity?: (event: unknown, fresh: boolean) => boolean;
+  keepPullRequestSummary?: (key: string) => boolean;
+  keepPullRequestDetail?: (key: string, detail: PrSummaryItem) => boolean;
+  persistTrackedPullRequest?: (key: string, patch: Record<string, unknown>) => Promise<boolean>;
+  connectionStatePatch?: (connection: SyncConnectionRef) => Record<string, unknown>;
   wantsAutomationClosure?: (reference: AutomationPrReference) => boolean;
   onAutomationClosure?: (event: import("../../shared/automation-events.js").AutomationEvent) => Promise<void>;
   /** Provider-specific connection snapshot shape (azure-devops-utils.ts /
@@ -559,6 +566,7 @@ export class BaseProviderManager extends EventEmitter {
     { connections = [], workspaces = [], gitSnapshots = {}, activeProfileId = "default" }: SyncOptions = {},
     hooks: SyncHooks,
   ): Promise<ProviderSnapshot> {
+    const stale = () => hooks.isCurrent?.() === false;
     const reviewState = this.reviewStore.getState();
     const startedAt = new Date(this.now()).toISOString();
     // Immediately apply the new connections list so any intermediate broadcastState
@@ -569,7 +577,11 @@ export class BaseProviderManager extends EventEmitter {
 
     this.snapshot = {
       ...(connectionsChanged ? (createEmptySnapshot() as ProviderSnapshot) : this.snapshot),
-      connections: connections as unknown as ProviderSnapshot["connections"],
+      // Rows of the same shape as the finished sync's: raw settings rows lack the defaults and the provider's extra
+      // fields, so a client comparing them saw the connection change at the start and the end of every sync.
+      connections: connections.map((connection) =>
+        hooks.createConnectionSnapshot(connection, reviewState.connections?.[connection.id] || {}),
+      ) as unknown as ProviderSnapshot["connections"],
       sync: {
         ...this.snapshot.sync,
         running: true,
@@ -586,6 +598,7 @@ export class BaseProviderManager extends EventEmitter {
     const successfulConnections = new Set<string>();
 
     for (const connection of connections.filter((entry) => entry.enabled !== false)) {
+      if (stale()) return this.getSnapshot();
       this.setAuditContext({ connectionId: connection.id, userInitiated: false });
       const persistedState = reviewState.connections?.[connection.id] || {};
       const connectionSnapshot = hooks.createConnectionSnapshot(connection, persistedState);
@@ -613,6 +626,7 @@ export class BaseProviderManager extends EventEmitter {
           newActivityEvents,
           connectionSnapshot,
         });
+        if (stale()) return this.getSnapshot();
         if (outcome && outcome.skipped) continue;
         this._seededConnections.add(connection.id);
 
@@ -625,9 +639,11 @@ export class BaseProviderManager extends EventEmitter {
           lastError: "",
           lastSyncAt: connectionSnapshot.lastSyncAt,
           lastSuccessAt: connectionSnapshot.lastSuccessAt,
+          ...hooks.connectionStatePatch?.(connection),
         });
         successfulConnections.add(connection.id);
       } catch (error) {
+        if (stale()) return this.getSnapshot();
         connectionSnapshot.status = "error";
         connectionSnapshot.lastError = (error as Error).message || this.syncErrorFallbackMessage;
         connectionSnapshot.lastSyncAt = new Date(this.now()).toISOString();
@@ -635,8 +651,11 @@ export class BaseProviderManager extends EventEmitter {
           status: "error",
           lastError: connectionSnapshot.lastError,
           lastSyncAt: connectionSnapshot.lastSyncAt,
+          ...hooks.connectionStatePatch?.(connection),
         });
       }
+
+      if (stale()) return this.getSnapshot();
 
       // Connection-level errors are surfaced once per transition: when status
       // flips into "error" OR when the error message changes. Silent on
@@ -682,6 +701,7 @@ export class BaseProviderManager extends EventEmitter {
       const token = conn && this.credentialStore.getSecret(conn.tokenRef || "");
       if (!conn || !token) continue;
       const resolved = await hooks.resolveStalePr(ws, existing, conn, token);
+      if (stale()) return this.getSnapshot();
       staleResults.set(key, resolved);
       if (resolved) detailMap[key] = resolved;
     }
@@ -724,6 +744,7 @@ export class BaseProviderManager extends EventEmitter {
             resolved = (await hooks.resolveStalePr(ws, resolved, conn, token)) || undefined;
           }
         }
+        if (stale()) return this.getSnapshot();
         if (!resolved || !hooks.isPrResolved(resolved)) continue;
         if (!hooks.wantsAutomationClosure(reference)) continue;
         const pr = resolved.pullRequest as
@@ -747,6 +768,7 @@ export class BaseProviderManager extends EventEmitter {
               pr?.mergedAt || pr?.closedAt || pr?.closedDate || "",
             ),
           );
+          if (stale()) return this.getSnapshot();
           await this.reviewStore.upsertTrackedPullRequest(key, { automationPrResolved: true });
           detailMap[key] = resolved;
         } catch (error) {
@@ -756,21 +778,45 @@ export class BaseProviderManager extends EventEmitter {
     }
 
     for (const [key, tracked] of Object.entries(trackedPullRequests)) {
-      await this.reviewStore.upsertTrackedPullRequest(key, tracked);
+      if (stale()) return this.getSnapshot();
+      if (hooks.persistTrackedPullRequest) {
+        if (!(await hooks.persistTrackedPullRequest(key, tracked))) delete trackedPullRequests[key];
+      } else {
+        await this.reviewStore.upsertTrackedPullRequest(key, tracked);
+      }
     }
+
+    if (stale()) return this.getSnapshot();
 
     // Collapse PRs that several connections fetched independently (e.g.
     // 3 connections to the same org/repo → same PR 3× otherwise). The
     // per-connection trackedPullRequests / detailMap are kept intact; dedup
     // applies only to the inbox views the user sees.
-    const dedupedSummaries = dedupePrSummaries(visibleSummaries);
+    const keepSummary = hooks.keepPullRequestSummary;
+    if (hooks.keepPullRequestDetail) {
+      for (const [key, detail] of Object.entries(detailMap)) {
+        if (!hooks.keepPullRequestDetail(key, detail)) delete detailMap[key];
+      }
+    }
+    const dedupedSummaries = dedupePrSummaries(
+      keepSummary
+        ? visibleSummaries.filter((summary) => !summary.prKey || keepSummary(summary.prKey))
+        : visibleSummaries,
+    );
+    const keepActivity = hooks.keepReviewActivity;
+    const previousActivity = keepActivity
+      ? this.snapshot.reviewActivity?.filter((event) => keepActivity(event, false))
+      : this.snapshot.reviewActivity;
+    const activityToDeliver = keepActivity
+      ? newActivityEvents.filter((event) => keepActivity(event, true))
+      : newActivityEvents;
     const snapshot: ProviderSnapshot = {
       ...this.snapshot,
       connections: connectionSnapshots as unknown as ProviderSnapshot["connections"],
       inbox: buildInboxViews(dedupedSummaries),
       trackedPullRequests,
       pullRequests: detailMap,
-      reviewActivity: appendReviewActivity(this.snapshot.reviewActivity, newActivityEvents),
+      reviewActivity: appendReviewActivity(previousActivity, activityToDeliver),
       sync: {
         running: false,
         lastStartedAt: startedAt,
@@ -778,9 +824,9 @@ export class BaseProviderManager extends EventEmitter {
       },
     };
     this.setSnapshot(snapshot);
-    if (newActivityEvents.length && this.onReviewActivity) {
+    if (activityToDeliver.length && this.onReviewActivity) {
       try {
-        this.onReviewActivity(newActivityEvents, new Date(this.now()).toISOString());
+        this.onReviewActivity(activityToDeliver, new Date(this.now()).toISOString());
       } catch (error) {
         this._log?.warn("review activity subscriber failed", { err: (error as Error).message });
       }
@@ -1093,12 +1139,18 @@ export class BaseProviderManager extends EventEmitter {
    * baseline yet at this point (the workspace is being created), so nothing
    * proves those commits are orphans, and role does not either. The user's
    * first Refresh then shows the commits and asks before discarding any.
+   *
+   * `sourceRef` overrides the local ref the worktree starts from (default
+   * `refs/remotes/origin/<sourceBranch>`); `expectedSourceSha`, when given, must
+   * equal that ref right after the fetch or nothing is checked out.
    */
   async ensureManagedWorktree({
     cacheRepoPath,
     worktreePath,
     localBranch,
     sourceBranch,
+    sourceRef,
+    expectedSourceSha,
     fetchRefspecs,
     remoteUrl,
     login,
@@ -1108,6 +1160,8 @@ export class BaseProviderManager extends EventEmitter {
     worktreePath: string;
     localBranch: string;
     sourceBranch: string;
+    sourceRef?: string;
+    expectedSourceSha?: string;
     fetchRefspecs: string[];
     /** The provider's clone URL of the cache repository; the token is scoped to it. */
     remoteUrl: string;
@@ -1122,11 +1176,23 @@ export class BaseProviderManager extends EventEmitter {
         token,
         authUrl: remoteUrl,
       });
+      const remoteRef = sourceRef || `refs/remotes/origin/${sourceBranch}`;
+      if (expectedSourceSha) {
+        const fetched = (
+          await this.runGit(cacheRepoPath, ["rev-parse", "--verify", "-q", `${remoteRef}^{commit}`]).catch(() => ({
+            stdout: "",
+          }))
+        ).stdout.trim();
+        if (fetched.toLowerCase() !== expectedSourceSha.toLowerCase()) {
+          throw new Error(
+            `The fetched pull request head (${fetched.slice(0, 8) || "missing"}) does not match the expected commit ${expectedSourceSha.slice(0, 8)}. Refresh the pull request and try again.`,
+          );
+        }
+      }
 
       await mkdir(path.dirname(worktreePath), { recursive: true });
       await this.runGit(cacheRepoPath, ["worktree", "prune"]).catch(() => {});
       const worktreeExists = await exists(path.join(worktreePath, ".git"));
-      const remoteRef = `refs/remotes/origin/${sourceBranch}`;
 
       if (!worktreeExists) {
         const branchExists = await this.runGit(cacheRepoPath, [
@@ -1738,6 +1804,9 @@ export class BaseProviderManager extends EventEmitter {
     remoteUrl,
     login,
     ensureCacheRepo,
+    refuseExistingWorktree = false,
+    reserveCheckout,
+    initialCommit = false,
   }: {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     connection: any;
@@ -1750,36 +1819,92 @@ export class BaseProviderManager extends EventEmitter {
     remoteUrl: string;
     login?: string;
     ensureCacheRepo: () => Promise<string>;
+    refuseExistingWorktree?: boolean;
+    /** The reserved start point; empty for an initial commit, whose branch has no commit yet. */
+    reserveCheckout?: (_checkout: {
+      rootPath: string;
+      cacheRepoPath: string;
+      expectedHeadSha: string;
+    }) => Promise<void>;
+    /**
+     * Start the first commit of an empty repository on `newBranchName` (equal to `baseBranch`): the worktree begins
+     * with no history, and publishing it creates that branch on the remote.
+     */
+    initialCommit?: boolean;
   }): Promise<{ rootPath: string; cacheRepoPath: string }> {
+    if (initialCommit && baseBranch !== newBranchName) {
+      throw new Error("The first commit of an empty repository goes on the branch it creates.");
+    }
     const cacheRepoPath = await ensureCacheRepo();
 
-    await this.runGit(
-      cacheRepoPath,
-      ["fetch", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
-      { login, token, authUrl: remoteUrl },
-    );
+    if (initialCommit) {
+      // The dialog's empty branch list is only a hint (a scoped token sees no branches either): ask the remote.
+      const { stdout } = await this.runGit(cacheRepoPath, ["ls-remote", "--heads", "origin"], {
+        login,
+        token,
+        authUrl: remoteUrl,
+      });
+      if (stdout.trim()) {
+        throw new Error("The repository is no longer empty. Reload its branches and choose one to start from.");
+      }
+    } else {
+      await this.runGit(
+        cacheRepoPath,
+        ["fetch", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
+        { login, token, authUrl: remoteUrl },
+      );
+    }
 
-    const worktreePath = path.join(
+    const normalPath = path.join(
       normalizeReviewRoot(reviewRoot, this.getDefaultReviewRoot()),
       "quickfix",
       shortPathKey(connection.id, "connection"),
       sanitizePathSegment(repoPathSegment),
       sanitizePathSegment(newBranchName),
     );
+    const worktreeExists = await exists(path.join(normalPath, ".git"));
+    if (worktreeExists && (refuseExistingWorktree || reserveCheckout)) {
+      throw new Error(
+        `A worktree already exists at the checkout path for "${newBranchName}". Choose another branch name.`,
+      );
+    }
+    // A reserved path cannot match a pre-existing checkout chosen by branch name.
+    const worktreePath = reserveCheckout ? path.join(path.dirname(normalPath), `checkout-${randomUUID()}`) : normalPath;
     await mkdir(path.dirname(worktreePath), { recursive: true });
-
-    const worktreeExists = await exists(path.join(worktreePath, ".git"));
-    if (!worktreeExists) {
+    if (!worktreeExists && initialCommit) {
+      if (reserveCheckout) await reserveCheckout({ rootPath: worktreePath, cacheRepoPath, expectedHeadSha: "" });
       try {
-        await this.runGit(cacheRepoPath, [
-          "worktree",
-          "add",
-          "--force",
-          "-b",
-          newBranchName,
-          worktreePath,
-          `refs/remotes/origin/${baseBranch}`,
-        ]);
+        await this.runGit(cacheRepoPath, ["worktree", "add", "--force", "--orphan", "-b", newBranchName, worktreePath]);
+      } catch (err) {
+        const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err);
+        if (msg.includes("already exists")) {
+          throw new Error(`Branch "${newBranchName}" already exists in the local copy. Choose a different name.`, {
+            cause: err,
+          });
+        }
+        if (/unknown option/i.test(msg)) {
+          throw new Error("Starting in an empty repository needs Git 2.42 or newer. Update Git and try again.", {
+            cause: err,
+          });
+        }
+        throw err;
+      }
+      // Cloning an empty repository records tracking for its future default branch (branch.<name>.remote/merge).
+      // The config is shared with this worktree, so the new branch would claim an upstream that does not exist yet
+      // ("[gone]"). Publishing sets it again with --set-upstream.
+      for (const key of ["remote", "merge"]) {
+        await this.runGit(cacheRepoPath, ["config", "--unset-all", `branch.${newBranchName}.${key}`]).catch(() => {});
+      }
+    } else if (!worktreeExists) {
+      let startPoint = `refs/remotes/origin/${baseBranch}`;
+      if (reserveCheckout) {
+        const { stdout } = await this.runGit(cacheRepoPath, ["rev-parse", "--verify", `${startPoint}^{commit}`]);
+        startPoint = stdout.trim();
+        if (!isFullSha(startPoint)) throw new Error("Git could not resolve the starting commit.");
+        await reserveCheckout({ rootPath: worktreePath, cacheRepoPath, expectedHeadSha: startPoint });
+      }
+      try {
+        await this.runGit(cacheRepoPath, ["worktree", "add", "--force", "-b", newBranchName, worktreePath, startPoint]);
       } catch (err) {
         const e = err as { stderr?: string; message?: string };
         const msg = String(e?.stderr || e?.message || err);

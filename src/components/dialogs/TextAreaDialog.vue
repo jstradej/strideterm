@@ -40,6 +40,7 @@ interface Props {
   placeholder?: string;
   submitLabel?: string;
   secondarySubmitLabel?: string;
+  preserveSecondaryWhitespace?: boolean;
   /**
    * Scroll long lines sideways instead of wrapping them. Off by default —
    * prose (commit messages, PR comments) reads better wrapped. Notes are
@@ -61,6 +62,7 @@ const props = withDefaults(defineProps<Props>(), {
   placeholder: "",
   submitLabel: "Save",
   secondarySubmitLabel: "",
+  preserveSecondaryWhitespace: false,
   nowrap: false,
   allowEmpty: false,
 });
@@ -83,7 +85,7 @@ function handleSubmit() {
 }
 
 function handleSecondarySubmit() {
-  const val = textValue.value.trim();
+  const val = props.preserveSecondaryWhitespace ? textValue.value : textValue.value.trim();
   if (!val) return;
   emit("secondary-submit", val);
 }

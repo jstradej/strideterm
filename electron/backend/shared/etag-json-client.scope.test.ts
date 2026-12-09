@@ -28,10 +28,12 @@ describe("etag cache scope across providers", () => {
     identityEchoRoute(stub, (c) => ({ who: c.headers.authorization }));
     const api = createGitHubApi(stub.fetch);
     const connection = { apiBaseUrl: "https://api.github.com" };
-    expect(await api.getAuthenticatedUser(connection, "tok-a")).toEqual({ who: "Bearer tok-a" });
-    expect(await api.getAuthenticatedUser(connection, "tok-a")).toEqual({ who: "Bearer tok-a" });
+    // A cached read (the authenticated-user check is deliberately never conditional, so it cannot show this).
+    const read = (token: string) => api.getPullRequest(connection, token, "acme", "repo", 1);
+    expect(await read("tok-a")).toEqual({ who: "Bearer tok-a" });
+    expect(await read("tok-a")).toEqual({ who: "Bearer tok-a" });
     expect(stub.calls[1].headers["if-none-match"]).toBe('"etag-Bearer tok-a"');
-    expect(await api.getAuthenticatedUser(connection, "tok-b")).toEqual({ who: "Bearer tok-b" });
+    expect(await read("tok-b")).toEqual({ who: "Bearer tok-b" });
     expect(stub.calls[2].headers["if-none-match"]).toBeUndefined();
   });
 

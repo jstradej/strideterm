@@ -117,6 +117,7 @@ These are the reasons behind behaviour that may look like a bug.
 - A custom model id is allowed. The CLI's presence is checked; account access is not.
 - The global CLI MCP config is never written.
 - A path mentioned inside a task source grants nothing.
+- GitHub tools (`github_*`) write directly once `githubMcpEnabled` is on, by the user's decision, so automations can run unattended. Projects add their own restrictions. Contrast with Jira (proposal-only) and review-git `review_pr_action` (proposal-only). An unattended `github_start_development` starts its agent one-shot, never pre-trusting the folder.
 
 ### Sandbox
 
@@ -139,6 +140,7 @@ These are the reasons behind behaviour that may look like a bug.
 ## Known limitations and verification status
 
 - Task creation is still synchronous. A first-time worktree on a large repository can exceed the 30 s relay limit.
+- Starting the first commit of an empty repository (New Branch → **First branch**) needs Git 2.42+ (`worktree add --orphan`). It is verified only with real git against a local bare remote, not against a live GitHub, GitLab or Azure DevOps; GitLab and Azure DevOps may answer an empty repository's branch list with an error instead of an empty list, and then the option does not appear. A crash between reserving and recording such a checkout is not recovered (recovery needs a full head SHA), and an abandoned unpublished attempt leaves its branch in the cache clone, so the next attempt with the same name is refused.
 - `~/.strideterm/paste` on the SSH host, where screenshot paste writes, is never cleaned up.
 - An attachment download is assembled in memory as one `Blob`, up to 1 GiB.
 - The sandbox was verified end-to-end in two places:

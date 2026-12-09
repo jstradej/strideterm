@@ -8,11 +8,13 @@
 import { describe, expect, test, beforeEach, vi } from "vitest";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import type { ReviewNotificationCommentTarget } from "../../../../electron/shared/review-notification-target.js";
 import type { ComponentPublicInstance } from "vue";
 
 const reviewBridgeDeleteAllDrafts = vi.fn();
 const deleteReviewBridgeDraft = vi.fn();
 const azureResolveThread = vi.fn();
+const setGitHubReviewThreadResolved = vi.fn();
 const azureReactivateThread = vi.fn();
 const gitlabThreadStatus = vi.fn();
 const deleteReviewBridgeComment = vi.fn();
@@ -21,12 +23,14 @@ const queueReviewBridgeDraft = vi.fn();
 const openDialog = vi.fn();
 const closeDialog = vi.fn();
 const createReviewBridgeDraftComment = vi.fn();
+const getApi = vi.fn();
 
 vi.mock("../../../stores/app.js", () => ({
   useAppStore: () => ({
     reviewBridgeDeleteAllDrafts,
     deleteReviewBridgeDraft,
     azureResolveThread,
+    setGitHubReviewThreadResolved,
     azureReactivateThread,
     gitlabThreadStatus,
     deleteReviewBridgeComment,
@@ -35,6 +39,7 @@ vi.mock("../../../stores/app.js", () => ({
     openDialog,
     closeDialog,
     createReviewBridgeDraftComment,
+    getApi,
   }),
 }));
 vi.mock("../../../stores/git-ui.js", () => ({
@@ -51,7 +56,10 @@ import { azureThreadStatusSchema } from "../../../../electron/backend/ipc-schema
 
 type ReviewCommentsTabWrapper = VueWrapper<
   unknown,
-  ComponentPublicInstance<{ filteredThreads: Array<Record<string, unknown>> }>
+  ComponentPublicInstance<{
+    filteredThreads: Array<Record<string, unknown>>;
+    focusRequest: { requestId: string; ts: number; expiresAt: number; target: ReviewNotificationCommentTarget } | null;
+  }>
 >;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -90,6 +98,7 @@ beforeEach(() => {
   reviewBridgeDeleteAllDrafts.mockClear();
   deleteReviewBridgeDraft.mockClear();
   azureResolveThread.mockClear();
+  setGitHubReviewThreadResolved.mockReset();
   azureReactivateThread.mockClear();
   gitlabThreadStatus.mockReset();
   deleteReviewBridgeComment.mockClear();
@@ -98,6 +107,7 @@ beforeEach(() => {
   openDialog.mockReset();
   closeDialog.mockReset();
   createReviewBridgeDraftComment.mockReset();
+  getApi.mockReset();
 });
 
 describe("ReviewCommentsTab — notification comment focus", () => {
@@ -205,30 +215,22 @@ describe("ReviewCommentsTab — thread status payload matches the IPC contract",
 });
 
 describe("ReviewCommentsTab — GitHub resolve", () => {
-  test("GitHub Resolve and Reactivate use the shared thread actions and show no GitLab marker", async () => {
-    azureResolveThread.mockResolvedValue(undefined);
-    azureReactivateThread.mockResolvedValue(undefined);
+  test("GitHub threads resolve through GitHub's own action, never the Azure or GitLab ones, and show no GitLab marker", async () => {
+    setGitHubReviewThreadResolved.mockResolvedValue(undefined);
     const wrapper = mount(ReviewCommentsTab, {
       props: baseProps({
         provider: "github",
-        filteredThreads: [
-          { id: 7, status: "active", comments: [] },
-          { id: 8, status: "closed", comments: [] },
-        ],
+        filteredThreads: [{ id: 7, status: "active", viewerCanResolve: true, comments: [] }],
       }),
     });
     await wrapper
       .findAll("button")
-      .find((b) => b.text() === "Resolve")!
+      .find((b) => b.text() === "Resolve thread")!
       .trigger("click");
     await flushPromises();
-    expect(azureResolveThread).toHaveBeenCalledWith("pr-1", 7);
-    await wrapper
-      .findAll("button")
-      .find((b) => b.text() === "Reactivate")!
-      .trigger("click");
-    await flushPromises();
-    expect(azureReactivateThread).toHaveBeenCalledWith("pr-1", 8);
+    expect(setGitHubReviewThreadResolved).toHaveBeenCalledWith("pr-1", 7, true);
+    expect(azureResolveThread).not.toHaveBeenCalled();
+    expect(azureReactivateThread).not.toHaveBeenCalled();
     expect(gitlabThreadStatus).not.toHaveBeenCalled();
     expect(wrapper.find('[data-testid="gitlab-immediate-note"]').exists()).toBe(false);
   });
@@ -268,6 +270,53 @@ describe("ReviewCommentsTab — new comment / reply dialogs wait for the draft",
       autoQueue: true,
     });
     expect(closeDialog).toHaveBeenCalledOnce();
+  });
+
+  test("quotes a GitHub conversation comment in a separate unqueued draft", async () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "github",
+        filteredThreads: [
+          {
+            id: 42,
+            commentKind: "github-issue-comment",
+            comments: [{ id: 42, content: "First line\nSecond line" }],
+          },
+        ],
+      }),
+    });
+    const buttons = wrapper.findAll("button");
+    expect(buttons.some((button) => ["Resolve", "Reactivate"].includes(button.text()))).toBe(false);
+    await buttons.find((button) => button.text() === "Quote in new comment")!.trigger("click");
+    const dialog = openDialog.mock.calls.at(-1)?.[1] as {
+      value: string;
+      onSubmit: (body: string) => Promise<void>;
+    };
+    expect(dialog.value).toBe("> First line\n> Second line\n\n");
+    createReviewBridgeDraftComment.mockResolvedValueOnce(undefined);
+    await dialog.onSubmit(`${dialog.value}My response.`);
+    expect(createReviewBridgeDraftComment).toHaveBeenCalledWith({
+      prKey: "pr-1",
+      body: "> First line\n> Second line\n\nMy response.",
+      authorAgent: "human",
+      autoQueue: false,
+    });
+    expect(closeDialog).toHaveBeenCalledOnce();
+  });
+
+  test("queues a GitHub local draft by its exact ID", async () => {
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "github",
+        filteredDraftComments: [{ commentKey: "local-comment" }],
+        draftsByComment: () => [{ draftId: "local-draft", status: "draft", body: "My response." }],
+      }),
+    });
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Queue for publishing")!
+      .trigger("click");
+    expect(queueReviewBridgeDraft).toHaveBeenCalledWith("pr-1", "local-draft");
   });
 
   test("Reply: a refused draft keeps the dialog open, success closes it", async () => {
@@ -693,5 +742,343 @@ describe("ReviewCommentsTab — GitLab threads", () => {
     expect(focused.attributes("data-comment-kind")).toBe("gitlab-overview-note");
     expect(focused.classes()).toContain("review-comment--notification-focus");
     expect(wrapper.emitted("focus-consumed")).toEqual([["focus-gl"]]);
+  });
+});
+
+test("shows PR timeline events separately from GitHub conversation threads", () => {
+  const wrapper = mount(ReviewCommentsTab, {
+    props: baseProps({
+      provider: "github",
+      githubActivity: {
+        state: "partial",
+        events: [
+          {
+            id: "review:8",
+            kind: "reviewed",
+            actor: "reviewer",
+            createdAt: "2026-03-02T09:00:00Z",
+            detail: "approved",
+          },
+          {
+            id: "reference:1",
+            kind: "cross-referenced",
+            actor: "reporter",
+            detail: "acme/api#17",
+            createdAt: "2026-03-02T10:00:00Z",
+            url: "https://github.com/acme/api/issues/17",
+          },
+        ],
+      },
+      filteredThreads: [{ id: 9, status: "active", comments: [{ id: 9, content: "Conversation comment" }] }],
+    }),
+  });
+  const timeline = wrapper.get("details");
+  expect(timeline.text()).toContain("Reviewed");
+  expect(timeline.text()).toContain("approved");
+  expect(timeline.text()).toContain("Showing available events.");
+  expect(timeline.get("a").text()).toBe("acme/api#17");
+  expect(timeline.get("a").attributes("href")).toBe("https://github.com/acme/api/issues/17");
+  expect(wrapper.text()).toContain("Conversation comment");
+  expect(timeline.text()).not.toContain("Conversation comment");
+});
+
+test("only offers GitHub thread status actions confirmed for the current viewer", async () => {
+  const wrapper = mount(ReviewCommentsTab, {
+    props: baseProps({
+      provider: "github",
+      filteredThreads: [
+        { id: 8, status: "active", viewerCanResolve: true, comments: [] },
+        { id: 9, status: "resolved", viewerCanUnresolve: true, comments: [] },
+        { id: 10, status: "active", viewerCanResolve: false, comments: [] },
+      ],
+    }),
+  });
+  const resolveButtons = wrapper.findAll("button").filter((button) => button.text() === "Resolve thread");
+  expect(resolveButtons).toHaveLength(1);
+  await resolveButtons[0].trigger("click");
+  await flushPromises();
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Reopen thread")!
+    .trigger("click");
+  await flushPromises();
+
+  expect(setGitHubReviewThreadResolved.mock.calls).toEqual([
+    ["pr-1", 8, true],
+    ["pr-1", 9, false],
+  ]);
+  expect(azureResolveThread).not.toHaveBeenCalled();
+});
+
+test("highlights changed GitHub threads and individual new replies without matching issue comment IDs", async () => {
+  const changed = {
+    id: 15,
+    commentKind: "github-review-comment",
+    status: "active",
+    filePath: "src/file.ts",
+    comments: [
+      { id: 15, content: "Original" },
+      { id: 16, content: "New response" },
+    ],
+  };
+  const stable = {
+    id: 20,
+    commentKind: "github-review-comment",
+    status: "active",
+    filePath: "src/stable.ts",
+    comments: [{ id: 20, content: "Unchanged discussion" }],
+  };
+  const issue = {
+    id: 15,
+    commentKind: "github-issue-comment",
+    status: "active",
+    filePath: "",
+    comments: [{ id: 16, content: "General comment" }],
+  };
+  const wrapper = mount(ReviewCommentsTab, {
+    props: baseProps({
+      provider: "github",
+      filteredThreads: [changed, stable, issue],
+      totalCommentCount: 3,
+      checkpointThreadChanges: new Map([[15, { kind: "reopened", newReplyIds: new Set([16]) }]]),
+    }),
+  }) as unknown as ReviewCommentsTabWrapper;
+  const marked = wrapper.get('article[data-thread-id="15"][data-thread-kind="github-review-comment"]');
+  expect(marked.text()).toContain("Reopened since my review");
+  expect(marked.get('[data-comment-id="16"]').text()).toContain("New reply");
+  expect(marked.get('[data-comment-id="15"]').text()).not.toContain("New reply");
+  const general = wrapper.get('article[data-thread-id="15"][data-thread-kind="github-issue-comment"]');
+  expect(general.text()).not.toContain("since my review");
+  expect(general.text()).not.toContain("New reply");
+
+  const toggle = wrapper.findAll("button").find((button) => button.text() === "Changed since my review")!;
+  await toggle.trigger("click");
+  expect(toggle.attributes("aria-pressed")).toBe("true");
+  expect(wrapper.findAll("article[data-thread-id]")).toHaveLength(1);
+  await wrapper.setProps({
+    focusRequest: {
+      requestId: "unchanged-review-comment",
+      ts: Date.now(),
+      expiresAt: Date.now() + 45_000,
+      target: { kind: "github-review-comment", threadId: "20", commentId: "20" },
+    },
+  });
+  await flushPromises();
+  expect(wrapper.findAll("article[data-thread-id]")).toHaveLength(3);
+  expect(wrapper.emitted("focus-consumed")).toEqual([["unchanged-review-comment"]]);
+  wrapper.unmount();
+});
+
+describe("ReviewCommentsTab — loaded GitHub pages survive a re-broadcast of the same target", () => {
+  const target = () => ({
+    connectionId: "gh-1",
+    reference: "https://github.com/acme/api/pull/42",
+    expectedHeadSha: "head",
+    expectedBaseSha: "base",
+    expectedActivityNodeId: "PR_node_42",
+  });
+  const activity = () => ({
+    state: "partial" as const,
+    nextPage: 2,
+    events: [{ id: "review:1", kind: "reviewed", actor: "a", createdAt: "2026-03-02T09:00:00Z", detail: "first" }],
+  });
+  const thread = () => ({
+    id: 8,
+    githubThreadId: "thread-8",
+    githubRepliesPartial: true,
+    githubReplyTotal: 3,
+    status: "active",
+    comments: [{ id: 8, content: "Root comment", publishedDate: "2026-03-16T00:00:00Z" }],
+  });
+
+  async function mountLoaded() {
+    const lookup = vi.fn(async (request: Record<string, unknown>) =>
+      request.activityPage
+        ? {
+            prKey: "pr-1",
+            headSha: "head",
+            baseSha: "base",
+            activity: {
+              state: "complete",
+              events: [
+                { id: "review:2", kind: "reviewed", actor: "b", createdAt: "2026-03-03T09:00:00Z", detail: "second" },
+              ],
+            },
+          }
+        : {
+            prKey: "pr-1",
+            headSha: "head",
+            baseSha: "base",
+            reviewThread: {
+              threadId: "thread-8",
+              rootId: 8,
+              replies: [{ id: 9, parentCommentId: 8, body: "Loaded reply", createdAt: "2026-03-16T01:00:00Z" }],
+              nextCursor: "more",
+            },
+          },
+    );
+    getApi.mockReturnValue({ lookupGitHubPullRequest: lookup });
+    const wrapper = mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "github",
+        githubActivity: activity(),
+        githubActivityTarget: target(),
+        filteredThreads: [thread()],
+      }),
+    });
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Load more timeline events")!
+      .trigger("click");
+    await flushPromises();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Load more replies")!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("second");
+    expect(wrapper.text()).toContain("Loaded reply");
+    return wrapper;
+  }
+
+  test("an equal-valued new target and activity keep the loaded replies and timeline pages", async () => {
+    const wrapper = await mountLoaded();
+    await wrapper.setProps({
+      githubActivity: activity(),
+      githubActivityTarget: target(),
+      filteredThreads: [thread()],
+    } as Parameters<typeof wrapper.setProps>[0]);
+    expect(wrapper.text()).toContain("second");
+    expect(wrapper.text()).toContain("Loaded reply");
+  });
+
+  test("a different target drops the loaded pages", async () => {
+    const wrapper = await mountLoaded();
+    await wrapper.setProps({ githubActivityTarget: { ...target(), expectedHeadSha: "new-head" } } as Parameters<
+      typeof wrapper.setProps
+    >[0]);
+    expect(wrapper.text()).not.toContain("second");
+    expect(wrapper.text()).not.toContain("Loaded reply");
+  });
+
+  test("changed activity drops the loaded timeline pages", async () => {
+    const wrapper = await mountLoaded();
+    await wrapper.setProps({ githubActivity: { ...activity(), state: "complete" } } as Parameters<
+      typeof wrapper.setProps
+    >[0]);
+    expect(wrapper.text()).not.toContain("second");
+    expect(wrapper.text()).toContain("Loaded reply");
+  });
+});
+
+describe("ReviewCommentsTab — GitHub inline draft GitHub cannot anchor", () => {
+  const comment = {
+    commentKey: "calc",
+    displayIndex: 2,
+    remoteThreadId: null,
+    status: "conflict",
+    payload: { filePath: "src/calc.js", lineNumber: 1, lineSide: "new" },
+  };
+  const draft = { draftId: "calc-draft", commentKey: "calc", status: "failed", body: "Unchanged", updatedAt: "v1" };
+  const reanchorError =
+    "This inline draft is not anchored to the current pull request diff. Use Move anchor on this draft before publishing.";
+  const mountDraft = (overrides: Record<string, unknown> = {}) =>
+    mount(ReviewCommentsTab, {
+      props: baseProps({
+        provider: "github",
+        filteredDraftComments: [comment],
+        draftsByComment: () => [draft],
+        syncQueue: [{ commentKey: "calc", status: "failed", lastError: reanchorError }],
+        ...overrides,
+      }),
+    });
+  const postButton = (wrapper: VueWrapper) =>
+    wrapper.findAll("button").find((button) => button.text() === "Post as general comment");
+
+  test("converts a failed draft to a general comment through the store", async () => {
+    createReviewBridgeDraftComment.mockResolvedValueOnce(undefined);
+    const wrapper = mountDraft();
+    expect(wrapper.text()).toContain("failed");
+    await postButton(wrapper)!.trigger("click");
+    await flushPromises();
+    expect(createReviewBridgeDraftComment).toHaveBeenCalledExactlyOnceWith({
+      prKey: "pr-1",
+      postAsGeneral: { commentKey: "calc", draftId: "calc-draft", draftUpdatedAt: "v1" },
+    });
+  });
+
+  test("reports a failed conversion to the user", async () => {
+    createReviewBridgeDraftComment.mockRejectedValueOnce(new Error("The selected inline draft has changed."));
+    const wrapper = mountDraft();
+    await postButton(wrapper)!.trigger("click");
+    await flushPromises();
+    expect(useNotificationStore().sessions[0]?.events[0]?.title).toBe("Post as general comment failed");
+  });
+
+  test("a publish error from an older version that still says re-anchor keeps the button", () => {
+    const wrapper = mountDraft({
+      syncQueue: [
+        {
+          commentKey: "calc",
+          status: "failed",
+          lastError: "Re-anchor this inline draft to the current GitHub PR diff before publishing.",
+        },
+      ],
+    });
+    expect(postButton(wrapper)).toBeDefined();
+  });
+
+  const moveButton = (wrapper: VueWrapper) =>
+    wrapper.findAll("button").find((button) => button.text() === "Move anchor");
+
+  test("Move anchor is offered for a failed or queued draft, but not while its publish is in flight", async () => {
+    const failed = mountDraft();
+    expect(moveButton(failed)).toBeDefined();
+    await moveButton(failed)!.trigger("click");
+    expect(failed.emitted("move-draft")?.[0]).toEqual(["calc", "calc-draft", "v1"]);
+    const queued = mountDraft({
+      draftsByComment: () => [{ ...draft, status: "ready-to-sync" }],
+      syncQueue: [{ commentKey: "calc", status: "pending" }],
+    });
+    expect(moveButton(queued)).toBeDefined();
+    const processing = mountDraft({ syncQueue: [{ commentKey: "calc", status: "processing" }] });
+    expect(moveButton(processing)).toBeUndefined();
+    expect(moveButton(mountDraft({ provider: "azure-devops" }))).toBeUndefined();
+  });
+
+  test("opening the location of a draft on the original side sends the original side", async () => {
+    const old = { ...comment, payload: { ...comment.payload, lineSide: "old" } };
+    const wrapper = mountDraft({ filteredDraftComments: [old] });
+    await wrapper.get(".review-comment-file--link").trigger("click");
+    expect(wrapper.emitted("open-location")?.[0]).toEqual([expect.objectContaining({ side: "old", line: 1 })]);
+  });
+
+  test("the out-of-date label points GitHub users at Move anchor and Azure users at delete and add again", () => {
+    const stale = { ...comment, payload: { ...comment.payload, anchorStale: true } };
+    expect(
+      mountDraft({ filteredDraftComments: [stale] })
+        .get("[data-testid='stale-anchor']")
+        .text(),
+    ).toContain("Use Move anchor");
+    expect(
+      mountDraft({ filteredDraftComments: [stale], provider: "azure-devops" })
+        .get("[data-testid='stale-anchor']")
+        .text(),
+    ).toContain("Delete this comment and add it again");
+  });
+
+  test("is offered only while the draft is not being published and GitHub cannot anchor it", () => {
+    for (const status of ["processing", "needs-verification"]) {
+      expect(postButton(mountDraft({ syncQueue: [{ commentKey: "calc", status }] }))).toBeUndefined();
+    }
+    const anchored = { ...comment, payload: { ...comment.payload, githubDiffAnchor: { version: 1 } } };
+    expect(
+      postButton(
+        mountDraft({ filteredDraftComments: [anchored], syncQueue: [{ commentKey: "calc", status: "pending" }] }),
+      ),
+    ).toBeUndefined();
+    expect(postButton(mountDraft({ filteredDraftComments: [anchored] }))).toBeDefined();
+    expect(postButton(mountDraft({ filteredDraftComments: [{ ...comment, payload: {} }] }))).toBeUndefined();
+    expect(postButton(mountDraft({ provider: "azure-devops" }))).toBeUndefined();
   });
 });

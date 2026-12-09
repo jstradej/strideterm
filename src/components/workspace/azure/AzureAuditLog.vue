@@ -10,7 +10,7 @@
         v-model="searchText"
         type="text"
         class="azure-audit-log__search"
-        placeholder="Search…"
+        :placeholder="searchPlaceholder"
         @input="onSearchInput"
       />
       <button
@@ -136,6 +136,10 @@
                     <span>{{ scopeCell(entry) }}</span>
                     <span class="azure-audit-log__detail-label">Connection</span>
                     <span>{{ entry.connectionId || "\u2014" }}</span>
+                    <template v-if="hasOperationId && entry.operationId">
+                      <span class="azure-audit-log__detail-label">Operation ID</span>
+                      <code>{{ entry.operationId }}</code>
+                    </template>
                     <template v-if="entry.errorMessage">
                       <span class="azure-audit-log__detail-label">Error</span>
                       <span class="azure-audit-log__detail-error">{{ entry.errorMessage }}</span>
@@ -233,6 +237,8 @@ interface AuditShape {
   api: { query: string; stats: string };
   /** Label of the "scope" detail row. */
   scopeLabel: string;
+  /** Entries carry an operation ID: the search box finds it, and the details and the copy show it. */
+  hasOperationId: boolean;
   /** Replaces the label of the `project` column, when the provider's entries name something else there. */
   projectColumnLabel?: string;
   /** Field the `project` column sorts by. */
@@ -249,6 +255,7 @@ const AUDIT_SHAPES: Record<ReviewProviderId, AuditShape> = {
   "azure-devops": {
     api: { query: "queryAzureAuditLog", stats: "getAzureAuditStats" },
     scopeLabel: "Organization",
+    hasOperationId: false,
     projectSortField: "project",
     projectCell: (entry) => entry.project || DASH,
     scopeCell: (entry) => entry.organization || DASH,
@@ -258,6 +265,7 @@ const AUDIT_SHAPES: Record<ReviewProviderId, AuditShape> = {
   github: {
     api: { query: "queryGitHubAuditLog", stats: "getGitHubAuditStats" },
     scopeLabel: "Repository",
+    hasOperationId: true,
     projectSortField: "project",
     projectCell: ownerRepo,
     scopeCell: ownerRepo,
@@ -267,6 +275,7 @@ const AUDIT_SHAPES: Record<ReviewProviderId, AuditShape> = {
   gitlab: {
     api: { query: "queryGitLabAuditLog", stats: "getGitLabAuditStats" },
     scopeLabel: "Project / MR",
+    hasOperationId: false,
     // GitLab entries name a project and a merge request in that column, and have no `project` field.
     projectColumnLabel: "Project / MR",
     projectSortField: "projectPath",
@@ -285,6 +294,11 @@ const auditShape = computed(() => {
 });
 const auditApi = computed(() => auditShape.value?.api ?? null);
 const scopeLabel = computed(() => auditShape.value?.scopeLabel ?? "Scope");
+const hasOperationId = computed(() => auditShape.value?.hasOperationId === true);
+const searchPlaceholder = computed(() => {
+  if (hasOperationId.value) return "Search or enter an operation ID…";
+  return "Search…";
+});
 
 function projectCell(entry: AuditEntry): string {
   return auditShape.value?.projectCell(entry) ?? DASH;
@@ -431,6 +445,7 @@ async function copyEntry(entry: Record<string, any>) {
     `URL: ${entry.url}`,
     ...(auditShape.value?.copyScopeLines(entry) ?? []),
     `Connection: ${entry.connectionId || "-"}`,
+    hasOperationId.value && entry.operationId ? `Operation ID: ${entry.operationId}` : "",
     `Duration: ${entry.durationMs != null ? entry.durationMs + "ms" : "-"}`,
     `Source: ${entry.userInitiated ? "user" : "sync"}`,
     entry.errorMessage ? `Error: ${entry.errorMessage}` : "",

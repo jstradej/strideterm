@@ -58,6 +58,28 @@ async function createTempPath() {
   return path.join(directory, "azure-review.json");
 }
 
+test("keeps an uncertain GitHub rerun when pruning older receipts", async () => {
+  const file = await createTempPath();
+  const pending = { target: "uncertain-target", status: "pending" } as const;
+  const accepted = { target: "accepted-target", status: "accepted" } as const;
+  await fs.writeFile(
+    file,
+    JSON.stringify({
+      githubCheckReruns: {
+        pending,
+        ...Object.fromEntries(Array.from({ length: 199 }, (_, index) => [`accepted-${index}`, accepted])),
+      },
+    }),
+  );
+  const store = await createAzureReviewStore(file);
+  await store.recordGitHubCheckRerun("new", accepted);
+  const reloaded = await createAzureReviewStore(file);
+  expect(reloaded.getGitHubCheckRerun("pending")).toEqual(pending);
+  expect(reloaded.getGitHubCheckRerun("accepted-0")).toBeUndefined();
+  expect(reloaded.getGitHubCheckRerun("new")).toEqual(accepted);
+  expect(Object.keys(reloaded.getState().githubCheckReruns ?? {})).toHaveLength(200);
+});
+
 afterEach(async () => {
   readFileOverride.current = null;
   renameOverride.current = null;
@@ -65,6 +87,44 @@ afterEach(async () => {
   mockLogger.warn.mockClear();
   mockLogger.info.mockClear();
   await Promise.all(tempPaths.splice(0).map((targetPath) => fs.rm(targetPath, { recursive: true, force: true })));
+});
+
+test("retains every unconfirmed GitHub rerun when the receipt history is full", async () => {
+  const file = await createTempPath();
+  const pending = { target: "uncertain-target", status: "pending" } as const;
+  const receipts = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`pending-${index}`, pending]));
+  await fs.writeFile(file, JSON.stringify({ githubCheckReruns: receipts }));
+  const store = await createAzureReviewStore(file);
+  await expect(store.recordGitHubCheckRerun("new", pending)).rejects.toThrow("full of unconfirmed requests");
+  const reloaded = await createAzureReviewStore(file);
+  expect(reloaded.getState().githubCheckReruns).toEqual(receipts);
+  await reloaded.recordGitHubCheckRerun("pending-0", { ...pending, status: "accepted" });
+  await reloaded.recordGitHubCheckRerun("new", pending);
+  expect(reloaded.getGitHubCheckRerun("pending-1")).toEqual(pending);
+  expect(reloaded.getGitHubCheckRerun("new")).toEqual(pending);
+});
+
+test("reserves each GitHub rerun request ID once and preserves its target and final outcome", async () => {
+  const file = await createTempPath();
+  const store = await createAzureReviewStore(file);
+  const pending = { target: "original-target", suite: "original-suite", status: "pending" } as const;
+  const results = await Promise.allSettled([
+    store.recordGitHubCheckRerun("request", pending),
+    store.recordGitHubCheckRerun("request", pending),
+  ]);
+  expect(results.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+  await expect(
+    store.recordGitHubCheckRerun("request", { ...pending, target: "other-target", status: "accepted" }),
+  ).rejects.toThrow("different target");
+  await expect(
+    store.recordGitHubCheckRerun("request", { ...pending, suite: "other-suite", status: "accepted" }),
+  ).rejects.toThrow("different target");
+  await store.recordGitHubCheckRerun("request", { target: pending.target, status: "accepted" });
+  await expect(store.recordGitHubCheckRerun("request", { ...pending, status: "rejected" })).rejects.toThrow(
+    "already has a final outcome",
+  );
+  const reloaded = await createAzureReviewStore(file);
+  expect(reloaded.getGitHubCheckRerun("request")).toEqual({ ...pending, status: "accepted" });
 });
 
 describe("azure review store", () => {

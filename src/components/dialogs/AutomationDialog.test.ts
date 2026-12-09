@@ -52,6 +52,119 @@ describe("AutomationDialog", () => {
     expect(input.sshMcpEnabled).toBe(false);
     expect(input.testRun).toBeUndefined();
   });
+  it("offers GitHub tools only when the parent has them, and sends the grant", async () => {
+    const off = setup(vi.fn().mockResolvedValue(undefined));
+    const box = off.find('input[type="checkbox"]:disabled');
+    expect(box.exists()).toBe(true);
+    expect(off.text()).toContain("GitHub tools (read and write)");
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = setup(onSubmit, { githubMcpEnabled: true } as never);
+    await wrapper.find("input[maxlength='200']").setValue("Gh job");
+    await wrapper.find("textarea").setValue("prompt");
+    // The parent's grant is not inherited: GitHub tools are an explicit opt-in for each automation.
+    expect((wrapper.get('[data-testid="automation-github-tools"]').element as HTMLInputElement).checked).toBe(false);
+    await wrapper.get('[data-testid="automation-github-tools"]').setValue(true);
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit.mock.calls[0]![0].githubMcpEnabled).toBe(true);
+    const none = vi.fn().mockResolvedValue(undefined);
+    const plain = setup(none);
+    await plain.find("input[maxlength='200']").setValue("Gh job");
+    await plain.find("textarea").setValue("prompt");
+    await plain.find("form").trigger("submit");
+    await flushPromises();
+    expect(none.mock.calls[0]![0].githubMcpEnabled).toBe(false);
+  });
+  it("only lets a remote client turn GitHub tools off", async () => {
+    useAppStore().isRemoteTransport = true;
+    const create = setup(vi.fn(), { githubMcpEnabled: true } as never);
+    const box = create.get('[data-testid="automation-github-tools"]');
+    expect((box.element as HTMLInputElement).disabled).toBe(true);
+    expect(create.text()).toContain("Desktop only — change it in the desktop app.");
+    const edit = mount(AutomationDialog, {
+      props: {
+        parent: { ...parent, githubMcpEnabled: true } as never,
+        workspace: {
+          id: "a",
+          name: "A",
+          cwd: "/repo",
+          kind: "automation",
+          githubMcpEnabled: true,
+          automation: {
+            parentWorkspaceId: "project",
+            enabled: true,
+            trigger: { type: "schedule", kind: "interval", everyMinutes: 60, anchor: "2026-01-01T00:00:00.000Z" },
+            executor: { type: "agent", agent: { providerId: "claude", model: "", skipPermissions: true } },
+            prompt: "p",
+            location: "automation",
+            policy: { maxRunMinutes: 60, catchUp: "skip", maxRunsPerHour: 6, subjectCooldownMinutes: 10 },
+          },
+        } as never,
+        onSubmit: vi.fn(),
+        onCancel: vi.fn(),
+      },
+      global: { stubs: { WorkspaceSandboxSection: true } },
+    });
+    expect((edit.get('[data-testid="automation-github-tools"]').element as HTMLInputElement).disabled).toBe(false);
+    expect(edit.text()).toContain("On a remote device you can turn this off, but only the desktop app can turn it on.");
+  });
+  it("warns when Checks passed cannot fire with the selected role", async () => {
+    const wrapper = setup(vi.fn());
+    await selectWith(wrapper, "event").setValue("event");
+    await wrapper.find('input[value="pr-checks-passed"]').setValue(true);
+    expect(wrapper.get('[data-testid="automation-role-hint"]').text()).toContain(
+      "Set Role to Observer or Any role, otherwise this trigger never fires.",
+    );
+    await selectWith(wrapper, "observer").setValue("any");
+    expect(wrapper.find('[data-testid="automation-role-hint"]').exists()).toBe(false);
+  });
+  it("labels the Observer role only for GitHub", async () => {
+    const wrapper = setup(vi.fn());
+    await selectWith(wrapper, "event").setValue("event");
+    const label = () => selectProps(selectWith(wrapper, "observer")).options.find((o) => o.value === "observer")!.label;
+    expect(label()).toBe("Observer (assigned, watched, followed)");
+    await selectWith(wrapper, "azure-devops").setValue("azure-devops");
+    expect(label()).toBe("Observer");
+  });
+  it("names the invalid repository and the label limits instead of showing a schema error", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = setup(onSubmit);
+    await wrapper.find("input[maxlength='200']").setValue("Factory");
+    await wrapper.find("textarea").setValue("p");
+    await selectWith(wrapper, "event").setValue("event");
+    await wrapper.find('input[value="issue-new"]').setValue(true);
+    await wrapper.get('input[aria-label="Repositories"]').setValue("https://github.com/me/ideas");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toBe(
+      "Write each repository as owner/repository, for example me/ideas. Not valid: https://github.com/me/ideas",
+    );
+    await wrapper.get('input[aria-label="Repositories"]').setValue("me/ideas");
+    await wrapper.get('input[aria-label="Labels"]').setValue("x".repeat(257));
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toBe("Use at most 50 labels, each up to 256 characters.");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+  it("warns when no enabled connection of the profile can read a repository", async () => {
+    const app = useAppStore();
+    app.payload = {
+      appState: {
+        settings: {
+          integrations: { github: { connections: [{ id: "c", profileId: "default", ownerFilters: ["someone"] }] } },
+        },
+      },
+    } as never;
+    const wrapper = setup(vi.fn());
+    await selectWith(wrapper, "event").setValue("event");
+    await wrapper.find('input[value="issue-new"]').setValue(true);
+    await wrapper.get('input[aria-label="Repositories"]').setValue("me/ideas");
+    expect(wrapper.get('[data-testid="automation-unreadable-repositories"]').text()).toContain(
+      "No enabled GitHub connection in this profile can read me/ideas",
+    );
+    await wrapper.get('input[aria-label="Repositories"]').setValue("someone/ideas");
+    expect(wrapper.find('[data-testid="automation-unreadable-repositories"]').exists()).toBe(false);
+  });
   it("validates and explicitly requests a test run only from Save & test", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const wrapper = setup(onSubmit);
@@ -228,6 +341,90 @@ describe("AutomationDialog", () => {
     await flushPromises();
     expect(wrapper.get('[role="alert"]').text()).toContain("requires a supported PR event");
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+  it("offers observer and any roles for pull request events and keeps the default as author or reviewer", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = setup(onSubmit);
+    await wrapper.find("input[maxlength='200']").setValue("Watcher");
+    await wrapper.find("textarea").setValue("Look");
+    await selectWith(wrapper, "event").setValue("event");
+    const role = selectWith(wrapper, "observer");
+    expect(selectProps(role).options.map((option) => option.value)).toEqual([
+      "",
+      "author",
+      "reviewer",
+      "observer",
+      "any",
+    ]);
+    expect(selectProps(role).options[0]!.label).toBe("Author or reviewer");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit.mock.calls[0]![0].definition.trigger.role).toBeUndefined();
+    await role.setValue("observer");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit.mock.calls[1]![0].definition.trigger).toMatchObject({ role: "observer" });
+  });
+  it("builds a GitHub issue trigger with repositories and labels, and hides pull request filters", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = setup(onSubmit);
+    await wrapper.find("input[maxlength='200']").setValue("Factory");
+    await wrapper.find("textarea").setValue("Start work on the issue");
+    await selectWith(wrapper, "event").setValue("event");
+    expect(wrapper.text()).toContain("Issues");
+    expect(wrapper.find('input[value="issue-labeled"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-label="Role"]').exists()).toBe(true);
+    await wrapper.find('input[value="issue-labeled"]').setValue(true);
+    // Picking an issue kind replaces the pull request kind: one trigger watches one family.
+    expect((wrapper.get('input[value="pr-new"]').element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.find('[aria-label="Role"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Target branches");
+    expect(wrapper.find('input[aria-label="Labels"]').exists()).toBe(true);
+    // Repositories are required for issue triggers.
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(wrapper.get('[role="alert"]').text()).toContain("at least one repository");
+    await wrapper.get('input[aria-label="Repositories"]').setValue("not-a-slug");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await wrapper.get('input[aria-label="Repositories"]').setValue("Org/Ideas");
+    await wrapper.get('input[aria-label="Labels"]').setValue("ready, bug");
+    await wrapper.find('input[value="issue-closed"]').setValue(true);
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    const definition = onSubmit.mock.calls[0]![0].definition;
+    expect(automationDefinitionInputSchema.safeParse(definition).success).toBe(true);
+    expect(definition.trigger).toEqual({
+      type: "event",
+      source: "github",
+      kinds: ["issue-labeled", "issue-closed"],
+      repositories: ["Org/Ideas"],
+      labels: ["ready", "bug"],
+    });
+    // Choosing a pull request kind again switches back and drops the issue-only fields from the payload.
+    await wrapper.find('input[value="pr-new"]').setValue(true);
+    expect((wrapper.get('input[value="issue-labeled"]').element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.find('input[aria-label="Labels"]').exists()).toBe(false);
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit.mock.calls[1]![0].definition.trigger.labels).toBeUndefined();
+    wrapper.unmount();
+  });
+  it("shows issue metadata in the event example and points to github_get_issue for the body", async () => {
+    const wrapper = setup(vi.fn());
+    await selectWith(wrapper, "event").setValue("event");
+    await wrapper.find('input[value="issue-assigned"]').setValue(true);
+    const preview = wrapper.get('[aria-label="Event data example"]');
+    const example = JSON.parse(preview.get("pre").text())[0];
+    expect(example).toMatchObject({ kind: "issue-assigned", issue: { number: 17, assignee: "octocat" } });
+    expect(example).not.toHaveProperty("pr");
+    expect(JSON.stringify(example)).not.toContain("body");
+    expect(preview.text()).toContain("github_get_issue");
+    await wrapper.find('input[value="issue-labeled"]').setValue(true);
+    expect(wrapper.get('[aria-label="Event data example"]').text()).toContain("issue-labeled");
+    wrapper.unmount();
   });
   it("clears a Jira query when switching to a different connection", async () => {
     useAppStore().payload = {

@@ -64,7 +64,7 @@ export function useReviewNotifications(latestToastRef: Ref<any> | null = null) {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function processEvents(events: any[], provider: string) {
+  function processEvents(events: any[], provider: string, deniedConnections?: ReadonlySet<string>) {
     if (!Array.isArray(events) || events.length === 0) return;
     const inStartupGrace = Date.now() - startupAt < STARTUP_GRACE_MS;
 
@@ -87,7 +87,7 @@ export function useReviewNotifications(latestToastRef: Ref<any> | null = null) {
       // route it into whichever window happens to be looking.
       const eventProfileId = resolveEventProfileId(ev, provider, appStore.payload);
       if (!eventProfileId) continue;
-      if (eventProfileId !== activeProfileId) continue;
+      if (eventProfileId !== activeProfileId || deniedConnections?.has(ev.connectionId)) continue;
 
       const kind = String(ev.kind || "");
       if (inStartupGrace && kind !== "pr-new" && kind !== "pr-ready") {
@@ -165,6 +165,8 @@ export function useReviewNotifications(latestToastRef: Ref<any> | null = null) {
   }
 
   for (const provider of REVIEW_PROVIDER_IDS) {
+    // GitHub also reacts to access-denied connections, so it has its own watcher below.
+    if (provider === "github") continue;
     watch(
       () => [
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -175,6 +177,27 @@ export function useReviewNotifications(latestToastRef: Ref<any> | null = null) {
       { deep: false, immediate: true },
     );
   }
+
+  watch(
+    [
+      () => appStore.payload?.github?.connections,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      () => (appStore.payload?.github as any)?.reviewActivity,
+      () => appStore.activeProfile?.id || "default",
+    ],
+    ([connections, events, activeProfileId]) => {
+      const denied = new Set<string>();
+      for (const raw of connections || []) {
+        const account = raw as { id?: string; profileId?: string; accessDenied?: boolean } | null;
+        if (!account?.id || account.accessDenied !== true) continue;
+        const profileId = account.profileId || "default";
+        notifStore.removeGitHubReviewNotifications(account.id, profileId);
+        if (profileId === activeProfileId) denied.add(account.id);
+      }
+      processEvents(events || [], "github", denied);
+    },
+    { immediate: true },
+  );
 }
 
 function loadSeenEventIds(): string[] {

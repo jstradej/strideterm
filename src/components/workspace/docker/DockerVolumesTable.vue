@@ -57,23 +57,14 @@
         <span class="vol-list__mount" :title="row.Mountpoint || ''">{{ row.Mountpoint || "—" }}</span>
       </template>
       <template #row-actions="{ row }">
-        <button
-          type="button"
-          class="button button--ghost button--icon-only"
-          title="Open volume details and browse its files"
-          @click="onRowClick(row)"
-        >
-          ⤢
-        </button>
-        <button
-          type="button"
-          class="button button--ghost button--icon-only button--danger"
-          :title="`Remove ${row.Name}`"
+        <DockerRowAction icon="open" label="Open volume details and browse its files" @click="onRowClick(row)" />
+        <DockerRowAction
+          icon="remove"
+          danger
+          :label="`Remove ${row.Name}`"
           :disabled="busy"
           @click="askRemoveOne(row)"
-        >
-          ×
-        </button>
+        />
       </template>
       <template #empty>
         <span v-if="volumes.length === 0">No volumes in this context.</span>
@@ -99,6 +90,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import DockerResourceTable, { type Column } from "./DockerResourceTable.vue";
+import DockerRowAction from "./DockerRowAction.vue";
 import ConfirmDialog from "../../dialogs/ConfirmDialog.vue";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
@@ -280,7 +272,6 @@ async function runPending(): Promise<void> {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #141416;
 }
 
 .vol-list__toolbar {
@@ -334,21 +325,10 @@ async function runPending(): Promise<void> {
   font-size: 11px;
   padding: 3px 9px;
 }
-.button--icon-only {
-  padding: 0;
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  margin: 0 1px;
-}
-
 .vol-list__used-badge {
-  background: rgba(99, 179, 237, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent, #63b3ed);
-  border: 1px solid rgba(99, 179, 237, 0.4);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: 8px;
   padding: 1px 7px;
   font-size: 11px;

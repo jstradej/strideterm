@@ -4,6 +4,9 @@ import { automationStateSchema } from "../shared/automation.js";
 import type { AutomationState } from "../shared/automation.js";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
+import { githubWorkItemRepository, githubWorkItemLimit, gitHubWorkItemOrigin } from "../shared/github-work-item.js";
+import { gitHubProjectDraftIdentitySchema } from "../shared/github-project.js";
+import { gitHubDevelopmentPullRequestSchema, gitHubWorkspacePullRequestSchema } from "../shared/github-workspace-pr.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import type {
   AppState,
@@ -254,6 +257,9 @@ function normalizePanel(panel: any, panelIndex = 0): any {
     ...(panel.sandboxShell === true ? { sandboxShell: true } : {}),
     notes: typeof panel.notes === "string" ? panel.notes : "",
     hostedBy: typeof panel.hostedBy === "string" ? panel.hostedBy : "",
+    ...(panel.isolatedBrowserSession === true && /^https?:\/\//i.test(panel.command || "")
+      ? { isolatedBrowserSession: true }
+      : {}),
     ...(panel.command === "__sftp__" ? { sftp: normalizeSftp(panel.sftp) } : {}),
   };
 }
@@ -461,6 +467,45 @@ function normalizeWorkItems(value: unknown): WorkspaceState["workItems"] | undef
   return items.length ? items : undefined;
 }
 
+function normalizeGitHubWorkItems(value: unknown): WorkspaceState["githubWorkItems"] {
+  if (!Array.isArray(value)) return undefined;
+  const items = new Map<string, NonNullable<WorkspaceState["githubWorkItems"]>[number]>();
+  for (const entry of value) {
+    const ref = entry?.ref;
+    const origin = gitHubWorkItemOrigin(ref?.origin);
+    if (
+      !origin ||
+      (ref.origin !== origin && ref.origin !== `${origin}/`) ||
+      typeof ref.connectionId !== "string" ||
+      !ref.connectionId.trim() ||
+      ref.connectionId.length > 200 ||
+      typeof ref.issueId !== "string" ||
+      !/^[1-9]\d{0,15}$/.test(ref.issueId) ||
+      typeof ref.repository !== "string" ||
+      ref.repository.length > 200 ||
+      !githubWorkItemRepository.test(ref.repository) ||
+      !Number.isSafeInteger(ref.number) ||
+      ref.number < 1 ||
+      (entry.status !== "open" && entry.status !== "closed")
+    )
+      continue;
+    const key = JSON.stringify([origin, ref.connectionId, ref.issueId]);
+    items.set(key, {
+      ref: {
+        origin,
+        connectionId: ref.connectionId,
+        issueId: ref.issueId,
+        repository: ref.repository,
+        number: ref.number,
+      },
+      status: entry.status,
+      summary: typeof entry.summary === "string" ? entry.summary.slice(0, 500) : "",
+    });
+    if (items.size >= githubWorkItemLimit) break;
+  }
+  return items.size ? [...items.values()] : undefined;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
   const isDockerWorkspace = (workspace.id || "") === "docker" || workspace.kind === "docker";
@@ -536,6 +581,12 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
   );
 
   const workItems = normalizeWorkItems(workspace.workItems);
+  const githubWorkItems = normalizeGitHubWorkItems(workspace.githubWorkItems);
+  const githubPullRequestLinks = new Map<string, NonNullable<WorkspaceState["githubPullRequestLinks"]>[number]>();
+  for (const entry of Array.isArray(workspace.githubPullRequestLinks) ? workspace.githubPullRequestLinks : []) {
+    const parsed = gitHubWorkspacePullRequestSchema.safeParse(entry);
+    if (parsed.success) githubPullRequestLinks.set(parsed.data.rootPath, parsed.data);
+  }
   return {
     id: workspaceId,
     name: repairVisibleText(workspace.name || `Workspace ${index + 1}`),
@@ -598,6 +649,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
             ? {
                 id: workspace.review.repository.id || "",
                 name: workspace.review.repository.name || "",
+                ...(workspace.review.repository.fullName && { fullName: workspace.review.repository.fullName }),
                 remoteUrl: workspace.review.repository.remoteUrl || "",
               }
             : null,
@@ -611,6 +663,13 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
                   workspace.review.pullRequest.mergeStatus || workspace.review.pullRequest.mergeableState || "",
                 url: workspace.review.pullRequest.url || "",
                 webUrl: workspace.review.pullRequest.webUrl || "",
+                ...(workspace.review.provider === "github" &&
+                  typeof workspace.review.pullRequest.nodeId === "string" &&
+                  workspace.review.pullRequest.nodeId.length > 0 &&
+                  workspace.review.pullRequest.nodeId.length <= 500 && { nodeId: workspace.review.pullRequest.nodeId }),
+                ...(typeof workspace.review.pullRequest.restId === "number" &&
+                  Number.isSafeInteger(workspace.review.pullRequest.restId) &&
+                  workspace.review.pullRequest.restId > 0 && { restId: workspace.review.pullRequest.restId }),
                 sourceRefName:
                   workspace.review.pullRequest.sourceRefName || workspace.review.pullRequest.sourceBranch || "",
                 targetRefName:
@@ -649,6 +708,14 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
           parentWorkspaceId: workspace.quickfix.parentWorkspaceId || "",
           branchName: String(workspace.quickfix.branchName || "").trim(),
           sourceBaselineSha: normalizeSourceBaselineSha(workspace.quickfix.sourceBaselineSha),
+          ...(workspace.quickfix.hasGitHubIssueContext === true && { hasGitHubIssueContext: true as const }),
+          ...(workspace.quickfix.initialCommit === true && { initialCommit: true as const }),
+          githubProjectDraftSource: gitHubProjectDraftIdentitySchema.safeParse(
+            workspace.quickfix.githubProjectDraftSource,
+          ).data,
+          githubPullRequestSource: gitHubDevelopmentPullRequestSchema.safeParse(
+            workspace.quickfix.githubPullRequestSource,
+          ).data,
         }
       : null,
     starred: Boolean(workspace.starred),
@@ -667,6 +734,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
     sandboxAllowedDomains:
       isJiraBoardWorkspace || isGroupWorkspace ? [] : normalizeSandboxDomains(workspace.sandboxAllowedDomains),
     jiraMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.jiraMcpEnabled === true,
+    githubMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.githubMcpEnabled === true,
     jiraMcpCommentDrafts:
       !isJiraBoardWorkspace && !isGroupWorkspace && Array.isArray(workspace.jiraMcpCommentDrafts)
         ? workspace.jiraMcpCommentDrafts.slice(-100)
@@ -676,6 +744,8 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
       ? { groupId: workspace.groupId.trim() }
       : {}),
     ...(workItems ? { workItems } : {}),
+    ...(githubWorkItems ? { githubWorkItems } : {}),
+    ...(githubPullRequestLinks.size ? { githubPullRequestLinks: [...githubPullRequestLinks.values()] } : {}),
     task: shouldNormalizeTask
       ? {
           // Spread first: preserves runtime-only properties (promptSent,
@@ -1810,6 +1880,7 @@ export function normalizeState(
           ownerFilters: Array.isArray(connection.ownerFilters) ? [...connection.ownerFilters] : [],
           repositoryFilters: Array.isArray(connection.repositoryFilters) ? [...connection.repositoryFilters] : [],
           pollSeconds: Number(connection.pollSeconds) || defaults.settings.integrations.github.defaultPollSeconds,
+          ...(Array.isArray(connection.projects) && { projects: connection.projects }),
           reviewRoot: connection.reviewRoot || defaults.settings.integrations.github.reviewRoot,
         })),
       },

@@ -347,7 +347,16 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  (e: "open", payload: { prKey: string; workspaceId: string; forceReview?: boolean }): void;
+  (
+    e: "open",
+    payload: {
+      prKey: string;
+      workspaceId: string;
+      forceReview?: boolean;
+      expectedNodeId?: string;
+      expectedRestId?: number;
+    },
+  ): void;
   (e: "browser", url: string): void;
   (e: "seen", prKey: string): void;
 }>();
@@ -482,6 +491,7 @@ const shape = computed(() => {
   // eslint-disable-next-line security/detect-object-injection -- id is a registry id
   return id ? ROW_SHAPES[id] : UNKNOWN_SHAPE;
 });
+const isGitHub = computed(() => providerFromWorkspaceKind(props.provider) === "github");
 const prNoun = computed(() => registryInfo.value?.prNoun ?? "change request");
 const prNounShort = computed(() => registryInfo.value?.prNounShort ?? "change");
 const idPrefix = computed(() => registryInfo.value?.prIdPrefix ?? "#");
@@ -864,6 +874,15 @@ const latestCommentPreview = computed(() => {
   return text.length > 240 ? `${text.slice(0, 237)}…` : text;
 });
 
+function expectedGitHubIdentity() {
+  const { state, nodeId, restId } = pullRequest.value;
+  if (!isGitHub.value || state !== "open") return {};
+  return {
+    ...(typeof nodeId === "string" && nodeId && { expectedNodeId: nodeId }),
+    ...(typeof restId === "number" && Number.isSafeInteger(restId) && restId > 0 && { expectedRestId: restId }),
+  };
+}
+
 function handleOpen() {
   // An author whose checkout matches the PR's branch is attached by the
   // backend's fallback unless the managed checkout is asked for explicitly.
@@ -871,11 +890,16 @@ function handleOpen() {
     prKey: props.item.prKey as string,
     workspaceId: "",
     forceReview: Boolean(attachWorkspaceId.value),
+    ...expectedGitHubIdentity(),
   });
 }
 
 function handleAttach() {
-  emit("open", { prKey: props.item.prKey as string, workspaceId: attachWorkspaceId.value });
+  emit("open", {
+    prKey: props.item.prKey as string,
+    workspaceId: attachWorkspaceId.value,
+    ...expectedGitHubIdentity(),
+  });
 }
 
 function handleBrowser() {

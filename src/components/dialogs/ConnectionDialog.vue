@@ -7,6 +7,11 @@
       </div>
     </div>
     <form class="form" @submit.prevent="handleSubmit">
+      <!-- First, because it decides whether everything below is used at all, not only the refresh. -->
+      <label class="connection-dialog__check">
+        <input v-model="draft.enabled" type="checkbox" :title="copy.enabledTitle" />
+        <span>Use this connection</span>
+      </label>
       <div :class="copy.twoColumnGrid ? 'grid grid--two-col' : 'grid'">
         <label>
           <span>Label</span>
@@ -20,8 +25,15 @@
           />
         </label>
         <label>
-          <span>Poll seconds</span>
-          <input v-model.number="draft.pollSeconds" type="number" min="15" max="3600" :title="copy.pollSecondsTitle" />
+          <span>Refresh every (seconds)</span>
+          <input
+            v-model.number="draft.pollSeconds"
+            type="number"
+            min="15"
+            max="3600"
+            :disabled="!draft.enabled"
+            :title="draft.enabled ? copy.pollSecondsTitle : 'This connection is not used, so it is not refreshed.'"
+          />
         </label>
       </div>
       <label v-if="isGitLab">
@@ -55,6 +67,7 @@
           required
           data-validation-required="Enter your GitHub or GitHub Enterprise URL."
           maxlength="300"
+          title="The web address of your GitHub: https://github.com, or your GitHub Enterprise Server URL."
         />
         <small style="color: var(--muted); font-size: 12px"
           >Use https://github.com for GitHub.com or your GitHub Enterprise Server URL.</small
@@ -94,8 +107,18 @@
       <template v-else-if="isGitHub">
         <label>
           <span>PAT {{ connection ? "(leave empty to keep current token)" : "" }}</span>
-          <input v-model="draft.pat" type="password" placeholder="Personal Access Token" maxlength="300" />
-          <small style="color: var(--muted); font-size: 12px">Fine-grained or classic PAT with repo scope.</small>
+          <input
+            v-model="draft.pat"
+            type="password"
+            placeholder="Personal Access Token"
+            maxlength="300"
+            title="Personal access token. Stored in the OS credential store, never in the state file. When editing, leave empty to keep the existing token."
+          />
+          <small style="color: var(--muted); font-size: 12px"
+            >Classic token: repo scope, plus read:project (project to edit fields) for the Projects tab. Fine-grained
+            token: access to your repositories, plus Projects access for organization projects. Stored in the OS
+            credential store.</small
+          >
         </label>
       </template>
       <div v-else-if="isAzure" class="grid grid--two-col">
@@ -158,8 +181,15 @@
       <div v-else-if="isGitHub || isAzure" :class="copy.twoColumnGrid ? 'grid grid--two-col' : 'grid'">
         <label v-if="isGitHub">
           <span>Owner filters</span>
-          <input v-model="draft.ownerFilters" placeholder="my-org, my-user" maxlength="500" />
-          <small style="color: var(--muted); font-size: 12px">Comma-separated GitHub org or user names.</small>
+          <input
+            v-model="draft.ownerFilters"
+            placeholder="my-org, my-user"
+            maxlength="500"
+            title="Comma-separated GitHub organization or user names to include. Empty means every owner the token can see."
+          />
+          <small style="color: var(--muted); font-size: 12px"
+            >Comma-separated GitHub org or user names. Leave empty to include every owner.</small
+          >
         </label>
         <label v-else-if="isAzure">
           <span>Project filters</span>
@@ -182,23 +212,21 @@
           <small style="color: var(--muted); font-size: 12px">{{ copy.repositoryFiltersHint }}</small>
         </label>
       </div>
-      <label style="display: flex; align-items: center; gap: 8px">
-        <input v-model="draft.enabled" type="checkbox" style="width: auto; flex: none" :title="copy.enabledTitle" />
-        <span>Enable polling for this connection</span>
-      </label>
-      <p v-if="errorMessage" style="margin: 0; color: var(--danger)">{{ errorMessage }}</p>
+      <div
+        v-if="errorMessage"
+        class="connection-dialog__result connection-dialog__result--error"
+        role="alert"
+        data-testid="connection-test-error"
+      >
+        <strong><span aria-hidden="true">✕</span> {{ errorMessage }}</strong>
+      </div>
       <div
         v-if="verification"
-        style="
-          border: 1px solid var(--border);
-          border-radius: 6px;
-          padding: 12px;
-          background: rgba(var(--tint), 0.03);
-          display: grid;
-          gap: 6px;
-        "
+        class="connection-dialog__result connection-dialog__result--ok"
+        role="status"
+        data-testid="connection-test-ok"
       >
-        <strong>Connection verified</strong>
+        <strong><span aria-hidden="true">✓</span> Connection verified</strong>
         <template v-if="isGitLab">
           <small style="color: var(--muted)"
             >Authenticated as <strong>{{ gitlabInfo.login }}</strong>{{
@@ -371,7 +399,7 @@ const FORM_COPY: Record<ReviewProviderId, FormCopy> = {
       "Comma-separated list of repository names or ids inside the filtered projects. Empty = include every repo in the selected projects.",
     repositoryFiltersHint: "Optional repo ids or names.",
     enabledTitle:
-      "When unchecked, strIDEterm keeps the connection but stops polling it. Useful for temporarily silencing one connection without deleting its config.",
+      "When unchecked, strIDEterm keeps the connection and its settings but does not use it: no inbox refresh, no search, no New Branch and no agent tools through it. Useful for pausing one connection without deleting it.",
     cancelTitle: "Discard the changes you made and close the dialog.",
     testTitle:
       "Verify the URL, login and PAT against Azure DevOps and list the projects this connection can see. Does not save.",
@@ -380,8 +408,21 @@ const FORM_COPY: Record<ReviewProviderId, FormCopy> = {
   github: {
     twoColumnGrid: false,
     defaultHostUrl: "https://github.com",
+    labelTitle: "Name for this connection. Shown in the inbox header and in the connection pickers.",
+    pollSecondsTitle:
+      "How often (in seconds) strIDEterm refreshes the inbox for this connection. Lower is fresher but uses more of your GitHub rate limit; minimum 15 s, maximum 1 hour.",
+    reviewRootTitle:
+      "Local directory under which strIDEterm creates review worktrees, one folder per pull request. Leave empty for the default.",
+    browseTitle: "Pick a directory using the OS file picker.",
     repositoryFiltersPlaceholder: "owner/repo, owner/other-repo",
-    repositoryFiltersHint: "Optional owner/repo names.",
+    repositoryFiltersTitle:
+      "Comma-separated owner/repo names to include. Empty means every repository of the owners above.",
+    repositoryFiltersHint: "Optional owner/repo names. Leave empty to include every repository.",
+    enabledTitle:
+      "When unchecked, strIDEterm keeps the connection and its settings but does not use it: no inbox refresh, no search, no New Branch and no agent tools through it. Useful for pausing one connection without deleting it.",
+    cancelTitle: "Discard the changes you made and close the dialog.",
+    testTitle: "Verify the URL and token against GitHub and show who the token signs in as. Does not save.",
+    saveTitle: "Save this connection and (when enabled) start refreshing it on the configured interval.",
   },
   gitlab: { twoColumnGrid: false, defaultHostUrl: "https://gitlab.com" },
 };
@@ -494,3 +535,62 @@ const { busy, errorMessage, verification, browseReviewRoot, testConnection, hand
   providerLabel: providerLabel.value,
 });
 </script>
+
+<style scoped>
+.connection-dialog__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  cursor: pointer;
+}
+
+.connection-dialog__check input {
+  width: auto;
+  margin: 0;
+}
+
+.connection-dialog__check span {
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: inherit;
+}
+
+.connection-dialog__result {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.connection-dialog__result strong {
+  font-size: 13px;
+}
+
+.connection-dialog__result small {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.connection-dialog__result--ok {
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+
+.connection-dialog__result--ok > strong {
+  color: var(--success-fg);
+}
+
+.connection-dialog__result--error {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.connection-dialog__result--error > strong {
+  color: var(--danger-fg);
+}
+</style>

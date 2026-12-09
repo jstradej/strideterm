@@ -131,6 +131,9 @@ onMounted(() => {
 
   if (isElectron) {
     embed = document.createElement("webview");
+    if (props.tab.isolatedBrowserSession === true) {
+      embed.setAttribute("partition", `browser-tab-${props.tab.id}`);
+    }
     embed.setAttribute("src", isValidUrl.value ? homeUrl.value : "about:blank");
     embed.setAttribute("allowpopups", "");
     if (isDark) embed.setAttribute("webpreferences", "darkTheme=yes");

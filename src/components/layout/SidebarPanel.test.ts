@@ -3,7 +3,9 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import SidebarPanel from "./SidebarPanel.vue";
+import GitHubIssueDetailDialog from "../dialogs/GitHubIssueDetailDialog.vue";
 import { useAppStore } from "../../stores/app.js";
+import { useGitUiStore } from "../../stores/git-ui.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 import { apiKey } from "../../types/keys.js";
@@ -32,10 +34,315 @@ function makePayload(appStateOverrides: AnyApi = {}): StatePayload {
   } as AnyApi;
 }
 
+describe("SidebarPanel — linked GitHub pull request", () => {
+  it("shows a verified fork association only for the current root and tracking remote", async () => {
+    setActivePinia(createPinia());
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "win-test" } };
+    const store = useAppStore();
+    const origin = "https://ghe.example";
+    const link = {
+      rootPath: "/a",
+      repository: "acme/widgets",
+      connectionId: "gh",
+      origin,
+      number: 44,
+      sourceRepository: "contributor/widgets",
+      sourceBranch: "feature",
+      targetBranch: "main",
+      draft: true,
+      state: "open",
+      checks: { passed: 1, failed: 1, pending: 0, incomplete: true },
+    };
+    store.payload = {
+      ...makePayload({ workspaces: [{ ...BASE_WORKSPACES[0], githubPullRequestLinks: [link] }] }),
+      github: { connections: [{ id: "gh", hostUrl: origin, enabled: true }] },
+      git: {
+        workspaces: {
+          "ws-A": {
+            primaryRoot: "/a",
+            roots: {
+              "/a": {
+                rootPath: "/a",
+                available: true,
+                upstream: "fork/feature",
+                remotes: { fork: `${origin}/contributor/widgets.git`, upstream: `${origin}/acme/widgets.git` },
+              },
+              "/another": { rootPath: "/another", available: true, upstream: "fork/feature" },
+            },
+          },
+        },
+      },
+    } as AnyApi;
+    const sidebar = mount(SidebarPanel);
+    const href = `${origin}/acme/widgets/pull/44`;
+    const chip = sidebar.get(`a[href="${href}"]`);
+    expect(chip.text()).toContain("Draft");
+    expect(chip.text()).toContain("CI incomplete");
+    expect(chip.attributes("aria-label")).toContain("contributor/widgets:feature → acme/widgets:main");
+    expect(chip.attributes("aria-label")).toContain("1 failed");
+    expect(chip.attributes("aria-label")).toContain("Incomplete");
+
+    const payload = store.payload as AnyApi;
+    const setRoot = (activeRootPath: string) => {
+      store.payload = {
+        ...payload,
+        appState: {
+          ...payload.appState,
+          workspaces: [{ ...payload.appState.workspaces[0], activeRootPath }],
+        },
+      };
+    };
+    setRoot("/another");
+    await nextTick();
+    expect(sidebar.find(`a[href="${href}"]`).exists()).toBe(false);
+    setRoot("/a");
+    await nextTick();
+    expect(sidebar.find(`a[href="${href}"]`).exists()).toBe(true);
+
+    const snapshot = payload.git.workspaces["ws-A"].roots["/a"];
+    snapshot.upstream = "fork/other";
+    store.payload = { ...payload };
+    await nextTick();
+    expect(sidebar.find(`a[href="${href}"]`).exists()).toBe(false);
+    snapshot.upstream = "fork/feature";
+    store.payload = { ...payload, github: { connections: [{ id: "gh", hostUrl: "https://other.example" }] } };
+    await nextTick();
+    expect(sidebar.find(`a[href="${href}"]`).exists()).toBe(false);
+
+    const remotePayload = {
+      ...payload,
+      git: {},
+      remoteClient: { profileId: "default", activeWorkspaceId: "ws-A" },
+      gitSummaries: { "ws-A": { available: true, verifiedGitHubPullRequestRoots: ["/a"] } },
+    };
+    store.isRemoteTransport = true;
+    store.payload = remotePayload;
+    await nextTick();
+    expect(sidebar.find(`a[href="${href}"]`).exists()).toBe(true);
+    store.payload = {
+      ...remotePayload,
+      github: { connections: [{ id: "gh", hostUrl: origin, enabled: true, accessDenied: true }] },
+    };
+    await nextTick();
+    expect(sidebar.find(`a[href="${href}"]`).exists()).toBe(false);
+    store.payload = { ...remotePayload, gitSummaries: { "ws-A": { available: true } } };
+    await nextTick();
+    expect(sidebar.find(`a[href="${href}"]`).exists()).toBe(false);
+    sidebar.unmount();
+  });
+});
+
+describe("SidebarPanel — linked GitHub issue detail", () => {
+  const origin = "https://ghe.example";
+  const issueRef = { connectionId: "gh", issueId: "67", repository: "acme/widgets", number: 44, origin };
+  const url = `${origin}/acme/widgets/issues/44`;
+  const connection = { id: "gh", hostUrl: origin, enabled: true };
+  const detail = {
+    connectionId: "gh",
+    id: "67",
+    repository: "acme/widgets",
+    number: 44,
+    title: "Handle expired sessions",
+    state: "open",
+    url,
+    body: "Reproduce after session expiry",
+  };
+  function setup() {
+    setActivePinia(createPinia());
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "win-test" } };
+    const store = useAppStore();
+    store.payload = {
+      ...makePayload({
+        workspaces: [
+          {
+            ...BASE_WORKSPACES[0],
+            githubWorkItems: [{ ref: issueRef, summary: "Handle expired sessions", status: "open" }],
+          },
+        ],
+      }),
+      github: { connections: [{ ...connection }] },
+    } as AnyApi;
+    const searchGitHubIssues = vi.fn<(request: unknown, signal?: AbortSignal) => Promise<unknown>>();
+    vi.spyOn(store, "getApi").mockReturnValue({ searchGitHubIssues } as AnyApi);
+    return { store, searchGitHubIssues };
+  }
+
+  it("opens a read-only detail with a browser link using the linked account and exact URL", async () => {
+    const { store, searchGitHubIssues } = setup();
+    searchGitHubIssues.mockResolvedValue({ exact: true, issues: [detail] });
+    const sidebar = mount(SidebarPanel);
+    const chip = sidebar.get('[aria-label="Linked GitHub issues"] a');
+    await chip.trigger("click", { ctrlKey: true });
+    expect(store.overlay).toBeFalsy();
+    await chip.trigger("click");
+    expect(store.overlay).toBe("GitHubIssueDetailDialog");
+    expect(store.overlayProps).toEqual({ workspaceId: "ws-A", issueRef });
+    const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
+    await flushPromises();
+    expect(searchGitHubIssues).toHaveBeenCalledWith(
+      {
+        connectionId: "gh",
+        query: url,
+        expectedIssueId: issueRef.issueId,
+        includeBody: true,
+      },
+      expect.any(AbortSignal),
+    );
+    expect(dialog.get("h2").text()).toBe(detail.title);
+    expect(dialog.get("pre").text()).toBe(detail.body);
+    expect(dialog.get("a").attributes("href")).toBe(url);
+    dialog.unmount();
+    sidebar.unmount();
+  });
+
+  it("opens the development composer from the verified linked issue on desktop", async () => {
+    const { store, searchGitHubIssues } = setup();
+    searchGitHubIssues.mockResolvedValue({ exact: true, issues: [detail] });
+    const githubQuickFixCreate = vi.fn();
+    vi.mocked(store.getApi).mockReturnValue({ searchGitHubIssues, githubQuickFixCreate } as AnyApi);
+    const openDevelopment = vi.spyOn(store, "openGitHubIssueDevelopment").mockImplementation(() => {});
+    const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
+    const startButton = () => dialog.findAll("button").find((button) => button.text() === "Start development");
+    expect(startButton()).toBeUndefined();
+    await flushPromises();
+
+    await startButton()!.trigger("click");
+    expect(openDevelopment).toHaveBeenCalledExactlyOnceWith(detail);
+    expect(githubQuickFixCreate).not.toHaveBeenCalled();
+
+    store.payload = {
+      ...store.payload!,
+      github: { ...store.payload!.github, connections: [{ ...connection, accessDenied: true }] },
+    } as AnyApi;
+    await nextTick();
+    expect(startButton()).toBeUndefined();
+    dialog.unmount();
+  });
+
+  it("discards a late response when the linked connection changes server", async () => {
+    const { store, searchGitHubIssues } = setup();
+    let finish!: (value: unknown) => void;
+    searchGitHubIssues.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
+    store.payload = {
+      ...store.payload!,
+      github: { ...store.payload!.github, connections: [{ ...connection, hostUrl: "https://other.example" }] },
+    } as AnyApi;
+    await nextTick();
+    finish({ exact: true, issues: [detail] });
+    await flushPromises();
+    expect(dialog.text()).toContain("different GitHub server");
+    expect(dialog.text()).not.toContain(detail.body);
+    expect(dialog.find("a").exists()).toBe(false);
+    dialog.unmount();
+  });
+
+  it("reopens the issue against the new connection revision and aborts the old read", async () => {
+    const { store, searchGitHubIssues } = setup();
+    let finishOldRead!: (value: unknown) => void;
+    searchGitHubIssues
+      .mockReturnValueOnce(new Promise((resolve) => (finishOldRead = resolve)))
+      .mockResolvedValueOnce({ exact: true, issues: [{ ...detail, body: "Current detail" }] });
+    const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
+    const previousSignal = searchGitHubIssues.mock.calls[0][1] as AbortSignal;
+    store.payload = {
+      ...store.payload!,
+      github: { ...store.payload!.github, connections: [{ ...connection, connectionScopeRevision: 2 }] },
+    } as AnyApi;
+    await flushPromises();
+    expect(previousSignal.aborted).toBe(true);
+    finishOldRead({ exact: true, issues: [detail] });
+    await flushPromises();
+    expect(dialog.get("pre").text()).toBe("Current detail");
+    dialog.unmount();
+  });
+
+  it("shows a load failure as a warning with Retry and logs it", async () => {
+    const { searchGitHubIssues } = setup();
+    searchGitHubIssues
+      .mockRejectedValueOnce(new Error("GitHub request failed (403): Rate limited (secondary limit)."))
+      .mockResolvedValueOnce({ exact: true, issues: [detail] });
+    const logRenderer = vi.fn();
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "win-test" }, logRenderer };
+    const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
+    await flushPromises();
+    const callout = dialog.get('[data-testid="github-failure-callout"]');
+    expect(callout.text()).toContain("temporarily limiting requests");
+    expect(callout.text()).not.toContain("GitHub request failed (403)");
+    expect(logRenderer).toHaveBeenCalledWith(
+      "warn",
+      "[github-issue] linked issue could not be loaded",
+      expect.objectContaining({ number: issueRef.number }),
+    );
+    await dialog
+      .findAll("button")
+      .find((button) => button.text() === "Retry")!
+      .trigger("click");
+    await flushPromises();
+    expect(searchGitHubIssues).toHaveBeenCalledTimes(2);
+    expect(dialog.get("h2").text()).toBe(detail.title);
+    dialog.unmount();
+  });
+
+  it("names the connection when it is turned off, not the link", async () => {
+    const { store, searchGitHubIssues } = setup();
+    store.payload = {
+      ...store.payload!,
+      github: { ...store.payload!.github, connections: [{ ...connection, enabled: false }] },
+    } as AnyApi;
+    const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
+    await flushPromises();
+    expect(dialog.text()).toContain("turned off or lost access");
+    expect(dialog.text()).toContain("Settings → Connections");
+    expect(searchGitHubIssues).not.toHaveBeenCalled();
+    dialog.unmount();
+  });
+
+  it("rejects an exact lookup result for a different issue ID", async () => {
+    const { searchGitHubIssues } = setup();
+    searchGitHubIssues.mockResolvedValue({ exact: true, issues: [{ ...detail, id: "other" }] });
+    const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
+    await flushPromises();
+    expect(dialog.text()).toContain("GitHub did not return this issue");
+    expect(dialog.find("pre").exists()).toBe(false);
+    dialog.unmount();
+  });
+});
+
 describe("SidebarPanel — ghost rendering for grid workspaces", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     (window as AnyApi).strideterm = { startupFlags: { windowId: "win-test" } };
+  });
+
+  it("opens the selected workspace's Checks view from its failed status", async () => {
+    const store = useAppStore();
+    const payload = makePayload({
+      workspaces: [
+        { ...BASE_WORKSPACES[0], review: { provider: "github", prKey: "gh:pr1" } },
+        ...BASE_WORKSPACES.slice(1),
+      ],
+    });
+    store.payload = {
+      ...payload,
+      github: { pullRequests: { "gh:pr1": { checks: { failedCount: 1 } } } },
+    } as AnyApi;
+    const activateWorkspace = vi.spyOn(store, "activateWorkspace").mockResolvedValue();
+    const activateView = vi.spyOn(store, "activateView").mockResolvedValue();
+    const wrapper = mount(SidebarPanel);
+
+    await wrapper
+      .get('[data-workspace-id="ws-A"] button[aria-label="Open failed pull request checks"]')
+      .trigger("click");
+    await flushPromises();
+
+    expect(activateWorkspace).toHaveBeenCalledExactlyOnceWith("ws-A");
+    expect(activateView).toHaveBeenCalledExactlyOnceWith("review:ws-A");
+    expect(useGitUiStore().get("ws-A").activeReviewTab).toBe("pipelines");
   });
 
   it("opens the profile-owned Jira inbox workspace from the sidebar shortcut", async () => {
@@ -628,6 +935,40 @@ describe("SidebarPanel — detach from PR review menu entry", () => {
 
     wrapper.unmount();
   });
+});
+
+it("previews a GitHub worktree and sends its confirmation only after approval", async () => {
+  setActivePinia(createPinia());
+  const cleanup = vi.fn().mockResolvedValue({ path: "/reviews/pr-42", confirmation: "verified-preview" });
+  (window as AnyApi).strideterm = { startupFlags: { windowId: "win-test" }, cleanupGitHubReviewWorktree: cleanup };
+  const store = useAppStore();
+  vi.spyOn(store, "getApi").mockReturnValue({ ...store.getApi(), cleanupGitHubReviewWorktree: cleanup });
+  store.payload = makePayload({
+    workspaces: [
+      {
+        ...BASE_WORKSPACES[0],
+        review: { provider: "github", prKey: "gh:acme/web:42", checkout: { mode: "managed-worktree" } },
+      },
+      BASE_WORKSPACES[1],
+    ],
+  });
+  const confirm = vi.spyOn(store, "confirmInApp").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const wrapper = mount(SidebarPanel, { attachTo: document.body });
+  const invoke = async () => {
+    await wrapper.find('[data-workspace-id="ws-A"] .workspace-card__action--menu').trigger("click");
+    const button = [...document.querySelectorAll(".context-menu .context-menu__item")].find((item) =>
+      item.textContent?.includes("Clean up closed GitHub review"),
+    ) as HTMLElement;
+    button.click();
+    await flushPromises();
+  };
+
+  await invoke();
+  expect(cleanup.mock.calls).toEqual([["ws-A"]]);
+  expect(confirm.mock.calls[0][0]).toMatchObject({ message: expect.stringContaining("/reviews/pr-42"), danger: true });
+  await invoke();
+  expect(cleanup.mock.calls).toEqual([["ws-A"], ["ws-A"], ["ws-A", "verified-preview"]]);
+  wrapper.unmount();
 });
 
 describe("SidebarPanel — Azure closed PR cleanup", () => {

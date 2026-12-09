@@ -256,3 +256,49 @@ describe("WorkspaceCard — last-activity timestamp", () => {
     wrapper.unmount();
   });
 });
+
+test("opens a linked GitHub issue only on the current connection host", () => {
+  const origin = "https://ghe.example";
+  const item = {
+    ref: { origin, connectionId: "gh", issueId: "100", repository: "acme/widgets", number: 44 },
+    summary: "Handle expired sessions",
+    status: "open" as const,
+  };
+  const show = (host: string) =>
+    mount(WorkspaceCard, {
+      props: { workspace: { ...props().workspace, githubWorkItems: [item] }, githubHosts: new Map([["gh", host]]) },
+    });
+  const current = show(origin);
+  expect(current.get('[aria-label="Linked GitHub issues"] a').attributes("href")).toBe(
+    "https://ghe.example/acme/widgets/issues/44",
+  );
+  current.unmount();
+
+  const reconnected = show("https://other.example");
+  expect(reconnected.find('[aria-label="Linked GitHub issues"] a').exists()).toBe(false);
+  expect(reconnected.get('[aria-label="Linked GitHub issues"]').text()).toContain("acme/widgets#44");
+  reconnected.unmount();
+});
+
+test("labels the source PR and links it only through a matching GitHub host", () => {
+  const origin = "https://ghe.example";
+  const show = (host: string) =>
+    mount(WorkspaceCard, {
+      props: {
+        workspace: {
+          ...props().workspace,
+          githubPullRequestSource: { origin, connectionId: "gh", repository: "acme/widgets", number: 44 },
+        },
+        githubHosts: new Map([["gh", host]]),
+      },
+    });
+  const selector = '[aria-label="Source pull request"]';
+  const wrapper = show(origin);
+  expect(wrapper.get(selector).attributes("href")).toBe("https://ghe.example/acme/widgets/pull/44");
+  wrapper.unmount();
+
+  const reconnected = show("https://other.example");
+  expect(reconnected.get(selector).attributes("href")).toBeUndefined();
+  expect(reconnected.get(selector).text()).toContain("acme/widgets#44");
+  reconnected.unmount();
+});

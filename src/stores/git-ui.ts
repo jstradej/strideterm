@@ -7,6 +7,7 @@ import type { ReviewProviderId } from "../../electron/shared/review-providers.js
 import { rlog } from "../lib/renderer-log.js";
 import { userFacingMessage } from "../lib/error-message.js";
 import { isManagedReviewBranch, sourceBranchName } from "../../electron/shared/review-source-identity.js";
+import type { GitHubForkTarget } from "../../electron/shared/github-repository-remote.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GitSnapshot = Record<string, any>;
@@ -2320,6 +2321,9 @@ export const useGitUiStore = defineStore("git-ui", () => {
       connectionId,
       isDraft = false,
       targetProjectId,
+      expectedGitHubRepositoryUrl,
+      githubForkTarget,
+      stackBaseConfirmation,
     }: {
       title: string;
       description: string;
@@ -2329,41 +2333,74 @@ export const useGitUiStore = defineStore("git-ui", () => {
       isDraft?: boolean;
       /** GitLab fork: the project the merge request targets; absent = the project of the remote. */
       targetProjectId?: string;
+      /** GitHub only: the repository the pull request must be created in (refuses when the remote moved). */
+      expectedGitHubRepositoryUrl?: string;
+      /** GitHub only: create the pull request from a fork. */
+      githubForkTarget?: GitHubForkTarget;
+      /** GitHub only: confirmation for a pull request stacked on another branch. */
+      stackBaseConfirmation?: string;
     },
   ): Promise<unknown> {
     const rootPath = getActiveRoot(workspaceId);
     // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
     const method = PROVIDER_PR_METHODS[provider].create;
-    return runGitAction(workspaceId, "create-pr", () =>
-      (_api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method]!({
+    const request = {
+      workspaceId,
+      title,
+      description,
+      sourceBranch,
+      targetBranch,
+      connectionId,
+      isDraft,
+      ...(targetProjectId ? { targetProjectId } : {}),
+      rootPath,
+    };
+    const call = (_api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method]!;
+    if (provider === "github") {
+      return runGitAction(
         workspaceId,
-        title,
-        description,
-        sourceBranch,
-        targetBranch,
-        connectionId,
-        isDraft,
-        ...(targetProjectId ? { targetProjectId } : {}),
-        rootPath,
-      }),
-    );
+        "create-pr",
+        async () => {
+          const response = (await call({
+            ...request,
+            ...(expectedGitHubRepositoryUrl && { expectedGitHubRepositoryUrl }),
+            ...(githubForkTarget && { githubForkTarget }),
+            ...(stackBaseConfirmation && { stackBaseConfirmation }),
+          })) as {
+            result:
+              | { ok: false; summary: string; url: string; operationId: string }
+              | { ok?: true; pullRequestNumber: number; url: string; title: string };
+            payload: StatePayload;
+          };
+          if (response.result.ok === false) return response;
+          return {
+            ...response,
+            result: { ...response.result, ok: true, pullRequestId: response.result.pullRequestNumber },
+          };
+        },
+        { rootPath, requireRefreshBeforeRetry: true },
+      );
+    }
+    return runGitAction(workspaceId, "create-pr", () => call(request));
   }
 
   async function listRemoteBranches(workspaceId: string, provider: ReviewProviderId): Promise<void> {
     const ui = ensure(workspaceId);
     ui.remoteBranchesLoading = true;
+    const rootPath = getActiveRoot(workspaceId);
     try {
-      const rootPath = getActiveRoot(workspaceId);
       // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
       const method = PROVIDER_PR_METHODS[provider].listBranches;
       const result = (await (_api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method]!({
         workspaceId,
         rootPath,
-      })) as { branches?: unknown[]; targetProjects?: { id: string; label: string }[] } | undefined;
+      })) as { branches?: string[]; targetProjects?: { id: string; label: string }[] } | undefined;
+      if (rootPath !== getActiveRoot(workspaceId)) return;
       ui.remoteBranches = result?.branches || [];
       ui.remoteTargetProjects = Array.isArray(result?.targetProjects) ? result.targetProjects : [];
       ui.remoteBranchesError = "";
     } catch (error) {
+      if (rootPath !== getActiveRoot(workspaceId)) return;
       ui.remoteBranches = [];
       ui.remoteTargetProjects = [];
       ui.remoteBranchesError = userFacingMessage(error, "Failed to load remote branches.");
@@ -2427,17 +2464,25 @@ export const useGitUiStore = defineStore("git-ui", () => {
     ensure(workspaceId).agentSubTab = subtab || "prompts";
   }
 
+  function reviewClearFileDiff(workspaceId: string): void {
+    const ui = ensure(workspaceId);
+    nextReadGeneration(`${workspaceId}:review-file-diff`);
+    ui.reviewSelectedFile = "";
+    ui.reviewFileDiffPreview = undefined;
+  }
+
   async function reviewSelectFileDiff(workspaceId: string, filePath: string, baseBranch?: string): Promise<void> {
     if (!workspaceId || !filePath) return;
+    const requestKey = `${workspaceId}:review-file-diff`;
+    const requestId = nextReadGeneration(requestKey);
     const { useAppStore } = await import("./app.js");
+    if (requestId !== readGeneration.get(requestKey)) return;
     const appStore = useAppStore();
     const rootPath = getActiveRoot(workspaceId);
     const snapshot = appStore.getGitSnapshot(workspaceId, rootPath) as GitSnapshot | null;
     const resolvedBase = baseBranch || snapshot?.baseBranch || snapshot?.compareWithBase?.baseBranch || "";
     const ui = ensure(workspaceId);
     ui.reviewSelectedFile = filePath;
-    const requestKey = `${workspaceId}:review-file-diff`;
-    const requestId = nextReadGeneration(requestKey);
     await loadDiffPreview(
       ui,
       requestId,
@@ -2783,6 +2828,7 @@ export const useGitUiStore = defineStore("git-ui", () => {
     reviewSetCommentSearch,
     reviewSetAgentSubtab,
     reviewSelectFileDiff,
+    reviewClearFileDiff,
     // Conflict resolution dialog
     openConflictDialog,
     closeConflictDialog,

@@ -371,6 +371,57 @@ describe("review PR actions through the real review Git HTTP broker", () => {
     expect(h.operationsFinished.map((event) => (event as { kind?: string }).kind)).toContain("review-pr-action");
   });
 
+  test.each([true, false])(
+    "preserves the receipt correlation only for the opted-in confirmation (%s)",
+    async (optIn) => {
+      const h = await createHarness();
+      const grant = h.mintGrant();
+      const response = await h.call(grant.capability, {
+        operation: "pr-action-propose",
+        action: "approve",
+        idempotencyKey: "approval-with-receipt",
+        waitMs: 2_000,
+      });
+      const proposal = proposalOf(response);
+      const reviewReceiptRequestId = "2cbe0a91-31cc-4752-bbf5-f04de7bdb5be";
+      const githubReviewReceipt = { accountId: "7", commitSha: "a".repeat(40) };
+      h.manager.executePullRequestAction.mockImplementation(async ({ prKey, action }) => ({
+        provider: "github",
+        prKey,
+        action,
+        status: "completed",
+        message: "GitHub confirmed approval.",
+        githubReviewReceipt,
+      }));
+      const first = await h.actionService.confirm(
+        {
+          proposalId: proposal.proposalId,
+          approved: true,
+          ...(optIn && { includeReviewReceipt: true, reviewReceiptRequestId }),
+        },
+        PROFILE_A,
+        "desktop-window-a",
+      );
+      const retry = await h.actionService.confirm(
+        {
+          proposalId: proposal.proposalId,
+          approved: true,
+          includeReviewReceipt: true,
+          reviewReceiptRequestId: "9ef9a030-8b10-443f-8fd3-48d0f71191d3",
+        },
+        PROFILE_A,
+        "desktop-window-a",
+      );
+      expect(first.operationId).toBe(retry.operationId);
+      await waitForOperation(h.operations, first.operationId!, PROFILE_A);
+      const saved = h.operations.get(first.operationId!, PROFILE_A);
+      expect(h.manager.executePullRequestAction).toHaveBeenCalledOnce();
+      expect(saved?.result?.githubReviewReceipt).toEqual(
+        optIn ? { ...githubReviewReceipt, requestId: reviewReceiptRequestId } : undefined,
+      );
+    },
+  );
+
   test("retries with one proposal idempotency key create one proposal and repeated app confirmation mutates once", async () => {
     const h = await createHarness();
     const grant = h.mintGrant();

@@ -94,6 +94,8 @@ export interface ReviewProviderInfo {
     hasServerRepoSearch: boolean;
     /** The inbox workspace offers "delete closed PR workspaces" (needs a backend adapter for the provider). */
     hasClosedPrCleanup: boolean;
+    /** The inbox has a "Waiting on me" tab (PRs where the user's review or reply is pending). */
+    hasWaitingOnMe: boolean;
   };
 }
 
@@ -135,6 +137,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
       hasOpenThreadCount: true,
       hasServerRepoSearch: false,
       hasClosedPrCleanup: true,
+      hasWaitingOnMe: true,
     },
   },
   github: {
@@ -174,6 +177,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
       hasOpenThreadCount: false,
       hasServerRepoSearch: false,
       hasClosedPrCleanup: false,
+      hasWaitingOnMe: true,
     },
   },
   gitlab: {
@@ -213,6 +217,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
       hasOpenThreadCount: true,
       hasServerRepoSearch: true,
       hasClosedPrCleanup: true,
+      hasWaitingOnMe: false,
     },
   },
 };

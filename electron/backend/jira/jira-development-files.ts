@@ -1,6 +1,7 @@
-import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
+import { lstat, open, unlink } from "node:fs/promises";
 import path from "node:path";
 import { jiraDevelopmentRelativeDir } from "../../shared/jira-development.js";
+import { ensureRealDirectory } from "../local-context-directory.js";
 import type { JiraAttachment, JiraComment, JiraIssue } from "./jira-manager.js";
 
 /** One attachment beyond this is listed, not downloaded; Jira's own download cap is the same. */
@@ -28,34 +29,6 @@ export function safeFileName(value: string): string {
     .replace(/[. ]+$/u, "");
   if (!cleaned) return "attachment";
   return WINDOWS_RESERVED_STEM.test(cleaned.split(".")[0]) ? `_${cleaned}` : cleaned;
-}
-
-function isInside(base: string, target: string): boolean {
-  const relative = path.relative(base, target);
-  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-}
-
-/**
- * Creates `segments` under `root` one at a time, refusing a symlink or junction on the way and any directory whose
- * real path leaves the real root, so a link planted in the checkout cannot redirect the writes elsewhere.
- */
-async function ensureRealDirectory(root: string, segments: string[]): Promise<string> {
-  const base = await realpath(root);
-  let current = base;
-  for (const segment of segments) {
-    const child = path.join(current, segment);
-    await mkdir(child).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "EEXIST") throw error;
-    });
-    const info = await lstat(child);
-    if (info.isSymbolicLink() || !info.isDirectory())
-      throw new Error(`Refusing to write the Jira issue files: ${segment} in the checkout is a link or not a folder.`);
-    const resolved = await realpath(child);
-    if (!isInside(base, resolved))
-      throw new Error("Refusing to write the Jira issue files: the folder resolves outside the checkout.");
-    current = resolved;
-  }
-  return current;
 }
 
 /** Replaces a file this writer owns without following a link: a regular file is removed first, a link refused. */
@@ -113,7 +86,7 @@ export async function writeJiraIssueFiles({
   maxTotalBytes?: number;
 }): Promise<WrittenJiraIssue> {
   const relativeDir = jiraDevelopmentRelativeDir(issue.ref.issueKey);
-  const dir = await ensureRealDirectory(root, relativeDir.split("/"));
+  const dir = await ensureRealDirectory(root, relativeDir.split("/"), "the Jira issue files");
   let attachmentsDir = "";
 
   const attachmentLines: string[] = [];
@@ -141,7 +114,7 @@ export async function writeJiraIssueFiles({
       attachmentLines.push(`- ${describe} — not downloaded: ${reason}`);
       continue;
     }
-    attachmentsDir ||= await ensureRealDirectory(dir, ["attachments"]);
+    attachmentsDir ||= await ensureRealDirectory(dir, ["attachments"], "the Jira issue files");
     await writeOwnedFile(path.join(attachmentsDir, name), bytes);
     total += bytes.byteLength;
     downloaded += 1;

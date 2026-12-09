@@ -1,12 +1,19 @@
 import type { GitLabDraftAnchor } from "./gitlab-types.js";
 
+/**
+ * What a GitHub inline draft that cannot be published as anchored tells the user to do. The review comments tab
+ * recognises a publish error by this phrase to offer "Post as general comment", so every anchor error uses it.
+ */
+export const GITHUB_DRAFT_ANCHOR_HINT = "Use Move anchor on this draft before publishing.";
+export const GITHUB_DRAFTS_ANCHOR_HINT = "Use Move anchor on each of these drafts before publishing.";
+
 /** Why a queued inline comment must not be published, or null when its anchor still holds. */
 export function staleAnchorError(
   comment: { anchorStale?: boolean; filePath?: string; lineNumber?: number } | null | undefined,
 ): string | null {
   if (comment?.anchorStale !== true) return null;
   const location = `${comment.filePath || ""}${comment.lineNumber ? `:${comment.lineNumber}` : ""}`;
-  return `The inline anchor ${location} is stale after a history rewrite. Delete this comment and add it again on the current code, then publish.`;
+  return `The inline anchor ${location} is stale after a history rewrite. Move its anchor (GitHub) or add the comment again on the current code, then publish.`;
 }
 
 /** Version of the GitLab inline-draft anchor (`GitLabDraftAnchor.v`). A binary that does not know it must not send the draft. */

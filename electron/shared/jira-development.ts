@@ -34,6 +34,8 @@ export const startJiraDevelopmentSchema = z
           remoteUrl: z.string().max(2000).optional(),
           baseBranch: branch,
           newBranchName: branch,
+          /** Start the first commit of an empty repository; needs `baseBranch === newBranchName`. */
+          initialCommit: z.literal(true).optional(),
         })
         .strict(),
       z
@@ -45,6 +47,8 @@ export const startJiraDevelopmentSchema = z
           remoteUrl: z.string().max(2000).optional(),
           baseBranch: branch,
           newBranchName: branch,
+          /** Start the first commit of an empty repository; needs `baseBranch === newBranchName`. */
+          initialCommit: z.literal(true).optional(),
         })
         .strict(),
       z
@@ -61,6 +65,8 @@ export const startJiraDevelopmentSchema = z
           remoteUrl: z.string().max(2000).optional(),
           baseBranch: branch,
           newBranchName: branch,
+          /** Start the first commit of an empty repository; needs `baseBranch === newBranchName`. */
+          initialCommit: z.literal(true).optional(),
         })
         .strict(),
     ]),

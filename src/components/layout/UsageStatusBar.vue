@@ -8,7 +8,7 @@
     @blur="focusedProvider = ''"
   >
     <UsageStatusTooltip legend :now="now" class="usage-status-bar__label">
-      Usage<Spinner v-if="loading && displayRows.length" label="" />
+      Usage<span class="usage-status-bar__spinner-slot"><Spinner v-if="loading && displayRows.length" label="" /></span>
     </UsageStatusTooltip>
     <span v-if="displayRows.length" class="usage-status-bar__providers">
       <UsageStatusTooltip
@@ -277,6 +277,12 @@ const accessibleSummary = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+/* The spinner's place is always kept, so the readings beside it do not shift when a refresh starts and ends. */
+.usage-status-bar__spinner-slot {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
 }
 .usage-status-bar__providers,
 .usage-status-bar__provider,

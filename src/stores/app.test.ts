@@ -1864,6 +1864,46 @@ describe("handleBroadcastPayload — remote revision gate (bootstrap→WS handof
     });
   }
 
+  it("hides stale GitHub inbox rows and PR details before the remote cache refreshes", async () => {
+    const account = { id: "gh", connectionScopeRevision: 1 };
+    const entry = { prKey: "gh:acme/web:42", connectionId: account.id, title: "PR" };
+    const github = {
+      connections: [account],
+      pullRequests: { [entry.prKey]: entry },
+    };
+    const initial = { ...remotePayload(1, "v1"), github };
+    const transport = {
+      ...makeRemoteTransport(initial),
+      fetchResourceDetail: vi.fn(async (resource: string) => ({
+        resource,
+        revision: "initial",
+        data:
+          resource === "github-inbox"
+            ? { connections: [account], inbox: { myPullRequests: [entry] } }
+            : { ...entry, connectionScopeRevision: 1 },
+      })),
+    };
+    const store = useAppStore();
+    store.init(transport as AnyApi);
+    await flushPromises();
+    const cache = useRemoteDetailsStore();
+    const key = `github-pr:${entry.prKey}`;
+    await cache.fetchDetail(key);
+    await cache.fetchDetail("github-inbox");
+    expect(store.providerPrDetail("github", entry.prKey)).toMatchObject(entry);
+    expect(store.providerState("github").inbox.myPullRequests).toEqual([entry]);
+
+    transport._push({
+      ...initial,
+      coreRevision: 2,
+      github: { ...github, connections: [{ ...account, connectionScopeRevision: 2 }] },
+    });
+    await nextTick();
+    expect(store.providerState("github").connections[0].connectionScopeRevision).toBe(2);
+    expect(store.providerState("github").inbox.myPullRequests).toEqual([]);
+    expect(store.providerPrDetail("github", entry.prKey)).toBeNull();
+  });
+
   it("applies only strictly-newer coreRevisions; drops stale/out-of-order snapshots", async () => {
     const initial = remotePayload(5, "v5");
     const transport = makeRemoteTransport(initial);

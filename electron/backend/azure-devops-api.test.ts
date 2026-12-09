@@ -202,6 +202,24 @@ describe("Azure DevOps API - ETag caching", () => {
     expect(result2.value).toHaveLength(1);
   });
 
+  test("does not reuse validators across credentials on the same Azure URL", async () => {
+    const fetchImpl = createMockFetch([
+      { status: 200, body: { value: ["first"] }, headers: { etag: '"first"' } },
+      { status: 200, body: { value: ["second"] } },
+      { status: 304, body: null },
+    ]);
+    const api = createAzureApi(fetchImpl as unknown as typeof fetch);
+    const url = "https://dev.azure.com/org/_apis/projects";
+    const first = { login: "same-login", token: "first" };
+
+    await expect(api.requestJson(url, first)).resolves.toEqual({ value: ["first"] });
+    await expect(api.requestJson(url, { ...first, token: "second" })).resolves.toEqual({ value: ["second"] });
+    await expect(api.requestJson(url, first)).resolves.toEqual({ value: ["first"] });
+
+    expect(new Headers((fetchImpl.mock.calls[1][1] as RequestInit).headers).has("If-None-Match")).toBe(false);
+    expect(new Headers((fetchImpl.mock.calls[2][1] as RequestInit).headers).get("If-None-Match")).toBe('"first"');
+  });
+
   test("does not send If-None-Match for POST requests", async () => {
     const fetchImpl = createMockFetch([
       {

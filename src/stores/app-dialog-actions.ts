@@ -1,6 +1,24 @@
 import { cloneWorkspace } from "../workspace-state.js";
 import type { Ref, ShallowRef } from "vue";
-import type { StatePayload } from "../../electron/shared/types/state.js";
+import {
+  canLinkGitHubWorkItem,
+  gitHubWorkItemOrigin,
+  gitHubWorkItemUrl,
+  type GitHubWorkItem,
+} from "../../electron/shared/github-work-item.js";
+import type { GitHubPullRequestLookup } from "../../electron/shared/github-pr-lookup.js";
+import type { GitHubIssue } from "../../electron/shared/github-issue.js";
+import {
+  gitHubDevelopmentPullRequestSchema,
+  sameGitHubDevelopmentPullRequest,
+} from "../../electron/shared/github-workspace-pr.js";
+import {
+  gitHubProjectDraftIdentitySchema,
+  sameGitHubProjectDraft,
+  type GitHubProjectDraftIdentity,
+  type SavedGitHubProject,
+} from "../../electron/shared/github-project.js";
+import type { StatePayload, WorkspaceState } from "../../electron/shared/types/state.js";
 import type { Transport, CallableTransport } from "../transport.js";
 import type { ConnectionDraft } from "./app-api-actions.js";
 import type { StartReviewAgentPreparation } from "../../electron/backend/ipc-schemas.js";
@@ -50,6 +68,7 @@ interface DialogActionsCtx {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getPanelByViewId: (viewId: string, workspace?: any) => any;
   createWorktree: (workspaceId: string, name: string, rootPath?: string) => Promise<void>;
+  activateWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspaceGroup: (input: { name: string; icon: string; color: string }) => Promise<string>;
   setWorkspaceGroup: (workspaceId: string, groupId: string) => Promise<void>;
   quickAddTemplateTab: (
@@ -192,6 +211,12 @@ interface QuickFixWizardConfig {
   dialogProvider: ReviewWorkspaceKind;
   openConnectionDialog: (connectionId?: string) => void;
 }
+type GitHubProjectDraftDevelopment = GitHubProjectDraftIdentity & { viewId?: string; title: string };
+
+interface GitHubDevelopmentWorkspaceOptions {
+  getLinkedWorkspaces: () => Array<{ id: string; name: string }>;
+  openLinkedWorkspace: (workspaceId: string) => Promise<void>;
+}
 
 export function makeOpenQuickFixWizard(
   ctx: Pick<DialogActionsCtx, "payload" | "activeViewId" | "splitGroup" | "adoptPayload">,
@@ -200,7 +225,12 @@ export function makeOpenQuickFixWizard(
   currentProfileId: () => string,
   config: QuickFixWizardConfig,
 ) {
-  return function openProviderQuickFixWizard(): void {
+  return function openProviderQuickFixWizard(
+    gitHubIssue?: GitHubWorkItem,
+    workspaceOptions?: GitHubDevelopmentWorkspaceOptions,
+    gitHubPullRequest?: GitHubPullRequestLookup & { connectionId: string },
+    gitHubProjectDraft?: GitHubProjectDraftDevelopment,
+  ): void {
     const settings = (ctx.payload.value?.appState?.settings as AnyApi)?.integrations?.[config.settingsKey] || {};
     // Scope to this window's profile — the raw settings list aggregates
     // connections across every profile, and the wizard's QuickFix create
@@ -219,6 +249,14 @@ export function makeOpenQuickFixWizard(
     openDialog("QuickFixWizardDialog", {
       provider: config.dialogProvider,
       connections,
+      ...(config.dialogProvider === "github" && workspaceOptions),
+      ...(config.dialogProvider === "github" &&
+        gitHubIssue && {
+          gitHubIssue,
+          agentTemplates: ctx.payload.value?.appState?.tabTemplates,
+        }),
+      ...(config.dialogProvider === "github" && gitHubPullRequest && { gitHubPullRequest }),
+      ...(config.dialogProvider === "github" && gitHubProjectDraft && { gitHubProjectDraft }),
       onCancel: closeDialog,
       onCreate: (result: AnyApi) => {
         closeDialog();
@@ -980,6 +1018,108 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openConnectionDialog: openGitLabConnectionDialog,
   });
 
+  function linkedGitHubDevelopmentWorkspaces(
+    { connectionId, origin }: { connectionId: string; origin: string },
+    matches: (_workspace: WorkspaceState) => boolean,
+  ): GitHubDevelopmentWorkspaceOptions {
+    const profileId = currentProfileId();
+    function getLinkedWorkspaces() {
+      if (currentProfileId() !== profileId) return [];
+      const connections = ctx.payload.value?.github?.connections as
+        | Array<{
+            id: string;
+            profileId?: string;
+            enabled?: boolean;
+            accessDenied?: boolean;
+            hostUrl?: string;
+          }>
+        | undefined;
+      const account = connections?.find(
+        (conn) =>
+          conn.id === connectionId &&
+          conn.enabled !== false &&
+          conn.accessDenied !== true &&
+          (conn.profileId || "default") === profileId,
+      );
+      if (!account || gitHubWorkItemOrigin(account.hostUrl || "https://github.com") !== origin) return [];
+      return (ctx.payload.value?.appState?.workspaces || []).filter(
+        (workspace) =>
+          (workspace.profileId || "default") === profileId && canLinkGitHubWorkItem(workspace) && matches(workspace),
+      );
+    }
+    async function openLinkedWorkspace(workspaceId: string): Promise<void> {
+      if (!getLinkedWorkspaces().some(({ id }) => id === workspaceId)) {
+        throw new Error("This workspace is no longer linked to the source.");
+      }
+      await ctx.activateWorkspace(workspaceId);
+      if (ctx.overlayProps.value.openLinkedWorkspace === openLinkedWorkspace) closeDialog();
+    }
+    return { getLinkedWorkspaces, openLinkedWorkspace };
+  }
+
+  function openGitHubPullRequestDevelopment(connectionId: string, pullRequest: GitHubPullRequestLookup): void {
+    const identity = gitHubDevelopmentPullRequestSchema.safeParse({
+      connectionId,
+      origin: gitHubWorkItemOrigin(pullRequest.webUrl),
+      repository: pullRequest.repository,
+      number: pullRequest.number,
+      nodeId: pullRequest.pullRequestNodeId,
+    });
+    if (!identity.success) return;
+    const workspaceOptions = linkedGitHubDevelopmentWorkspaces(identity.data, (workspace) =>
+      sameGitHubDevelopmentPullRequest(workspace.quickfix?.githubPullRequestSource, identity.data),
+    );
+    openGitHubQuickFixWizard(undefined, workspaceOptions, { ...pullRequest, connectionId });
+  }
+
+  function openGitHubProjectDraftDevelopment(
+    connectionId: string,
+    project: SavedGitHubProject,
+    item: { id: string; title: string },
+  ): void {
+    const identity = gitHubProjectDraftIdentitySchema.safeParse({
+      connectionId,
+      origin: gitHubWorkItemOrigin(project.url),
+      projectId: project.projectId,
+      itemId: item.id,
+    });
+    if (!identity.success) return;
+    const workspaceOptions = linkedGitHubDevelopmentWorkspaces(identity.data, (workspace) =>
+      sameGitHubProjectDraft(workspace.quickfix?.githubProjectDraftSource, identity.data),
+    );
+    openGitHubQuickFixWizard(undefined, workspaceOptions, undefined, {
+      ...identity.data,
+      viewId: project.viewId,
+      title: item.title,
+    });
+  }
+
+  function openGitHubIssueDevelopment(issue: GitHubIssue): void {
+    const origin = gitHubWorkItemOrigin(issue.url);
+    if (!origin) return;
+    const item: GitHubWorkItem = {
+      ref: {
+        connectionId: issue.connectionId,
+        issueId: issue.id,
+        repository: issue.repository,
+        number: issue.number,
+        origin,
+      },
+      summary: issue.title,
+      status: issue.state,
+    };
+    if (!gitHubWorkItemUrl(item, issue.url)) return;
+    const workspaceOptions = linkedGitHubDevelopmentWorkspaces(item.ref, (workspace) =>
+      Boolean(
+        workspace.githubWorkItems?.some(
+          ({ ref }) =>
+            ref.origin === origin && ref.connectionId === item.ref.connectionId && ref.issueId === item.ref.issueId,
+        ),
+      ),
+    );
+    openGitHubQuickFixWizard(item, workspaceOptions);
+  }
+
   // --- Quick Fix wizard ---------------------------------------------------
 
   const openQuickFixWizard = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
@@ -1122,6 +1262,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       useWorktree: false,
       worktreeBranch: "",
       jiraMcpEnabled: false,
+      githubMcpEnabled: false,
     };
 
     openDialog("WorkspaceDialog", {
@@ -1140,6 +1281,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
             color: draft.color || "",
             notes: draft.notes || "",
             jiraMcpEnabled: draft.jiraMcpEnabled === true,
+            githubMcpEnabled: draft.githubMcpEnabled === true,
             isolated: draft.sandboxEnabled === true,
           };
 
@@ -1461,6 +1603,9 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openGitHubQuickFixWizard,
     openGitLabConnectionDialog,
     openGitLabQuickFixWizard,
+    openGitHubIssueDevelopment,
+    openGitHubPullRequestDevelopment,
+    openGitHubProjectDraftDevelopment,
     openQuickFixWizard,
     createWorktreeWithDialog,
     openTaskWorkspaceDialog,

@@ -40,6 +40,7 @@ import {
   type ClosedPrCleanupFinished,
 } from "../../electron/shared/closed-pr-cleanup-events.js";
 import {
+  isGitHubDevelopmentOperation,
   OPERATION_KIND_TASK_PROVISION,
   OPERATION_KIND_AUTOMATION_PROVISION,
   operationFinishedSchema,
@@ -48,6 +49,7 @@ import {
 import { reviewPrActionOutcomeSchema } from "../../electron/shared/review-pr-actions.js";
 import { OPERATION_KIND_PIPELINE_AGENT, pipelineRunRelativeDir } from "../../electron/shared/pipeline-agent.js";
 import { OPERATION_KIND_JIRA_DEVELOPMENT } from "../../electron/shared/jira-development.js";
+import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../../electron/shared/github-issue-attachments.js";
 import { useNotificationStore } from "./notifications.js";
 import { fireNotificationAlert } from "../composables/useNotificationSound.js";
 import { automationAgentChangeSchema } from "../../electron/shared/automation-agent-change.js";
@@ -184,7 +186,26 @@ function rememberNotifiedOperation(operationId: string): void {
 }
 
 /** Title and body of a finished operation's Notification Center entry. */
+function githubAttachmentProblems(operation: Extract<OperationFinished, { result: unknown }>) {
+  const files = Array.isArray(operation.result.files) ? (operation.result.files as Array<{ state?: string }>) : [];
+  return {
+    failed: files.filter((file) => file.state === "failed").length,
+    uncertain: files.filter((file) => file.state === "uncertain").length,
+  };
+}
+
 function describeOperationFinished(operation: OperationFinished): { title: string; body: string; failed: boolean } {
+  if (operation.kind === OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS) {
+    if ("error" in operation)
+      return { title: "Attachments could not be uploaded", body: operation.error.message, failed: true };
+    const files = githubAttachmentProblems(operation);
+    const where = `${String(operation.result.repository || "the issue")}#${String(operation.result.issueNumber || "")}`;
+    return {
+      title: "Some attachments were not uploaded",
+      body: `${files.failed ? `${files.failed} failed. ` : ""}${files.uncertain ? `${files.uncertain} may already be on ${where}: check the issue before retrying.` : `See ${where}.`}`,
+      failed: true,
+    };
+  }
   if (operation.kind === OPERATION_KIND_AUTOMATION_PROVISION) {
     if ("error" in operation)
       return { title: "Automation could not be created", body: operation.error.message, failed: true };
@@ -342,6 +363,29 @@ function describeOperationFinished(operation: OperationFinished): { title: strin
       };
     }
   }
+  if (isGitHubDevelopmentOperation(operation.kind)) {
+    if ("error" in operation) {
+      return {
+        title: operation.workspaceId ? "GitHub workspace is ready with an error" : "GitHub workspace creation failed",
+        body: operation.error.message,
+        failed: true,
+      };
+    }
+    return {
+      title: "GitHub development workspace ready",
+      body: "Open the workspace to continue development.",
+      failed: false,
+    };
+  }
+  if (operation.kind === "github-pr-create") {
+    return "error" in operation
+      ? { title: "GitHub pull request creation failed", body: operation.error.message, failed: true }
+      : {
+          title: "GitHub pull request created",
+          body: `PR #${String(operation.result.pullRequestNumber || "")}`,
+          failed: false,
+        };
+  }
   if (operation.kind.startsWith("git.")) {
     const action = operation.kind.slice("git.".length).replace(/-/g, " ");
     const label = action.charAt(0).toUpperCase() + action.slice(1);
@@ -365,6 +409,8 @@ function describeOperationFinished(operation: OperationFinished): { title: strin
 function operationActionLabel(action: string): string {
   const labels: Record<string, string> = {
     approve: "Pull request approved",
+    request_review: "Review requested",
+    rerequest_review: "Review requested again",
     complete: "Pull request completed",
     enable_auto_complete: "Auto-complete enabled",
     disable_auto_complete: "Auto-complete disabled",
@@ -579,6 +625,14 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     ) {
       return;
     }
+    // The upload form shows its own per-file results; only a problem is worth a notification.
+    if (
+      operation.kind === OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS &&
+      !("error" in operation) &&
+      !githubAttachmentProblems(operation).failed &&
+      !githubAttachmentProblems(operation).uncertain
+    )
+      return;
     if (operation.kind === "review-agent.prepare") {
       recentReviewAgentPreparationResults.set(operation.operationId, operation);
       while (recentReviewAgentPreparationResults.size > 100) {
@@ -600,11 +654,14 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       }
       return;
     }
-    if (reportedOperationIds.has(operation.operationId)) return;
+    const reportId = isGitHubDevelopmentOperation(operation.kind)
+      ? `${operation.operationId}:${operation.finishedAt}:${"error" in operation ? "failed" : "ready"}`
+      : operation.operationId;
+    if (reportedOperationIds.has(reportId)) return;
     if (operation.profileId !== ctx.myActiveProfileId.value) return;
-    reportedOperationIds.add(operation.operationId);
-    if (late && loadNotifiedOperationIds().includes(operation.operationId)) return;
-    rememberNotifiedOperation(operation.operationId);
+    reportedOperationIds.add(reportId);
+    if (late && loadNotifiedOperationIds().includes(reportId)) return;
+    rememberNotifiedOperation(reportId);
     const notifications = useNotificationStore();
     const { title, body, failed } = describeOperationFinished(operation);
     const urgency = failed ? "urgent" : "normal";
@@ -612,7 +669,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     const workspace = workspaceId
       ? ctx.payload.value?.appState?.workspaces?.find((ws) => ws.id === workspaceId)
       : undefined;
-    const sourceAlertId = `operation:${operation.operationId}`;
+    const sourceAlertId = `operation:${reportId}`;
     const { event: entry, inserted } = notifications.addAlertEvent({
       title,
       body,
@@ -1406,6 +1463,9 @@ Its workspaces are kept and become ungrouped.`
   ): Promise<void> {
     const workspace = (ctx.payload.value as AnyApi)?.workspace;
     const activeWs = workspace?.workspace || workspace?.project;
+    if (options.workspaceId && activeWs?.id !== options.workspaceId) {
+      throw new Error("Choose the original workspace before opening this tab.");
+    }
     if (options.kind === "ssh") {
       const expectedProfile = ctx.myActiveProfileId.value || "default";
       if (!activeWs || !["terminal", "task"].includes((activeWs as AnyApi).kind))
@@ -1433,6 +1493,7 @@ Its workspaces are kept and become ungrouped.`
       shell: !isVirtual,
       startup: isVirtual ? "none" : APP_CONFIG.ui.defaultPanelStartup,
     };
+    if (isBrowser && options.isolatedBrowserSession === true) panel.isolatedBrowserSession = true;
     if (options.sshMcpEnabled === true && options.kind !== "ssh") panel.sshMcpEnabled = true;
     if (options.sandboxShell === true && options.kind !== "ssh") panel.sandboxShell = true;
     if (cwdOverride) panel.cwd = cwdOverride;
@@ -1702,6 +1763,7 @@ Its workspaces are kept and become ungrouped.`
       workItems: [],
       internalMcpEnabled: false,
       jiraMcpEnabled: false,
+      githubMcpEnabled: false,
       jiraMcpCommentDrafts: [],
       jiraBoard: {
         parentWorkspaceId: parent.id,

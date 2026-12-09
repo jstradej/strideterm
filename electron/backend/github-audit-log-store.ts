@@ -12,7 +12,34 @@ export function classifyGitHubRequest(
   const m = method?.toUpperCase() || "GET";
   const p = url || "";
 
+  if (/\/(?:issues|pulls)\/comments\/\d+\/reactions\b/.test(p)) {
+    if (m === "POST") return { operation: "addCommentReaction", category: "write", resourceType: "reaction" };
+    if (m === "DELETE") return { operation: "removeCommentReaction", category: "write", resourceType: "reaction" };
+    if (m === "GET") return { operation: "listCommentReactions", category: "read", resourceType: "reaction" };
+  }
+
   if (m !== "GET") {
+    if (m === "POST") {
+      const action = /\/actions\/(?:runs|jobs|workflows)\/\d+\/(rerun-failed-jobs|rerun|cancel|dispatches)$/.exec(
+        p,
+      )?.[1];
+      if (action) return { operation: `actions:${action}`, category: "write", resourceType: "workflow" };
+    }
+    if (m === "POST" && /\/repos\/[^/]+\/[^/]+\/issues$/.test(p))
+      return { operation: "createIssue", category: "write", resourceType: "issue" };
+    if (m === "PATCH" && /\/issues\/\d+$/.test(p))
+      return { operation: "updateIssue", category: "write", resourceType: "issue" };
+
+    if (m === "POST" && /\/issues\/\d+\/labels$/.test(p))
+      return { operation: "addIssueLabels", category: "write", resourceType: "label" };
+    if (m === "POST" && /\/issues\/\d+\/assignees$/.test(p))
+      return { operation: "addIssueAssignees", category: "write", resourceType: "assignee" };
+    if (m === "POST" && /\/pulls\/\d+\/requested_reviewers(?:\/rerequest)?$/.test(p))
+      return {
+        operation: p.endsWith("/rerequest") ? "rerequestPullRequestReview" : "requestPullRequestReview",
+        category: "write",
+        resourceType: "reviewer",
+      };
     if (p.includes("/pulls/") && p.includes("/reviews") && m === "POST")
       return { operation: "submitReview", category: "write", resourceType: "review" };
     if (p.includes("/issues/") && p.includes("/comments") && m === "POST")
@@ -29,8 +56,22 @@ export function classifyGitHubRequest(
   }
 
   // Read operations (GET)
+  if (/\/contents\/(?:(?:\.github|docs)\/)?pull_request_template\.md$/i.test(p))
+    return { operation: "getPullRequestTemplate", category: "read", resourceType: "pullRequestTemplate" };
+  const contentsPath = p.toLowerCase().split("/contents/")[1] || "";
+  const templateFolders = ["pull_request_template", ".github/pull_request_template", "docs/pull_request_template"];
+  if (templateFolders.includes(contentsPath))
+    return { operation: "listPullRequestTemplates", category: "read", resourceType: "pullRequestTemplate" };
+  if (contentsPath.endsWith(".md") && templateFolders.includes(contentsPath.slice(0, contentsPath.lastIndexOf("/"))))
+    return { operation: "getPullRequestTemplate", category: "read", resourceType: "pullRequestTemplate" };
+  if (p.includes("/stacks")) return { operation: "getStackMembership", category: "read", resourceType: "stack" };
+  if (/\/check-runs\/\d+$/.test(p)) return { operation: "getCheckDetail", category: "read", resourceType: "check" };
+  if (p.includes("/actions/jobs/")) return { operation: "getWorkflowJob", category: "read", resourceType: "job" };
+  if (p.includes("/actions/runs/")) return { operation: "getWorkflowAttempt", category: "read", resourceType: "run" };
   if (p.includes("/search/issues"))
-    return { operation: "searchPullRequests", category: "read", resourceType: "pullRequest" };
+    return /(?:q=|%20)is%3Aissue(?:[+%&]|$)/i.test(p)
+      ? { operation: "searchIssues", category: "read", resourceType: "issue" }
+      : { operation: "searchPullRequests", category: "read", resourceType: "pullRequest" };
   if (p.includes("/user") && !p.includes("/users/"))
     return { operation: "getAuthenticatedUser", category: "read", resourceType: "user" };
   if (p.includes("/pulls/") && p.includes("/files"))
@@ -43,6 +84,7 @@ export function classifyGitHubRequest(
     return { operation: "listRequestedReviewers", category: "read", resourceType: "reviewer" };
   if (p.includes("/issues/") && p.includes("/comments"))
     return { operation: "listIssueComments", category: "read", resourceType: "comment" };
+  if (p.includes("/issues/")) return { operation: "getIssue", category: "read", resourceType: "issue" };
   if (p.includes("/pulls/")) return { operation: "getPullRequest", category: "read", resourceType: "pullRequest" };
   if (p.includes("/check-runs")) return { operation: "listCheckRuns", category: "read", resourceType: "check" };
   if (p.includes("/status")) return { operation: "getCombinedStatus", category: "read", resourceType: "status" };
@@ -81,6 +123,6 @@ export function createGitHubAuditLogStore(databasePath: string) {
     ],
     mapEntryToProviderValues: (entry) => [String(entry.owner || ""), String(entry.repository || "")],
     mapRowToProviderFields: (row) => ({ owner: row.owner, repository: row.repository }),
-    searchFields: ["owner", "repository"],
+    searchFields: ["owner", "repository", "operation_id"],
   });
 }

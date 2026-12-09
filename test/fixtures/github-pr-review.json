@@ -180,6 +180,7 @@
     "connections": [
       {
         "id": "gh-1",
+        "connectionScopeRevision": 0,
         "label": "Mock GitHub",
         "hostUrl": "https://github.com",
         "currentUserLogin": "mock-user",
@@ -202,6 +203,7 @@
     "trackedPullRequests": {},
     "pullRequests": {
       "github:42": {
+        "connectionId": "gh-1",
         "pullRequest": {
           "id": 42,
           "number": 42,

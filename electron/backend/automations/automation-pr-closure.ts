@@ -16,7 +16,7 @@ export interface AutomationPrReference {
   webUrl: string;
   headSha: string;
   targetBranch: string;
-  role: "author" | "reviewer";
+  role: "author" | "reviewer" | "observer";
   draft: boolean;
 }
 
@@ -24,7 +24,11 @@ export function parseAutomationPrReference(value: unknown): AutomationPrReferenc
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const ref = value as Record<string, unknown>;
   if (!isReviewProviderId(ref.source)) return null;
-  if (typeof ref.pullRequestNumber !== "number" || (ref.role !== "author" && ref.role !== "reviewer")) return null;
+  if (
+    typeof ref.pullRequestNumber !== "number" ||
+    (ref.role !== "author" && ref.role !== "reviewer" && ref.role !== "observer")
+  )
+    return null;
   for (const key of [
     "profileId",
     "connectionId",
@@ -91,7 +95,7 @@ export function automationPrReference(
     !repositoryName ||
     !Number.isSafeInteger(pullRequestNumber) ||
     pullRequestNumber < 1 ||
-    (role !== "author" && role !== "reviewer")
+    (role !== "author" && role !== "reviewer" && role !== "observer")
   )
     return null;
   switch (source) {

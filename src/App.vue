@@ -321,6 +321,7 @@
     :proposals="store.reviewPrActionProposals"
     :is-busy="store.isReviewPrActionBusy"
     :approve="store.approveReviewPrAction"
+    :can-save-checkpoint="store.canSaveReviewPrActionCheckpoint"
     :reject="store.rejectReviewPrAction"
   />
 

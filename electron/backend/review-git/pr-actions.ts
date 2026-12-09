@@ -1,9 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
+import { gitHubWorkItemOrigin } from "../../shared/github-work-item.js";
 import type { WorkspaceState } from "../../shared/types/state.js";
 import {
   reviewPrActionOptionsSchema,
   reviewPrActionOutcomeSchema,
   reviewPrActionSnapshotSchema,
+  isReviewPrReviewerAction,
+  selectReviewPrMergeMethod,
+  withoutReviewPrMergeMethods,
+  withoutReviewPrTeamReviewers,
   type ReviewPrAction,
   type ReviewPrActionOptions,
   type ReviewPrActionOutcome,
@@ -14,16 +19,62 @@ import {
   REVIEW_PR_ACTION_PROPOSAL_OPERATION_KIND,
   REVIEW_PR_INSPECT_OPERATION_KIND,
 } from "../../shared/review-pr-actions.js";
-import type { OperationRegistry } from "../operation-registry.js";
+import type { OperationHandle, OperationRecord, OperationRegistry } from "../operation-registry.js";
 import { assertNever, requireReviewProvider, type ReviewProviderId } from "../../shared/review-providers.js";
 import { reviewPrActionSnapshotFingerprint } from "../shared/review-pr-action-fingerprint.js";
 import { parseGitLabPrKey } from "../gitlab-utils.js";
+
+function matchesActionOutcomeSnapshot(outcome: ReviewPrActionOutcome, pinned: ReviewPrActionSnapshot): boolean {
+  const snapshot = outcome.snapshot;
+  const pinnedOrigin = gitHubWorkItemOrigin(pinned.url);
+  return (
+    !snapshot ||
+    (snapshot.provider === pinned.provider &&
+      snapshot.prKey === pinned.prKey &&
+      snapshot.connectionId === pinned.connectionId &&
+      (pinned.provider !== "github" ||
+        (String(snapshot.number) === String(pinned.number) &&
+          snapshot.repository.toLowerCase() === pinned.repository.toLowerCase() &&
+          (!pinnedOrigin || gitHubWorkItemOrigin(snapshot.url) === pinnedOrigin))) &&
+      (!pinned.githubNodeId || snapshot.githubNodeId === pinned.githubNodeId) &&
+      (pinned.githubRestId === undefined || snapshot.githubRestId === pinned.githubRestId) &&
+      (pinned.source.repositoryId === undefined || snapshot.source.repositoryId === pinned.source.repositoryId) &&
+      (pinned.target.repositoryId === undefined || snapshot.target.repositoryId === pinned.target.repositoryId))
+  );
+}
+
+export function recoverReviewPrActionResult(record: OperationRecord) {
+  if (record.kind !== REVIEW_PR_ACTION_OPERATION_KIND) return null;
+  const { data } = reviewPrActionOutcomeSchema.safeParse(record.artifacts?.providerOutcome);
+  if (
+    !data ||
+    data.provider !== record.intent?.provider ||
+    data.prKey !== record.intent?.prKey ||
+    data.action !== record.intent?.action
+  )
+    return null;
+  const { data: pinned } = reviewPrActionSnapshotSchema.safeParse(record.intent.pinned);
+  if (
+    !pinned ||
+    pinned.provider !== data.provider ||
+    pinned.prKey !== data.prKey ||
+    !matchesActionOutcomeSnapshot(data, pinned)
+  )
+    return null;
+  return { status: "succeeded" as const, result: { ...data } };
+}
 
 const PROPOSAL_TTL_MS = 10 * 60 * 1000;
 const PROPOSAL_RETENTION_MS = 24 * 60 * 60 * 1000;
 const MAX_PROPOSALS = 200;
 type ActionManager = {
+  getConnectionScopeRevision?: (connectionId: string) => number;
   getPullRequestActionSnapshot: (prKey: string, options: { fresh: true }) => Promise<unknown>;
+  validatePullRequestReviewer?: (
+    snapshot: ReviewPrActionSnapshot,
+    login: string,
+    repeat: boolean,
+  ) => Promise<{ login: string; id: number }>;
   executePullRequestAction: (input: {
     prKey: string;
     action: ReviewPrAction;
@@ -50,11 +101,7 @@ type Located = {
   profileId: string;
 };
 
-export interface ReviewPrActionRequester {
-  source: "mcp";
-  agent: string;
-  panelId: string;
-}
+export type ReviewPrActionRequester = { source: "mcp"; agent: string; panelId: string } | { source: "ui" };
 
 export interface ReviewPrActionProposalInput {
   action: ReviewPrAction;
@@ -76,6 +123,7 @@ interface StoredProposal {
   updatedAt: number;
   expectedHash: string;
   identityKey: string;
+  factsKey: string;
   confirmedAt?: string;
   confirmedBy?: string;
 }
@@ -96,17 +144,44 @@ function hash(value: unknown): string {
   return createHash("sha256").update(stableJson(value)).digest("hex");
 }
 
-function prIdentity(snapshot: ReviewPrActionSnapshot): string {
-  return [snapshot.provider, snapshot.connectionId, snapshot.repository, String(snapshot.number)].join("|");
+/** GitHub repository names are case-insensitive and arrive in either case; the other providers' paths are used as given. */
+function identityRepository(snapshot: ReviewPrActionSnapshot): string {
+  switch (snapshot.provider) {
+    case "github":
+      return snapshot.repository.toLowerCase();
+    case "azure-devops":
+    case "gitlab":
+      return snapshot.repository;
+    default:
+      return assertNever(snapshot.provider);
+  }
+}
+
+function prIdentities(snapshot: ReviewPrActionSnapshot): string[] {
+  const repository = identityRepository(snapshot);
+  const number = String(snapshot.number);
+  const keys = [JSON.stringify([snapshot.provider, "connection", snapshot.connectionId, repository, number])];
+  if (snapshot.provider === "github" && snapshot.url) {
+    const origin = gitHubWorkItemOrigin(snapshot.url);
+    if (origin) {
+      keys.push(JSON.stringify(["github", "repository", origin, repository, number]));
+      if (snapshot.githubNodeId) keys.push(JSON.stringify(["github", "node", origin, snapshot.githubNodeId]));
+      if (snapshot.githubRestId) keys.push(JSON.stringify(["github", "rest", origin, snapshot.githubRestId]));
+    }
+  }
+  return keys;
 }
 
 function actionLabel(action: ReviewPrAction): string {
   const labels: Record<ReviewPrAction, string> = {
     approve: "Approve pull request",
+    request_review: "Request GitHub review",
+    rerequest_review: "Request another GitHub review",
     complete: "Complete pull request",
     enable_auto_complete: "Enable auto-complete",
     disable_auto_complete: "Disable auto-complete",
     merge: "Merge pull request",
+    enqueue_merge: "Add to GitHub merge queue",
     enable_auto_merge: "Enable auto-merge",
     disable_auto_merge: "Disable auto-merge",
     set_draft: "Mark pull request as draft",
@@ -134,11 +209,14 @@ function actionMessage(
 ): string {
   const actionText: Record<ReviewPrAction, string> = {
     approve: APPROVE_TEXT[snapshot.provider],
+    request_review: `Request a GitHub review from @${options.reviewerLogin}.`,
+    rerequest_review: `Request another GitHub review from @${options.reviewerLogin}.`,
     complete: `Complete this pull request using ${options.mergeMethod || "merge"} strategy if provider policies allow it. No policy bypass or source branch deletion will be requested.`,
     enable_auto_complete: `Queue provider auto-complete using ${options.mergeMethod || "merge"} strategy. This accepts scheduling; the provider may complete it later when its policies pass.`,
     disable_auto_complete: "Cancel provider auto-complete.",
     merge: `Merge this pull request using ${options.mergeMethod || "merge"} strategy. Provider policies still apply; no bypass or source branch deletion will be requested.`,
     enable_auto_merge: `Enable provider auto-merge using ${options.mergeMethod || "merge"} strategy. This accepts scheduling; the provider may merge later when its policies pass.`,
+    enqueue_merge: "Add this exact source commit to the GitHub merge queue. GitHub decides when it merges.",
     disable_auto_merge: "Disable provider auto-merge.",
     set_draft: "Mark this pull request as a draft.",
     set_ready: "Mark this pull request as ready for review.",
@@ -228,8 +306,9 @@ function proposalDedupeKey(
   options: ReviewPrActionOptions,
   profileId: string,
   workspaceId: string,
+  identityKey: string,
 ): string {
-  return hash({ identity: prIdentity(snapshot), profileId, workspaceId, action, options, snapshot });
+  return hash({ identityKey, profileId, workspaceId, action, options, snapshot });
 }
 
 function proposalStatusResult(record: StoredProposal) {
@@ -271,31 +350,21 @@ export function createReviewPrActionService({
   const pendingByFacts = new Map<string, string>();
   const prLocks = new Map<string, Promise<void>>();
 
+  function forgetPendingFacts(record: StoredProposal): void {
+    if (pendingByFacts.get(record.factsKey) === record.proposal.proposalId) pendingByFacts.delete(record.factsKey);
+  }
+
   function prune(): void {
     const cutoff = now() - PROPOSAL_RETENTION_MS;
     for (const [proposalId, record] of proposals) {
       if (record.status === "pending" && Date.parse(record.proposal.expiresAt) <= now()) {
         record.status = "expired";
         record.updatedAt = now();
-        const key = proposalDedupeKey(
-          record.proposal.snapshot,
-          record.proposal.action,
-          record.proposal.options,
-          record.proposal.profileId,
-          record.proposal.workspaceId,
-        );
-        if (pendingByFacts.get(key) === proposalId) pendingByFacts.delete(key);
+        forgetPendingFacts(record);
       }
       if (record.updatedAt < cutoff || proposals.size > MAX_PROPOSALS) {
         proposals.delete(proposalId);
-        const key = proposalDedupeKey(
-          record.proposal.snapshot,
-          record.proposal.action,
-          record.proposal.options,
-          record.proposal.profileId,
-          record.proposal.workspaceId,
-        );
-        if (pendingByFacts.get(key) === proposalId) pendingByFacts.delete(key);
+        forgetPendingFacts(record);
       }
     }
   }
@@ -329,14 +398,27 @@ export function createReviewPrActionService({
       throw new Error("The provider returned a pull request that does not match this review workspace.");
     }
     if (snapshot.connectionId !== review.connectionId) throw new Error("The pull request connection changed.");
+    if (
+      located.provider === "github" &&
+      ((review.pullRequest?.nodeId !== undefined && snapshot.githubNodeId !== review.pullRequest.nodeId) ||
+        (review.pullRequest?.restId !== undefined && snapshot.githubRestId !== review.pullRequest.restId))
+    ) {
+      throw new Error("The provider returned a pull request that does not match this review workspace.");
+    }
     return snapshot;
   }
 
-  function effectiveOptions(action: ReviewPrAction, options: ReviewPrActionOptions): ReviewPrActionOptions {
-    const usesMergeMethod = ["complete", "enable_auto_complete", "merge", "enable_auto_merge"].includes(action);
-    if (options.mergeMethod && !usesMergeMethod)
+  function usesMergeMethod(action: ReviewPrAction): boolean {
+    return ["complete", "enable_auto_complete", "merge", "enable_auto_merge"].includes(action);
+  }
+
+  function validateOptions(action: ReviewPrAction, options: ReviewPrActionOptions): ReviewPrActionOptions {
+    if (options.mergeMethod && !usesMergeMethod(action))
       throw new Error("mergeMethod only applies to merge or auto-complete actions.");
-    return usesMergeMethod ? { mergeMethod: options.mergeMethod || "merge" } : {};
+    if (options.reviewerId || Boolean(options.reviewerLogin) !== isReviewPrReviewerAction(action)) {
+      throw new Error("Provide a GitHub login only for a reviewer request.");
+    }
+    return options;
   }
 
   function startOperation(
@@ -371,19 +453,21 @@ export function createReviewPrActionService({
     );
   }
 
-  async function withPrLock<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const previous = prLocks.get(key) || Promise.resolve();
+  async function withPrLock<T>(keys: string[], run: () => Promise<T>): Promise<T> {
+    const previous = keys.map((key) => prLocks.get(key));
     let release!: () => void;
     const current = new Promise<void>((resolve) => {
       release = resolve;
     });
-    prLocks.set(key, current);
-    await previous;
+    for (const key of keys) prLocks.set(key, current);
+    await Promise.all(previous);
     try {
       return await run();
     } finally {
       release();
-      if (prLocks.get(key) === current) prLocks.delete(key);
+      for (const key of keys) {
+        if (prLocks.get(key) === current) prLocks.delete(key);
+      }
     }
   }
 
@@ -413,20 +497,126 @@ export function createReviewPrActionService({
 
   function reviewIdentity(located: Located): string {
     const review = located.workspace.review;
-    return [
+    return JSON.stringify([
       located.provider,
+      located.workspace.cwd,
       review?.connectionId || "",
       review?.prKey || "",
       review?.sourceRepository?.fullName || review?.sourceRepository?.remoteUrl || "",
       review?.pullRequest?.sourceRefName || "",
-    ].join("|");
+      ...(located.provider === "github" && review?.connectionId
+        ? [
+            located.manager.getConnectionScopeRevision?.(review.connectionId) ?? "",
+            review.pullRequest?.nodeId ?? "",
+            review.pullRequest?.restId ?? "",
+          ]
+        : []),
+    ]);
+  }
+
+  async function inspect(workspaceId: string, profileId: string): Promise<ReviewPrActionSnapshot> {
+    return fetchSnapshot(getLocated(workspaceId, profileId));
+  }
+
+  async function prepareUserProposal(
+    action: ReviewPrAction,
+    options: ReviewPrActionOptions,
+    workspaceId: string,
+    profileId: string,
+    validateCaller: () => void,
+  ): Promise<void> {
+    const located = getLocated(workspaceId, profileId);
+    await createProposal(
+      located,
+      reviewIdentity(located),
+      action,
+      validateOptions(action, options),
+      { workspaceId, profileId, requester: { source: "ui" } },
+      validateCaller,
+    );
+  }
+
+  async function createProposal(
+    located: Located,
+    identity: string,
+    action: ReviewPrAction,
+    requestedOptions: ReviewPrActionOptions,
+    caller: ReviewPrActionProposalCaller,
+    validateCaller?: () => void,
+  ): Promise<Record<string, unknown>> {
+    const current = await fetchSnapshot(located);
+    validateCaller?.();
+    if (identity !== reviewIdentity(getLocated(caller.workspaceId, caller.profileId))) {
+      throw new Error("The review workspace changed before the pull request action was prepared.");
+    }
+    if (!current.supportedActions.includes(action)) {
+      const reason = current.provider === "github" && action === "merge" ? current.mergeReadiness.reason : undefined;
+      throw new Error(reason || `${action} is not supported for this pull request.`);
+    }
+    if (["merge", "complete"].includes(action) && current.mergeReadiness.state !== "ready") {
+      throw new Error(
+        `Direct merge is unavailable while provider merge readiness is ${current.mergeReadiness.state}${current.mergeReadiness.reason ? `: ${current.mergeReadiness.reason}` : "."}`,
+      );
+    }
+    const options: ReviewPrActionOptions = {};
+    if (usesMergeMethod(action)) {
+      const method = selectReviewPrMergeMethod(current.mergeMethods, requestedOptions.mergeMethod);
+      if (!method) throw new Error("The requested merge method is unavailable for this pull request.");
+      options.mergeMethod = method;
+    }
+    if (requestedOptions.reviewerLogin) {
+      if (!located.manager.validatePullRequestReviewer) throw new Error("GitHub reviewer lookup is unavailable.");
+      const reviewer = await located.manager.validatePullRequestReviewer(
+        current,
+        requestedOptions.reviewerLogin,
+        action === "rerequest_review",
+      );
+      validateCaller?.();
+      if (identity !== reviewIdentity(getLocated(caller.workspaceId, caller.profileId))) {
+        throw new Error("The review workspace changed before the pull request action was prepared.");
+      }
+      options.reviewerLogin = reviewer.login;
+      options.reviewerId = reviewer.id;
+    }
+    const factsKey = proposalDedupeKey(current, action, options, caller.profileId, caller.workspaceId, identity);
+    const duplicateId = pendingByFacts.get(factsKey);
+    const duplicate = duplicateId ? proposals.get(duplicateId) : undefined;
+    if (duplicate?.status === "pending" && Date.parse(duplicate.proposal.expiresAt) > now()) {
+      return { proposalId: duplicate.proposal.proposalId, status: "pending", deduplicated: true };
+    }
+    const proposalId = randomUUID();
+    const proposal: ReviewPrActionProposal = {
+      proposalId,
+      profileId: caller.profileId,
+      workspaceId: caller.workspaceId,
+      provider: current.provider,
+      prKey: current.prKey,
+      action,
+      options,
+      title: actionLabel(action),
+      message: actionMessage(action, current, options),
+      snapshot: current,
+      expiresAt: new Date(now() + PROPOSAL_TTL_MS).toISOString(),
+    };
+    proposals.set(proposalId, {
+      proposal,
+      requester: { ...caller.requester },
+      status: "pending",
+      updatedAt: now(),
+      expectedHash: reviewPrActionSnapshotFingerprint(current),
+      identityKey: identity,
+      factsKey,
+    });
+    pendingByFacts.set(factsKey, proposalId);
+    publish();
+    return { proposalId, status: "pending", proposal };
   }
 
   async function startProposal(
     input: ReviewPrActionProposalInput,
     caller: ReviewPrActionProposalCaller,
   ): Promise<{ started: true; operationId: string }> {
-    const options = effectiveOptions(input.action, reviewPrActionOptionsSchema.parse(input.options));
+    const options = validateOptions(input.action, reviewPrActionOptionsSchema.parse(input.options));
     const located = getLocated(caller.workspaceId, caller.profileId);
     const identity = reviewIdentity(located);
     const accepted = await startOperation(
@@ -435,48 +625,7 @@ export function createReviewPrActionService({
       `review-pr-proposal:${input.idempotencyKey}`,
       { action: input.action, options, identity },
       "fetching current pull request state",
-      async () => {
-        const current = await fetchSnapshot(located);
-        if (!current.supportedActions.includes(input.action)) {
-          throw new Error(`${input.action} is not supported for this pull request.`);
-        }
-        if (["merge", "complete"].includes(input.action) && current.mergeReadiness.state !== "ready") {
-          throw new Error(
-            `Direct merge is unavailable while provider merge readiness is ${current.mergeReadiness.state}${current.mergeReadiness.reason ? `: ${current.mergeReadiness.reason}` : "."}`,
-          );
-        }
-        const factsKey = proposalDedupeKey(current, input.action, options, caller.profileId, caller.workspaceId);
-        const duplicateId = pendingByFacts.get(factsKey);
-        const duplicate = duplicateId ? proposals.get(duplicateId) : undefined;
-        if (duplicate?.status === "pending" && Date.parse(duplicate.proposal.expiresAt) > now()) {
-          return { proposalId: duplicate.proposal.proposalId, status: "pending", deduplicated: true };
-        }
-        const proposalId = randomUUID();
-        const proposal: ReviewPrActionProposal = {
-          proposalId,
-          profileId: caller.profileId,
-          workspaceId: caller.workspaceId,
-          provider: current.provider,
-          prKey: current.prKey,
-          action: input.action,
-          options,
-          title: actionLabel(input.action),
-          message: actionMessage(input.action, current, options),
-          snapshot: current,
-          expiresAt: new Date(now() + PROPOSAL_TTL_MS).toISOString(),
-        };
-        proposals.set(proposalId, {
-          proposal,
-          requester: { ...caller.requester },
-          status: "pending",
-          updatedAt: now(),
-          expectedHash: reviewPrActionSnapshotFingerprint(current),
-          identityKey: identity,
-        });
-        pendingByFacts.set(factsKey, proposalId);
-        publish();
-        return { proposalId, status: "pending", proposal };
-      },
+      () => createProposal(located, identity, input.action, options, caller),
     );
     return { started: true, operationId: accepted.record.operationId };
   }
@@ -500,7 +649,7 @@ export function createReviewPrActionService({
       ...auditProviderColumns(located.provider, snapshot, stored.proposal.prKey),
       operation: `reviewPr${stored.proposal.action}`,
       category: "write",
-      method: "MCP",
+      method: stored.requester.source === "ui" ? "UI" : "MCP",
       url: snapshot.url || "",
       statusCode: null,
       success: false,
@@ -509,7 +658,7 @@ export function createReviewPrActionService({
       resourceType: "pullRequest",
       resourceId: String(snapshot.number),
       summary: `${stored.proposal.action} pull request ${snapshot.number}`,
-      userInitiated: false,
+      userInitiated: stored.requester.source === "ui",
       operationId,
       details: JSON.stringify({
         workspaceId: stored.proposal.workspaceId,
@@ -552,27 +701,33 @@ export function createReviewPrActionService({
     }
   }
 
-  async function runAction(proposalId: string, operationId: string): Promise<Record<string, unknown>> {
+  async function runAction(
+    proposalId: string,
+    handle: OperationHandle,
+    includeReviewReceipt?: true,
+    reviewReceiptRequestId?: string,
+  ): Promise<Record<string, unknown>> {
+    const { operationId } = handle.record;
     const stored = proposals.get(proposalId);
     if (!stored || stored.status !== "confirming")
       throw new Error("The pull request action proposal is no longer approved.");
     const { proposal } = stored;
-    const lockKey = prIdentity(proposal.snapshot);
-    return withPrLock(lockKey, async () => {
+    const lockKeys = prIdentities(proposal.snapshot);
+    return withPrLock(lockKeys, async () => {
       const located = getLocated(proposal.workspaceId, proposal.profileId);
-      const fresh = await fetchSnapshot(located);
-      if (reviewIdentity(getLocated(proposal.workspaceId, proposal.profileId)) !== stored.identityKey) {
+      const fresh =
+        reviewIdentity(located) === stored.identityKey
+          ? await fetchSnapshot(located).catch((error: unknown) => {
+              if (reviewIdentity(getLocated(proposal.workspaceId, proposal.profileId)) === stored.identityKey) {
+                throw error;
+              }
+              return undefined;
+            })
+          : undefined;
+      if (!fresh || reviewIdentity(getLocated(proposal.workspaceId, proposal.profileId)) !== stored.identityKey) {
         stored.status = "stale";
         stored.updatedAt = now();
-        pendingByFacts.delete(
-          proposalDedupeKey(
-            proposal.snapshot,
-            proposal.action,
-            proposal.options,
-            proposal.profileId,
-            proposal.workspaceId,
-          ),
-        );
+        forgetPendingFacts(stored);
         publish();
         return {
           provider: proposal.provider,
@@ -585,15 +740,7 @@ export function createReviewPrActionService({
       if (reviewPrActionSnapshotFingerprint(fresh) !== stored.expectedHash) {
         stored.status = "stale";
         stored.updatedAt = now();
-        pendingByFacts.delete(
-          proposalDedupeKey(
-            proposal.snapshot,
-            proposal.action,
-            proposal.options,
-            proposal.profileId,
-            proposal.workspaceId,
-          ),
-        );
+        forgetPendingFacts(stored);
         publish();
         return {
           provider: proposal.provider,
@@ -608,15 +755,7 @@ export function createReviewPrActionService({
       if (!fresh.supportedActions.includes(proposal.action)) {
         stored.status = "stale";
         stored.updatedAt = now();
-        pendingByFacts.delete(
-          proposalDedupeKey(
-            proposal.snapshot,
-            proposal.action,
-            proposal.options,
-            proposal.profileId,
-            proposal.workspaceId,
-          ),
-        );
+        forgetPendingFacts(stored);
         publish();
         return {
           provider: proposal.provider,
@@ -632,15 +771,7 @@ export function createReviewPrActionService({
       if (reviewIdentity(currentLocated) !== stored.identityKey) {
         stored.status = "stale";
         stored.updatedAt = now();
-        pendingByFacts.delete(
-          proposalDedupeKey(
-            proposal.snapshot,
-            proposal.action,
-            proposal.options,
-            proposal.profileId,
-            proposal.workspaceId,
-          ),
-        );
+        forgetPendingFacts(stored);
         publish();
         return {
           provider: proposal.provider,
@@ -661,32 +792,30 @@ export function createReviewPrActionService({
           expectedSnapshot: proposal.snapshot,
         });
         const parsedResult = reviewPrActionOutcomeSchema.safeParse(rawResult);
-        result = parsedResult.success
-          ? parsedResult.data
-          : {
-              provider: proposal.provider,
-              prKey: proposal.prKey,
-              action: proposal.action,
-              status: "accepted",
-              message:
-                "The provider action request was sent, but its response could not be verified. Inspect the pull request before retrying.",
-              warning: "Provider returned an invalid action result.",
-            };
+        const outcome = parsedResult.data;
+        result =
+          outcome &&
+          outcome.provider === proposal.provider &&
+          outcome.prKey === proposal.prKey &&
+          outcome.action === proposal.action &&
+          matchesActionOutcomeSnapshot(outcome, proposal.snapshot)
+            ? outcome
+            : {
+                provider: proposal.provider,
+                prKey: proposal.prKey,
+                action: proposal.action,
+                status: "accepted",
+                message:
+                  "The provider action request was sent, but its response could not be verified. Inspect the pull request before retrying.",
+                warning: "Provider returned an invalid action result.",
+              };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (message.startsWith("Pull request changed since the action was proposed.")) {
           finishAudit(audit, false, "stale", message);
           stored.status = "stale";
           stored.updatedAt = now();
-          pendingByFacts.delete(
-            proposalDedupeKey(
-              proposal.snapshot,
-              proposal.action,
-              proposal.options,
-              proposal.profileId,
-              proposal.workspaceId,
-            ),
-          );
+          forgetPendingFacts(stored);
           publish();
           return {
             provider: proposal.provider,
@@ -711,14 +840,40 @@ export function createReviewPrActionService({
       }
 
       const providerRejected = result.status === "failed";
+      const unconfirmed = proposal.provider === "github" && result.status === "accepted";
+      const description = providerRejected
+        ? "The provider rejected the action"
+        : unconfirmed
+          ? "The provider did not confirm the action"
+          : "The action was accepted";
       const auditRecorded = finishAudit(
         audit,
-        !providerRejected,
+        !providerRejected && !unconfirmed,
         result.status,
-        providerRejected ? result.message : undefined,
+        providerRejected || unconfirmed ? result.message : undefined,
       );
       let warning = result.warning;
       if (!auditRecorded) log.warn("review PR action audit outcome could not be recorded", { operationId, proposalId });
+      if (!auditRecorded) {
+        warning = [warning, `${description}, but its audit outcome could not be recorded.`].filter(Boolean).join(" ");
+      }
+      const { githubReviewReceipt, ...publicResult } = result;
+      const outcome: ReviewPrActionOutcome = {
+        ...publicResult,
+        ...(includeReviewReceipt &&
+          githubReviewReceipt && {
+            githubReviewReceipt: {
+              ...githubReviewReceipt,
+              ...(reviewReceiptRequestId && { requestId: reviewReceiptRequestId }),
+            },
+          }),
+        ...(warning ? { warning } : {}),
+      };
+      try {
+        await handle.update({ artifacts: { providerOutcome: outcome } });
+      } catch (error) {
+        log.warn("PR action outcome could not be saved before refresh", { operationId, err: String(error) });
+      }
       try {
         const refresh = { "azure-devops": refreshAzure, github: refreshGitHub, gitlab: refreshGitLab }[
           proposal.provider
@@ -728,52 +883,27 @@ export function createReviewPrActionService({
       } catch (error) {
         warning = [
           warning,
-          `${providerRejected ? "The provider rejected the action" : "The action was accepted"}, but provider state refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+          `${description}, but provider state refresh failed: ${error instanceof Error ? error.message : String(error)}`,
         ]
           .filter(Boolean)
           .join(" ");
       }
-      if (!auditRecorded) {
-        warning = [
-          warning,
-          `${providerRejected ? "The provider rejected the action" : "The action was accepted"}, but its audit outcome could not be recorded.`,
-        ]
-          .filter(Boolean)
-          .join(" ");
-      }
-      const outcome: ReviewPrActionOutcome = { ...result, ...(warning ? { warning } : {}) };
       stored.status = providerRejected ? "failed" : "succeeded";
       stored.updatedAt = now();
-      pendingByFacts.delete(
-        proposalDedupeKey(
-          proposal.snapshot,
-          proposal.action,
-          proposal.options,
-          proposal.profileId,
-          proposal.workspaceId,
-        ),
-      );
+      forgetPendingFacts(stored);
       publish();
-      return outcome as unknown as Record<string, unknown>;
+      return { ...outcome, ...(warning ? { warning } : {}) };
     }).catch((error: unknown) => {
       stored.status = "failed";
       stored.updatedAt = now();
-      pendingByFacts.delete(
-        proposalDedupeKey(
-          proposal.snapshot,
-          proposal.action,
-          proposal.options,
-          proposal.profileId,
-          proposal.workspaceId,
-        ),
-      );
+      forgetPendingFacts(stored);
       publish();
       throw error;
     });
   }
 
   async function confirm(
-    input: { proposalId: string; approved: boolean },
+    input: { proposalId: string; approved: boolean; includeReviewReceipt?: true; reviewReceiptRequestId?: string },
     profileId: string,
     viewerId: string,
   ): Promise<{ status: "started" | "starting" | "rejected" | "expired"; operationId?: string }> {
@@ -798,15 +928,7 @@ export function createReviewPrActionService({
     if (!input.approved) {
       stored.status = "rejected";
       stored.updatedAt = now();
-      pendingByFacts.delete(
-        proposalDedupeKey(
-          stored.proposal.snapshot,
-          stored.proposal.action,
-          stored.proposal.options,
-          stored.proposal.profileId,
-          stored.proposal.workspaceId,
-        ),
-      );
+      forgetPendingFacts(stored);
       publish();
       return { status: "rejected" };
     }
@@ -816,15 +938,7 @@ export function createReviewPrActionService({
     if (reviewIdentity(located) !== stored.identityKey) {
       stored.status = "stale";
       stored.updatedAt = now();
-      pendingByFacts.delete(
-        proposalDedupeKey(
-          proposal.snapshot,
-          proposal.action,
-          proposal.options,
-          proposal.profileId,
-          proposal.workspaceId,
-        ),
-      );
+      forgetPendingFacts(stored);
       publish();
       return { status: "expired" };
     }
@@ -854,7 +968,8 @@ export function createReviewPrActionService({
             pinned: proposal.snapshot,
           },
         },
-        async (handle) => runAction(proposal.proposalId, handle.record.operationId),
+        async (handle) =>
+          runAction(proposal.proposalId, handle, input.includeReviewReceipt, input.reviewReceiptRequestId),
       );
       stored.operationId = accepted.record.operationId;
       if (stored.status === "confirming") stored.status = "started";
@@ -895,16 +1010,19 @@ export function createReviewPrActionService({
           : {}),
       };
     }
-    const operation = operations.get(id, profileId);
+    const byId = operations.get(id, profileId);
+    const workspaceOperations = byId
+      ? []
+      : operations.list(profileId).filter((record) => record.originWorkspaceId === workspaceId);
+    const operation =
+      byId ??
+      workspaceOperations.find(
+        (record) => record.kind === REVIEW_PR_ACTION_OPERATION_KIND && record.intent?.proposalId === id,
+      );
     if (!operation) {
-      const persistedProposal = operations
-        .list(profileId)
-        .find(
-          (record) =>
-            record.kind === REVIEW_PR_ACTION_PROPOSAL_OPERATION_KIND &&
-            record.originWorkspaceId === workspaceId &&
-            record.result?.proposalId === id,
-        );
+      const persistedProposal = workspaceOperations.find(
+        (record) => record.kind === REVIEW_PR_ACTION_PROPOSAL_OPERATION_KIND && record.result?.proposalId === id,
+      );
       return persistedProposal
         ? { status: "expired", reason: "runtime_restarted", operationId: persistedProposal.operationId }
         : { status: "unavailable", reason: "unknown" };
@@ -940,10 +1058,15 @@ export function createReviewPrActionService({
   ): { operationId?: string; status: StoredProposal["status"] } | null {
     const stored = proposals.get(id);
     if (!stored) {
-      const persistedProposal = operations
-        .list(profileId)
-        .find((record) => record.kind === REVIEW_PR_ACTION_PROPOSAL_OPERATION_KIND && record.result?.proposalId === id);
-      return persistedProposal ? { status: "expired", operationId: persistedProposal.operationId } : null;
+      const records = operations.list(profileId);
+      const execution = records.find(
+        (record) => record.kind === REVIEW_PR_ACTION_OPERATION_KIND && record.intent?.proposalId === id,
+      );
+      if (execution) return { status: "started", operationId: execution.operationId };
+      const persistedProposal = records.find(
+        (record) => record.kind === REVIEW_PR_ACTION_PROPOSAL_OPERATION_KIND && record.result?.proposalId === id,
+      );
+      return persistedProposal ? { status: "expired" } : null;
     }
     if (stored.proposal.profileId !== profileId) return null;
     return { status: stored.status, ...(stored.operationId ? { operationId: stored.operationId } : {}) };
@@ -952,11 +1075,18 @@ export function createReviewPrActionService({
   function stateFor(): { pending: ReviewPrActionProposal[] } {
     prune();
     return {
-      pending: [...proposals.values()].filter((record) => record.status === "pending").map((record) => record.proposal),
+      pending: [...proposals.values()]
+        .filter((record) => record.status === "pending")
+        .map(({ proposal }) => ({
+          ...proposal,
+          snapshot: withoutReviewPrTeamReviewers(withoutReviewPrMergeMethods(proposal.snapshot)),
+        })),
     };
   }
 
   return {
+    inspect,
+    prepareUserProposal,
     startInspection,
     startProposal,
     confirm,

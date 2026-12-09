@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest";
-import { buildPullRequestSummary } from "./github-pr-summary.js";
+import { describe, expect, test, vi } from "vitest";
+import { buildCheckSummary, buildPullRequestSummary } from "./github-pr-summary.js";
 
 function makePr(overrides: Record<string, unknown> = {}) {
   return {
@@ -93,6 +93,70 @@ describe("buildPullRequestSummary (github) — profile scoping", () => {
   });
 });
 
+test.each(["PR", "target repository", "source repository"])(
+  "hides a tracked checkout when its %s is replaced",
+  (changed) => {
+    const pr = makePr();
+    const { summary } = buildPullRequestSummary({
+      connection: { id: "github-a", hostUrl: "https://github.com", currentUserLogin: "someone" },
+      pr: {
+        ...pr,
+        node_id: changed === "PR" ? "replacement" : "original",
+        base: { ...pr.base, repo: { ...pr.base.repo, id: changed === "target repository" ? 11 : 10 } },
+        head: { ...pr.head, repo: { ...pr.head.repo, id: changed === "source repository" ? 21 : 20 } },
+      },
+      tracked: { reviewWorkspaceId: "old-review" },
+      workspaces: [
+        {
+          id: "old-review",
+          cwd: "/old-review",
+          review: {
+            provider: "github",
+            connectionId: "github-a",
+            prKey: "github-a:Acme/Web-App:42",
+            pullRequest: { nodeId: "original" },
+            repository: { id: "10" },
+            sourceRepository: { id: "20" },
+          },
+        },
+      ],
+      gitSnapshots: {
+        "old-review": { branch: "feature/x", remotes: { origin: "https://github.com/acme/web-app.git" } },
+      },
+    });
+    expect(summary.reviewWorkspaceId).toBe("");
+    expect(summary.existingWorkspaceId).toBe("");
+  },
+);
+
+test("matches the fork checkout by host, repository and source branch", () => {
+  const { summary } = buildPullRequestSummary({
+    connection: { id: "github-a", hostUrl: "https://github.com", currentUserLogin: "someone" },
+    pr: makePr({
+      head: {
+        ref: "feature/x",
+        sha: "abc123",
+        repo: { clone_url: "https://github.com/contributor/web-app.git" },
+      },
+    }),
+    workspaces: ["upstream", "unknown", "wrong-branch", "fork"].map((id) => ({ id, cwd: `/work/${id}` })),
+    gitSnapshots: {
+      upstream: { branch: "feature/x", remotes: { origin: "https://github.com/acme/web-app.git" } },
+      unknown: { branch: "feature/x", remotes: {} },
+      "wrong-branch": { branch: "other", remotes: { origin: "git@github.com:contributor/web-app.git" } },
+      fork: {
+        branch: "feature/x",
+        upstream: "fork/feature/x",
+        remotes: {
+          origin: "https://github.com/acme/web-app.git",
+          fork: "git@github.com:contributor/web-app.git",
+        },
+      },
+    },
+  });
+  expect(summary.existingWorkspaceId).toBe("fork");
+});
+
 describe("buildPullRequestSummary (github) — authenticated comment identity", () => {
   const build = (
     authenticatedUser: { id?: string; login?: string } | null,
@@ -111,6 +175,39 @@ describe("buildPullRequestSummary (github) — authenticated comment identity", 
       tracked: { lastSeenActivityAt: "2026-01-01T00:00:00Z" },
       now: () => new Date("2026-01-03T00:00:00Z").getTime(),
     });
+
+  test("keeps positive supported reaction counts for discussion and inline comments", () => {
+    const { summary } = build(
+      null,
+      [{ id: 1, reactions: { "+1": 2, eyes: 1, url: "https://example.test", total_count: 7 } }],
+      [{ id: 2, reactions: { heart: 3, rocket: 0, confused: -1, laugh: 1.5, hooray: "4" } }],
+    );
+    expect(summary.issueComments).toMatchObject([
+      {
+        id: 1,
+        reactions: [
+          { kind: "+1", count: 2 },
+          { kind: "eyes", count: 1 },
+        ],
+      },
+    ]);
+    expect(summary.threads).toMatchObject([{ id: 2, comments: [{ id: 2, reactions: [{ kind: "heart", count: 3 }] }] }]);
+  });
+
+  test("groups nested replies under their verified root and ignores disconnected cycles", () => {
+    const comment = (id: number, parent?: number) => ({
+      id,
+      in_reply_to_id: parent,
+      body: `Comment ${id}`,
+      created_at: `2026-01-02T00:00:0${id}Z`,
+    });
+    const { summary } = build(
+      null,
+      [],
+      [comment(4, 3), comment(2, 1), comment(6, 5), comment(5, 6), comment(1), comment(3, 2)],
+    );
+    expect(summary.threads).toMatchObject([{ id: 1, comments: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }] }]);
+  });
 
   test("uses stable user id across login changes and retains different ids sharing the same login", () => {
     const own = { id: 1, body: "mine", created_at: "2026-01-02T00:00:00Z", user: { id: 7, login: "renamed" } };
@@ -214,7 +311,11 @@ describe("buildPullRequestSummary (github) — source repository", () => {
       }),
     );
 
-    expect(repository).toMatchObject({ fullName: "acme/web-app", remoteUrl: "https://github.com/acme/web-app.git" });
+    expect(repository).toMatchObject({
+      id: "100",
+      fullName: "acme/web-app",
+      remoteUrl: "https://github.com/acme/web-app.git",
+    });
     expect(sourceRepository).toEqual({
       id: "555",
       name: "web-app",

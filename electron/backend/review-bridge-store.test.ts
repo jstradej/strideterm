@@ -342,6 +342,49 @@ describe("review bridge store", () => {
     await store.close();
   });
 
+  test("keeps local review mutations within the requested pull request", async () => {
+    const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-draft-scope-"));
+    tempPaths.push(rootPath);
+    const store = await createReviewBridgeStore(rootPath);
+    try {
+      const owner = "ado-main:repo-1:401";
+      const other = "ado-main:repo-1:402";
+      for (const [prKey, id] of [
+        [owner, 401],
+        [other, 402],
+      ] as const) {
+        await store.syncPullRequest({
+          provider: "azure-devops",
+          prKey,
+          connectionId: "ado-main",
+          repository: { id: "repo-1", name: "web-app" },
+          pullRequest: { id, title: `PR ${id}`, status: "active" },
+        });
+      }
+      const created = await store.createDraftComment({ prKey: owner, body: "Original text", autoQueue: true });
+      const { commentKey, draftId } = created!.drafts[0];
+      const commentRef = { prKey: other, commentKey };
+      const draftRef = { prKey: other, draftId };
+
+      await expect(store.saveDraftResponse({ ...commentRef, body: "Wrong PR" })).rejects.toThrow("not found");
+      await expect(store.updateDraftComment({ ...commentRef, body: "Wrong PR" })).rejects.toThrow("not found");
+      await expect(store.replyWithCodeChanges(commentRef)).rejects.toThrow("not found");
+      await expect(store.queueDraftResponse(commentRef)).rejects.toThrow("not found");
+      await expect(store.deleteComment(commentRef)).rejects.toThrow("not found");
+      await expect(store.deleteDraft(draftRef)).rejects.toThrow("not found");
+      expect(store.getPullRequestContext(owner)?.drafts).toMatchObject([{ draftId, body: "Original text" }]);
+      expect(store.getPullRequestContext(owner)?.syncQueue).toHaveLength(1);
+      expect(store.getPullRequestContext(other)?.drafts).toEqual([]);
+
+      await store.deleteDraft({ prKey: owner, draftId });
+      await store.deleteDraft({ prKey: owner, draftId });
+      expect(store.getPullRequestContext(owner)?.drafts).toEqual([]);
+      expect(store.getPullRequestContext(owner)?.syncQueue).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  });
+
   test("updateDraftComment rewrites the comment as well as the draft and keeps it queued", async () => {
     const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-update-"));
     tempPaths.push(rootPath);
@@ -1099,3 +1142,751 @@ describe("review bridge store publish journal (GitLab)", () => {
     await store.close();
   });
 });
+
+test("preserves review comments omitted by a partial page only within the observed GitHub scope", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-comment-partial-"));
+  tempPaths.push(root);
+  const store = await createReviewBridgeStore(root);
+  const prKey = "gh:acme/repo:42";
+  const githubDiffIdentity = {
+    accountId: "7",
+    profileId: "default",
+    repositoryId: "19",
+    apiOrigin: "https://api.github.com",
+  };
+  const summary = {
+    prKey,
+    provider: "github",
+    connectionId: "gh",
+    pullRequest: { id: 42, title: "PR" },
+    githubDiffIdentity,
+  };
+  const thread = (id: number, ids: number[]) => ({
+    id,
+    status: "active",
+    comments: ids.map((commentId) => ({ id: commentId, content: `Comment ${commentId}` })),
+  });
+  const first = thread(100, [100, 101]);
+  const later = thread(200, [200]);
+  const firstPage = thread(100, [100]);
+  try {
+    await store.syncPullRequest({ ...summary, threads: [first, later] });
+    const partial = await store.syncPullRequest({
+      ...summary,
+      threads: [firstPage],
+      githubReviewCommentsPartial: true,
+    });
+    expect(partial?.threads).toHaveLength(2);
+    expect(
+      partial?.threads
+        .find((thread) => thread.id === 100)
+        ?.comments.map((comment) => comment.id)
+        .sort(),
+    ).toEqual([100, 101]);
+    expect(partial?.threads.find((thread) => thread.id === 200)?.comments).toMatchObject([{ id: 200 }]);
+    expect(partial?.comments.find((comment) => comment.remoteThreadId === 200)?.status).not.toBe("dismissed");
+
+    const nextAccount = { ...summary, githubDiffIdentity: { ...githubDiffIdentity, accountId: "8" } };
+    const rotated = await store.syncPullRequest({
+      ...nextAccount,
+      threads: [firstPage],
+      githubReviewCommentsPartial: true,
+    });
+    expect(rotated?.threads).toMatchObject([{ id: 100, comments: [{ id: 100 }] }]);
+    expect(rotated?.threads).toHaveLength(1);
+    expect(rotated?.threads[0].comments).toHaveLength(1);
+
+    const full = await store.syncPullRequest({ ...nextAccount, threads: [firstPage] });
+    expect(full?.comments.find((comment) => comment.remoteThreadId === 200)?.status).toBe("dismissed");
+  } finally {
+    await store.close();
+  }
+});
+
+test("retains a verified GitHub patch through polling only for the same scope and revision", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-diff-scope-"));
+  tempPaths.push(root);
+  const store = await createReviewBridgeStore(root);
+  const prKey = "gh:acme/repo:42";
+  const revision = {
+    headSha: "head",
+    baseSha: "base",
+    accountId: "7",
+    profileId: "work",
+    repositoryId: "19",
+    apiOrigin: "https://api.github.com",
+    mergeBaseSha: "a".repeat(40),
+  };
+  const poll = {
+    prKey,
+    provider: "github",
+    connectionId: "gh",
+    pullRequest: { id: 42, title: "PR", sourceCommitId: "head", targetCommitId: "base" },
+  };
+  const changedFiles = [{ path: "current.ts", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new" }];
+  try {
+    await store.syncPullRequest({ ...poll, changedFiles, githubDiffRevision: revision });
+    expect(await store.syncPullRequest({ ...poll, githubDiffIdentity: revision })).toMatchObject({
+      payload: { githubDiffRevision: revision },
+      changedFiles,
+    });
+    for (const githubDiffIdentity of [
+      undefined,
+      { ...revision, accountId: "8" },
+      { ...revision, profileId: "personal" },
+      { ...revision, repositoryId: "20" },
+      { ...revision, apiOrigin: "https://ghe.example" },
+    ]) {
+      await store.syncPullRequest({ ...poll, changedFiles, githubDiffRevision: revision });
+      const refreshed = await store.syncPullRequest({ ...poll, githubDiffIdentity });
+      expect(refreshed?.payload).not.toHaveProperty("githubDiffRevision");
+      expect(refreshed?.changedFiles).toEqual([]);
+    }
+  } finally {
+    await store.close();
+  }
+});
+
+test("moves an unqueued GitHub draft atomically to a verified patch range", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-reanchor-"));
+  tempPaths.push(root);
+  const store = await createReviewBridgeStore(root);
+  const prKey = "gh:acme/repo:42";
+  const revision = {
+    headSha: "head",
+    baseSha: "base",
+    mergeBaseSha: "a".repeat(40),
+    profileId: "default",
+    accountId: "account",
+    repositoryId: "repo",
+    apiOrigin: "https://api.github.com",
+  };
+  try {
+    await store.syncPullRequest({
+      prKey,
+      provider: "github",
+      connectionId: "gh",
+      pullRequest: { id: 42, title: "PR" },
+      githubDiffRevision: revision,
+      changedFiles: [
+        {
+          path: "current.ts",
+          additions: 2,
+          deletions: 1,
+          patch: "@@ -1 +1,2 @@\n-old\n+first\n+second",
+        },
+      ],
+    });
+    for (const change of [
+      { accountId: "different-account" },
+      { profileId: "different-profile" },
+      { repositoryId: "different-repository" },
+      { apiOrigin: "https://ghe.example/api/v3" },
+    ]) {
+      await expect(
+        store.createDraftComment({
+          prKey,
+          body: "Wrong displayed GitHub scope",
+          filePath: "current.ts",
+          lineNumber: 2,
+          lineSide: "new",
+          expectedGitHubRevision: { headSha: revision.headSha, baseSha: revision.baseSha },
+          expectedGitHubIdentity: { ...revision, ...change },
+        }),
+      ).rejects.toThrow("patch changed");
+    }
+    expect(store.getPullRequestContext(prKey)?.drafts).toEqual([]);
+
+    await expect(
+      store.createDraftComment({
+        prKey,
+        body: "The displayed merge base changed",
+        filePath: "current.ts",
+        lineNumber: 2,
+        lineSide: "new",
+        expectedGitHubMergeBaseSha: "b".repeat(40),
+      }),
+    ).rejects.toThrow("patch changed");
+    await expect(
+      store.createDraftComment({
+        prKey,
+        body: "Agent comment on an unchanged file",
+        filePath: "README.md",
+        lineNumber: 1,
+        lineSide: "new",
+        authorAgent: "claude",
+      }),
+    ).rejects.toThrow("is not part of this pull request's diff");
+    // Agent tools refuse it even without an author name.
+    await expect(
+      store.createDraftComment({
+        prKey,
+        body: "Anonymous agent comment on an unchanged file",
+        filePath: "README.md",
+        lineNumber: 1,
+        requireGitHubAnchor: true,
+      }),
+    ).rejects.toThrow("is not part of this pull request's diff");
+    expect(store.getPullRequestContext(prKey)?.drafts).toEqual([]);
+    const created = await store.createDraftComment({
+      prKey,
+      body: "Preserve the draft text",
+      filePath: "previous.ts",
+      lineNumber: 8,
+      lineSide: "old",
+    });
+    const draft = created!.drafts[0];
+    const request = {
+      commentKey: draft.commentKey,
+      draftId: draft.draftId,
+      draftUpdatedAt: draft.updatedAt,
+      filePath: "current.ts",
+      lineNumber: 2,
+      startLine: 1,
+      lineSide: "new" as const,
+      revision,
+    };
+    await expect(
+      store.reanchorDraftComment({
+        prKey,
+        reanchor: { ...request, revision: { ...revision, baseSha: "previous-base" } },
+      }),
+    ).rejects.toThrow("patch changed");
+    await expect(
+      store.reanchorDraftComment({
+        prKey,
+        reanchor: { ...request, lineNumber: 99 },
+      }),
+    ).rejects.toThrow("outside the verified");
+    expect(store.getPullRequestContext(prKey)?.comments[0].payload).toMatchObject({ filePath: "previous.ts" });
+
+    const moved = await store.reanchorDraftComment({ prKey, reanchor: request });
+    expect(moved?.comments[0]).toMatchObject({
+      commentKey: draft.commentKey,
+      title: expect.stringContaining("current.ts:2"),
+      payload: {
+        filePath: "current.ts",
+        lineNumber: 2,
+        lineSide: "new",
+        anchorStale: false,
+        githubDiffAnchor: { ...revision, path: "current.ts", startLine: 1, line: 2, side: "new" },
+      },
+    });
+    expect(moved?.drafts).toMatchObject([{ draftId: draft.draftId, body: "Preserve the draft text", status: "draft" }]);
+    expect(moved?.syncQueue).toEqual([]);
+    await store.queueDraftResponse({ prKey, draftId: draft.draftId });
+    const queued = store.getPullRequestContext(prKey)!;
+    expect(queued.syncQueue).toHaveLength(1);
+    // Moving a queued (or failed) draft takes it back to an unqueued draft.
+    const requeuedMove = await store.reanchorDraftComment({
+      prKey,
+      reanchor: { ...request, lineNumber: 1, startLine: undefined, draftUpdatedAt: queued.drafts[0].updatedAt },
+    });
+    expect(requeuedMove?.drafts).toMatchObject([{ draftId: draft.draftId, status: "draft" }]);
+    expect(requeuedMove?.comments[0]).toMatchObject({ status: "draft-ready", payload: { lineNumber: 1 } });
+    expect(requeuedMove?.syncQueue).toEqual([]);
+
+    // Never one being published or whose publish GitHub may already have recorded.
+    const { DatabaseSync } = await import("node:sqlite");
+    for (const status of ["github-inline-processing", "github-inline-uncertain"]) {
+      await store.queueDraftResponse({ prKey, draftId: draft.draftId });
+      const db = new DatabaseSync(store.getDatabasePath());
+      try {
+        db.prepare("UPDATE sync_queue SET status = ?").run(status);
+        db.prepare("UPDATE draft_responses SET status = 'failed'").run();
+      } finally {
+        db.close();
+      }
+      const held = store.getPullRequestContext(prKey)!;
+      await expect(
+        store.reanchorDraftComment({ prKey, reanchor: { ...request, draftUpdatedAt: held.drafts[0].updatedAt } }),
+      ).rejects.toThrow("unavailable or has changed");
+      expect(store.getPullRequestContext(prKey)?.syncQueue).toHaveLength(1);
+      const reset = new DatabaseSync(store.getDatabasePath());
+      try {
+        reset.prepare("DELETE FROM sync_queue").run();
+      } finally {
+        reset.close();
+      }
+    }
+  } finally {
+    await store.close();
+  }
+});
+
+test("posts a GitHub inline draft outside the patch as a general PR comment", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-post-general-"));
+  tempPaths.push(root);
+  const store = await createReviewBridgeStore(root);
+  const prKey = "gh:acme/repo:42";
+  const { DatabaseSync } = await import("node:sqlite");
+  const setQueueStatus = (status: string) => {
+    const db = new DatabaseSync(store.getDatabasePath());
+    try {
+      db.prepare("UPDATE sync_queue SET status = ?").run(status);
+    } finally {
+      db.close();
+    }
+  };
+  const queueStatuses = () => {
+    const db = new DatabaseSync(store.getDatabasePath());
+    try {
+      return (db.prepare("SELECT status FROM sync_queue").all() as Array<{ status: string }>).map((row) => row.status);
+    } finally {
+      db.close();
+    }
+  };
+  try {
+    await store.syncPullRequest({
+      prKey,
+      provider: "github",
+      connectionId: "gh",
+      pullRequest: { id: 42, title: "PR" },
+      githubDiffRevision: {
+        headSha: "head",
+        baseSha: "base",
+        profileId: "default",
+        accountId: "account",
+        repositoryId: "repo",
+        apiOrigin: "https://api.github.com",
+      },
+      changedFiles: [{ path: "FAIL", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+marker" }],
+    });
+    const created = await store.createDraftComment({
+      prKey,
+      body: "calc.js is unchanged.",
+      filePath: "src/calc.js",
+      lineNumber: 1,
+      lineSide: "new",
+    });
+    const draft = created!.drafts[0];
+    expect(created!.comments[0].payload).toMatchObject({ filePath: "src/calc.js", lineNumber: 1 });
+    expect(created!.comments[0].payload).not.toHaveProperty("githubDiffAnchor");
+    await store.queueDraftResponse({ prKey, draftId: draft.draftId });
+    await store.syncPendingDrafts(prKey, async () => {
+      throw new Error("Re-anchor this inline draft to the current GitHub PR diff before publishing.");
+    });
+    const failed = store.getPullRequestContext(prKey)!;
+    expect(failed.drafts[0].status).toBe("failed");
+    expect(queueStatuses()).toEqual(["github-inline-failed"]);
+    const request = {
+      commentKey: draft.commentKey,
+      draftId: draft.draftId,
+      draftUpdatedAt: failed.drafts[0].updatedAt,
+    };
+
+    // Never a draft being published or whose publish GitHub may have recorded.
+    for (const status of ["github-inline-processing", "github-inline-uncertain"]) {
+      setQueueStatus(status);
+      await expect(store.postDraftAsGeneralComment({ prKey, postAsGeneral: request })).rejects.toThrow(
+        "unavailable or has changed",
+      );
+      expect(queueStatuses()).toEqual([status]);
+    }
+    setQueueStatus("github-inline-failed");
+    await expect(
+      store.postDraftAsGeneralComment({ prKey, postAsGeneral: { ...request, draftUpdatedAt: "stale" } }),
+    ).rejects.toThrow("unavailable or has changed");
+
+    const converted = (await store.postDraftAsGeneralComment({ prKey, postAsGeneral: request }))!;
+    const body = "`src/calc.js:1` — calc.js is unchanged.";
+    expect(converted.syncQueue).toEqual([]);
+    expect(converted.drafts).toMatchObject([{ draftId: draft.draftId, status: "draft", body }]);
+    expect(converted.comments[0]).toMatchObject({ status: "draft-ready", summary: body });
+    expect(converted.comments[0].title).not.toMatch(/^src\/calc\.js:1 — /);
+    expect(converted.comments[0].payload).toMatchObject({ questionBody: body });
+    for (const key of ["filePath", "lineNumber", "lineSide", "githubDiffAnchor", "anchorStale"]) {
+      expect(converted.comments[0].payload).not.toHaveProperty(key);
+    }
+    // Only an inline draft can be converted.
+    await expect(
+      store.postDraftAsGeneralComment({
+        prKey,
+        postAsGeneral: { ...request, draftUpdatedAt: converted.drafts[0].updatedAt },
+      }),
+    ).rejects.toThrow("unavailable or has changed");
+
+    // Queued again, it goes through the conversation-comment publisher.
+    await store.queueDraftResponse({ prKey, draftId: draft.draftId });
+    expect(queueStatuses()).toEqual(["pending"]);
+    const published: Array<Record<string, unknown>> = [];
+    await store.syncPendingDrafts(prKey, async (input) => {
+      published.push(input);
+      throw new Error("offline");
+    });
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatchObject({ body, remoteThreadId: null });
+    expect(published[0].comment).not.toHaveProperty("filePath");
+    expect(published[0].comment).not.toHaveProperty("lineNumber");
+    expect(queueStatuses()).toEqual(["failed"]);
+  } finally {
+    await store.close();
+  }
+});
+
+test.each(["confirmed", "lost reply", "wrong host", "wrong PR", "wrong decision"] as const)(
+  "reserves only confirmed inline drafts and restores the result after restart (%s)",
+  async (outcome) => {
+    const lostReply = outcome !== "confirmed";
+    const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-inline-batch-"));
+    tempPaths.push(rootPath);
+    const prKey = "gh:acme/repo:42";
+    const { GitHubReviewPublishUncertainError } = await import("./github-comment-publish-error.js");
+    const store = await createReviewBridgeStore(rootPath);
+    await store.syncPullRequest({
+      prKey,
+      provider: "github",
+      connectionId: "gh",
+      pullRequest: { id: 42, title: "PR" },
+      githubDiffRevision: {
+        headSha: "head",
+        baseSha: "base",
+        accountId: "acct",
+        repositoryId: "101",
+        profileId: "default",
+        apiOrigin: "https://api.github.com",
+      },
+      changedFiles: [{ path: "file.ts", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+new" }],
+    });
+    for (const side of ["old", "new"] as const) {
+      await store.createDraftComment({
+        prKey,
+        body: side,
+        filePath: "file.ts",
+        lineNumber: 1,
+        lineSide: side,
+        autoQueue: true,
+      });
+    }
+    await store.createDraftComment({ prKey, body: "Conversation", autoQueue: true });
+    const context = store.getPullRequestContext(prKey)!;
+    const selection = context.drafts
+      .filter((draft) => draft.body !== "Conversation")
+      .map((draft) => {
+        const queue = context.syncQueue.find((row) => row.queueId === `sync:${draft.draftId}`)!;
+        return { draftId: draft.draftId, draftUpdatedAt: draft.updatedAt, queueUpdatedAt: queue.updatedAt };
+      });
+    expect(selection).toHaveLength(2);
+    const publish = vi.fn();
+    await expect(
+      store.syncGitHubInlineReview(
+        prKey,
+        [selection[0], { ...selection[1], draftUpdatedAt: "changed" }],
+        publish,
+        "COMMENT",
+      ),
+    ).rejects.toThrow("drafts changed");
+    expect(publish).not.toHaveBeenCalled();
+
+    const uncertain = new GitHubReviewPublishUncertainError(new Error("Connection reset"));
+    const receipt = {
+      reviewId: 7,
+      auditOperationId: "",
+      state: "COMMENTED" as const,
+      commitId: "head",
+      accountId: "acct",
+      pullRequestUrl: "https://api.github.com/repos/acme/repo/pulls/42",
+    };
+    publish.mockImplementationOnce(async (_drafts: unknown, auditOperationId: string) => {
+      receipt.auditOperationId = auditOperationId;
+      const reserved = store.getPullRequestContext(prKey)?.syncQueue.filter((entry) => entry.status === "processing");
+      expect(reserved?.map((entry) => entry.payload)).toEqual([
+        expect.objectContaining({ auditOperationId }),
+        expect.objectContaining({ auditOperationId }),
+      ]);
+      const individual = vi.fn(async (entry: Record<string, unknown>) => ({
+        kind: "github-comment",
+        auditOperationId: entry.reservedOperationId,
+        commentId: 501,
+        targetUrl: "https://api.github.com/repos/acme/repo/issues/42",
+      }));
+      await store.syncPendingDrafts(prKey, individual);
+      expect(individual).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: "Conversation" }));
+      if (outcome === "lost reply") throw uncertain;
+      if (outcome === "wrong host")
+        return { ...receipt, pullRequestUrl: "https://foreign.example/repos/acme/repo/pulls/42" };
+      if (outcome === "wrong PR")
+        return { ...receipt, pullRequestUrl: "https://api.github.com/repos/acme/repo/pulls/43" };
+      if (outcome === "wrong decision") return { ...receipt, state: "APPROVED" };
+      return receipt;
+    });
+    const operation = store.syncGitHubInlineReview(prKey, selection, publish, "COMMENT");
+    if (lostReply) await expect(operation).rejects.toBeInstanceOf(GitHubReviewPublishUncertainError);
+    else await operation;
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      expect.arrayContaining([expect.objectContaining({ body: "old" }), expect.objectContaining({ body: "new" })]),
+      expect.stringMatching(/^[a-f0-9-]{36}$/),
+    );
+    await store.close();
+
+    const reopened = await createReviewBridgeStore(rootPath);
+    const individual = vi.fn().mockResolvedValue(undefined);
+    const after = await reopened.syncPendingDrafts(prKey, individual);
+    expect(individual).not.toHaveBeenCalled();
+    expect(after?.drafts).toHaveLength(lostReply ? 2 : 0);
+    expect(after?.syncQueue.map((entry) => entry.status)).toEqual(
+      lostReply ? ["needs-verification", "needs-verification"] : [],
+    );
+    const auditPayload = expect.objectContaining({ auditOperationId: receipt.auditOperationId });
+    expect(after?.syncQueue.map((entry) => entry.payload)).toEqual(lostReply ? [auditPayload, auditPayload] : []);
+    await reopened.close();
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(store.getDatabasePath(), { readOnly: true });
+    try {
+      const row = db
+        .prepare("SELECT receipt_json, draft_ids_json FROM github_inline_review_receipts WHERE pr_key = ?")
+        .get(prKey);
+      if (lostReply) expect(row).toBeUndefined();
+      else {
+        expect(JSON.parse(String(row?.receipt_json))).toEqual(receipt);
+        expect(JSON.parse(String(row?.draft_ids_json))).toEqual(selection.map(({ draftId }) => draftId));
+      }
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test("keeps a pinned GitHub inline draft across restart and requires verification after an ambiguous publish", async () => {
+  const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-github-review-"));
+  tempPaths.push(rootPath);
+  const prKey = "gh:acme/repo:42";
+  const { DatabaseSync } = await import("node:sqlite");
+  const { GitHubCommentPublishUncertainError } = await import("./github-comment-publish-error.js");
+  const store = await createReviewBridgeStore(rootPath);
+  await store.syncPullRequest({
+    prKey,
+    provider: "github",
+    connectionId: "gh",
+    pullRequest: { id: 42, title: "PR" },
+    githubDiffRevision: {
+      headSha: "original-head",
+      baseSha: "original-base",
+      accountId: "acct",
+      repositoryId: "101",
+      profileId: "default",
+      apiOrigin: "https://api.github.com",
+    },
+    changedFiles: [
+      {
+        path: "renamed.ts",
+        previousPath: "previous.ts",
+        reviewFileFingerprint: "a".repeat(64),
+        additions: 1,
+        deletions: 1,
+        patch: "@@ -1 +1 @@\r\n-old\r\n+new",
+      },
+    ],
+  });
+  const queued = await store.createDraftComment({
+    prKey,
+    body: "Why did this line change?",
+    filePath: "previous.ts",
+    lineNumber: 1,
+    lineSide: "old",
+    autoQueue: true,
+  });
+  expect(queued?.comments[0].payload).toMatchObject({
+    githubDiffAnchor: {
+      prKey,
+      path: "renamed.ts",
+      previousPath: "previous.ts",
+      fileFingerprint: "a".repeat(64),
+      side: "old",
+      line: 1,
+      headSha: "original-head",
+      baseSha: "original-base",
+    },
+  });
+  const dbPath = store.getDatabasePath();
+  await store.close();
+
+  const legacy = new DatabaseSync(dbPath);
+  expect(
+    legacy.prepare("SELECT COUNT(*) AS count FROM sync_queue WHERE status IN ('pending', 'failed')").get(),
+  ).toMatchObject({ count: 0 });
+  expect(() => legacy.exec("UPDATE sync_queue SET status = 'pending'")).toThrow("requires a newer runtime");
+  legacy.close();
+
+  const reopened = await createReviewBridgeStore(rootPath);
+  expect(reopened.getPullRequestContext(prKey)?.comments[0].payload).toMatchObject({
+    githubDiffAnchor: { fileFingerprint: "a".repeat(64) },
+  });
+  const publish = vi.fn(async () => {
+    throw new GitHubCommentPublishUncertainError();
+  });
+  await reopened.syncPendingDrafts(prKey, publish);
+  await reopened.syncPendingDrafts(prKey, publish);
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(reopened.getPullRequestContext(prKey)?.syncQueue[0]).toMatchObject({ status: "needs-verification" });
+  expect(reopened.getPullRequestContext(prKey)?.drafts[0].body).toBe("Why did this line change?");
+  await reopened.close();
+});
+
+test.each([
+  "uncertain",
+  "interrupted",
+  "missing receipt",
+  "invalid receipt",
+  "foreign PR",
+  "foreign repository",
+] as const)("a GitHub conversation publish needs explicit requeueing after restart (%s)", async (outcome) => {
+  const interrupted = outcome === "interrupted";
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-github-review-"));
+  tempPaths.push(root);
+  const prKey = "gh:acme/repo:42";
+  const { GitHubCommentPublishUncertainError } = await import("./github-comment-publish-error.js");
+  const store = await createReviewBridgeStore(root);
+  await store.syncPullRequest({
+    prKey,
+    provider: "github",
+    connectionId: "gh",
+    pullRequest: { id: 42, title: "PR" },
+  });
+  await store.createDraftComment({ prKey, body: "Conversation draft.", autoQueue: true });
+  let auditOperationId: unknown;
+  if (interrupted) {
+    void store.syncPendingDrafts(prKey, async (entry) => {
+      auditOperationId = entry.reservedOperationId;
+      await new Promise(() => {}); // The provider never answers before the app stops.
+    });
+    await vi.waitFor(() => expect(auditOperationId).toBeTruthy());
+  } else {
+    await store.syncPendingDrafts(prKey, async (entry) => {
+      auditOperationId = entry.reservedOperationId;
+      if (outcome === "uncertain") throw new GitHubCommentPublishUncertainError();
+      if (outcome === "invalid receipt" || outcome === "foreign PR" || outcome === "foreign repository") {
+        const repository = outcome === "foreign repository" ? "acme/other" : "acme/repo";
+        const issue = outcome === "foreign PR" ? 43 : 42;
+        return {
+          kind: "github-comment",
+          auditOperationId,
+          commentId: outcome === "invalid receipt" ? 0 : 501,
+          targetUrl: `https://api.github.com/repos/${repository}/issues/${issue}`,
+        };
+      }
+    });
+  }
+  await store.close();
+
+  const reopened = await createReviewBridgeStore(root);
+  if (interrupted) expect(await reopened.recoverInterruptedPublishes()).toBe(1);
+  const publish = vi.fn(async (entry: Record<string, unknown>) => ({
+    kind: "github-comment" as const,
+    auditOperationId: String(entry.reservedOperationId),
+    commentId: 501,
+    targetUrl: "https://api.github.com/repos/acme/repo/issues/42",
+  }));
+  const held = await reopened.syncPendingDrafts(prKey, publish);
+  expect(publish).not.toHaveBeenCalled();
+  expect(auditOperationId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(held?.syncQueue[0]).toMatchObject({
+    status: "needs-verification",
+    payload: { auditOperationId },
+  });
+  expect(held?.drafts[0]?.body).toBe("Conversation draft.");
+  const draftId = held?.drafts[0]?.draftId;
+  await expect(reopened.queueDraftResponse({ prKey, draftId })).rejects.toThrow("Check on GitHub");
+  await reopened.syncPendingDrafts(prKey, publish);
+  expect(publish).not.toHaveBeenCalled();
+  await expect(reopened.queueDraftResponse({ prKey, draftId, confirmedUncertainAt: "stale" })).rejects.toThrow(
+    "publish status changed",
+  );
+  await reopened.queueDraftResponse({ prKey, draftId, confirmedUncertainAt: held?.syncQueue[0]?.updatedAt || "" });
+  await reopened.syncPendingDrafts(prKey, publish);
+  expect(publish).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ reservedOperationId: expect.stringMatching(/^[a-f0-9-]{36}$/) }),
+  );
+  expect(publish.mock.calls[0]?.[0].reservedOperationId).not.toBe(auditOperationId);
+  const publishedOperationId = publish.mock.calls[0]?.[0].reservedOperationId;
+  expect(reopened.getPullRequestContext(prKey)?.drafts).toEqual([]);
+  const dbPath = reopened.getDatabasePath();
+  await reopened.close();
+
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    expect(db.prepare("SELECT operation_id, draft_id, comment_id FROM github_comment_receipts").all()).toEqual([
+      { operation_id: publishedOperationId, draft_id: draftId, comment_id: 501 },
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+test.each(["createDraftComment", "replyWithCodeChanges"] as const)(
+  "a thread reply whose GitHub publish is uncertain is never reused or requeued without confirmation (%s)",
+  async (method) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-uncertain-reply-"));
+    tempPaths.push(root);
+    const prKey = "gh:acme/repo:42";
+    const { GitHubCommentPublishUncertainError } = await import("./github-comment-publish-error.js");
+    const store = await createReviewBridgeStore(root);
+    try {
+      await store.syncPullRequest({
+        prKey,
+        provider: "github",
+        connectionId: "gh",
+        pullRequest: { id: 42, title: "PR" },
+        threads: [
+          {
+            id: 50,
+            status: "active",
+            publishedDate: "2026-03-20T10:00:00.000Z",
+            comments: [{ id: 500, parentCommentId: 0, content: "Why?", author: { displayName: "Reviewer" } }],
+          },
+        ],
+      });
+      await store.createDraftComment({ prKey, body: "Because.", threadId: 50, autoQueue: true });
+      await store.syncPendingDrafts(prKey, async () => {
+        throw new GitHubCommentPublishUncertainError();
+      });
+      const held = store.getPullRequestContext(prKey)!;
+      const uncertainDraftId = held.drafts[0].draftId;
+      expect(held.syncQueue).toMatchObject([{ queueId: `sync:${uncertainDraftId}`, status: "needs-verification" }]);
+
+      await expect(store.saveDraftResponse({ prKey, threadId: 50, body: "Edited." })).rejects.toThrow(
+        "Check on GitHub",
+      );
+      expect(store.getPullRequestContext(prKey)?.drafts[0]).toMatchObject({ body: "Because.", status: "failed" });
+
+      // A store written before saveDraftResponse refused this left the draft
+      // back in "draft" next to its uncertain queue row.
+      const dbPath = store.getDatabasePath();
+      const { DatabaseSync } = await import("node:sqlite");
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.prepare("UPDATE draft_responses SET status = 'draft' WHERE draft_id = ?").run(uncertainDraftId);
+      } finally {
+        db.close();
+      }
+
+      if (method === "createDraftComment") {
+        await store.createDraftComment({ prKey, body: "Second reply.", threadId: 50, autoQueue: true });
+      } else {
+        await store.replyWithCodeChanges({ prKey, threadId: 50, body: "Fixed in abc123." });
+      }
+      const after = store.getPullRequestContext(prKey)!;
+      expect(after.syncQueue.find((item) => item.queueId === `sync:${uncertainDraftId}`)).toMatchObject({
+        status: "needs-verification",
+      });
+      expect(after.drafts.find((draft) => draft.draftId === uncertainDraftId)?.body).toBe("Because.");
+
+      const publish = vi.fn(async (entry: Record<string, unknown>) => ({
+        kind: "github-comment" as const,
+        auditOperationId: String(entry.reservedOperationId),
+        commentId: 501,
+        targetUrl: "https://api.github.com/repos/acme/repo/issues/42",
+      }));
+      await store.syncPendingDrafts(prKey, publish);
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(publish.mock.calls[0]).not.toContainEqual(expect.objectContaining({ draftId: uncertainDraftId }));
+      expect(store.getPullRequestContext(prKey)?.syncQueue).toMatchObject([
+        { queueId: `sync:${uncertainDraftId}`, status: "needs-verification" },
+      ]);
+    } finally {
+      await store.close();
+    }
+  },
+);

@@ -188,7 +188,9 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
         return;
       }
       const pollSeconds = computeMinPollSeconds(enabledConnections, settings.defaultPollSeconds);
-      descriptor.manager.configurePolling(pollSeconds * 1000, refresh);
+      descriptor.manager.configurePolling(pollSeconds * 1000, async () => {
+        await refresh();
+      });
     }
 
     return { getWorkspace, ensureWorkspace, refresh, schedulePolling };

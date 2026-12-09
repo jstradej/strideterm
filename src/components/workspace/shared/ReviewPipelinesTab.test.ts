@@ -45,6 +45,17 @@ function mountTab(pendingCount: number) {
   });
 }
 
+it("shows an unavailable state and offers refresh when no checks could be loaded", async () => {
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: { checks: { items: [], incomplete: true }, refreshable: true },
+    global: { provide: { [apiKey]: {} } },
+  });
+  expect(wrapper.text()).toContain("Checks could not be loaded.");
+  expect(wrapper.text()).not.toContain("No checks configured");
+  await wrapper.get('button[title^="Refresh the pipeline"]').trigger("click");
+  expect(wrapper.emitted("refresh")).toHaveLength(1);
+});
+
 describe("ReviewPipelinesTab — only the polling summary beats", () => {
   beforeEach(() => {
     resetHeartbeatForTests();
@@ -453,4 +464,365 @@ describe("ReviewPipelinesTab — GitLab", () => {
     expect(wrapper.get('[data-testid="gitlab-log-error"]').text()).toContain("timeout");
     wrapper.unmount();
   });
+});
+
+it("prepares only selected failed GitHub checks and clears selection when the revision changes", async () => {
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: {
+      provider: "github",
+      prKey: "gh:pr1",
+      expectedHeadSha: "head-1",
+      checks: {
+        items: [
+          { id: "check:1", state: "failed", name: "Build", url: "https://example.test/build?token=example" },
+          { id: "check:2", state: "failed", name: "Lint" },
+          { id: "check:3", state: "succeeded", name: "Test" },
+        ],
+      },
+    },
+  });
+  const action = wrapper.findAll("button").find((button) => button.text() === "Fix failing checks")!;
+  expect(action.attributes("disabled")).toBeDefined();
+  expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(2);
+  await wrapper.get('input[aria-label="Include Build in agent context"]').setValue(true);
+  await action.trigger("click");
+  expect(wrapper.emitted("prepare-fix-context")).toEqual([[[{ name: "Build", url: "https://example.test/build" }]]]);
+  await wrapper.setProps({ expectedHeadSha: "head-2" } as Parameters<typeof wrapper.setProps>[0]);
+  expect(action.attributes("disabled")).toBeDefined();
+});
+
+it("discards pending check details after the base changes with the same head", async () => {
+  let finishOldRead!: (value: unknown) => void;
+  const getGitHubCheckDetail = vi
+    .fn<(request: unknown, signal?: AbortSignal) => Promise<unknown>>()
+    .mockReturnValueOnce(new Promise((resolve) => (finishOldRead = resolve)))
+    .mockResolvedValueOnce({ output: { source: "github-actions", title: "Current output" }, job: null, log: null });
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: {
+      provider: "github",
+      prKey: "gh:pr1",
+      expectedHeadSha: "head-1",
+      expectedBaseSha: "base-1",
+      checks: { items: [{ id: "check:1", state: "failed", name: "Build" }] },
+    },
+    global: { provide: { [apiKey]: { getGitHubCheckDetail } } },
+  });
+  await wrapper.get(".pipeline-item").trigger("click");
+  const oldSignal = getGitHubCheckDetail.mock.calls[0][1];
+  await wrapper.setProps({ expectedBaseSha: "base-2" } as Parameters<typeof wrapper.setProps>[0]);
+  expect(oldSignal?.aborted).toBe(true);
+  finishOldRead({ output: { source: "github-actions", title: "Old output" }, job: null, log: null });
+  await flushPromises();
+  expect(getGitHubCheckDetail).toHaveBeenCalledTimes(2);
+  expect(wrapper.text()).toContain("Current output");
+  expect(wrapper.text()).not.toContain("Old output");
+  wrapper.unmount();
+});
+
+it("appends annotations to the selected check without replacing its job", async () => {
+  const first = { path: "src/a.ts", startLine: 1, endLine: 1, level: "notice", message: "First annotation" };
+  const getGitHubCheckDetail = vi
+    .fn()
+    .mockResolvedValueOnce({
+      output: { source: "github-actions" },
+      job: { id: 8, runId: 7, attempt: 2, sha: "head-1", steps: [] },
+      log: null,
+      annotations: { items: [first], total: 2, state: "partial", nextPage: 2 },
+    })
+    .mockResolvedValueOnce({
+      output: { source: "github-actions" },
+      job: null,
+      log: null,
+      annotations: { items: [{ ...first, message: "Invalid page" }], total: 2, state: "partial", nextPage: 2 },
+    })
+    .mockResolvedValueOnce({
+      output: { source: "github-actions" },
+      job: null,
+      log: null,
+      annotations: { items: [{ ...first, message: "Second annotation" }], total: 2, state: "complete" },
+    });
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: {
+      provider: "github",
+      prKey: "gh:pr1",
+      expectedHeadSha: "head-1",
+      checks: { items: [{ id: "check:1", state: "failed", name: "Build" }] },
+    },
+    global: { provide: { [apiKey]: { getGitHubCheckDetail } } },
+  });
+  await wrapper.get(".pipeline-item").trigger("click");
+  await flushPromises();
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Load more annotations")!
+    .trigger("click");
+  await flushPromises();
+  expect(wrapper.text()).toContain("The GitHub check annotations changed");
+  expect(wrapper.text()).not.toContain("Invalid page");
+  expect(wrapper.text()).toContain("First annotation");
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Load more annotations")!
+    .trigger("click");
+  await flushPromises();
+  expect(getGitHubCheckDetail.mock.calls.at(-1)?.[0]).toMatchObject({
+    annotationPage: { page: 2, total: 2 },
+    checkRunId: 1,
+    expectedHeadSha: "head-1",
+  });
+  expect(wrapper.text()).toContain("First annotation");
+  expect(wrapper.text()).toContain("Second annotation");
+  expect(wrapper.text()).toContain("Run 7");
+  expect(wrapper.text()).not.toContain("Load more annotations");
+  wrapper.unmount();
+});
+
+it("includes only an explicitly chosen bounded log excerpt from the selected check and head", async () => {
+  const log = { text: "prefix".repeat(500) + "last line", truncated: false, capped: false };
+  const getGitHubCheckDetail = vi.fn(async ({ includeLog }: { includeLog: boolean }) => ({
+    output: { source: "github-actions" },
+    job: { id: 8, runId: 7, attempt: 2, sha: "head-1", steps: [] },
+    log: includeLog ? log : null,
+  }));
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: {
+      provider: "github",
+      prKey: "gh:pr1",
+      expectedHeadSha: "head-1",
+      checks: { items: [{ id: "check:1", state: "failed", name: "Build" }] },
+    },
+    global: { provide: { [apiKey]: { getGitHubCheckDetail } } },
+  });
+  const button = (label: string) => wrapper.findAll("button").find((candidate) => candidate.text() === label)!;
+  await wrapper.get('input[aria-label="Include Build in agent context"]').setValue(true);
+  await wrapper.get(".pipeline-item").trigger("click");
+  await flushPromises();
+  await button("Load job log").trigger("click");
+  await flushPromises();
+  await button("Fix failing checks").trigger("click");
+  expect(wrapper.emitted("prepare-fix-context")?.at(-1)).toEqual([[{ name: "Build" }]]);
+
+  await wrapper.get(".github-check-detail input[type=checkbox]").setValue(true);
+  await button("Fix failing checks").trigger("click");
+  expect(wrapper.emitted("prepare-fix-context")?.at(-1)).toEqual([
+    [{ name: "Build", logExcerpt: { jobId: 8, runId: 7, attempt: 2, text: log.text.slice(-2000), truncated: true } }],
+  ]);
+
+  await wrapper.setProps({ expectedHeadSha: "head-2" } as Parameters<typeof wrapper.setProps>[0]);
+  expect(button("Fix failing checks").attributes("disabled")).toBeDefined();
+});
+
+it("cancels the desktop request when the expanded check closes", async () => {
+  vi.stubGlobal("strideterm", {});
+  try {
+    let finish!: (_detail: unknown) => void;
+    const getGitHubCheckDetail = vi.fn(
+      (_payload: { requestId?: string }) =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const cancelGitHubCheckDetail = vi.fn(async () => finish(null));
+    const wrapper = mount(ReviewPipelinesTab, {
+      props: {
+        provider: "github",
+        prKey: "gh:pr1",
+        expectedHeadSha: "head-1",
+        checks: { items: [{ id: "check:1", state: "failed", name: "Build" }] },
+      },
+      global: { provide: { [apiKey]: { getGitHubCheckDetail, cancelGitHubCheckDetail } } },
+    });
+
+    await wrapper.get(".pipeline-item").trigger("click");
+    const requestId = getGitHubCheckDetail.mock.calls[0]?.[0].requestId;
+    expect(requestId).toBeTruthy();
+    await wrapper.get(".pipeline-item").trigger("click");
+
+    expect(cancelGitHubCheckDetail).toHaveBeenCalledExactlyOnceWith(requestId);
+    await flushPromises();
+    wrapper.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("loads and displays both job lists only when the user requests comparison", async () => {
+  const openExternal = vi.fn();
+  const jobComparison = {
+    runId: 7,
+    previous: { attempt: 1, jobId: 6, outcome: "failure" },
+    current: { attempt: 2, jobId: 8, outcome: "success" },
+  };
+  const previousUrl = "https://github.com/acme/widgets/actions/runs/7/attempts/1";
+  const getGitHubCheckDetail = vi.fn(async ({ comparePrevious }: { comparePrevious?: boolean }) => ({
+    output: { source: "github-actions" },
+    job: { id: 8, runId: 7, attempt: 2, sha: "head-1", steps: [] },
+    log: null,
+    ...(comparePrevious && {
+      comparison: {
+        state: "available",
+        previous: {
+          attempt: 1,
+          url: previousUrl,
+          sha: "head-1",
+          outcome: "failure",
+          partial: false,
+          jobs: [
+            { id: 6, name: "Lint", conclusion: "failure", supersededByAttempt: 2 },
+            { id: 9, name: "Integration", conclusion: "success", unmatched: true },
+          ],
+        },
+        current: { attempt: 2, partial: false, jobs: [{ id: 8, name: "Lint", conclusion: "success" }] },
+        selectedJob: jobComparison,
+        jobChanges: [{ name: "Lint", previous: "failure", current: "success" }],
+        selectedJobStepChanges: [{ name: "Run lint", previous: "failure", current: "success" }],
+        unmatchedSelectedJobSteps: [{ attempt: 1, number: 3, name: "Cleanup", outcome: "skipped" }],
+      },
+    }),
+  }));
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: {
+      provider: "github",
+      prKey: "gh:pr1",
+      expectedHeadSha: "head-1",
+      checks: { items: [{ id: "check:1", state: "failed", name: "Build" }] },
+    },
+    global: { provide: { [apiKey]: { getGitHubCheckDetail, openExternal } } },
+  });
+  await wrapper.get(".pipeline-item").trigger("click");
+  await flushPromises();
+  expect(getGitHubCheckDetail.mock.calls[0]?.[0]).not.toHaveProperty("comparePrevious");
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Compare with previous attempt")!
+    .trigger("click");
+  await flushPromises();
+  expect(getGitHubCheckDetail.mock.calls[1]?.[0]).toMatchObject({ comparePrevious: true, includeLog: false });
+  await wrapper.get(`a[href="${previousUrl}"]`).trigger("click");
+  expect(openExternal).toHaveBeenCalledExactlyOnceWith(previousUrl);
+  expect(wrapper.text()).toContain("head-1 · failure");
+  expect(wrapper.text()).toContain("Job log not loaded");
+  expect(wrapper.text()).toContain("Lint · failure");
+  expect(wrapper.text()).toContain("Lint · success");
+  expect(wrapper.text()).toContain("Lint · failure → success");
+  expect(wrapper.text()).toContain("Run lint · failure → success");
+  expect(wrapper.text()).toContain("Superseded by attempt 2");
+  expect(wrapper.text()).toContain("No confirmed match");
+  expect(wrapper.text()).toContain("Attempt 1 · Step 3 · Cleanup · skipped");
+
+  await wrapper.get('input[aria-label="Include Build in agent context"]').setValue(true);
+  const action = wrapper.findAll("button").find((button) => button.text() === "Fix failing checks")!;
+  await action.trigger("click");
+  expect(wrapper.emitted("prepare-fix-context")?.at(-1)).toEqual([[{ name: "Build" }]]);
+  await wrapper.get("label input[type=checkbox]").setValue(true);
+  await action.trigger("click");
+  expect(wrapper.emitted("prepare-fix-context")?.at(-1)).toEqual([[{ name: "Build", jobComparison }]]);
+  await wrapper.setProps({ expectedHeadSha: "head-2" } as Parameters<typeof wrapper.setProps>[0]);
+  expect(action.attributes("disabled")).toBeDefined();
+});
+
+it("shows an unconfirmed GitHub rerun and refreshes checks without resending the request", async () => {
+  const message =
+    "GitHub did not confirm the rerun. Open the check on GitHub to verify its status before trying again.";
+  const rerunGitHubCheck = vi
+    .fn<(prKey: string, item: { requestId: string }) => Promise<unknown>>()
+    .mockRejectedValue(new Error(message));
+  const item = { id: "check:8", kind: "check", checkSuiteId: 98, name: "Build", state: "failed" };
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: {
+      checks: { items: [item] },
+      prKey: "github:pr",
+      provider: "github",
+      expectedHeadSha: "head-1",
+      expectedBaseSha: "base-1",
+      expectedGithubConnectionId: "gh-1",
+      expectedGithubPullRequestNodeId: "node-42",
+      expectedGithubPullRequestRestId: 700,
+      expectedGithubConnectionRevision: 7,
+    },
+    global: { provide: { [apiKey]: { rerunGitHubCheck } } },
+  });
+
+  await wrapper.get(".pipeline-item__rerun").trigger("click");
+  expect(rerunGitHubCheck).not.toHaveBeenCalled();
+  await wrapper.setProps({ expectedBaseSha: "base-2" } as Parameters<typeof wrapper.setProps>[0]);
+  expect(wrapper.find(".pipeline-item__detail button").exists()).toBe(false);
+  await wrapper.get(".pipeline-item__rerun").trigger("click");
+  await wrapper.setProps({ expectedGithubConnectionRevision: 8 } as Parameters<typeof wrapper.setProps>[0]);
+  expect(wrapper.find(".pipeline-item__detail button").exists()).toBe(false);
+  expect(rerunGitHubCheck).not.toHaveBeenCalled();
+  await wrapper.get(".pipeline-item__rerun").trigger("click");
+  await wrapper.setProps({ expectedGithubPullRequestRestId: 701 } as Parameters<typeof wrapper.setProps>[0]);
+  expect(wrapper.find(".pipeline-item__detail button").exists()).toBe(false);
+  await wrapper.get(".pipeline-item__rerun").trigger("click");
+  await wrapper
+    .findAll(".pipeline-item__detail button")
+    .find((button) => button.text() === "Request rerun")!
+    .trigger("click");
+  await flushPromises();
+
+  expect(wrapper.get(".pipelines-error").text()).toContain(message);
+  expect(wrapper.get(".pipelines-error").text()).not.toContain("Rerun failed");
+  expect(wrapper.emitted("refresh")).toHaveLength(1);
+  expect(rerunGitHubCheck).toHaveBeenCalledExactlyOnceWith("github:pr", {
+    ...item,
+    expectedHeadSha: "head-1",
+    expectedBaseSha: "base-2",
+    expectedConnectionId: "gh-1",
+    expectedPullRequestNodeId: "node-42",
+    expectedPullRequestRestId: 701,
+    expectedConnectionRevision: 8,
+    requestId: expect.any(String),
+  });
+  await wrapper.get(".pipelines-error").trigger("click");
+  await wrapper.get(".pipeline-item__rerun").trigger("click");
+  expect(wrapper.get(".pipeline-item__detail [role='status']").text()).toBe(message);
+  const confirmRetry = wrapper.findAll(".pipeline-item__detail button").find((b) => b.text() === "Request rerun")!;
+  expect(confirmRetry.attributes("disabled")).toBeDefined();
+  await confirmRetry.trigger("click");
+  expect(rerunGitHubCheck).toHaveBeenCalledOnce();
+  await wrapper.get(".pipeline-item__detail input[type='checkbox']").setValue(true);
+  await confirmRetry.trigger("click");
+  await flushPromises();
+  expect(rerunGitHubCheck).toHaveBeenCalledTimes(2);
+  expect(rerunGitHubCheck).toHaveBeenLastCalledWith("github:pr", expect.objectContaining({ verifiedPriorRerun: true }));
+  expect(rerunGitHubCheck.mock.calls[1]?.[1].requestId).not.toBe(rerunGitHubCheck.mock.calls[0]?.[1].requestId);
+  wrapper.unmount();
+});
+
+it("keeps an old GitHub rerun result out of the active PR", async () => {
+  let rejectOld!: (reason: Error) => void;
+  let finishNew!: () => void;
+  const rerunGitHubCheck = vi
+    .fn()
+    .mockReturnValueOnce(new Promise<void>((_, reject) => (rejectOld = reject)))
+    .mockReturnValueOnce(new Promise<void>((resolve) => (finishNew = resolve)));
+  const item = { id: "check:8", kind: "check", checkSuiteId: 98, name: "Build", state: "failed" };
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: { checks: { items: [item] }, prKey: "github:old", provider: "github", expectedHeadSha: "head-1" },
+    global: { provide: { [apiKey]: { rerunGitHubCheck } } },
+  });
+  const confirm = async () => {
+    await wrapper.get(".pipeline-item__rerun").trigger("click");
+    await wrapper
+      .findAll(".pipeline-item__detail button")
+      .find((button) => button.text() === "Request rerun")!
+      .trigger("click");
+  };
+  await confirm();
+  await wrapper.setProps({ prKey: "github:new" } as Parameters<typeof wrapper.setProps>[0]);
+  await confirm();
+  rejectOld(new Error("Old request failed"));
+  await flushPromises();
+
+  expect(wrapper.find(".pipelines-error").exists()).toBe(false);
+  expect(wrapper.get(".pipeline-item__rerun").attributes("disabled")).toBeDefined();
+  expect(wrapper.emitted("refresh")).toBeUndefined();
+  expect(rerunGitHubCheck.mock.calls.map(([key]) => key)).toEqual(["github:old", "github:new"]);
+
+  finishNew();
+  await flushPromises();
+  expect(wrapper.get(".pipeline-item__rerun").attributes("disabled")).toBeUndefined();
+  expect(wrapper.emitted("refresh")).toHaveLength(1);
+  wrapper.unmount();
 });

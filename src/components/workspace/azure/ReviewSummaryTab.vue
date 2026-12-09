@@ -96,8 +96,9 @@
         </div>
 
         <div class="review-section-divider"><span>Review actions</span></div>
+        <slot name="provider-actions" />
         <!-- GitLab: approval, and the reviewer state when this GitLab supports it. Never the Azure votes. -->
-        <template v-if="decisionKind === 'gitlab'">
+        <template v-if="!$slots['provider-actions'] && decisionKind === 'gitlab'">
           <p v-if="gitlabApprovalText" class="git-card__hint" data-testid="gitlab-approval-state">
             {{ gitlabApprovalText }}
           </p>
@@ -171,7 +172,7 @@
         <p v-else-if="decisionKind === null" class="git-card__hint git-card__hint--warning" role="alert">
           Review actions are not available: this version does not support the provider of this review.
         </p>
-        <template v-else>
+        <template v-else-if="!$slots['provider-actions']">
           <div class="docker-card__actions docker-card__actions--end">
             <button
               type="button"
@@ -340,7 +341,11 @@
               }}</span>
               <div>
                 <strong style="font-size: 12px">{{ item.name }}</strong>
-                <p v-if="item.stateLabel && item.stateLabel !== item.state" class="git-card__hint" style="margin: 0">
+                <p
+                  v-if="item.stateLabel && item.stateLabel !== item.state"
+                  class="git-card__hint"
+                  style="margin: 0; font-size: 11px"
+                >
                   {{ item.stateLabel }}
                 </p>
                 <p v-if="item.source" class="git-card__hint" style="margin: 0; font-size: 10px; color: var(--muted)">
@@ -349,7 +354,9 @@
               </div>
             </div>
           </template>
-          <p v-else class="git-card__hint" style="color: var(--muted)">No checks configured</p>
+          <p v-else class="git-card__hint" style="margin: 0; font-size: 12px; color: var(--muted)">
+            No checks configured
+          </p>
         </article>
         <!-- Reviewers -->
         <article class="git-card review-card">
@@ -380,7 +387,9 @@
               </div>
             </li>
           </ul>
-          <p v-else class="git-card__hint" style="color: var(--muted)">No reviewers assigned</p>
+          <p v-else class="git-card__hint" style="margin: 0; font-size: 12px; color: var(--muted)">
+            No reviewers assigned
+          </p>
         </article>
       </div>
     </div>

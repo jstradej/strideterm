@@ -39,6 +39,10 @@
             >
           </dd>
         </div>
+        <div v-if="proposal.options.reviewerLogin">
+          <dt>Reviewer</dt>
+          <dd>@{{ proposal.options.reviewerLogin }}</dd>
+        </div>
         <div>
           <dt>State</dt>
           <dd>{{ proposal.snapshot.state }}<span v-if="proposal.snapshot.isDraft"> · Draft</span></dd>
@@ -103,6 +107,15 @@
       <p v-if="errors.get(proposal.proposalId)" class="dialog__error" role="alert">
         {{ errors.get(proposal.proposalId) }}
       </p>
+      <label v-if="canSaveCheckpoint?.(proposal) || checkpointChoices.has(proposal.proposalId)" class="check-label">
+        <input
+          type="checkbox"
+          :checked="checkpointChoices.has(proposal.proposalId)"
+          :disabled="isBusy(proposal.proposalId)"
+          @change="setCheckpointChoice(proposal.proposalId, $event)"
+        />
+        Mark this revision reviewed locally after GitHub confirms the review
+      </label>
       <footer class="review-pr-approval__footer">
         <span
           >Review the live {{ nounOf(proposal.provider) }} before deciding. A changed proposal requires a new
@@ -144,15 +157,23 @@
 import { computed, reactive } from "vue";
 import type { ReviewPrActionProposal, ReviewPrAction } from "../../../electron/shared/review-pr-actions.js";
 import { reviewProviderInfo } from "../../../electron/shared/review-providers.js";
+import { userFacingMessage } from "../../lib/error-message.js";
+import { readableGitHubFailure } from "../../lib/github-failure.js";
 
 const props = defineProps<{
   proposals: ReviewPrActionProposal[];
   isBusy: (proposalId: string) => boolean;
-  approve: (proposal: ReviewPrActionProposal) => Promise<void>;
+  approve: (proposal: ReviewPrActionProposal, saveCheckpoint?: boolean) => Promise<void>;
+  canSaveCheckpoint?: (proposal: ReviewPrActionProposal) => boolean;
   reject: (proposal: ReviewPrActionProposal) => Promise<void>;
 }>();
 
 const errors = reactive(new Map<string, string>());
+const checkpointChoices = reactive(new Set<string>());
+function setCheckpointChoice(proposalId: string, event: Event) {
+  if ((event.target as HTMLInputElement).checked) checkpointChoices.add(proposalId);
+  else checkpointChoices.delete(proposalId);
+}
 
 // Set aside per proposal, so a proposal that arrives later opens the panel again instead of waiting unseen.
 const setAside = reactive(new Set<string>());
@@ -194,6 +215,9 @@ function actionLabel(
     ["enable_auto_complete", "Enable auto-complete"],
     ["disable_auto_complete", "Disable auto-complete"],
     ["merge", `Merge ${noun}`],
+    ["request_review", "Request GitHub review"],
+    ["rerequest_review", "Request another GitHub review"],
+    ["enqueue_merge", "Add to GitHub merge queue"],
     ["enable_auto_merge", "Enable auto-merge"],
     ["disable_auto_merge", "Disable auto-merge"],
     ["set_draft", "Mark as draft"],
@@ -207,7 +231,7 @@ function actionLabel(
 }
 
 function isDangerous(action: ReviewPrAction): boolean {
-  return ["complete", "merge", "abandon", "close", "reactivate"].includes(action);
+  return ["complete", "merge", "enqueue_merge", "abandon", "close", "reactivate"].includes(action);
 }
 
 function webUrl(value?: string): string | undefined {
@@ -223,9 +247,11 @@ function webUrl(value?: string): string | undefined {
 async function decide(proposal: ReviewPrActionProposal, approved: boolean): Promise<void> {
   errors.delete(proposal.proposalId);
   try {
-    await (approved ? props.approve(proposal) : props.reject(proposal));
+    if (approved && checkpointChoices.has(proposal.proposalId)) await props.approve(proposal, true);
+    else await (approved ? props.approve(proposal) : props.reject(proposal));
+    checkpointChoices.delete(proposal.proposalId);
   } catch (error) {
-    errors.set(proposal.proposalId, error instanceof Error ? error.message : String(error));
+    errors.set(proposal.proposalId, readableGitHubFailure(userFacingMessage(error, "The decision could not be sent.")));
   }
 }
 </script>
@@ -286,8 +312,20 @@ async function decide(proposal: ReviewPrActionProposal, approved: boolean): Prom
   font-weight: 700;
 }
 .review-pr-approval__message {
+  margin: 8px 0 0;
   white-space: pre-wrap;
   line-height: 1.45;
+  font-size: 13px;
+}
+.review-pr-approval__details a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.review-pr-approval__details a:hover {
+  text-decoration: underline;
+}
+.review-pr-approval .check-label {
+  font-size: 12px;
 }
 .review-pr-approval__details {
   display: grid;
@@ -350,6 +388,44 @@ async function decide(proposal: ReviewPrActionProposal, approved: boolean): Prom
   }
   .review-pr-approval__footer > span {
     max-width: none;
+  }
+  /* Title over the action, not two cramped columns; the buttons share one row
+     at the same height. */
+  .review-pr-approval__header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .review-pr-approval__footer .button {
+    flex: 1 1 auto;
+    min-height: 34px;
+    white-space: nowrap;
+  }
+}
+
+/* Landscape phone: the card uses the whole height and its decision buttons
+   stay on screen while the details scroll. */
+@media (max-height: 500px) {
+  .review-pr-approvals {
+    bottom: 8px;
+    max-height: calc(100dvh - 16px);
+  }
+  .review-pr-approval {
+    padding: 12px 14px 0;
+  }
+  .review-pr-approval__details {
+    margin: 10px 0;
+  }
+  .review-pr-approval__footer {
+    position: sticky;
+    bottom: 0;
+    margin-top: 8px;
+    padding: 8px 0 12px;
+    border-top: 1px solid var(--border, rgba(255, 255, 255, 0.18));
+    background: var(--panel, #202329);
+  }
+  .review-pr-approval__footer .button {
+    min-height: 34px;
   }
 }
 </style>

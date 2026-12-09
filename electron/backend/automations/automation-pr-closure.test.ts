@@ -46,3 +46,33 @@ describe("GitLab automation PR reference", () => {
     expect(parseAutomationPrReference({ source: "bitbucket" })).toBeNull();
   });
 });
+
+const summary = (role: string) => ({
+  profileId: "p",
+  connectionId: "c",
+  prKey: "c:org/repo:7",
+  role,
+  repository: { fullName: "org/repo", id: "r1" },
+  pullRequest: { number: 7, title: "Followed", webUrl: "https://github.com/org/repo/pull/7", headSha: "abc" },
+});
+
+describe("automation PR closure references", () => {
+  it("tracks observed (assigned, watched or followed) PRs so their merge or close reaches automations", () => {
+    const reference = automationPrReference("github", summary("observer"));
+    expect(reference).toMatchObject({ role: "observer", repositoryName: "org/repo", pullRequestNumber: 7 });
+    expect(parseAutomationPrReference(JSON.parse(JSON.stringify(reference)))).toEqual(reference);
+    expect(automationPrTerminalEvent(reference!, "pr-merged", "2026-01-01T00:00:00Z", "t")).toMatchObject({
+      kind: "pr-merged",
+      pr: { role: "observer" },
+    });
+  });
+  it("still rejects an unknown role", () => {
+    expect(automationPrReference("github", summary("someone"))).toBeNull();
+    expect(
+      parseAutomationPrReference({ ...automationPrReference("github", summary("author")), role: "someone" }),
+    ).toBeNull();
+  });
+  it("keeps author and reviewer references", () => {
+    for (const role of ["author", "reviewer"]) expect(automationPrReference("github", summary(role))?.role).toBe(role);
+  });
+});

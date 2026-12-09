@@ -1,11 +1,16 @@
 <template>
   <div class="dr-table">
-    <div class="dr-table__scroll" :style="layoutFixed ? { '--dr-head-h': headHeight + 'px' } : undefined">
+    <div
+      ref="scrollEl"
+      class="dr-table__scroll"
+      :style="layoutFixed ? { '--dr-head-h': headHeight + 'px' } : undefined"
+    >
       <table ref="tableRef" :class="{ 'dr-table--fixed': layoutFixed }" :style="tableStyle">
         <colgroup>
           <col v-if="showSelect" :style="colStyle('__select')" />
           <col v-for="col in columns" :key="col.key" :style="colStyle(col.key)" />
           <col v-if="hasRowActions" :style="colStyle('__actions')" />
+          <col v-if="layoutFixed" />
         </colgroup>
         <thead>
           <tr ref="headRowEl">
@@ -51,6 +56,7 @@
               ></span>
             </th>
             <th v-if="hasRowActions" :ref="(el) => setThEl('__actions', el)" class="dr-table__actions-head" />
+            <th v-if="layoutFixed" class="dr-table__filler" aria-hidden="true"></th>
           </tr>
           <tr v-if="hasColumnFilters" class="dr-table__filter-row">
             <th v-if="showSelect" class="dr-table__check"></th>
@@ -83,6 +89,7 @@
               ></span>
             </th>
             <th v-if="hasRowActions" class="dr-table__actions-head"></th>
+            <th v-if="layoutFixed" class="dr-table__filler" aria-hidden="true"></th>
           </tr>
         </thead>
         <tbody>
@@ -112,9 +119,13 @@
             <td v-if="hasRowActions" class="dr-table__actions" @click.stop>
               <slot name="row-actions" :row="row" />
             </td>
+            <td v-if="layoutFixed" class="dr-table__filler" aria-hidden="true"></td>
           </tr>
           <tr v-if="sortedRows.length === 0">
-            <td :colspan="columns.length + (showSelect ? 1 : 0) + (hasRowActions ? 1 : 0)" class="dr-table__empty">
+            <td
+              :colspan="columns.length + (showSelect ? 1 : 0) + (hasRowActions ? 1 : 0) + (layoutFixed ? 1 : 0)"
+              class="dr-table__empty"
+            >
               <slot name="empty">No items.</slot>
             </td>
           </tr>
@@ -291,6 +302,8 @@ const thEls = new Map<string, HTMLElement>();
 const colWidths = reactive<Record<string, number>>({});
 const naturalWidths = reactive<Record<string, number>>({});
 const layoutFixed = ref(false);
+const scrollEl = ref<HTMLElement | null>(null);
+const persistedKeys = new Set<string>();
 const headHeight = ref(0);
 
 function setThEl(key: string, el: unknown): void {
@@ -315,7 +328,10 @@ function loadPersisted(): void {
     if (!raw) return;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === "number" && Number.isFinite(v) && v >= MIN_COL_W) colWidths[k] = v;
+      if (typeof v === "number" && Number.isFinite(v) && v >= MIN_COL_W) {
+        colWidths[k] = v;
+        persistedKeys.add(k);
+      }
     }
   } catch {
     // Corrupt/unavailable storage — fall back to measuring.
@@ -341,11 +357,12 @@ function colStyle(key: string): { width: string } | undefined {
 
 const tableStyle = computed(() => {
   if (!layoutFixed.value) return undefined;
-  // Width == sum of column widths so a drag changes exactly that column and
-  // doesn't get redistributed back across the others (fixed-layout fill).
+  // The explicit column widths add up to `minWidth`, so a drag changes exactly that column and
+  // is not redistributed across the others. The trailing filler column has no width and takes
+  // whatever the panel has beyond that sum, so the table always spans the full panel width.
   let total = 0;
   for (const k of widthKeys.value) total += colWidths[k] ?? 0;
-  return total > 0 ? { width: Math.round(total) + "px" } : undefined;
+  return total > 0 ? { width: "100%", minWidth: Math.round(total) + "px" } : undefined;
 });
 
 /** Read current rendered widths (only meaningful while in auto layout). */
@@ -354,7 +371,7 @@ function measure(): void {
   for (const key of widthKeys.value) {
     const el = thEls.get(key);
     if (!el) continue;
-    const w = el.offsetWidth;
+    const w = Math.ceil(el.getBoundingClientRect().width);
     if (w > 0) {
       naturalWidths[key] = w;
       if (colWidths[key] == null) colWidths[key] = w;
@@ -368,7 +385,29 @@ function maybeInit(): void {
   // column already has a persisted width to fall back on.
   if (props.rows.length === 0 && !allPersisted.value) return;
   measure();
-  if (allPersisted.value) layoutFixed.value = true;
+  if (allPersisted.value) {
+    fitToPanel();
+    layoutFixed.value = true;
+  }
+}
+
+/**
+ * Content-sized columns can add up to more than the panel (long image names), which would push the
+ * last columns off-screen behind a horizontal scrollbar. The widest columns give up the overflow, but
+ * never shrink below MIN_FIT_W. Columns the user resized and persisted keep their width.
+ */
+const MIN_FIT_W = 160;
+function fitToPanel(): void {
+  const avail = scrollEl.value?.clientWidth ?? 0;
+  if (avail <= 0) return;
+  let over = widthKeys.value.reduce((sum, k) => sum + (colWidths[k] ?? 0), 0) - avail;
+  const shrinkable = widthKeys.value.filter((k) => !persistedKeys.has(k)).sort((a, b) => colWidths[b]! - colWidths[a]!);
+  for (const k of shrinkable) {
+    if (over <= 0) break;
+    const cut = Math.min(over, Math.max(0, colWidths[k]! - MIN_FIT_W));
+    colWidths[k]! -= cut;
+    over -= cut;
+  }
 }
 
 function forceFix(): void {
@@ -488,13 +527,13 @@ thead th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #1c1c20;
+  background: color-mix(in srgb, var(--panel), var(--text) 6%);
   text-align: left;
   font-weight: 600;
   font-size: 11px;
   letter-spacing: 0.3px;
   text-transform: uppercase;
-  color: var(--text-dim, #aaa);
+  color: var(--muted);
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
   white-space: nowrap;
@@ -523,15 +562,15 @@ thead th {
   cursor: pointer;
 }
 .dr-table__th--sortable:hover {
-  color: var(--text-primary, #e2e8f0);
+  color: var(--text);
 }
 .dr-table__th--active {
-  color: var(--accent, #63b3ed);
+  color: var(--accent);
 }
 .dr-table__sort {
   flex: none;
   font-size: 9px;
-  color: var(--text-dim, #666);
+  color: var(--muted);
 }
 .dr-table__sort--active {
   color: var(--accent, #63b3ed);
@@ -621,11 +660,17 @@ thead th {
 .dr-table__actions-head {
   width: 1%;
 }
+.dr-table__filler {
+  padding: 0;
+}
+tbody td.dr-table__filler {
+  cursor: default;
+}
 
 tbody td {
   padding: 6px 10px;
   border-bottom: 1px solid rgba(var(--tint), 0.04);
-  color: var(--text-primary, #d8e4f5);
+  color: var(--text);
   vertical-align: middle;
   white-space: nowrap;
 }
@@ -659,18 +704,22 @@ tbody tr:hover {
 
 .dr-table__td--mono {
   font-family: "JetBrainsMono NFM", "CaskaydiaCove NFM", "Fira Code", "Consolas", monospace;
-  color: #79c0ff;
+  color: var(--muted);
 }
 
 .dr-table__actions {
   text-align: right;
+  white-space: nowrap;
   cursor: default;
+}
+.dr-table__actions :deep(.dr-icon-btn + .dr-icon-btn) {
+  margin-left: 4px;
 }
 
 .dr-table__empty {
   text-align: center;
   padding: 32px 12px !important;
-  color: var(--text-dim, #888);
+  color: var(--muted);
   font-style: italic;
 }
 </style>

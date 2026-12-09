@@ -802,6 +802,7 @@ export class AgentTaskRunner {
     judgeProvider,
     callerProfileId = "",
     jiraMcpEnabled = false,
+    githubMcpEnabled = false,
     isolated = false,
     reservedIds,
   }: {
@@ -823,6 +824,7 @@ export class AgentTaskRunner {
      * on the wrong profile in multi-window setups. */
     callerProfileId?: string;
     jiraMcpEnabled?: boolean;
+    githubMcpEnabled?: boolean;
     /** Isolation can only be asked for: the parent workspace's own isolation always applies. */
     isolated?: boolean;
     /** Ids an orchestrator reserved (and persisted) before creating anything, so a restart can
@@ -947,6 +949,7 @@ export class AgentTaskRunner {
       splitViewIds: [],
       starred: false,
       jiraMcpEnabled: jiraMcpEnabled === true,
+      githubMcpEnabled: githubMcpEnabled === true,
       // The Worker and Judge run isolated when the workspace the task came from is, or when the creator asked for it.
       sandboxEnabled: parentWorkspace?.sandboxEnabled === true || isolated === true,
       sandboxAllowedDomains: [...(parentWorkspace?.sandboxAllowedDomains ?? [])],

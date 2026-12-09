@@ -48,7 +48,7 @@ When a comment is posted with a technical account, strIDEterm can add a line suc
 
 Select **Start development** on an issue. You need an Azure DevOps, GitHub or GitLab connection in the same profile as the Jira connection for the repository.
 
-1. Pick the connection, repository and base branch. Azure DevOps also needs a **Project**. The new branch name is suggested from the issue key and summary; change it freely.
+1. Pick the connection, repository and base branch. Azure DevOps also needs a **Project**. The new branch name is suggested from the issue key and summary; change it freely. A repository with no branches yet offers **First branch** instead; the workspace starts its first commit there, and the **Pull request** tab publishes it rather than creating a pull request.
 2. Choose an **Agent**, optionally a **Model** and **Effort**, or **No agent** to only prepare the branch (the button then reads **Create branch**).
 3. Choose how the agent starts:
    - **Analyze first** (default): the agent studies the issue and the code, asks about anything unclear and writes a specification. It changes no code until you tell it to.

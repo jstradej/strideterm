@@ -5,6 +5,7 @@ import { bearerCapability, listenOnLoopback, readJsonBody, sendJson } from "../l
 import {
   INTERNAL_MCP_ROUTE,
   internalMcpRequestSchema,
+  isInternalMcpGithubOperation,
   type InternalMcpErrorCode,
   type InternalMcpAutomationCreateInput,
 } from "../../shared/internal-mcp.js";
@@ -25,6 +26,7 @@ export interface InternalMcpGrantContext extends InternalMcpScope {
   command: string;
   tasksEnabled?: boolean;
   jiraEnabled?: boolean;
+  githubEnabled?: boolean;
 }
 
 export interface InternalMcpBrokerOptions {
@@ -41,6 +43,7 @@ export interface InternalMcpBrokerOptions {
     | "companionAnswer"
   >;
   jira?: JiraInternalMcpApi;
+  github?: GitHubInternalMcpApi;
   automation?: AutomationInternalMcpApi;
   isGrantLive: (_grant: Readonly<InternalMcpGrantContext>) => boolean | Promise<boolean>;
   onError?: (message: string, details: Record<string, unknown>) => void;
@@ -72,6 +75,17 @@ export interface AutomationInternalMcpApi {
     input: { workspaceId: string; runId: string },
     assertGrant: () => void,
   ): Promise<unknown>;
+}
+
+/** The GitHub tools. `request` was already validated against its schema; the grant is the only source of profile and workspace. */
+export interface GitHubInternalMcpApi {
+  execute(
+    grant: Readonly<InternalMcpGrantContext>,
+    request: { operation: string; input: unknown },
+    assertGrant: () => void,
+  ): Promise<unknown>;
+  /** The view of a GitHub operation of the grant's profile, or null when the operation is not a GitHub one. */
+  operationGet(scope: InternalMcpScope, operationId: string): Record<string, unknown> | null;
 }
 
 export interface JiraInternalMcpApi {
@@ -135,6 +149,8 @@ const STATUS_BY_CODE: Record<InternalMcpErrorCode, number> = {
   file_not_accessible: 422,
   jira_unavailable: 422,
   jira_draft_not_saved: 500,
+  github_unavailable: 422,
+  github_unconfirmed: 409,
   busy: 429,
   internal_error: 500,
 };
@@ -148,13 +164,15 @@ const GRANT_UNAVAILABLE = {
 const GRANT_EXPIRED = {
   error: {
     code: "grant_expired",
-    message: "Internal MCP is no longer enabled for this tab. Restart the agent tab to reconnect.",
+    message:
+      "strIDEterm tools for this tab changed or were turned off. Restart the agent tab to use the current settings.",
   },
 };
 
 export function createInternalMcpBroker({
   service,
   jira: jiraApi,
+  github: githubApi,
   automation,
   isGrantLive,
   onError,
@@ -195,7 +213,19 @@ export function createInternalMcpBroker({
         !scheduleTriggerSchema.safeParse(trigger).success
       )
         throw new InternalMcpError("invalid_schedule", "The automation schedule is invalid.");
-      throw new InternalMcpError("invalid_request", "Invalid internal MCP request.");
+      // The tool's schema reaches the SDK as a bare shape, so its refinements (a rule across several fields) only run
+      // here: say which rule failed instead of a generic refusal.
+      const detail = parsed.error.issues
+        .slice(0, 3)
+        .map((issue) =>
+          `${issue.path.filter((key, index) => !(index === 0 && key === "input")).join(".")} ${issue.message}`.trim(),
+        )
+        .filter(Boolean)
+        .join("; ");
+      throw new InternalMcpError(
+        "invalid_request",
+        detail ? `Invalid input: ${detail}` : "Invalid internal MCP request.",
+      );
     }
     // The profile and workspace come from the grant. Nothing in the request can change them.
     const scope: InternalMcpScope = { profileId: grant.context.profileId, workspaceId: grant.context.workspaceId };
@@ -217,6 +247,16 @@ export function createInternalMcpBroker({
         throw jiraUnavailableError(error, jiraCall);
       }
     };
+    if (isInternalMcpGithubOperation(request.operation)) {
+      if (!grant.context.githubEnabled)
+        throw new InternalMcpError("scope_denied", "GitHub tools are not enabled for this workspace.");
+      if (!githubApi) throw new InternalMcpError("internal_error", "GitHub tools are unavailable.");
+      const assertGrant = () => {
+        if (![...grants.values()].includes(grant))
+          throw new InternalMcpError("scope_denied", "The GitHub grant has expired.");
+      };
+      return githubApi.execute(grant.context, request, assertGrant);
+    }
     switch (request.operation) {
       case "prepare":
         if (!grant.context.tasksEnabled)
@@ -226,10 +266,16 @@ export function createInternalMcpBroker({
         if (!grant.context.tasksEnabled)
           throw new InternalMcpError("scope_denied", "Task tools are not enabled for this workspace.");
         return service.start(scope, request.input);
-      case "operation_get":
-        if (!grant.context.tasksEnabled)
+      case "operation_get": {
+        if (!grant.context.tasksEnabled && !grant.context.githubEnabled)
           throw new InternalMcpError("scope_denied", "Task tools are not enabled for this workspace.");
+        const githubView =
+          grant.context.githubEnabled && githubApi ? githubApi.operationGet(scope, request.input.operationId) : null;
+        if (githubView) return githubView;
+        if (!grant.context.tasksEnabled)
+          throw new InternalMcpError("operation_not_found", "No such operation in this profile.");
         return service.operationGet(scope, request.input.operationId);
+      }
       case "task_list":
         if (!grant.context.tasksEnabled)
           throw new InternalMcpError("scope_denied", "Task tools are not enabled for this workspace.");
@@ -356,6 +402,7 @@ export function createInternalMcpBroker({
           throw new InternalMcpError("scope_denied", "Jira tools are not enabled for this workspace.");
         return jira((api) => api.proposeComment(scope, request.input));
     }
+    throw new InternalMcpError("invalid_request", "Unsupported internal MCP operation.");
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {

@@ -66,6 +66,18 @@ describe("automation MCP scope", () => {
     const grant = { ...scope, sessionId: "session", panelId: "panel", command: "claude", tasksEnabled: true };
     expect((await api.list(scope)).automations.map((item) => item.workspaceId)).toEqual([own]);
     expect((await api.catalog(scope)).connections.map((item) => item.id)).toEqual(["own"]);
+    const catalogKinds = (await api.catalog(scope)).events.map((item) => item.kind);
+    expect(catalogKinds).toEqual(
+      expect.arrayContaining([
+        "issue-new",
+        "issue-labeled",
+        "issue-assigned",
+        "issue-new-comment",
+        "issue-closed",
+        "issue-reopened",
+        "pr-checks-passed",
+      ]),
+    );
     expect(await api.get(scope, own)).toMatchObject({
       runs: [{ resultExcerpt: "untrusted" }],
       resultNotice: expect.stringContaining("untrusted"),

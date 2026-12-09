@@ -34,6 +34,10 @@ Each role has its own provider, model, and permission setting. You can mix provi
 
 For faster Worker/Judge handoffs, configure the selected provider's notification hook in **Settings → General** when one is available. Without a hook, the task runner still works but may take longer to detect that the agent has finished. If a hook is not configured, the Dashboard may offer a prompt to set it up before the task starts.
 
+## GitHub tools for agents
+
+The workspace option **Allow GitHub MCP for agents (read and write)** lets agents read and change GitHub issues, pull requests, workflows and projects with your connection's account, without asking you first. It is off by default and can be turned on only in the desktop app. Worker and Judge get these tools only when the option is on for the task's own workspace. See [GitHub tools for agents](github-pr-review.md#github-tools-for-agents) and [GitHub tools in automations](automations.md#github-tools-in-automations).
+
 ## Review and keep the result
 
 Task files and changes stay in the selected project or task worktree. The Worker is instructed to commit changes locally so the Judge can review them, but the task runner does not push to a remote. Review the diff and commits in the Git pane; then push, merge, or discard them yourself. Agent completion is not approval to publish or deploy changes.

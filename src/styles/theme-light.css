@@ -69,7 +69,8 @@
 :root[data-theme="light"] .template-input,
 :root[data-theme="light"] .new-profile-input,
 :root[data-theme="light"] .add-profile-input,
-:root[data-theme="light"] .input {
+:root[data-theme="light"] .input,
+:root[data-theme="light"] .combobox__field {
   background: var(--field-bg);
   border-color: var(--field-border);
 }
@@ -83,6 +84,18 @@
   outline: none;
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
+}
+
+/* A combobox shows focus as one field, like a select: its input sits inside the field next to the toggle, and its
+   own ring would frame only the text part. */
+:root[data-theme="light"] .combobox__field:focus-within {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+:root[data-theme="light"] .combobox__field .combobox__input:focus {
+  box-shadow: none;
 }
 
 :root[data-theme="light"] .custom-select__option--selected {

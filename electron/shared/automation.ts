@@ -7,7 +7,7 @@ import {
   isValidModelId,
 } from "./agent-provider-catalog.js";
 import { REVIEW_PROVIDER_IDS } from "./review-providers.js";
-import { AUTOMATION_EVENT_CATALOG, AUTOMATION_EVENT_KINDS } from "./automation-events.js";
+import { AUTOMATION_EVENT_CATALOG, AUTOMATION_EVENT_KINDS, isGitHubIssueEventKind } from "./automation-events.js";
 import { isValidAutomationCron } from "./automation-schedule.js";
 
 export const MAX_AUTOMATIONS_PER_WORKSPACE = 20;
@@ -63,9 +63,15 @@ export const eventTriggerSchema = z
     kinds: z.array(z.enum(AUTOMATION_EVENT_KINDS)).min(1),
     connectionId: z.string().min(1).optional(),
     repositories: z.array(z.string().min(1)).optional(),
-    role: z.enum(["author", "reviewer"]).optional(),
+    /**
+     * Absent means author or reviewer, the behaviour from before observers were routed.
+     * `observer` is an assigned, watched-repository or followed PR; `any` accepts every role.
+     */
+    role: z.enum(["author", "reviewer", "observer", "any"]).optional(),
     targetBranches: z.array(z.string().min(1)).optional(),
     jiraQueryId: z.string().min(1).optional(),
+    /** Issue triggers only. Any of these labels; for `issue-labeled` it is the added label. */
+    labels: z.array(z.string().trim().min(1).max(256)).max(50).optional(),
   })
   .strict()
   .refine(
@@ -74,6 +80,28 @@ export const eventTriggerSchema = z
         AUTOMATION_EVENT_CATALOG.some((entry) => entry.kind === kind && entry.sources.includes(trigger.source)),
       ),
     "Event kind is not available for this source.",
+  )
+  .refine(
+    (trigger) => trigger.kinds.every(isGitHubIssueEventKind) || !trigger.kinds.some(isGitHubIssueEventKind),
+    "Issue events cannot be combined with pull request events in one trigger.",
+  )
+  .refine(
+    (trigger) => !trigger.kinds.some(isGitHubIssueEventKind) || Boolean(trigger.repositories?.length),
+    "Issue triggers require at least one repository (owner/repository).",
+  )
+  .refine(
+    (trigger) =>
+      !trigger.kinds.some(isGitHubIssueEventKind) ||
+      (trigger.repositories ?? []).every((repository) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)),
+    "Issue repositories must be written as owner/repository.",
+  )
+  .refine(
+    (trigger) => !trigger.kinds.some(isGitHubIssueEventKind) || (!trigger.role && !trigger.targetBranches?.length),
+    "Role and target branch filters apply to pull request events only.",
+  )
+  .refine(
+    (trigger) => !trigger.labels?.length || trigger.kinds.some(isGitHubIssueEventKind),
+    "The labels filter applies to issue events only.",
   );
 
 export const automationStateSchema = z

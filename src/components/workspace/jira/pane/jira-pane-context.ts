@@ -1307,6 +1307,10 @@ export interface JiraPaneContext {
   branchRepoId: Ref<string, string>;
   branchBase: Ref<string, string>;
   branchName: Ref<string, string>;
+  /** The picked repository has no branch: the workspace starts its first commit on `initialBranch`. */
+  emptyRepository: ComputedRef<boolean>;
+  initialBranch: Ref<string, string>;
+  branchRepoName: ComputedRef<string>;
   branchError: Ref<string, string>;
   branchProjectsLoading: Ref<boolean, boolean>;
   branchReposLoading: Ref<boolean, boolean>;

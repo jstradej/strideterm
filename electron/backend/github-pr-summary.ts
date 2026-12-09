@@ -1,3 +1,7 @@
+import { parseGitHubRepositoryRemote, resolveGitHubTrackingSource } from "../shared/github-repository-remote.js";
+import { stripRefsPrefix } from "./shared/provider-utils.js";
+import { gitHubBaseRepositoryId } from "./github-review-anchor.js";
+import { gitHubReactionLabels, type GitHubReaction } from "../shared/github-reaction.js";
 import {
   createPullRequestKey,
   parseDate,
@@ -7,16 +11,17 @@ import {
   inferAttentionReason,
   buildPullRequestWebUrl,
   trimTrailingSlash,
+  sameGitHubPullRequestKey,
+  matchesPinnedPullRequest,
+  matchesPinnedGitHubRepositories,
 } from "./github-utils.js";
 
-import {
-  findWorkspaceForPullRequest as baseFindWorkspace,
-  findMatchingWorkspace,
-  type GitSnapshot,
-} from "./shared/pr-summary-helpers.js";
+import { findMatchingWorkspace, type GitSnapshot } from "./shared/pr-summary-helpers.js";
 
 interface GithubPR {
+  id?: number;
   number?: number | string;
+  node_id?: string;
   title?: string;
   body?: string;
   state?: string;
@@ -59,7 +64,16 @@ export function findWorkspaceForPullRequest(
   workspaces: Array<{ id: string; [key: string]: unknown }>,
   prKey: string,
 ): { id: string; [key: string]: unknown } | null {
-  return baseFindWorkspace(workspaces, prKey, "github");
+  return (
+    workspaces.find((workspace) => {
+      const review = workspace.review as { provider?: string; prKey?: string } | undefined;
+      return (
+        review?.provider === "github" &&
+        typeof review.prKey === "string" &&
+        sameGitHubPullRequestKey(review.prKey, prKey)
+      );
+    }) ?? null
+  );
 }
 
 export { findMatchingWorkspace };
@@ -225,7 +239,11 @@ export function buildCheckSummary(
       description: output.title || "",
       state,
       stateLabel:
-        state === "failed" ? "failed" : state === "pending" ? "pending" : state === "succeeded" ? "passed" : "unknown",
+        typeof run.conclusion === "string"
+          ? run.conclusion.replace(/_/g, " ")
+          : typeof run.status === "string"
+            ? run.status.replace(/_/g, " ")
+            : "unknown",
       url: String(run.html_url || run.details_url || ""),
       startTime: run.started_at || null,
       finishTime: run.completed_at || null,
@@ -268,20 +286,31 @@ export function buildCheckSummary(
   };
 }
 
+function summarizeGitHubReactions(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const counts = value as Record<string, unknown>;
+  const reactions = (Object.keys(gitHubReactionLabels) as GitHubReaction[]).flatMap((kind) => {
+    const count = counts[kind];
+    return typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? [{ kind, count }] : [];
+  });
+  return reactions.length ? reactions : undefined;
+}
+
 /**
  * Group review comments into threads by in_reply_to_id.
  */
 function groupReviewCommentThreads(
   reviewComments: Array<Record<string, unknown>> = [],
 ): Array<Record<string, unknown>> {
-  const rootMap = new Map();
-  const childMap = new Map(); // parentId → [comments]
+  const rootMap = new Map<unknown, Record<string, unknown>>();
+  const childMap = new Map<unknown, Array<Record<string, unknown>>>();
 
   for (const comment of reviewComments) {
     if (comment.in_reply_to_id) {
       const rootId = comment.in_reply_to_id;
-      if (!childMap.has(rootId)) childMap.set(rootId, []);
-      childMap.get(rootId).push(comment);
+      const children = childMap.get(rootId);
+      if (children) children.push(comment);
+      else childMap.set(rootId, [comment]);
     } else {
       rootMap.set(comment.id, comment);
     }
@@ -289,17 +318,16 @@ function groupReviewCommentThreads(
 
   const threads = [];
   for (const [rootId, rootComment] of rootMap) {
-    const replies = childMap.get(rootId) || [];
-    // Also check if any reply is itself a root for deeper threads
-    for (const reply of [...replies]) {
-      const deepReplies = childMap.get(reply.id);
-      if (deepReplies) {
-        replies.push(...deepReplies);
-        childMap.delete(reply.id);
+    const allComments = [rootComment];
+    const seen = new Set([rootId]);
+    for (let index = 0; index < allComments.length; index++) {
+      for (const reply of childMap.get(allComments[index].id) || []) {
+        if (seen.has(reply.id)) continue;
+        seen.add(reply.id);
+        allComments.push(reply);
       }
     }
-
-    const allComments = [rootComment, ...replies].sort((a, b) => parseDate(a.created_at) - parseDate(b.created_at));
+    allComments.sort((a, b) => parseDate(a.created_at) - parseDate(b.created_at));
 
     threads.push({
       id: rootId,
@@ -324,6 +352,7 @@ function groupReviewCommentThreads(
           body: c.body || "",
           createdAt: c.created_at || null,
           updatedAt: c.updated_at || null,
+          reactions: summarizeGitHubReactions(c.reactions),
           author: {
             login: cu.login || "",
             displayName: cu.name || cu.login || "",
@@ -466,21 +495,57 @@ export function buildPullRequestSummary({
   // profile-B's workspaces, not whichever profile happens to be "active".
   const summaryProfileId = connection.profileId || activeProfileId;
   const profileWorkspaces = workspaces.filter((ws) => (ws.profileId || "default") === summaryProfileId);
-  const reviewWorkspace = findWorkspaceForPullRequest(profileWorkspaces, prKey);
-  const matchingWorkspace = findMatchingWorkspace(
-    {
-      repository: { remoteUrl: p.base?.repo?.clone_url || p.base?.repo?.html_url || "" },
-      pullRequest: { sourceRefName: p.head?.ref || "" },
-      role,
-    },
-    profileWorkspaces,
-    gitSnapshots as Record<string, GitSnapshot>,
-  );
-
-  const trackedReviewWsId = tracked.reviewWorkspaceId || "";
-  const trackedReviewInProfile = trackedReviewWsId && profileWorkspaces.some((ws) => ws.id === trackedReviewWsId);
-
+  const targetRepositoryId = gitHubBaseRepositoryId(p);
+  const sourceRepositoryId = p.head?.repo?.id;
+  const verifiedReviewWorkspaces = profileWorkspaces.filter((workspace) => {
+    const review = workspace.review as
+      | {
+          provider?: string;
+          connectionId?: string;
+          prKey?: string;
+          repository?: { id?: string } | null;
+          sourceRepository?: { id?: string } | null;
+          pullRequest?: { nodeId?: string; restId?: number } | null;
+        }
+      | undefined;
+    return (
+      review?.provider === "github" &&
+      (review.connectionId === undefined || review.connectionId === connection.id) &&
+      typeof review.prKey === "string" &&
+      sameGitHubPullRequestKey(review.prKey, prKey) &&
+      matchesPinnedGitHubRepositories(targetRepositoryId, sourceRepositoryId, review) &&
+      matchesPinnedPullRequest(p.node_id, p.id, review.pullRequest)
+    );
+  });
+  const [reviewWorkspace] = verifiedReviewWorkspaces;
+  const sourceRemote =
+    p.head?.repo?.clone_url ||
+    p.head?.repo?.html_url ||
+    (p.head?.repo === undefined ? p.base?.repo?.clone_url || p.base?.repo?.html_url : undefined);
   const hostUrl = trimTrailingSlash(connection.hostUrl || "https://github.com");
+  const source = sourceRemote && parseGitHubRepositoryRemote(sourceRemote, hostUrl);
+  const sourceBranch = stripRefsPrefix(p.head?.ref || "");
+  const matchingWorkspace = source
+    ? profileWorkspaces.find((workspace) => {
+        const review = workspace.review as { prKey?: string } | undefined;
+        if (review?.prKey && !verifiedReviewWorkspaces.includes(workspace)) return false;
+        if (workspace.kind === "docker" || !workspace.cwd) return false;
+        const snapshot = gitSnapshots[workspace.id] as GitSnapshot | undefined;
+        const upstream = typeof snapshot?.upstream === "string" ? snapshot.upstream : "";
+        const remotes = snapshot?.remotes || {};
+        const tracking = resolveGitHubTrackingSource({ remotes, upstream }, hostUrl);
+        const matchesSource = (repository: { owner: string; repo: string }) =>
+          repository.owner.toLowerCase() === source.owner.toLowerCase() &&
+          repository.repo.toLowerCase() === source.repo.toLowerCase();
+        const candidates = Object.entries(remotes)
+          .filter(([name]) => !name.includes(":"))
+          .flatMap(([, url]) => parseGitHubRepositoryRemote(url, hostUrl) || []);
+        const matches = tracking
+          ? matchesSource(tracking.source) && tracking.branch === sourceBranch
+          : !upstream && candidates.length > 0 && candidates.every(matchesSource);
+        return matches && (role !== "author" || (Boolean(sourceBranch) && snapshot?.branch === sourceBranch));
+      })
+    : undefined;
 
   const summary = {
     provider: "github",
@@ -493,6 +558,7 @@ export function buildPullRequestSummary({
     connectionLabel: connection.label || connection.id,
     hostUrl,
     repository: {
+      ...(targetRepositoryId && { id: targetRepositoryId }),
       owner,
       name: repo,
       fullName: `${owner}/${repo}`,
@@ -504,6 +570,8 @@ export function buildPullRequestSummary({
     pullRequest: {
       id: pullNumber,
       number: pullNumber,
+      ...(typeof p.id === "number" && Number.isSafeInteger(p.id) && p.id > 0 && { restId: p.id }),
+      ...(typeof p.node_id === "string" && p.node_id.length > 0 && p.node_id.length <= 500 && { nodeId: p.node_id }),
       title: p.title || `PR #${pullNumber}`,
       body: p.body || "",
       state: p.state || "open",
@@ -529,7 +597,7 @@ export function buildPullRequestSummary({
     },
     role,
     reviewerSummary: reviewerInfo,
-    reviewWorkspaceId: reviewWorkspace?.id || (trackedReviewInProfile ? trackedReviewWsId : ""),
+    reviewWorkspaceId: reviewWorkspace?.id || "",
     existingWorkspaceId: matchingWorkspace?.id || "",
     lastSeenActivityAt: tracked.lastSeenActivityAt || null,
     lastRemoteActivityAt,
@@ -543,6 +611,7 @@ export function buildPullRequestSummary({
       body: c.body || "",
       createdAt: c.created_at || null,
       updatedAt: c.updated_at || null,
+      reactions: summarizeGitHubReactions(c.reactions),
       author: {
         login: c.user?.login || "",
         displayName: c.user?.name || c.user?.login || "",

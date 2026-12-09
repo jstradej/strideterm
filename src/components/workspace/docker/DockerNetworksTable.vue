@@ -73,23 +73,14 @@
         <span v-else class="net-list__unused">—</span>
       </template>
       <template #row-actions="{ row }">
-        <button
-          type="button"
-          class="button button--ghost button--icon-only"
-          title="Open network details"
-          @click="onRowClick(row)"
-        >
-          ⤢
-        </button>
-        <button
-          type="button"
-          class="button button--ghost button--icon-only button--danger"
-          :title="isProtected(row) ? 'Built-in networks cannot be removed' : `Remove ${row.Name}`"
+        <DockerRowAction icon="open" label="Open network details" @click="onRowClick(row)" />
+        <DockerRowAction
+          icon="remove"
+          danger
+          :label="isProtected(row) ? 'Built-in networks cannot be removed' : `Remove ${row.Name}`"
           :disabled="busy || isProtected(row)"
           @click="askRemoveOne(row)"
-        >
-          ×
-        </button>
+        />
       </template>
       <template #empty>
         <span v-if="networks.length === 0">No networks in this context.</span>
@@ -115,6 +106,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import DockerResourceTable, { type Column } from "./DockerResourceTable.vue";
+import DockerRowAction from "./DockerRowAction.vue";
 import ConfirmDialog from "../../dialogs/ConfirmDialog.vue";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
@@ -327,7 +319,6 @@ async function runPending(): Promise<void> {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: #141416;
 }
 
 .net-list__toolbar {
@@ -381,17 +372,6 @@ async function runPending(): Promise<void> {
   font-size: 11px;
   padding: 3px 9px;
 }
-.button--icon-only {
-  padding: 0;
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  margin: 0 1px;
-}
-
 .net-list__id {
   font-family: "JetBrainsMono NFM", "CaskaydiaCove NFM", "Fira Code", "Consolas", monospace;
   font-size: 11px;
@@ -400,7 +380,7 @@ async function runPending(): Promise<void> {
 .net-list__builtin-badge {
   background: rgba(var(--tint), 0.06);
   color: var(--text-dim, #999);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(var(--tint), 0.15);
   border-radius: 6px;
   padding: 0 5px;
   font-size: 9px;
@@ -411,9 +391,9 @@ async function runPending(): Promise<void> {
 }
 
 .net-list__used-badge {
-  background: rgba(99, 179, 237, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent, #63b3ed);
-  border: 1px solid rgba(99, 179, 237, 0.4);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: 8px;
   padding: 1px 7px;
   font-size: 11px;

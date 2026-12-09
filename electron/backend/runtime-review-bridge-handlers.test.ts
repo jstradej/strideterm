@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AzureDevOpsManager } from "./azure-devops-manager.js";
 import { createAzureApi } from "./azure-devops-api.js";
+import { GitHubReviewPublishUncertainError } from "./github-comment-publish-error.js";
 import { createReviewBridgeHandlers } from "./runtime-review-bridge-handlers.js";
 import { createReviewGitService } from "./review-git/service.js";
 import { createReviewBridgeStore } from "./review-bridge-store.js";
@@ -11,9 +12,166 @@ import { createReviewBridgeStore } from "./review-bridge-store.js";
 const tempPaths: string[] = [];
 const openStores: Array<{ close: () => Promise<void> }> = [];
 
+test("publishes only the reserved inline drafts with the confirmed GitHub decision", async () => {
+  const drafts = [{ body: "Please update this line", anchor: { version: 1 } }];
+  const selection = [{ draftId: "draft-1", draftUpdatedAt: "draft-version", queueUpdatedAt: "queue-version" }];
+  const submitInlinePullRequestReview = vi.fn(async () => ({ reviewId: 1 }));
+  const syncGitHubInlineReview = vi.fn(
+    async (
+      _prKey: string,
+      _selection: typeof selection,
+      publish: (entries: typeof drafts, operationId: string) => Promise<unknown>,
+    ) => publish(drafts, "reserved-operation"),
+  );
+  const syncPendingDrafts = vi.fn();
+  const assertPrInViewerProfile = vi.fn();
+  const broadcastState = vi.fn();
+  const handlers = createReviewBridgeHandlers({
+    github: { submitInlinePullRequestReview },
+    getViewerProfileId: () => "profile-a",
+    reviewBridgeStore: { syncGitHubInlineReview, syncPendingDrafts },
+    assertPrInViewerProfile,
+    refreshGitHub: vi.fn(async () => {}),
+    broadcastState,
+    getPayload: () => ({ updated: true }),
+  } as unknown as Parameters<typeof createReviewBridgeHandlers>[0]);
+  const request = { prKey: "github:pr", event: "REQUEST_CHANGES", body: "Review summary", selection } as const;
+  assertPrInViewerProfile.mockImplementationOnce(() => {
+    throw new Error("Cross-profile refused");
+  });
+  await expect(handlers.syncGitHubInlineReview(request, "remote:viewer")).rejects.toThrow("Cross-profile refused");
+  expect(syncGitHubInlineReview).not.toHaveBeenCalled();
+
+  await expect(handlers.syncGitHubInlineReview(request, "remote:viewer")).resolves.toEqual({ updated: true });
+  expect(assertPrInViewerProfile).toHaveBeenLastCalledWith("github:pr", "remote:viewer");
+  expect(syncGitHubInlineReview).toHaveBeenCalledWith("github:pr", selection, expect.any(Function), "REQUEST_CHANGES");
+  expect(submitInlinePullRequestReview).toHaveBeenCalledExactlyOnceWith({
+    prKey: "github:pr",
+    event: "REQUEST_CHANGES",
+    body: "Review summary",
+    drafts,
+    reservedOperationId: "reserved-operation",
+    viewerProfileId: "profile-a",
+  });
+  expect(syncPendingDrafts).not.toHaveBeenCalled();
+  expect(broadcastState).toHaveBeenCalledTimes(1);
+});
+
+test("routes a post-as-general request, validated and profile-checked, to the store", async () => {
+  const postDraftAsGeneralComment = vi.fn(async () => ({}));
+  const createDraftComment = vi.fn();
+  const assertPrInViewerProfile = vi.fn();
+  const handlers = createReviewBridgeHandlers({
+    reviewBridgeStore: { postDraftAsGeneralComment, createDraftComment },
+    assertPrInViewerProfile,
+    broadcastState: vi.fn(),
+    getPayload: () => ({ updated: true }),
+  } as unknown as Parameters<typeof createReviewBridgeHandlers>[0]);
+  const request = {
+    prKey: "github:pr",
+    postAsGeneral: { commentKey: "comment", draftId: "draft", draftUpdatedAt: "version" },
+  };
+  await expect(
+    handlers.createReviewBridgeDraftComment({ ...request, body: "smuggled" }, "remote:viewer"),
+  ).rejects.toThrow();
+  await expect(handlers.createReviewBridgeDraftComment(request, "remote:viewer")).resolves.toEqual({ updated: true });
+  expect(assertPrInViewerProfile).toHaveBeenCalledWith("github:pr", "remote:viewer");
+  expect(postDraftAsGeneralComment).toHaveBeenCalledExactlyOnceWith(request);
+  expect(createDraftComment).not.toHaveBeenCalled();
+});
+
+test("re-reads the GitHub PR after an uncertain batch without repeating the write", async () => {
+  const uncertain = new GitHubReviewPublishUncertainError(new Error("Response lost"));
+  const submitInlinePullRequestReview = vi.fn().mockRejectedValue(uncertain);
+  const assertPrInViewerProfile = vi.fn();
+  const refreshGitHub = vi.fn().mockRejectedValue(new Error("Readback unavailable"));
+  const broadcastState = vi.fn();
+  const syncGitHubInlineReview = vi.fn(
+    async (_key: string, _selection: unknown, publish: (drafts: unknown[], id: string) => Promise<unknown>) =>
+      publish([], "reserved-operation"),
+  );
+  const handlers = createReviewBridgeHandlers({
+    github: { submitInlinePullRequestReview },
+    reviewBridgeStore: { syncGitHubInlineReview },
+    assertPrInViewerProfile,
+    refreshGitHub,
+    broadcastState,
+  } as unknown as Parameters<typeof createReviewBridgeHandlers>[0]);
+  const request = {
+    prKey: "github:pr",
+    event: "COMMENT" as const,
+    selection: [{ draftId: "draft", draftUpdatedAt: "draft-version", queueUpdatedAt: "queue-version" }],
+  };
+  await expect(handlers.syncGitHubInlineReview(request, "viewer")).rejects.toBe(uncertain);
+  expect(refreshGitHub).toHaveBeenCalledOnce();
+  expect(submitInlinePullRequestReview).toHaveBeenCalledTimes(1);
+  expect(broadcastState).toHaveBeenCalledTimes(1);
+
+  assertPrInViewerProfile
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      throw new Error("Viewer profile changed");
+    });
+  await expect(handlers.syncGitHubInlineReview(request, "viewer")).rejects.toBe(uncertain);
+  expect(refreshGitHub).toHaveBeenCalledTimes(1);
+
+  assertPrInViewerProfile
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      throw new Error("Viewer profile changed");
+    });
+  await expect(handlers.syncGitHubInlineReview(request, "viewer")).rejects.toThrow("Viewer profile changed");
+  expect(submitInlinePullRequestReview).toHaveBeenCalledTimes(2);
+});
+
 afterEach(async () => {
   await Promise.all(openStores.splice(0).map((store) => store.close()));
   await Promise.all(tempPaths.splice(0).map((targetPath) => fs.rm(targetPath, { recursive: true, force: true })));
+});
+
+test("local review mutations check the viewer's PR before making a store write", async () => {
+  const calls: string[] = [];
+  const save = async (payload: { prKey: string }) => {
+    calls.push(payload.prKey);
+  };
+  const handlers = createReviewBridgeHandlers({
+    getState: () => {
+      throw new Error("Local draft handlers do not read app state");
+    },
+    azure: {},
+    github: {},
+    git: {},
+    reviewBridgeStore: {
+      saveDraftResponse: save,
+      queueDraftResponse: save,
+      deleteDraft: save,
+      deleteComment: save,
+      replyWithCodeChanges: save,
+    },
+    getPayload: () => ({}),
+    broadcastState: () => {},
+    refreshAzure: async () => {},
+    refreshGitHub: async () => {},
+    refreshGit: async () => {},
+    assertWorkspaceInViewerProfile: () => {},
+    assertPrInViewerProfile: (prKey, viewer) => {
+      if (viewer === "review-window" && prKey !== "github:own") throw new Error("Cross-profile refused");
+    },
+  });
+  const actions = [
+    handlers.saveReviewBridgeDraft,
+    handlers.queueReviewBridgeDraft,
+    handlers.deleteReviewBridgeDraft,
+    handlers.deleteReviewBridgeComment,
+    handlers.replyWithCodeChanges,
+  ];
+  for (const run of actions) {
+    await expect(run({ prKey: "github:other" }, "review-window")).rejects.toThrow("Cross-profile refused");
+  }
+  expect(calls).toEqual([]);
+  for (const run of actions) await run({ prKey: "github:own" }, "review-window");
+  expect(calls).toEqual(Array(5).fill("github:own"));
 });
 
 // review-bridge/pull-request/sync moved into slotAwareRoute this round: it
@@ -288,6 +446,22 @@ describe("syncReviewBridgePullRequest — cross-profile viewer guard", () => {
         repository: { id: "", name: "web" },
         pullRequest: { id: 42, title: "Inline location", status: "open", sourceRefName: "feature" },
         threads: [],
+        githubDiffRevision: {
+          headSha: "confirmed-head",
+          baseSha: "confirmed-base",
+          accountId: "account-1",
+          repositoryId: "101",
+          profileId: "default",
+          apiOrigin: "https://api.github.com",
+        },
+        changedFiles: [
+          {
+            path: "src/parser.ts",
+            additions: 1,
+            deletions: 1,
+            patch: "@@ -42 +42 @@\n-old parser\n+new parser",
+          },
+        ],
       });
       await store.createDraftComment({
         prKey,
@@ -298,7 +472,12 @@ describe("syncReviewBridgePullRequest — cross-profile viewer guard", () => {
         autoQueue: true,
       });
 
-      const addPullRequestComment = vi.fn(async () => {});
+      const addPullRequestComment = vi.fn(async ({ reservedOperationId }: { reservedOperationId: string }) => ({
+        kind: "github-comment",
+        auditOperationId: reservedOperationId,
+        commentId: 501,
+        targetUrl: "https://api.github.com/repos/acme/web/pulls/42",
+      }));
       const state = {
         workspaces: [
           {
@@ -308,7 +487,11 @@ describe("syncReviewBridgePullRequest — cross-profile viewer guard", () => {
           },
         ],
       };
-      const github = { addPullRequestComment, findSummary: () => null };
+      const github = {
+        addPullRequestComment,
+        findSummary: () => null,
+        pushReviewWorkspace: vi.fn(async () => ({ status: "up-to-date", headSha: "confirmed-head" })),
+      };
 
       if (publishMode === "sync") {
         const handlers = createReviewBridgeHandlers({
@@ -345,6 +528,14 @@ describe("syncReviewBridgePullRequest — cross-profile viewer guard", () => {
         filePath: "src/parser.ts",
         lineNumber: 42,
         lineSide: "old",
+        reservedOperationId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+        ...(publishMode === "push" && { viewerProfileId: "default" }),
+        diffAnchor: expect.objectContaining({
+          headSha: "confirmed-head",
+          path: "src/parser.ts",
+          line: 42,
+          side: "old",
+        }),
       });
     },
   );

@@ -1112,11 +1112,13 @@ describe("automation scheduled agent", () => {
         const journal = JSON.parse(await fs.readFile(journalPath, "utf8"));
         expect(journal.runs[0].state).toBe("succeeded");
       });
+      await vi.waitFor(() =>
+        expect(fixture.runtime.getPayload().automations.recentRuns).toContainEqual(
+          expect.objectContaining({ workspaceId, profileId: "other", state: "succeeded" }),
+        ),
+      );
       expect(fixture.runtime.getPayload().appState.activeWorkspaceId).toBe(before);
       expect(ensureWindowForProfile).not.toHaveBeenCalled();
-      expect(fixture.runtime.getPayload().automations.recentRuns).toContainEqual(
-        expect.objectContaining({ workspaceId, profileId: "other", state: "succeeded" }),
-      );
     } finally {
       await fs.rm(cwd, { recursive: true, force: true });
     }
@@ -4377,6 +4379,44 @@ describe("runtime integration", () => {
       });
       fixtures.push(fixture);
       try {
+        const target = { workspaceId: workspace.id, prKey: snapshot.prKey };
+        await expect(fixture.runtime.prepareReviewPrAction(target)).rejects.toThrow("authenticated application client");
+        await expect(fixture.runtime.prepareReviewPrAction(target, "win-b")).rejects.toThrow("Cross-profile");
+        await expect(
+          fixture.runtime.prepareReviewPrAction({ ...target, prKey: "another-pr" }, "win-a"),
+        ).rejects.toThrow("pull request for this workspace changed");
+        await expect(fixture.runtime.prepareReviewPrAction(target, "win-a")).resolves.toEqual({ snapshot });
+        expect(fixture.runtime.getPayload().reviewPrActions.pending).toEqual([]);
+
+        await expect(fixture.runtime.prepareReviewPrAction({ ...target, action: "merge" }, "win-a")).resolves.toEqual({
+          proposed: true,
+        });
+        const uiProposal = fixture.runtime.getPayload().reviewPrActions.pending[0];
+        expect(uiProposal).toMatchObject({ workspaceId: workspace.id, action: "merge", snapshot });
+        expect(executeAction).not.toHaveBeenCalled();
+        await fixture.runtime.confirmReviewPrAction({ proposalId: uiProposal.proposalId, approved: false }, "win-a");
+        expect(fixture.runtime.getPayload().reviewPrActions.pending).toEqual([]);
+
+        const registry = new RemoteClientRegistry();
+        fixture.runtime.setRemoteClientRegistry(registry);
+        registry.getOrCreate("review-remote-a", fixture.store.getState(), "default");
+        registry.getOrCreate("review-remote-b", fixture.store.getState(), "profile-b");
+        await expect(fixture.runtime.prepareReviewPrAction(target, "remote:review-remote-a")).resolves.toEqual({
+          snapshot,
+        });
+        await expect(fixture.runtime.prepareReviewPrAction(target, "remote:review-remote-b")).rejects.toThrow(
+          "Cross-profile",
+        );
+
+        getSnapshot.mockImplementationOnce(async () => {
+          registry.remove("review-remote-a");
+          return snapshot;
+        });
+        await expect(
+          fixture.runtime.prepareReviewPrAction({ ...target, action: "merge" }, "remote:review-remote-a"),
+        ).rejects.toThrow("calling profile changed");
+        expect(fixture.runtime.getPayload().reviewPrActions.pending).toEqual([]);
+
         actionService = getActionService?.();
         const started = await actionService.startProposal(
           { action: "merge", options: { mergeMethod: "squash" }, idempotencyKey: "runtime-confirmation-001" },
@@ -16927,6 +16967,7 @@ describe("provider connections — profile ownership across viewers", () => {
   }
 
   class ConnFakeGitHubManager extends EventEmitter {
+    setIssuePollConnections() {}
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     declare opened: any[];
     constructor() {
@@ -17251,6 +17292,8 @@ describe("headless pull request review start", () => {
       pullRequest: {
         id: 123,
         number: 123,
+        nodeId: "PR_original",
+        restId: 700,
         title: "Fix parser",
         state: "open",
         draft: false,
@@ -17262,6 +17305,7 @@ describe("headless pull request review start", () => {
     let checkoutMutation: (() => Promise<void>) | null = null;
     let emitActivity: ((events: unknown[], at: string) => void) | undefined;
     class ReviewManager extends EventEmitter {
+      setIssuePollConnections() {}
       constructor(options: { onReviewActivity?: (events: unknown[], at: string) => void }) {
         super();
         emitActivity = options.onReviewActivity;
@@ -17497,6 +17541,11 @@ describe("headless pull request review start", () => {
     await expectLaunchFailure("head-changed-during-checkout");
     summary.pullRequest.headSha = reviewHead;
     checkoutMutation = async () => {
+      summary.pullRequest.nodeId = "PR_replacement";
+    };
+    await expectLaunchFailure("identity-changed-during-checkout");
+    summary.pullRequest.nodeId = "PR_original";
+    checkoutMutation = async () => {
       await fixture.store.mutate((draft: AppState) => {
         const connection = draft.settings.integrations.github?.connections.find((item) => item.id === "gh-1");
         if (connection) connection.profileId = "default";
@@ -17566,6 +17615,15 @@ describe("headless pull request review start", () => {
       operationId: accepted.operationId,
       outcome: { kind: "review.start", result: { launched: true } },
     });
+    summary.pullRequest.nodeId = "PR_replacement";
+    await expect(
+      fixture.runtime.startPullRequestReview(
+        { provider: "github", prKey, idempotencyKey: "native-action-1" },
+        undefined,
+        "profile-a",
+      ),
+    ).rejects.toThrow("The GitHub pull request identity changed since this review was requested.");
+    summary.pullRequest.nodeId = "PR_original";
     expect(reviewLaunches).toHaveLength(1);
 
     await fixture.store.mutate((draft: AppState) => {
@@ -19961,6 +20019,170 @@ describe("session activityStartedAt — run-start stamp for elapsed", () => {
     expect(typeof done.activityStartedAt).toBe("number");
     expect(done.activityStartedAt).toBe(0);
   });
+});
+
+test.each(["review", "promoted Quick Fix"])("previews and safely removes a closed GitHub %s worktree", async (kind) => {
+  const promoted = kind === "promoted Quick Fix";
+  const branch = "feature/fix";
+  const parentRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-gh-cleanup-")));
+  tempPaths.push(parentRoot);
+  const connectionId = "gh-cleanup";
+  const connectionKey = shortPathKey(connectionId, "connection");
+  const repository = "acme/web";
+  const cacheRepoPath = path.join(parentRoot, "repos", connectionKey, shortPathKey(repository, "repository"));
+  const worktreePath = promoted
+    ? path.join(parentRoot, "quickfix", connectionKey, "acme-web", "feature-fix")
+    : path.join(parentRoot, "reviews", connectionKey, "pr-42");
+  await fs.mkdir(cacheRepoPath, { recursive: true });
+  await fs.mkdir(path.dirname(worktreePath), { recursive: true });
+  const git = (...args: string[]) =>
+    execFileText(
+      "git",
+      ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args],
+      { cwd: cacheRepoPath },
+    );
+  await git("init", "--quiet");
+  await git("commit", "--quiet", "--allow-empty", "-m", "PR head");
+  if (promoted) await git("worktree", "add", "-b", branch, worktreePath);
+  else await git("worktree", "add", "--detach", worktreePath);
+  const head = (await git("rev-parse", "HEAD")).stdout.trim();
+  const closedPullRequest = {
+    headSha: head,
+    repositoryId: "501",
+    nodeId: "pr-node",
+    restId: 700,
+    closedAt: "",
+    mergedAt: "",
+  };
+  const status = vi.fn(async () => closedPullRequest);
+  let connectionRevision = 0;
+  const fixture = await createFixture({
+    initialState: {
+      profiles: [
+        { id: "default", name: "Default" },
+        { id: "other", name: "Other" },
+      ],
+      windowSlots: [
+        { id: "win-1", profileId: "default", activeWorkspaceId: "review" },
+        { id: "win-other", profileId: "other", activeWorkspaceId: "" },
+      ],
+      workspaces: [
+        { id: "github-root", kind: "github", cwd: parentRoot, profileId: "default" },
+        {
+          id: "review",
+          kind: "terminal",
+          cwd: worktreePath,
+          profileId: "default",
+          review: {
+            provider: "github",
+            connectionId,
+            prKey: `${connectionId}:${repository}:42`,
+            parentWorkspaceId: "github-root",
+            repository: { fullName: repository, name: "web" },
+            pullRequest: {
+              id: 42,
+              number: 42,
+              ...(promoted && { nodeId: "pr-node", restId: 700 }),
+              webUrl: "https://github.com/acme/web/pull/42",
+              sourceRefName: branch,
+            },
+            checkout: { mode: "managed-worktree", rootPath: worktreePath, cacheRepoPath },
+          },
+        },
+      ],
+      settings: {
+        integrations: {
+          github: {
+            enabled: true,
+            connections: [
+              {
+                id: connectionId,
+                profileId: "default",
+                enabled: true,
+                tokenRef: "cred:gh-cleanup",
+                hostUrl: "https://github.com",
+              },
+            ],
+          },
+        },
+      },
+    },
+    dependencies: {
+      createCredentialStore: async (target: string) => {
+        const credentials = await createCredentialStore(target);
+        await credentials.setSecret("cred:gh-cleanup", "mock-token");
+        return credentials;
+      },
+      GitHubManager: class extends EventEmitter {
+        setIssuePollConnections() {}
+        getSnapshot() {
+          return { connections: [], inbox: {}, pullRequests: {}, trackedPullRequests: {}, sync: {} };
+        }
+        async sync() {
+          return this.getSnapshot();
+        }
+        stopPolling() {}
+        configurePolling() {}
+        getConnectionScopeRevision = () => connectionRevision;
+        verifyClosedPullRequestForCleanup = status;
+      },
+    },
+    execFileTextImpl: execFileText,
+  });
+  fixtures.push(fixture);
+  const cleanup = (confirmation?: string, windowId = "win-1") =>
+    fixture.runtime.cleanupGitHubReviewWorktree("review", confirmation, windowId);
+  await expect(cleanup(undefined, "remote:one")).rejects.toThrow("from the desktop");
+  await expect(cleanup(undefined, "win-other")).rejects.toThrow("owned GitHub review worktree");
+  expect(status).not.toHaveBeenCalled();
+  status.mockImplementationOnce(async () => {
+    connectionRevision += 1;
+    return closedPullRequest;
+  });
+  await expect(cleanup()).rejects.toThrow("The workspace or GitHub connection changed during cleanup");
+  const preview = await cleanup();
+  expect(status).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: connectionId }),
+    "mock-token",
+    repository,
+    42,
+    "",
+    promoted ? branch : undefined,
+    promoted ? "pr-node" : undefined,
+    promoted ? 700 : undefined,
+  );
+  expect(preview).toMatchObject({ path: worktreePath, confirmation: expect.any(String) });
+  connectionRevision += 1;
+  await expect(cleanup(preview.confirmation)).rejects.toThrow("worktree changed");
+  connectionRevision -= 1;
+  await expect(cleanup("0".repeat(64))).rejects.toThrow("worktree changed");
+  status.mockResolvedValueOnce({ ...closedPullRequest, nodeId: "replacement-node" });
+  await expect(cleanup(preview.confirmation)).rejects.toThrow("worktree changed");
+  status.mockResolvedValueOnce({ ...closedPullRequest, restId: 701 });
+  await expect(cleanup(preview.confirmation)).rejects.toThrow("worktree changed");
+  status.mockRejectedValueOnce(new Error("The GitHub pull request is still open."));
+  await expect(cleanup(preview.confirmation)).rejects.toThrow("still open");
+
+  if (promoted) {
+    await git("-C", worktreePath, "switch", "--detach");
+    await expect(cleanup(preview.confirmation)).rejects.toThrow("no longer on the pull request's source branch");
+    await git("-C", worktreePath, "switch", branch);
+  }
+
+  await git("-C", worktreePath, "commit", "--quiet", "--allow-empty", "-m", "Unpushed work");
+  await expect(cleanup(preview.confirmation)).rejects.toThrow("local commits that are not on the remote");
+  await git("-C", worktreePath, "reset", "--soft", head);
+
+  const localFile = path.join(worktreePath, "local.txt");
+  await fs.writeFile(localFile, "local work");
+  await expect(cleanup(preview.confirmation)).rejects.toThrow("uncommitted changes");
+  await fs.unlink(localFile);
+  expect(fixture.store.getState().workspaces.some((workspace) => workspace.id === "review")).toBe(true);
+
+  await expect(cleanup(preview.confirmation)).resolves.toMatchObject({ path: worktreePath, error: undefined });
+  await expect(fs.stat(worktreePath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(fixture.store.getState().workspaces.some((workspace) => workspace.id === "review")).toBe(false);
+  expect((await git("worktree", "list", "--porcelain")).stdout).not.toContain(worktreePath);
 });
 
 describe("Azure closed PR workspace cleanup", () => {
@@ -24639,6 +24861,48 @@ describe("internal MCP: creating and watching task agents", () => {
     expect(byId("plain").jiraMcpEnabled).toBe(false);
   });
 
+  test("the GitHub tools option is turned on only at the desktop; a remote viewer can only turn it off", async () => {
+    const repo = await createRepo();
+    const fixture = await createMcpFixture({
+      workspaces: [
+        parentWorkspace(repo, { githubMcpEnabled: true }),
+        parentWorkspace(repo, { id: "plain", name: "Plain", githubMcpEnabled: false }),
+      ],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+    expect(byId("plain").githubMcpEnabled).toBe(false);
+
+    // a remote viewer cannot switch it on, for a stored workspace or a new one
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), githubMcpEnabled: true }, "remote:sess-1");
+    expect(byId("plain").githubMcpEnabled).toBe(false);
+    await fixture.runtime.saveWorkspace(
+      {
+        id: "fresh",
+        name: "Fresh",
+        kind: "terminal",
+        cwd: repo,
+        profileId: "default",
+        githubMcpEnabled: true,
+        panels: [{ id: "p", title: "Shell", command: "" }],
+      },
+      "remote:sess-1",
+    );
+    expect(byId("fresh").githubMcpEnabled).toBe(false);
+
+    // an edit that does not mention the field keeps what is stored: only an explicit false narrows
+    const { githubMcpEnabled: _omitted, ...withoutField } = byId("parent");
+    await fixture.runtime.saveWorkspace({ ...withoutField, name: "Renamed" }, "remote:sess-1");
+    expect(byId("parent").githubMcpEnabled).toBe(true);
+    await fixture.runtime.saveWorkspace({ ...byId("parent"), githubMcpEnabled: false }, "remote:sess-1");
+    expect(byId("parent").githubMcpEnabled).toBe(false);
+
+    // the desktop switches it on and off
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), githubMcpEnabled: true });
+    expect(byId("plain").githubMcpEnabled).toBe(true);
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), githubMcpEnabled: false });
+    expect(byId("plain").githubMcpEnabled).toBe(false);
+  });
+
   test("only the desktop turns isolation on and widens its allowlist; a remote viewer keeps what is stored", async () => {
     const repo = await createRepo();
     const fixture = await createMcpFixture({
@@ -24761,6 +25025,154 @@ describe("internal MCP: creating and watching task agents", () => {
     expect(shellOf(byId("iso"), "other")).not.toHaveProperty("sandboxShell");
     await fixture.runtime.saveWorkspace(withShell(false, false));
     expect(shellOf(byId("iso"), "shell")).not.toHaveProperty("sandboxShell");
+  });
+
+  test("a browser tab's isolated session only narrows from a remote viewer", async () => {
+    const repo = await createRepo();
+    const fixture = await createMcpFixture({
+      workspaces: [
+        parentWorkspace(repo, {
+          id: "web",
+          name: "Web",
+          panels: [
+            { id: "iso", title: "Iso", command: "https://example.com" },
+            { id: "shared", title: "Shared", command: "https://example.com" },
+          ],
+        }),
+      ],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+    const panelOf = (id: string) => byId("web").panels.find((panel: any) => panel.id === id)!;
+    const withIsolation = (iso: boolean, shared: boolean) => ({
+      ...byId("web"),
+      panels: byId("web").panels.map((panel: any) => ({
+        ...panel,
+        isolatedBrowserSession: panel.id === "iso" ? iso : shared,
+      })),
+    });
+
+    await fixture.runtime.saveWorkspace(withIsolation(true, false));
+    expect(panelOf("iso").isolatedBrowserSession).toBe(true);
+    // A remote viewer cannot lift the isolation, but may add it.
+    await fixture.runtime.saveWorkspace(withIsolation(false, true), "remote:sess-1");
+    expect(panelOf("iso").isolatedBrowserSession).toBe(true);
+    expect(panelOf("shared").isolatedBrowserSession).toBe(true);
+    // The desktop may lift it.
+    await fixture.runtime.saveWorkspace(withIsolation(false, false));
+    expect(panelOf("iso")).not.toHaveProperty("isolatedBrowserSession");
+    expect(panelOf("shared")).not.toHaveProperty("isolatedBrowserSession");
+  });
+
+  test("saveWorkspace keeps the stored GitHub issue links and development source against a client copy", async () => {
+    const repo = await createRepo();
+    const origin = "https://github.com";
+    const issue = (number: number) => ({
+      ref: { origin, connectionId: "gh-1", issueId: String(1000 + number), repository: "acme/web", number },
+      status: "open",
+      summary: `Issue ${number}`,
+    });
+    const pullRequestSource = { connectionId: "gh-1", origin, repository: "acme/web", number: 7 };
+    const draftSource = { connectionId: "gh-1", origin, projectId: "project-1", itemId: "item-1" };
+    const quickfix = {
+      connectionId: "gh-1",
+      projectName: "",
+      repositoryId: "",
+      repositoryName: "acme/web",
+      remoteUrl: "https://github.com/acme/web.git",
+      baseBranch: "main",
+      parentWorkspaceId: "",
+      branchName: "fix/one",
+    };
+    const fixture = await createMcpFixture({
+      workspaces: [
+        parentWorkspace(repo, {
+          id: "dev",
+          name: "Dev",
+          githubWorkItems: [issue(1)],
+          quickfix: {
+            ...quickfix,
+            hasGitHubIssueContext: true,
+            githubPullRequestSource: pullRequestSource,
+            githubProjectDraftSource: draftSource,
+          },
+        }),
+        parentWorkspace(repo, { id: "plain", name: "Plain", quickfix }),
+      ],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id) as any;
+    const forged = {
+      connectionId: "gh-1",
+      origin,
+      repository: "acme/other",
+      number: 9,
+    };
+
+    for (const windowId of [undefined, "remote:sess-1"]) {
+      // Dropping the links and the source does not remove them.
+      await fixture.runtime.saveWorkspace(
+        {
+          ...byId("dev"),
+          githubWorkItems: [],
+          quickfix: {
+            ...byId("dev").quickfix,
+            hasGitHubIssueContext: false,
+            githubPullRequestSource: undefined,
+            githubProjectDraftSource: undefined,
+          },
+        },
+        windowId,
+      );
+      // Fabricating them does not replace them.
+      await fixture.runtime.saveWorkspace(
+        {
+          ...byId("dev"),
+          githubWorkItems: [issue(2)],
+          quickfix: { ...byId("dev").quickfix, githubPullRequestSource: forged },
+        },
+        windowId,
+      );
+      expect(byId("dev").githubWorkItems).toEqual([issue(1)]);
+      expect(byId("dev").quickfix).toMatchObject({
+        hasGitHubIssueContext: true,
+        githubPullRequestSource: pullRequestSource,
+        githubProjectDraftSource: draftSource,
+      });
+
+      // A workspace without them cannot gain them.
+      await fixture.runtime.saveWorkspace(
+        {
+          ...byId("plain"),
+          githubWorkItems: [issue(3)],
+          quickfix: {
+            ...byId("plain").quickfix,
+            hasGitHubIssueContext: true,
+            githubPullRequestSource: forged,
+            githubProjectDraftSource: draftSource,
+          },
+        },
+        windowId,
+      );
+      expect(byId("plain").githubWorkItems).toBeUndefined();
+      expect(byId("plain").quickfix.hasGitHubIssueContext).toBeUndefined();
+      expect(byId("plain").quickfix.githubPullRequestSource).toBeUndefined();
+      expect(byId("plain").quickfix.githubProjectDraftSource).toBeUndefined();
+    }
+
+    // A client-created workspace starts without them.
+    await fixture.runtime.saveWorkspace({
+      ...parentWorkspace(repo, { id: "new", name: "New" }),
+      githubWorkItems: [issue(4)],
+      quickfix: {
+        ...quickfix,
+        hasGitHubIssueContext: true,
+        githubPullRequestSource: forged,
+        githubProjectDraftSource: draftSource,
+      },
+    });
+    expect(byId("new").githubWorkItems).toBeUndefined();
+    expect(byId("new").quickfix.hasGitHubIssueContext).toBeUndefined();
+    expect(byId("new").quickfix.githubPullRequestSource).toBeUndefined();
+    expect(byId("new").quickfix.githubProjectDraftSource).toBeUndefined();
   });
 
   test("a task created isolated under a workspace that is not stays isolated through later saves", async () => {

@@ -8,6 +8,8 @@
  */
 import { REVIEW_PROVIDERS, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
 
+import type { GitHubForkTarget } from "../../../../electron/shared/github-repository-remote.js";
+
 export interface CreatePullRequestPayload {
   title: string;
   description: string;
@@ -17,12 +19,17 @@ export interface CreatePullRequestPayload {
   isDraft?: boolean;
   /** GitLab fork: the project the merge request targets. */
   targetProjectId?: string;
+  /** GitHub only: the repository the pull request must be created in. */
+  expectedGitHubRepositoryUrl?: string;
+  githubForkTarget?: GitHubForkTarget;
+  stackBaseConfirmation?: string;
 }
 
 export interface PullRequestSubmitResult {
   ok: boolean;
   summary: string;
   url: string;
+  operationId?: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: pass-through of the raw backend id
   pullRequestId?: any;
 }
@@ -47,17 +54,31 @@ export async function submitPullRequest(
   gitUi: Record<string, any>,
 ): Promise<PullRequestSubmitResult> {
   const info = REVIEW_PROVIDERS[provider];
-  await gitUiStore.createPullRequest(workspaceId, provider, payload);
-  const result = gitUi.lastResult;
+  const response = (await gitUiStore.createPullRequest(workspaceId, provider, payload)) as
+    { result?: typeof gitUi.lastResult } | undefined;
+  const result = response?.result ?? gitUi.lastResult;
   if (result?.ok) {
     const id = result.pullRequestId ?? result.pullRequestNumber ?? result.iid;
     return {
       ok: true,
       // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
-      summary: `${info.prNounShort} ${NUMBER_SIGIL[provider]}${id ?? ""} created.`,
+      summary: `${info.prNounShort} ${NUMBER_SIGIL[provider]}${id ?? ""} created.${
+        result.stackRegistration?.status === "pending"
+          ? " Stack registration is pending. Reopen this PR in the inbox to retry."
+          : result.stackRegistration?.status === "registered"
+            ? ` Registered in stack #${result.stackRegistration.stackNumber}.`
+            : result.stackRegistration?.status === "not-saved"
+              ? " Stack registration could not be saved. Open the PR on GitHub."
+              : ""
+      }`,
       url: result.url || "",
       pullRequestId: id,
     };
   }
-  return { ok: false, summary: result?.summary || `Failed to create ${info.prNoun}.`, url: "" };
+  return {
+    ok: false,
+    summary: result?.summary || `Failed to create ${info.prNoun}.`,
+    url: typeof result?.url === "string" ? result.url : "",
+    ...(typeof result?.operationId === "string" && { operationId: result.operationId }),
+  };
 }

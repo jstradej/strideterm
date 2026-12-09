@@ -1,3 +1,10 @@
+import {
+  reviewBridgePostAsGeneralSchema,
+  reviewBridgeReanchorSchema,
+  type GitHubInlineReviewSync,
+} from "./ipc-schemas.js";
+import type { GitHubManager } from "./github-manager.js";
+import { GitHubReviewPublishUncertainError } from "./github-comment-publish-error.js";
 import type { AppState } from "../shared/types/state.js";
 import { staleAnchorError } from "../shared/review-draft-anchor.js";
 import { requireReviewProvider, reviewProviderInfo, type ReviewProviderId } from "../shared/review-providers.js";
@@ -27,6 +34,7 @@ interface ReviewBridgeHandlerCtx {
   /** Throws when the PR (by key, either provider) is not in the caller viewer's
    * profile. No-op when windowId is missing (desktop IPC / tests). */
   assertPrInViewerProfile: (prKey: string, windowId: string | undefined) => void;
+  getViewerProfileId?: (windowId?: string) => string | null;
 }
 
 /**
@@ -105,13 +113,22 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async createReviewBridgeDraftComment(payload: any, windowId?: string) {
       if (payload?.workspaceId) assertWorkspaceInViewerProfile(String(payload.workspaceId), windowId);
-      await reviewBridgeStore.createDraftComment(await withResolvedAnchor(payload, windowId));
+      assertPrInViewerProfile(String(payload?.prKey || ""), windowId);
+      if (payload?.reanchor !== undefined) {
+        const request = reviewBridgeReanchorSchema.parse(payload);
+        await reviewBridgeStore.reanchorDraftComment(request);
+      } else if (payload?.postAsGeneral !== undefined) {
+        await reviewBridgeStore.postDraftAsGeneralComment(reviewBridgePostAsGeneralSchema.parse(payload));
+      } else {
+        await reviewBridgeStore.createDraftComment(await withResolvedAnchor(payload, windowId));
+      }
       broadcastState();
       return getPayload();
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async saveReviewBridgeDraft(payload: any, windowId?: string) {
       if (payload?.workspaceId) assertWorkspaceInViewerProfile(String(payload.workspaceId), windowId);
+      assertPrInViewerProfile(String(payload?.prKey || ""), windowId);
       await reviewBridgeStore.saveDraftResponse(payload);
       broadcastState();
       return getPayload();
@@ -119,6 +136,7 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async queueReviewBridgeDraft(payload: any, windowId?: string) {
       if (payload?.workspaceId) assertWorkspaceInViewerProfile(String(payload.workspaceId), windowId);
+      assertPrInViewerProfile(String(payload?.prKey || ""), windowId);
       await reviewBridgeStore.queueDraftResponse(payload);
       broadcastState();
       return getPayload();
@@ -143,6 +161,7 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async replyWithCodeChanges(payload: any, windowId?: string) {
       if (payload?.workspaceId) assertWorkspaceInViewerProfile(String(payload.workspaceId), windowId);
+      assertPrInViewerProfile(String(payload?.prKey || ""), windowId);
       await reviewBridgeStore.replyWithCodeChanges(payload);
       broadcastState();
       return getPayload();
@@ -150,6 +169,7 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async deleteReviewBridgeComment(payload: any, windowId?: string) {
       if (payload?.workspaceId) assertWorkspaceInViewerProfile(String(payload.workspaceId), windowId);
+      assertPrInViewerProfile(String(payload?.prKey || ""), windowId);
       await reviewBridgeStore.deleteComment(payload);
       broadcastState();
       return getPayload();
@@ -157,8 +177,49 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async deleteReviewBridgeDraft(payload: any, windowId?: string) {
       if (payload?.workspaceId) assertWorkspaceInViewerProfile(String(payload.workspaceId), windowId);
+      assertPrInViewerProfile(String(payload?.prKey || ""), windowId);
       await reviewBridgeStore.deleteDraft(payload);
       broadcastState();
+      return getPayload();
+    },
+    async syncGitHubInlineReview({ prKey, event, body, selection }: GitHubInlineReviewSync, windowId?: string) {
+      assertPrInViewerProfile(prKey, windowId);
+      try {
+        await reviewBridgeStore.syncGitHubInlineReview(
+          prKey,
+          selection,
+          (
+            drafts: Parameters<GitHubManager["submitInlinePullRequestReview"]>[0]["drafts"],
+            reservedOperationId: string,
+          ) => {
+            assertPrInViewerProfile(prKey, windowId);
+            const viewerProfileId = ctx.getViewerProfileId?.(windowId);
+            return github.submitInlinePullRequestReview({
+              prKey,
+              event,
+              body,
+              drafts,
+              reservedOperationId,
+              ...(viewerProfileId && { viewerProfileId }),
+            });
+          },
+          event,
+        );
+        await refreshGitHub();
+      } catch (error) {
+        if (error instanceof GitHubReviewPublishUncertainError) {
+          // Read the current review threads while retaining the reserved drafts for manual verification.
+          try {
+            assertPrInViewerProfile(prKey, windowId);
+            await refreshGitHub();
+          } catch {
+            // Readback can fail independently of the already uncertain write.
+          }
+        }
+        throw error;
+      } finally {
+        broadcastState();
+      }
       return getPayload();
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -187,7 +248,18 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
       await reviewBridgeStore.syncPendingDrafts(prKey, async (entry: any) => {
         const stale = staleAnchorError(entry.comment);
         if (stale) throw new Error(stale);
-        await manager.addPullRequestComment(reviewCommentPayload(provider, prKey, entry));
+        const commentPayload = reviewCommentPayload(provider, prKey, entry);
+        if (provider === "github") {
+          assertPrInViewerProfile(prKey, windowId);
+          const viewerProfileId = ctx.getViewerProfileId?.(windowId);
+          return manager.addPullRequestComment({
+            ...commentPayload,
+            diffAnchor: entry.comment?.githubDiffAnchor,
+            ...(viewerProfileId && { viewerProfileId }),
+            ...(typeof entry.reservedOperationId === "string" && { reservedOperationId: entry.reservedOperationId }),
+          });
+        }
+        await manager.addPullRequestComment(commentPayload);
         return {
           publishedAt: new Date().toISOString(),
           threadId: entry.remoteThreadId,

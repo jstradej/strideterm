@@ -16,7 +16,7 @@ export function reviewActivityToAutomationEvent(
     return null;
   if (!activity.profileId || !activity.connectionId || !activity.repositoryName || !activity.pullRequestNumber)
     return null;
-  if (activity.role !== "author" && activity.role !== "reviewer") return null;
+  if (activity.role !== "author" && activity.role !== "reviewer" && activity.role !== "observer") return null;
   if (!("headSha" in activity) || !Number.isFinite(Date.parse(detectedAt))) return null;
   return {
     id: activity.id,
@@ -57,9 +57,15 @@ export class AutomationEventBus {
   }
 }
 
-/** Tracks check transitions when fresh provider data arrives, without polling or retaining check output. */
+/**
+ * Tracks check results when fresh provider data arrives, without polling or retaining check output.
+ * A check fires when it is seen finishing, or when a check id that was not known before is first seen already
+ * finished (a check that starts and ends within one poll). The first sighting of a PR, and anything in the first
+ * seconds after start, only records a baseline so that restarting the app never replays existing results.
+ */
 export class AutomationCheckTracker {
   private readonly states = new Map<string, string>();
+  private readonly knownPullRequests = new Set<string>();
 
   constructor(
     private readonly publish: (event: AutomationEvent) => void,
@@ -81,7 +87,8 @@ export class AutomationCheckTracker {
           isDraft?: boolean;
         }
       | undefined;
-    const checks = value.checks as { items?: Array<{ id?: string; name?: string; state?: string }> } | undefined;
+    const checks = value.checks as
+      { items?: Array<{ id?: string; name?: string; state?: string }>; incomplete?: boolean } | undefined;
     const profileId = String(value.profileId || "");
     const connectionId = String(value.connectionId || "");
     const prKey = String(value.prKey || "");
@@ -98,10 +105,16 @@ export class AutomationCheckTracker {
       !Number.isSafeInteger(pullRequestNumber) ||
       pullRequestNumber < 1 ||
       !headSha ||
-      (role !== "author" && role !== "reviewer") ||
+      (role !== "author" && role !== "reviewer" && role !== "observer") ||
       !Number.isFinite(Date.parse(detectedAt))
     )
       return;
+    const pullRequestKey = JSON.stringify([source, profileId, connectionId, prKey]);
+    const baseline = !this.knownPullRequests.has(pullRequestKey);
+    this.knownPullRequests.delete(pullRequestKey);
+    this.knownPullRequests.add(pullRequestKey);
+    while (this.knownPullRequests.size > 2000)
+      this.knownPullRequests.delete(this.knownPullRequests.values().next().value!);
     for (const check of checks?.items || []) {
       if (!check.id) continue;
       const key = JSON.stringify([source, profileId, connectionId, prKey, headSha, check.id]);
@@ -109,9 +122,18 @@ export class AutomationCheckTracker {
       const state = String(check.state || "");
       this.states.delete(key);
       this.states.set(key, state);
-      while (this.states.size > 5000) this.states.delete(this.states.keys().next().value!);
+      while (this.states.size > 5000) {
+        // A check evicted here would be "first seen already finished" on its next sighting and fire again for an old
+        // result, so its PR is baselined again instead.
+        const evicted = this.states.keys().next().value!;
+        this.states.delete(evicted);
+        const [evictedSource, evictedProfile, evictedConnection, evictedPr] = JSON.parse(evicted) as string[];
+        this.knownPullRequests.delete(JSON.stringify([evictedSource, evictedProfile, evictedConnection, evictedPr]));
+      }
+      // A partial check list (a failed or paged read) can reveal long-finished checks for the first time.
+      if (baseline || (checks?.incomplete === true && previous === undefined)) continue;
       if (Date.parse(detectedAt) - this.startedAt < 10_000) continue;
-      if (previous !== "pending" || (state !== "succeeded" && state !== "failed")) continue;
+      if ((previous !== undefined && previous !== "pending") || (state !== "succeeded" && state !== "failed")) continue;
       this.publish({
         id: `check:${key}:${state}`,
         detectedAt,

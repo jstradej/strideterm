@@ -115,6 +115,24 @@
               <dd>{{ snapshot.branch || "Detached HEAD" }}</dd>
             </dl>
           </details>
+          <details v-if="githubRepository && !isMobile" class="git-view__repo-details" @keydown.esc="closeGitHubMenu">
+            <summary>GitHub</summary>
+            <div class="git-view__repo-details-panel git-view__github-actions">
+              <button type="button" class="button button--ghost" @click="openGitHubPullRequestTab">Pull Request</button>
+              <a class="button button--ghost" :href="githubRepository.webUrl" target="_blank" rel="noopener noreferrer">
+                Open on GitHub
+              </a>
+              <button
+                v-for="project in githubRepository.projects"
+                :key="`${project.projectId}:${project.viewId || ''}`"
+                type="button"
+                class="button button--ghost"
+                @click="openGitHubProject(project)"
+              >
+                {{ project.viewName || project.title }}
+              </button>
+            </div>
+          </details>
           <!-- ahead/behind only when upstream exists -->
           <template v-if="snapshot.upstream">
             <span v-if="snapshot.aheadCount > 0" class="workspace-chip">
@@ -155,6 +173,30 @@
           </button>
         </div>
         <div class="git-view__actions">
+          <template v-if="githubRepository && isMobile">
+            <button
+              type="button"
+              class="button button--ghost"
+              @click="
+                selectGitTab('pr');
+                closeAllMenus();
+              "
+            >
+              Pull Request
+            </button>
+            <a class="button button--ghost" :href="githubRepository.webUrl" target="_blank" rel="noopener noreferrer">
+              Open on GitHub
+            </a>
+            <button
+              v-for="project in githubRepository.projects"
+              :key="`${project.projectId}:${project.viewId || ''}`"
+              type="button"
+              class="button button--ghost"
+              @click="openGitHubProject(project)"
+            >
+              {{ project.viewName || project.title }}
+            </button>
+          </template>
           <!-- Repo picker (multi-root workspaces only) — inline with actions, compact -->
           <label v-if="showRepoPicker" class="git-repo-picker">
             <span class="git-repo-picker__label">Repo</span>
@@ -370,8 +412,15 @@
           :has-no-remote="hasNoRemote"
           :review-provider="reviewProvider"
           :review-connection-id="reviewConnectionId"
-          :active-connection-id="activeConnectionId"
-          :active-connection-label="activeConnectionLabel"
+          :active-connection-id="githubRepository ? githubRepository.connectionId : activeConnectionId"
+          :active-connection-label="githubRepository ? githubRepository.connectionLabel : activeConnectionLabel"
+          :github-repository="githubRepository?.slug"
+          :github-repository-url="githubRepository?.webUrl"
+          :github-link-root-path="activeRootPath"
+          :github-tracking-source="githubRepository?.trackingSource"
+          :github-search-repositories="githubRepository?.searchRepositories"
+          :linked-git-hub-pr="linkedGitHubPr"
+          :saved-git-hub-pr-link="savedGitHubPrLink"
           :jira-routes="jiraIssueLinkRoutes.routes.value"
         />
 
@@ -464,6 +513,14 @@ import { useNotificationStore } from "../../stores/notifications.js";
 import { rlog } from "../../lib/renderer-log.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import type { ReviewProviderId } from "../../../electron/shared/review-providers.js";
+import type { SavedGitHubProject } from "../../../electron/shared/github-project.js";
+import { useGitHubProjectsNavigation } from "../../stores/github-projects-navigation.js";
+import { parseGitHubRepositoryRemote } from "../../../electron/shared/github-repository-remote.js";
+import { gitHubWorkItemOrigin } from "../../../electron/shared/github-work-item.js";
+import {
+  gitHubWorkspacePullRequestUrl,
+  type GitHubWorkspacePullRequest,
+} from "../../../electron/shared/github-workspace-pr.js";
 import { isManagedReviewBranch } from "../../../electron/shared/review-source-identity.js";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
 
@@ -1069,6 +1126,183 @@ const activeConnectionLabel = computed(() => {
   const found = availableConnections.value.find((c: any) => c.id === activeConnectionId.value);
   return found?.label || activeConnectionId.value;
 });
+
+const savedGitHubPrLink = computed(() =>
+  workspace.value?.githubPullRequestLinks?.find(
+    (link: GitHubWorkspacePullRequest) => link.rootPath === activeRootPath.value,
+  ),
+);
+
+const githubRepository = computed(() => {
+  const snapshotValue = snapshot.value;
+  if (!snapshotValue?.remotes) return null;
+  const remotes = Object.entries(snapshotValue.remotes).filter(([name]) => !name.includes(":"));
+  const upstream = String(snapshotValue.upstream || "");
+  const tracking = remotes
+    .filter(([name]) => upstream.startsWith(`${name}/`))
+    .sort(([a], [b]) => b.length - a.length)[0];
+  const review = workspace.value?.review;
+  const saved = savedGitHubPrLink.value;
+  const savedSource = saved && tracking && parseGitHubRepositoryRemote(String(tracking[1]), saved.origin);
+  const activeLink =
+    saved &&
+    savedSource &&
+    tracking &&
+    `${savedSource.owner}/${savedSource.repo}`.toLowerCase() === saved.sourceRepository.toLowerCase() &&
+    upstream.slice(tracking[0].length + 1) === saved.sourceBranch
+      ? saved
+      : undefined;
+  const linkedUrl =
+    review?.provider === "github" && review.prKey
+      ? review.repository?.remoteUrl
+      : activeLink && new URL(activeLink.repository, activeLink.origin).href;
+  const connections = (
+    (
+      appStore.payload?.github as
+        | {
+            connections?: Array<{
+              id: string;
+              label?: string;
+              enabled?: boolean;
+              accessDenied?: boolean;
+              profileId?: string;
+              hostUrl?: string;
+              projects?: SavedGitHubProject[];
+            }>;
+          }
+        | undefined
+    )?.connections || []
+  ).filter(
+    (connection) =>
+      connection.enabled !== false &&
+      connection.accessDenied !== true &&
+      (connection.profileId || "default") === (workspace.value?.profileId || "default"),
+  );
+  const boundId =
+    workspace.value?.review?.connectionId ||
+    activeLink?.connectionId ||
+    workspace.value?.quickfix?.connectionId ||
+    activeConnectionId.value;
+  const hosts = new Set([
+    "https://github.com",
+    ...connections.map((connection) => connection.hostUrl || "https://github.com"),
+  ]);
+  const matches = new Map<string, { slug: string; webUrl: string; host: string }>();
+  for (const host of hosts) {
+    const linked = linkedUrl && parseGitHubRepositoryRemote(linkedUrl, host);
+    const linkedRemote =
+      linked &&
+      remotes.find(([, url]) => {
+        const repository = parseGitHubRepositoryRemote(String(url), host);
+        return (
+          repository !== null &&
+          repository.owner.toLowerCase() === linked.owner.toLowerCase() &&
+          repository.repo.toLowerCase() === linked.repo.toLowerCase()
+        );
+      });
+    for (const [, remote] of linkedRemote ? [linkedRemote] : tracking ? [tracking] : remotes) {
+      const repository = parseGitHubRepositoryRemote(String(remote), host);
+      if (!repository) continue;
+      const slug = `${repository.owner}/${repository.repo}`;
+      const webUrl = new URL(slug, `${host.replace(/\/+$/, "")}/`).href;
+      matches.set(webUrl.toLowerCase(), { slug, webUrl, host });
+    }
+  }
+  if (matches.size !== 1) return null;
+  const repository = matches.values().next().value!;
+  const matchingAccounts = connections.filter(
+    (connection) =>
+      (!boundId || boundId === connection.id) &&
+      (connection.hostUrl || "https://github.com").replace(/\/+$/, "") === repository.host.replace(/\/+$/, ""),
+  );
+  const account = matchingAccounts.length === 1 ? matchingAccounts[0] : undefined;
+  const searchRepositories = new Map<string, { value: string; label: string }>();
+  for (const [name, url] of remotes) {
+    const remote = parseGitHubRepositoryRemote(String(url), repository.host);
+    if (!remote) continue;
+    const slug = `${remote.owner}/${remote.repo}`;
+    const key = slug.toLowerCase();
+    if (!searchRepositories.has(key)) searchRepositories.set(key, { value: slug, label: `${slug} · ${name}` });
+  }
+  const source = tracking && parseGitHubRepositoryRemote(String(tracking[1]), repository.host);
+  const trackingSource = tracking &&
+    source && {
+      repository: `${source.owner}/${source.repo}`,
+      branch: upstream.slice(tracking[0].length + 1),
+    };
+  return {
+    ...repository,
+    trackingSource: trackingSource || undefined,
+    searchRepositories: [...searchRepositories.values()],
+    connectionId: account?.id || "",
+    connectionLabel: account?.label || account?.id || "",
+    projects: account?.projects || [],
+  };
+});
+
+const linkedGitHubPr = computed(() => {
+  const review = workspace.value?.review;
+  const repository = githubRepository.value;
+  if (!review?.prKey) {
+    const saved = savedGitHubPrLink.value;
+    if (
+      !saved ||
+      saved.requiresVerification ||
+      !repository ||
+      repository.connectionId !== saved.connectionId ||
+      gitHubWorkItemOrigin(repository.host) !== saved.origin ||
+      repository.slug.toLowerCase() !== saved.repository.toLowerCase() ||
+      repository.trackingSource?.repository.toLowerCase() !== saved.sourceRepository.toLowerCase() ||
+      repository.trackingSource?.branch !== saved.sourceBranch
+    )
+      return undefined;
+    return {
+      number: saved.number,
+      status: saved.state === "open" && saved.draft ? "Draft" : saved.state,
+      webUrl: gitHubWorkspacePullRequestUrl(saved),
+      source: `${saved.sourceRepository}:${saved.sourceBranch}`,
+      target: `${saved.repository}:${saved.targetBranch}`,
+      checks: saved.checks,
+    };
+  }
+  if (review.provider !== "github" || !review.pullRequest) return undefined;
+  if (!repository || review.repository?.fullName?.toLowerCase() !== repository.slug.toLowerCase()) return undefined;
+  const url = review.pullRequest.webUrl;
+  if (!url || !url.startsWith(`${repository.webUrl}/pull/`)) return undefined;
+  return review.pullRequest;
+});
+
+async function openGitHubProject(project: SavedGitHubProject) {
+  const repository = githubRepository.value;
+  const inbox = workspaces.value.find((item) => item.kind === "github");
+  if (!repository?.connectionId || !inbox) return;
+  closeAllMenus();
+  const navigation = useGitHubProjectsNavigation();
+  await useNotificationStore().runWithToast("Could not open GitHub Projects", async () => {
+    await navigation.open(
+      {
+        workspaceId: inbox.id,
+        connectionId: repository.connectionId,
+        projectId: project.projectId,
+        viewId: project.viewId,
+        repository: repository.slug,
+      },
+      appStore.activateWorkspace,
+    );
+  });
+}
+function closeGitHubMenu(event: Event) {
+  const menu = event.currentTarget as HTMLDetailsElement;
+  menu.open = false;
+  menu.querySelector("summary")?.focus();
+}
+
+function openGitHubPullRequestTab(event: MouseEvent) {
+  const menu = (event.currentTarget as HTMLElement).closest("details");
+  if (menu) menu.open = false;
+  selectGitTab("pr");
+  menu?.querySelector("summary")?.focus();
+}
 
 // UC-12: auto-dismiss stale pending confirm when snapshot state changes
 watch(snapshot, (newSnapshot) => {

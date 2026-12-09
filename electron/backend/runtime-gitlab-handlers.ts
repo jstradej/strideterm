@@ -674,6 +674,7 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         baseBranch: payload.baseBranch,
         newBranchName: payload.newBranchName,
         callerProfileId,
+        ...(payload.initialCommit === true && { initialCommit: true }),
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await store.mutate((draft: any) => {

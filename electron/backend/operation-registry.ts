@@ -179,6 +179,7 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
   const records = new Map<string, OperationRecord>();
   const byKey = new Map<string, string>();
   const running = new Set<string>();
+  const executions = new Map<string, Promise<void>>();
   const removeOnFinish = new Set<string>();
 
   const fileOf = (operationId: string): string => path.join(dir, `${operationId}.json`);
@@ -216,7 +217,9 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
       step: outcome.status === "succeeded" ? "ready" : outcome.status,
       finishedAt,
       updatedAt: finishedAt,
-      ...(outcome.status === "succeeded" ? { result: outcome.result } : { error: outcome.error }),
+      ...(outcome.status === "succeeded"
+        ? { result: outcome.result, error: undefined }
+        : { result: undefined, error: outcome.error }),
     };
     // The terminal state is persisted from a copy and published to the record, the payload and the event
     // together, so nothing reads "succeeded" while the payload still lists the operation as running.
@@ -283,13 +286,59 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
     }
   }
 
-  async function dropRecord(record: OperationRecord): Promise<void> {
-    records.delete(record.operationId);
-    byKey.delete(keyOf(record.profileId, record.originWorkspaceId, record.idempotencyKey));
-    await fs.rm(fileOf(record.operationId), { force: true }).catch((err: unknown) => {
-      log.warn("operation record could not be removed", { operationId: record.operationId, err: errorOf(err).message });
-    });
+  function begin(record: OperationRecord, runner: OperationRunner): void {
+    record.status = "running";
     onChange();
+    const completion = execute(record, runner).finally(() => executions.delete(record.operationId));
+    executions.set(record.operationId, completion);
+    void completion.catch((err: unknown) => {
+      log.error("operation execution failed to settle", {
+        operationId: record.operationId,
+        err: errorOf(err).message,
+      });
+    });
+  }
+
+  async function resume(
+    record: OperationRecord,
+    step: string,
+    runner: OperationRunner,
+    workspaceId?: string,
+  ): Promise<void> {
+    const { operationId } = record;
+    const accepted: OperationRecord = {
+      ...record,
+      status: "accepted",
+      step,
+      ...(workspaceId && { workspaceId }),
+      finishedAt: undefined,
+      error: undefined,
+      updatedAt: new Date(now()).toISOString(),
+    };
+    running.add(operationId);
+    try {
+      await persist(accepted);
+    } catch (error) {
+      running.delete(operationId);
+      throw error;
+    }
+    Object.assign(record, accepted);
+    begin(record, runner);
+  }
+
+  async function dropRecord(record: OperationRecord): Promise<boolean> {
+    try {
+      await fs.rm(fileOf(record.operationId), { force: true });
+    } catch (err) {
+      log.warn("operation record could not be removed", { operationId: record.operationId, err: errorOf(err).message });
+      return false;
+    }
+    // A concurrent discard may have already removed this record and released its key.
+    if (!records.delete(record.operationId)) return true;
+    const key = keyOf(record.profileId, record.originWorkspaceId, record.idempotencyKey);
+    if (byKey.get(key) === record.operationId) byKey.delete(key);
+    onChange();
+    return true;
   }
 
   function getRecord(operationId: string, profileId: string): OperationRecord | null {
@@ -370,9 +419,7 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
         running.delete(record.operationId);
         throw err;
       }
-      record.status = "running";
-      onChange();
-      void execute(record, runner);
+      begin(record, runner);
       return { record, replayed: false };
     },
 
@@ -391,6 +438,57 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
 
     isRunning(operationId: string): boolean {
       return running.has(operationId);
+    },
+
+    async waitForCompletion(operationId: string): Promise<void> {
+      await executions.get(operationId);
+    },
+
+    /** Retry an operation whose runner durably records its intent before producing artifacts. */
+    async restartBeforeArtifacts(
+      operationId: string,
+      profileId: string,
+      step: string,
+      runner: OperationRunner,
+    ): Promise<boolean> {
+      const record = getRecord(operationId, profileId);
+      if (
+        !record ||
+        running.has(operationId) ||
+        executions.has(operationId) ||
+        record.workspaceId ||
+        Object.keys(record.artifacts).length ||
+        (record.status !== "failed" && record.status !== "interrupted")
+      ) {
+        return false;
+      }
+      await resume(record, step, runner);
+      return true;
+    },
+
+    /** Settle a failed or interrupted creation once its recovered workspace is durable. */
+    async confirmRecoveredWorkspace(
+      operationId: string,
+      profileId: string,
+      workspaceId: string,
+      runner?: OperationRunner,
+    ): Promise<void> {
+      const record = getRecord(operationId, profileId);
+      if (
+        !record ||
+        running.has(operationId) ||
+        executions.has(operationId) ||
+        (record.workspaceId && (!runner || record.workspaceId !== workspaceId)) ||
+        (record.status !== "failed" && record.status !== "interrupted")
+      ) {
+        throw new Error("The operation cannot be confirmed as recovered.");
+      }
+      if (runner) {
+        await resume(record, "workspace-saved", runner, workspaceId);
+        return;
+      }
+      running.add(operationId);
+      await finish(record, { status: "succeeded", workspaceId, result: { workspaceId } });
     },
 
     /** Operations of one profile, newest first. */
@@ -437,9 +535,8 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
     /** Drop an operation that produced no workspace. Refuses a running one or one that owns a workspace. */
     async discard(operationId: string, profileId: string): Promise<boolean> {
       const record = getRecord(operationId, profileId);
-      if (!record || !isTerminal(record.status) || record.workspaceId) return false;
-      await dropRecord(record);
-      return true;
+      if (!record || running.has(operationId) || !isTerminal(record.status) || record.workspaceId) return false;
+      return dropRecord(record);
     },
   };
 }

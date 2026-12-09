@@ -46,6 +46,27 @@
   padding: 6px 0;
 }
 
+/* Keep each action on one line; the tabs wrap instead of the labels. */
+.azure-inbox__actions .button {
+  white-space: nowrap;
+}
+
+/* Desktop: when the tabs and the actions don't fit on one row, the actions move to their own row ABOVE the
+   tabs (wrap-reverse puts the first flex line at the bottom), so the tabs keep the full width and stay
+   attached to the panel below, instead of being squeezed into a column of one tab per line. */
+@media (min-width: 769px) and (min-height: 501px) {
+  .azure-inbox__toolbar {
+    flex-wrap: wrap-reverse;
+  }
+
+  .azure-inbox__tabs {
+    flex: 0 1 auto;
+    min-width: 0;
+    /* Folder tabs touch: a gap between them showed the strip beside a hover tint and doubled the separators. */
+    gap: 0;
+  }
+}
+
 .azure-tab {
   display: inline-flex;
   align-items: center;
@@ -325,8 +346,13 @@
 }
 
 .azure-inbox__tool input[type="checkbox"] {
+  width: auto;
   margin: 0;
   accent-color: var(--accent);
+}
+
+.azure-inbox__tool:has(input[type="checkbox"]) {
+  white-space: nowrap;
 }
 
 .azure-section {
@@ -1212,8 +1238,120 @@
   color: var(--muted);
 }
 
-.azure-connection-list {
-  padding: 0 4px 4px;
+/* Connections tab (GitHub + Azure DevOps): a header row per card (name, status
+   chip, actions), one muted meta line, one sync line. Side inset matches the
+   inbox lists (20px) so the heading, cards and review-root line share an edge. */
+.connection-list__head {
+  padding: 14px 20px 8px;
+}
+
+.connection-list__head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.connection-list {
+  display: grid;
+  gap: 8px;
+  padding: 0 20px;
+}
+
+.connection-card {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.connection-card__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.connection-card__name {
+  flex: 1 1 8em;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+
+.connection-card__head .workspace-chip {
+  flex: none;
+  font-size: 10px;
+}
+
+.connection-card__actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.connection-card__meta,
+.connection-card__sync {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.connection-card__meta--small {
+  font-size: 11px;
+}
+
+.connection-card__meta--danger,
+.connection-card__sync--failed {
+  color: var(--danger-fg);
+}
+
+.connection-card .connection-error {
+  margin: 2px 0;
+}
+
+.connection-review-root {
+  margin: 12px 20px 20px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* Phones: the name gets its own row, then status chip left and actions right,
+   so every card has the same shape whatever the label length; 34px targets. */
+@media (max-width: 768px), (max-height: 500px) {
+  .connection-list__head {
+    padding: 8px 6px 6px;
+  }
+
+  .connection-list {
+    padding-inline: 6px;
+  }
+
+  .connection-review-root {
+    margin-inline: 6px;
+  }
+
+  .connection-card__name {
+    flex-basis: 100%;
+  }
+
+  .connection-card__actions {
+    margin-left: auto;
+  }
+
+  .connection-card__actions .button {
+    min-height: 34px;
+    padding-inline: 12px;
+  }
 }
 
 .azure-review-root,
@@ -2504,6 +2642,13 @@ details[open] > .review-tree-dir__label .review-tree-dir__icon::before {
     border-left-color: var(--accent);
     background: rgba(var(--tint), 0.08);
   }
+  /* A landscape phone has ~250px under the trigger: shorter rows show twice the tabs before scrolling. */
+  @media (max-height: 500px) {
+    .azure-inbox--tabs-menu-open .azure-inbox__tabs .azure-tab {
+      min-height: 36px;
+      padding: 6px 12px;
+    }
+  }
 
   /* Action cluster: full width, buttons stretch so taps don't miss. */
   .azure-inbox--menu-open .azure-inbox__actions {
@@ -2515,6 +2660,12 @@ details[open] > .review-tree-dir__label .review-tree-dir__icon::before {
     flex: 1 1 auto;
     padding: 8px 10px;
     font-size: 12px;
+  }
+  /* Four actions (GitHub adds Find pull request) would wrap 3 + 1: even columns instead,
+     2 × 2 on a portrait phone and one row in landscape. */
+  .azure-inbox--menu-open .azure-inbox__actions:has(> .button:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   }
 
   /* Triggers — fixed pinning so tabs/actions are always reachable
@@ -2636,12 +2787,16 @@ details[open] > .review-tree-dir__label .review-tree-dir__icon::before {
     height: 36px;
     align-self: center;
   }
-  .azure-pr-row__title {
-    flex-basis: calc(100% - 46px);
-  }
-  .azure-pr-row__repo,
-  .azure-pr-row:not(.azure-pr-row--with-repo) .azure-pr-row__id {
-    margin-left: 46px;
+  /* Only while the row is stacked: in landscape the row keeps its grid columns, where this
+     margin would push the id over the title. */
+  @container pr-row (max-width: 720px) {
+    .azure-pr-row__title {
+      flex-basis: calc(100% - 46px);
+    }
+    .azure-pr-row__repo,
+    .azure-pr-row:not(.azure-pr-row--with-repo) .azure-pr-row__id {
+      margin-left: 46px;
+    }
   }
   .azure-inbox__tool {
     white-space: nowrap;

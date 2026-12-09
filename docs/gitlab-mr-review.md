@@ -24,7 +24,7 @@ Select **Review** to create or reopen a local review workspace for the MR's sour
 
 To open a merge request that is not in the lists, paste its link or `group/project!123` into the box at the top of the inbox and select **Open**. If more than one connection could fit, strIDEterm asks which one to use.
 
-To start a fix or a new merge request, select **New Branch** in the inbox or sidebar, choose a project, base branch and branch name, commit and push your changes, then create the MR from the workspace's **Review** tab. If you have many projects, type in the project picker's search box to find one by name or path. The Quick Fix wizard and Jira's **Start development** work the same way.
+To start a fix or a new merge request, select **New Branch** in the inbox or sidebar, choose a project, base branch and branch name, commit and push your changes, then create the MR from the workspace's **Review** tab. If you have many projects, type in the project picker's search box to find one by name or path. The Quick Fix wizard and Jira's **Start development** work the same way. In **New Branch**, a project with no branches yet starts its first commit on a branch you name, and the workspace's **Pull request** tab publishes it instead of creating an MR (Git 2.42 or newer).
 
 ## Review the merge request
 

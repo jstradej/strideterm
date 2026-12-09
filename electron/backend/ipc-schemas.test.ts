@@ -4,6 +4,7 @@ import {
   credentialRemoveSchema,
   workspaceSchema,
   reviewBridgeQueueSchema,
+  gitHubInlineReviewSyncSchema,
   reviewGitStartSchema,
   reviewBridgeDraftCommentSchema,
   rerunCheckSchema,
@@ -77,9 +78,41 @@ import {
   jiraOwnIssuesQuerySchema,
   agentUsageSettingsPatchSchema,
   usageHistoryQuerySchema,
+  githubIssueSearchSchema,
+  githubIssueStatusChangeSchema,
 } from "./ipc-schemas.js";
 
 describe("ipc-schemas", () => {
+  test("GitHub issue search accepts only the page sizes 10 and 50", () => {
+    for (const pageSize of [10, 50]) {
+      expect(githubIssueSearchSchema.parse({ connectionId: "gh", query: "", pageSize }).pageSize).toBe(pageSize);
+    }
+    for (const pageSize of [0, 5, 25, 100, "50"]) {
+      expect(githubIssueSearchSchema.safeParse({ connectionId: "gh", query: "", pageSize }).success).toBe(false);
+    }
+    expect(githubIssueSearchSchema.parse({ connectionId: "gh", query: "" })).not.toHaveProperty("pageSize");
+  });
+
+  test("GitHub issue search takes an optional bounded status name", () => {
+    expect(githubIssueSearchSchema.parse({ connectionId: "gh", query: "", status: " In progress " }).status).toBe(
+      "In progress",
+    );
+    expect(githubIssueSearchSchema.parse({ connectionId: "gh", query: "" })).not.toHaveProperty("status");
+    for (const status of ["", "x".repeat(101)]) {
+      expect(githubIssueSearchSchema.safeParse({ connectionId: "gh", query: "", status }).success).toBe(false);
+    }
+  });
+
+  test("the status change names the issue and status and takes an optional version", () => {
+    const base = { connectionId: "gh", repository: "a/b", number: 1, issueId: "9", statusId: "PS_1" };
+    expect(githubIssueStatusChangeSchema.safeParse(base).success).toBe(true);
+    expect(
+      githubIssueStatusChangeSchema.safeParse({ ...base, expectedUpdatedAt: "2026-03-01T04:20:00Z" }).success,
+    ).toBe(true);
+    expect(githubIssueStatusChangeSchema.safeParse({ ...base, statusId: "" }).success).toBe(false);
+    expect(githubIssueStatusChangeSchema.safeParse({ ...base, extra: 1 }).success).toBe(false);
+  });
+
   test("Jira project scope is bounded, normalized, and distinguishes inherited scope from all projects", () => {
     expect(jiraSearchSchema.parse({ connectionId: "jira-a", jql: "", projectKeys: [" ops "] }).projectKeys).toEqual([
       "OPS",
@@ -1498,4 +1531,19 @@ describe("usage settings and history schemas", () => {
       expect(() => parse(bad)).toThrow();
     }
   });
+});
+
+test("GitHub batch review requires an explicit decision and unique versioned drafts", () => {
+  const draft = { draftId: "draft-1", draftUpdatedAt: "draft-v1", queueUpdatedAt: "queue-v1" };
+  const request = { prKey: "github:pr", event: "COMMENT", selection: [draft] };
+  expect(gitHubInlineReviewSyncSchema.parse(request)).toEqual(request);
+  for (const invalid of [
+    { ...request, event: "PENDING" },
+    { ...request, selection: [] },
+    { ...request, selection: [draft, draft] },
+    { ...request, selection: [{ ...draft, queueUpdatedAt: "" }] },
+    { ...request, selection: [{ ...draft, body: "Caller-supplied comment" }] },
+  ]) {
+    expect(gitHubInlineReviewSyncSchema.safeParse(invalid).success).toBe(false);
+  }
 });

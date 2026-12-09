@@ -58,6 +58,27 @@ describe("remote-details store", () => {
     expect(store.get("docker")).toEqual({ tag: "docker" });
   });
 
+  it("evicts an invalidated GitHub PR and ignores an earlier in-flight response", async () => {
+    const t = fakeTransport();
+    const store = useRemoteDetailsStore();
+    store._resetForTest();
+    store.init(t.api);
+    const resource = "github-pr:gh:acme/web:42";
+    await store.fetchDetail(resource);
+    expect(store.get(resource)).not.toBeNull();
+
+    let finish!: (value: Awaited<ReturnType<NonNullable<Transport["fetchResourceDetail"]>>>) => void;
+    t.api.fetchResourceDetail = () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      });
+    const pending = store.fetchDetail(resource);
+    await store.onInvalidate({ resource, revision: "" });
+    finish({ resource, revision: "old", data: { title: "Old PR" } });
+    await pending;
+    expect(store.get(resource)).toBeNull();
+  });
+
   it("ref-counts interest across owners (two panes, one resource)", () => {
     const t = fakeTransport();
     const store = useRemoteDetailsStore();

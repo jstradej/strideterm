@@ -2,7 +2,7 @@
   <div class="dialog" style="width: min(640px, 100%)">
     <div class="dialog__header">
       <div>
-        <p class="eyebrow">Azure DevOps · Re-run</p>
+        <p class="eyebrow">Azure DevOps · Rerun</p>
         <h2>{{ pipelineName || "Run pipeline" }}</h2>
       </div>
     </div>

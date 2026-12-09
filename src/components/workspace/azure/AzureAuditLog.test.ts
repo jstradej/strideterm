@@ -10,7 +10,7 @@ type AnyApi = any;
 
 const EMPTY_STATS = { total: 0, successCount: 0, errorCount: 0, readCount: 0, writeCount: 0, avgDurationMs: 0 };
 
-function mountLog(apiOverrides: Record<string, unknown> = {}) {
+function mountLog(apiOverrides: Record<string, unknown> = {}, provider = "azure") {
   const appStore = useAppStore();
   const api: AnyApi = {
     queryAzureAuditLog: vi.fn().mockResolvedValue({ entries: [], total: 0 }),
@@ -19,6 +19,7 @@ function mountLog(apiOverrides: Record<string, unknown> = {}) {
   };
   vi.spyOn(appStore, "getApi").mockReturnValue(api);
   const wrapper = mount(AzureAuditLog, {
+    props: { provider },
     global: {
       stubs: { CustomSelect: true },
     },
@@ -88,6 +89,23 @@ describe("AzureAuditLog — copyEntry feedback", () => {
       queryAzureAuditLog: vi.fn().mockResolvedValue({ entries: [ENTRY], total: 1 }),
     });
   }
+
+  it("displays the GitHub operation ID in the audit details", async () => {
+    const operationId = "ecd435f6-fbc1-4a12-93a4-6d10b641fa33";
+    const { wrapper } = mountLog(
+      {
+        queryGitHubAuditLog: vi.fn().mockResolvedValue({ entries: [{ ...ENTRY, operationId }], total: 1 }),
+        getGitHubAuditStats: vi.fn().mockResolvedValue(EMPTY_STATS),
+      },
+      "github",
+    );
+    await flushPromises();
+
+    expect(wrapper.get("input").attributes("placeholder")).toContain("operation ID");
+    await wrapper.get(".azure-audit-log__row").trigger("click");
+    expect(wrapper.get(".azure-audit-log__detail code").text()).toBe(operationId);
+    wrapper.unmount();
+  });
 
   it("shows 'Copied!' on the row's button after a successful copy", async () => {
     Object.defineProperty(window.navigator, "clipboard", {

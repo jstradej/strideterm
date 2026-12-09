@@ -71,7 +71,12 @@ async function fixture(provider: Provider, options: { watchRepository?: boolean;
     user: { login: pr.author || "alice", name: "Author" },
     base: {
       ref: "main",
-      repo: { owner: { login: "acme" }, name: "web", clone_url: "https://github.com/acme/web.git" },
+      repo: {
+        owner: { login: "acme" },
+        name: "web",
+        full_name: "acme/web",
+        clone_url: "https://github.com/acme/web.git",
+      },
     },
     head: { ref: `change-${pr.number}`, sha: `${pr.number}`.padStart(40, "0") },
   });
@@ -122,6 +127,7 @@ async function fixture(provider: Provider, options: { watchRepository?: boolean;
     manager.api =
       provider === "github"
         ? {
+            forgetInactiveSessions: vi.fn(),
             searchPullRequests: vi.fn(async (_connection: unknown, _token: string, query: string) => {
               queries.push(query);
               const matches = remote.filter((pr) =>

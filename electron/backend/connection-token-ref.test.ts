@@ -45,20 +45,37 @@ function makeAzure(connections: Array<Record<string, unknown>>, callerProfile = 
   return { handlers, credentialStore, verifyConnection };
 }
 
-function makeGitHub(connections: Array<Record<string, unknown>>, callerProfile = "profile-a") {
+function makeGitHub(
+  connections: Array<Record<string, unknown>>,
+  callerProfile = "profile-a",
+  workspaces: unknown[] = [],
+) {
   const credentialStore = makeCredentialStore({ [DESKTOP_KEY_REF]: "PRIVATE-KEY-PEM", "cred:gh-1": "stored-pat" });
   const verifyConnection = vi.fn(async () => {
     throw VERIFIED;
   });
+  const settings = { connections, defaultPollSeconds: 120, reviewRoot: "" };
+  const draft = { workspaces, settings: { integrations: { github: settings } } };
+  const deleteSecret = vi.fn(async () => undefined);
+  const invalidateConnection = vi.fn();
+  const removeIssueReads = vi.fn();
   const handlers = createGitHubHandlers({
+    githubIssueReads: { removeConnection: removeIssueReads, invalidateIssues: vi.fn() },
     log: quietLog,
-    getState: () => ({}),
-    credentialStore,
-    github: { verifyConnection },
-    getGitHubConnections: () => connections,
+    getState: () => draft,
+    getGitHubSettings: () => settings,
+    store: { mutate: async (change: (state: typeof draft) => Promise<void>) => change(draft) },
+    ensureGitHubWorkspace: vi.fn(),
+    refreshGitHub: vi.fn(),
+    scheduleGitHubPolling: vi.fn(),
+    broadcastState: vi.fn(),
+    getPayload: () => draft,
+    credentialStore: { ...credentialStore, deleteSecret },
+    github: { verifyConnection, invalidateConnection },
+    getGitHubConnections: () => connections.filter((item) => (item.profileId || "default") === callerProfile),
     getViewerProfileId: () => callerProfile,
   } as unknown as Parameters<typeof createGitHubHandlers>[0]);
-  return { handlers, credentialStore, verifyConnection };
+  return { handlers, credentialStore, verifyConnection, deleteSecret, invalidateConnection, removeIssueReads };
 }
 
 const azureConn = { id: "ado-1", orgUrl: "https://dev.azure.com/acme", login: "me", profileId: "profile-a" };
@@ -140,6 +157,61 @@ describe("connection secret refs are never taken from a request", () => {
     expect(credentialStore.getSecret).toHaveBeenCalledWith("cred:gh-1");
     expect(credentialStore.getSecret).not.toHaveBeenCalledWith(DESKTOP_KEY_REF);
     expect(verifyConnection).toHaveBeenCalledWith(expect.objectContaining({ pat: "stored-pat" }));
+  });
+
+  test("github: a profile cannot overwrite or delete a connection hidden from its viewer", async () => {
+    const { handlers, credentialStore, verifyConnection, deleteSecret } = makeGitHub([
+      { ...githubConn, profileId: "profile-b" },
+    ]);
+    await expect(handlers.saveGitHubConnection({ ...githubConn, pat: "new" }, "viewer")).rejects.toThrow(
+      "Cross-profile",
+    );
+    await expect(handlers.deleteGitHubConnection(githubConn.id, "viewer")).rejects.toThrow("Cross-profile");
+    expect(verifyConnection).not.toHaveBeenCalled();
+    expect(credentialStore.setSecret).not.toHaveBeenCalled();
+    expect(deleteSecret).not.toHaveBeenCalled();
+  });
+
+  test("github: token rotation invalidates linked PRs and deletion affects only the owning profile", async () => {
+    const connection = {
+      ...githubConn,
+      tokenRef: "cred:gh-1",
+      currentUserLogin: "me",
+      enabled: true,
+      repositoryFilters: [],
+      ownerFilters: [],
+    };
+    const makeLink = () => ({ connectionId: connection.id, checks: { passed: 1 } });
+    const main = makeLink();
+    const other = makeLink();
+    const { handlers, verifyConnection, deleteSecret, invalidateConnection, removeIssueReads } = makeGitHub(
+      [connection],
+      "profile-a",
+      [
+        { profileId: "profile-a", githubPullRequestLinks: [main] },
+        { profileId: "profile-b", githubPullRequestLinks: [other] },
+      ],
+    );
+    verifyConnection.mockImplementation(async () => ({ login: "me" }) as never);
+
+    await handlers.saveGitHubConnection({ ...connection, label: "New label" }, "viewer");
+    expect(main).not.toHaveProperty("requiresVerification");
+    expect(invalidateConnection).not.toHaveBeenCalled();
+    expect(removeIssueReads).not.toHaveBeenCalled();
+    await handlers.saveGitHubConnection({ ...connection, pat: "rotated" }, "viewer");
+    expect(invalidateConnection).toHaveBeenNthCalledWith(1, connection.id, "profile-a");
+    expect(removeIssueReads).toHaveBeenNthCalledWith(1, connection.id);
+    expect(main).toEqual({ connectionId: connection.id, requiresVerification: true });
+    expect(other).toEqual({ connectionId: connection.id, checks: { passed: 1 } });
+
+    Object.assign(main, { requiresVerification: undefined, checks: { passed: 2 } });
+    await handlers.deleteGitHubConnection(connection.id, "viewer");
+    expect(deleteSecret).toHaveBeenCalledWith(connection.tokenRef);
+    expect(invalidateConnection).toHaveBeenNthCalledWith(2, connection.id, "profile-a");
+    // The stored issue reads go with the deleted connection.
+    expect(removeIssueReads).toHaveBeenNthCalledWith(2, connection.id);
+    expect(main).toEqual({ connectionId: connection.id, requiresVerification: true });
+    expect(other).toEqual({ connectionId: connection.id, checks: { passed: 1 } });
   });
 
   test("telegram: only a saved connection's derived secret is readable", () => {

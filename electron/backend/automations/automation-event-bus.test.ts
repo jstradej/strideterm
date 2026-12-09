@@ -9,7 +9,7 @@ import {
 import { normalizeGitLabChecksForAutomation } from "../gitlab-utils.js";
 
 describe("automation event bus", () => {
-  it("emits completed checks only after a pending state for the same PR head", () => {
+  it("emits a finished check after a pending state and for a new finished check on a known PR", () => {
     const publish = vi.fn();
     const tracker = new AutomationCheckTracker(publish, Date.parse("2025-12-31T23:59:00Z"));
     const summary = {
@@ -32,10 +32,14 @@ describe("automation event bus", () => {
       },
       at,
     );
-    expect(publish).not.toHaveBeenCalled();
-    tracker.observe("github", { ...summary, checks: { items: [{ id: "check:1", name: "CI", state: "failed" }] } }, at);
+    // A check id first seen on a new head that is already finished fires too (it ran within one poll).
     expect(publish).toHaveBeenCalledOnce();
-    expect(publish).toHaveBeenCalledWith(
+    expect(publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pr: expect.objectContaining({ headSha: "sha-2" }), check: expect.anything() }),
+    );
+    tracker.observe("github", { ...summary, checks: { items: [{ id: "check:1", name: "CI", state: "failed" }] } }, at);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenLastCalledWith(
       expect.objectContaining({
         kind: "pr-check-finished",
         pr: expect.objectContaining({ headSha: "sha-1", targetBranch: "main" }),
@@ -43,7 +47,94 @@ describe("automation event bus", () => {
       }),
     );
     tracker.observe("github", { ...summary, checks: { items: [{ id: "check:1", name: "CI", state: "failed" }] } }, at);
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
+  it("fires for a check that is first seen already finished, but not for the first sighting of a PR", () => {
+    const publish = vi.fn();
+    const tracker = new AutomationCheckTracker(publish, Date.parse("2025-12-31T23:59:00Z"));
+    const summary = {
+      prKey: "c:7",
+      profileId: "p",
+      connectionId: "c",
+      role: "observer",
+      repository: { fullName: "org/repo" },
+      pullRequest: { number: 7, title: "PR", headSha: "sha-1" },
+      checks: { items: [{ id: "old", name: "Old", state: "succeeded" }] },
+    };
+    const at = "2026-01-01T00:00:00.000Z";
+    // First sighting of the PR (also the first poll after start): baseline only, even though a check is finished.
+    tracker.observe("github", summary, at);
+    expect(publish).not.toHaveBeenCalled();
+    // A fast check that ran entirely between two polls.
+    tracker.observe(
+      "github",
+      {
+        ...summary,
+        checks: {
+          items: [
+            { id: "old", name: "Old", state: "succeeded" },
+            { id: "fast", name: "Fast", state: "succeeded" },
+            { id: "still", name: "Still running", state: "pending" },
+          ],
+        },
+      },
+      at,
+    );
     expect(publish).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: expect.stringContaining("fast"),
+        pr: expect.objectContaining({ role: "observer" }),
+        check: { checkId: "fast", name: "Fast", result: "succeeded" },
+      }),
+    );
+    // Unchanged results never repeat, and a different PR is a baseline of its own.
+    tracker.observe(
+      "github",
+      { ...summary, checks: { items: [{ id: "fast", name: "Fast", state: "succeeded" }] } },
+      at,
+    );
+    tracker.observe("github", { ...summary, prKey: "c:8", pullRequest: { number: 8, headSha: "x" } }, at);
+    expect(publish).toHaveBeenCalledOnce();
+  });
+  it("does not report checks first revealed by a partial check list", () => {
+    const publish = vi.fn();
+    const tracker = new AutomationCheckTracker(publish, Date.parse("2025-12-31T23:59:00Z"));
+    const summary = {
+      prKey: "c:9",
+      profileId: "p",
+      connectionId: "c",
+      role: "author",
+      repository: { fullName: "org/repo" },
+      pullRequest: { number: 9, headSha: "sha" },
+      checks: { items: [{ id: "a", state: "pending" }] },
+    };
+    const at = "2026-01-01T00:00:00.000Z";
+    tracker.observe("github", summary, at);
+    tracker.observe(
+      "github",
+      {
+        ...summary,
+        checks: { incomplete: true, items: [{ id: "old-long-finished", name: "Old", state: "succeeded" }] },
+      },
+      at,
+    );
+    expect(publish).not.toHaveBeenCalled();
+    // Once the list is complete, the earlier-recorded check is not reported as new either.
+    tracker.observe(
+      "github",
+      {
+        ...summary,
+        checks: {
+          items: [
+            { id: "a", state: "pending" },
+            { id: "old-long-finished", state: "succeeded" },
+          ],
+        },
+      },
+      at,
+    );
+    expect(publish).not.toHaveBeenCalled();
   });
   it("normalizes Azure PR and check metadata", () => {
     const publish = vi.fn();
@@ -119,6 +210,28 @@ describe("automation event bus", () => {
     });
     expect(JSON.stringify(result)).not.toContain("private comment");
   });
+  it("routes observer PR activity and aggregate check results from followed PRs", () => {
+    const base = {
+      provider: "github",
+      summary: {
+        prKey: "connection:42",
+        connectionId: "connection",
+        profileId: "p",
+        role: "observer",
+        repository: { fullName: "org/repo" },
+        pullRequest: { number: 42, title: "Example", headSha: "abc" },
+      },
+      at: "2026-01-01T00:00:00Z",
+      title: "title",
+      body: "body",
+    };
+    for (const kind of ["pr-new", "pr-source-updated", "pr-checks-failed", "pr-checks-passed"]) {
+      const result = reviewActivityToAutomationEvent(buildReviewActivityEvent({ ...base, kind }), base.at);
+      expect(result).toMatchObject({ kind, source: "github", pr: { role: "observer" } });
+    }
+    const unknownRole = buildReviewActivityEvent({ ...base, kind: "pr-new" });
+    expect(reviewActivityToAutomationEvent({ ...unknownRole, role: "someone" }, base.at)).toBeNull();
+  });
   it("does not forward connection failures and supports unsubscribe", () => {
     const error = buildConnectionErrorEvent({
       provider: "github",
@@ -135,6 +248,27 @@ describe("automation event bus", () => {
     unsubscribe();
     if (error) bus.publishReviewActivity([error], "2026-01-01T00:00:00Z");
     expect(listener).not.toHaveBeenCalled();
+  });
+  it("does not replay an old result for a PR whose check states were evicted", () => {
+    const publish = vi.fn();
+    const tracker = new AutomationCheckTracker(publish, Date.parse("2025-12-31T23:59:00Z"));
+    const at = "2026-01-01T00:00:00.000Z";
+    const summary = (number: number, count: number) => ({
+      prKey: `c:${number}`,
+      profileId: "p",
+      connectionId: "c",
+      role: "author",
+      repository: { fullName: "org/repo" },
+      pullRequest: { number, title: "PR", headSha: "sha-1" },
+      checks: {
+        items: Array.from({ length: count }, (_, index) => ({ id: `check:${index}`, name: "CI", state: "succeeded" })),
+      },
+    });
+    tracker.observe("github", summary(1, 1), at);
+    for (let number = 2; number <= 60; number++) tracker.observe("github", summary(number, 100), at);
+    // The first PR's state fell out of the 5000-entry window; seeing it again is a new baseline, not a new result.
+    tracker.observe("github", summary(1, 1), at);
+    expect(publish).not.toHaveBeenCalled();
   });
   it("maps Jira poll notifications without issue content", () => {
     const notification = {
