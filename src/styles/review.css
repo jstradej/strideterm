@@ -599,9 +599,19 @@
   min-width: 0;
 }
 
+/* The title's own chips (draft, your review, attention) keep their width while the title can still shrink, and give way
+   once it is at its minimum, so a long role or status never squeezes the title to nothing in a mid-width pane. */
+.azure-pr-row__title > .azure-pr-row__chip {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .azure-pr-row__name {
   position: relative;
-  min-width: 0;
+  /* Shrinks first by far: the chips only lose width once the title is down to its minimum. */
+  flex-shrink: 1000;
+  min-width: min(12rem, 60%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

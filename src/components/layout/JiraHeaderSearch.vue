@@ -2765,7 +2765,8 @@ async function openInboxIssues(): Promise<void> {
   }
 }
 
-useDismissable(() => !githubPane && open.value && !savingIssueState.value, [rootRef, listRef], {
+// A dialog the panel opened (e.g. the text-file confirm) is teleported outside it; a press there is not a dismiss.
+useDismissable(() => !githubPane && open.value && !savingIssueState.value && !store.overlay, [rootRef, listRef], {
   onDismiss: closePanel,
   eventName: "mousedown",
 });

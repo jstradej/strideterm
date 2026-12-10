@@ -3477,6 +3477,13 @@ describe("JiraHeaderSearch — an open GitHub issue keeps its state", () => {
       expect(props.message).toContain("MHUB-MAC-SETUP.md can't be attached");
       expect(props.confirmLabel).toBe("Insert into description");
       expect(form.textContent).not.toContain("MHUB-MAC-SETUP.md");
+      // Pressing the dialog's button lands outside the panel; the open dialog keeps the form from closing.
+      (store as AnyApi).overlay = "ConfirmDialog";
+      await flushPromises();
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await flushPromises();
+      expect(document.querySelector(".jira-header-search__github-issue form")).toBe(form);
+      (store as AnyApi).overlay = null;
       props.onConfirm();
       await flushPromises();
       expect(description.value).toBe(
