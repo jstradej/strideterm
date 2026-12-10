@@ -577,6 +577,7 @@ export class SandboxService {
             exclude: mirrorExclusions(agent, relative),
             root: homeOverride,
             ...(agent?.localSqlite ? { localSqlite: true } : {}),
+            ...(agent?.localEntries?.length ? { local: agent.localEntries } : {}),
           });
           continue;
         }
@@ -605,6 +606,9 @@ export class SandboxService {
           filter: file.format,
           refresh: true,
           keepEnv: agent?.loginEnv ?? [],
+          // On macOS Claude normally keeps its live login in the Keychain and the host's file can be an expired
+          // leftover: the isolated Claude keeps a sign-in of its own per workspace.
+          ...(file.format === "claude-credentials" && environment.platform === "darwin" ? { ownLogin: true } : {}),
         });
       }
     }

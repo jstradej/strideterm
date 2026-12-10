@@ -208,6 +208,28 @@ afterEach(() => {
 });
 
 describe("createTerminalController", () => {
+  test.each([false, true])(
+    "turns a dead program's mouse reporting and screen modes off when it exits (intentional: %s)",
+    async (intentional) => {
+      const { Terminal } = await import("@xterm/headless");
+      const term = new Terminal({ allowProposedApi: true });
+      const written = new Promise<void>((resolve) =>
+        term.write("\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?1h\x1b[?25l", resolve),
+      );
+      await written;
+      expect(term.modes.mouseTrackingMode).toBe("any");
+      const { controller, views } = buildController({ getOverlay: () => null });
+      const view = views.value.get("workspace-1:panel-1")! as unknown as Record<string, unknown>;
+      Object.assign(view, { opened: true, term: { write: (data: string) => term.write(data), writeln: vi.fn() } });
+      controller.handleTerminalExit({ sessionId: "workspace-1:panel-1", exitCode: 1, intentional });
+      await new Promise<void>((resolve) => term.write("", resolve));
+      expect(term.modes.mouseTrackingMode).toBe("none");
+      expect(term.modes.applicationCursorKeysMode).toBe(false);
+      expect(term.buffer.active.type).toBe("normal");
+      term.dispose();
+    },
+  );
+
   test("focuses a terminal attached after the focus request, before the next frame", () => {
     const frames: FrameRequestCallback[] = [];
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {

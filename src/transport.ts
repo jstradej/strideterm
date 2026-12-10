@@ -726,7 +726,10 @@ export interface Transport extends Partial<
   writeTerminal: (sessionId: string, data: string, originWorkspaceId?: string, pointerArrival?: string) => void;
   submitTerminal: (sessionId: string, text: string, originWorkspaceId?: string) => void;
   activateWorkspace: (workspaceId: string) => Promise<unknown>;
-  restartTerminal: (sessionId: string, options?: { sshPasswordSignIn?: boolean }) => Promise<unknown>;
+  restartTerminal: (
+    sessionId: string,
+    options?: { sshPasswordSignIn?: boolean; agentSignIn?: boolean },
+  ) => Promise<unknown>;
   getTerminalReplay: (sessionId: string) => Promise<TerminalReplayPayload>;
   regenerateRemoteToken: () => Promise<unknown>;
   saveProfile: (profile: ProfilePayload) => Promise<unknown>;
@@ -3518,7 +3521,12 @@ export function createRemoteTransport(
     refreshTunnel: () => fetchJson("/api/tunnel/refresh", {}),
     createCloudflareTunnel: () => fetchJson("/api/tunnel/create", {}),
     stopCloudflareTunnel: () => fetchJson("/api/tunnel/stop", {}),
-    restartTerminal: (sessionId, options) => fetchJson("/api/terminal/restart", { sessionId, ...options }),
+    // Signing an isolated agent in is desktop-only; the remote route would ignore it, so it is not sent.
+    restartTerminal: (sessionId, options) =>
+      fetchJson("/api/terminal/restart", {
+        sessionId,
+        ...(options?.sshPasswordSignIn ? { sshPasswordSignIn: true } : {}),
+      }),
     refreshDocker: () => fetchJson("/api/docker/refresh", {}),
     refreshGit: (projectId, options) => fetchJson("/api/git/refresh", { projectId, ...options }),
     gitInterest: (payload) => {

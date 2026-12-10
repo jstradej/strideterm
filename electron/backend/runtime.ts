@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { PROGRAM_MODES_OFF } from "../shared/terminal-modes.js";
 import { AUTOMATION_RUN_FINISHED_CHANNEL } from "../shared/automation-events-channel.js";
 import { SANDBOX_DENIED_CHANNEL, SANDBOX_DENIED_SETTLED_CHANNEL } from "../shared/sandbox-events.js";
 import http from "node:http";
@@ -7780,7 +7781,11 @@ export async function createRuntime({
       // renderer's live-synthesized "[process exited]" line is wiped by the next
       // term.reset() and a crashed background pane looks alive again. Text and
       // format must match the renderer's handleTerminalExit banner.
-      appendTerminalReplay(String(payload.sessionId || ""), `\r\n[process exited with code ${payload.exitCode}]\r\n`);
+      // The modes the dead program left on are turned off first, as the renderer does (PROGRAM_MODES_OFF).
+      appendTerminalReplay(
+        String(payload.sessionId || ""),
+        `${PROGRAM_MODES_OFF}\r\n[process exited with code ${payload.exitCode}]\r\n`,
+      );
     }
     lastRateLimitAlertAt.delete(payload.sessionId);
     clearRateLimitSuspicion(payload.sessionId);
@@ -17490,7 +17495,7 @@ export async function createRuntime({
       return getPayload();
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async restartSession(sessionId: any, options: { sshPasswordSignIn?: boolean } = {}) {
+    async restartSession(sessionId: any, options: { sshPasswordSignIn?: boolean; agentSignIn?: boolean } = {}) {
       const descriptor = parseSessionId(sessionId);
       taskRunner.cancelPendingInput(String(sessionId || ""));
       clearTerminalReplay(String(sessionId || ""));
@@ -17510,9 +17515,13 @@ export async function createRuntime({
         workspace.activePanelId = descriptor.panelId;
       });
 
-      await sessions.restartSession(getState, sessionId, {
+      const restarted = await sessions.restartSession(getState, sessionId, {
         sshPasswordSignIn: options?.sshPasswordSignIn === true,
+        agentSignIn: options?.agentSignIn === true,
       });
+      // The tab shows why; the caller's toast needs the failure too.
+      if (options?.agentSignIn === true && !restarted)
+        throw new Error("The Claude sign-in did not start. The tab shows why.");
       if (descriptor) {
         clearProjectAlerts(descriptor.workspaceId, descriptor.panelId);
       }

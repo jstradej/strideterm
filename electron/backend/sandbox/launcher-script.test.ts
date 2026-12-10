@@ -922,6 +922,70 @@ describe("sandbox launcher model login write-back", () => {
   });
 });
 
+describe("sandbox launcher own model login (macOS)", () => {
+  const login = (expiresAt: number, refreshToken = "r") => ({
+    accessToken: "a",
+    refreshToken,
+    expiresAt,
+    scopes: ["s"],
+  });
+
+  function launch(hostDoc: unknown, sandboxDoc: unknown | undefined, agentWrites?: unknown) {
+    const base = temp();
+    const host = path.join(base, "host-credentials.json");
+    writeFileSync(host, JSON.stringify(hostDoc));
+    const root = path.join(base, "home");
+    const dest = path.join(root, ".claude", ".credentials.json");
+    const seen = path.join(base, "seen.json");
+    if (sandboxDoc !== undefined) {
+      mkdirSync(path.dirname(dest), { recursive: true });
+      writeFileSync(dest, JSON.stringify(sandboxDoc));
+    }
+    const script = path.join(base, "agent.mjs");
+    writeFileSync(
+      script,
+      `import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(seen)}, fs.existsSync(${JSON.stringify(dest)}) ? fs.readFileSync(${JSON.stringify(dest)}, "utf8") : "null");
+${agentWrites === undefined ? "" : `fs.writeFileSync(${JSON.stringify(dest)}, ${JSON.stringify(JSON.stringify(agentWrites))});`}`,
+    );
+    const runtime = path.join(base, "fake-srt.mjs");
+    writeFileSync(
+      runtime,
+      `export const SandboxManager = { initialize: async () => {}, cleanupAfterCommand() {}, wrapWithSandbox: async () => ${JSON.stringify(
+        `"${process.execPath}" "${script}"`,
+      )} };`,
+    );
+    const result = runLauncher([], {
+      srtModule: runtime,
+      seededFiles: [{ sources: [host], dest, root, filter: "claude-credentials", refresh: true, ownLogin: true }],
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return {
+      seen: () => JSON.parse(readFileSync(seen, "utf8")),
+      host: () => JSON.parse(readFileSync(host, "utf8")),
+    };
+  }
+
+  const future = Date.now() + 3_600_000;
+
+  it("keeps the sandbox's own login, never copies the host's file in and never carries a login back", () => {
+    const run = launch(
+      { claudeAiOauth: login(future + 1, "host") },
+      { claudeAiOauth: login(1, "mine") },
+      {
+        claudeAiOauth: login(future + 9, "renewed"),
+      },
+    );
+    expect(run.seen()).toEqual({ claudeAiOauth: login(1, "mine") });
+    expect(run.host()).toEqual({ claudeAiOauth: login(future + 1, "host") });
+    expect(launch({ claudeAiOauth: login(future, "host") }, undefined).seen()).toBeNull();
+  });
+
+  it("removes a copy of the host's login that an earlier version left in the sandbox", () => {
+    expect(launch({ claudeAiOauth: login(future, "host") }, { claudeAiOauth: login(1, "host") }).seen()).toBeNull();
+  });
+});
+
 describe("sandbox launcher mirrored agent folder", () => {
   function mirrorRun(base: string, mirror: Record<string, unknown>) {
     const recorded = path.join(base, "runtime-config.json");
@@ -1049,6 +1113,31 @@ export const SandboxManager = {
     expect(local.prepare("SELECT name FROM sqlite_master WHERE name = 'host_only'").get()).toBeUndefined();
     local.close();
     expect(readFileSync(hostFile)).toEqual(original);
+    expect(readlinkSync(path.join(dir, "auth.json"))).toBe(path.join(source, "auth.json"));
+  });
+
+  it("keeps the agent's background-server folders the sandbox's own and removes an earlier link to the host's", () => {
+    if (process.platform === "win32") return;
+    const base = temp();
+    const source = hostFolder(base);
+    mkdirSync(path.join(source, "app-server-daemon"));
+    mkdirSync(path.join(source, "app-server-control"));
+    const root = path.join(base, "home");
+    const dir = path.join(root, ".codex");
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(path.join(source, "app-server-daemon"), path.join(dir, "app-server-daemon"));
+    const { config } = mirrorRun(base, {
+      dir,
+      sources: [source],
+      exclude: [],
+      root,
+      local: ["app-server-daemon", "app-server-control"],
+    });
+    expect(config).not.toBeNull();
+    for (const name of ["app-server-daemon", "app-server-control"]) {
+      expect(() => lstatSync(path.join(dir, name))).toThrow();
+      expect(config.filesystem.allowWrite).not.toContain(path.join(source, name));
+    }
     expect(readlinkSync(path.join(dir, "auth.json"))).toBe(path.join(source, "auth.json"));
   });
 });

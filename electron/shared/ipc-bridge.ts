@@ -1078,7 +1078,10 @@ export interface StridetermAPI {
   stopCloudflareTunnel: () => Promise<unknown>;
 
   // Terminal
-  restartTerminal: (sessionId: string, options?: { sshPasswordSignIn?: boolean }) => Promise<unknown>;
+  restartTerminal: (
+    sessionId: string,
+    options?: { sshPasswordSignIn?: boolean; agentSignIn?: boolean },
+  ) => Promise<unknown>;
   closeTerminal: (sessionId: string) => Promise<unknown>;
   getTerminalReplay: (sessionId: string) => Promise<TerminalReplayPayload>;
   resizeTerminal: (sessionId: string, size: TerminalSize) => void;

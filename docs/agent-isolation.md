@@ -48,13 +48,19 @@ In **Settings → Registries** connect a private Maven, npm, pip or Gradle regis
 
 ## Windows, macOS and Linux
 
-|                  | Windows                                                        | macOS                 | Linux                                      |
-| ---------------- | -------------------------------------------------------------- | --------------------- | ------------------------------------------ |
-| Where agents run | Inside WSL2                                                    | On your Mac           | On your computer                           |
-| What it needs    | WSL2 with a Linux distribution, Node.js 22.12+ in it           | Node.js 22.12+        | Node.js 22.12+, bubblewrap, socat, ripgrep |
-| Agent CLIs       | Installed inside WSL (the settings show which ones were found) | Your installed agents | Your installed agents                      |
-| Agent sign-in    | Your Windows sign-in is used, no second login                  | Your existing sign-in | Your existing sign-in                      |
-| Project tools    | Linux build tools inside WSL                                   | Your usual tools      | Your usual tools                           |
+|                  | Windows                                                        | macOS                                                                 | Linux                                      |
+| ---------------- | -------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------ |
+| Where agents run | Inside WSL2                                                    | On your Mac                                                           | On your computer                           |
+| What it needs    | WSL2 with a Linux distribution, Node.js 22.12+ in it           | Node.js 22.12+                                                        | Node.js 22.12+, bubblewrap, socat, ripgrep |
+| Agent CLIs       | Installed inside WSL (the settings show which ones were found) | Your installed agents                                                 | Your installed agents                      |
+| Agent sign-in    | Your Windows sign-in is used, no second login                  | Your existing sign-in; Claude signs in once per workspace (see below) | Your existing sign-in                      |
+| Project tools    | Linux build tools inside WSL                                   | Your usual tools                                                      | Your usual tools                           |
+
+**macOS: signing in the isolated Claude**
+
+On a Mac, Claude normally keeps its sign-in in the Keychain, and the sign-in file in `~/.claude` can be an old leftover. The isolated Claude of each workspace therefore has a sign-in of its own. strIDEterm never copies your sign-in into it and never copies its sign-in back.
+
+When an isolated Claude tab stops at start because it is not signed in, or with _"Your organization requires remote managed settings to load"_, right-click the tab and choose **Sign in to Claude**. The tab runs `claude auth login` inside its isolation. Sign in in the browser, then choose **Restart**. Each workspace signs in separately, and again when your organization's sign-in time limit ends it. An automation in such a workspace fails until someone signs it in this way.
 
 **Windows tips**
 

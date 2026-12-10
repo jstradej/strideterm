@@ -21,6 +21,8 @@ import { tryDirectShellSpawn } from "./direct-shell-spawn.js";
 import { applyShellIntegrationLaunch } from "./shell-integration-launch.js";
 import type { SshManager } from "./ssh/ssh-manager.js";
 import { resolveSshLaunchVia } from "../shared/ssh-connection.js";
+import { parseAgentCommand } from "../shared/agent-ssh.js";
+import { isSandboxedPanel } from "../shared/sandbox-eligibility.js";
 import { normalizeRemoteCwd, remoteStartupCommand } from "../shared/ssh-remote-cwd.js";
 import { buildSshTmuxAttachCommand, normalizeSshTmuxTarget } from "../shared/ssh-tmux.js";
 import { DISTRIBUTION_LAUNCHER_ENV } from "../shared/app-distribution.js";
@@ -194,6 +196,41 @@ interface HostRecord {
 export interface SessionStartOptions {
   /** One connect with the account password instead of keys; the saved host is not changed. */
   sshPasswordSignIn?: boolean;
+  /**
+   * An isolated Claude tab runs `claude auth login` once instead of the agent, inside the same sandbox, so the
+   * isolated Claude gets a sign-in of its own. The user signs in themselves; the tab's command is not changed.
+   */
+  agentSignIn?: boolean;
+}
+
+const AGENT_SIGN_IN_REFUSED = "Signing in to Claude here is only for an isolated Claude tab on macOS.";
+
+/**
+ * macOS only: there the isolated Claude keeps a sign-in of its own (`ownLogin`). On Linux and WSL it shares the host's
+ * sign-in file, and a sign-in inside the sandbox would be carried back over the host's login.
+ */
+function agentSignInAllowed(
+  sandbox: SessionSandboxHooks | null | undefined,
+  workspace: WorkspaceState | null | undefined,
+  panel: PanelState | null | undefined,
+): boolean {
+  return (
+    process.platform === "darwin" &&
+    Boolean(sandbox) &&
+    Boolean(panel) &&
+    isSandboxedPanel(workspace, panel) &&
+    claudeSignInCommand(panel!) !== null
+  );
+}
+
+/** `claude auth login` for the tab's own Claude executable, typed into the isolated shell. */
+function claudeSignInCommand(panel: PanelState): string | null {
+  const parsed = parseAgentCommand(panel.command);
+  if (parsed?.provider !== "claude") return null;
+  const executable = /^[\w./~+-]+$/u.test(parsed.executable)
+    ? parsed.executable
+    : `'${parsed.executable.replace(/'/gu, `'\\''`)}'`;
+  return `${executable} auth login`;
 }
 
 // The flag on `advanced` exists only on this per-launch copy, so the system-ssh args builder can see it.
@@ -1111,13 +1148,14 @@ export class SessionManager extends EventEmitter {
     }
 
     return this.trackSessionStart(key, (shouldContinue) =>
-      this.ensureLocalSession({ state, workspace, panel, sessionId: key }, shouldContinue),
+      this.ensureLocalSession({ state, workspace, panel, sessionId: key }, shouldContinue, options),
     );
   }
 
   private async ensureLocalSession(
     context: SessionEnvContext,
     shouldContinue: () => boolean,
+    options: SessionStartOptions = {},
   ): Promise<RuntimeSession | null> {
     const { state, workspace, panel, sessionId: key } = context;
     const existing = this.sessions.get(key);
@@ -1148,21 +1186,30 @@ export class SessionManager extends EventEmitter {
     }
 
     let launchOverride: SessionLaunchOverride | null;
-    try {
-      launchOverride = this.getSessionLaunch?.(context) || null;
-    } catch (error) {
-      if (sandboxActive) sandbox?.release(key);
-      const sshTools = Boolean(panel.sshMcpEnabled);
-      if (!sshTools && workspace.internalMcpEnabled !== true && workspace.sshMcpEnabled !== true) throw error;
-      this.sessions.delete(key);
-      this.failedSpawns.add(key);
-      const message = error instanceof Error ? error.message : String(error);
-      const lead = sshTools ? "SSH tools" : "MCP tools";
-      this.emit("terminal:data", {
-        sessionId: key,
-        data: `\r\n\x1b[31m${lead} could not be enabled for this tab: ${message}\x1b[0m\r\n`,
-      });
-      return null;
+    if (options.agentSignIn) {
+      const command = claudeSignInCommand(panel);
+      if (!sandboxActive || !command || !agentSignInAllowed(sandbox, workspace, panel)) {
+        if (sandboxActive) sandbox?.release(key);
+        return failSandboxLaunch(new Error(AGENT_SIGN_IN_REFUSED));
+      }
+      launchOverride = { command };
+    } else {
+      try {
+        launchOverride = this.getSessionLaunch?.(context) || null;
+      } catch (error) {
+        if (sandboxActive) sandbox?.release(key);
+        const sshTools = Boolean(panel.sshMcpEnabled);
+        if (!sshTools && workspace.internalMcpEnabled !== true && workspace.sshMcpEnabled !== true) throw error;
+        this.sessions.delete(key);
+        this.failedSpawns.add(key);
+        const message = error instanceof Error ? error.message : String(error);
+        const lead = sshTools ? "SSH tools" : "MCP tools";
+        this.emit("terminal:data", {
+          sessionId: key,
+          data: `\r\n\x1b[31m${lead} could not be enabled for this tab: ${message}\x1b[0m\r\n`,
+        });
+        return null;
+      }
     }
 
     // If panel.command is a bare shell invocation (e.g. `wsl -- bash -lic "…"`,
@@ -2033,6 +2080,13 @@ export class SessionManager extends EventEmitter {
     sessionId: string,
     options: SessionStartOptions = {},
   ): Promise<RuntimeSession | null> {
+    // Checked before the running process is stopped, so a refused sign-in leaves the tab as it was.
+    if (options.agentSignIn) {
+      const descriptor = parseSessionId(sessionId);
+      const workspace = descriptor ? findWorkspace(getState(), descriptor.workspaceId) : null;
+      const panel = descriptor ? findPanel(workspace, descriptor.panelId) : null;
+      if (!agentSignInAllowed(this.sandbox, workspace, panel)) throw new Error(AGENT_SIGN_IN_REFUSED);
+    }
     this.cancelTerminalWrites(sessionId);
     const pending = this.startingSessions.get(sessionId);
     if (pending?.canceledReason === "removed") return null;

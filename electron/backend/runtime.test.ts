@@ -62,6 +62,7 @@ import { SshManager } from "./ssh/ssh-manager.js";
 import { SessionManager } from "./session-manager.js";
 import { ClaudeProvider } from "./providers/claude-provider.js";
 import { operationFinishedSchema } from "../shared/operation-events.js";
+import { PROGRAM_MODES_OFF } from "../shared/terminal-modes.js";
 
 // Lets a single test capture log calls made through getLogger(label), for any
 // label, without altering real logging behavior for the other ~230 tests in
@@ -4074,7 +4075,7 @@ describe("runtime integration", () => {
     // replayable, and the exit notice is folded into the replay so it survives a
     // later subscribe/replay reset (review F6 follow-up).
     expect(fixture.runtime.getTerminalReplay("backend:shell")).toEqual({
-      data: "boom\r\n\r\n[process exited with code 1]\r\n",
+      data: `boom\r\n${PROGRAM_MODES_OFF}\r\n[process exited with code 1]\r\n`,
     });
   });
 
@@ -4116,7 +4117,7 @@ describe("runtime integration", () => {
     // Crash output (plus the folded-in exit notice) stays replayable while the
     // session sits exited...
     expect(fixture.runtime.getTerminalReplay("backend:shell")).toEqual({
-      data: "old-gen crash\r\n\r\n[process exited with code 1]\r\n",
+      data: `old-gen crash\r\n${PROGRAM_MODES_OFF}\r\n[process exited with code 1]\r\n`,
     });
 
     // ...until a new generation spawns under the same id.

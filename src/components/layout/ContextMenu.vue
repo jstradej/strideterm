@@ -125,6 +125,16 @@
         >
           <span class="context-menu__icon">&#x21BB;</span><span>Restart</span>
         </button>
+        <button
+          v-if="canSignInIsolatedClaude"
+          type="button"
+          class="context-menu__item"
+          data-testid="isolated-claude-sign-in"
+          title="Run `claude auth login` in this tab's isolation, so the isolated Claude of this workspace gets a sign-in of its own. Use it when Claude stops at start because it is not signed in, or because your organization's managed settings could not be loaded. You sign in yourself in the browser; afterwards use Restart to start Claude again. The sign-in belongs to this workspace only."
+          @click="onIsolatedClaudeSignIn"
+        >
+          <span class="context-menu__icon">&#x1F511;</span><span>Sign in to Claude</span>
+        </button>
       </template>
 
       <template v-if="isSavedJiraView">
@@ -278,6 +288,12 @@ import { LAYOUTS } from "../../app/layout-geometry.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { useSshStore } from "../../stores/ssh.js";
 import { resolveSshLaunchVia } from "../../../electron/shared/ssh-connection.js";
+import { parseAgentCommand } from "../../../electron/shared/agent-ssh.js";
+import {
+  isSandboxedPanel,
+  type SandboxEligibilityPanel,
+  type SandboxEligibilityWorkspace,
+} from "../../../electron/shared/sandbox-eligibility.js";
 import type { PanelLaunch } from "../../../electron/shared/types/state.js";
 import {
   isGitViewId,
@@ -368,6 +384,17 @@ const sshPanelLaunch = computed(() => {
   return launch?.kind === "ssh" ? launch : undefined;
 });
 const isSshPanel = computed(() => Boolean(sshPanelLaunch.value));
+// Desktop only: it gives the isolated Claude a sign-in of its own, and the remote route does not offer it. macOS only:
+// on Linux and Windows (WSL) the isolated Claude shares the host's sign-in file, so a sign-in there would replace it.
+const canSignInIsolatedClaude = computed(() => {
+  if (store.getApi()?.isRemote || store.payload?.meta?.platform !== "darwin") return false;
+  const target = store.getPanelByViewId(viewId.value) as
+    { workspace?: SandboxEligibilityWorkspace; panel?: SandboxEligibilityPanel & { command?: string } } | undefined;
+  return (
+    isSandboxedPanel(target?.workspace, target?.panel) &&
+    parseAgentCommand(target?.panel?.command)?.provider === "claude"
+  );
+});
 const tmuxTarget = computed(() => sshPanelLaunch.value?.tmux);
 
 // SFTP needs ssh2: System SSH and WSL tabs have no client of ours to open a file channel on.
@@ -667,6 +694,14 @@ function onBrowseFiles() {
   store.hideContextMenu();
   if (!panelId) return;
   void useNotificationStore().runWithToast("Couldn't open the file browser", () => store.openSftpTab(panelId));
+}
+
+function onIsolatedClaudeSignIn() {
+  const id = viewId.value;
+  store.hideContextMenu();
+  store.restartSession(id, { agentSignIn: true }).catch((err) => {
+    useNotificationStore().showError("Couldn't start the Claude sign-in", err);
+  });
 }
 
 function onSshPasswordSignIn() {

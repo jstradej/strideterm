@@ -36,12 +36,25 @@ export interface SandboxSpec extends Omit<SandboxPolicyInput, "toolConfigDir" | 
     refresh?: boolean;
     /** Environment variable names a sanitized config keeps (the agent's own model sign-in). */
     keepEnv?: string[];
+    /**
+     * `claude-credentials` only: the sandbox keeps a model login of its own, made by `claude auth login` inside it. The
+     * host's file is never copied in and nothing is carried back.
+     */
+    ownLogin?: boolean;
   }>;
   /**
    * Folders of the agent that hold a credential-bearing config file: the launcher makes a real folder below `root`,
    * links every entry of the first existing source into it except the `exclude`d names, and grants exactly those entries.
    */
-  confinedMirrors?: Array<{ dir: string; sources: string[]; exclude: string[]; root: string; localSqlite?: boolean }>;
+  confinedMirrors?: Array<{
+    dir: string;
+    sources: string[];
+    exclude: string[];
+    root: string;
+    localSqlite?: boolean;
+    /** Names the sandbox keeps as its own: never linked, and a link made by an earlier version is removed. */
+    local?: string[];
+  }>;
   /** Home folder the agent is told to use (a folder of links), when the sandbox cannot bind the real one's entries. */
   homeOverride?: string;
   /** Current installation's notification script, readable inside the sandbox; replaces stale kept hook paths. */

@@ -33,6 +33,12 @@ export interface AgentSandboxProfile {
   /** SQLite databases and their WAL/SHM files belong to the sandbox home, never linked to host databases. */
   localSqlite?: boolean;
   /**
+   * Entries of a mirrored folder that belong to the sandbox and are never linked to the host's: the runtime folders of
+   * the agent's background server. A link would hand the sandbox the host's unsandboxed server, and the agent refuses
+   * a link where it expects a folder.
+   */
+  localEntries?: string[];
+  /**
    * Environment variable names kept from the host. This is the single exception to "no token in
    * the sandbox": the agent's own sign-in to its model.
    */
@@ -71,6 +77,7 @@ const AGENT_PROFILES: Record<string, AgentSandboxProfile> = {
   codex: {
     id: "codex",
     localSqlite: true,
+    localEntries: ["app-server-daemon", "app-server-control"],
     domains: ["api.openai.com", "auth.openai.com", "chatgpt.com", "*.chatgpt.com"],
     readHome: [".codex"],
     writeHome: [".codex"],

@@ -16,6 +16,7 @@ import { openPathInWorkspaceFilesTab } from "./open-in-files-tab.js";
 import { isWebClient } from "../lib/client-kind.js";
 import { canUploadToTerminal, pastedImageName, uploadFilesToTerminal } from "../lib/terminal-attachment-upload.js";
 import type { Transport } from "../transport.js";
+import { PROGRAM_MODES_OFF } from "../../electron/shared/terminal-modes.js";
 import { DEFAULT_TERMINAL_FONT_SIZE, readTerminalFontSize, writeTerminalFontSize } from "../lib/terminal-font-size.js";
 import type { TerminalTextSnapshot, TerminalTextSnapshotOptions } from "./terminal-text-snapshot.js";
 
@@ -2275,16 +2276,20 @@ export function createTerminalController({
     exitCode: number;
     intentional?: boolean;
   }): void {
+    const view = views.value.get(sessionId);
+    // A full-screen program that ends without undoing its modes (killed, crashed, restarted) leaves mouse reporting
+    // on: every mouse move then reaches the next shell as text and corrupts the command typed into it. Only the
+    // terminal's own modes are reset; the screen and scrollback stay.
+    if (view?.opened) view.term.write(PROGRAM_MODES_OFF);
     if (intentional) {
       return;
     }
     outputSessions.add(sessionId);
-    const view = views.value.get(sessionId);
     const line = `\r\n[process exited with code ${exitCode}]\r\n`;
     if (view?.opened) {
       view.term.writeln(line);
     } else {
-      appendToSessionBuffer(sessionId, line);
+      appendToSessionBuffer(sessionId, PROGRAM_MODES_OFF + line);
     }
   }
 

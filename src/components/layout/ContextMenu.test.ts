@@ -297,6 +297,47 @@ describe("ContextMenu", () => {
     wrapper.unmount();
   });
 
+  function openAgentMenu(
+    store: ReturnType<typeof useAppStore>,
+    { command = "claude", sandboxEnabled = true, isRemote = false, platform = "darwin" } = {},
+  ) {
+    store.getPanelByViewId = ((viewId: string) =>
+      viewId === "ws1:agent"
+        ? { workspace: { id: "ws1", kind: "manual", sandboxEnabled }, panel: { id: "agent", command } }
+        : null) as never;
+    store.payload = { meta: { platform } } as never;
+    vi.spyOn(store, "getApi").mockReturnValue({ isRemote } as never);
+    store.contextMenu = { viewId: "ws1:agent", x: 0, y: 0 };
+  }
+  const signInButton = () => document.querySelector<HTMLElement>('[data-testid="isolated-claude-sign-in"]');
+
+  test("'Sign in to Claude' restarts an isolated Claude tab with its sign-in, and reports a failure", async () => {
+    const store = useAppStore();
+    openAgentMenu(store);
+    const restart = vi.spyOn(store, "restartSession").mockRejectedValue(new Error("sandbox gone"));
+    const showError = vi.spyOn(useNotificationStore(), "showError").mockImplementation(() => undefined as never);
+    const wrapper = mount(ContextMenu, { attachTo: document.body });
+    signInButton()!.click();
+    await flushPromises();
+    expect(restart).toHaveBeenCalledWith("ws1:agent", { agentSignIn: true });
+    expect(showError).toHaveBeenCalledWith("Couldn't start the Claude sign-in", expect.any(Error));
+    wrapper.unmount();
+  });
+
+  test.each([
+    ["a tab that is not isolated", { sandboxEnabled: false }],
+    ["Linux, where the isolated Claude shares the host's sign-in", { platform: "linux" }],
+    ["Windows with WSL", { platform: "win32" }],
+    ["another agent", { command: "codex" }],
+    ["a remote client", { isRemote: true }],
+  ])("does not offer 'Sign in to Claude' for %s", (_name, options) => {
+    const store = useAppStore();
+    openAgentMenu(store, options);
+    const wrapper = mount(ContextMenu, { attachTo: document.body });
+    expect(signInButton()).toBeNull();
+    wrapper.unmount();
+  });
+
   function openSshMenu(store: ReturnType<typeof useAppStore>) {
     store.getPanelByViewId = ((viewId: string) => {
       if (viewId !== "ws1:ssh") return null;

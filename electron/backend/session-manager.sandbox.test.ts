@@ -106,6 +106,61 @@ describe("SessionManager sandbox hooks", () => {
     expect(context.launcher.file).not.toBe("/usr/bin/node");
   });
 
+  describe("Claude sign-in", () => {
+    const realPlatform = process.platform;
+    const setPlatform = (value: string) => Object.defineProperty(process, "platform", { value, configurable: true });
+    afterEach(() => setPlatform(realPlatform));
+
+    test("refuses a sign-in restart before stopping the running Claude, so the tab keeps working", async () => {
+      setPlatform("linux");
+      const manager = new SessionManager({ sandbox: hooks() });
+      await manager.ensureSession(state() as never, "w:agent");
+      const kill = vi.spyOn(handles[0]!, "kill");
+      await expect(manager.restartSession(() => state() as never, "w:agent", { agentSignIn: true })).rejects.toThrow(
+        "only for an isolated Claude tab on macOS",
+      );
+      expect(kill).not.toHaveBeenCalled();
+      expect(spawnCalls).toHaveLength(1);
+    });
+
+    test("signs an isolated Claude in with `claude auth login` in the same sandbox, without the agent's launch", async () => {
+      setPlatform("darwin");
+      const sandbox = hooks();
+      const getSessionLaunch = vi.fn(() => null);
+      const manager = new SessionManager({ sandbox, getSessionLaunch });
+      const session = await manager.ensureSession(state() as never, "w:agent", { agentSignIn: true });
+      expect(session?.status).toBe("running");
+      expect(sandbox.wrap).toHaveBeenCalledTimes(1);
+      expect(getSessionLaunch).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(handles[0].writes.join("")).toContain("claude auth login");
+    });
+
+    test("refuses the Claude sign-in for a tab that is not isolated or does not run Claude, and starts nothing", async () => {
+      setPlatform("darwin");
+      const notIsolated = new SessionManager({ sandbox: hooks({ prepare: vi.fn(async () => false) }) });
+      expect(await notIsolated.ensureSession(state() as never, "w:agent", { agentSignIn: true })).toBeNull();
+      const codexState = state();
+      codexState.workspaces[0]!.panels[0]!.command = "codex";
+      const sandbox = hooks();
+      const codex = new SessionManager({ sandbox });
+      expect(await codex.ensureSession(codexState as never, "w:agent", { agentSignIn: true })).toBeNull();
+      expect(sandbox.release).toHaveBeenCalledWith("w:agent");
+      expect(spawnCalls).toHaveLength(0);
+    });
+
+    test("refuses the Claude sign-in on Linux and Windows, where the isolated Claude shares the host's sign-in file", async () => {
+      for (const platform of ["linux", "win32"]) {
+        setPlatform(platform);
+        const sandbox = hooks();
+        const manager = new SessionManager({ sandbox });
+        expect(await manager.ensureSession(state() as never, "w:agent", { agentSignIn: true })).toBeNull();
+        expect(sandbox.release).toHaveBeenCalledWith("w:agent");
+      }
+      expect(spawnCalls).toHaveLength(0);
+    });
+  });
+
   test("never types the shell-integration source line into a sandboxed shell: its script is not readable there", async () => {
     const manager = new SessionManager({ sandbox: hooks() });
     await manager.ensureSession(state() as never, "w:agent");

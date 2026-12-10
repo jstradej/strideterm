@@ -533,6 +533,27 @@ describe("SandboxService", () => {
     }
   });
 
+  it("on macOS gives the isolated Claude a sign-in of its own instead of the host's file", async () => {
+    await service.shutdown();
+    service = new SandboxService({
+      dataDir,
+      gateway,
+      platform: "darwin",
+      run: async () => ({ code: 0, stdout: `${probe}sandbox_exec=/usr/bin/sandbox-exec\n`, stderr: "" }),
+      tmpDir: temp("tmp-mac"),
+      getRegistries: () => [],
+      getWorkspaceDomains: () => [],
+      onDenied: () => undefined,
+      onDeniedSettled: () => undefined,
+    });
+    service.writeLauncher();
+    await service.prepare(baseContext());
+    service.wrap(wrapContext());
+    const seeded = launchConfig().seededFiles as Array<{ dest: string; ownLogin?: boolean }>;
+    expect(seeded.find((item) => item.dest.endsWith("/.claude/.credentials.json"))?.ownLogin).toBe(true);
+    expect(seeded.filter((item) => item.ownLogin)).toHaveLength(1);
+  });
+
   it.each([
     ["codex", ".codex", ["config.toml", "hooks.json"]],
     ["copilot", ".copilot", ["mcp-config.json", "config.json"]],
@@ -546,6 +567,7 @@ describe("SandboxService", () => {
     expect(mirror.exclude).toEqual(expect.arrayContaining(excluded));
     if (provider === "codex") {
       expect(mirror.localSqlite).toBe(true);
+      expect(mirror.local).toEqual(["app-server-daemon", "app-server-control"]);
       expect(config.runtime.filesystem.allowWrite).toContain(config.homeOverride);
     }
     expect(config.seededFiles).toEqual(

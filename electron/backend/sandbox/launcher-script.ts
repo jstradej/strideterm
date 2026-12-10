@@ -162,14 +162,16 @@ for (const item of cfg.confinedMirrors || []) {
     // A linked SQLite DB resolves WAL/SHM beside the host DB, outside the grant.
     // Leave these databases sandbox-owned; migrate only old links, never host or local data.
     const localSqlite = (name) => item.localSqlite && /\.sqlite(?:-(?:wal|shm|journal))?$/.test(name);
+    // The agent's background-server folders are the sandbox's own (never the host's server).
+    const local = (name) => localSqlite(name) || (item.local || []).includes(name);
     for (const name of fs.readdirSync(dir)) {
-      if (!localSqlite(name)) continue;
+      if (!local(name)) continue;
       const entry = path.join(dir, name);
       if (fs.lstatSync(entry).isSymbolicLink()) fs.unlinkSync(entry);
     }
     for (const name of fs.readdirSync(source)) {
       if ((item.exclude || []).includes(name)) continue;
-      if (localSqlite(name)) continue;
+      if (local(name)) continue;
       const real = path.join(source, name);
       if (fs.lstatSync(real).isSymbolicLink()) continue;
       const link = path.join(dir, name);
@@ -431,6 +433,16 @@ function isOauthLogin(value) {
     Number.isFinite(value.expiresAt)
   );
 }
+// The model login in a credentials file that is a plain file (never through a link), or null.
+function loginIn(file) {
+  try {
+    if (!fs.lstatSync(file).isFile()) return null;
+    const login = JSON.parse(fs.readFileSync(file, "utf8")).claudeAiOauth;
+    return isOauthLogin(login) && login.refreshToken !== "" ? login : null;
+  } catch {
+    return null;
+  }
+}
 function plainLogin(value) {
   const out = {};
   for (const [key, inner] of Object.entries(value)) {
@@ -470,6 +482,19 @@ function writeBackCredentials() {
 for (const item of cfg.seededFiles || []) {
   try {
     const dest = prepareConfined({ root: item.root, path: item.dest });
+    // An isolated Claude with a sign-in of its own (macOS, where the host normally keeps its live login in the Keychain
+    // and the host's file can be a stale leftover): the host's file is never copied in, because a copy without the
+    // write-back would hold the host's refresh token twice, and the sandbox's login is never carried back. The user
+    // signs the isolated Claude in with "claude auth login"; what that writes stays the sandbox's.
+    // A copy an earlier version made still holds the host's refresh token: it is removed, so only a login made inside
+    // the sandbox stays.
+    if (item.filter === "claude-credentials" && item.ownLogin) {
+      const mine = loginIn(dest);
+      if (mine && (item.sources || []).some((source) => loginIn(source)?.refreshToken === mine.refreshToken)) {
+        fs.unlinkSync(dest);
+      }
+      continue;
+    }
     let present = true;
     try {
       fs.lstatSync(dest);

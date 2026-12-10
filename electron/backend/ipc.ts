@@ -3050,8 +3050,10 @@ export function registerIpc(
     assertSshTestOwner(event, { sessionId });
     if (runtime.sshTestSessionOwner(sessionId)) throw new Error("Use the SSH operation stop action");
     const sshPasswordSignIn = (options as { sshPasswordSignIn?: unknown } | undefined)?.sshPasswordSignIn === true;
+    // Desktop only: the remote route does not pass it, because it gives an isolated Claude a sign-in of its own.
+    const agentSignIn = (options as { agentSignIn?: unknown } | undefined)?.agentSignIn === true;
     return withOperationPromise({ opId: "terminal:restart" }, () =>
-      runtime.restartSession(sessionId, { sshPasswordSignIn }),
+      runtime.restartSession(sessionId, { sshPasswordSignIn, agentSignIn }),
     );
   });
   handle("terminal:close", async (event, sessionId) => {

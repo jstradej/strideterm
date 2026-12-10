@@ -1590,7 +1590,10 @@ Its workspaces are kept and become ungrouped.`
 
   // --- Session / panel ---------------------------------------------------
 
-  async function restartSession(sessionId: string, options: { sshPasswordSignIn?: boolean } = {}): Promise<void> {
+  async function restartSession(
+    sessionId: string,
+    options: { sshPasswordSignIn?: boolean; agentSignIn?: boolean } = {},
+  ): Promise<void> {
     if (!sessionId) return;
     ctx.adoptPayload((await ctx.getApi().restartTerminal(sessionId, options)) as StatePayload);
     ctx.activeViewId.value = sessionId;
