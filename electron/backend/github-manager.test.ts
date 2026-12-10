@@ -6131,6 +6131,8 @@ test("keeps the last inbox through a network failure and logs a rate limit once 
   });
   failure = "limited";
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    // Each response's reset time is now + Retry-After, so polls a few ms apart must still log the window once.
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5));
     await expect(manager.sync(input)).resolves.toMatchObject({
       ...cached,
       connections: [{ status: "error", inboxStale: true, lastError: expect.stringContaining("(secondary limit)") }],

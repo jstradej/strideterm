@@ -622,11 +622,13 @@ export class GitHubManager extends BaseProviderManager {
   private connectionScopeRevision = 0;
   private readonly connectionRevisions = new Map<string, number>();
   private readonly accessDeniedConnections = new Set<string>();
-  /** The reset time already logged per connection, so a cooldown window is logged once, not once per poll. */
+  /** The reset time last logged per connection; until it passes, a new rate limit is not logged again. */
   private readonly loggedRateLimits = new Map<string, number>();
 
   private logRateLimit(account: { id: string; label?: string }, error: GitHubHttpError): void {
-    if (this.loggedRateLimits.get(account.id) === error.retryAt) return;
+    // retryAt is now + Retry-After per response, so it shifts by milliseconds between polls of one window.
+    const logged = this.loggedRateLimits.get(account.id);
+    if (logged !== undefined && Date.now() < logged) return;
     this.loggedRateLimits.set(account.id, error.retryAt);
     this.log.warn("GitHub rate limit reached; requests pause until the reset time", {
       connection: account.label || account.id,
