@@ -1122,6 +1122,8 @@ describe("review bridge store publish journal (GitLab)", () => {
     expect(context?.syncQueue).toHaveLength(0);
     expect(context?.drafts).toHaveLength(0);
     await restarted.close();
+    // The "crashed" handle still holds the database; Windows cannot delete the temp dir while it is open.
+    await store.close();
   });
 
   test("a GitLab inline draft keeps its anchor; a malformed anchor is dropped, never stored", async () => {

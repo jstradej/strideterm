@@ -322,7 +322,7 @@ test("resumes a reserved checkout before Git ran without overwriting an existing
       recoverCheckout: { rootPath, cacheRepoPath, expectedHeadSha },
     };
     await expect(manager.openQuickFixWorkspace(options)).resolves.toMatchObject({ workspace: { cwd: rootPath } });
-    expect(await readFile(path.join(rootPath, "README"), "utf8")).toBe("Original\n");
+    expect((await readFile(path.join(rootPath, "README"), "utf8")).replace(/\r\n/g, "\n")).toBe("Original\n");
     await expect(
       manager.openQuickFixWorkspace({
         ...options,
@@ -391,7 +391,7 @@ describe("GitHub fork PR review checkout", () => {
     try {
       const checkout = await manager.prepareManagedReviewCheckout(options(forkHead));
       expect((await git(checkout.rootPath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(forkHead);
-      expect(await readFile(path.join(checkout.rootPath, "file.txt"), "utf8")).toBe("fork\n");
+      expect((await readFile(path.join(checkout.rootPath, "file.txt"), "utf8")).replace(/\r\n/g, "\n")).toBe("fork\n");
       // The target's tracking ref is untouched and the review branch has no upstream in the base repo.
       expect((await git(cache, ["rev-parse", "refs/remotes/origin/main"])).stdout.trim()).toBe(upstreamMain);
       await expect(git(checkout.rootPath, ["rev-parse", "--abbrev-ref", "@{upstream}"])).rejects.toThrow();

@@ -1577,7 +1577,9 @@ test("persists a unique worktree path and the fetched base commit before Git cre
     });
     expect(path.basename(checkout.rootPath)).toMatch(/^checkout-[0-9a-f-]{36}$/);
     expect(reserveCheckout).toHaveBeenCalledExactlyOnceWith({ ...checkout, expectedHeadSha });
+    // Windows prefixes `-c core.longpaths=true`.
     expect(execFileTextImpl.mock.calls.at(-1)?.[1]).toEqual([
+      ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
       "worktree",
       "add",
       "--force",

@@ -499,9 +499,8 @@ test.describe("GitHub Inbox — mocked", () => {
     const issues = page.getByRole("region", { name: "GitHub search results" });
     await expect(issues).toBeVisible();
     await issues.getByRole("combobox", { name: "GitHub search repository" }).fill(repository);
-    // Opening the tab already ran the default search (open issues), so the
-    // repository is applied through the filter search.
-    await issues.getByRole("button", { name: "Search with filters", exact: true }).click();
+    // Opening the tab already ran the default search (open issues); the Issues tab searches by itself as a filter
+    // changes, so the repository filter triggers the second request.
     await expect.poll(() => requests.length).toBe(2);
     await issues.getByRole("button", { name: /Handle expired sessions/ }).click();
     const detail = issues.getByRole("article");

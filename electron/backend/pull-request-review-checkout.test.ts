@@ -85,7 +85,9 @@ test("creates and recovers a reserved GitHub Quick Fix worktree from a local fix
   expect(reserveCheckout).toHaveBeenCalledExactlyOnceWith({ rootPath: cwd, cacheRepoPath: cache, expectedHeadSha });
   expect(await git(cwd, ["branch", "--show-current"])).toBe("fix/issue-44");
   expect(await git(cwd, ["rev-parse", "HEAD"])).toBe(expectedHeadSha);
-  expect(await fs.readFile(path.join(cwd, "tracked.txt"), "utf8")).toBe("issue checkout base\n");
+  expect((await fs.readFile(path.join(cwd, "tracked.txt"), "utf8")).replace(/\r\n/g, "\n")).toBe(
+    "issue checkout base\n",
+  );
 
   const interruptedOptions = { ...options, newBranchName: "fix/issue-45" };
   const interrupted: { reservation?: { rootPath: string; cacheRepoPath: string; expectedHeadSha: string } } = {};

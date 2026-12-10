@@ -237,14 +237,19 @@ for (const size of sizes) {
         await panel.getByLabel("Repository").fill("mock-org/web-app");
         await panel.getByLabel("Title").fill("Login button misaligned on Safari");
         await panel.getByRole("button", { name: "Add files" }).click();
-        await expect(panel.getByTestId("gh-attachments-status")).toContainText("signed in as mock-user");
+        await expect(panel.getByTestId("gh-attachments-status")).toContainText(
+          "mock-user · ready for images and videos",
+        );
         await panel.locator('input[type="file"]').setInputFiles([
           { name: "login error.png", mimeType: "image/png", buffer: shotA },
           { name: "second #2 view.png", mimeType: "image/png", buffer: shotB },
           { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") },
           { name: "fake.png", mimeType: "image/png", buffer: Buffer.from("not really a png") },
         ]);
-        await expect(panel.locator(".gh-attach__file")).toHaveCount(4);
+        // gh attaches only images and videos: a text file is offered for the description instead, and the form stays.
+        await page.getByRole("button", { name: "Insert into description" }).click();
+        await expect(panel.getByLabel("Title")).toHaveValue("Login button misaligned on Safari");
+        await expect(panel.locator(".gh-attach__file")).toHaveCount(3);
         await panel.getByRole("button", { name: "Create issue" }).click();
         await expect(panel.getByText("mock-org/web-app#77")).toBeVisible();
         await page.waitForFunction(() => (window as any).__gh.calls.some((c: any[]) => c[0] === "upload"));
@@ -288,14 +293,17 @@ for (const size of sizes) {
       });
 
       test("issue detail with thumbnails, lightbox and add attachments", async ({ page }) => {
-        const { panel, input } = await start(page, status("ok"));
-        await input.fill("#77");
-        await input.press("Enter");
-        const result = panel.locator(".jira-header-search__result--github");
-        await expect(
-          panel.locator(".jira-header-search__result--github, .jira-header-search__github-issue h3").first(),
-        ).toBeVisible();
-        if (await result.count()) await result.first().click();
+        // Quick search only previews an issue; adding attachments lives in the Issues tab, so the detail opens there.
+        await start(page, status("ok"));
+        await page.keyboard.press("Escape");
+        // Narrow widths fold the inbox tabs into a menu; wide ones show them.
+        await page.locator(".azure-inbox__toolbar").first().waitFor({ state: "attached" });
+        const tabsTrigger = page.locator(".azure-inbox__tabs-trigger");
+        if (await tabsTrigger.isVisible()) await tabsTrigger.click();
+        await page.locator(".azure-inbox__toolbar").getByRole("button", { name: "Issues", exact: true }).click();
+        const panel = page.getByRole("region", { name: "GitHub search results" });
+        await expect(panel).toBeVisible();
+        await panel.getByRole("button", { name: /Login button misaligned on Safari/ }).click();
         await expect(panel.getByRole("heading", { name: "Login button misaligned on Safari" })).toBeVisible();
         await expect(panel.locator(".gh-strip__thumb img")).toHaveCount(1);
         await panel.locator(".gh-strip__thumb").first().click();
@@ -303,7 +311,8 @@ for (const size of sizes) {
         await page.keyboard.press("Escape");
         await panel.getByText("Comments (1)").click();
         await expect(panel.locator(".gh-strip__thumb img")).toHaveCount(2);
-        await panel.getByRole("button", { name: "Add attachments" }).click();
+        await panel.getByText("More", { exact: true }).click();
+        await panel.getByRole("menuitem", { name: "Add attachments" }).click();
         await panel
           .locator('input[type="file"]')
           .setInputFiles([{ name: "after.png", mimeType: "image/png", buffer: shotB }]);
