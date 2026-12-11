@@ -111,6 +111,69 @@ describe("GitHub issue cache", () => {
     cache.close();
   });
 
+  it("replaces the old maintenance index on an existing database and uses the covering index", async () => {
+    const dbPath = await tempDb();
+    const seeded = createGitHubIssueCache(dbPath, { now: () => 5 });
+    expect(seeded.write("scope", "old", { value: "preserved" }, meta())).toBe(true);
+    seeded.close();
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`DROP INDEX idx_github_issue_cache_fetched_size;
+      CREATE INDEX idx_github_issue_cache_lru ON github_issue_cache_entries(fetched_at);`);
+    legacy.close();
+
+    const cache = createGitHubIssueCache(dbPath, { now: () => 10, maxRetentionMs: 20 });
+    expect(cache.readAny("scope", "old")?.value).toEqual({ value: "preserved" });
+    cache.close();
+    const db = new DatabaseSync(dbPath);
+    expect(db.prepare("PRAGMA index_info(idx_github_issue_cache_fetched_size)").all()).toMatchObject([
+      { seqno: 0, name: "fetched_at" },
+      { seqno: 1, name: "size_bytes" },
+    ]);
+    expect(
+      db
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM github_issue_cache_entries",
+        )
+        .all(),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          detail: expect.stringContaining("COVERING INDEX idx_github_issue_cache_fetched_size"),
+        }),
+      ]),
+    );
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='idx_github_issue_cache_lru'").get()).toBeUndefined();
+    db.close();
+  });
+
+  it("prunes entries exactly at the retention cutoff and enforces byte limits on replacement", async () => {
+    let now = 100;
+    const dbPath = await tempDb();
+    const cache = createGitHubIssueCache(dbPath, { now: () => now, maxRetentionMs: 10, maxTotalBytes: 20 });
+    cache.write("s", "cutoff", { x: 1 }, meta());
+    now = 110;
+    expect(cache.prune()).toBe(1);
+    expect(cache.readAny("s", "cutoff")).toBeUndefined();
+    now = 111;
+    cache.write("s", "replace", "a", meta());
+    now = 112;
+    cache.write("s", "other", "1234567890", meta());
+    now = 113;
+    expect(cache.write("s", "replace", "x".repeat(15), meta())).toBe(true);
+    expect(cache.readAny("s", "other")).toBeUndefined();
+    expect(cache.readAny("s", "replace")?.value).toBe("x".repeat(15));
+    cache.close();
+  });
+
+  it("keeps insertion order for same-time entries when enforcing the count limit", async () => {
+    const cache = createGitHubIssueCache(await tempDb(), { now: () => 100, maxEntries: 1 });
+    cache.write("s", "first", { n: "older larger item" }, meta());
+    cache.write("s", "second", { n: 2 }, meta());
+    expect(cache.readAny("s", "first")).toBeUndefined();
+    expect(cache.readAny("s", "second")?.value).toEqual({ n: 2 });
+    cache.close();
+  });
+
   it("isolates scopes (token, profile, connection settings) and hashes them at rest", async () => {
     const dbPath = await tempDb();
     const cache = createGitHubIssueCache(dbPath);

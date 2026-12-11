@@ -116,6 +116,7 @@ describe("Jira persistent cache", () => {
       INSERT INTO jira_cache_metadata(key,value) VALUES ('schema_version','1');
       CREATE TABLE jira_cache_entries (scope_hash TEXT NOT NULL, cache_key TEXT NOT NULL, value_json TEXT NOT NULL,
         fetched_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, size_bytes INTEGER NOT NULL, PRIMARY KEY(scope_hash,cache_key));
+      CREATE INDEX idx_jira_cache_lru ON jira_cache_entries(fetched_at);
       INSERT INTO jira_cache_entries VALUES ('legacy-hash','history:search', '{}', 1, 2, 2);`);
     legacy.close();
     const cache = createJiraCache(dbPath, { now: () => 10, maxRetentionMs: 1 });
@@ -146,6 +147,24 @@ describe("Jira persistent cache", () => {
     expect(cache.getActiveView("profile-a", "workspace-a")).toBe("view-a");
     expect(cache.getWorkspaceProjectScope("profile-a", "workspace-a", "jira-a")).toEqual([]);
     cache.close();
+    const migratedDb = new DatabaseSync(dbPath);
+    expect(migratedDb.prepare("PRAGMA index_info(idx_jira_cache_fetched_size)").all()).toMatchObject([
+      { seqno: 0, name: "fetched_at" },
+      { seqno: 1, name: "size_bytes" },
+    ]);
+    expect(
+      migratedDb
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM jira_cache_entries",
+        )
+        .all(),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ detail: expect.stringContaining("COVERING INDEX idx_jira_cache_fetched_size") }),
+      ]),
+    );
+    expect(migratedDb.prepare("SELECT name FROM sqlite_master WHERE name='idx_jira_cache_lru'").get()).toBeUndefined();
+    migratedDb.close();
     const reopened = createJiraCache(dbPath, { now: () => 10, maxRetentionMs: 1 });
     expect(reopened.listSavedViews("profile-a", "workspace-a")).toMatchObject([
       { viewId: "view-a", value: { boardId: 42 } },
@@ -253,6 +272,34 @@ describe("Jira persistent cache", () => {
     now += 10;
     expect(cache.prune()).toBeGreaterThan(0);
     expect(cache.readAny("s", "c")).toBeUndefined();
+    cache.close();
+  });
+
+  it("prunes at the exact retention cutoff and applies byte limits after replacing a key", async () => {
+    let now = 100;
+    const dbPath = await tempDb();
+    const cache = createJiraCache(dbPath, { now: () => now, maxRetentionMs: 10, maxTotalBytes: 20 });
+    cache.write("s", "cutoff", { x: 1 });
+    now = 110;
+    expect(cache.prune()).toBe(1);
+    expect(cache.readAny("s", "cutoff")).toBeUndefined();
+    now = 111;
+    cache.write("s", "replace", "a");
+    now = 112;
+    cache.write("s", "other", "1234567890");
+    now = 113;
+    expect(cache.write("s", "replace", "x".repeat(15))).toBe(true);
+    expect(cache.readAny("s", "other")).toBeUndefined();
+    expect(cache.readAny("s", "replace")?.value).toBe("x".repeat(15));
+    cache.close();
+  });
+
+  it("keeps insertion order for same-time entries when enforcing the count limit", async () => {
+    const cache = createJiraCache(await tempDb(), { now: () => 100, maxEntries: 1 });
+    cache.write("s", "first", { n: "older larger item" });
+    cache.write("s", "second", { n: 2 });
+    expect(cache.readAny("s", "first")).toBeUndefined();
+    expect(cache.readAny("s", "second")?.value).toEqual({ n: 2 });
     cache.close();
   });
 

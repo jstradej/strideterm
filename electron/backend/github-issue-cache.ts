@@ -242,8 +242,8 @@ export function createGitHubIssueCache(databasePath: string, options: GitHubIssu
     try {
       if (closed || disabled) return 0;
       const expired = db
-        .prepare("DELETE FROM github_issue_cache_entries WHERE fetched_at + ? <= ?")
-        .run(maxRetentionMs, now());
+        .prepare("DELETE FROM github_issue_cache_entries WHERE fetched_at <= ?")
+        .run(now() - maxRetentionMs);
       let removed = Number(expired.changes) || 0;
       const count = db
         .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM github_issue_cache_entries")
@@ -253,7 +253,7 @@ export function createGitHubIssueCache(databasePath: string, options: GitHubIssu
       while (excessCount > 0 || excessBytes > 0) {
         const row = db
           .prepare(
-            "SELECT scope_hash, cache_key, size_bytes FROM github_issue_cache_entries ORDER BY fetched_at ASC LIMIT 1",
+            "SELECT scope_hash, cache_key, size_bytes FROM github_issue_cache_entries ORDER BY fetched_at ASC, rowid ASC LIMIT 1",
           )
           .get() as { scope_hash: string; cache_key: string; size_bytes: number } | undefined;
         if (!row) break;
@@ -323,7 +323,8 @@ function initializeSchema(db: DatabaseSync): void {
       PRIMARY KEY(scope_hash, cache_key)
     );
     CREATE INDEX IF NOT EXISTS idx_github_issue_cache_connection ON github_issue_cache_entries(connection_id);
-    CREATE INDEX IF NOT EXISTS idx_github_issue_cache_lru ON github_issue_cache_entries(fetched_at);
+    CREATE INDEX IF NOT EXISTS idx_github_issue_cache_fetched_size ON github_issue_cache_entries(fetched_at, size_bytes);
+    DROP INDEX IF EXISTS idx_github_issue_cache_lru;
   `);
   db.prepare("INSERT OR REPLACE INTO github_issue_cache_metadata(key, value) VALUES ('schema_version', ?)").run(
     String(SCHEMA_VERSION),

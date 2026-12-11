@@ -267,7 +267,7 @@ export function createJiraCache(databasePath: string, options: JiraCacheOptions 
   }
 
   function pruneDatabase(): number {
-    const expired = db.prepare("DELETE FROM jira_cache_entries WHERE fetched_at + ? <= ?").run(maxRetentionMs, now());
+    const expired = db.prepare("DELETE FROM jira_cache_entries WHERE fetched_at <= ?").run(now() - maxRetentionMs);
     let removed = Number(expired.changes) || 0;
     const count = db
       .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM jira_cache_entries")
@@ -279,7 +279,9 @@ export function createJiraCache(databasePath: string, options: JiraCacheOptions 
     let excessBytes = Math.max(0, Number(count.bytes) - maxTotalBytes);
     while (excessCount > 0 || excessBytes > 0) {
       const row = db
-        .prepare("SELECT scope_hash, cache_key, size_bytes FROM jira_cache_entries ORDER BY fetched_at ASC LIMIT 1")
+        .prepare(
+          "SELECT scope_hash, cache_key, size_bytes FROM jira_cache_entries ORDER BY fetched_at ASC, rowid ASC LIMIT 1",
+        )
         .get() as { scope_hash: string; cache_key: string; size_bytes: number } | undefined;
       if (!row) break;
       db.prepare("DELETE FROM jira_cache_entries WHERE scope_hash = ? AND cache_key = ?").run(
@@ -695,7 +697,6 @@ function initializeSchema(db: DatabaseSync): void {
       PRIMARY KEY(scope_hash, cache_key)
     );
     CREATE INDEX IF NOT EXISTS idx_jira_cache_expiry ON jira_cache_entries(expires_at);
-    CREATE INDEX IF NOT EXISTS idx_jira_cache_lru ON jira_cache_entries(fetched_at);
     CREATE TABLE IF NOT EXISTS jira_saved_workspace_views (
       profile_id TEXT NOT NULL, workspace_id TEXT NOT NULL, view_id TEXT NOT NULL,
       value_json TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
@@ -711,6 +712,8 @@ function initializeSchema(db: DatabaseSync): void {
       project_keys_json TEXT NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY(profile_id, workspace_id, connection_id)
     );
+    CREATE INDEX IF NOT EXISTS idx_jira_cache_fetched_size ON jira_cache_entries(fetched_at, size_bytes);
+    DROP INDEX IF EXISTS idx_jira_cache_lru;
   `);
   const savedViewColumns = db.prepare(`PRAGMA table_info(jira_saved_workspace_views)`).all() as Array<{ name: string }>;
   if (!savedViewColumns.some((column) => column.name === "sort_order"))
