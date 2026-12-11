@@ -189,7 +189,7 @@
     "effect": "4.2.1",
     "electron-updater": "6.8.12",
     "js-yaml": "4.3.2",
-    "marked": "18.4.0",
+    "marked": "18.4.1",
     "monaco-editor": "^0.58.0",
     "node-pty": "^1.1.0",
     "pinia": "^4.1.0",
