@@ -97,6 +97,31 @@ describe("Git cache integration", () => {
     expect(commands.filter(isHistory)).toHaveLength(0);
   });
 
+  it("keeps subdirectory configuration checks anchored to the checkout root", async () => {
+    const { manager, root, commands, advance, git } = await fixture();
+    const first = { id: "root-first", cwd: root, kind: "terminal" };
+    const second = { id: "subdir-first", cwd: path.join(root, "subdir"), kind: "terminal" };
+    await manager.registerWorkspaces([first, second]);
+    await manager.refreshWorkspaces([first]);
+    await manager.refreshWorkspaces([second]);
+    expect(manager.getSnapshot(first.id)?.available).toBe(true);
+
+    commands.length = 0;
+    advance();
+    await fs.writeFile(path.join(root, "tracked.txt"), "external edit\n");
+    await manager.refreshWorkspaces([second]);
+    await manager.refreshWorkspaces([first]);
+    expect(manager.getSnapshot(first.id)?.dirtyCount).toBe(1);
+    expect(manager.getSnapshot(second.id)?.dirtyCount).toBe(1);
+    expect(commands.filter(isHistory)).toHaveLength(0);
+
+    commands.length = 0;
+    await git(second.cwd, ["config", "user.name", "Configuration changed"]);
+    advance();
+    await manager.refreshWorkspaces([second]);
+    expect(commands.filter(isHistory).length).toBeGreaterThan(0);
+  });
+
   it("updates repeated M edits through native watches and closes all watches when interest ends", async () => {
     const { manager, root } = await fixture();
     const workspace = { id: "watch", cwd: root, kind: "terminal" };

@@ -1065,7 +1065,8 @@ export class GitManager extends EventEmitter {
       );
       const spelled = realRequested && realRoot ? await spellCheckoutRoot(rootPath, realRequested, realRoot) : root;
       const checkoutRoot = canonicalLockKey(spelled) === canonicalLockKey(realRoot || root) ? root : spelled;
-      const configurationToken = await this.readConfigurationToken(rootPath, true);
+      // Git reports relative config origins against the checkout root, including for a subdirectory workspace.
+      const configurationToken = await this.readConfigurationToken(realRoot || root || rootPath, true);
       // Batch every independent read into one Promise.all. Previously
       // getStashCount and the two readDiffStat calls ran sequentially after
       // this block — they don't depend on parsed status, so moving them up
@@ -2068,7 +2069,7 @@ export class GitManager extends EventEmitter {
       }
       const statusOnly =
         root && previous?.stateToken && !previous.error && scope !== "all"
-          ? await this.refreshStatusOnly(workspace, root, previous)
+          ? await this.refreshStatusOnly(workspace, root, previous, identity?.root || root)
           : null;
       logMode(statusOnly ? "status" : "full");
       return statusOnly || this._inspectRoot(workspace, root);
@@ -2724,10 +2725,14 @@ export class GitManager extends EventEmitter {
     workspace: WorkspaceRef,
     root: string,
     previous: Record<string, unknown>,
+    configurationRoot: string,
   ): Promise<Record<string, unknown> | null> {
     this.cacheMetrics.statusReads++;
     try {
-      const configurationToken = await this.readConfigurationToken(root, this.refreshReason.getStore() === "poll");
+      const configurationToken = await this.readConfigurationToken(
+        configurationRoot,
+        this.refreshReason.getStore() === "poll",
+      );
       if (previous.configurationToken && previous.configurationToken !== configurationToken) return null;
       const [head, refs, statusResult, stagedDiffStat, unstagedDiffStat] = await Promise.all([
         this.execGit(root, ["rev-parse", "--verify", "HEAD"]).catch(() => ({ stdout: "", stderr: "" })),
