@@ -15,6 +15,7 @@ import {
   type SandboxWorkspaceView,
 } from "./sandbox-service.js";
 import { SandboxUnavailableError } from "./types.js";
+import { HOST_EXEC_CLIENT_SOURCE } from "./host-exec-client.js";
 
 const READY = `home=/home/dev
 node=/usr/bin/node
@@ -554,6 +555,167 @@ describe("SandboxService", () => {
     expect(seeded.filter((item) => item.ownLogin)).toHaveLength(1);
   });
 
+  describe("reading the Keychain", () => {
+    const useMac = async () => {
+      await service.shutdown();
+      service = new SandboxService({
+        dataDir,
+        gateway,
+        platform: "darwin",
+        run: async () => ({ code: 0, stdout: `${probe}sandbox_exec=/usr/bin/sandbox-exec\n`, stderr: "" }),
+        tmpDir: temp("tmp-mac-kc"),
+        getRegistries: () => [],
+        getWorkspaceDomains: () => [],
+        onDenied: () => undefined,
+        onDeniedSettled: () => undefined,
+      });
+      service.writeLauncher();
+    };
+    const launchWith = async (sandboxKeychainRead: boolean | undefined) => {
+      const ctx = { ...wrapContext(), workspace: workspace({ sandboxKeychainRead }) };
+      await service.prepare({ ...baseContext(), workspace: ctx.workspace });
+      service.wrap(ctx);
+      return launchConfig();
+    };
+    const keychains = "/home/dev/Library/Keychains";
+
+    it("on macOS grants the real Keychains folder read-only and links it into the sandbox's home", async () => {
+      await useMac();
+      const config = await launchWith(true);
+      const { allowRead, allowWrite } = config.runtime.filesystem;
+      expect(allowRead).toContain(keychains);
+      expect(config.optional.allowRead).toContain(keychains);
+      for (const list of [allowWrite, config.optional.allowWrite, config.ensureDirs]) {
+        expect(JSON.stringify(list)).not.toContain("Keychains");
+      }
+      expect(config.homeOverride).toBeTruthy();
+      expect(config.confinedLinks).toContainEqual({
+        link: `${config.homeOverride}/Library/Keychains`,
+        target: keychains,
+        root: config.homeOverride,
+      });
+    });
+
+    it("grants nothing unless the workspace asked", async () => {
+      await useMac();
+      for (const flag of [false, undefined]) {
+        const config = await launchWith(flag);
+        expect(JSON.stringify(config.runtime.filesystem)).not.toContain("Keychains");
+        expect(JSON.stringify(config.confinedLinks)).not.toContain("Keychains");
+      }
+    });
+
+    it("is ignored, without failing the launch, on Linux", async () => {
+      const config = await launchWith(true);
+      expect(JSON.stringify(config.runtime.filesystem)).not.toContain("Keychains");
+      expect(JSON.stringify(config.confinedLinks)).not.toContain("Keychains");
+    });
+  });
+
+  describe("host commands", () => {
+    const hostCommands = [
+      { name: "admin", program: "admin", fixedArgs: [], blockedArgs: [] },
+      { name: "other.tool", program: "/opt/other", fixedArgs: ["-q"], blockedArgs: [] },
+    ];
+    const launchWith = async (workspaceOverrides: Partial<SandboxWorkspaceView>) => {
+      const ctx = { ...wrapContext(), workspace: workspace(workspaceOverrides) };
+      await service.prepare({ ...baseContext(), workspace: ctx.workspace });
+      const launch = service.wrap(ctx);
+      return { launch, config: launchConfig() };
+    };
+
+    it("writes one executable shim per command and the shared client, puts their folder first on PATH, and gives the tab its URL", async () => {
+      const { launch, config } = await launchWith({ sandboxHostCommands: hostCommands });
+      const files = config.toolFiles as Array<{ path: string; content: string; executable?: boolean; root: string }>;
+      const shims = files.filter((file) => /\/bin\/[^/]+$/u.test(file.path));
+      expect(shims.map((file) => path.posix.basename(file.path)).sort()).toEqual(["admin", "other.tool"]);
+      const client = files.find((file) => file.path.endsWith("/host-exec-client.mjs"));
+      expect(client?.content).toBe(HOST_EXEC_CLIENT_SOURCE);
+      expect(client?.executable).toBeUndefined();
+      for (const shim of shims) {
+        expect(shim.executable).toBe(true);
+        expect(shim.root).toBe(path.posix.dirname(client!.path));
+        expect(shim.content).toContain(`'${client!.path}' '${path.posix.basename(shim.path)}' "$@"`);
+        expect(shim.content).toContain(`'${process.execPath}'`);
+        expect(shim.content).toContain("ELECTRON_RUN_AS_NODE=1");
+      }
+      expect(config.pathPrepend).toEqual([path.posix.dirname(shims[0].path)]);
+      expect(config.runtime.filesystem.allowRead).toContain(path.dirname(process.execPath));
+      const url = launch.env.STRIDETERM_HOST_EXEC_URL;
+      expect(url).toBe(`http://${SANDBOX_GATEWAY_HOST}${gateway.hostExecPath("w1:p1")}`);
+      expect(url).toMatch(/\/broker\/[^/]+\/host-exec$/u);
+      // the capability is in the URL only: nothing about the commands' programs reaches the sandbox
+      expect(JSON.stringify(config)).not.toContain("/opt/other");
+    });
+
+    it("adds nothing without commands", async () => {
+      for (const sandboxHostCommands of [undefined, []]) {
+        const { launch, config } = await launchWith({ sandboxHostCommands });
+        expect(launch.env.STRIDETERM_HOST_EXEC_URL).toBeUndefined();
+        expect(JSON.stringify(config.toolFiles)).not.toContain("host-exec-client");
+        expect(config.pathPrepend).toEqual([]);
+        service.release("w1:p1");
+      }
+    });
+
+    it("refuses a launch with host commands when the gateway is down, instead of starting without them", async () => {
+      class DownGateway extends StubSocketGateway {
+        override async listenUnix(): Promise<void> {
+          throw new Error("injected socket bind failure");
+        }
+      }
+      const broken = new SandboxService({
+        dataDir,
+        gateway: new DownGateway({
+          audit: {
+            begin: () => true,
+            end: () => undefined,
+            flush: () => undefined,
+            beginOperation: () => () => undefined,
+          } as RegistryAudit,
+          resolveRegistry: () => null,
+        }),
+        platform: "linux",
+        run,
+        tmpDir: temp("tmp-down"),
+        getRegistries: () => [],
+        getWorkspaceDomains: () => [],
+        onDenied: () => undefined,
+        onDeniedSettled: () => undefined,
+      });
+      broken.writeLauncher();
+      const ctx = { ...wrapContext(), workspace: workspace({ sandboxHostCommands: hostCommands }) };
+      await broken.prepare({ ...baseContext(), workspace: ctx.workspace });
+      expect(() => broken.wrap(ctx)).toThrow(/host commands/u);
+      // without host commands, no registry and no broker, the same launch starts
+      const plain = { ...wrapContext(), workspace: workspace() };
+      await broken.prepare({ ...baseContext(), workspace: plain.workspace });
+      expect(() => broken.wrap(plain)).not.toThrow();
+      await broken.shutdown();
+    });
+
+    it("tells the runner when a session is released", async () => {
+      const released: string[] = [];
+      await service.shutdown();
+      service = new SandboxService({
+        dataDir,
+        gateway,
+        platform: "linux",
+        run,
+        tmpDir: temp("tmp-rel"),
+        getRegistries: () => [],
+        getWorkspaceDomains: () => [],
+        onDenied: () => undefined,
+        onDeniedSettled: () => undefined,
+        onSessionReleased: (id) => released.push(id),
+      });
+      service.writeLauncher();
+      await service.prepare(baseContext());
+      service.release("w1:p1");
+      expect(released).toEqual(["w1:p1"]);
+    });
+  });
+
   it.each([
     ["codex", ".codex", ["config.toml", "hooks.json"]],
     ["copilot", ".copilot", ["mcp-config.json", "config.json"]],
@@ -792,6 +954,28 @@ describe("SandboxService", () => {
       service.pollDenials();
       service.pollDenials();
       expect(denied).toHaveLength(1);
+    });
+
+    it("keeps the statistics of at most 500 destinations per workspace, dropping the least recently seen", () => {
+      let at = 1_000;
+      vi.spyOn(Date, "now").mockImplementation(() => (at += 1));
+      try {
+        const lines = Array.from({ length: 502 }, (_, index) =>
+          JSON.stringify({ id: `s-${index}`, host: `h${index}.example.org`, port: 443, at: 1 }),
+        );
+        // The first destination asks again late, so it is recent and the second is the oldest.
+        lines.push(JSON.stringify({ id: "s-again", host: "h0.example.org", port: 443, at: 1 }));
+        writeFileSync(denialsFile(), `${lines.join("\n")}\n`, { flag: "a" });
+        service.pollDenials();
+      } finally {
+        vi.restoreAllMocks();
+      }
+      const stats = service.listDestinationStats("w1").map((stat) => stat.destination);
+      expect(stats).toHaveLength(500);
+      expect(stats).toContain("h0.example.org");
+      expect(stats).not.toContain("h1.example.org");
+      expect(stats).not.toContain("h2.example.org");
+      expect(stats).toContain("h501.example.org");
     });
 
     it("drops lines that are not a request, including an id that could name another file", () => {

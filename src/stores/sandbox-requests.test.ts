@@ -156,8 +156,9 @@ describe("sandbox requests in the Notification Center", () => {
 
   test.each([
     ["workspace", "Allowed for this workspace", "allowed-workspace"],
-    ["once", "Allowed once", "allowed-once"],
-    ["deny", "Refused", "refused"],
+    ["once", "Allowed until the tab restarts", "allowed-once"],
+    ["deny", "Denied until the tab restarts", "refused"],
+    ["block", "Always denied for this workspace", "blocked-workspace"],
   ] as const)("deciding %s turns the entry into its outcome and resolves the thread", async (choice, text, outcome) => {
     const { api, handlers, store, notifications } = await started();
     handlers.denied!(request());
@@ -168,6 +169,35 @@ describe("sandbox requests in the Notification Center", () => {
     expect(thread.events[0]!.title).toBe(text);
     expect(thread.events[0]!.kind).toBe("info");
     expect(thread.state).toBe("resolved");
+  });
+
+  test("each choice sends the allow and remember flags the runtime reads, and the late path can deny too", async () => {
+    const { api, handlers, store } = await started();
+    for (const [choice, allow, remember] of [
+      ["workspace", true, true],
+      ["once", true, false],
+      ["deny", false, false],
+      ["block", false, true],
+    ] as const) {
+      handlers.denied!(request({ id: `req-${choice}` }));
+      await store.decide(api as never, store.records[0]!.key, choice);
+      const payload = api.decideSandboxRequest.mock.calls.at(-1)![0];
+      expect(payload).toEqual({ requestId: `req-${choice}`, allow, remember });
+      expect(sandboxDecisionSchema.safeParse(payload).success).toBe(true);
+    }
+    handlers.denied!(request({ id: "req-late" }));
+    handlers.settled!(request({ id: "req-late", state: "expired" }));
+    await store.blockForWorkspace(api as never, store.records[0]!.key);
+    expect(api.decideSandboxRequest).toHaveBeenLastCalledWith({ requestId: "req-late", allow: false, remember: true });
+    expect(store.records[0]!.outcome).toBe("blocked-workspace");
+  });
+
+  test("a denial settled elsewhere shows an always-denied outcome when the workspace now blocks the destination", async () => {
+    const { handlers, store } = await started();
+    (appState.payload!.appState.workspaces[0] as Record<string, unknown>).sandboxBlockedDomains = ["api.datadoghq.com"];
+    handlers.denied!(request());
+    handlers.settled!(request({ state: "denied" }));
+    expect(store.records[0]!.outcome).toBe("blocked-workspace");
   });
 
   test("an answer that the sandbox settles first is read from the choice that was clicked", async () => {

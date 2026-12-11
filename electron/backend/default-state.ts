@@ -30,7 +30,7 @@ import { isProviderInboxKind, providerFromWorkspaceKind, reviewProviderInfo } fr
 import { normalizeRemoteCwd } from "../shared/ssh-remote-cwd.js";
 import { normalizeSshTmuxTarget } from "../shared/ssh-tmux.js";
 import { sanitizeJiraPollingState } from "./jira/jira-polling.js";
-import { normalizeSandboxDomains } from "../shared/sandbox.js";
+import { normalizeSandboxDomains, normalizeSandboxHostCommands } from "../shared/sandbox.js";
 import { normalizeRegistryConnections } from "./sandbox/registry-connections.js";
 import { defaultPeerSettings } from "../shared/peers.js";
 import { normalizePeerSettings } from "./peers/peer-settings.js";
@@ -731,8 +731,18 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
       workspace.kind !== "task" && !isJiraBoardWorkspace && !isGroupWorkspace && workspace.sshMcpEnabled === true,
     // A task workspace carries it: its Worker and Judge run inside the sandbox of the workspace it came from.
     sandboxEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.sandboxEnabled === true,
+    sandboxKeychainRead: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.sandboxKeychainRead === true,
+    sandboxHostCommands:
+      isJiraBoardWorkspace || isGroupWorkspace ? [] : normalizeSandboxHostCommands(workspace.sandboxHostCommands),
     sandboxAllowedDomains:
       isJiraBoardWorkspace || isGroupWorkspace ? [] : normalizeSandboxDomains(workspace.sandboxAllowedDomains),
+    // A destination cannot be both: the allowed list wins, because it is what a running tab was started with.
+    sandboxBlockedDomains:
+      isJiraBoardWorkspace || isGroupWorkspace
+        ? []
+        : normalizeSandboxDomains(workspace.sandboxBlockedDomains).filter(
+            (domain) => !normalizeSandboxDomains(workspace.sandboxAllowedDomains).includes(domain),
+          ),
     jiraMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.jiraMcpEnabled === true,
     githubMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.githubMcpEnabled === true,
     jiraMcpCommentDrafts:

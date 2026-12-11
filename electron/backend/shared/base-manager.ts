@@ -37,6 +37,7 @@ import {
 } from "../../shared/review-source-identity.js";
 import { parseMergeTreeConflicts, type LocalMergeCheck } from "../../shared/review-merge-check.js";
 import { errorMessage } from "../../shared/error-message.js";
+import { cloneSandboxHostCommands } from "../../shared/sandbox.js";
 import { reviewProviderInfo, type ReviewProviderId } from "../../shared/review-providers.js";
 import {
   automationPrReference,
@@ -1773,6 +1774,9 @@ export class BaseProviderManager extends EventEmitter {
       // Isolation only narrows what an agent can do, so even the one-shot review inherits it.
       sandboxEnabled: parentWorkspace?.sandboxEnabled === true,
       sandboxAllowedDomains: parentWorkspace?.sandboxAllowedDomains ?? [],
+      sandboxBlockedDomains: parentWorkspace?.sandboxBlockedDomains ?? [],
+      sandboxKeychainRead: parentWorkspace?.sandboxKeychainRead === true,
+      sandboxHostCommands: cloneSandboxHostCommands(parentWorkspace?.sandboxHostCommands),
       review: hooks.buildReviewMetadata(summary, checkout, { parentWorkspaceId: parentWorkspaceId || "" }),
     };
     await this.reviewStore.upsertTrackedPullRequest(prKey, {
@@ -1990,6 +1994,9 @@ export class BaseProviderManager extends EventEmitter {
       sshMcpEnabled: parentWorkspace?.sshMcpEnabled === true,
       sandboxEnabled: parentWorkspace?.sandboxEnabled === true,
       sandboxAllowedDomains: parentWorkspace?.sandboxAllowedDomains ?? [],
+      sandboxBlockedDomains: parentWorkspace?.sandboxBlockedDomains ?? [],
+      sandboxKeychainRead: parentWorkspace?.sandboxKeychainRead === true,
+      sandboxHostCommands: cloneSandboxHostCommands(parentWorkspace?.sandboxHostCommands),
       review,
       quickfix,
     };

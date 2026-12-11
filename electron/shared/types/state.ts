@@ -1,5 +1,6 @@
 import type { SavedGitHubProject } from "../github-project.js";
 import type { TaskState } from "./task.js";
+import type { SandboxHostCommand } from "../sandbox.js";
 import type { SshHost, SshKey, SshCert } from "./ssh.js";
 import type { SshConnectionSettings } from "../ssh-connection.js";
 import type { SshTmuxTarget } from "../ssh-tmux.js";
@@ -786,6 +787,18 @@ export interface WorkspaceState {
   sandboxEnabled?: boolean;
   /** Destinations the user allowed this workspace's sandbox to reach (beyond its agent and toolchain defaults). */
   sandboxAllowedDomains?: string[];
+  /** Destinations the user refused for this workspace's sandbox: they are denied without asking. Never overlaps the allowed list. */
+  sandboxBlockedDomains?: string[];
+  /**
+   * macOS only: the isolated agents of this workspace may read the user's Keychain (read-only), for tools that keep
+   * their passwords there. Widens access: off by default, desktop-only to turn on, inherited by tasks and companions.
+   */
+  sandboxKeychainRead?: boolean;
+  /**
+   * Commands the isolated agents of this workspace run OUTSIDE the sandbox, on the host (their output is all the agent
+   * sees). Widens access: desktop-only to change, and a task or automation always carries its parent's list.
+   */
+  sandboxHostCommands?: SandboxHostCommand[];
   /**
    * ISO timestamp of the last CONFIRMED, workspace-scoped piece of user work
    * — meaningful terminal input that the backend accepted, creating this

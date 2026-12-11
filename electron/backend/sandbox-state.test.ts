@@ -32,6 +32,67 @@ describe("workspace isolation state", () => {
     expect(on.sandboxAllowedDomains).toEqual(["api.example.com"]);
   });
 
+  test("the blocked list is cleaned like the allowed one, never overlaps it, and is never minted", () => {
+    const base = { id: "a", name: "A", kind: "terminal", sandboxEnabled: true };
+    expect(normalizeWorkspace(base).sandboxBlockedDomains).toEqual([]);
+    const both = normalizeWorkspace({
+      ...base,
+      sandboxAllowedDomains: ["both.example.com"],
+      sandboxBlockedDomains: ["No.Example.com", "10.0.0.1", "both.example.com", "no.example.com"],
+    });
+    expect(both.sandboxAllowedDomains).toEqual(["both.example.com"]);
+    expect(both.sandboxBlockedDomains).toEqual(["no.example.com"]);
+    // Re-normalising after a mutation changes nothing, and an emptied list stays empty.
+    const state = normalizeState({ workspaces: [{ ...both, cwd: "/x", panels: [] }] });
+    expect(normalizeState(state).workspaces[0].sandboxBlockedDomains).toEqual(["no.example.com"]);
+    state.workspaces[0].sandboxBlockedDomains = [];
+    expect(normalizeState(state).workspaces[0].sandboxBlockedDomains).toEqual([]);
+  });
+
+  test("reading the Keychain is never minted: off unless the workspace says true, and an opt-out survives", () => {
+    expect(normalizeWorkspace({ id: "a", name: "A", kind: "terminal" }).sandboxKeychainRead).toBe(false);
+    expect(
+      normalizeWorkspace({ id: "a", name: "A", kind: "terminal", sandboxKeychainRead: "yes" }).sandboxKeychainRead,
+    ).toBe(false);
+    expect(
+      normalizeWorkspace({ id: "g", name: "G", kind: "group", sandboxKeychainRead: true }).sandboxKeychainRead,
+    ).toBe(false);
+    const state = normalizeState({
+      workspaces: [{ id: "a", name: "A", kind: "terminal", cwd: "/x", sandboxKeychainRead: true, panels: [] }],
+    });
+    expect(state.workspaces[0].sandboxKeychainRead).toBe(true);
+    state.workspaces[0].sandboxKeychainRead = false;
+    expect(normalizeState(state).workspaces[0].sandboxKeychainRead).toBe(false);
+  });
+
+  test("host commands are never minted: only valid stored entries survive, and an emptied list stays empty", () => {
+    const command = { name: "admin", program: "admin", fixedArgs: [], blockedArgs: ["  config   show "] };
+    expect(normalizeWorkspace({ id: "a", name: "A", kind: "terminal" }).sandboxHostCommands).toEqual([]);
+    expect(
+      normalizeWorkspace({ id: "a", name: "A", kind: "terminal", sandboxHostCommands: "x" }).sandboxHostCommands,
+    ).toEqual([]);
+    expect(
+      normalizeWorkspace({ id: "g", name: "G", kind: "group", sandboxHostCommands: [command] }).sandboxHostCommands,
+    ).toEqual([]);
+    const both = normalizeWorkspace({
+      id: "a",
+      name: "A",
+      kind: "terminal",
+      sandboxHostCommands: [
+        command,
+        { ...command, name: "bash" },
+        { ...command, name: "node", program: "node" },
+        { name: "half" },
+        command,
+      ],
+    });
+    expect(both.sandboxHostCommands).toEqual([{ ...command, blockedArgs: ["config show"] }]);
+    const state = normalizeState({ workspaces: [{ ...both, cwd: "/x", panels: [] }] });
+    expect(normalizeState(state).workspaces[0].sandboxHostCommands).toEqual(both.sandboxHostCommands);
+    state.workspaces[0].sandboxHostCommands = [];
+    expect(normalizeState(state).workspaces[0].sandboxHostCommands).toEqual([]);
+  });
+
   test("a task workspace carries it, unlike the grants a task never inherits", () => {
     const task = normalizeWorkspace({
       id: "t",
@@ -168,6 +229,7 @@ describe("tasks and companions run in the sandbox of the workspace they came fro
     profileId: "default",
     sandboxEnabled: true,
     sandboxAllowedDomains: ["api.example.com"],
+    sandboxBlockedDomains: ["no.example.com"],
     panels: [{ id: "agent", title: "Agent", command: "claude", startup: "default" }],
   };
 
@@ -182,6 +244,8 @@ describe("tasks and companions run in the sandbox of the workspace they came fro
     expect(task.sandboxEnabled).toBe(true);
     expect(task.sandboxAllowedDomains).toEqual(["api.example.com"]);
     expect(task.sandboxAllowedDomains).not.toBe(parent.sandboxAllowedDomains);
+    expect(task.sandboxBlockedDomains).toEqual(["no.example.com"]);
+    expect(task.sandboxBlockedDomains).not.toBe(parent.sandboxBlockedDomains);
   });
 
   test("a task of a workspace that is not isolated is not", () => {

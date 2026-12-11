@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import WorkspaceSandboxSection from "./WorkspaceSandboxSection.vue";
 import { apiKey } from "../../types/keys.js";
 import { useNotificationStore } from "../../stores/notifications.js";
-import type { SandboxStatus } from "../../../electron/shared/sandbox.js";
+import { useAppStore } from "../../stores/app.js";
+import type { SandboxDestinationEntry, SandboxStatus } from "../../../electron/shared/sandbox.js";
 
 const missing: SandboxStatus = {
   platform: "linux",
@@ -25,7 +26,7 @@ const ready: SandboxStatus = {
 
 function mountSection(api: Record<string, unknown>, props: Record<string, unknown> = {}) {
   return mount(WorkspaceSandboxSection, {
-    props: { locked: false, enabled: true, allowedDomains: [], ...props } as never,
+    props: { locked: false, enabled: true, ...props } as never,
     global: { provide: { [apiKey]: api } },
   });
 }
@@ -52,8 +53,8 @@ describe("WorkspaceSandboxSection", () => {
     expect(wrapper.find('[data-testid="sandbox-install"]').exists()).toBe(true);
   });
 
-  test("keeps ready automation diagnostics collapsed with their status visible", async () => {
-    const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => ready) }, { compact: true, automation: true });
+  test("keeps ready diagnostics collapsed with their status visible", async () => {
+    const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => ready) }, { automation: true });
     await flushPromises();
     expect(wrapper.get("summary").text()).toContain("Ready");
     expect(wrapper.get("details").attributes("open")).toBeUndefined();
@@ -61,8 +62,8 @@ describe("WorkspaceSandboxSection", () => {
     expect(wrapper.get(".sandbox-option").text()).not.toContain("Worker and Judge");
   });
 
-  test("expands compact diagnostics when isolation needs setup", async () => {
-    const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => missing) }, { compact: true });
+  test("expands the diagnostics when isolation needs setup", async () => {
+    const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => missing) });
     await flushPromises();
     expect(wrapper.get("summary").text()).toContain("Setup required");
     expect(wrapper.get("details").attributes("open")).toBeDefined();
@@ -132,15 +133,127 @@ describe("WorkspaceSandboxSection", () => {
     expect(getSandboxStatus).not.toHaveBeenCalled();
   });
 
-  test("lists the destinations allowed for the workspace and lets the desktop remove one", async () => {
-    const wrapper = mountSection(
-      { getSandboxStatus: vi.fn(async () => ready) },
-      { allowedDomains: ["a.example.com", "b.example.com"] },
-    );
-    await flushPromises();
-    expect(wrapper.get('[data-testid="sandbox-domains"]').text()).toContain("a.example.com");
-    await wrapper.get('button[aria-label="Remove a.example.com"]').trigger("click");
-    expect(wrapper.emitted("update:allowedDomains")?.[0]).toEqual([["b.example.com"]]);
+  describe("network destinations", () => {
+    const entry = (overrides: Partial<SandboxDestinationEntry>): SandboxDestinationEntry => ({
+      destination: "a.example.com",
+      rule: "ask",
+      count: null,
+      lastAt: null,
+      pending: false,
+      ...overrides,
+    });
+
+    test("lists each destination with its rule and its count only when one is known", async () => {
+      const listSandboxDestinations = vi.fn(async () => [
+        entry({ destination: "wait.example.com", pending: true, count: 2 }),
+        entry({ destination: "ok.example.com", rule: "allow" }),
+        entry({ destination: "no.example.com", rule: "block", count: 5 }),
+      ]);
+      const wrapper = mountSection(
+        { getSandboxStatus: vi.fn(async () => ready), listSandboxDestinations },
+        { workspaceId: "w1" },
+      );
+      await flushPromises();
+      expect(listSandboxDestinations).toHaveBeenCalledWith({ workspaceId: "w1" });
+      const rows = wrapper.findAll('[data-testid="sandbox-destination-row"]');
+      expect(rows).toHaveLength(3);
+      expect(rows[0]!.text()).toContain("Asks each time");
+      expect(rows[0]!.text()).toContain("2× since start");
+      expect(rows[0]!.text()).toContain("waiting for your answer");
+      expect(rows[1]!.text()).toContain("Always allowed");
+      expect(rows[1]!.text()).not.toContain("×");
+      expect(rows[2]!.text()).toContain("Always denied");
+      expect(rows[1]!.get('[data-testid="sandbox-rule-allow"]').attributes("disabled")).toBeDefined();
+      expect(rows[1]!.get('[data-testid="sandbox-rule-block"]').attributes("disabled")).toBeUndefined();
+      expect(wrapper.get('[data-testid="sandbox-domains"]').text()).toContain("Changes apply immediately");
+    });
+
+    test("shows the empty state, and no list for a workspace that does not exist yet", async () => {
+      const listSandboxDestinations = vi.fn(async () => []);
+      const wrapper = mountSection(
+        { getSandboxStatus: vi.fn(async () => ready), listSandboxDestinations },
+        { workspaceId: "w1" },
+      );
+      await flushPromises();
+      expect(wrapper.get('[data-testid="sandbox-domains-empty"]').text()).toContain("No destinations yet.");
+      const unsaved = mountSection({ getSandboxStatus: vi.fn(async () => ready), listSandboxDestinations });
+      await flushPromises();
+      expect(unsaved.find('[data-testid="sandbox-domains"]').exists()).toBe(false);
+      expect(unsaved.get('[data-testid="sandbox-domains-later"]').text()).toContain("once the workspace exists");
+    });
+
+    test("a click sets the rule, then reloads the list; a failure is an error toast", async () => {
+      let rule: SandboxDestinationEntry["rule"] = "ask";
+      const listSandboxDestinations = vi.fn(async () => [entry({ rule })]);
+      const setSandboxDestinationRule = vi.fn(async (payload: { rule: SandboxDestinationEntry["rule"] }) => {
+        rule = payload.rule;
+        return { ok: true };
+      });
+      const wrapper = mountSection(
+        { getSandboxStatus: vi.fn(async () => ready), listSandboxDestinations, setSandboxDestinationRule },
+        { workspaceId: "w1" },
+      );
+      const showError = vi.spyOn(useNotificationStore(), "showError");
+      await flushPromises();
+      await wrapper.get('[data-testid="sandbox-rule-block"]').trigger("click");
+      await flushPromises();
+      expect(setSandboxDestinationRule).toHaveBeenCalledWith({
+        workspaceId: "w1",
+        destination: "a.example.com",
+        rule: "block",
+      });
+      expect(wrapper.get('[data-testid="sandbox-destination-row"]').text()).toContain("Always denied");
+      expect(showError).not.toHaveBeenCalled();
+
+      setSandboxDestinationRule.mockRejectedValueOnce(new Error("limit reached"));
+      await wrapper.get('[data-testid="sandbox-rule-allow"]').trigger("click");
+      await flushPromises();
+      expect(showError).toHaveBeenCalledWith(expect.stringContaining("a.example.com"), expect.any(Error));
+    });
+
+    test("reloads when a sandbox asks or is answered, and stops listening when it goes away", async () => {
+      const handlers: Array<() => void> = [];
+      const off = vi.fn();
+      const listSandboxDestinations = vi.fn(async () => []);
+      const wrapper = mountSection(
+        {
+          getSandboxStatus: vi.fn(async () => ready),
+          listSandboxDestinations,
+          onSandboxDenied: (handler: () => void) => (handlers.push(handler), off),
+          onSandboxDeniedSettled: (handler: () => void) => (handlers.push(handler), off),
+        },
+        { workspaceId: "w1" },
+      );
+      await flushPromises();
+      listSandboxDestinations.mockClear();
+      for (const handler of handlers) handler();
+      await flushPromises();
+      expect(listSandboxDestinations).toHaveBeenCalledTimes(2);
+      wrapper.unmount();
+      expect(off).toHaveBeenCalledTimes(2);
+    });
+
+    test("a remote client reads the stored lists, without buttons and without asking the machine", async () => {
+      const appStore = useAppStore();
+      (appStore as unknown as { payload: unknown }).payload = {
+        appState: {
+          workspaces: [
+            { id: "w1", sandboxAllowedDomains: ["a.example.com"], sandboxBlockedDomains: ["b.example.com"] },
+          ],
+        },
+      };
+      const listSandboxDestinations = vi.fn();
+      const wrapper = mountSection({ listSandboxDestinations }, { locked: true, workspaceId: "w1" });
+      await flushPromises();
+      const text = wrapper.get('[data-testid="sandbox-domains"]').text();
+      expect(text).toContain("a.example.com");
+      expect(text).toContain("Always allowed");
+      expect(text).toContain("b.example.com");
+      expect(text).toContain("Always denied");
+      expect(text).toContain("Desktop only");
+      expect(wrapper.find('[data-testid="sandbox-rule-allow"]').exists()).toBe(false);
+      expect(listSandboxDestinations).not.toHaveBeenCalled();
+    });
   });
 
   test("on Windows, a workspace on a drive is told it is slower than one inside WSL", async () => {
@@ -235,5 +348,106 @@ describe("WorkspaceSandboxSection", () => {
     await wrapper.get('[data-testid="sandbox-install"]').trigger("click");
     await flushPromises();
     expect(installSandboxPrerequisites).toHaveBeenCalledWith({ distro: "Debian" });
+  });
+
+  describe("reading the Keychain", () => {
+    const mac: SandboxStatus = { ...ready, platform: "darwin" };
+    const checkbox = (wrapper: ReturnType<typeof mountSection>) =>
+      wrapper.get('[data-testid="sandbox-keychain-checkbox"]');
+
+    test("is offered on macOS under isolation, is read-only in its copy, and adds a line to what is not protected", async () => {
+      const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => mac) }, { keychainRead: true });
+      await flushPromises();
+      expect(checkbox(wrapper).attributes("disabled")).toBeUndefined();
+      expect(wrapper.get('[data-testid="sandbox-keychain-option"]').text()).toContain("Read-only");
+      expect(wrapper.get('[data-testid="sandbox-not-protected"]').text()).toContain("Keychain items macOS gives out");
+      await wrapper.setProps({ keychainRead: false } as never);
+      expect(wrapper.get('[data-testid="sandbox-not-protected"]').text()).not.toContain("Keychain");
+    });
+
+    test("is hidden without isolation and for a task or automation", async () => {
+      const api = { getSandboxStatus: vi.fn(async () => mac) };
+      expect(mountSection(api, { enabled: false }).find('[data-testid="sandbox-keychain-option"]').exists()).toBe(
+        false,
+      );
+      expect(mountSection(api, { task: true }).find('[data-testid="sandbox-keychain-option"]').exists()).toBe(false);
+      expect(mountSection(api, { automation: true }).find('[data-testid="sandbox-keychain-option"]').exists()).toBe(
+        false,
+      );
+    });
+
+    test.each([
+      ["linux", "Not available on Linux"],
+      ["win32", "Not available in WSL"],
+    ] as const)("is disabled with its reason on %s", async (platform, reason) => {
+      const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => ({ ...ready, platform })) });
+      await flushPromises();
+      expect(checkbox(wrapper).attributes("disabled")).toBeDefined();
+      expect(wrapper.get('[data-testid="sandbox-keychain-reason"]').text()).toContain(reason);
+    });
+
+    test("is disabled for a remote client, which can only change it at the desktop", async () => {
+      const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => mac) }, { locked: true, keychainRead: true });
+      await flushPromises();
+      expect(checkbox(wrapper).attributes("disabled")).toBeDefined();
+      expect(wrapper.get('[data-testid="sandbox-keychain-option"]').text()).toContain("Desktop only");
+    });
+  });
+});
+
+describe("WorkspaceSandboxSection host commands", () => {
+  beforeEach(() => setActivePinia(createPinia()));
+  const api = { getSandboxStatus: vi.fn(async () => ready) };
+  const command = { name: "admin", program: "/usr/bin/admin", fixedArgs: [], blockedArgs: [] };
+
+  test("is shown only for an isolated workspace, not for a task or automation", async () => {
+    expect(mountSection(api).find('[data-testid="sandbox-host-commands"]').exists()).toBe(true);
+    expect(mountSection(api, { enabled: false }).find('[data-testid="sandbox-host-commands"]').exists()).toBe(false);
+    expect(mountSection(api, { task: true }).find('[data-testid="sandbox-host-commands"]').exists()).toBe(false);
+    expect(mountSection(api, { automation: true }).find('[data-testid="sandbox-host-commands"]').exists()).toBe(false);
+  });
+
+  test("adds, edits and removes rows through the model", async () => {
+    const updates: unknown[] = [];
+    const wrapper = mountSection(api, {
+      hostCommands: [],
+      "onUpdate:hostCommands": (value: unknown) => updates.push(value),
+    });
+    await wrapper.get('[data-testid="sandbox-host-add"]').trigger("click");
+    expect(updates.at(-1)).toEqual([{ name: "", program: "", fixedArgs: [], blockedArgs: [] }]);
+    await wrapper.setProps({ hostCommands: [command] } as never);
+    await wrapper.get('[data-testid="sandbox-host-fixed"]').setValue("a.js\n\nb");
+    expect(updates.at(-1)).toEqual([{ ...command, fixedArgs: ["a.js", "b"] }]);
+    await wrapper.get('[data-testid="sandbox-host-blocked"]').setValue("config show");
+    expect(updates.at(-1)).toEqual([{ ...command, blockedArgs: ["config show"] }]);
+    await wrapper.get('[data-testid="sandbox-host-remove"]').trigger("click");
+    expect(updates.at(-1)).toEqual([]);
+  });
+
+  test("shows the validation error inline", async () => {
+    const wrapper = mountSection(api, { hostCommands: [{ ...command, name: "bash" }] });
+    expect(wrapper.get('[data-testid="sandbox-host-error"]').text()).toContain("cannot be a host command name");
+    await wrapper.setProps({ hostCommands: [{ ...command, program: "node" }] } as never);
+    expect(wrapper.get('[data-testid="sandbox-host-error"]').text()).toContain("script");
+    await wrapper.setProps({ hostCommands: [command] } as never);
+    expect(wrapper.find('[data-testid="sandbox-host-error"]').exists()).toBe(false);
+  });
+
+  test("is read-only with the desktop-only note when locked", async () => {
+    const wrapper = mountSection(api, { locked: true, hostCommands: [command] });
+    const section = wrapper.get('[data-testid="sandbox-host-commands"]');
+    expect(section.text()).toContain("Desktop only — change it in the desktop app.");
+    expect(section.get('[data-testid="sandbox-host-name"]').attributes("disabled")).toBeDefined();
+    expect(section.find('[data-testid="sandbox-host-add"]').exists()).toBe(false);
+    expect(section.find('[data-testid="sandbox-host-remove"]').exists()).toBe(false);
+  });
+
+  test("lists host commands among what isolation does not protect", async () => {
+    const without = mountSection(api, { hostCommands: [] });
+    expect(without.get('[data-testid="sandbox-not-protected"]').text()).not.toContain("Host commands:");
+    const withOne = mountSection(api, { hostCommands: [command] });
+    expect(withOne.get('[data-testid="sandbox-not-protected"]').text()).toContain(
+      "Host commands: they run outside isolation with your full rights.",
+    );
   });
 });

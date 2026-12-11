@@ -8,13 +8,15 @@ import { describeRequestSource, sandboxDestination } from "../lib/sandbox-reques
 import { useAppStore } from "./app.js";
 import { threadId, useNotificationStore } from "./notifications.js";
 
-export type SandboxRequestOutcome = "pending" | "allowed-workspace" | "allowed-once" | "refused" | "expired" | "added";
-export type SandboxRequestChoice = "workspace" | "once" | "deny";
+export type SandboxRequestOutcome =
+  "pending" | "allowed-workspace" | "blocked-workspace" | "allowed-once" | "refused" | "expired" | "added";
+export type SandboxRequestChoice = "workspace" | "once" | "deny" | "block";
 
 export const SANDBOX_OUTCOME_TEXT: Record<Exclude<SandboxRequestOutcome, "pending">, string> = {
   "allowed-workspace": "Allowed for this workspace",
-  "allowed-once": "Allowed once",
-  refused: "Refused",
+  "blocked-workspace": "Always denied for this workspace",
+  "allowed-once": "Allowed until the tab restarts",
+  refused: "Denied until the tab restarts",
   expired: "Refused — no answer in time",
   added: "Added to this workspace's allowed destinations",
 };
@@ -159,16 +161,18 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
       if (record.expiredIds.length >= record.ids.length) finish(record, "expired");
       return;
     }
+    const domain = normalizeSandboxDomain(record.destination);
+    const workspace = useAppStore().payload?.appState?.workspaces?.find((item) => item.id === record.workspaceId);
     if (request.state === "denied") {
-      finish(record, "refused");
+      const blocked =
+        record.choice === "block" || Boolean(domain && workspace?.sandboxBlockedDomains?.includes(domain));
+      finish(record, blocked ? "blocked-workspace" : "refused");
       return;
     }
     if (record.choice) {
       finish(record, record.choice === "workspace" ? "allowed-workspace" : "allowed-once");
       return;
     }
-    const domain = normalizeSandboxDomain(record.destination);
-    const workspace = useAppStore().payload?.appState?.workspaces?.find((item) => item.id === record.workspaceId);
     const remembered = Boolean(domain && workspace?.sandboxAllowedDomains?.includes(domain));
     finish(record, remembered ? "allowed-workspace" : "allowed-once");
   }
@@ -199,7 +203,11 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
     let failure: unknown;
     for (const requestId of [...record.ids]) {
       try {
-        await api.decideSandboxRequest({ requestId, allow: choice !== "deny", remember: choice === "workspace" });
+        await api.decideSandboxRequest({
+          requestId,
+          allow: choice === "workspace" || choice === "once",
+          remember: choice === "workspace" || choice === "block",
+        });
         decided += 1;
       } catch (error) {
         failure ??= error;
@@ -207,7 +215,16 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
     }
     if (decided > 0) {
       if (record.outcome === "pending") {
-        finish(record, choice === "workspace" ? "allowed-workspace" : choice === "once" ? "allowed-once" : "refused");
+        finish(
+          record,
+          choice === "workspace"
+            ? "allowed-workspace"
+            : choice === "once"
+              ? "allowed-once"
+              : choice === "block"
+                ? "blocked-workspace"
+                : "refused",
+        );
       }
       return;
     }
@@ -224,9 +241,9 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
 
   /**
    * After the fact: a refused or expired destination can no longer be answered, but the runtime still remembers it
-   * for the workspace (validated and capped there), so the next attempt is not asked.
+   * for the workspace (validated and capped there), so the next attempt is not asked, or is denied without asking.
    */
-  async function allowForWorkspace(api: Transport, key: string): Promise<void> {
+  async function rememberLater(api: Transport, key: string, allow: boolean): Promise<void> {
     const record = records.value.find(
       (item) => item.key === key && (item.outcome === "refused" || item.outcome === "expired"),
     );
@@ -234,15 +251,18 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
     const decideSandboxRequest = api.decideSandboxRequest;
     record.busy = true;
     const done = await useNotificationStore().runWithToast(
-      "Could not allow the destination",
+      allow ? "Could not allow the destination" : "Could not deny the destination",
       async () => {
-        await decideSandboxRequest({ requestId: record.ids[0]!, allow: true, remember: true });
+        await decideSandboxRequest({ requestId: record.ids[0]!, allow, remember: true });
       },
       { workspaceId: record.workspaceId, workspaceName: record.workspaceName, profileId: record.profileId },
     );
     record.busy = false;
-    if (done) finish(record, "added");
+    if (done) finish(record, allow ? "added" : "blocked-workspace");
   }
 
-  return { records, start, decide, allowForWorkspace, upsert, settle };
+  const allowForWorkspace = (api: Transport, key: string) => rememberLater(api, key, true);
+  const blockForWorkspace = (api: Transport, key: string) => rememberLater(api, key, false);
+
+  return { records, start, decide, allowForWorkspace, blockForWorkspace, upsert, settle };
 });

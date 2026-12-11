@@ -40,7 +40,9 @@ export interface RegistryAudit {
    * Writes the INTENT row for one broker operation before it is dispatched. Returns a function that finishes
    * the same row with the outcome, or null when the intent could not be written: the operation is then refused.
    */
-  beginOperation(subject: BrokerOperationSubject): ((outcome: { status: number; bytes: number }) => void) | null;
+  beginOperation(
+    subject: BrokerOperationSubject,
+  ): ((outcome: { status: number; bytes: number; exitCode?: number | null }) => void) | null;
   /** Opens (or joins) the window for the subject. Returns false when the intent could not be written. */
   begin(subject: RegistryAuditSubject): boolean;
   end(subject: RegistryAuditSubject, outcome: { status: number; bytes: number }): void;
@@ -103,7 +105,12 @@ export function createRegistryAudit(
           durationMs: now() - startedAt,
           errorMessage: failed ? `status ${outcome.status || "error"}` : null,
           summary: `${subject.route} broker: status ${outcome.status || "error"}, ${outcome.bytes} byte(s)`,
-          details: { route: subject.route, status: outcome.status, bytes: outcome.bytes },
+          details: {
+            route: subject.route,
+            status: outcome.status,
+            bytes: outcome.bytes,
+            ...(outcome.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}),
+          },
         });
       };
     },

@@ -1,14 +1,10 @@
-import type { SandboxDeniedRequest } from "../../electron/shared/sandbox.js";
 import { formatWorkspaceDisplayName } from "../../electron/shared/workspace-display.js";
 import type { WorkspaceState } from "../../electron/shared/types/state.js";
 
 const SECOND_LEVEL_LABELS = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "or", "ne"]);
 const LEADING_EMOJI = /^[\p{Extended_Pictographic}️‍\s]+/u;
 
-/** The destination as the allowlist spells it: the port only when it is not the scheme's default. */
-export function sandboxDestination(request: Pick<SandboxDeniedRequest, "host" | "port">): string {
-  return request.port && request.port !== 443 && request.port !== 80 ? `${request.host}:${request.port}` : request.host;
-}
+export { sandboxDestination } from "../../electron/shared/sandbox.js";
 
 /**
  * The part of a host a person recognises the service by. Display emphasis only, never a decision: it has no

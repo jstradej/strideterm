@@ -55,3 +55,23 @@ export function distroOfPaths(windowsPaths: string[]): string | undefined {
   }
   return found;
 }
+
+/**
+ * Inverse of `windowsPathToWsl`: `/mnt/c/work/x` → `C:\work\x`; any other absolute path →
+ * `\\wsl.localhost\<distro>\…`. Null for a relative path, or for a path outside `/mnt/<drive>` when no distro is known.
+ * Dot segments are folded first, so the result cannot point above the path it was given.
+ */
+export function wslPathToWindows(wslPath: string, distro?: string): string | null {
+  if (!wslPath.startsWith("/") || wslPath.includes("\0")) return null;
+  const parts = wslPath.split("/").filter((part) => part.length > 0 && part !== ".");
+  const folded: string[] = [];
+  for (const part of parts) {
+    if (part === "..") folded.pop();
+    else folded.push(part);
+  }
+  if (folded[0] === "mnt" && /^[A-Za-z]$/u.test(folded[1] ?? "")) {
+    return `${folded[1].toUpperCase()}:\\${folded.slice(2).join("\\")}`;
+  }
+  if (!distro) return null;
+  return `\\\\wsl.localhost\\${distro}${folded.length ? `\\${folded.join("\\")}` : "\\"}`;
+}

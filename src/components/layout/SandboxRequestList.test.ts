@@ -67,7 +67,7 @@ describe("SandboxRequestList", () => {
     saveWorkspace.mockClear();
   });
 
-  test("a pending request names who asked, emphasises the registrable domain and has three equal buttons", async () => {
+  test("a pending request names who asked, emphasises the registrable domain and has four equal buttons", async () => {
     const { handlers, wrapper } = await mountList();
     expect(wrapper.text()).toContain("Earlier history");
     handlers.denied!(request());
@@ -79,15 +79,17 @@ describe("SandboxRequestList", () => {
     expect(row.get(".sandbox-request__host").text()).toBe("api.datadoghq.com");
 
     const buttons = row.findAll("button");
-    expect(buttons.map((button) => button.text())).toEqual(["Allow for this workspace", "Allow this time", "Deny"]);
+    expect(buttons.map((button) => button.text())).toEqual(["Always allow", "Allow now", "Deny now", "Always deny"]);
+    expect(row.text()).toContain("“Now” holds until this tab restarts.");
     expect(new Set(buttons.map((button) => button.attributes("class"))).size).toBe(1);
     expect(buttons.some((button) => /primary/u.test(button.attributes("class") || ""))).toBe(false);
   });
 
   test.each([
     ["sandbox-allow-workspace", true, true, "Allowed for this workspace"],
-    ["sandbox-allow-once", true, false, "Allowed once"],
-    ["sandbox-deny", false, false, "Refused"],
+    ["sandbox-allow-once", true, false, "Allowed until the tab restarts"],
+    ["sandbox-deny", false, false, "Denied until the tab restarts"],
+    ["sandbox-deny-workspace", false, true, "Always denied for this workspace"],
   ] as const)(
     "%s sends a payload the real schema accepts and shows the outcome",
     async (testId, allow, remember, text) => {
@@ -121,6 +123,20 @@ describe("SandboxRequestList", () => {
     expect(saveWorkspace).not.toHaveBeenCalled();
     expect(wrapper.get('[data-testid="sandbox-outcome"]').text()).toContain("Added to this workspace");
     expect(wrapper.find('[data-testid="sandbox-allow-later"]').exists()).toBe(false);
+  });
+
+  test("an expired request can also be denied for the workspace afterwards", async () => {
+    const { api, handlers, wrapper } = await mountList();
+    handlers.denied!(request());
+    await flushPromises();
+    handlers.settled!(request({ state: "expired" }));
+    await flushPromises();
+    await wrapper.get('[data-testid="sandbox-deny-later"]').trigger("click");
+    await flushPromises();
+
+    expect(api.decideSandboxRequest).toHaveBeenLastCalledWith({ requestId: "req-1", allow: false, remember: true });
+    expect(wrapper.get('[data-testid="sandbox-outcome"]').text()).toBe("Always denied for this workspace");
+    expect(wrapper.find('[data-testid="sandbox-deny-later"]').exists()).toBe(false);
   });
 
   test("a failed answer is an error toast and the buttons stay", async () => {

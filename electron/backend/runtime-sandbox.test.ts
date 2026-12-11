@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -27,7 +27,13 @@ interface FakeState {
     profileId: string;
     cwd: string;
     sandboxAllowedDomains?: string[];
+    sandboxBlockedDomains?: string[];
     sandboxEnabled?: boolean;
+    sandboxHostCommands?: Array<{ name: string; program: string; fixedArgs: string[]; blockedArgs: string[] }>;
+    kind?: string;
+    task?: { parentWorkspaceId: string };
+    review?: { parentWorkspaceId: string };
+    quickfix?: { parentWorkspaceId: string };
   }>;
   settings: { integrations: { registry?: { connections: RegistryConnection[] } } };
 }
@@ -199,6 +205,9 @@ describe("runtime sandbox", () => {
       writeFileSync(files, `${JSON.stringify({ id, host, port, at: Date.now() })}\n`, { flag: "a" });
       sandbox.service.pollDenials();
     }
+    function decisionFile(id: string): string {
+      return path.join(path.dirname(sessionFiles()), "decisions", `${id}.json`);
+    }
     function sessionFiles(): string {
       const base = (sandbox.service as unknown as { options: { dataDir: string } }).options.dataDir;
       return path.join(base, "sandbox", "sessions", "w1_p1", "denials.jsonl");
@@ -233,13 +242,60 @@ describe("runtime sandbox", () => {
       );
     });
 
-    it("allows once without touching the workspace's list, and denying remembers nothing", async () => {
+    it("answers for this session only without touching the workspace's lists", async () => {
       await startSession();
       raise("d4", "once.example.org");
       await sandbox.decide({ requestId: "d4", allow: true });
       raise("d5", "no.example.org");
-      await sandbox.decide({ requestId: "d5", allow: false, remember: true });
+      await sandbox.decide({ requestId: "d5", allow: false });
       expect(state.workspaces[0].sandboxAllowedDomains ?? []).toEqual([]);
+      expect(state.workspaces[0].sandboxBlockedDomains ?? []).toEqual([]);
+    });
+
+    it("denies for the workspace: the destination joins the blocked list and the tab is refused", async () => {
+      state.workspaces[0].sandboxAllowedDomains = ["keep.example.org"];
+      await startSession();
+      raise("d5", "no.example.org", 8443);
+      expect(await sandbox.decide({ requestId: "d5", allow: false, remember: true })).toEqual({
+        ok: true,
+        remembered: "no.example.org:8443",
+      });
+      expect(state.workspaces[0].sandboxBlockedDomains).toEqual(["no.example.org:8443"]);
+      expect(state.workspaces[0].sandboxAllowedDomains).toEqual(["keep.example.org"]);
+      expect(readFileSync(decisionFile("d5"), "utf8")).toBe(JSON.stringify({ allow: false }));
+      expect(broadcasts).toBe(1);
+    });
+
+    it("moves a destination from the blocked to the allowed list when the user allows it for the workspace", async () => {
+      state.workspaces[0].sandboxBlockedDomains = ["a.example.org", "b.example.org"];
+      await startSession();
+      raise("d1", "a.example.org");
+      // A blocked destination is never asked about, so ask the way a late answer does: after the fact.
+      expect(sandbox.listPending()).toHaveLength(0);
+      await sandbox.setDestinationRule({ workspaceId: "w1", destination: "a.example.org", rule: "allow" });
+      expect(state.workspaces[0].sandboxAllowedDomains).toEqual(["a.example.org"]);
+      expect(state.workspaces[0].sandboxBlockedDomains).toEqual(["b.example.org"]);
+    });
+
+    it("refuses a blocked destination at once, without a notification, and still counts the attempt", async () => {
+      state.workspaces[0].sandboxBlockedDomains = ["*.blocked.example.org"];
+      await startSession();
+      raise("b1", "api.blocked.example.org");
+      raise("b2", "api.blocked.example.org");
+      expect(events).toEqual([]);
+      expect(sandbox.listPending()).toHaveLength(0);
+      expect(readFileSync(decisionFile("b1"), "utf8")).toBe(JSON.stringify({ allow: false }));
+      expect(sandbox.listDestinations({ workspaceId: "w1" })).toEqual([
+        expect.objectContaining({ destination: "*.blocked.example.org", rule: "block", count: 2, pending: false }),
+      ]);
+    });
+
+    it("checks the allowed list before the blocked one", async () => {
+      state.workspaces[0].sandboxAllowedDomains = ["both.example.org"];
+      state.workspaces[0].sandboxBlockedDomains = ["both.example.org"];
+      await startSession();
+      raise("c1", "both.example.org");
+      expect(readFileSync(decisionFile("c1"), "utf8")).toBe(JSON.stringify({ allow: true }));
     });
 
     it("will not remember an IP address, and leaves the request waiting", async () => {
@@ -265,6 +321,258 @@ describe("runtime sandbox", () => {
         late: true,
       });
       expect(state.workspaces[0].sandboxAllowedDomains).toEqual(["late.example.org"]);
+    });
+
+    it("can also deny a refused destination afterwards, for the workspace", async () => {
+      await startSession();
+      raise("d8", "late.example.org");
+      await sandbox.decide({ requestId: "d8", allow: false });
+      expect(await sandbox.decide({ requestId: "d8", allow: false, remember: true })).toEqual({
+        ok: true,
+        remembered: "late.example.org",
+        late: true,
+      });
+      expect(state.workspaces[0].sandboxBlockedDomains).toEqual(["late.example.org"]);
+      expect(state.workspaces[0].sandboxAllowedDomains ?? []).toEqual([]);
+    });
+
+    describe("rules and the list of destinations", () => {
+      it("lists the allowed and blocked entries with an unknown count, and what tabs asked about with theirs", async () => {
+        state.workspaces[0].sandboxAllowedDomains = ["ok.example.org"];
+        state.workspaces[0].sandboxBlockedDomains = ["no.example.org"];
+        await startSession();
+        raise("a1", "ask.example.org");
+        raise("a2", "ask.example.org");
+        const list = sandbox.listDestinations({ workspaceId: "w1" });
+        expect(list[0]).toMatchObject({ destination: "ask.example.org", rule: "ask", count: 2, pending: true });
+        expect(typeof list[0]!.lastAt).toBe("number");
+        expect(list.slice(1)).toEqual([
+          { destination: "no.example.org", rule: "block", count: null, lastAt: null, pending: false },
+          { destination: "ok.example.org", rule: "allow", count: null, lastAt: null, pending: false },
+        ]);
+      });
+
+      it("folds a host a wildcard entry covers into that entry, and counts the attempts after an answer", async () => {
+        state.workspaces[0].sandboxAllowedDomains = ["*.ok.example.org"];
+        await startSession();
+        raise("w1a", "x.ok.example.org");
+        raise("p1", "once.example.org");
+        await sandbox.decide({ requestId: "p1", allow: true });
+        const list = sandbox.listDestinations({ workspaceId: "w1" });
+        expect(list).toHaveLength(2);
+        expect(list).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ destination: "once.example.org", rule: "ask", count: 1, pending: false }),
+            expect.objectContaining({ destination: "*.ok.example.org", rule: "allow", count: 1 }),
+          ]),
+        );
+      });
+
+      it("rejects an unknown workspace", () => {
+        expect(() => sandbox.listDestinations({ workspaceId: "nope" })).toThrow(/no longer exists/);
+      });
+
+      it("keeps the two lists exclusive in both directions and clears both for ask", async () => {
+        const rule = (destination: string, r: "allow" | "block" | "ask") =>
+          sandbox.setDestinationRule({ workspaceId: "w1", destination, rule: r });
+        await rule("Api.Example.org", "allow");
+        expect(state.workspaces[0].sandboxAllowedDomains).toEqual(["api.example.org"]);
+        await rule("api.example.org", "block");
+        expect(state.workspaces[0].sandboxAllowedDomains).toEqual([]);
+        expect(state.workspaces[0].sandboxBlockedDomains).toEqual(["api.example.org"]);
+        await rule("api.example.org", "allow");
+        expect(state.workspaces[0].sandboxBlockedDomains).toEqual([]);
+        expect(state.workspaces[0].sandboxAllowedDomains).toEqual(["api.example.org"]);
+        await rule("api.example.org", "ask");
+        expect(state.workspaces[0].sandboxAllowedDomains).toEqual([]);
+        expect(state.workspaces[0].sandboxBlockedDomains).toEqual([]);
+        expect(broadcasts).toBe(4);
+      });
+
+      it("refuses anything but a named host, and a full list, with an error the user can read", async () => {
+        for (const destination of ["10.0.0.7", "*", "not a host"]) {
+          await expect(sandbox.setDestinationRule({ workspaceId: "w1", destination, rule: "block" })).rejects.toThrow(
+            /named host/,
+          );
+        }
+        state.workspaces[0].sandboxBlockedDomains = Array.from({ length: 100 }, (_, i) => `h${i}.example.org`);
+        await expect(
+          sandbox.setDestinationRule({ workspaceId: "w1", destination: "new.example.org", rule: "block" }),
+        ).rejects.toThrow(/at most 100/);
+        // Moving an entry that is already on the full list is not growing it.
+        await sandbox.setDestinationRule({ workspaceId: "w1", destination: "h1.example.org", rule: "block" });
+        expect(state.workspaces[0].sandboxBlockedDomains).toHaveLength(100);
+        await expect(
+          sandbox.setDestinationRule({ workspaceId: "nope", destination: "a.example.org", rule: "allow" }),
+        ).rejects.toThrow(/no longer exists/);
+      });
+
+      it("answers the tabs that wait on the destination to match the rule, and leaves them waiting for ask", async () => {
+        await startSession();
+        raise("s1", "go.example.org");
+        raise("s2", "stop.example.org");
+        raise("s3", "other.example.org");
+        await sandbox.setDestinationRule({ workspaceId: "w1", destination: "other.example.org", rule: "ask" });
+        expect(sandbox.listPending()).toHaveLength(3);
+        await sandbox.setDestinationRule({ workspaceId: "w1", destination: "go.example.org", rule: "allow" });
+        await sandbox.setDestinationRule({ workspaceId: "w1", destination: "stop.example.org", rule: "block" });
+        expect(readFileSync(decisionFile("s1"), "utf8")).toBe(JSON.stringify({ allow: true }));
+        expect(readFileSync(decisionFile("s2"), "utf8")).toBe(JSON.stringify({ allow: false }));
+        expect(sandbox.listPending().map((request) => request.id)).toEqual(["s3"]);
+      });
+
+      it("applies a rule to the isolated tasks below the workspace, without overwriting their own entries", async () => {
+        state.workspaces.push(
+          {
+            id: "t1",
+            profileId: "p1",
+            cwd: "/x",
+            sandboxEnabled: true,
+            kind: "task",
+            task: { parentWorkspaceId: "w1" },
+            sandboxAllowedDomains: ["own.example.org"],
+          },
+          { id: "other", profileId: "p1", cwd: "/x", sandboxEnabled: true },
+        );
+        await sandbox.setDestinationRule({ workspaceId: "w1", destination: "a.example.org", rule: "block" });
+        expect(state.workspaces[1].sandboxBlockedDomains).toEqual(["a.example.org"]);
+        expect(state.workspaces[1].sandboxAllowedDomains).toEqual(["own.example.org"]);
+        expect(state.workspaces[2].sandboxBlockedDomains).toBeUndefined();
+      });
+
+      it("refuses an always-deny under an allowed wildcard, and a pending request stays open for another answer", async () => {
+        await startSession();
+        raise("w1", "api.example.org");
+        state.workspaces[0].sandboxAllowedDomains = ["*.example.org"];
+        await expect(sandbox.decide({ requestId: "w1", allow: false, remember: true })).rejects.toThrow(
+          '"api.example.org" is allowed by "*.example.org". Remove that rule first, or deny it only for now.',
+        );
+        expect(sandbox.service.getRequest("w1")?.state).toBe("pending");
+        expect(state.workspaces[0].sandboxBlockedDomains).toBeUndefined();
+        await expect(
+          sandbox.setDestinationRule({ workspaceId: "w1", destination: "api.example.org", rule: "block" }),
+        ).rejects.toThrow(/is allowed by "\*\.example\.org"/u);
+        // Deny for now still works, and so does a block the wildcard does not cover.
+        expect(await sandbox.decide({ requestId: "w1", allow: false })).toEqual({ ok: true, remembered: "" });
+        await sandbox.setDestinationRule({ workspaceId: "w1", destination: "other.test.org", rule: "block" });
+        expect(state.workspaces[0].sandboxBlockedDomains).toEqual(["other.test.org"]);
+      });
+
+      it("walks review and new-branch workspaces too, but only those of the same profile", async () => {
+        state.workspaces.push(
+          {
+            id: "rev",
+            profileId: "p1",
+            cwd: "/x",
+            sandboxEnabled: true,
+            review: { parentWorkspaceId: "w1" },
+          },
+          {
+            id: "rev-child",
+            profileId: "p1",
+            cwd: "/x",
+            sandboxEnabled: true,
+            kind: "task",
+            task: { parentWorkspaceId: "rev" },
+          },
+          {
+            id: "foreign",
+            profileId: "p2",
+            cwd: "/x",
+            sandboxEnabled: true,
+            kind: "task",
+            task: { parentWorkspaceId: "w1" },
+          },
+          {
+            id: "foreign-child",
+            profileId: "p1",
+            cwd: "/x",
+            sandboxEnabled: true,
+            quickfix: { parentWorkspaceId: "foreign" },
+          },
+        );
+        await sandbox.setDestinationRule({ workspaceId: "w1", destination: "a.example.org", rule: "block" });
+        const blocked = (id: string) => state.workspaces.find((item) => item.id === id)!.sandboxBlockedDomains;
+        expect(blocked("rev")).toEqual(["a.example.org"]);
+        expect(blocked("rev-child")).toEqual(["a.example.org"]);
+        expect(blocked("foreign")).toBeUndefined();
+        expect(blocked("foreign-child")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("host commands through the gateway", () => {
+    const onPosix = process.platform === "win32" ? it.skip : it;
+    const callHostExec = async (capability: string, port: number, body: unknown) => {
+      const response = await fetch(`http://127.0.0.1:${port}/broker/${capability}/host-exec`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      const text = await response.text();
+      return {
+        status: response.status,
+        frames: text
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line)),
+      };
+    };
+    const open = async () => {
+      state.workspaces[0].sandboxHostCommands = [
+        { name: "say", program: "/bin/echo", fixedArgs: ["hi"], blockedArgs: ["boom"] },
+        { name: "nap", program: "/bin/sleep", fixedArgs: ["30"], blockedArgs: [] },
+      ];
+      const capability = sandbox.gateway.registerSession({
+        sessionId: "w1:p1",
+        profileId: "p1",
+        workspaceId: "w1",
+        brokers: {},
+      });
+      const port = await sandbox.gateway.listenTcp("127.0.0.1");
+      return { capability, port, cwd: state.workspaces[0].cwd };
+    };
+
+    onPosix("runs a listed command on the host with its fixed arguments and streams what it prints", async () => {
+      const { capability, port, cwd } = await open();
+      const { status, frames } = await callHostExec(capability, port, { name: "say", args: ["there"], cwd });
+      expect(status).toBe(200);
+      const out = frames
+        .filter((frame) => "o" in frame)
+        .map((frame) => Buffer.from(frame.o, "base64").toString())
+        .join("");
+      expect(out).toBe("hi there\n");
+      expect(frames.at(-1)).toEqual({ exit: 0 });
+    });
+
+    onPosix(
+      "refuses what the workspace did not list, blocked arguments, and a folder outside the workspace",
+      async () => {
+        const { capability, port, cwd } = await open();
+        expect((await callHostExec(capability, port, { name: "nope", args: [], cwd })).frames[0].error).toMatch(
+          /not a host command/u,
+        );
+        expect((await callHostExec(capability, port, { name: "say", args: ["boom"], cwd })).frames[0].error).toMatch(
+          /blocked/u,
+        );
+        expect(
+          (await callHostExec(capability, port, { name: "say", args: [], cwd: os.tmpdir() })).frames[0].error,
+        ).toMatch(/not inside/u);
+        state.workspaces[0].sandboxEnabled = false;
+        expect((await callHostExec(capability, port, { name: "say", args: [], cwd })).frames[0].error).toMatch(
+          /not isolated/u,
+        );
+      },
+    );
+
+    onPosix("stops a running command when its session is released", async () => {
+      const { capability, port, cwd } = await open();
+      const pending = callHostExec(capability, port, { name: "nap", args: [], cwd });
+      await vi.waitFor(() => expect(sandbox.hostCommands.activeCount("w1:p1")).toBe(1));
+      sandbox.service.release("w1:p1");
+      const { frames } = await pending;
+      expect(frames.at(-1).error).toMatch(/stopped/u);
+      expect(sandbox.hostCommands.activeCount("w1:p1")).toBe(0);
     });
   });
 

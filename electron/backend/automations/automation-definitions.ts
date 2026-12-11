@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { automationStateSchema, MAX_AUTOMATIONS_PER_WORKSPACE, type AutomationState } from "../../shared/automation.js";
 import { REVIEW_WORKSPACE_KINDS, reviewProviderInfo } from "../../shared/review-providers.js";
 import type { AppState, WorkspaceState } from "../../shared/types/state.js";
+import { cloneSandboxHostCommands } from "../../shared/sandbox.js";
 import { normalizeWorkspace } from "../default-state.js";
 import { insertWorkspace } from "../workspace-order.js";
 import { getProvider } from "../providers/provider-registry.js";
@@ -185,6 +186,9 @@ export class AutomationDefinitions {
         internalMcpEnabled: false,
         sandboxEnabled: parent.sandboxEnabled === true || isolated,
         sandboxAllowedDomains: parent.sandboxAllowedDomains ?? [],
+        sandboxBlockedDomains: parent.sandboxBlockedDomains ?? [],
+        sandboxKeychainRead: parent.sandboxKeychainRead === true,
+        sandboxHostCommands: cloneSandboxHostCommands(parent.sandboxHostCommands),
       });
       insertWorkspace(state.workspaces, workspace, parentWorkspaceId);
     });
@@ -265,6 +269,9 @@ export class AutomationDefinitions {
               continue;
             child.sandboxEnabled = true;
             child.sandboxAllowedDomains = [...(workspace.sandboxAllowedDomains || [])];
+            child.sandboxBlockedDomains = [...(workspace.sandboxBlockedDomains || [])];
+            child.sandboxKeychainRead = workspace.sandboxKeychainRead === true;
+            child.sandboxHostCommands = cloneSandboxHostCommands(workspace.sandboxHostCommands);
             isolated.add(child.id);
             changed = true;
           }

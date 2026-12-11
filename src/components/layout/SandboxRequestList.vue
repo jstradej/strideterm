@@ -24,7 +24,7 @@
             :disabled="record.busy"
             @click.stop="store.decide(api!, record.key, 'workspace')"
           >
-            Allow for this workspace
+            Always allow
           </button>
           <button
             type="button"
@@ -33,7 +33,7 @@
             :disabled="record.busy"
             @click.stop="store.decide(api!, record.key, 'once')"
           >
-            Allow this time
+            Allow now
           </button>
           <button
             type="button"
@@ -42,9 +42,19 @@
             :disabled="record.busy"
             @click.stop="store.decide(api!, record.key, 'deny')"
           >
-            Deny
+            Deny now
+          </button>
+          <button
+            type="button"
+            class="quick-action"
+            data-testid="sandbox-deny-workspace"
+            :disabled="record.busy"
+            @click.stop="store.decide(api!, record.key, 'block')"
+          >
+            Always deny
           </button>
         </div>
+        <p class="sandbox-request__hint">“Now” holds until this tab restarts.</p>
       </template>
       <template v-else>
         <p class="sandbox-request__outcome" data-testid="sandbox-outcome">{{ SANDBOX_OUTCOME_TEXT[record.outcome] }}</p>
@@ -59,7 +69,16 @@
             :disabled="record.busy"
             @click.stop="store.allowForWorkspace(api!, record.key)"
           >
-            Allow for this workspace
+            Always allow
+          </button>
+          <button
+            type="button"
+            class="quick-action"
+            data-testid="sandbox-deny-later"
+            :disabled="record.busy"
+            @click.stop="store.blockForWorkspace(api!, record.key)"
+          >
+            Always deny
           </button>
         </div>
       </template>

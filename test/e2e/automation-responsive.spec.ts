@@ -436,8 +436,8 @@ test.describe("Automation dashboard responsive layout", () => {
       }));
       expect(requestSize.scroll).toBeLessThanOrEqual(requestSize.client + 1);
       expect(requestSize.right).toBeLessThanOrEqual(viewport.width);
-      await request.getByRole("button", { name: "Deny", exact: true }).scrollIntoViewIfNeeded();
-      await expect(request.getByRole("button", { name: "Deny", exact: true })).toBeInViewport({ ratio: 1 });
+      await request.getByRole("button", { name: "Deny now", exact: true }).scrollIntoViewIfNeeded();
+      await expect(request.getByRole("button", { name: "Deny now", exact: true })).toBeInViewport({ ratio: 1 });
       const toastClose = page.locator(".notification-toast__close");
       if (await toastClose.isVisible()) await toastClose.click();
       await expect(page.locator(".notification-toast")).toBeHidden();

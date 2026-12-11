@@ -72,6 +72,8 @@ import type { ReviewWorkspaceKind } from "../electron/shared/review-providers.js
 import type {
   SandboxDecisionPayload,
   SandboxDecisionResult,
+  SandboxDestinationEntry,
+  SandboxDestinationRuleRequest,
   SandboxDeniedRequest,
   SandboxInstallResult,
   SandboxStatus,
@@ -519,6 +521,8 @@ export interface Transport extends Partial<
   installSandboxPrerequisites?: (payload?: { distro?: string }) => Promise<SandboxInstallResult>;
   listSandboxRequests?: () => Promise<SandboxDeniedRequest[]>;
   decideSandboxRequest?: (payload: SandboxDecisionPayload) => Promise<SandboxDecisionResult>;
+  listSandboxDestinations?: (payload: { workspaceId: string }) => Promise<SandboxDestinationEntry[]>;
+  setSandboxDestinationRule?: (payload: SandboxDestinationRuleRequest) => Promise<{ ok: boolean }>;
   saveRegistryConnection?: (payload: RegistrySavePayload) => Promise<{ ok: boolean }>;
   deleteRegistryConnection?: (connectionId: string) => Promise<{ ok: boolean }>;
   testRegistryConnection?: (payload: { connectionId: string; probePath?: string }) => Promise<RegistryTestResult>;

@@ -32,14 +32,115 @@
       </span>
     </label>
 
-    <component
-      :is="compact ? 'details' : 'div'"
-      v-if="enabled"
-      class="sandbox-section__details"
-      :class="{ 'sandbox-section__details--compact': compact }"
-      :open="compact && status?.ready === false"
-    >
-      <summary v-if="compact" class="sandbox-section__summary">
+    <div v-if="showHostCommands" class="sandbox-section__hosts" data-testid="sandbox-host-commands">
+      <strong>Host commands</strong>
+      <p class="sandbox-section__muted">
+        The recommended way to use a tool that keeps its own passwords. Commands listed here run outside isolation, on
+        this machine, with your full rights and your environment (your keychain and sign-ins included). The agent calls
+        them by name and gets only what they print, so passwords stay out of the sandbox. Anything the command can do,
+        the agent can make it do: a shell or another launcher (env, sudo, cmd, xargs…) is refused, and an interpreter
+        (node, python…) needs the absolute path of an existing script as its first fixed argument. Blocked arguments are
+        a convenience, not a security boundary. Tasks and automations of this workspace get the same commands. Agent
+        tabs pick changes up when they restart.
+        <template v-if="locked"> Desktop only — change it in the desktop app.</template>
+      </p>
+      <div
+        v-for="(command, index) in hostCommands"
+        :key="index"
+        class="sandbox-section__host"
+        data-testid="sandbox-host-row"
+      >
+        <label>
+          <span>Name</span>
+          <input
+            type="text"
+            :value="command.name"
+            :disabled="locked"
+            placeholder="what the agent types"
+            data-testid="sandbox-host-name"
+            @input="updateHostCommand(index, { name: ($event.target as HTMLInputElement).value.trim() })"
+          />
+        </label>
+        <label>
+          <span>Program</span>
+          <input
+            type="text"
+            :value="command.program"
+            :disabled="locked"
+            placeholder="absolute path, or a name on your PATH"
+            data-testid="sandbox-host-program"
+            @input="updateHostCommand(index, { program: ($event.target as HTMLInputElement).value })"
+          />
+        </label>
+        <label>
+          <span>Fixed arguments</span>
+          <textarea
+            rows="2"
+            :value="lineText(index, 'fixed', command.fixedArgs)"
+            :disabled="locked"
+            placeholder="one per line, placed before the agent's"
+            data-testid="sandbox-host-fixed"
+            @input="editLines(index, 'fixed', ($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+        <label>
+          <span>Blocked arguments</span>
+          <textarea
+            rows="2"
+            :value="lineText(index, 'blocked', command.blockedArgs)"
+            :disabled="locked"
+            placeholder="one per line, e.g. secret"
+            data-testid="sandbox-host-blocked"
+            @input="editLines(index, 'blocked', ($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+        <button
+          v-if="!locked"
+          type="button"
+          class="button button--ghost button--small"
+          data-testid="sandbox-host-remove"
+          @click="removeHostCommand(index)"
+        >
+          Remove
+        </button>
+      </div>
+      <p v-if="hostCommandError" class="sandbox-section__error" role="alert" data-testid="sandbox-host-error">
+        {{ hostCommandError }}
+      </p>
+      <button
+        v-if="!locked"
+        type="button"
+        class="button button--ghost button--small"
+        data-testid="sandbox-host-add"
+        :disabled="hostCommands.length >= SANDBOX_MAX_HOST_COMMANDS"
+        @click="addHostCommand"
+      >
+        Add host command
+      </button>
+    </div>
+
+    <label v-if="enabled && !task && !automation" class="sandbox-option" data-testid="sandbox-keychain-option">
+      <input
+        v-model="keychainRead"
+        type="checkbox"
+        data-testid="sandbox-keychain-checkbox"
+        :disabled="locked || !keychainSupported"
+      />
+      Let isolated agents read the Keychain (fallback)
+      <span class="sandbox-hint">
+        Only for a tool that keeps its passwords in the macOS Keychain and cannot run as a host command. Agents in this
+        workspace can then read every Keychain item macOS hands out without asking: items saved by Node.js tools and the
+        agent's own sign-in included; macOS asks you about the rest. Read-only: saving a new password from inside
+        isolation does not work. Agent tabs that are already open pick it up when they restart.
+        <template v-if="locked"> Desktop only — change it in the desktop app.</template>
+        <span v-else-if="keychainUnsupportedReason" data-testid="sandbox-keychain-reason">
+          {{ keychainUnsupportedReason }}
+        </span>
+      </span>
+    </label>
+
+    <details v-if="enabled" class="sandbox-section__details" :open="status?.ready === false">
+      <summary class="sandbox-section__summary">
         Isolation details
         <span
           class="sandbox-section__readiness"
@@ -51,7 +152,7 @@
       <div class="sandbox-section__not-protected" data-testid="sandbox-not-protected">
         <strong>Not protected by isolation</strong>
         <ul>
-          <li v-for="line in SANDBOX_NOT_PROTECTED" :key="line">{{ line }}</li>
+          <li v-for="line in notProtected" :key="line">{{ line }}</li>
         </ul>
       </div>
 
@@ -129,34 +230,72 @@
           </button>
         </template>
       </div>
+    </details>
 
-      <div v-if="allowedDomains.length" class="sandbox-section__domains" data-testid="sandbox-domains">
-        <strong>Destinations allowed for this workspace</strong>
-        <ul>
-          <li v-for="domain in allowedDomains" :key="domain">
-            <code>{{ domain }}</code>
+    <div v-if="enabled && workspaceId" class="sandbox-section__domains" data-testid="sandbox-domains">
+      <strong>Network destinations</strong>
+      <p class="sandbox-section__muted">
+        Changes apply immediately, without Save. A tab that has already been answered about a host keeps that answer
+        until it restarts; removing an always-allowed host takes effect when agent tabs restart.
+        <template v-if="locked"> Desktop only — change the rules in the desktop app.</template>
+      </p>
+      <p v-if="!destinations.length" class="sandbox-section__muted" data-testid="sandbox-domains-empty">
+        <template v-if="locked">No destination has a rule yet.</template>
+        <template v-else>
+          No destinations yet. When an isolated tab tries to reach a host that has no rule, you are asked, and it
+          appears here.
+        </template>
+      </p>
+      <ul v-else>
+        <li v-for="entry in destinations" :key="entry.destination" data-testid="sandbox-destination-row">
+          <code>{{ entry.destination }}</code>
+          <span class="sandbox-section__rule">{{ RULE_LABEL[entry.rule] }}</span>
+          <small v-if="entry.count !== null">{{ entry.count }}× since start</small>
+          <small v-if="entry.pending">waiting for your answer</small>
+          <span v-if="!locked" class="sandbox-section__rule-buttons" role="group">
             <button
-              v-if="!locked"
+              v-for="option in RULE_OPTIONS"
+              :key="option.rule"
               type="button"
               class="button button--ghost button--small"
-              :aria-label="`Remove ${domain}`"
-              @click="removeDomain(domain)"
+              :data-testid="`sandbox-rule-${option.rule}`"
+              :aria-label="`${option.label}: ${entry.destination}`"
+              :disabled="entry.rule === option.rule || ruleBusy"
+              @click="setRule(entry, option.rule)"
             >
-              Remove
+              {{ option.label }}
             </button>
-          </li>
-        </ul>
-      </div>
-    </component>
+          </span>
+        </li>
+      </ul>
+    </div>
+    <p
+      v-else-if="enabled && !task && !automation"
+      class="sandbox-section__muted sandbox-section__domains"
+      data-testid="sandbox-domains-later"
+    >
+      Rules for network destinations can be set once the workspace exists.
+    </p>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { apiKey } from "../../types/keys.js";
+import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import type { Transport } from "../../transport.js";
-import { SANDBOX_NOT_PROTECTED, type SandboxStatus } from "../../../electron/shared/sandbox.js";
+import {
+  SANDBOX_HOST_COMMANDS_NOT_PROTECTED,
+  SANDBOX_MAX_HOST_COMMANDS,
+  SANDBOX_NOT_PROTECTED,
+  isBlankSandboxHostCommand,
+  validateSandboxHostCommands,
+  type SandboxHostCommand,
+  type SandboxDestinationEntry,
+  type SandboxDestinationRule,
+  type SandboxStatus,
+} from "../../../electron/shared/sandbox.js";
 import { windowsPathToWsl } from "../../../electron/shared/wsl-paths.js";
 import { pickPath } from "../../lib/pick-path.js";
 
@@ -167,14 +306,26 @@ const props = defineProps<{
   task?: boolean;
   /** Uses automation-specific copy for single agents and Worker + Judge runs. */
   automation?: boolean;
-  /** Keeps machine diagnostics in a disclosure, expanded when setup is required. */
-  compact?: boolean;
+  /** The workspace whose network destinations are listed; absent while it is being created. */
+  workspaceId?: string;
   /** The switch is on and cannot be turned off. */
   forced?: boolean;
 }>();
 const emit = defineEmits<{ "update:workspacePath": [path: string] }>();
 const enabled = defineModel<boolean>("enabled", { default: false });
-const allowedDomains = defineModel<string[]>("allowedDomains", { default: () => [] });
+const keychainRead = defineModel<boolean>("keychainRead", { default: false });
+const hostCommands = defineModel<SandboxHostCommand[]>("hostCommands", { default: () => [] });
+
+const RULE_LABEL: Record<SandboxDestinationRule, string> = {
+  allow: "Always allowed",
+  block: "Always denied",
+  ask: "Asks each time",
+};
+const RULE_OPTIONS: Array<{ rule: SandboxDestinationRule; label: string }> = [
+  { rule: "allow", label: "Always allow" },
+  { rule: "block", label: "Always deny" },
+  { rule: "ask", label: "Ask each time" },
+];
 
 const api = inject<Transport>(apiKey);
 const status = ref<SandboxStatus | null>(null);
@@ -182,11 +333,77 @@ const loading = ref(false);
 const installing = ref(false);
 const installLog = ref<string[]>([]);
 const manual = ref<string[]>([]);
+const loadedDestinations = ref<SandboxDestinationEntry[]>([]);
+const ruleBusy = ref(false);
+const appStore = useAppStore();
+
+const storedWorkspace = computed(() =>
+  appStore.payload?.appState?.workspaces?.find((item) => item.id === props.workspaceId),
+);
+// A remote client cannot ask the machine, so it shows the stored lists as they are.
+const storedEntries = computed<SandboxDestinationEntry[]>(() => [
+  ...(storedWorkspace.value?.sandboxAllowedDomains ?? []).map((destination) => entryOf(destination, "allow")),
+  ...(storedWorkspace.value?.sandboxBlockedDomains ?? []).map((destination) => entryOf(destination, "block")),
+]);
+const destinations = computed(() => (props.locked ? storedEntries.value : loadedDestinations.value));
+
+function entryOf(destination: string, rule: SandboxDestinationRule): SandboxDestinationEntry {
+  return { destination, rule, count: null, lastAt: null, pending: false };
+}
 
 // A workspace under \wsl$ names its distro; the checks and the install then run there.
 const mappedPath = computed(() => windowsPathToWsl(props.workspacePath || ""));
 const distroRequest = computed(() => (mappedPath.value?.distro ? { distro: mappedPath.value.distro } : {}));
 const slowDrive = computed(() => status.value?.platform === "win32" && mappedPath.value?.windowsDrive === true);
+
+// Only a native macOS sandbox can reach the Keychain. The status is fetched at the desktop only, so a remote client
+// (locked) never learns the platform and shows the control disabled for being desktop-only.
+const keychainSupported = computed(() => status.value?.platform === "darwin");
+const keychainUnsupportedReason = computed(() => {
+  if (status.value?.platform === "linux")
+    return "Not available on Linux: the Secret Service is reached over D-Bus, which would let agents leave the sandbox.";
+  if (status.value?.platform === "win32")
+    return "Not available in WSL: the Windows Credential Manager cannot be reached from there.";
+  return "";
+});
+const notProtected = computed(() => [
+  ...SANDBOX_NOT_PROTECTED,
+  ...(keychainRead.value && !props.task && !props.automation
+    ? ["Keychain items macOS gives out without asking: this workspace lets agents read the Keychain."]
+    : []),
+  ...(showHostCommands.value && hostCommands.value.length > 0 ? [SANDBOX_HOST_COMMANDS_NOT_PROTECTED] : []),
+]);
+
+const showHostCommands = computed(() => enabled.value && !props.task && !props.automation);
+const hostCommandError = computed(() =>
+  validateSandboxHostCommands(
+    hostCommands.value.filter((item) => !isBlankSandboxHostCommand(item)),
+    status.value?.platform,
+  ),
+);
+// What the user is typing in a line box: a trailing newline is not an argument yet, so the text is kept as typed
+// and the list is derived from it. Cleared for a row when it is removed.
+const typed = ref<Record<string, string>>({});
+const hostLines = (items: string[]) => items.join("\n");
+const splitLines = (text: string) => text.split(/\r?\n/u).filter((line) => line.trim().length > 0);
+const lineText = (index: number, field: "fixed" | "blocked", items: string[]) =>
+  typed.value[`${index}:${field}`] ?? hostLines(items);
+function editLines(index: number, field: "fixed" | "blocked", text: string) {
+  typed.value = { ...typed.value, [`${index}:${field}`]: text };
+  updateHostCommand(index, field === "fixed" ? { fixedArgs: splitLines(text) } : { blockedArgs: splitLines(text) });
+}
+
+function updateHostCommand(index: number, change: Partial<SandboxHostCommand>) {
+  hostCommands.value = hostCommands.value.map((item, at) => (at === index ? { ...item, ...change } : item));
+}
+function addHostCommand() {
+  if (hostCommands.value.length >= SANDBOX_MAX_HOST_COMMANDS) return;
+  hostCommands.value = [...hostCommands.value, { name: "", program: "", fixedArgs: [], blockedArgs: [] }];
+}
+function removeHostCommand(index: number) {
+  typed.value = {};
+  hostCommands.value = hostCommands.value.filter((_, at) => at !== index);
+}
 
 const canInstall = computed(() => status.value?.prerequisites.some((item) => !item.ok && item.installable) === true);
 
@@ -250,12 +467,48 @@ watch(enabled, (on) => {
   if (on && !status.value && !loading.value) void refresh();
 });
 
-function removeDomain(domain: string) {
-  allowedDomains.value = allowedDomains.value.filter((item) => item !== domain);
+let loadToken = 0;
+async function loadDestinations() {
+  if (props.locked || !enabled.value || !props.workspaceId || !api?.listSandboxDestinations) return;
+  const token = (loadToken += 1);
+  try {
+    const list = await api.listSandboxDestinations({ workspaceId: props.workspaceId });
+    if (token === loadToken) loadedDestinations.value = list;
+  } catch (error) {
+    useNotificationStore().showError("Could not load the network destinations", error);
+  }
 }
+
+async function setRule(entry: SandboxDestinationEntry, rule: SandboxDestinationRule) {
+  if (!api?.setSandboxDestinationRule || !props.workspaceId || ruleBusy.value) return;
+  ruleBusy.value = true;
+  try {
+    await api.setSandboxDestinationRule({ workspaceId: props.workspaceId, destination: entry.destination, rule });
+  } catch (error) {
+    useNotificationStore().showError(`Could not change the rule for ${entry.destination}`, error);
+  } finally {
+    ruleBusy.value = false;
+  }
+  await loadDestinations();
+}
+
+// A new question, an answer, or a change of the stored lists (from another window) changes what the list shows.
+const unsubscribe = [
+  api?.onSandboxDenied?.(() => void loadDestinations()),
+  api?.onSandboxDeniedSettled?.(() => void loadDestinations()),
+];
+watch(
+  () => [storedWorkspace.value?.sandboxAllowedDomains, storedWorkspace.value?.sandboxBlockedDomains],
+  () => void loadDestinations(),
+);
+watch([enabled, () => props.workspaceId], () => void loadDestinations());
 
 onMounted(() => {
   if (enabled.value) void refresh();
+  void loadDestinations();
+});
+onBeforeUnmount(() => {
+  for (const off of unsubscribe) off?.();
 });
 </script>
 
@@ -265,10 +518,6 @@ onMounted(() => {
   gap: 8px;
 }
 .sandbox-section__details {
-  display: grid;
-  gap: 8px;
-}
-.sandbox-section__details--compact {
   display: block;
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -285,10 +534,10 @@ onMounted(() => {
 .sandbox-section__readiness--missing {
   color: var(--danger);
 }
-.sandbox-section__details--compact > div {
+.sandbox-section__details > div {
   margin: 12px 0 0;
 }
-.sandbox-section__details--compact .button {
+.sandbox-section__details .button {
   padding: 4px 8px;
   font-size: 12px;
 }
@@ -312,6 +561,28 @@ onMounted(() => {
   text-transform: none;
   letter-spacing: normal;
   color: var(--muted);
+}
+.sandbox-section__hosts {
+  display: grid;
+  gap: 6px;
+  margin-left: 24px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sandbox-section__host {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.sandbox-section__host label {
+  display: grid;
+  gap: 2px;
+}
+.sandbox-section__error {
+  margin: 0;
+  color: var(--danger);
 }
 .sandbox-section__not-protected,
 .sandbox-section__status,
@@ -358,13 +629,25 @@ onMounted(() => {
 }
 .sandbox-section__domains li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.sandbox-section__rule {
+  color: var(--text);
+}
+.sandbox-section__rule-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
 }
 .sandbox-section__domains code {
   overflow-wrap: anywhere;
 }
 .sandbox-section__domains .button {
   flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 12px;
 }
 </style>

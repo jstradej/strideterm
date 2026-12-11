@@ -102,6 +102,8 @@ import {
   registryTestSchema,
   credentialRemoveSchema,
   sandboxDecisionSchema,
+  sandboxDestinationRuleSchema,
+  sandboxDestinationsRequestSchema,
   sandboxInstallRequestSchema,
   sandboxStatusRequestSchema,
   jiraOwnIssuesQuerySchema,
@@ -1152,6 +1154,12 @@ export function registerIpc(
   handle("sandbox:requests", async () => runtime.sandboxListPending());
   handle("sandbox:decide", async (_event, payload) =>
     runtime.sandboxDecide(validateIpc(sandboxDecisionSchema, payload, "sandbox:decide")),
+  );
+  handle("sandbox:destinations", async (_event, payload) =>
+    runtime.sandboxListDestinations(validateIpc(sandboxDestinationsRequestSchema, payload, "sandbox:destinations")),
+  );
+  handle("sandbox:destination-rule", async (_event, payload) =>
+    runtime.sandboxSetDestinationRule(validateIpc(sandboxDestinationRuleSchema, payload, "sandbox:destination-rule")),
   );
   handle("registry:save", async (event, payload) =>
     runtime.registrySave(

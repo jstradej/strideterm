@@ -2,6 +2,14 @@
 import { PROGRAM_MODES_OFF } from "../shared/terminal-modes.js";
 import { AUTOMATION_RUN_FINISHED_CHANNEL } from "../shared/automation-events-channel.js";
 import { SANDBOX_DENIED_CHANNEL, SANDBOX_DENIED_SETTLED_CHANNEL } from "../shared/sandbox-events.js";
+import {
+  SANDBOX_MAX_WORKSPACE_DOMAINS,
+  cloneSandboxHostCommands,
+  normalizeSandboxHostCommands,
+  sandboxDescendants,
+  validateSandboxHostCommands,
+} from "../shared/sandbox.js";
+import { hostCommandsScriptProblem } from "./sandbox/host-commands.js";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -6354,6 +6362,7 @@ export async function createRuntime({
               task.jiraMcpEnabled = parent.jiraMcpEnabled === true;
               task.githubMcpEnabled = parent.githubMcpEnabled === true;
               task.sandboxEnabled = true;
+              task.sandboxHostCommands = cloneSandboxHostCommands(parent.sandboxHostCommands);
             });
             sessions.syncWithState(getState());
             reusedAutomationTasks.add(prior.id);
@@ -15327,6 +15336,22 @@ export async function createRuntime({
         }
       }
 
+      // Host commands are configuration edited in the dialog, so a bad entry is refused here with a sentence the
+      // dialog shows. A remote viewer's copy is never used, and a task or automation takes its parent's list below.
+      // Only an isolated workspace uses them: with isolation off the list is hidden, and an invalid entry is dropped
+      // by normalization instead of blocking the save.
+      if (
+        !parseRemoteViewerId(windowId) &&
+        workspace?.kind !== "task" &&
+        workspace?.kind !== "automation" &&
+        workspace?.sandboxEnabled === true
+      ) {
+        const problem =
+          validateSandboxHostCommands(workspace?.sandboxHostCommands, process.platform) ??
+          hostCommandsScriptProblem(normalizeSandboxHostCommands(workspace?.sandboxHostCommands), process.platform);
+        if (problem) throw new Error(problem);
+      }
+
       // Ensure the working directory exists (create if needed)
       if (workspace.cwd && workspace.kind !== "docker") {
         await mkdir(workspace.cwd, { recursive: true }).catch(() => {});
@@ -15346,6 +15371,22 @@ export async function createRuntime({
         const normalized = normalizeWorkspace(workspace);
         const storedWorkspace = draft.workspaces.find((item) => item.id === normalized.id);
         const storedKind = storedWorkspace?.kind;
+        // The destination rules change only through their own handlers: a saved copy of the workspace, from the
+        // desktop too, is older than the last answer to a sandbox and must not write it back.
+        if (storedWorkspace) {
+          normalized.sandboxAllowedDomains = [...(storedWorkspace.sandboxAllowedDomains ?? [])];
+          normalized.sandboxBlockedDomains = [...(storedWorkspace.sandboxBlockedDomains ?? [])];
+        }
+        // A task or automation runs the host commands of the workspace it came from, and only those: its own copy
+        // is whatever the parent has now, never what a save of the task carries.
+        if (normalized.kind === "task" || normalized.kind === "automation") {
+          const source = storedWorkspace ?? normalized;
+          const parentId =
+            normalized.kind === "task" ? source.task?.parentWorkspaceId : source.automation?.parentWorkspaceId;
+          normalized.sandboxHostCommands = cloneSandboxHostCommands(
+            draft.workspaces.find((item) => item.id === parentId)?.sandboxHostCommands,
+          );
+        }
         // Only the verified GitHub link action may change these associations.
         delete normalized.githubPullRequestLinks;
         if (storedWorkspace?.githubPullRequestLinks) {
@@ -15385,6 +15426,8 @@ export async function createRuntime({
           if (parent.sandboxEnabled && !normalized.sandboxEnabled) {
             normalized.sandboxEnabled = true;
             normalized.sandboxAllowedDomains = [...(parent.sandboxAllowedDomains || [])];
+            normalized.sandboxBlockedDomains = [...(parent.sandboxBlockedDomains || [])];
+            normalized.sandboxKeychainRead = parent.sandboxKeychainRead === true;
           }
         }
         if (!options.runtimeOwned) {
@@ -15421,6 +15464,13 @@ export async function createRuntime({
           // Isolation is turned on, and its allowlist widened, only at the machine that runs the agents.
           normalized.sandboxEnabled = priorWorkspace?.sandboxEnabled === true;
           normalized.sandboxAllowedDomains = [...(priorWorkspace?.sandboxAllowedDomains ?? [])];
+          normalized.sandboxBlockedDomains = [...(priorWorkspace?.sandboxBlockedDomains ?? [])];
+          // Commands that run outside isolation are listed only at the desktop; a remote viewer keeps what is stored.
+          normalized.sandboxHostCommands = cloneSandboxHostCommands(priorWorkspace?.sandboxHostCommands);
+          // Reading the Keychain widens access, so like GitHub write access a remote viewer may only switch it off.
+          normalized.sandboxKeychainRead =
+            priorWorkspace?.sandboxKeychainRead === true &&
+            (workspace as { sandboxKeychainRead?: unknown }).sandboxKeychainRead !== false;
           const savedOptIns = new Map(
             (
               (priorWorkspace?.panels || []) as Array<{
@@ -15545,23 +15595,34 @@ export async function createRuntime({
         // one it had when they were created. Isolation only narrows: a workspace that is not isolated leaves
         // a task that was created isolated as it is.
         if (normalized.sandboxEnabled === true) {
-          const isolated = new Set<string>([normalized.id]);
-          for (let grew = true; grew;) {
-            grew = false;
-            for (const child of draft.workspaces) {
-              const parentId =
-                child.kind === "task"
-                  ? child.task?.parentWorkspaceId
-                  : child.kind === "automation"
-                    ? child.automation?.parentWorkspaceId
-                    : undefined;
-              if (isolated.has(child.id) || !parentId || !isolated.has(parentId)) continue;
-              isolated.add(child.id);
-              grew = true;
-              child.sandboxEnabled = true;
-              child.sandboxAllowedDomains = [...(normalized.sandboxAllowedDomains ?? [])];
+          for (const child of sandboxDescendants(draft.workspaces, normalized.id, { reviews: false })) {
+            child.sandboxEnabled = true;
+            // The child keeps every rule of its own (an "always deny" included) and gains the parent's it has none for.
+            const allowed = [...(child.sandboxAllowedDomains ?? [])];
+            const blocked = [...(child.sandboxBlockedDomains ?? [])];
+            const known = new Set([...allowed, ...blocked]);
+            for (const [source, target] of [
+              [normalized.sandboxAllowedDomains ?? [], allowed],
+              [normalized.sandboxBlockedDomains ?? [], blocked],
+            ] as const) {
+              for (const entry of source) {
+                if (known.has(entry) || target.length >= SANDBOX_MAX_WORKSPACE_DOMAINS) continue;
+                target.push(entry);
+                known.add(entry);
+              }
             }
+            child.sandboxAllowedDomains = allowed;
+            child.sandboxBlockedDomains = blocked;
+            child.sandboxKeychainRead = normalized.sandboxKeychainRead === true;
           }
+        }
+
+        // Widenings must not outlive the workspace's own, even when its isolation was switched off in this very save
+        // (isolation itself stays on the children: it only narrows). A child's host commands are always its parent's;
+        // that includes the review and new-branch workspaces made from it, and what is below them.
+        for (const child of sandboxDescendants(draft.workspaces, normalized.id, { reviews: true })) {
+          if (normalized.sandboxKeychainRead !== true) child.sandboxKeychainRead = false;
+          child.sandboxHostCommands = cloneSandboxHostCommands(normalized.sandboxHostCommands);
         }
 
         if (
@@ -17779,6 +17840,9 @@ export async function createRuntime({
             sshMcpEnabled: liveProject.sshMcpEnabled === true,
             sandboxEnabled: liveProject.sandboxEnabled === true,
             sandboxAllowedDomains: liveProject.sandboxAllowedDomains ?? [],
+            sandboxBlockedDomains: liveProject.sandboxBlockedDomains ?? [],
+            sandboxKeychainRead: liveProject.sandboxKeychainRead === true,
+            sandboxHostCommands: cloneSandboxHostCommands(liveProject.sandboxHostCommands),
             profileId: liveProject.profileId,
             connectionId: liveProject.connectionId || "",
             cwd: treePath,
@@ -18202,6 +18266,9 @@ export async function createRuntime({
     },
     sandboxDecide: (request: { requestId: string; allow: boolean; remember?: boolean }) =>
       runtimeSandbox.decide(request),
+    sandboxListDestinations: (request: { workspaceId: string }) => runtimeSandbox.listDestinations(request),
+    sandboxSetDestinationRule: (request: Parameters<typeof runtimeSandbox.setDestinationRule>[0]) =>
+      runtimeSandbox.setDestinationRule(request),
     registrySave: (input: Parameters<typeof runtimeSandbox.saveRegistry>[0], windowId?: string) =>
       runtimeSandbox.saveRegistry(input, windowId),
     registryDelete: (connectionId: string, windowId?: string) => runtimeSandbox.deleteRegistry(connectionId, windowId),

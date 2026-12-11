@@ -357,7 +357,9 @@
         <WorkspaceSandboxSection
           v-if="showSandboxOption"
           v-model:enabled="draft.sandboxEnabled"
-          v-model:allowed-domains="draft.sandboxAllowedDomains"
+          v-model:keychain-read="draft.sandboxKeychainRead"
+          v-model:host-commands="draft.sandboxHostCommands"
+          :workspace-id="(props.workspace as { id?: string } | null)?.id"
           :locked="internalMcpLocked"
           :workspace-path="draft.cwd"
           @update:workspace-path="draft.cwd = $event"
@@ -730,6 +732,11 @@ import {
 } from "../../../electron/shared/review-providers.js";
 import PanelEditor from "./PanelEditor.vue";
 import WorkspaceSandboxSection from "./WorkspaceSandboxSection.vue";
+import {
+  cloneSandboxHostCommands,
+  isBlankSandboxHostCommand,
+  type SandboxHostCommand,
+} from "../../../electron/shared/sandbox.js";
 import CustomSelect from "../common/CustomSelect.vue";
 import AgentProviderConfig from "./AgentProviderConfig.vue";
 import { parseAgentCommand } from "../../../electron/shared/agent-ssh.js";
@@ -800,9 +807,13 @@ interface WorkspaceDraft {
   jiraMcpEnabled?: boolean;
   // GitHub read and write access for agents is another one.
   githubMcpEnabled?: boolean;
-  // Agent isolation (workspace level, desktop-only to change) and the destinations the user allowed it.
+  // Agent isolation (workspace level, desktop-only to change). Its destination rules are not part of the draft:
+  // they change through their own handlers, and a saved copy never writes them.
   sandboxEnabled?: boolean;
+  sandboxKeychainRead?: boolean;
+  sandboxHostCommands?: SandboxHostCommand[];
   sandboxAllowedDomains?: string[];
+  sandboxBlockedDomains?: string[];
   // multi-repo
   gitRoots?: string[];
   // review workspace
@@ -884,14 +895,16 @@ if (rawDraft.kind === "docker" || isProviderInboxKind(rawDraft.kind)) {
   rawDraft.jiraMcpEnabled = rawDraft.jiraMcpEnabled === true;
   rawDraft.githubMcpEnabled = rawDraft.githubMcpEnabled === true;
 }
+delete rawDraft.sandboxAllowedDomains;
+delete rawDraft.sandboxBlockedDomains;
 if (rawDraft.kind === "docker") {
   delete rawDraft.sandboxEnabled;
-  delete rawDraft.sandboxAllowedDomains;
+  delete rawDraft.sandboxKeychainRead;
+  delete rawDraft.sandboxHostCommands;
 } else {
   rawDraft.sandboxEnabled = rawDraft.sandboxEnabled === true;
-  rawDraft.sandboxAllowedDomains = Array.isArray(rawDraft.sandboxAllowedDomains)
-    ? [...rawDraft.sandboxAllowedDomains]
-    : [];
+  rawDraft.sandboxKeychainRead = rawDraft.sandboxKeychainRead === true;
+  rawDraft.sandboxHostCommands = cloneSandboxHostCommands(rawDraft.sandboxHostCommands);
 }
 const draft = reactive(rawDraft);
 
@@ -1708,6 +1721,10 @@ async function handleSubmit() {
     icon: draft.icon.trim() || APP_CONFIG.ui.defaultProjectIcon,
     cwd: draft.cwd.trim(),
     notes: draft.notes.trim(),
+    // Rows the user added and left empty are not host commands.
+    ...(draft.sandboxHostCommands
+      ? { sandboxHostCommands: draft.sandboxHostCommands.filter((item) => !isBlankSandboxHostCommand(item)) }
+      : {}),
   };
 
   if (isCreatingTask.value) {

@@ -17,11 +17,15 @@ const log = getLogger("sandbox-gateway");
  *     with the stored sign-in added HERE, on the host.
  *   - `/broker/<capability>/<route>`: the loopback brokers strIDEterm already runs for this one session
  *     (internal MCP, review Git, SSH tools, notifications). They keep their own bearer capability.
+ *   - `POST /broker/<capability>/host-exec`: runs a command the user listed for the workspace on the host, outside the
+ *     sandbox, and streams what it prints (see `host-commands.ts`). Answered here, not forwarded.
  * The capability in the path names one session; a revoked or unknown one is a 404.
  */
 
 export const BROKER_ROUTE_NAMES = ["internal-mcp", "review-git", "ssh-mcp", "notify"] as const;
 export type BrokerRouteName = (typeof BROKER_ROUTE_NAMES)[number];
+/** The one broker path the gateway answers itself. */
+export const HOST_EXEC_ROUTE = "host-exec";
 
 export interface GatewaySession {
   sessionId: string;
@@ -29,6 +33,23 @@ export interface GatewaySession {
   workspaceId: string;
   /** Loopback URL of each broker this session may reach (no query for notify; it is carried by the client). */
   brokers: Partial<Record<BrokerRouteName, string>>;
+}
+
+/** One line of the NDJSON answer of `host-exec`; stdout and stderr are base64. */
+export type HostExecFrame =
+  { o: string } | { e: string } | { exit: number | null; signal?: string } | { error: string };
+
+export interface HostExecSink {
+  /** Writes one frame. False means the client is slow: stop producing until `onDrain` calls back. */
+  write(frame: HostExecFrame): boolean;
+  onDrain(callback: () => void): void;
+}
+
+export interface HostExecResult {
+  outcome: "exited" | "refused" | "failed";
+  exitCode: number | null;
+  /** Bytes the command printed. */
+  bytes: number;
 }
 
 export interface ResolvedRegistry {
@@ -40,9 +61,20 @@ export interface ResolvedRegistry {
 export interface SandboxGatewayOptions {
   resolveRegistry: (connectionId: string, profileId: string) => ResolvedRegistry | null;
   audit: RegistryAudit;
+  /**
+   * Runs one host command for a session. `body` is whatever the client sent, parsed as JSON and not yet trusted. The
+   * signal fires when the client goes away before the command ended. Without it the `host-exec` route is not served.
+   */
+  runHostCommand?: (
+    session: GatewaySession,
+    body: unknown,
+    signal: AbortSignal,
+    sink: HostExecSink,
+  ) => Promise<HostExecResult>;
   fetchImpl?: typeof fetch;
   requestTimeoutMs?: number;
   maxBrokerBodyBytes?: number;
+  maxHostExecBodyBytes?: number;
 }
 
 const MAX_REGISTRY_REDIRECTS = 5;
@@ -95,11 +127,14 @@ export class SandboxGateway {
   private readonly fetchImpl: typeof fetch;
   private readonly requestTimeoutMs: number;
   private readonly maxBrokerBodyBytes: number;
+  private readonly maxHostExecBodyBytes: number;
 
   constructor(private readonly options: SandboxGatewayOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 120_000;
     this.maxBrokerBodyBytes = options.maxBrokerBodyBytes ?? 4 * 1024 * 1024;
+    // Standard input is capped at 8 MiB by the client; base64 and the JSON around it make that about 11 MiB.
+    this.maxHostExecBodyBytes = options.maxHostExecBodyBytes ?? 12 * 1024 * 1024;
   }
 
   /** Mints the capability for one session. Calling it again for the same session replaces the old one. */
@@ -142,6 +177,10 @@ export class SandboxGateway {
 
   brokerPath(sessionId: string, route: BrokerRouteName): string {
     return `/broker/${this.capabilityBySession.get(sessionId) ?? ""}/${route}`;
+  }
+
+  hostExecPath(sessionId: string): string {
+    return `/broker/${this.capabilityBySession.get(sessionId) ?? ""}/${HOST_EXEC_ROUTE}`;
   }
 
   async listenUnix(socketPath: string): Promise<void> {
@@ -241,7 +280,99 @@ export class SandboxGateway {
       await this.handleRegistry(request, response, session, decodeURIComponent(name), rest.join("/"), url.search);
       return;
     }
+    if (name === HOST_EXEC_ROUTE) {
+      await this.handleHostExec(request, response, session, rest.length > 0);
+      return;
+    }
     await this.handleBroker(request, response, session, name, rest.join("/"), url.search);
+  }
+
+  private async handleHostExec(
+    request: http.IncomingMessage,
+    response: http.ServerResponse,
+    session: GatewaySession,
+    hasRest: boolean,
+  ): Promise<void> {
+    const run = this.options.runHostCommand;
+    if (!run || hasRest) {
+      this.reply(response, 404, "Not found.");
+      return;
+    }
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      this.reply(response, 405, "Method not allowed.");
+      return;
+    }
+    // The intent is on record before anything runs; without it nothing runs.
+    const finishAudit = this.options.audit.beginOperation({
+      profileId: session.profileId,
+      workspaceId: session.workspaceId,
+      sessionId: session.sessionId,
+      route: HOST_EXEC_ROUTE,
+      method: "POST",
+    });
+    if (!finishAudit) {
+      this.reply(response, 503, "The audit log is unavailable, so the command was not run.");
+      return;
+    }
+    let outcome = { status: 0, bytes: 0, exitCode: undefined as number | null | undefined };
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of request) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        size += buffer.length;
+        if (size > this.maxHostExecBodyBytes) {
+          outcome = { status: 413, bytes: 0, exitCode: undefined };
+          this.reply(response, 413, "Request body too large.");
+          request.destroy();
+          return;
+        }
+        chunks.push(buffer);
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        outcome = { status: 400, bytes: 0, exitCode: undefined };
+        this.reply(response, 400, "The request is not JSON.");
+        return;
+      }
+      const abort = new AbortController();
+      let finished = false;
+      response.once("close", () => {
+        if (!finished) abort.abort();
+      });
+      response.writeHead(200, {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...UNTRUSTED_CONTENT,
+      });
+      const sink: HostExecSink = {
+        write: (frame) =>
+          response.destroyed || response.writableEnded ? true : response.write(`${JSON.stringify(frame)}\n`),
+        onDrain: (callback) => {
+          response.once("drain", callback);
+        },
+      };
+      try {
+        const result = await run(session, body, abort.signal, sink);
+        outcome = {
+          status: result.outcome === "refused" ? 403 : result.outcome === "failed" ? 0 : 200,
+          bytes: result.bytes,
+          exitCode: result.exitCode,
+        };
+      } catch (error) {
+        // The runner reports its own failures as frames; anything that reaches here is a bug, and is not output.
+        log.warn("host command failed", { err: (error as Error)?.message || String(error) });
+        sink.write({ error: "The host command could not be run." });
+      } finally {
+        finished = true;
+        if (!response.destroyed && !response.writableEnded) response.end();
+      }
+    } finally {
+      finishAudit(outcome);
+    }
   }
 
   private async handleRegistry(

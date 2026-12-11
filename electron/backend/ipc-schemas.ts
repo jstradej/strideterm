@@ -150,6 +150,21 @@ export const workspaceSchema = z
     sshMcpEnabled: z.boolean().optional(),
     sandboxEnabled: z.boolean().optional(),
     sandboxAllowedDomains: z.array(z.string().max(260)).max(200).optional(),
+    sandboxBlockedDomains: z.array(z.string().max(260)).max(200).optional(),
+    sandboxKeychainRead: z.boolean().optional(),
+    sandboxHostCommands: z
+      .array(
+        // Limits and messages belong to `validateSandboxHostCommands`, which saveWorkspace runs: a limit here would
+        // reach the user as a schema error instead of a sentence.
+        z.object({
+          name: z.string(),
+          program: z.string(),
+          fixedArgs: z.array(z.string()).max(200),
+          blockedArgs: z.array(z.string()).max(200),
+        }),
+      )
+      .max(200)
+      .optional(),
     jiraMcpEnabled: z.boolean().optional(),
     githubMcpEnabled: z.boolean().optional(),
     jiraMcpCommentDrafts: z
@@ -590,8 +605,16 @@ export const sandboxDecisionSchema = z
   .object({
     requestId: nonEmptyString.max(128),
     allow: z.boolean(),
-    /** Remember the destination for the workspace the request came from. */
+    /** Remember the answer for the workspace the request came from: allow adds it to the allowed list, deny to the blocked one. */
     remember: z.boolean().optional(),
+  })
+  .strict();
+export const sandboxDestinationsRequestSchema = z.object({ workspaceId: nonEmptyString.max(128) }).strict();
+export const sandboxDestinationRuleSchema = z
+  .object({
+    workspaceId: nonEmptyString.max(128),
+    destination: nonEmptyString.max(260),
+    rule: z.enum(["allow", "block", "ask"]),
   })
   .strict();
 export const registrySaveSchema = z

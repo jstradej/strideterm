@@ -77,6 +77,7 @@ import { ensureGitRepo, getGitContext } from "./agent-task-git.js";
 import type { AppState, WorkspaceState, RecoveryCandidate } from "../shared/types/state.js";
 import type { CompanionRole, TaskState } from "../shared/types/task.js";
 import { formatWorkspaceDisplayName } from "../shared/workspace-display.js";
+import { cloneSandboxHostCommands } from "../shared/sandbox.js";
 import { sessionIdFor as sharedSessionIdFor } from "../shared/task-states.js";
 import type { TaskBindingRole } from "../shared/task-states.js";
 
@@ -953,6 +954,9 @@ export class AgentTaskRunner {
       // The Worker and Judge run isolated when the workspace the task came from is, or when the creator asked for it.
       sandboxEnabled: parentWorkspace?.sandboxEnabled === true || isolated === true,
       sandboxAllowedDomains: [...(parentWorkspace?.sandboxAllowedDomains ?? [])],
+      sandboxBlockedDomains: [...(parentWorkspace?.sandboxBlockedDomains ?? [])],
+      sandboxKeychainRead: parentWorkspace?.sandboxKeychainRead === true,
+      sandboxHostCommands: cloneSandboxHostCommands(parentWorkspace?.sandboxHostCommands),
       review: null,
       quickfix: null,
 
@@ -4711,6 +4715,9 @@ export class AgentTaskRunner {
       // A Companion reads the same checkout as its Primary, so it runs inside the same sandbox.
       sandboxEnabled: sourceWorkspace.sandboxEnabled === true,
       sandboxAllowedDomains: [...(sourceWorkspace.sandboxAllowedDomains ?? [])],
+      sandboxBlockedDomains: [...(sourceWorkspace.sandboxBlockedDomains ?? [])],
+      sandboxKeychainRead: sourceWorkspace.sandboxKeychainRead === true,
+      sandboxHostCommands: cloneSandboxHostCommands(sourceWorkspace.sandboxHostCommands),
       review: null,
       quickfix: null,
 

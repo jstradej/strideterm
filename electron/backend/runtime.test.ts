@@ -24946,23 +24946,340 @@ describe("internal MCP: creating and watching task agents", () => {
     expect(byId("fresh").sandboxEnabled).toBe(false);
     expect(byId("fresh").sandboxAllowedDomains).toEqual([]);
 
-    // the desktop can turn it on, widen the list (invalid entries dropped) and turn it off
+    // the desktop can turn it on and off, but saving a copy of the workspace never writes the lists: they change
+    // only through the destination rule handlers, so a stale dialog copy cannot undo the last answer
     await fixture.runtime.saveWorkspace({
       ...byId("plain"),
       sandboxEnabled: true,
-      sandboxAllowedDomains: ["ok.example.com", "10.0.0.1"],
+      sandboxAllowedDomains: ["ok.example.com"],
+      sandboxBlockedDomains: ["no.example.com"],
     });
     expect(byId("plain").sandboxEnabled).toBe(true);
-    expect(byId("plain").sandboxAllowedDomains).toEqual(["ok.example.com"]);
+    expect(byId("plain").sandboxAllowedDomains).toEqual([]);
+    expect(byId("plain").sandboxBlockedDomains).toEqual([]);
+    await fixture.runtime.saveWorkspace(
+      { ...byId("parent"), sandboxAllowedDomains: [], sandboxBlockedDomains: ["evil.example.com"] },
+      "remote:sess-1",
+    );
+    await fixture.runtime.saveWorkspace({ ...byId("parent"), sandboxAllowedDomains: [], sandboxBlockedDomains: [] });
+    expect(byId("parent").sandboxAllowedDomains).toEqual(["api.example.com"]);
+    expect(byId("parent").sandboxBlockedDomains).toEqual([]);
     await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxEnabled: false });
     expect(byId("plain").sandboxEnabled).toBe(false);
+  });
+
+  test("reading the Keychain is turned on only at the desktop; a remote viewer can only turn it off", async () => {
+    const repo = await createRepo();
+    const fixture = await createMcpFixture({
+      workspaces: [
+        parentWorkspace(repo, { sandboxEnabled: true, sandboxKeychainRead: true }),
+        parentWorkspace(repo, { id: "plain", name: "Plain", sandboxEnabled: true }),
+        parentWorkspace(repo, { id: "task-a", name: "Task A", kind: "task", task: { parentWorkspaceId: "parent" } }),
+      ],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+    expect(byId("plain").sandboxKeychainRead).toBe(false);
+
+    // a remote viewer cannot switch it on, for a stored workspace or a new one
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxKeychainRead: true }, "remote:sess-1");
+    expect(byId("plain").sandboxKeychainRead).toBe(false);
+    await fixture.runtime.saveWorkspace(
+      {
+        id: "fresh",
+        name: "Fresh",
+        kind: "terminal",
+        cwd: repo,
+        profileId: "default",
+        sandboxEnabled: true,
+        sandboxKeychainRead: true,
+        panels: [{ id: "p", title: "Shell", command: "" }],
+      },
+      "remote:sess-1",
+    );
+    expect(byId("fresh").sandboxKeychainRead).toBe(false);
+
+    // an older client that omits the field keeps what is stored: only an explicit false narrows
+    const { sandboxKeychainRead: _omitted, ...withoutField } = byId("parent");
+    await fixture.runtime.saveWorkspace({ ...withoutField, name: "Renamed" }, "remote:sess-1");
+    expect(byId("parent").sandboxKeychainRead).toBe(true);
+
+    // the desktop switches it on; a task under the workspace inherits it
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxKeychainRead: true });
+    expect(byId("plain").sandboxKeychainRead).toBe(true);
+    await fixture.runtime.saveWorkspace(byId("parent"));
+    expect(byId("task-a").sandboxKeychainRead).toBe(true);
+
+    await fixture.runtime.saveWorkspace({ ...byId("parent"), sandboxKeychainRead: false }, "remote:sess-1");
+    expect(byId("parent").sandboxKeychainRead).toBe(false);
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxKeychainRead: false });
+    expect(byId("plain").sandboxKeychainRead).toBe(false);
+  });
+
+  test("host commands are listed only at the desktop, validated on save, and a remote viewer keeps what is stored", async () => {
+    const repo = await createRepo();
+    const command = { name: "admin", program: "/usr/local/bin/admin", fixedArgs: [], blockedArgs: ["secret"] };
+    const fixture = await createMcpFixture({
+      workspaces: [parentWorkspace(repo, { id: "plain", name: "Plain", sandboxEnabled: true })],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+    expect(byId("plain").sandboxHostCommands).toEqual([]);
+
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxHostCommands: [command] });
+    expect(byId("plain").sandboxHostCommands).toEqual([command]);
+
+    // a remote viewer can neither add nor change nor drop them, whatever its copy carries
+    await fixture.runtime.saveWorkspace(
+      { ...byId("plain"), sandboxHostCommands: [{ ...command, name: "evil", blockedArgs: [] }] },
+      "remote:sess-1",
+    );
+    expect(byId("plain").sandboxHostCommands).toEqual([command]);
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxHostCommands: [] }, "remote:sess-1");
+    expect(byId("plain").sandboxHostCommands).toEqual([command]);
+    const { sandboxHostCommands: _omitted, ...withoutField } = byId("plain");
+    await fixture.runtime.saveWorkspace({ ...withoutField, name: "Renamed" }, "remote:sess-1");
+    expect(byId("plain").sandboxHostCommands).toEqual([command]);
+    // a workspace a remote viewer creates starts without any
+    await fixture.runtime.saveWorkspace(
+      {
+        id: "fresh",
+        name: "Fresh",
+        kind: "terminal",
+        cwd: repo,
+        profileId: "default",
+        sandboxEnabled: true,
+        sandboxHostCommands: [command],
+        panels: [{ id: "p", title: "Shell", command: "" }],
+      },
+      "remote:sess-1",
+    );
+    expect(byId("fresh").sandboxHostCommands).toEqual([]);
+
+    // the desktop gets a sentence for an entry that cannot be saved, and nothing is stored
+    await expect(
+      fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxHostCommands: [{ ...command, name: "bash" }] }),
+    ).rejects.toThrow(/cannot be a host command name/u);
+    await expect(
+      fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxHostCommands: [{ ...command, program: "node" }] }),
+    ).rejects.toThrow(/script/u);
+    await expect(
+      fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxHostCommands: [command, command] }),
+    ).rejects.toThrow(/twice/u);
+    expect(byId("plain").sandboxHostCommands).toEqual([command]);
+  });
+
+  test("tasks and automations carry their workspace's host commands, and a widening never outlives its parent's", async () => {
+    const repo = await createRepo();
+    const one = { name: "admin", program: "admin", fixedArgs: [], blockedArgs: [] };
+    const two = { name: "other", program: "/opt/other", fixedArgs: ["-q"], blockedArgs: ["x y"] };
+    const fixture = await createMcpFixture({
+      workspaces: [
+        parentWorkspace(repo, { sandboxEnabled: true, sandboxKeychainRead: true, sandboxHostCommands: [one, two] }),
+        parentWorkspace(repo, {
+          id: "task-a",
+          name: "Task A",
+          kind: "task",
+          sandboxEnabled: true,
+          sandboxKeychainRead: true,
+          sandboxHostCommands: [one, two],
+          task: { parentWorkspaceId: "parent" },
+        }),
+        parentWorkspace(repo, {
+          id: "task-b",
+          name: "Companion",
+          kind: "task",
+          sandboxEnabled: true,
+          sandboxKeychainRead: true,
+          sandboxHostCommands: [one, two],
+          task: { parentWorkspaceId: "task-a" },
+        }),
+      ],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+
+    // fewer commands at the parent: every descendant follows, and a save of a task cannot give it others
+    await fixture.runtime.saveWorkspace({ ...byId("parent"), sandboxHostCommands: [two] });
+    expect(byId("task-a").sandboxHostCommands).toEqual([two]);
+    expect(byId("task-b").sandboxHostCommands).toEqual([two]);
+    await fixture.runtime.saveWorkspace({ ...byId("task-a"), sandboxHostCommands: [one, two] });
+    expect(byId("task-a").sandboxHostCommands).toEqual([two]);
+    // the copies are independent of the parent's
+    expect(byId("task-a").sandboxHostCommands).not.toBe(byId("parent").sandboxHostCommands);
+
+    // isolation switched off in the same save that withdraws the Keychain and the commands: the children stay
+    // isolated (it only narrows) but lose both
+    await fixture.runtime.saveWorkspace({
+      ...byId("parent"),
+      sandboxEnabled: false,
+      sandboxKeychainRead: false,
+      sandboxHostCommands: [],
+    });
+    for (const id of ["task-a", "task-b"]) {
+      expect(byId(id).sandboxEnabled).toBe(true);
+      expect(byId(id).sandboxKeychainRead).toBe(false);
+      expect(byId(id).sandboxHostCommands).toEqual([]);
+    }
+  });
+
+  test("a save of the workspace merges its destination rules into a child's own instead of replacing them", async () => {
+    const repo = await createRepo();
+    const full = Array.from({ length: 100 }, (_, index) => `f${index}.example.com`);
+    const fixture = await createMcpFixture({
+      workspaces: [
+        parentWorkspace(repo, {
+          sandboxEnabled: true,
+          sandboxAllowedDomains: ["p-allow.example.com", "shared.example.com"],
+          sandboxBlockedDomains: ["p-deny.example.com"],
+        }),
+        parentWorkspace(repo, {
+          id: "task-a",
+          name: "Task A",
+          kind: "task",
+          sandboxEnabled: true,
+          sandboxAllowedDomains: [],
+          sandboxBlockedDomains: ["own-deny.example.com", "shared.example.com"],
+          task: { parentWorkspaceId: "parent" },
+        }),
+        parentWorkspace(repo, {
+          id: "task-full",
+          name: "Task Full",
+          kind: "task",
+          sandboxEnabled: true,
+          sandboxAllowedDomains: full,
+          task: { parentWorkspaceId: "parent" },
+        }),
+      ],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+
+    await fixture.runtime.saveWorkspace({ ...byId("parent"), name: "Renamed" });
+    // the child's own "always deny" survives, its own rule wins over the parent's, and the parent's new ones arrive
+    expect(byId("task-a").sandboxBlockedDomains).toEqual([
+      "own-deny.example.com",
+      "shared.example.com",
+      "p-deny.example.com",
+    ]);
+    expect(byId("task-a").sandboxAllowedDomains).toEqual(["p-allow.example.com"]);
+    // the cap of 100 is respected: the extras are skipped
+    expect(byId("task-full").sandboxAllowedDomains).toEqual(full);
+  });
+
+  test("host commands of an isolated workspace are validated on save; with isolation off a bad entry is dropped, not refused", async () => {
+    const repo = await createRepo();
+    const script = path.join(repo, "tool.js");
+    await fs.writeFile(script, "// tool\n");
+    const fixture = await createMcpFixture({
+      workspaces: [parentWorkspace(repo, { id: "plain", name: "Plain", sandboxEnabled: true })],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+    const entry = (over: Record<string, unknown>) => ({
+      name: "tool",
+      program: "node",
+      fixedArgs: [script],
+      blockedArgs: [],
+      ...over,
+    });
+
+    // interpreters need an absolute path to an existing file; launchers are refused outright
+    await expect(
+      fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxHostCommands: [entry({ fixedArgs: ["tool.js"] })] }),
+    ).rejects.toThrow(/absolute path/u);
+    await expect(
+      fixture.runtime.saveWorkspace({
+        ...byId("plain"),
+        sandboxHostCommands: [entry({ fixedArgs: [path.join(repo, "missing.js")] })],
+      }),
+    ).rejects.toThrow(/does not exist/u);
+    await expect(
+      fixture.runtime.saveWorkspace({
+        ...byId("plain"),
+        sandboxHostCommands: [entry({ name: "run", program: "env", fixedArgs: ["A=1"] })],
+      }),
+    ).rejects.toThrow(/starts other programs/u);
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxHostCommands: [entry({})] });
+    expect(byId("plain").sandboxHostCommands).toEqual([entry({})]);
+
+    // an invalid row (a blank one included) does not block a save when isolation is off: it is dropped
+    await fixture.runtime.saveWorkspace({
+      ...byId("plain"),
+      sandboxEnabled: false,
+      sandboxHostCommands: [
+        entry({}),
+        { name: "", program: "", fixedArgs: [], blockedArgs: [] },
+        entry({ name: "bash" }),
+      ],
+    });
+    expect(byId("plain").sandboxEnabled).toBe(false);
+    expect(byId("plain").sandboxHostCommands).toEqual([entry({})]);
+  });
+
+  test("review and new-branch workspaces lose a revoked widening, transitively, and only within the profile", async () => {
+    const repo = await createRepo();
+    const one = { name: "admin", program: "admin", fixedArgs: [], blockedArgs: [] };
+    const fixture = await createMcpFixture({
+      workspaces: [
+        parentWorkspace(repo, { sandboxEnabled: true, sandboxKeychainRead: true, sandboxHostCommands: [one] }),
+        parentWorkspace(repo, {
+          id: "review",
+          name: "Review",
+          sandboxEnabled: true,
+          sandboxKeychainRead: true,
+          sandboxHostCommands: [one],
+          review: { parentWorkspaceId: "parent" },
+        }),
+        parentWorkspace(repo, {
+          id: "branch",
+          name: "Branch",
+          sandboxEnabled: true,
+          sandboxKeychainRead: true,
+          sandboxHostCommands: [one],
+          quickfix: { parentWorkspaceId: "parent" },
+        }),
+        parentWorkspace(repo, {
+          id: "review-task",
+          name: "Review task",
+          kind: "task",
+          sandboxEnabled: true,
+          sandboxKeychainRead: true,
+          sandboxHostCommands: [one],
+          task: { parentWorkspaceId: "review" },
+        }),
+        parentWorkspace(repo, {
+          id: "foreign-review",
+          name: "Foreign",
+          profileId: "other",
+          sandboxEnabled: true,
+          sandboxKeychainRead: true,
+          sandboxHostCommands: [one],
+          review: { parentWorkspaceId: "parent" },
+        }),
+      ],
+      profiles: [
+        { id: "default", name: "Default" },
+        { id: "other", name: "Other" },
+      ],
+    });
+    const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
+
+    await fixture.runtime.saveWorkspace({ ...byId("parent"), sandboxKeychainRead: false, sandboxHostCommands: [] });
+    for (const id of ["review", "branch", "review-task"]) {
+      expect(byId(id).sandboxKeychainRead, id).toBe(false);
+      expect(byId(id).sandboxHostCommands, id).toEqual([]);
+    }
+    // another profile's workspace is not this one's child, whatever its record says
+    expect(byId("foreign-review").sandboxKeychainRead).toBe(true);
+    expect(byId("foreign-review").sandboxHostCommands).toEqual([one]);
   });
 
   test("a task that already exists follows its parent's isolation when the desktop changes it", async () => {
     const repo = await createRepo();
     const fixture = await createMcpFixture({
       workspaces: [
-        parentWorkspace(repo, { id: "plain", name: "Plain" }),
+        parentWorkspace(repo, {
+          id: "plain",
+          name: "Plain",
+          sandboxAllowedDomains: ["ok.example.com"],
+          sandboxBlockedDomains: ["no.example.com"],
+        }),
         parentWorkspace(repo, { id: "task-a", name: "Task A", kind: "task", task: { parentWorkspaceId: "plain" } }),
         parentWorkspace(repo, { id: "task-b", name: "Companion", kind: "task", task: { parentWorkspaceId: "task-a" } }),
         parentWorkspace(repo, {
@@ -24976,14 +25293,11 @@ describe("internal MCP: creating and watching task agents", () => {
     const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
     expect(byId("task-a").task?.parentWorkspaceId).toBe("plain");
 
-    await fixture.runtime.saveWorkspace({
-      ...byId("plain"),
-      sandboxEnabled: true,
-      sandboxAllowedDomains: ["ok.example.com"],
-    });
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), sandboxEnabled: true });
     for (const id of ["task-a", "task-b"]) {
       expect(byId(id).sandboxEnabled).toBe(true);
       expect(byId(id).sandboxAllowedDomains).toEqual(["ok.example.com"]);
+      expect(byId(id).sandboxBlockedDomains).toEqual(["no.example.com"]);
     }
     expect(byId("other-task").sandboxEnabled).toBe(false);
 

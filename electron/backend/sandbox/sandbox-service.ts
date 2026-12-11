@@ -11,7 +11,13 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SANDBOX_GATEWAY_HOST, type SandboxDeniedRequest, type SandboxStatus } from "../../shared/sandbox.js";
+import {
+  SANDBOX_GATEWAY_HOST,
+  sandboxDestination,
+  type SandboxDeniedRequest,
+  type SandboxHostCommand,
+  type SandboxStatus,
+} from "../../shared/sandbox.js";
 import type { RegistryConnection } from "../../shared/registry.js";
 import { getLogger } from "../logger.js";
 import { isSandboxedPanel } from "../../shared/sandbox-eligibility.js";
@@ -50,6 +56,7 @@ import {
 import { homeMirrorEntries } from "./sandbox-policy.js";
 import { mirrorExclusions, mirroredAgentFolders } from "./agent-profile.js";
 import { WSL_NODE_SHIM } from "./windows-path-shim.js";
+import { HOST_EXEC_CLIENT_FILE, HOST_EXEC_CLIENT_SOURCE, HOST_EXEC_URL_ENV, hostExecShim } from "./host-exec-client.js";
 import { distroOfPaths, windowsPathToWsl } from "../../shared/wsl-paths.js";
 
 const log = getLogger("sandbox");
@@ -62,6 +69,9 @@ export interface SandboxWorkspaceView {
   gitRoots?: string[];
   sandboxEnabled?: boolean;
   sandboxAllowedDomains?: string[];
+  sandboxBlockedDomains?: string[];
+  sandboxKeychainRead?: boolean;
+  sandboxHostCommands?: SandboxHostCommand[];
   review?: { checkout?: { rootPath?: string; cacheRepoPath?: string } | null } | null;
 }
 
@@ -103,6 +113,8 @@ export interface SandboxServiceOptions {
   gateway: SandboxGateway;
   getRegistries: (profileId: string) => RegistryConnection[];
   getWorkspaceDomains: (workspaceId: string) => string[];
+  /** Destinations the workspace refuses without asking. */
+  getWorkspaceBlockedDomains?: (workspaceId: string) => string[];
   onDenied: (request: SandboxDeniedRequest) => void;
   onDeniedSettled: (request: SandboxDeniedRequest) => void;
   /** The isolation backend; `srt` unless another one is supplied. */
@@ -114,6 +126,10 @@ export interface SandboxServiceOptions {
   /** The sandbox runtime shipped with the app (see `findBundledSandboxRuntime`); none when absent. */
   bundledRuntimeDir?: string | null;
   tmpDir?: string;
+  /** The Node a native host's shims run the host-command client with: the app's own executable unless supplied. */
+  hostNodeExecutable?: string;
+  /** A session ended (its tab closed, or the service shut down): whatever it still runs on the host must stop. */
+  onSessionReleased?: (sessionId: string) => void;
   pollMs?: number;
   askTimeoutMs?: number;
   now?: () => number;
@@ -145,6 +161,16 @@ const BROKER_ENVS: Array<{ env: string; route: BrokerRouteName }> = [
 const REVIEW_READ_ENVS = ["STRIDETERM_REVIEW_CLI", "STRIDETERM_REVIEW_BRIEF_MD", "STRIDETERM_REVIEW_BRIEF_JSON"];
 const REVIEW_WRITE_ENVS = ["STRIDETERM_REVIEW_DB", "STRIDETERM_REVIEW_STORE_DIR", "STRIDETERM_REVIEW_EXPORT_DIR"];
 
+/** The folders of a workspace in host notation: its own, its Git roots and its review checkout. */
+export function sandboxWorkspaceRoots(workspace: SandboxWorkspaceView, cwd = ""): string[] {
+  const candidates = [workspace.cwd, ...(workspace.gitRoots ?? []), workspace.review?.checkout?.rootPath].filter(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+  const roots = [...new Set(candidates)];
+  if (!roots.length && cwd) roots.push(cwd);
+  return roots;
+}
+
 /** `host` matches a pattern of `host`, `*.host` or either with `:port`. */
 export function matchesSandboxDomain(host: string, port: number | null, patterns: string[]): boolean {
   const lowered = host.toLowerCase();
@@ -157,7 +183,20 @@ export function matchesSandboxDomain(host: string, port: number | null, patterns
   });
 }
 
+/** Destinations remembered per workspace; the least recently seen one goes first. */
+export const MAX_DESTINATION_STATS = 500;
+
+/** How often isolated tabs of a workspace asked about one destination since the app started. Never persisted. */
+export interface SandboxDestinationStat {
+  host: string;
+  port: number | null;
+  count: number;
+  lastAt: number;
+  lastOutcome: "asked" | "auto-allowed" | "auto-blocked" | "allowed" | "denied" | "expired";
+}
+
 export class SandboxService {
+  private readonly stats = new Map<string, Map<string, SandboxDestinationStat>>();
   private readonly backend: SandboxBackend;
   private readonly platform: NodeJS.Platform;
   private readonly run: CommandRunner;
@@ -380,12 +419,7 @@ export class SandboxService {
   }
 
   private workspaceRoots(workspace: SandboxWorkspaceView, cwd: string): string[] {
-    const candidates = [workspace.cwd, ...(workspace.gitRoots ?? []), workspace.review?.checkout?.rootPath].filter(
-      (value): value is string => typeof value === "string" && value.trim().length > 0,
-    );
-    const roots = [...new Set(candidates)];
-    if (!roots.length && cwd) roots.push(cwd);
-    return roots;
+    return sandboxWorkspaceRoots(workspace, cwd);
   }
 
   private mapToSandbox(environment: SandboxEnvironment, hostPath: string): string {
@@ -478,7 +512,11 @@ export class SandboxService {
     let env = sanitizeSandboxEnv({ env: ctx.env, platform: this.platform, agent, toolchains, hostEnv: process.env });
     const gatewayInfo = this.registerGatewayFor(ctx, session, env);
     env = gatewayInfo.env;
-    if (!gatewayInfo.active) this.refuseWithoutGateway(session, env);
+    const hostCommands = ctx.workspace.sandboxHostCommands ?? [];
+    if (!gatewayInfo.active) this.refuseWithoutGateway(session, env, hostCommands.length > 0);
+    if (gatewayInfo.active && hostCommands.length) {
+      env[HOST_EXEC_URL_ENV] = `http://${SANDBOX_GATEWAY_HOST}${this.options.gateway.hostExecPath(ctx.sessionId)}`;
+    }
 
     const toolFiles: SandboxSpec["toolFiles"] = [];
     const extraEnsureDirs: string[] = [];
@@ -528,8 +566,8 @@ export class SandboxService {
     });
 
     const pathPrepend: string[] = [];
+    const binDir = path.posix.join(toolDir, "bin");
     if (environment.platform === "win32") {
-      const binDir = path.posix.join(toolDir, "bin");
       toolFiles.push({
         path: path.posix.join(binDir, "node"),
         content: WSL_NODE_SHIM,
@@ -537,6 +575,26 @@ export class SandboxService {
         executable: true,
       });
       pathPrepend.push(binDir);
+    }
+    // One shim per host command, ahead of everything on PATH: the agent types the name, the host runs the command.
+    const hostNode = this.options.hostNodeExecutable ?? process.execPath;
+    if (hostCommands.length && gatewayInfo.active) {
+      const client = path.posix.join(toolDir, HOST_EXEC_CLIENT_FILE);
+      toolFiles.push({ path: client, content: HOST_EXEC_CLIENT_SOURCE, root: toolDir });
+      for (const command of hostCommands) {
+        toolFiles.push({
+          path: path.posix.join(binDir, command.name),
+          content: hostExecShim({
+            node: environment.platform === "win32" ? "node" : hostNode,
+            asElectron: environment.platform !== "win32",
+            client,
+            name: command.name,
+          }),
+          root: toolDir,
+          executable: true,
+        });
+      }
+      if (!pathPrepend.includes(binDir)) pathPrepend.push(binDir);
     }
     const pathAppend = (agent?.binHome ?? []).map((relative) => path.posix.join(environment.home, relative));
 
@@ -553,6 +611,14 @@ export class SandboxService {
       ...session.extraReadPaths,
       path.posix.dirname(path.posix.dirname(environment.srtModule)),
     ];
+    // The login keychain is read-only and macOS-only; see `keychainReadGrant`. Missing on a fresh account: the launcher
+    // drops a read path that does not exist and links nothing.
+    const keychain = this.keychainReadGrant(environment, ctx.workspace);
+    if (keychain) readPaths.push(keychain);
+    // A native host's shims run the app's own executable as Node; the sandbox may read its folder.
+    if (hostCommands.length && gatewayInfo.active && environment.platform !== "win32") {
+      readPaths.push(path.dirname(hostNode));
+    }
     const loginLinks = this.windowsLoginLinks(environment, agent);
     let homeOverride: string | undefined;
     const seededFiles: NonNullable<SandboxSpec["seededFiles"]> = [];
@@ -612,6 +678,13 @@ export class SandboxService {
         });
       }
     }
+    // The Security framework finds the login keychain through $HOME, which is the sandbox's own folder of links here.
+    if (keychain && homeOverride)
+      confinedLinks.push({
+        link: path.posix.join(homeOverride, "Library", "Keychains"),
+        target: keychain,
+        root: homeOverride,
+      });
     const spec: SandboxSpec = {
       os: environment.os,
       home: environment.home,
@@ -648,6 +721,27 @@ export class SandboxService {
     const launch = this.backend.buildLaunch(spec, environment);
     this.startWatching();
     return launch;
+  }
+
+  private keychainIgnoredLogged = false;
+
+  /**
+   * The host's `~/Library/Keychains`, when this workspace let isolated agents read the Keychain and the sandbox runs
+   * natively on macOS; read-only (never in a write list). Elsewhere the flag is ignored and never fails a launch:
+   * Linux would need the D-Bus session bus (which lets a process start commands outside the sandbox) and WSL cannot
+   * reach the Windows Credential Manager.
+   */
+  private keychainReadGrant(environment: SandboxEnvironment, workspace: SandboxWorkspaceView): string | undefined {
+    if (workspace.sandboxKeychainRead !== true) return undefined;
+    if (environment.platform !== "darwin") {
+      if (!this.keychainIgnoredLogged) {
+        this.keychainIgnoredLogged = true;
+        log.info("sandbox keychain read ignored: not supported on this platform", { platform: environment.platform });
+      }
+      return undefined;
+    }
+    log.info("sandbox keychain read granted", { workspaceId: workspace.id });
+    return path.posix.join(environment.home, "Library", "Keychains");
   }
 
   /**
@@ -776,7 +870,7 @@ export class SandboxService {
   }
 
   /** A launch that configured brokers or private registries must not start without the gateway that carries them. */
-  private refuseWithoutGateway(session: SessionState, env: Record<string, string>): void {
+  private refuseWithoutGateway(session: SessionState, env: Record<string, string>, needsHostCommands = false): void {
     const needsBroker = BROKER_ENVS.some(({ env: name }) => {
       try {
         return env[name] ? new URL(env[name]).hostname === "127.0.0.1" : false;
@@ -785,8 +879,12 @@ export class SandboxService {
       }
     });
     const needsRegistry = this.options.getRegistries(session.profileId).length > 0;
-    if (!needsBroker && !needsRegistry) return;
-    const needs = [needsBroker ? "agent tools and notifications" : "", needsRegistry ? "private registries" : ""]
+    if (!needsBroker && !needsRegistry && !needsHostCommands) return;
+    const needs = [
+      needsBroker ? "agent tools and notifications" : "",
+      needsRegistry ? "private registries" : "",
+      needsHostCommands ? "host commands" : "",
+    ]
       .filter(Boolean)
       .join(" and ");
     throw new SandboxUnavailableError(
@@ -908,12 +1006,26 @@ export class SandboxService {
     if (matchesSandboxDomain(request.host, port, this.options.getWorkspaceDomains(session.workspaceId))) {
       request.state = "allowed";
       this.writeDecision(session, request.id, true);
+      this.countAsk(request, "auto-allowed");
       log.info("sandbox destination already allowed for the workspace", {
         workspaceId: session.workspaceId,
         host: request.host,
       });
       return;
     }
+    if (
+      matchesSandboxDomain(request.host, port, this.options.getWorkspaceBlockedDomains?.(session.workspaceId) ?? [])
+    ) {
+      request.state = "denied";
+      this.writeDecision(session, request.id, false);
+      this.countAsk(request, "auto-blocked");
+      log.info("sandbox destination blocked for the workspace", {
+        workspaceId: session.workspaceId,
+        host: request.host,
+      });
+      return;
+    }
+    this.countAsk(request, "asked");
     this.requests.set(request.id, request);
     this.options.onDenied(this.publicRequest(request));
   }
@@ -922,11 +1034,47 @@ export class SandboxService {
     return { ...request };
   }
 
+  /** One denial line is one tab asking once. */
+  private countAsk(request: SandboxDeniedRequest, outcome: SandboxDestinationStat["lastOutcome"]): void {
+    const perWorkspace = this.stats.get(request.workspaceId) ?? new Map<string, SandboxDestinationStat>();
+    this.stats.set(request.workspaceId, perWorkspace);
+    const key = sandboxDestination(request);
+    const stat = perWorkspace.get(key) ?? {
+      host: request.host,
+      port: request.port,
+      count: 0,
+      lastAt: request.at,
+      lastOutcome: outcome,
+    };
+    stat.count += 1;
+    stat.lastAt = this.now();
+    stat.lastOutcome = outcome;
+    // Re-inserted last, so the first key is always the least recently seen one.
+    perWorkspace.delete(key);
+    perWorkspace.set(key, stat);
+    while (perWorkspace.size > MAX_DESTINATION_STATS) {
+      const oldest = perWorkspace.keys().next().value;
+      if (oldest === undefined) break;
+      perWorkspace.delete(oldest);
+    }
+  }
+
+  private recordOutcome(request: SandboxDeniedRequest, outcome: SandboxDestinationStat["lastOutcome"]): void {
+    const stat = this.stats.get(request.workspaceId)?.get(sandboxDestination(request));
+    if (stat) stat.lastOutcome = outcome;
+  }
+
+  /** Destinations the workspace's tabs asked about since the app started, by destination as the lists spell it. */
+  listDestinationStats(workspaceId: string): Array<SandboxDestinationStat & { destination: string }> {
+    return [...(this.stats.get(workspaceId) ?? [])].map(([destination, stat]) => ({ destination, ...stat }));
+  }
+
   private expireRequests(): void {
     const limit = (this.options.askTimeoutMs ?? 90_000) + 5_000;
     for (const request of this.requests.values()) {
       if (request.state === "pending" && this.now() - request.at > limit) {
         request.state = "expired";
+        this.recordOutcome(request, "expired");
         this.options.onDeniedSettled(this.publicRequest(request));
       }
     }
@@ -955,7 +1103,12 @@ export class SandboxService {
           workspaceIds.has(request.workspaceId) &&
           request.at >= cutoff &&
           (request.state === "pending" || request.state === "expired" || request.state === "denied") &&
-          !matchesSandboxDomain(request.host, request.port, this.options.getWorkspaceDomains(request.workspaceId)),
+          !matchesSandboxDomain(request.host, request.port, this.options.getWorkspaceDomains(request.workspaceId)) &&
+          !matchesSandboxDomain(
+            request.host,
+            request.port,
+            this.options.getWorkspaceBlockedDomains?.(request.workspaceId) ?? [],
+          ),
       )
       .map((request) => this.publicRequest(request));
   }
@@ -973,6 +1126,7 @@ export class SandboxService {
     if (!session) return false;
     this.writeDecision(session, requestId, allow);
     request.state = allow ? "allowed" : "denied";
+    this.recordOutcome(request, allow ? "allowed" : "denied");
     this.options.onDeniedSettled(this.publicRequest(request));
     return true;
   }
@@ -980,11 +1134,13 @@ export class SandboxService {
   /** The tab's process is gone: revoke its gateway capability and drop its files. */
   release(sessionId: string): void {
     this.options.gateway.revokeSession(sessionId);
+    this.options.onSessionReleased?.(sessionId);
     const session = this.sessions.get(sessionId);
     this.sessions.delete(sessionId);
     for (const request of this.requests.values()) {
       if (request.sessionId === sessionId && request.state === "pending") {
         request.state = "expired";
+        this.recordOutcome(request, "expired");
         this.options.onDeniedSettled(this.publicRequest(request));
       }
     }

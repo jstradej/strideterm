@@ -156,6 +156,8 @@ contextBridge.exposeInMainWorld("strideterm", {
   installSandboxPrerequisites: (payload) => ipcRenderer.invoke("sandbox:install", payload ?? {}),
   listSandboxRequests: () => ipcRenderer.invoke("sandbox:requests"),
   decideSandboxRequest: (payload) => ipcRenderer.invoke("sandbox:decide", payload),
+  listSandboxDestinations: (payload) => ipcRenderer.invoke("sandbox:destinations", payload),
+  setSandboxDestinationRule: (payload) => ipcRenderer.invoke("sandbox:destination-rule", payload),
   saveRegistryConnection: (payload) => ipcRenderer.invoke("registry:save", payload),
   deleteRegistryConnection: (connectionId) => ipcRenderer.invoke("registry:delete", connectionId),
   testRegistryConnection: (payload) => ipcRenderer.invoke("registry:test", payload),

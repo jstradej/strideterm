@@ -504,6 +504,12 @@ export interface StridetermAPI {
   decideSandboxRequest: (
     payload: import("./sandbox.js").SandboxDecisionPayload,
   ) => Promise<import("./sandbox.js").SandboxDecisionResult>;
+  listSandboxDestinations: (payload: {
+    workspaceId: string;
+  }) => Promise<import("./sandbox.js").SandboxDestinationEntry[]>;
+  setSandboxDestinationRule: (
+    payload: import("./sandbox.js").SandboxDestinationRuleRequest,
+  ) => Promise<{ ok: boolean }>;
   /** Private registry connections the host gateway reads for sandboxed agents (desktop only). */
   saveRegistryConnection: (payload: import("./registry.js").RegistrySavePayload) => Promise<{ ok: boolean }>;
   deleteRegistryConnection: (connectionId: string) => Promise<{ ok: boolean }>;

@@ -375,7 +375,6 @@
             :forced="parent.sandboxEnabled === true || workspace?.sandboxEnabled === true"
             :workspace-path="parent.cwd"
             automation
-            compact
           />
           <fieldset class="automation-form__wide automation-form__tools">
             <legend>
