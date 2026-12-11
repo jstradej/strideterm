@@ -2090,14 +2090,12 @@ export class GitManager extends EventEmitter {
         const result = failed ? { ...previous, refreshError: snapshot.error, stale: true } : snapshot;
         if (failed)
           this.emit("freshness", { workspaceId: workspace.id, rootPath: root, stale: true, error: snapshot.error });
-        const digest = snapshotRevision(result);
         const stable: Record<string, unknown> = {
           ...result,
           ...(invalidated ? { stale: true } : {}),
           physicalIdentityToken: identity?.token || result.physicalIdentityToken,
           refreshing: false,
           contentRevision: identity ? this.physicalContentRevisions.get(identity.key) || 0 : 0,
-          dataRevision: digest,
         };
         stable.dataRevision = snapshotRevision(stable);
         this.snapshotGenerations.set(stable, {
