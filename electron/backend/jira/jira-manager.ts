@@ -2264,23 +2264,22 @@ export class JiraManager {
     const scopes = this.cacheScopes.get(connection.id) || new Set<string>();
     scopes.add(scope);
     this.cacheScopes.set(connection.id, scopes);
-    const prior = this.safeReadAny<T & { cache?: JiraCacheMetadata }>(scope, key);
+    // Forced refreshes only need the cached payload if the request fails, so defer
+    // that SQLite read until the failure path.
+    const deferPriorRead = options.forceRefresh && !options.cacheOnly && !options.refreshInBackground;
+    const prior = deferPriorRead ? undefined : this.safeReadAny<T & { cache?: JiraCacheMetadata }>(scope, key);
     if (options.cacheOnly)
       return prior
         ? { ...prior.value, cache: { source: "cache", fetchedAt: prior.fetchedAt, stale: prior.stale } }
         : null;
+    if (prior && !prior.stale && !options.forceRefresh)
+      return { ...prior.value, cache: { source: "cache", fetchedAt: prior.fetchedAt, stale: false } };
     if (options.refreshInBackground && prior) {
-      if (!prior.stale && !options.forceRefresh)
-        return { ...prior.value, cache: { source: "cache", fetchedAt: prior.fetchedAt, stale: false } };
       void this.cachedRead(connection, key, { forceRefresh: true }, load, ttlMs).catch(() => undefined);
       return { ...prior.value, cache: { source: "cache", fetchedAt: prior.fetchedAt, stale: prior.stale } };
     }
     const epoch = `${this.globalCacheEpoch}:${this.cacheEpochs.get(connection.id) || 0}`;
     const cacheKey = `${connection.id}:${scope}:${key}`;
-    if (!options.forceRefresh) {
-      const fresh = this.safeRead<T & { cache?: JiraCacheMetadata }>(scope, key);
-      if (fresh) return { ...fresh.value, cache: { source: "cache", fetchedAt: fresh.fetchedAt, stale: false } };
-    }
     let pending = this.cacheInflight.get(cacheKey) as Promise<T & { cache: JiraCacheMetadata }> | undefined;
     if (!pending) {
       pending = (async () => {
@@ -2379,13 +2378,6 @@ export class JiraManager {
     this.safeWriteCache(scope, `history:${key}`, value, 365 * 24 * 60 * 60_000);
   }
 
-  private safeRead<T>(scope: string, key: string) {
-    try {
-      return this.persistentCache?.read<T>(scope, key);
-    } catch {
-      return undefined;
-    }
-  }
   private safeReadAny<T>(scope: string, key: string) {
     try {
       return this.persistentCache?.readAny<T>(scope, key);

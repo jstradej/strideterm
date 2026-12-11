@@ -629,6 +629,35 @@ describe("JiraManager", () => {
     ]);
     expect(JSON.stringify(result)).not.toContain("secure/attachment");
   });
+  it("reads a warm issue once and skips the cache lookup on a forced refresh", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "jira-manager-warm-issue-read-"));
+    const cache = createJiraCache(path.join(directory, "cache.sqlite"));
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ id: "100", key: "ABC-1", fields: { summary: "Issue" } })),
+    );
+    try {
+      const readAny = vi.spyOn(cache, "readAny");
+      const read = vi.spyOn(cache, "read");
+      const manager = new JiraManager(credentials, fetchImpl as typeof fetch, cache);
+      await manager.issue(dc, "ABC-1");
+      readAny.mockClear();
+      read.mockClear();
+      fetchImpl.mockClear();
+      await manager.issue(dc, "ABC-1");
+      expect(readAny).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+
+      readAny.mockClear();
+      await manager.issue(dc, "ABC-1", { forceRefresh: true });
+      expect(readAny).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      cache.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
   it("reconciles a timed-out comment by bounded paginated body hash and actual author", async () => {
     const first = Array.from({ length: 100 }, (_, index) => ({
       id: String(index),
