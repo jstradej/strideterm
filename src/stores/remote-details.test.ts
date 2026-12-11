@@ -58,6 +58,73 @@ describe("remote-details store", () => {
     expect(store.get("docker")).toEqual({ tag: "docker" });
   });
 
+  it("folds the first-interest invalidate into the proactive detail fetch when revisions match", async () => {
+    const t = fakeTransport();
+    const store = useRemoteDetailsStore();
+    store._resetForTest();
+    store.init(t.api);
+    let finish!: (value: { resource: string; revision: string; data: unknown }) => void;
+    const fetch = vi.fn(
+      () => new Promise<{ resource: string; revision: string; data: unknown }>((resolve) => (finish = resolve)),
+    );
+    t.api.fetchResourceDetail = fetch;
+
+    store.addInterest("git:ws1");
+    const invalidation = store.onInvalidate({ resource: "git:ws1", revision: "rev-1" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    finish({ resource: "git:ws1", revision: "rev-1", data: { log: ["same result"] } });
+    await invalidation;
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(store.revisionOf("git:ws1")).toBe("rev-1");
+  });
+
+  it("refetches once when a newer revision arrives during the proactive fetch", async () => {
+    const t = fakeTransport();
+    const store = useRemoteDetailsStore();
+    store._resetForTest();
+    store.init(t.api);
+    let finish!: (value: { resource: string; revision: string; data: unknown }) => void;
+    const first = vi.fn(
+      () => new Promise<{ resource: string; revision: string; data: unknown }>((resolve) => (finish = resolve)),
+    );
+    const followup = vi.fn(async () => ({ resource: "git:ws1", revision: "rev-3", data: { log: ["new"] } }));
+    t.api.fetchResourceDetail = first;
+
+    store.addInterest("git:ws1");
+    const invalidation = store.onInvalidate({ resource: "git:ws1", revision: "rev-2" });
+    t.api.fetchResourceDetail = followup;
+    finish({ resource: "git:ws1", revision: "rev-1", data: { log: ["old"] } });
+    await invalidation;
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(followup).toHaveBeenCalledTimes(1);
+    expect(store.revisionOf("git:ws1")).toBe("rev-3");
+    expect(store.get("git:ws1")).toEqual({ log: ["new"] });
+  });
+
+  it("recovers after the transport throws synchronously", async () => {
+    const t = fakeTransport();
+    const store = useRemoteDetailsStore();
+    store._resetForTest();
+    store.init(t.api);
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("transport unavailable");
+      })
+      .mockResolvedValueOnce({ resource: "git:ws1", revision: "rev-1", data: { log: ["recovered"] } });
+    t.api.fetchResourceDetail = fetch;
+
+    store.addInterest("git:ws1");
+    await store.onInvalidate({ resource: "git:ws1", revision: "rev-1" });
+    await store.onInvalidate({ resource: "git:ws1", revision: "rev-1" });
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(store.revisionOf("git:ws1")).toBe("rev-1");
+    store.removeInterest("git:ws1");
+  });
+
   it("evicts an invalidated GitHub PR and ignores an earlier in-flight response", async () => {
     const t = fakeTransport();
     const store = useRemoteDetailsStore();

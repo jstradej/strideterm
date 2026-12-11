@@ -107,11 +107,9 @@ export const useRemoteDetailsStore = defineStore("remoteDetails", () => {
   // still visible.
   const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const retryCounts = new Map<string, number>();
-  // Monotonic per-resource fetch sequence. Every fetchDetail bumps it; only the
-  // LATEST-issued fetch is allowed to write the cache, so a slower older request
-  // completing after a newer one can never clobber the fresher cached data
-  // (concurrent invalidations, ack-driven refetch and retries all race here).
-  const fetchSeq = new Map<string, number>();
+  // The current flight is also the write owner: superseded results cannot replace it.
+  // A first-interest invalidate attaches its revision to the proactive pane fetch.
+  const fetchFlights = new Map<string, { promise: Promise<void>; expectedRevision?: string }>();
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
   // Fake clock injectable in tests (Date.now unavailable in some harnesses).
   let now = (): number => Date.now();
@@ -137,7 +135,7 @@ export const useRemoteDetailsStore = defineStore("remoteDetails", () => {
     for (const t of retryTimers.values()) clearTimeout(t);
     retryTimers.clear();
     retryCounts.clear();
-    fetchSeq.clear();
+    fetchFlights.clear();
     if (sweepTimer) {
       clearInterval(sweepTimer);
       sweepTimer = null;
@@ -249,7 +247,7 @@ export const useRemoteDetailsStore = defineStore("remoteDetails", () => {
 
   async function onInvalidate(msg: ResourceInvalidate): Promise<void> {
     if (msg.resource.startsWith("github-pr:") && msg.revision === "") {
-      fetchSeq.set(msg.resource, (fetchSeq.get(msg.resource) || 0) + 1);
+      fetchFlights.delete(msg.resource);
       clearRetry(msg.resource);
       if (cache.value.has(msg.resource)) {
         const next = new Map(cache.value);
@@ -261,39 +259,61 @@ export const useRemoteDetailsStore = defineStore("remoteDetails", () => {
     // Ignore resources we no longer render; skip a refetch when we already hold
     // the current revision (revalidation without change → keep cached data).
     if (!interests.has(msg.resource)) return;
+    const active = fetchFlights.get(msg.resource);
+    if (active) {
+      active.expectedRevision = msg.revision;
+      await active.promise;
+      return;
+    }
     if (cache.value.get(msg.resource)?.revision === msg.revision) return;
     await fetchDetail(msg.resource);
   }
 
-  async function fetchDetail(resource: string): Promise<void> {
-    if (!enabled || !api?.fetchResourceDetail) return;
-    // Ordering guard: stamp this fetch and only let the latest-issued one write.
-    const seq = (fetchSeq.get(resource) || 0) + 1;
-    fetchSeq.set(resource, seq);
-    try {
-      const res = await api.fetchResourceDetail(resource);
-      if (!res || res.resource !== resource) return;
-      // A newer fetch for this resource started after us (a fresh invalidation,
-      // an ack-driven refetch, a retry). Its response is authoritative — drop
-      // ours so an out-of-order completion can't overwrite the newer cache.
-      if (fetchSeq.get(resource) !== seq) return;
-      // The pane may have unmounted mid-flight; still cache (cheap) but it will
-      // be eligible for eviction since it's no longer interested.
-      const next = new Map(cache.value);
-      const previous = next.get(resource);
-      const data = resource.startsWith("git:") && previous ? preserveGitDetail(previous.data, res.data) : res.data;
-      next.set(resource, { revision: res.revision, data, fetchedAt: now() });
-      evict(next);
-      cache.value = next;
-      clearRetry(resource); // succeeded — reset the retry backoff
-    } catch {
-      if (fetchSeq.get(resource) !== seq) return;
-      // Transient failure. If the resource is still visible, retry with backoff
-      // so its pane doesn't stay blank (no invalidation is coming for an
-      // unchanged resource). Correctness never depends on this succeeding —
-      // reopening the pane refetches too.
-      scheduleRetry(resource);
-    }
+  function fetchDetail(resource: string): Promise<void> {
+    const transport = api;
+    if (!enabled || !transport?.fetchResourceDetail) return Promise.resolve();
+
+    let finish!: () => void;
+    const flight = {
+      promise: new Promise<void>((resolve) => (finish = resolve)),
+      expectedRevision: undefined as string | undefined,
+    };
+    fetchFlights.set(resource, flight);
+    void (async () => {
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          flight.expectedRevision = undefined;
+          const response = await transport.fetchResourceDetail!(resource);
+          if (fetchFlights.get(resource) !== flight || response?.resource !== resource) return;
+          // Revision strings are opaque. An invalidate received during this GET
+          // only needs a follow-up when the GET didn't already deliver that revision.
+          if (
+            flight.expectedRevision !== undefined &&
+            response.revision !== flight.expectedRevision &&
+            interests.has(resource)
+          ) {
+            if (attempt === 0) continue;
+            scheduleRetry(resource);
+            return;
+          }
+          const next = new Map(cache.value);
+          const previous = next.get(resource);
+          const data =
+            resource.startsWith("git:") && previous ? preserveGitDetail(previous.data, response.data) : response.data;
+          next.set(resource, { revision: response.revision, data, fetchedAt: now() });
+          evict(next);
+          cache.value = next;
+          clearRetry(resource);
+          return;
+        }
+      } catch {
+        if (fetchFlights.get(resource) === flight) scheduleRetry(resource);
+      } finally {
+        if (fetchFlights.get(resource) === flight) fetchFlights.delete(resource);
+        finish();
+      }
+    })();
+    return flight.promise;
   }
 
   function evict(map: Map<string, CachedDetail>): void {
