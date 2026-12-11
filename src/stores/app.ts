@@ -1687,12 +1687,13 @@ export const useAppStore = defineStore("app", () => {
         if (wsId) {
           adjustGitActivationRefresh(wsId, 1);
           const rootPath = useGitUiStore().getActiveRoot(wsId) || String(getGitWorkspaceEntry(wsId)?.primaryRoot || "");
-          const refresh = rootPath
-            ? (_api as CallableTransport).refreshGit(wsId, { rootPath })
-            : (_api as CallableTransport).refreshGit(wsId);
+          const refresh = (_api as CallableTransport).refreshGit(wsId, {
+            ackOnly: true,
+            ...(rootPath ? { rootPath } : {}),
+          });
           refresh
             .then((nextPayload) => {
-              if (nextPayload && isCurrent() && !pendingWorkspaceActivationId.value) {
+              if ((nextPayload as AnyApi)?.appState && isCurrent() && !pendingWorkspaceActivationId.value) {
                 adoptPayload(nextPayload as StatePayload);
               }
             })

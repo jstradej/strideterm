@@ -136,6 +136,48 @@ test.describe("mobile Git Changes responsive renderer", () => {
     );
   });
 
+  test("opening Git in a WebView fetches one detail across the subscription and refresh acknowledgement", async ({
+    page,
+  }) => {
+    let subscribed = false;
+    let acknowledged = false;
+    let detailRequests = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    page.on("websocket", (socket) =>
+      socket.on("framereceived", ({ payload }) => {
+        const frame = JSON.parse(String(payload));
+        if (frame.type === "resource:invalidate" && frame.payload.resource === "git:ws-app") subscribed = true;
+      }),
+    );
+    page.on("requestfinished", (request) => {
+      if (new URL(request.url()).pathname === "/api/git/refresh") acknowledged = true;
+    });
+    await page.route("**/api/git/refresh", async (route) => {
+      // Deliver the acknowledgement while a mounted pane is waiting for its detail.
+      await expect.poll(() => subscribed && detailRequests > 0).toBe(true);
+      await route.fulfill({ json: { ok: true, changedResources: ["git:ws-app"], revision: 1 } });
+    });
+    await page.route("**/api/git/workspace-detail?*", async (route) => {
+      detailRequests++;
+      await gate;
+      await route.continue();
+    });
+    try {
+      await Promise.all([
+        openChanges(page, mock, { width: 390, height: 844 }),
+        (async () => {
+          await expect.poll(() => subscribed && acknowledged && detailRequests > 0).toBe(true);
+          release();
+        })(),
+      ]);
+      await expect(page.getByRole("button", { name: "Open src/legacy/old-mobile.css staged diff" })).toBeVisible();
+      expect(detailRequests).toBe(1);
+    } finally {
+      release();
+    }
+  });
+
   for (const viewport of viewports) {
     test(`layout, list/detail/back, scope groups, and commit fit ${viewport.name}`, async ({ page }) => {
       await openChanges(page, mock, viewport);

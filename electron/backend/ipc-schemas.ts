@@ -1701,6 +1701,7 @@ export const gitRefreshSchema = z.object({
   projectId: z.string().nullable().optional(),
   force: z.boolean().optional(),
   rootPath: z.string().max(4096).optional(),
+  ackOnly: z.boolean().optional(),
 });
 export const gitInterestSchema = z.object({
   viewId: nonEmptyString.max(200),

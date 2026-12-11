@@ -230,6 +230,33 @@ describe("registerIpc teardown", () => {
     expect(removeHandlerCalls.length).toBe(registeredChannels.size);
   });
 
+  test("git refresh forwards ackOnly while legacy refreshes keep the payload response", async () => {
+    const runtime = makeRuntimeStub();
+    runtime.refreshGitState = vi.fn(async (_projectId: string | null, options: { ackOnly?: boolean }) =>
+      options.ackOnly ? undefined : { git: { full: true } },
+    );
+    const dispose = registerIpc(runtime, () => {}, { getWindowIdByWebContentsId: (id) => `window-${id}` });
+    const refresh = handleRegistry.get("git:refresh") as (event: unknown, payload: unknown) => Promise<unknown>;
+    const event = { sender: { id: 7 } };
+
+    await expect(refresh(event, { projectId: "ws-git", rootPath: "/repo", ackOnly: true })).resolves.toBeUndefined();
+    expect(runtime.refreshGitState).toHaveBeenNthCalledWith(
+      1,
+      "ws-git",
+      { force: false, rootPath: "/repo", ackOnly: true },
+      "window-7",
+    );
+
+    await expect(refresh(event, { projectId: "ws-git" })).resolves.toEqual({ git: { full: true } });
+    expect(runtime.refreshGitState).toHaveBeenNthCalledWith(
+      2,
+      "ws-git",
+      { force: false, rootPath: undefined, ackOnly: false },
+      "window-7",
+    );
+    dispose();
+  });
+
   test("sidebar note saves validate the payload and require an owning window", async () => {
     const runtime = makeRuntimeStub();
     const storedNote = { id: "n-1", text: "Release checklist", revision: 1, canUndo: false };

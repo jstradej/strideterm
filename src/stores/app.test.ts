@@ -1159,7 +1159,7 @@ describe("useAppStore — Git tab activation surfaces a failed refreshGit", () =
     await Promise.resolve();
     await Promise.resolve();
 
-    expect((transport as AnyApi).refreshGit).toHaveBeenCalledWith("ws1");
+    expect((transport as AnyApi).refreshGit).toHaveBeenCalledWith("ws1", { ackOnly: true });
     const warnCalls = logRenderer.mock.calls.filter((c) => c[0] === "warn");
     expect(warnCalls.some((c) => String(c[1]).includes("refreshGit failed"))).toBe(true);
   });
@@ -1209,6 +1209,50 @@ describe("useAppStore — Git tab activation surfaces a failed refreshGit", () =
     pending[1].reject(new Error("git backend unavailable"));
     await flushPromises();
     expect(store.isGitActivationRefreshing("ws1")).toBe(false);
+  });
+
+  it("keeps renderer state on an ack-only Electron activation until the state broadcast arrives", async () => {
+    const payload = makeBasePayload({
+      appState: {
+        activeWorkspaceId: "ws1",
+        profiles: [{ id: "p1", name: "P1", color: "#fff", workspaceIds: [] }],
+        workspaces: [{ id: "ws1", name: "Workspace 1", profileId: "p1", panels: [], kind: "terminal", cwd: "/tmp" }],
+        windowSlots: [],
+        settings: {},
+        tabTemplates: [],
+        ssh: {
+          hosts: [],
+          keys: [],
+          certificates: [],
+          knownHosts: {},
+          settings: { defaultAgentMode: "inherit", importedSshConfig: false },
+        },
+      },
+      git: { workspaces: { ws1: { available: false, primaryRoot: "/repo", branch: "before" } } },
+    });
+    const transport = makeElectronTransport(payload);
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "" }, logRenderer: vi.fn() };
+    (transport as AnyApi).refreshGit = vi.fn(() => Promise.resolve(undefined));
+    (transport as AnyApi).setWorkspaceUIState = vi.fn(() => Promise.resolve());
+    const store = useAppStore();
+    store.init(transport as AnyApi);
+    await flushPromises();
+
+    await store.activateView("git:ws1");
+    await flushPromises();
+
+    expect((transport as AnyApi).refreshGit).toHaveBeenCalledWith("ws1", { ackOnly: true, rootPath: "/repo" });
+    expect(store.activeWorkspace?.id).toBe("ws1");
+    expect(store.activeViewId).toBe("git:ws1");
+    expect(store.isGitActivationRefreshing("ws1")).toBe(false);
+    expect((store as AnyApi).payload.git.workspaces.ws1.branch).toBe("before");
+
+    transport._push({
+      ...payload,
+      git: { workspaces: { ws1: { available: true, primaryRoot: "/repo", branch: "after" } } },
+    });
+    await flushPromises();
+    expect((store as AnyApi).payload.git.workspaces.ws1.branch).toBe("after");
   });
 });
 
@@ -1418,6 +1462,7 @@ describe("useAppStore — a remote mutation ack is never adopted as state", () =
   it("activating the Git tab keeps the workspace list", async () => {
     const payload = makeRemotePanelPayload();
     const transport = makeRemoteTransport(payload);
+    const invalidateResources = vi.spyOn(useRemoteDetailsStore(), "invalidateResources");
     (transport as AnyApi).refreshGit = vi.fn(() => Promise.resolve(ack));
     (transport as AnyApi).setWorkspaceUIState = vi.fn(() => Promise.resolve());
     const store = useAppStore();
@@ -1431,7 +1476,8 @@ describe("useAppStore — a remote mutation ack is never adopted as state", () =
     await Promise.resolve();
     await Promise.resolve();
 
-    expect((transport as AnyApi).refreshGit).toHaveBeenCalledWith("ws-panels");
+    expect((transport as AnyApi).refreshGit).toHaveBeenCalledWith("ws-panels", { ackOnly: true });
+    expect(invalidateResources).not.toHaveBeenCalled();
     expect((store as AnyApi).payload.appState.workspaces).toHaveLength(1);
     expect(store.filteredWorkspaces).toHaveLength(1);
     expect(store.activeWorkspace?.id).toBe("ws-panels");
@@ -1440,6 +1486,7 @@ describe("useAppStore — a remote mutation ack is never adopted as state", () =
   it("adoptPayload ignores an ack and keeps the current state", async () => {
     const payload = makeRemotePanelPayload();
     const transport = makeRemoteTransport(payload);
+    const invalidateResources = vi.spyOn(useRemoteDetailsStore(), "invalidateResources");
     const store = useAppStore();
 
     store.init(transport as AnyApi);
@@ -1451,6 +1498,7 @@ describe("useAppStore — a remote mutation ack is never adopted as state", () =
 
     expect((store as AnyApi).payload).toBe(before);
     expect(store.filteredWorkspaces).toHaveLength(1);
+    expect(invalidateResources).toHaveBeenCalledWith(["git:ws-panels"]);
   });
 });
 

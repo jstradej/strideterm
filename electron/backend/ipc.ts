@@ -3557,7 +3557,11 @@ export function registerIpc(
     withOperationPromise({ workspaceId: String(payload?.projectId || ""), opId: "git:refresh" }, () => {
       const p = validateIpc(gitRefreshSchema, payload, "git:refresh");
       const windowId = getWindowIdByWebContentsId?.(_event.sender.id);
-      return runtime.refreshGitState(p.projectId || null, { force: p.force === true, rootPath: p.rootPath }, windowId);
+      return runtime.refreshGitState(
+        p.projectId || null,
+        { force: p.force === true, rootPath: p.rootPath, ackOnly: p.ackOnly === true },
+        windowId,
+      );
     }),
   );
   handle("git:interest", async (event, payload) => {
