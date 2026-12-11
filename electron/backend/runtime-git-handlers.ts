@@ -367,7 +367,7 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
     clearGitInterestOwners,
     async refreshGitState(
       projectId: string | null = null,
-      options: { force?: boolean; rootPath?: string } = {},
+      options: { force?: boolean; rootPath?: string; ackOnly?: boolean } = {},
       windowId?: string,
     ) {
       if (!projectId && windowId) throw new Error("Workspace id is required for a viewer-scoped Git refresh.");
@@ -381,7 +381,7 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
         (error: unknown) =>
           log.warn("refreshGitState failed", { projectId, error: (error as Error)?.message || String(error) }),
       );
-      return getPayload();
+      return options.ackOnly ? undefined : getPayload();
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async gitFetch(payload: any = {}, windowId?: string) {

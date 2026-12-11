@@ -2609,7 +2609,10 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       // A mutation-shaped result: a runtime method that wraps the full payload
       // under `.payload` (git ops return `{ ok, payload }`). The adapter must
       // slim the NESTED payload, not just top-level ones.
-      refreshGitState: async () => ({ ok: true, payload }),
+      getWorkspaceProfileId: (id: string) => payload.appState.workspaces.find((ws) => ws.id === id)?.profileId ?? null,
+      refreshGitState: vi.fn(async (_id: string, options: { ackOnly?: boolean }) =>
+        options.ackOnly ? undefined : { ok: true, payload },
+      ),
       setGitInterest: (
         ownerId: string,
         workspaceId: string,
@@ -4407,7 +4410,7 @@ describe("terminal streaming — subscription routing + backpressure", () => {
     });
 
     test("a v2 mutation/refresh returns a small targeted ack, NOT a nested core", async () => {
-      await withServer("tok-mut", async ({ port }) => {
+      await withServer("tok-mut", async ({ port, runtime }) => {
         const unscoped = await fetch(`http://127.0.0.1:${port}/api/git/refresh`, {
           method: "POST",
           headers: {
@@ -4418,10 +4421,7 @@ describe("terminal streaming — subscription routing + backpressure", () => {
           body: JSON.stringify({ projectId: null }),
         });
         expect(unscoped.status).toBe(400);
-        // A route whose runtime method returns { ok, payload: <full state> } (git
-        // ops shape). For a v2 client this must NOT serialize+transfer a whole
-        // core after the button click — the response is a small targeted ack and
-        // the authoritative new core rides the WS state:updated broadcast instead.
+        // A WebView receives the verified result via its Git subscription.
         const res = await fetch(`http://127.0.0.1:${port}/api/git/refresh`, {
           method: "POST",
           headers: {
@@ -4433,6 +4433,11 @@ describe("terminal streaming — subscription routing + backpressure", () => {
           body: JSON.stringify({ projectId: "ws1" }),
         });
         expect(res.status).toBe(200);
+        expect(runtime.refreshGitState).toHaveBeenCalledWith(
+          "ws1",
+          expect.objectContaining({ ackOnly: true }),
+          expect.any(String),
+        );
         const body = (await res.json()) as {
           ok: boolean;
           payload?: unknown;
@@ -4443,7 +4448,7 @@ describe("terminal streaming — subscription routing + backpressure", () => {
         // No core in the response — neither a nested payload nor a slim core.
         expect(body.payload).toBeUndefined();
         expect(typeof body.revision).toBe("number");
-        expect(Array.isArray(body.changedResources)).toBe(true);
+        expect(body.changedResources).toEqual(["git:ws1"]);
         expect(JSON.stringify(body)).not.toContain("HEAVY-GIT-LOG-ENTRY");
         expect(JSON.stringify(body)).not.toContain("gitSummaries");
       });

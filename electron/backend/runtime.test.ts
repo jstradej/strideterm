@@ -2102,6 +2102,30 @@ describe("Git interest owner union", () => {
 });
 
 describe("Git refresh acknowledgement", () => {
+  test("a root-specific refresh only invalidates that root and can acknowledge without building the desktop state", async () => {
+    const root = path.resolve("first-root");
+    const other = path.resolve("second-root");
+    const fixture = await createFixture({
+      initialState: {
+        workspaces: [{ id: "multi", name: "Multi", kind: "terminal", cwd: root, panels: [], gitRoots: [root, other] }],
+        profiles: [{ id: "default", name: "Default" }],
+        windowSlots: [],
+      },
+    });
+    fixtures.push(fixture);
+    const refresh = vi.spyOn(fixture.git, "refreshWorkspaces").mockResolvedValue({});
+    const invalidate = vi.spyOn(fixture.git, "invalidateSnapshotCache");
+    const payloadGitMap = vi.spyOn(fixture.git, "getProjectMap");
+    expect(fixture.runtime.getWorkspaceProfileId("multi")).toBe("default");
+    expect(fixture.runtime.getWorkspaceProfileId("missing")).toBeNull();
+    await fixture.runtime.refreshGitState("multi", { force: true, rootPath: other, ackOnly: true });
+    expect(invalidate.mock.calls).toEqual([["multi", other]]);
+    expect(refresh.mock.calls[0]?.[0]).toMatchObject([{ id: "multi", gitRoots: [other] }]);
+    expect(payloadGitMap).not.toHaveBeenCalled();
+    await fixture.runtime.refreshGitState("multi", { rootPath: other });
+    expect(payloadGitMap).toHaveBeenCalledOnce();
+  });
+
   test("manual refresh responds without waiting for a slow Git read", async () => {
     const fixture = await createFixture({
       initialState: {

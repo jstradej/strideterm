@@ -8087,9 +8087,6 @@ export async function createRuntime({
     // first-time refresh populates the cache and re-entries within the TTL
     // are essentially free — without this the loop blindly re-spawned ~14
     // git processes per workspace even though the data hadn't changed.
-    if (options.force && !options.useCache) {
-      git.invalidateSnapshotCache?.(projectId || null);
-    }
     const state = getState();
     let workspaces = state.workspaces.filter(
       (workspace) => (!projectId || workspace.id === projectId) && !isProviderInboxKind(workspace.kind),
@@ -8114,7 +8111,10 @@ export async function createRuntime({
       const workspace = workspaces.find((item) => item.id === projectId);
       const root = workspace && resolveGitRootPath(workspace, options.rootPath);
       if (!workspace || !root) throw new Error("Git root is not part of this workspace.");
+      if (options.force && !options.useCache) git.invalidateSnapshotCache?.(projectId, root);
       workspaces = [{ ...workspace, cwd: root, gitRoots: [root] }];
+    } else if (options.force && !options.useCache) {
+      git.invalidateSnapshotCache?.(projectId || null);
     }
     return git.refreshWorkspaces(workspaces, {
       reason: options.force ? "manual" : "ensure",
@@ -14321,6 +14321,10 @@ export async function createRuntime({
       return () => events.off(channel, handler);
     },
     getPayload,
+    getWorkspaceProfileId(workspaceId: string): string | null {
+      const workspace = findWorkspace(getState(), workspaceId);
+      return workspace ? String(workspace.profileId || "default") : null;
+    },
     getRemoteInfo() {
       return remoteInfo;
     },

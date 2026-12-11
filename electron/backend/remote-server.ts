@@ -571,6 +571,7 @@ type AnyFn = (...args: any[]) => any;
 interface Runtime {
   /** Shared quota snapshot; sessionId scopes terminal-observed Gemini data. */
   readAgentUsage?(sessionId?: string, forceRefresh?: boolean): Promise<AgentUsage[]>;
+  getWorkspaceProfileId?: (workspaceId: string) => string | null;
   getWindowFocusedAt?: (windowId: string) => number | undefined;
   isPrivateSshOperationSessionId?: (sessionId: unknown) => boolean;
   isSshTestSessionId?: (sessionId: unknown) => boolean;
@@ -2315,15 +2316,6 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   },
 
   "/api/docker/refresh": (runtime) => runtime.refreshDockerState(),
-  "/api/git/refresh": (runtime, body, caller) => {
-    const p = validateIpc(gitRefreshSchema, body, "POST /api/git/refresh");
-    if (!p.projectId) throw new ClientRequestError("Workspace id is required for a remote Git refresh", 400);
-    return runtime.refreshGitState(
-      p.projectId,
-      { force: p.force === true, rootPath: p.rootPath },
-      caller?.sessionId ? remoteViewerId(caller.sessionId) : undefined,
-    );
-  },
 
   // /api/git/skip, /list-conflicts, /conflict-detail, /resolve-conflict and
   // /unresolve-conflict are handled in the outer dispatch (slotAwareRoute) so
@@ -2559,9 +2551,10 @@ function targetBelongsToCaller(
   sessionTarget = false,
 ): boolean {
   if (!callerProfileId) return true;
-  const payload = runtime.getPayload() as { appState?: { workspaces?: Array<Record<string, unknown>> } };
   const parts = targetId.split(":");
   const workspaceId = sessionTarget && parts.length > 1 ? parts.slice(0, -1).join(":") : targetId;
+  if (runtime.getWorkspaceProfileId) return runtime.getWorkspaceProfileId(workspaceId) === callerProfileId;
+  const payload = runtime.getPayload() as { appState?: { workspaces?: Array<Record<string, unknown>> } };
   const workspace = payload.appState?.workspaces?.find((candidate) => String(candidate.id ?? "") === workspaceId);
   return workspace !== undefined && String(workspace.profileId || "default") === callerProfileId;
 }
@@ -3064,6 +3057,27 @@ async function handleApiRequest(
         }
         return;
       }
+      if (url.pathname === "/api/git/refresh") {
+        const p = validateIpc(gitRefreshSchema, body, "POST /api/git/refresh");
+        if (!p.projectId || !targetBelongsToCaller(runtime, p.projectId, callerProfileId)) {
+          json(response, p.projectId ? 403 : 400, {
+            error: p.projectId
+              ? "Target workspace is not available in this profile"
+              : "Workspace id is required for a remote Git refresh",
+          });
+          return;
+        }
+        // The WebView receives the verified result via the existing Git resource
+        // subscription. Building desktop state just to discard it delays this ack.
+        const ackOnly = ackCtx && !ackCtx.deliverCore && servesRemoteCore(ackCtx.capabilities);
+        const result = await runtime.refreshGitState(
+          p.projectId,
+          { force: p.force === true, rootPath: p.rootPath, ackOnly: Boolean(ackOnly) },
+          callerSessionId ? remoteViewerId(callerSessionId) : undefined,
+        );
+        json(response, 200, ackOnly ? mutationAck(ackCtx) : result);
+        return;
+      }
       const handler = API_ROUTES[url.pathname];
       if (handler) {
         if (
@@ -3072,17 +3086,6 @@ async function handleApiRequest(
           !targetBelongsToCaller(runtime, String(body.sessionId ?? ""), callerProfileId, true)
         ) {
           json(response, 403, { error: "Target session is not available in this profile" });
-          return;
-        }
-        if (
-          url.pathname === "/api/git/refresh" &&
-          (!body.projectId || !targetBelongsToCaller(runtime, String(body.projectId), callerProfileId))
-        ) {
-          json(response, body.projectId ? 403 : 400, {
-            error: body.projectId
-              ? "Target workspace is not available in this profile"
-              : "Workspace id is required for a remote Git refresh",
-          });
           return;
         }
         if (
