@@ -14,6 +14,61 @@ afterEach(async () => {
 });
 
 describe("review bridge store", () => {
+  test("adds the comment ordering index to an existing database and preserves ordering", async () => {
+    const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-index-migration-"));
+    tempPaths.push(rootPath);
+    const store = await createReviewBridgeStore(rootPath);
+    const prKey = "c:repo:19";
+    await store.syncPullRequest({
+      provider: "github",
+      prKey,
+      connectionId: "c",
+      repository: { id: "repo", name: "repo" },
+      pullRequest: { id: 19, title: "Index migration", status: "open" },
+      role: "reviewer",
+      threads: [33, 31, 32].map((id) => ({
+        id,
+        status: "active",
+        comments: [{ id: id * 10, content: `Comment ${id}`, author: { displayName: "Reviewer" } }],
+      })),
+    });
+    const databasePath = store.getDatabasePath();
+    await store.close();
+
+    // Simulate a database opened by the preceding schema version, with populated comments.
+    const existing = new DatabaseSync(databasePath);
+    existing
+      .prepare("UPDATE review_comments SET display_index = 7, created_at = ? WHERE pr_key = ?")
+      .run("2026-01-01T00:00:00.000Z", prKey);
+    existing.exec(`
+      DROP INDEX IF EXISTS idx_review_comments_pr_display_order;
+      PRAGMA user_version = 5;
+    `);
+    existing.close();
+
+    const upgraded = await createReviewBridgeStore(rootPath);
+    try {
+      expect(
+        upgraded
+          .getPullRequestContext(prKey)
+          ?.comments.map(({ commentKey, displayIndex }) => [commentKey, displayIndex]),
+      ).toEqual([31, 32, 33].map((id) => [`${prKey}:thread:${id}`, 7]));
+      const migrated = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        expect(
+          migrated
+            .prepare("PRAGMA index_info(idx_review_comments_pr_display_order)")
+            .all()
+            .map((row) => row.name),
+        ).toEqual(["pr_key", "display_index", "created_at", "comment_key"]);
+      } finally {
+        migrated.close();
+      }
+    } finally {
+      await upgraded.close();
+    }
+  });
+
   test("imports a pull request into sqlite and writes per-pr exports", { timeout: 15_000 }, async () => {
     const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-"));
     tempPaths.push(rootPath);

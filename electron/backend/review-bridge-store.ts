@@ -406,6 +406,13 @@ export async function createReviewBridgeStore(rootPath: string) {
           BEGIN SELECT RAISE(ABORT, 'This GitHub inline draft requires a newer runtime to publish.'); END;
       `);
     },
+    // v5 → v6: support per-PR comment ordering and display-index allocation.
+    () => {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_review_comments_pr_display_order
+          ON review_comments(pr_key, display_index, created_at, comment_key)
+      `);
+    },
   ];
 
   const currentVersion = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
