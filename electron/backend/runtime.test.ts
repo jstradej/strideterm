@@ -18427,27 +18427,25 @@ describe("start development on a Jira issue", () => {
     ).rejects.toThrow("The Jira connection is not available in this profile.");
     expect(quickFixRequests).toHaveLength(0);
 
+    const finished = watchOperation(fixture);
     const accepted = await fixture.runtime.startJiraDevelopment(
       { ...input, model: "opus", effort: "high", idempotencyKey: "click-1" },
       "win-a",
     );
     expect(accepted).toMatchObject({ started: true, replayed: false });
-    await vi.waitFor(() =>
-      expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(
-        expect.objectContaining({
-          operationId: accepted.operationId,
-          kind: "jira.start-development",
-          result: expect.objectContaining({
-            launched: true,
-            agentName: "claude",
-            issueKey: "ABC-1",
-            comments: 2,
-            attachments: 1,
-            filesDir: ".strideterm/jira/ABC-1",
-          }),
-        }),
-      ),
-    );
+    const outcome = await finished(accepted.operationId);
+    expect(outcome).toMatchObject({
+      kind: "jira.start-development",
+      result: {
+        launched: true,
+        agentName: "claude",
+        issueKey: "ABC-1",
+        comments: 2,
+        attachments: 1,
+        filesDir: ".strideterm/jira/ABC-1",
+      },
+    });
+    expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(outcome);
     expect(quickFixRequests).toEqual([
       expect.objectContaining({ newBranchName: "feature/ABC-1-kafka-workload-identity", callerProfileId: "profile-a" }),
     ]);
@@ -18513,14 +18511,9 @@ describe("start development on a Jira issue", () => {
       { ...input, agent: null, task: "Only look, do not change anything.", idempotencyKey: "click-2" },
       "win-a",
     );
-    await vi.waitFor(() =>
-      expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(
-        expect.objectContaining({
-          operationId: plain.operationId,
-          result: expect.objectContaining({ launched: false, issueKey: "ABC-1" }),
-        }),
-      ),
-    );
+    const plainOutcome = await finished(plain.operationId);
+    expect(plainOutcome).toMatchObject({ result: { launched: false, issueKey: "ABC-1" } });
+    expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(plainOutcome);
     expect(await fs.readFile(path.join(dir, "TASK.md"), "utf8")).toBe("Only look, do not change anything.\n");
 
     // An accepted run does not depend on the window that asked: its slot is gone before the run reaches the
@@ -18534,14 +18527,9 @@ describe("start development on a Jira issue", () => {
       { ...input, agent: null, idempotencyKey: "click-3" },
       "win-a",
     );
-    await vi.waitFor(() =>
-      expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(
-        expect.objectContaining({
-          operationId: orphaned.operationId,
-          result: expect.objectContaining({ launched: false, issueKey: "ABC-1" }),
-        }),
-      ),
-    );
+    const orphanedOutcome = await finished(orphaned.operationId);
+    expect(orphanedOutcome).toMatchObject({ result: { launched: false, issueKey: "ABC-1" } });
+    expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(orphanedOutcome);
     expect(fixture.store.getState().windowSlots?.some((slot) => slot.id === "win-a")).toBe(false);
     expect(quickFixRequests.at(-1)).toMatchObject({ callerProfileId: "profile-a" });
     const orphanWorkspace = fixture.store.getState().workspaces.find((item) => item.id === "jira-dev-ws-3");

@@ -283,16 +283,22 @@ describe("review Git broker", () => {
 
   test("limits concurrent requests per capability", async () => {
     const { capability } = broker.mintGrant(baseGrant);
-    const hung = await call(capability, { operation: "start", kind: "refresh", idempotencyKey: "key-eeeeeeee" });
-    const { operationId } = hung.body.result;
-    const waits = Array.from({ length: 4 }, () =>
-      call(capability, { operation: "operation-status", operationId, waitMs: 800 }),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const over = await call(capability, { operation: "operation-status", operationId });
-    expect(over.status).toBe(429);
-    fake.runs.find((entry) => entry.kind === "refresh")!.release!();
-    await Promise.all(waits);
+    let releaseReads!: () => void;
+    const gate = new Promise<void>((resolve) => (releaseReads = resolve));
+    fake.service.read.mockImplementation(async (input, workspaceId, profileId) => {
+      if (fake.service.read.mock.calls.length <= 4) await gate;
+      return { read: input.operation, workspaceId, profileId };
+    });
+    const status = () => call(capability, { operation: "status" });
+    const reads = Array.from({ length: 4 }, status);
+    try {
+      await vi.waitFor(() => expect(fake.service.read).toHaveBeenCalledTimes(4), { timeout: 10_000 });
+      expect((await status()).status).toBe(429);
+    } finally {
+      releaseReads();
+    }
+    for (const response of await Promise.all(reads)) expect(response.status).toBe(200);
+    expect((await status()).status).toBe(200);
   });
 
   test("a capability stays valid after long idleness while its runtime grant remains live", async () => {
