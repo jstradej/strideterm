@@ -56,8 +56,8 @@ describe("WorkspaceSandboxSection", () => {
   test("keeps ready diagnostics collapsed with their status visible", async () => {
     const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => ready) }, { automation: true });
     await flushPromises();
-    expect(wrapper.get("summary").text()).toContain("Ready");
-    expect(wrapper.get("details").attributes("open")).toBeUndefined();
+    expect(wrapper.get(".sandbox-section__summary").text()).toContain("Ready");
+    expect(wrapper.get("details.sandbox-section__details").attributes("open")).toBeUndefined();
     expect(wrapper.get(".sandbox-option").text()).toContain("Run in isolation");
     expect(wrapper.get(".sandbox-option").text()).not.toContain("Worker and Judge");
   });
@@ -65,8 +65,8 @@ describe("WorkspaceSandboxSection", () => {
   test("expands the diagnostics when isolation needs setup", async () => {
     const wrapper = mountSection({ getSandboxStatus: vi.fn(async () => missing) });
     await flushPromises();
-    expect(wrapper.get("summary").text()).toContain("Setup required");
-    expect(wrapper.get("details").attributes("open")).toBeDefined();
+    expect(wrapper.get(".sandbox-section__summary").text()).toContain("Setup required");
+    expect(wrapper.get("details.sandbox-section__details").attributes("open")).toBeDefined();
     expect(wrapper.find('[data-testid="sandbox-install"]').exists()).toBe(true);
   });
 
@@ -163,9 +163,25 @@ describe("WorkspaceSandboxSection", () => {
       expect(rows[1]!.text()).toContain("Always allowed");
       expect(rows[1]!.text()).not.toContain("×");
       expect(rows[2]!.text()).toContain("Always denied");
-      expect(rows[1]!.get('[data-testid="sandbox-rule-allow"]').attributes("disabled")).toBeDefined();
-      expect(rows[1]!.get('[data-testid="sandbox-rule-block"]').attributes("disabled")).toBeUndefined();
+      expect(rows[1]!.get('[data-testid="sandbox-rule-allow"]').attributes("aria-pressed")).toBe("true");
+      expect(rows[1]!.get('[data-testid="sandbox-rule-allow"]').attributes("disabled")).toBeUndefined();
+      expect(rows[1]!.get('[data-testid="sandbox-rule-block"]').attributes("aria-pressed")).toBe("false");
       expect(wrapper.get('[data-testid="sandbox-domains"]').text()).toContain("Changes apply immediately");
+    });
+
+    test("clicking the rule that is already selected makes no call", async () => {
+      const setSandboxDestinationRule = vi.fn(async () => ({ ok: true }));
+      const wrapper = mountSection(
+        {
+          getSandboxStatus: vi.fn(async () => ready),
+          listSandboxDestinations: vi.fn(async () => [entry({ rule: "allow" })]),
+          setSandboxDestinationRule,
+        },
+        { workspaceId: "w1" },
+      );
+      await flushPromises();
+      await wrapper.get('[data-testid="sandbox-rule-allow"]').trigger("click");
+      expect(setSandboxDestinationRule).not.toHaveBeenCalled();
     });
 
     test("shows the empty state, and no list for a workspace that does not exist yet", async () => {

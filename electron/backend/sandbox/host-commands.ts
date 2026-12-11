@@ -132,7 +132,9 @@ export function hostCommandScriptProblem(
   const script = entry.fixedArgs[0] ?? "";
   const flavour = platform === "win32" ? path.win32 : path.posix;
   if (!flavour.isAbsolute(script)) {
-    return `Host command "${entry.name}": the script of an interpreter must be an absolute path, because the agent chooses the working folder.`;
+    return script
+      ? `Host command "${entry.name}": the script "${script}" must be an absolute path, because the agent chooses the working folder.`
+      : `Host command "${entry.name}": an interpreter needs the absolute path of its script as the first fixed argument.`;
   }
   if (!isFile(script)) {
     return `Host command "${entry.name}": the script "${script}" does not exist on this machine or is not a regular file.`;

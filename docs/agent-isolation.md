@@ -43,7 +43,7 @@ When an isolated agent tries to connect somewhere new, strIDEterm shows a notifi
 
 A tab remembers every answer until it restarts, so it asks about a destination at most once. If you do not answer in time, the connection is refused. The entry stays in the Notification Center, so you can still allow or deny the destination for the workspace later.
 
-The workspace settings list the destinations under **Network destinations**: the ones you allowed or denied for the workspace, and the ones tabs asked about since strIDEterm started, with how many times they asked. **Always allow**, **Always deny** and **Ask each time** change the rule at once, without Save. A tab that already has an answer keeps it until it restarts, and a destination you stop allowing is refused only after agent tabs restart.
+The workspace settings list the destinations under **Network destinations**: the ones you allowed or denied for the workspace, and the ones tabs asked about since strIDEterm started, with how many times they asked. Each row's **Allow**, **Deny** and **Ask** buttons change the rule at once, without Save; the current rule is highlighted. A tab that already has an answer keeps it until it restarts, and a destination you stop allowing is refused only after agent tabs restart.
 
 ## Private package registries
 

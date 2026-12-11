@@ -35,15 +35,21 @@
     <div v-if="showHostCommands" class="sandbox-section__hosts" data-testid="sandbox-host-commands">
       <strong>Host commands</strong>
       <p class="sandbox-section__muted">
-        The recommended way to use a tool that keeps its own passwords. Commands listed here run outside isolation, on
-        this machine, with your full rights and your environment (your keychain and sign-ins included). The agent calls
-        them by name and gets only what they print, so passwords stay out of the sandbox. Anything the command can do,
-        the agent can make it do: a shell or another launcher (env, sudo, cmd, xargs…) is refused, and an interpreter
-        (node, python…) needs the absolute path of an existing script as its first fixed argument. Blocked arguments are
-        a convenience, not a security boundary. Tasks and automations of this workspace get the same commands. Agent
-        tabs pick changes up when they restart.
+        Run a tool outside isolation, with your rights and sign-ins; the agent calls it by name and only sees its
+        output. Recommended for tools that keep their own passwords.
         <template v-if="locked"> Desktop only — change it in the desktop app.</template>
       </p>
+      <details class="sandbox-section__how">
+        <summary>How host commands work</summary>
+        <p class="sandbox-section__muted">
+          Commands listed here run outside isolation, on this machine, with your full rights and your environment (your
+          keychain and sign-ins included). The agent gets only what they print, so passwords stay out of the sandbox.
+          Anything the command can do, the agent can make it do: a shell or another launcher (env, sudo, cmd, xargs…) is
+          refused, and an interpreter (node, python…) needs the absolute path of an existing script as its first fixed
+          argument. Blocked arguments are a convenience, not a security boundary. Tasks and automations of this
+          workspace get the same commands. Agent tabs pick changes up when they restart.
+        </p>
+      </details>
       <div
         v-for="(command, index) in hostCommands"
         :key="index"
@@ -56,7 +62,7 @@
             type="text"
             :value="command.name"
             :disabled="locked"
-            placeholder="what the agent types"
+            placeholder="e.g. mytool"
             data-testid="sandbox-host-name"
             @input="updateHostCommand(index, { name: ($event.target as HTMLInputElement).value.trim() })"
           />
@@ -67,9 +73,9 @@
             type="text"
             :value="command.program"
             :disabled="locked"
-            placeholder="absolute path, or a name on your PATH"
+            placeholder="e.g. node or /usr/local/bin/mytool"
             data-testid="sandbox-host-program"
-            @input="updateHostCommand(index, { program: ($event.target as HTMLInputElement).value })"
+            @input="updateHostCommand(index, { program: ($event.target as HTMLInputElement).value.trim() })"
           />
         </label>
         <label>
@@ -78,7 +84,7 @@
             rows="2"
             :value="lineText(index, 'fixed', command.fixedArgs)"
             :disabled="locked"
-            placeholder="one per line, placed before the agent's"
+            placeholder="one per line, e.g. /path/to/cli.js"
             data-testid="sandbox-host-fixed"
             @input="editLines(index, 'fixed', ($event.target as HTMLTextAreaElement).value)"
           />
@@ -128,10 +134,9 @@
       />
       Let isolated agents read the Keychain (fallback)
       <span class="sandbox-hint">
-        Only for a tool that keeps its passwords in the macOS Keychain and cannot run as a host command. Agents in this
-        workspace can then read every Keychain item macOS hands out without asking: items saved by Node.js tools and the
-        agent's own sign-in included; macOS asks you about the rest. Read-only: saving a new password from inside
-        isolation does not work. Agent tabs that are already open pick it up when they restart.
+        Fallback for a tool that keeps passwords in the macOS Keychain and cannot run as a host command. Read-only, but
+        agents in this workspace can read every Keychain item macOS gives out without asking, your agent sign-in
+        included.
         <template v-if="locked"> Desktop only — change it in the desktop app.</template>
         <span v-else-if="keychainUnsupportedReason" data-testid="sandbox-keychain-reason">
           {{ keychainUnsupportedReason }}
@@ -235,8 +240,7 @@
     <div v-if="enabled && workspaceId" class="sandbox-section__domains" data-testid="sandbox-domains">
       <strong>Network destinations</strong>
       <p class="sandbox-section__muted">
-        Changes apply immediately, without Save. A tab that has already been answered about a host keeps that answer
-        until it restarts; removing an always-allowed host takes effect when agent tabs restart.
+        Changes apply immediately. A tab keeps an earlier answer about a host until it restarts.
         <template v-if="locked"> Desktop only — change the rules in the desktop app.</template>
       </p>
       <p v-if="!destinations.length" class="sandbox-section__muted" data-testid="sandbox-domains-empty">
@@ -246,22 +250,26 @@
           appears here.
         </template>
       </p>
-      <ul v-else>
+      <ul v-else class="sandbox-dest">
         <li v-for="entry in destinations" :key="entry.destination" data-testid="sandbox-destination-row">
-          <code>{{ entry.destination }}</code>
-          <span class="sandbox-section__rule">{{ RULE_LABEL[entry.rule] }}</span>
-          <small v-if="entry.count !== null">{{ entry.count }}× since start</small>
-          <small v-if="entry.pending">waiting for your answer</small>
-          <span v-if="!locked" class="sandbox-section__rule-buttons" role="group">
+          <code class="sandbox-dest__host" :title="entry.destination">{{ entry.destination }}</code>
+          <span class="sandbox-dest__state">
+            <span class="sandbox-section__rule">{{ RULE_LABEL[entry.rule] }}</span>
+            <template v-if="entry.count !== null"> · {{ entry.count }}× since start</template>
+            <template v-if="entry.pending"> · waiting for your answer</template>
+          </span>
+          <span v-if="!locked" class="sandbox-dest__rules" role="group" :aria-label="`Rule for ${entry.destination}`">
             <button
               v-for="option in RULE_OPTIONS"
               :key="option.rule"
               type="button"
               class="button button--ghost button--small"
+              :class="{ 'sandbox-dest__rule--on': entry.rule === option.rule }"
               :data-testid="`sandbox-rule-${option.rule}`"
-              :aria-label="`${option.label}: ${entry.destination}`"
-              :disabled="entry.rule === option.rule || ruleBusy"
-              @click="setRule(entry, option.rule)"
+              :aria-label="`${option.aria}: ${entry.destination}`"
+              :aria-pressed="entry.rule === option.rule"
+              :disabled="ruleBusy"
+              @click="entry.rule !== option.rule && setRule(entry, option.rule)"
             >
               {{ option.label }}
             </button>
@@ -321,10 +329,10 @@ const RULE_LABEL: Record<SandboxDestinationRule, string> = {
   block: "Always denied",
   ask: "Asks each time",
 };
-const RULE_OPTIONS: Array<{ rule: SandboxDestinationRule; label: string }> = [
-  { rule: "allow", label: "Always allow" },
-  { rule: "block", label: "Always deny" },
-  { rule: "ask", label: "Ask each time" },
+const RULE_OPTIONS: Array<{ rule: SandboxDestinationRule; label: string; aria: string }> = [
+  { rule: "allow", label: "Allow", aria: "Always allow" },
+  { rule: "block", label: "Deny", aria: "Always deny" },
+  { rule: "ask", label: "Ask", aria: "Ask each time" },
 ];
 
 const api = inject<Transport>(apiKey);
@@ -385,7 +393,12 @@ const hostCommandError = computed(() =>
 // and the list is derived from it. Cleared for a row when it is removed.
 const typed = ref<Record<string, string>>({});
 const hostLines = (items: string[]) => items.join("\n");
-const splitLines = (text: string) => text.split(/\r?\n/u).filter((line) => line.trim().length > 0);
+// A pasted path often carries a stray space at either end; an argument that needs one is not worth the confusion.
+const splitLines = (text: string) =>
+  text
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
 const lineText = (index: number, field: "fixed" | "blocked", items: string[]) =>
   typed.value[`${index}:${field}`] ?? hostLines(items);
 function editLines(index: number, field: "fixed" | "blocked", text: string) {
@@ -569,16 +582,34 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--muted);
 }
+.sandbox-section__how summary {
+  cursor: pointer;
+}
+.sandbox-section__how p {
+  margin-top: 4px;
+}
 .sandbox-section__host {
   display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
   padding: 8px;
+  position: relative;
   border: 1px solid var(--border);
   border-radius: 4px;
 }
 .sandbox-section__host label {
   display: grid;
   gap: 2px;
+  min-width: 0;
+}
+.sandbox-section__host > .button {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+@media (max-width: 560px) {
+  .sandbox-section__host {
+    grid-template-columns: 1fr;
+  }
 }
 .sandbox-section__error {
   margin: 0;
@@ -627,27 +658,65 @@ onBeforeUnmount(() => {
   font-size: 11px;
   white-space: pre-wrap;
 }
-.sandbox-section__domains li {
-  display: flex;
-  flex-wrap: wrap;
+.sandbox-section__domains ul.sandbox-dest {
+  list-style: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.sandbox-dest li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 4px 12px;
+  padding: 6px 8px;
+}
+.sandbox-dest li + li {
+  border-top: 1px solid var(--border);
+}
+.sandbox-dest__host {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sandbox-dest__state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .sandbox-section__rule {
   color: var(--text);
 }
-.sandbox-section__rule-buttons {
+.sandbox-dest__rules {
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-left: auto;
+  justify-self: end;
 }
-.sandbox-section__domains code {
-  overflow-wrap: anywhere;
-}
-.sandbox-section__domains .button {
+.sandbox-section__domains .sandbox-dest__rules .button {
   flex-shrink: 0;
-  padding: 2px 8px;
+  padding: 2px 10px;
   font-size: 12px;
+  border-radius: 0;
+}
+.sandbox-dest__rules .button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.sandbox-dest__rules .button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.sandbox-dest__rules .button + .button {
+  margin-left: -1px;
+}
+.sandbox-section__domains .sandbox-dest__rules .sandbox-dest__rule--on {
+  background: rgba(var(--tint), 0.18);
+  color: var(--text);
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  .sandbox-dest li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sandbox-dest__rules {
+    justify-self: start;
+  }
 }
 </style>

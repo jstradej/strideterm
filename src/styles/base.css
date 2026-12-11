@@ -141,6 +141,10 @@
   color: var(--danger);
 }
 
+:root[data-theme="light"] .dialog__error {
+  color: var(--danger);
+}
+
 :root[data-theme="light"] .review-check-icon--passed,
 :root[data-theme="light"] .review-check-icon--approved {
   color: var(--success-fg);
