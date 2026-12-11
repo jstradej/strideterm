@@ -125,6 +125,8 @@ These are the reasons behind behaviour that may look like a bug.
 - Messaging between Claude sessions does not work inside the sandbox, because `srt`'s seccomp filter blocks unix sockets.
 - `package.json` overrides `srt`'s `zod` with the app's zod 4. `srt` imports `zod/v3`, and zod 3.25 fails `npm audit`.
 - Sandbox decisions never go through a renderer read-modify-write of the whole workspace with `saveWorkspace`.
+- Host commands are a deliberate exception to isolation that the user lists per workspace, and the recommended way to use a tool's own passwords. Keychain reading is only a fallback.
+- Keychain reading is macOS-only. On Linux the password store is reached over the session D-Bus, which would let a sandboxed process leave the sandbox; WSL cannot reach the Windows Credential Manager.
 
 ### Paired desktops
 

@@ -10,7 +10,7 @@ Use it when you let an agent work on its own, for example with permission prompt
 - can write only to the workspace and its own working folders,
 - cannot change Git hooks, editor settings or your agent configuration,
 - reaches the network only through strIDEterm, which asks you before it lets the agent go anywhere new,
-- never gets tokens or passwords for other services; strIDEterm signs in to private package registries for it.
+- never gets tokens or passwords for other services; strIDEterm signs in to private package registries for it (unless you let it read the Keychain, see [Passwords and sign-ins of your own tools](#passwords-and-sign-ins-of-your-own-tools)).
 
 ## Turn it on
 
@@ -36,15 +36,34 @@ A shell tab in an isolated workspace can run isolated as well: tick **Run this s
 
 When an isolated agent tries to connect somewhere new, strIDEterm shows a notification and adds an entry to the **Notification Center**. It says which tab asked and where it wants to go. Choose:
 
-- **Allow for this workspace** – allowed now and in the future,
-- **Allow this time** – allowed for this session only,
-- **Deny** – refused.
+- **Always allow** – allowed for this workspace now and in the future,
+- **Allow now** – allowed until the tab restarts,
+- **Deny now** – refused until the tab restarts,
+- **Always deny** – refused for this workspace now and in the future, without asking again.
 
-If you do not answer in time, the connection is refused. The entry stays in the Notification Center, so you can still allow the destination for the workspace later. Allowed destinations are listed in the workspace settings, where you can remove them.
+A tab remembers every answer until it restarts, so it asks about a destination at most once. If you do not answer in time, the connection is refused. The entry stays in the Notification Center, so you can still allow or deny the destination for the workspace later.
+
+The workspace settings list the destinations under **Network destinations**: the ones you allowed or denied for the workspace, and the ones tabs asked about since strIDEterm started, with how many times they asked. **Always allow**, **Always deny** and **Ask each time** change the rule at once, without Save. A tab that already has an answer keeps it until it restarts, and a destination you stop allowing is refused only after agent tabs restart.
 
 ## Private package registries
 
 In **Settings → Registries** connect a private Maven, npm, pip or Gradle registry. Isolated builds then download from it without the token ever reaching the agent. Use a read-only token.
+
+## Passwords and sign-ins of your own tools
+
+An isolated agent cannot reach your password store. When a tool it runs needs one, for example a CLI that keeps its passwords in the Keychain, use **Host commands** in the workspace settings. Keychain reading is only a fallback for a tool that cannot run that way.
+
+**Host commands** (recommended) run a command outside isolation, on your computer, with your full rights and your environment. List the command under **Host commands** with the name the agent types, the program, optional fixed arguments placed before the agent's, and optional blocked arguments. The agent calls it by name as usual; strIDEterm runs the program for it and passes back only what it prints, so the passwords never enter the isolation.
+
+- Anything the command can do, the agent can make it do. Never list a shell or a launcher; an interpreter such as `node` or `python` only with a fixed script as its first argument.
+- Blocked arguments (such as `secret`) refuse a run whose arguments contain them. They are a convenience, not a security boundary: block what would print a password, but do not rely on it to contain a command.
+- The command runs in the folder the agent is in, which must be inside the workspace. It gets no input from a terminal, only what is piped to it. It is stopped when the tab closes, after 15 minutes, or after 64 MiB of output.
+- Tasks and automations of the workspace get the same commands, so an unattended agent can run them too.
+- Works on Windows, macOS and Linux. On Windows point at the program itself (for example `node.exe` and the script), not at a `.cmd` or `.bat` file.
+
+**Let isolated agents read the Keychain** (fallback, macOS only) lets the isolated agents read your Keychain, read-only. Use it only for a tool that cannot run as a host command. Tools that use it then work unchanged, but the agent can read every Keychain item macOS gives out without asking, including items saved by Node.js tools and your own Claude sign-in; macOS asks you about the rest. Saving a new password from inside isolation does not work. It is not offered on Linux, where the password store is reached over D-Bus, which would let agents leave the isolation, or on Windows, where WSL cannot reach the Windows Credential Manager.
+
+Both are set only in the desktop app. A browser, phone or paired desktop cannot change host commands, and can turn Keychain reading off but not on. Agent tabs pick a change up when they restart.
 
 ## Windows, macOS and Linux
 
@@ -58,7 +77,7 @@ In **Settings → Registries** connect a private Maven, npm, pip or Gradle regis
 
 **macOS: signing in the isolated Claude**
 
-On a Mac, Claude normally keeps its sign-in in the Keychain, and the sign-in file in `~/.claude` can be an old leftover. The isolated Claude of each workspace therefore has a sign-in of its own. strIDEterm never copies your sign-in into it and never copies its sign-in back.
+On a Mac, Claude normally keeps its sign-in in the Keychain, and the sign-in file in `~/.claude` can be an old leftover. The isolated Claude of each workspace therefore has a sign-in of its own. strIDEterm never copies your sign-in into it and never copies its sign-in back. A workspace that lets isolated agents read the Keychain is the exception: there the isolated Claude can read your own sign-in from the Keychain.
 
 When an isolated Claude tab stops at start because it is not signed in, or with _"Your organization requires remote managed settings to load"_, right-click the tab and choose **Sign in to Claude**. The tab runs `claude auth login` inside its isolation. Sign in in the browser, then choose **Restart**. Each workspace signs in separately, and again when your organization's sign-in time limit ends it. An automation in such a workspace fails until someone signs it in this way.
 
