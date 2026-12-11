@@ -171,6 +171,31 @@ describe("GitHub issue reads", () => {
     expect(laterLoad).not.toHaveBeenCalled();
   });
 
+  it("keeps a refresh joinable when the earlier read finishes first", async () => {
+    const { reads } = await setup();
+    let finishRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => (finishRefresh = resolve));
+    const earlier = reads.read({ ...base, load: async () => ({ value: { n: 1 } }) });
+    const refresh = reads.read({
+      ...base,
+      options: { forceRefresh: true },
+      load: async () => {
+        await refreshGate;
+        return { value: { n: 2 } };
+      },
+    });
+
+    await expect(earlier).resolves.toMatchObject({ n: 1 });
+    const load = vi.fn(async () => ({ value: { n: 3 } }));
+    await expect(reads.read({ ...base, options: { cacheOnly: true }, load })).resolves.toBeNull();
+    const joined = reads.read({ ...base, load });
+    finishRefresh();
+    await expect(refresh).resolves.toMatchObject({ n: 2 });
+    await expect(joined).resolves.toMatchObject({ n: 2, cache: { source: "network" } });
+    await expect(reads.read({ ...base, load })).resolves.toMatchObject({ n: 2, cache: { source: "cache" } });
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("answers without storing when the loader says so", async () => {
     const { reads, cache } = await setup();
     const result = await reads.read({

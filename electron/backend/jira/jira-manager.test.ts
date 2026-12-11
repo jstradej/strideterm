@@ -658,6 +658,44 @@ describe("JiraManager", () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it("looks up the fallback after a failed refresh and sees an update made through the issue ID", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "jira-manager-refresh-fallback-"));
+    const cache = createJiraCache(path.join(directory, "cache.sqlite"));
+    let startRequest!: () => void;
+    let failRequest!: (response: Response) => void;
+    const started = new Promise<void>((resolve) => (startRequest = resolve));
+    const pendingResponse = new Promise<Response>((resolve) => (failRequest = resolve));
+    const issueResponse = (summary: string) => Response.json({ id: "100", key: "ABC-1", fields: { summary } });
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(issueResponse("Original"))
+      .mockImplementationOnce(() => {
+        startRequest();
+        return pendingResponse;
+      })
+      .mockResolvedValueOnce(issueResponse("Updated"));
+    const manager = new JiraManager(credentials, fetchImpl, cache);
+    try {
+      await manager.issue(dc, "ABC-1");
+      const readAny = vi.spyOn(cache, "readAny");
+      const refreshByKey = manager.issue(dc, "ABC-1", { forceRefresh: true });
+      await started;
+      const readsWhilePending = readAny.mock.calls.length;
+      await expect(manager.issue(dc, "100", { forceRefresh: true })).resolves.toMatchObject({ summary: "Updated" });
+      failRequest(new Response(null, { status: 503 }));
+      await expect(refreshByKey).resolves.toMatchObject({
+        summary: "Updated",
+        cache: { source: "cache", stale: true, refreshError: { code: "network" } },
+      });
+      expect(readsWhilePending).toBe(0);
+      expect(readAny).toHaveBeenCalledTimes(1);
+    } finally {
+      cache.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reconciles a timed-out comment by bounded paginated body hash and actual author", async () => {
     const first = Array.from({ length: 100 }, (_, index) => ({
       id: String(index),
@@ -1491,6 +1529,8 @@ describe("JiraManager", () => {
     const persistentCache = createJiraCache(path.join(directory, "cache.sqlite"));
     let fail = false;
     let holdResponse = false;
+    let signalRequestStarted!: () => void;
+    const requestStarted = new Promise<void>((resolve) => (signalRequestStarted = resolve));
     let releaseResponse: (() => void) | undefined;
     const responseGate = new Promise<void>((resolve) => {
       releaseResponse = resolve;
@@ -1498,7 +1538,10 @@ describe("JiraManager", () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (fail) {
-        if (holdResponse) await responseGate;
+        if (holdResponse) {
+          signalRequestStarted();
+          await responseGate;
+        }
         return new Response("{}", { status: 503 });
       }
       return new Response(
@@ -1539,7 +1582,7 @@ describe("JiraManager", () => {
       fail = true;
       holdResponse = true;
       const pending = manager.issue(dc, "OPS-1", { forceRefresh: true });
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await requestStarted;
       manager.invalidate(dc.id);
       releaseResponse?.();
       await expect(pending).rejects.toBeInstanceOf(JiraRequestError);
