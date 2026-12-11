@@ -45,6 +45,8 @@ export function createGitHubIssueReads(cache: GitHubIssueCache | undefined) {
   const scopesByConnection = new Map<string, Set<string>>();
   const epochs = new Map<string, number>();
   const inflight = new Map<string, Promise<unknown>>();
+  // Kept only while the latest request for a key is in flight, so completed keys do not accumulate.
+  const writeOwners = new Map<string, object>();
   const epochOf = (connectionId: string) => epochs.get(connectionId) || 0;
 
   function safe<R>(action: () => R): R | undefined {
@@ -72,7 +74,9 @@ export function createGitHubIssueReads(cache: GitHubIssueCache | undefined) {
     const scopes = scopesByConnection.get(connectionId) ?? new Set<string>();
     scopes.add(scope);
     scopesByConnection.set(connectionId, scopes);
-    const stored = safe(() => cache.readAny<T>(scope, key));
+    // cacheOnly takes precedence when both options are set. A forced refresh has no use for
+    // the stored JSON, so avoid reading and decoding it before going to the network.
+    const stored = options.forceRefresh && !options.cacheOnly ? undefined : safe(() => cache.readAny<T>(scope, key));
     if (options.cacheOnly)
       return stored
         ? { ...stored.value, cache: { source: "cache", fetchedAt: stored.fetchedAt, stale: stored.stale } }
@@ -88,14 +92,20 @@ export function createGitHubIssueReads(cache: GitHubIssueCache | undefined) {
     const owner = !pending;
     if (!pending) {
       const epoch = epochOf(connectionId);
+      const writeToken = {};
+      writeOwners.set(id, writeToken);
       pending = (async () => {
-        const loaded = await request.load();
-        const fetchedAt = Date.now();
-        const value = loaded.value;
-        // A write since the read began: what it found may predate the write, so it is returned but not stored.
-        if (!loaded.skipStore && epochOf(connectionId) === epoch)
-          safe(() => cache.write(scope, key, value, { connectionId, ttlMs }));
-        return network(value, fetchedAt);
+        try {
+          const loaded = await request.load();
+          const fetchedAt = Date.now();
+          const value = loaded.value;
+          // A write or newer read since this began makes the result ineligible for storage.
+          if (!loaded.skipStore && epochOf(connectionId) === epoch && writeOwners.get(id) === writeToken)
+            safe(() => cache.write(scope, key, value, { connectionId, ttlMs }));
+          return network(value, fetchedAt);
+        } finally {
+          if (writeOwners.get(id) === writeToken) writeOwners.delete(id);
+        }
       })();
       if (shared) {
         const started = pending;

@@ -65,6 +65,26 @@ describe("GitHub issue reads", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("does not read stored JSON for a forced refresh, while cacheOnly still wins", async () => {
+    const { reads, cache } = await setup();
+    await reads.read({ ...base, load: async () => ({ value: { n: 1 } }) });
+    const readAny = vi.spyOn(cache, "readAny");
+    const forced = await reads.read({
+      ...base,
+      options: { forceRefresh: true },
+      load: async () => ({ value: { n: 2 } }),
+    });
+    expect(forced).toMatchObject({ n: 2 });
+    expect(readAny).not.toHaveBeenCalled();
+    const cacheOnly = await reads.read({
+      ...base,
+      options: { forceRefresh: true, cacheOnly: true },
+      load: vi.fn(),
+    });
+    expect(cacheOnly).toMatchObject({ n: 2, cache: { source: "cache" } });
+    expect(readAny).toHaveBeenCalledTimes(1);
+  });
+
   it("shares one request between concurrent identical reads", async () => {
     const { reads } = await setup();
     let release!: () => void;
@@ -131,7 +151,7 @@ describe("GitHub issue reads", () => {
     expect(cache.readAny("restored-scope", "detail:v1:a")).toBeUndefined();
   });
 
-  it("a forceRefresh read does not join a read already in flight", async () => {
+  it("refreshes independently and keeps the new result when an older read finishes later", async () => {
     const { reads } = await setup();
     let release!: () => void;
     const slow = vi.fn(
@@ -145,7 +165,10 @@ describe("GitHub issue reads", () => {
     expect(await reads.read({ ...base, load: forced, options: { forceRefresh: true } })).toMatchObject({ n: 2 });
     expect(forced).toHaveBeenCalledTimes(1);
     release();
-    await plain;
+    expect(await plain).toMatchObject({ n: 1 });
+    const laterLoad = vi.fn();
+    expect(await reads.read({ ...base, load: laterLoad })).toMatchObject({ n: 2, cache: { source: "cache" } });
+    expect(laterLoad).not.toHaveBeenCalled();
   });
 
   it("answers without storing when the loader says so", async () => {
