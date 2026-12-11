@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { captureExecutedSql, explainCapturedSql } from "../../../test/helpers/sqlite-test-utils.js";
 import { createJiraCache } from "./jira-cache.js";
 
 const roots: string[] = [];
@@ -152,17 +153,6 @@ describe("Jira persistent cache", () => {
       { seqno: 0, name: "fetched_at" },
       { seqno: 1, name: "size_bytes" },
     ]);
-    expect(
-      migratedDb
-        .prepare(
-          "EXPLAIN QUERY PLAN SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM jira_cache_entries",
-        )
-        .all(),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ detail: expect.stringContaining("COVERING INDEX idx_jira_cache_fetched_size") }),
-      ]),
-    );
     expect(migratedDb.prepare("SELECT name FROM sqlite_master WHERE name='idx_jira_cache_lru'").get()).toBeUndefined();
     migratedDb.close();
     const reopened = createJiraCache(dbPath, { now: () => 10, maxRetentionMs: 1 });
@@ -301,6 +291,35 @@ describe("Jira persistent cache", () => {
     expect(cache.readAny("s", "first")).toBeUndefined();
     expect(cache.readAny("s", "second")?.value).toEqual({ n: 2 });
     cache.close();
+  });
+
+  it("executes retention and byte aggregation through the maintenance index", async () => {
+    const dbPath = await tempDb();
+    const { sql } = await captureExecutedSql(() => {
+      const cache = createJiraCache(dbPath, { now: () => 10_000, maxRetentionMs: 100 });
+      cache.prune();
+      cache.close();
+    });
+    const retentionSql = sql.find((statement) => statement.includes("DELETE FROM jira_cache_entries WHERE fetched_at"));
+    const byteSumSql = sql.find(
+      (statement) => statement.includes("COUNT(*) AS count") && statement.includes("SUM(size_bytes)"),
+    );
+    expect(retentionSql).toContain("fetched_at <= ?");
+    expect(retentionSql).not.toContain("fetched_at +");
+    expect(byteSumSql).toContain("SUM(size_bytes)");
+
+    const db = new DatabaseSync(dbPath);
+    expect(
+      explainCapturedSql(db, retentionSql!)
+        .map(({ detail }) => detail)
+        .join(" "),
+    ).toContain("idx_jira_cache_fetched_size");
+    expect(
+      explainCapturedSql(db, byteSumSql!)
+        .map(({ detail }) => detail)
+        .join(" "),
+    ).toContain("COVERING INDEX idx_jira_cache_fetched_size");
+    db.close();
   });
 
   it("drops obsolete scopes and recovers from a corrupt database file", async () => {

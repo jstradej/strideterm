@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { captureExecutedSql, explainCapturedSql } from "../../test/helpers/sqlite-test-utils.js";
 import { createGitHubIssueCache } from "./github-issue-cache.js";
 
 const logCalls = vi.hoisted(() => [] as Array<{ level: string; message: string; meta?: Record<string, unknown> }>);
@@ -129,20 +130,38 @@ describe("GitHub issue cache", () => {
       { seqno: 0, name: "fetched_at" },
       { seqno: 1, name: "size_bytes" },
     ]);
-    expect(
-      db
-        .prepare(
-          "EXPLAIN QUERY PLAN SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM github_issue_cache_entries",
-        )
-        .all(),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          detail: expect.stringContaining("COVERING INDEX idx_github_issue_cache_fetched_size"),
-        }),
-      ]),
-    );
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='idx_github_issue_cache_lru'").get()).toBeUndefined();
+    db.close();
+  });
+
+  it("executes retention and byte aggregation through the maintenance index", async () => {
+    const dbPath = await tempDb();
+    const { sql } = await captureExecutedSql(() => {
+      const cache = createGitHubIssueCache(dbPath, { now: () => 10_000, maxRetentionMs: 100 });
+      cache.prune();
+      cache.close();
+    });
+    const retentionSql = sql.find((statement) =>
+      statement.includes("DELETE FROM github_issue_cache_entries WHERE fetched_at"),
+    );
+    const byteSumSql = sql.find(
+      (statement) => statement.includes("COUNT(*) AS count") && statement.includes("SUM(size_bytes)"),
+    );
+    expect(retentionSql).toContain("fetched_at <= ?");
+    expect(retentionSql).not.toContain("fetched_at +");
+    expect(byteSumSql).toContain("SUM(size_bytes)");
+
+    const db = new DatabaseSync(dbPath);
+    expect(
+      explainCapturedSql(db, retentionSql!)
+        .map(({ detail }) => detail)
+        .join(" "),
+    ).toContain("idx_github_issue_cache_fetched_size");
+    expect(
+      explainCapturedSql(db, byteSumSql!)
+        .map(({ detail }) => detail)
+        .join(" "),
+    ).toContain("COVERING INDEX idx_github_issue_cache_fetched_size");
     db.close();
   });
 

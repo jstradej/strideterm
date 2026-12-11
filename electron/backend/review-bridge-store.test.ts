@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createReviewBridgeStore } from "./review-bridge-store.js";
 import { gitlabThreadToBridgeThread } from "./review-bridge-format.js";
 import type { GitLabThread } from "../shared/gitlab-types.js";
+import { captureExecutedSql, explainCapturedSql } from "../../test/helpers/sqlite-test-utils.js";
 
 const tempPaths: string[] = [];
 
@@ -67,6 +68,48 @@ describe("review bridge store", () => {
     } finally {
       await upgraded.close();
     }
+  });
+
+  test("executes PR comment context and display allocation queries through the PR index", async () => {
+    const rootPath = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-review-bridge-query-plan-"));
+    tempPaths.push(rootPath);
+    const prKey = "c:repo:20";
+    const { result: databasePath, sql } = await captureExecutedSql(async () => {
+      const store = await createReviewBridgeStore(rootPath);
+      await store.syncPullRequest({
+        provider: "github",
+        prKey,
+        connectionId: "c",
+        repository: { id: "repo", name: "repo" },
+        pullRequest: { id: 20, title: "Indexed query", status: "open" },
+        role: "reviewer",
+        threads: [31, 32, 33].map((id) => ({
+          id,
+          status: "active",
+          comments: [{ id: id * 10, content: `Comment ${id}`, author: { displayName: "Reviewer" } }],
+        })),
+      });
+      store.getPullRequestContext(prKey);
+      const path = store.getDatabasePath();
+      await store.close();
+      return path;
+    });
+
+    const contextSql = sql.find((statement) => statement.includes("FROM review_comments WHERE pr_key = ? ORDER BY"));
+    const allocationSql = sql.find((statement) => statement.includes("MAX(display_index)"));
+    expect(contextSql).toContain("ORDER BY display_index ASC");
+    expect(allocationSql).toContain("WHERE pr_key = ?");
+
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    const contextPlan = explainCapturedSql(db, contextSql!)
+      .map(({ detail }) => detail)
+      .join(" ");
+    const allocationPlan = explainCapturedSql(db, allocationSql!)
+      .map(({ detail }) => detail)
+      .join(" ");
+    expect(contextPlan).toContain("idx_review_comments_pr_display_order");
+    expect(allocationPlan).toContain("idx_review_comments_pr_display_order");
+    db.close();
   });
 
   test("imports a pull request into sqlite and writes per-pr exports", { timeout: 15_000 }, async () => {
