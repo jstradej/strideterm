@@ -320,6 +320,24 @@ describe.skipIf(!hasGit)("Git cache regressions on real repositories", () => {
     expect(statusCalls(commands)).toHaveLength(1);
   });
 
+  it("uses each quickfix's base branch when two workspaces share a checkout", async () => {
+    const { root, git, manager, commands } = await repoFixture();
+    for (const branch of ["release", "develop"])
+      await git(root, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+    const release = { id: "release-fix", cwd: root, quickfix: { baseBranch: "release" } };
+    const develop = { id: "develop-fix", cwd: root, quickfix: { baseBranch: "develop" } };
+    await manager.registerWorkspaces([release, develop]);
+    await manager.refreshWorkspaces([release, develop]);
+    expect(manager.getSnapshot(release.id)?.baseBranch).toBe("origin/release");
+    expect(manager.getSnapshot(develop.id)?.baseBranch).toBe("origin/develop");
+    expect(statusCalls(commands)).toHaveLength(1);
+
+    const retargeted = { ...release, quickfix: { baseBranch: "develop" } };
+    await manager.registerWorkspaces([retargeted, develop]);
+    await manager.refreshWorkspaces([retargeted]);
+    expect(manager.getSnapshot(release.id)?.baseBranch).toBe("origin/develop");
+  });
+
   it("re-identifies a replaced repository at the same path and does not resurrect a removed in-flight binding", async () => {
     const { root, temp, git, manager, commands } = await repoFixture();
     const workspace = { id: "replace", cwd: root, kind: "terminal" };
@@ -369,6 +387,8 @@ describe.skipIf(!hasGit)("Git cache regressions on real repositories", () => {
 
   it("keeps an inspect that was invalidated while it ran as stale data instead of rerunning it", async () => {
     const { root, manager, commands } = await repoFixture();
+    const write = vi.fn();
+    manager.cacheStore = { read: async () => null, readByRoot: async () => null, write };
     const workspace = { id: "invalidated-in-flight", cwd: root, kind: "terminal" };
     const runner = manager.execGitImpl!;
     let invalidated = false;
@@ -385,9 +405,11 @@ describe.skipIf(!hasGit)("Git cache regressions on real repositories", () => {
     expect(manager.getSnapshot(workspace.id)?.refreshError).toBeFalsy();
     expect(manager.getSnapshot(workspace.id)?.error).toBeFalsy();
     expect(fullInspects(commands)).toHaveLength(1);
+    expect(write).not.toHaveBeenCalled();
 
     commands.length = 0;
     await manager.refreshWorkspaces([workspace]);
+    expect(write).toHaveBeenCalledOnce();
     expect(fullInspects(commands)).toHaveLength(0);
     expect(statusCalls(commands)).toHaveLength(1);
     expect(manager.getSnapshot(workspace.id)?.stale).toBe(false);

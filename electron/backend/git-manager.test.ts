@@ -901,6 +901,97 @@ describe("GitManager", () => {
     expect(inspectCount).toBe(2);
   });
 
+  test("hashes a full refresh once and includes its current log subject", async () => {
+    const manager = new GitManager({ execGitImpl: vi.fn(), snapshotCacheTtlMs: 0 });
+    const workspace = [{ id: "ws-full-revision", cwd: "/tmp/full-revision", kind: "terminal" }];
+    let subjectReads = 0;
+    let subject = "first subject";
+    manager._inspectRoot = vi.fn(async () => {
+      const logEntry: Record<string, unknown> = { hash: "a".repeat(40), shortHash: "a".repeat(7), author: "Author" };
+      const serializedLogEntry = { ...logEntry };
+      Object.defineProperty(logEntry, "subject", {
+        enumerable: true,
+        get: () => {
+          subjectReads++;
+          return subject;
+        },
+      });
+      Object.defineProperty(logEntry, "toJSON", {
+        value: () => ({ ...serializedLogEntry, subject }),
+      });
+      return { available: true, branch: "main", log: [logEntry] };
+    });
+
+    try {
+      await manager.refreshWorkspaces(workspace);
+      const firstRevision = manager.getSnapshot(workspace[0].id)?.dataRevision;
+      expect(subjectReads).toBe(1);
+      expect(manager.getSnapshot(workspace[0].id)).toMatchObject({
+        physicalIdentityToken: expect.any(String),
+        contentRevision: 0,
+      });
+
+      subjectReads = 0;
+      subject = "updated subject";
+      manager.invalidateSnapshotCache(workspace[0].id);
+      await manager.refreshWorkspaces(workspace);
+      expect(manager.getSnapshot(workspace[0].id)?.dataRevision).not.toBe(firstRevision);
+      expect(subjectReads).toBe(1);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  test("groups multi-root workspaces in one snapshot pass", () => {
+    const workspaceCount = 3;
+    class CountingSnapshotMap extends Map<string, Record<string, unknown>> {
+      entriesPasses = 0;
+
+      override entries() {
+        this.entriesPasses++;
+        return super.entries();
+      }
+    }
+
+    const manager = new GitManager({ execGitImpl: vi.fn() });
+    const snapshots = new CountingSnapshotMap();
+    const flat = { workspaceId: "flat", available: true, branch: "main" };
+    snapshots.set("flat", flat);
+    const ids: string[] = [];
+    const expectedRoots = new Map<string, [string, string, Record<string, unknown>, Record<string, unknown>]>();
+    for (let index = 0; index < workspaceCount; index++) {
+      const workspaceId = `multi-${index}`;
+      const firstRoot = `/repos/${index}/first`;
+      const secondRoot = `/repos/${index}/second`;
+      const first = { workspaceId, rootPath: firstRoot, branch: "main", log: ["heavy"] };
+      const second = { workspaceId, rootPath: secondRoot, branch: "feature", log: ["heavy"] };
+      ids.push(workspaceId);
+      expectedRoots.set(workspaceId, [firstRoot, secondRoot, first, second]);
+      snapshots.set(`${workspaceId}:${firstRoot}`, first);
+      snapshots.set(`${workspaceId}:${secondRoot}`, second);
+    }
+    manager.snapshots = snapshots;
+
+    const workspaceMap = manager.getWorkspaceMap();
+    // One map-entry pass visits all 2N+1 records, independent of workspace count.
+    expect(snapshots.entriesPasses).toBe(1);
+    expect(Object.keys(workspaceMap)).toEqual(["flat", ...ids]);
+    expect(workspaceMap.flat).toBe(flat);
+    for (const [workspaceId, [firstRoot, secondRoot, first, second]] of expectedRoots) {
+      const entry = workspaceMap[workspaceId] as Record<string, unknown>;
+      expect(entry).toMatchObject({ primaryRoot: firstRoot, branch: "main" });
+      expect(entry.log).toBeUndefined();
+      expect(entry.roots).toEqual({ [firstRoot]: first, [secondRoot]: second });
+      expect((entry.roots as Record<string, unknown>)[firstRoot]).toBe(first);
+      expect((entry.roots as Record<string, unknown>)[secondRoot]).toBe(second);
+    }
+
+    snapshots.entriesPasses = 0;
+    expect(manager.getProjectMap()).toEqual(workspaceMap);
+    expect(snapshots.entriesPasses).toBe(1);
+    manager.dispose();
+  });
+
   test("refreshWorkspaces shares in-flight inspections and revisions ignore timestamps", async () => {
     const manager = new GitManager({ execGitImpl: vi.fn(), snapshotCacheTtlMs: 0 });
     let finish!: (snapshot: Record<string, unknown>) => void;

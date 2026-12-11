@@ -54,6 +54,7 @@ const DETAIL_KEYS = [
   "gitDir",
   "gitCommonDir",
   "configurationToken",
+  "workspaceContext",
   "stateToken",
   "isWorktree",
   "isMainWorktree",

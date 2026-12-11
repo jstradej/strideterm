@@ -71,6 +71,70 @@ const isHistory = (args: string[]) =>
   (args.includes("diff") && !args.includes("--shortstat"));
 
 describe("Git cache integration", () => {
+  it.each(["status", "all"] as const)(
+    "invalidating one checkout alias with %s refreshes its peers once and leaves independent checkouts cached",
+    async (scope) => {
+      const { manager, root, scratch, git, commands } = await fixture();
+      const first = { id: `alias-first-${scope}`, cwd: root, kind: "terminal" };
+      const second = { id: `alias-second-${scope}`, cwd: root, kind: "terminal" };
+      const independentRoot = path.join(scratch, "independent checkout");
+      await fs.mkdir(independentRoot);
+      await git(independentRoot, ["init", "--initial-branch=main"]);
+      await git(independentRoot, ["config", "user.name", "Independent"]);
+      await git(independentRoot, ["config", "user.email", "independent@example.invalid"]);
+      await fs.writeFile(path.join(independentRoot, "tracked.txt"), "clean\n");
+      await git(independentRoot, ["add", "."]);
+      await git(independentRoot, ["commit", "-m", "Independent fixture"]);
+      const independent = { id: `independent-${scope}`, cwd: independentRoot, kind: "terminal" };
+
+      await manager.refreshWorkspaces([first, second, independent]);
+      expect(manager.getSnapshot(first.id)?.dirtyCount).toBe(0);
+      expect(manager.getSnapshot(second.id)?.dirtyCount).toBe(0);
+      expect(manager.getSnapshot(independent.id)?.dirtyCount).toBe(0);
+
+      commands.length = 0;
+      await fs.writeFile(path.join(root, "tracked.txt"), "updated shared checkout\n");
+      manager.invalidateSnapshotCache(first.id, root, scope);
+      await manager.refreshWorkspaces([first]);
+      expect(manager.getSnapshot(first.id)?.dirtyCount).toBe(1);
+      expect(commands.filter(isStatus)).toHaveLength(1);
+
+      await manager.refreshWorkspaces([second]);
+      expect(manager.getSnapshot(second.id)?.dirtyCount).toBe(1);
+      await manager.refreshWorkspaces([independent]);
+      expect(manager.getSnapshot(independent.id)?.dirtyCount).toBe(0);
+      expect(commands.filter(isStatus)).toHaveLength(1);
+    },
+  );
+
+  it("invalidates a workspace without a root once per physical checkout", async () => {
+    const { manager, root, scratch, git, commands } = await fixture();
+    const first = { id: "workspace-roots", cwd: root, gitRoots: [root, path.join(root, "subdir")], kind: "terminal" };
+    const second = { id: "workspace-peer", cwd: root, kind: "terminal" };
+    const independentRoot = path.join(scratch, "independent without root");
+    await fs.mkdir(independentRoot);
+    await git(independentRoot, ["init", "--initial-branch=main"]);
+    await git(independentRoot, ["config", "user.name", "Independent"]);
+    await git(independentRoot, ["config", "user.email", "independent@example.invalid"]);
+    await fs.writeFile(path.join(independentRoot, "tracked.txt"), "clean\n");
+    await git(independentRoot, ["add", "."]);
+    await git(independentRoot, ["commit", "-m", "Independent fixture"]);
+    const independent = { id: "independent without root", cwd: independentRoot, kind: "terminal" };
+
+    await manager.refreshWorkspaces([first, second, independent]);
+    commands.length = 0;
+    await fs.writeFile(path.join(root, "tracked.txt"), "workspace invalidation\n");
+    manager.invalidateSnapshotCache(first.id);
+    await manager.refreshWorkspaces([first]);
+    expect(manager.getSnapshot(first.id, root)?.dirtyCount).toBe(1);
+    await manager.refreshWorkspaces([second]);
+    await manager.refreshWorkspaces([independent]);
+
+    expect(manager.getSnapshot(second.id)?.dirtyCount).toBe(1);
+    expect(manager.getSnapshot(independent.id)?.dirtyCount).toBe(0);
+    expect(commands.filter(isStatus)).toHaveLength(1);
+  });
+
   it("shares a physical checkout across subdirectory bindings and performs one status for two clients", async () => {
     const { manager, root, commands, advance } = await fixture();
     const first = { id: "one", cwd: root, kind: "terminal" };
@@ -120,6 +184,123 @@ describe("Git cache integration", () => {
     advance();
     await manager.refreshWorkspaces([second]);
     expect(commands.filter(isHistory).length).toBeGreaterThan(0);
+  });
+
+  it("keeps config origins when a Git tab re-registers a subdirectory workspace", async () => {
+    const { manager, root, advance, commands } = await fixture();
+    const workspace = { id: "subdirectory-only", cwd: path.join(root, "subdir") };
+    await manager.registerWorkspaces([workspace]);
+    await manager.refreshWorkspaces([workspace]);
+    await manager.registerWorkspaces([workspace]);
+    commands.length = 0;
+    advance();
+    await fs.writeFile(path.join(root, "tracked.txt"), "another edit\n");
+    await manager.refreshWorkspaces([workspace]);
+    expect(manager.getSnapshot(workspace.id)?.dirtyCount).toBe(1);
+    expect(commands.filter((args) => args.includes("--show-origin"))).toHaveLength(0);
+    expect(commands.filter(isHistory)).toHaveLength(0);
+  });
+
+  it("refreshes the selected branch after switching to an existing branch at the same commit", async () => {
+    const { manager, root, git, commands, advance } = await fixture();
+    const workspace = { id: "same-commit-branch", cwd: root, kind: "terminal" };
+    await git(root, ["branch", "same-head"]);
+    await git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    await git(root, ["config", "remote.origin.url", "https://example.invalid/repo.git"]);
+    await git(root, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+    await git(root, ["config", "branch.main.remote", "origin"]);
+    await git(root, ["config", "branch.main.merge", "refs/heads/main"]);
+    await manager.refreshWorkspaces([workspace]);
+    expect(manager.getSnapshot(workspace.id)).toMatchObject({ branch: "main", upstream: "origin/main" });
+
+    commands.length = 0;
+    await git(root, ["switch", "same-head"]);
+    advance();
+    await manager.refreshWorkspaces([workspace]);
+
+    const snapshot = manager.getSnapshot(workspace.id);
+    expect(snapshot?.branch).toBe("same-head");
+    expect(snapshot?.upstream).toBe("");
+    expect(snapshot?.upstreamGone).toBe(false);
+    expect(
+      (snapshot?.siblingWorktrees as Array<{ isCurrent: boolean; branch: string }>).find((item) => item.isCurrent),
+    ).toMatchObject({ branch: "same-head" });
+
+    await git(root, ["switch", "main"]);
+    await git(root, ["commit", "--allow-empty", "-m", "Advance main"]);
+    advance();
+    await manager.refreshWorkspaces([workspace]);
+    const advancedHead = manager.getSnapshot(workspace.id)?.headOid;
+    expect(advancedHead).toBe((await git(root, ["rev-parse", "HEAD"])).stdout.trim());
+
+    await git(root, ["switch", "same-head"]);
+    advance();
+    await manager.refreshWorkspaces([workspace]);
+    expect(manager.getSnapshot(workspace.id)).toMatchObject({ branch: "same-head", upstream: "", upstreamGone: false });
+    expect(manager.getSnapshot(workspace.id)?.headOid).not.toBe(advancedHead);
+
+    await git(root, ["switch", "--detach", "HEAD"]);
+    manager.invalidateSnapshotCache(workspace.id, root, "refs");
+    advance();
+    await manager.refreshWorkspaces([workspace]);
+    expect(manager.getSnapshot(workspace.id)).toMatchObject({ branch: "HEAD", upstream: "", upstreamGone: false });
+    expect(
+      (
+        manager.getSnapshot(workspace.id)?.siblingWorktrees as Array<{
+          isCurrent: boolean;
+          branch: string;
+          detached: boolean;
+        }>
+      ).find((item) => item.isCurrent),
+    ).toMatchObject({ branch: "detached", detached: true });
+
+    commands.length = 0;
+    await fs.writeFile(path.join(root, "tracked.txt"), "status-only check\n");
+    advance();
+    await manager.refreshWorkspaces([workspace]);
+    expect(manager.getSnapshot(workspace.id)?.dirtyCount).toBe(1);
+    expect(commands.filter(isHistory)).toHaveLength(0);
+    expect(commands.filter(isStatus)).toHaveLength(1);
+    expect(commands.some((args) => args[0] === "worktree" || args[0] === "log")).toBe(false);
+  });
+
+  it("hashes a status-only refresh once and keeps changed snapshot fields in its revision", async () => {
+    const { manager, root, commands, advance } = await fixture();
+    const workspace = { id: "status-revision", cwd: root, kind: "terminal" };
+    await manager.refreshWorkspaces([workspace]);
+    const snapshot = manager.getSnapshot(workspace.id)!;
+    let subjectReads = 0;
+    let subject = String(((snapshot.log as Array<Record<string, unknown>>)[0] || {}).subject || "");
+    const logEntry = (snapshot.log as Array<Record<string, unknown>>)[0]!;
+    const serializedLogEntry = { ...logEntry };
+    Object.defineProperty(logEntry, "subject", {
+      enumerable: true,
+      get: () => {
+        subjectReads++;
+        return subject;
+      },
+    });
+    Object.defineProperty(logEntry, "toJSON", { value: () => ({ ...serializedLogEntry, subject }) });
+
+    const before = snapshot.dataRevision;
+    commands.length = 0;
+    advance();
+    await fs.writeFile(path.join(root, "tracked.txt"), "status-only edit\n");
+    await manager.refreshWorkspaces([workspace]);
+    const firstStatusRevision = manager.getSnapshot(workspace.id)?.dataRevision;
+    expect(manager.getSnapshot(workspace.id)?.dirtyCount).toBe(1);
+    expect(firstStatusRevision).not.toBe(before);
+    expect(subjectReads).toBe(1);
+    expect(manager.getProcessStats().cache.statusReads).toBe(1);
+    expect(commands.filter(isHistory)).toHaveLength(0);
+
+    subjectReads = 0;
+    subject = `${subject} updated`;
+    advance();
+    await manager.refreshWorkspaces([workspace]);
+    expect(manager.getSnapshot(workspace.id)?.dataRevision).not.toBe(firstStatusRevision);
+    expect(subjectReads).toBe(1);
+    expect(manager.getProcessStats().cache.statusReads).toBe(2);
   });
 
   it("updates repeated M edits through native watches and closes all watches when interest ends", async () => {

@@ -306,6 +306,23 @@ interface WorkspaceRef {
   [key: string]: unknown;
 }
 
+// A reviewer compares against the source, an author against the target, and a pre-PR
+// quickfix against the branch it was created from.
+function workspaceComparisonBase(workspace: WorkspaceRef): string {
+  const branchName = (value: unknown) =>
+    String(value || "")
+      .replace(/^refs\/heads\//, "")
+      .trim();
+  const pr = workspace.review?.pullRequest;
+  if (!pr) return branchName((workspace.quickfix as { baseBranch?: unknown } | undefined)?.baseBranch);
+  const source = branchName(pr.sourceRefName);
+  return workspace.review?.role === "author" ? branchName(pr.targetRefName) || source : source;
+}
+
+function workspaceSnapshotContext(workspace: WorkspaceRef): string {
+  return JSON.stringify([workspaceComparisonBase(workspace), Boolean(workspace.branchMerged)]);
+}
+
 /**
  * Heavy per-root git snapshot fields that a multi-root workspace map must NOT
  * duplicate at the entry top level — they are always read through the resolved
@@ -810,24 +827,17 @@ export class GitManager extends EventEmitter {
   getWorkspaceMap(): Record<string, unknown> {
     // Build { [workspaceId]: { primaryRoot, roots: { [rootPath]: snapshot } } }
     // Also duplicate primary snapshot fields at top level for back-compat.
-    const workspaceIds = new Set<string>();
-    for (const key of this.snapshots.keys()) {
+    const snapshotsByWorkspace = new Map<string, Array<Record<string, unknown>>>();
+    for (const [key, snapshot] of this.snapshots.entries()) {
       const colonIdx = key.indexOf(":");
-      workspaceIds.add(colonIdx >= 0 ? key.slice(0, colonIdx) : key);
+      const workspaceId = colonIdx >= 0 ? key.slice(0, colonIdx) : key;
+      const entries = snapshotsByWorkspace.get(workspaceId);
+      if (entries) entries.push(snapshot);
+      else snapshotsByWorkspace.set(workspaceId, [snapshot]);
     }
 
     const result: Record<string, unknown> = {};
-    for (const workspaceId of workspaceIds) {
-      const snapshotEntries: Array<Record<string, unknown>> = [];
-      for (const [key, snapshot] of this.snapshots.entries()) {
-        const colonIdx = key.indexOf(":");
-        const wid = colonIdx >= 0 ? key.slice(0, colonIdx) : key;
-        if (wid === workspaceId) {
-          snapshotEntries.push(snapshot);
-        }
-      }
-      if (!snapshotEntries.length) continue;
-
+    for (const [workspaceId, snapshotEntries] of snapshotsByWorkspace) {
       const primarySnapshot = snapshotEntries[0];
       if (snapshotEntries.length === 1 && !snapshotEntries[0]?.rootPath) {
         // Single-root back-compat: emit flat snapshot (no roots map)
@@ -1172,29 +1182,7 @@ export class GitManager extends EventEmitter {
       const upstream = parsedStatus.upstream || (await this.readUpstream(rootPath));
       // Only the parser knows the upstream ref is missing; the readUpstream fallback never reports it.
       const upstreamGone = Boolean(parsedStatus.upstream) && parsedStatus.upstreamGone;
-      // For review workspaces, compare against the remote source branch (where we push to).
-      // The target branch (where the PR merges into) is handled by the Summary tab's "Rebase on target".
-      const reviewSourceRef = String(workspace.review?.pullRequest?.sourceRefName || "")
-        .replace(/^refs\/heads\//, "")
-        .trim();
-      const reviewTargetRef = String(workspace.review?.pullRequest?.targetRefName || "")
-        .replace(/^refs\/heads\//, "")
-        .trim();
-      // A PR author's own worktree pushes the SOURCE branch, so basing on
-      // origin/<source> is a self-comparison (0 ahead / 0 behind) — it pinned
-      // the base to the branch itself and left the Update button permanently
-      // disabled ("nothing to pull"). An author wants to integrate the PR
-      // TARGET, so use origin/<target> for them. Reviewers keep origin/<source>
-      // (their checkout measured against the pushed source branch).
-      const isReviewAuthor = workspace.review?.role === "author";
-      // A quickfix with no PR yet has no PR target, but it was branched from a known base: measure against
-      // that instead of guessing, so "commits on this branch" is right before the branch is published.
-      const quickfixBaseRef = workspace.review?.pullRequest
-        ? ""
-        : String((workspace.quickfix as { baseBranch?: unknown } | undefined)?.baseBranch || "")
-            .replace(/^refs\/heads\//, "")
-            .trim();
-      const reviewBaseRef = (isReviewAuthor ? reviewTargetRef || reviewSourceRef : reviewSourceRef) || quickfixBaseRef;
+      const reviewBaseRef = workspaceComparisonBase(workspace);
       const parsedRemotes = Object.fromEntries(
         Object.entries(parseGitRemotes(remoteResult.stdout)).map(([name, value]) => {
           let safe = value;
@@ -1740,12 +1728,11 @@ export class GitManager extends EventEmitter {
       const key = this._cacheKey(workspaceId, rootPath);
       this.inspectGenerations.set(key, (this.inspectGenerations.get(key) || 0) + 1);
       const physicalKey = this.workspacePhysicalKeys.get(key);
-      if (physicalKey) this.mergeDirtyScope(physicalKey, scope);
-      if (physicalKey) this.physicalGenerations.set(physicalKey, (this.physicalGenerations.get(physicalKey) || 0) + 1);
-      if (physicalKey) this.invalidatePhysicalSnapshots(physicalKey);
+      if (physicalKey) this.markPhysicalDirty(physicalKey, scope);
       this.snapshotCache.delete(key);
     } else {
       // Delete all cache entries for this workspace (prefix match)
+      const dirtiedPhysicalKeys = new Set<string>();
       for (const key of new Set([
         ...this.snapshotCache.keys(),
         ...this.snapshots.keys(),
@@ -1754,10 +1741,10 @@ export class GitManager extends EventEmitter {
         if (key === workspaceId || key.startsWith(`${workspaceId}:`)) {
           this.inspectGenerations.set(key, (this.inspectGenerations.get(key) || 0) + 1);
           const physicalKey = this.workspacePhysicalKeys.get(key);
-          if (physicalKey) this.mergeDirtyScope(physicalKey, scope);
-          if (physicalKey)
-            this.physicalGenerations.set(physicalKey, (this.physicalGenerations.get(physicalKey) || 0) + 1);
-          if (physicalKey) this.invalidatePhysicalSnapshots(physicalKey);
+          if (physicalKey && !dirtiedPhysicalKeys.has(physicalKey)) {
+            dirtiedPhysicalKeys.add(physicalKey);
+            this.markPhysicalDirty(physicalKey, scope);
+          }
           this.snapshotCache.delete(key);
         }
       }
@@ -1810,6 +1797,8 @@ export class GitManager extends EventEmitter {
     if (!this.registrationEnabled) return true;
     const registered = this.registeredWorkspaces.get(workspace.id);
     if (!registered) return false;
+    if (registered !== workspace && workspaceSnapshotContext(registered) !== workspaceSnapshotContext(workspace))
+      return false;
     const roots = registered.gitRoots?.length ? registered.gitRoots : [registered.cwd || null];
     return roots.includes(root || null);
   }
@@ -1837,6 +1826,9 @@ export class GitManager extends EventEmitter {
     entry: GitCacheEntry,
   ): Record<string, unknown> {
     const summary = entry.summary;
+    // The disk row is shared by the checkout. Its file status is common to all
+    // workspaces, while comparisons can belong to a different PR or quickfix.
+    const detail = entry.detail?.workspaceContext === workspaceSnapshotContext(workspace) ? entry.detail : undefined;
     const stored =
       entry.status && typeof entry.status === "object" && !Array.isArray(entry.status)
         ? (entry.status as Record<"staged" | "unstaged" | "untracked" | "conflicts", unknown[] | undefined>)
@@ -1850,7 +1842,7 @@ export class GitManager extends EventEmitter {
         }
       : null;
     const snapshot: Record<string, unknown> = {
-      ...entry.detail,
+      ...detail,
       workspaceId: workspace.id,
       projectId: workspace.id,
       cwd: root,
@@ -1868,7 +1860,7 @@ export class GitManager extends EventEmitter {
         ? {
             ...files,
             status: mapStatusForLegacy(files.staged, files.unstaged, files.untracked),
-            ...(entry.detail?.changes
+            ...(detail?.changes
               ? {}
               : {
                   changes: {
@@ -1882,7 +1874,7 @@ export class GitManager extends EventEmitter {
       stale: true,
       verified: false,
       cached: true,
-      summaryOnly: !entry.detail,
+      summaryOnly: !detail,
       refreshing: false,
       error: "",
       lastUpdatedAt: new Date(entry.validatedAt).toISOString(),
@@ -1899,14 +1891,21 @@ export class GitManager extends EventEmitter {
     retry = 0,
   ): Promise<Record<string, unknown>> {
     if (!this.bindingIsCurrent(workspace, root)) return createUnavailableSnapshot(workspace);
+    const context = workspaceSnapshotContext(workspace);
     const cached = this.snapshotCache.get(key);
-    if (cached && !cached.snapshot.stale && now - cached.at < this.snapshotCacheTtlMs) {
+    if (
+      cached &&
+      cached.snapshot.workspaceContext === context &&
+      !cached.snapshot.stale &&
+      now - cached.at < this.snapshotCacheTtlMs
+    ) {
       this.cacheMetrics.hits++;
       return cached.snapshot;
     }
     this.cacheMetrics.misses++;
     const generation = this.inspectGenerations.get(key) || 0;
     let previous = this.snapshots.get(key) || cached?.snapshot;
+    if (previous?.workspaceContext !== undefined && previous.workspaceContext !== context) previous = undefined;
     if (!previous && this.bindingIsCurrent(workspace, root)) {
       const loading: Record<string, unknown> = {
         ...createUnavailableSnapshot(workspace),
@@ -1992,9 +1991,7 @@ export class GitManager extends EventEmitter {
         (identity && (this.physicalGenerations.get(identity.key) || 0) !== physicalGeneration))
     )
       return this.inspectCached(workspace, key, root, this.now().getTime(), 1);
-    const flightKey = identity
-      ? `${identity.key}|${JSON.stringify([workspace.review?.role, workspace.review?.pullRequest?.sourceRefName, workspace.review?.pullRequest?.targetRefName, workspace.branchMerged])}`
-      : key;
+    const flightKey = identity ? `${identity.key}|${context}` : key;
     this.workspaceFlightKeys.set(key, flightKey);
     const physicalCached = identity ? this.physicalSnapshotCache.get(flightKey) : null;
     if (
@@ -2094,6 +2091,7 @@ export class GitManager extends EventEmitter {
         const stable: Record<string, unknown> = {
           ...result,
           ...(invalidated ? { stale: true } : {}),
+          workspaceContext: context,
           physicalIdentityToken: identity?.token || result.physicalIdentityToken,
           refreshing: false,
           contentRevision: identity ? this.physicalContentRevisions.get(identity.key) || 0 : 0,
@@ -2300,8 +2298,8 @@ export class GitManager extends EventEmitter {
       const previous = this.registeredWorkspaces.get(workspace.id);
       if (
         previous &&
-        JSON.stringify([previous.cwd, previous.gitRoots, previous.review, previous.branchMerged]) !==
-          JSON.stringify([workspace.cwd, workspace.gitRoots, workspace.review, workspace.branchMerged])
+        JSON.stringify([previous.cwd, previous.gitRoots, workspaceSnapshotContext(previous)]) !==
+          JSON.stringify([workspace.cwd, workspace.gitRoots, workspaceSnapshotContext(workspace)])
       )
         this.invalidateSnapshotCache(workspace.id);
     }
@@ -2340,6 +2338,7 @@ export class GitManager extends EventEmitter {
     for (const root of this.physicalIdentityCache.keys())
       if (!wantedRoots.has(root)) this.physicalIdentityCache.delete(root);
     const configuredRoots = new Set([...wantedRoots].map((root) => path.resolve(root)));
+    for (const bindings of this.knownBindings.values()) configuredRoots.add(path.resolve(bindings[0].identity.root));
     for (const root of this.configurationFiles.keys())
       if (!configuredRoots.has(root)) this.configurationFiles.delete(root);
     for (const key of this.inspectGenerations.keys())
@@ -2709,8 +2708,16 @@ export class GitManager extends EventEmitter {
     previous: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     this.cacheMetrics.metadataReads++;
-    const head = await this.execGit(root, ["rev-parse", "--verify", "HEAD"]).catch(() => ({ stdout: "", stderr: "" }));
-    if (head.stdout.trim() !== String(previous.headOid || "")) return this._inspectRoot(workspace, root);
+    const headAndBranch = await this.execGit(root, ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"]).catch(() => ({
+      stdout: "",
+      stderr: "",
+    }));
+    const [headOid = "", branch = ""] = headAndBranch.stdout.trim().split(/\r?\n/);
+    if (headOid !== String(previous.headOid || "") || branch !== String(previous.branch || "")) {
+      if (branch !== String(previous.branch || "") && previous.gitCommonDir)
+        this.commonMetadataReads.delete(path.resolve(String(previous.gitCommonDir)));
+      return this._inspectRoot(workspace, root);
+    }
     const snapshot = await this._inspectRoot(workspace, root, previous);
     if (snapshot.upstream && !snapshot.upstreamGone && snapshot.available) {
       const result = await this.execGit(root, ["rev-list", "--left-right", "--count", `HEAD...${snapshot.upstream}`]);
@@ -2745,8 +2752,13 @@ export class GitManager extends EventEmitter {
         this.readDiffStat(root, ["--no-optional-locks", "diff", "--shortstat"]),
       ]);
       const stateToken = createHash("sha256").update(`${head.stdout.trim()}\0${refs.stdout}`).digest("hex");
-      if (stateToken !== previous.stateToken) return null;
       const parsed = parsePorcelainV2(statusResult.stdout);
+      const currentBranch = parsed.branch === "(detached)" ? "HEAD" : parsed.branch;
+      if (stateToken !== previous.stateToken || (currentBranch && currentBranch !== previous.branch)) {
+        const commonDir = String(previous.gitCommonDir || "");
+        if (commonDir) this.commonMetadataReads.delete(path.resolve(commonDir));
+        return null;
+      }
       const staged = parsed.staged;
       const unstaged = parsed.unstaged;
       const untracked = parsed.untracked;
@@ -2800,7 +2812,7 @@ export class GitManager extends EventEmitter {
           ? this.physicalContentRevisions.get(this.workspacePhysicalKeys.get(this._cacheKey(workspace.id, root))!) || 0
           : 0,
       };
-      return { ...snapshot, dataRevision: snapshotRevision(snapshot) };
+      return snapshot;
     } catch {
       return null;
     }
@@ -2810,7 +2822,7 @@ export class GitManager extends EventEmitter {
     identity: { root: string; gitDir: string; commonDir: string },
     snapshot: Record<string, unknown>,
   ): void {
-    if (!this.cacheStore) return;
+    if (!this.cacheStore || snapshot.stale) return;
     const entry: GitCacheEntry = {
       checkoutRoot: identity.root,
       gitDir: identity.gitDir,
@@ -2836,7 +2848,15 @@ export class GitManager extends EventEmitter {
       detail: snapshot,
     };
     entry.revision = createHash("sha256")
-      .update(JSON.stringify({ summary: entry.summary, status: entry.status, stateToken: snapshot.stateToken }))
+      .update(
+        JSON.stringify({
+          summary: entry.summary,
+          status: entry.status,
+          stateToken: snapshot.stateToken,
+          workspaceContext: snapshot.workspaceContext,
+          configurationToken: snapshot.configurationToken,
+        }),
+      )
       .digest("hex");
     const key = JSON.stringify([identity.root, identity.gitDir, identity.commonDir, entry.rootAliases]);
     const previous = this.persistedRevisions.get(key);
@@ -2868,7 +2888,10 @@ export class GitManager extends EventEmitter {
 
   private async refreshWorkspacesInternal(workspaces: WorkspaceRef[] = []): Promise<Record<string, unknown>> {
     const now = this.now().getTime();
-    const nextSnapshots = new Map<string, Record<string, unknown>>();
+    const nextSnapshots = new Map<
+      string,
+      { workspace: WorkspaceRef; root: string | null; snapshot: Record<string, unknown> }
+    >();
 
     await Promise.all(
       workspaces.map(async (workspace) => {
@@ -2876,32 +2899,27 @@ export class GitManager extends EventEmitter {
         if (!roots.length) {
           // Docker or cwd-less workspace
           const cacheKey = workspace.id;
-          nextSnapshots.set(cacheKey, await this.inspectCached(workspace, cacheKey, workspace.cwd || null, now));
+          const root = workspace.cwd || null;
+          const snapshot = await this.inspectCached(workspace, cacheKey, root, now);
+          nextSnapshots.set(cacheKey, { workspace, root, snapshot });
           return;
         }
 
         await Promise.all(
           roots.map(async (rootPath) => {
             const cacheKey = this._cacheKey(workspace.id, rootPath);
-            nextSnapshots.set(cacheKey, await this.inspectCached(workspace, cacheKey, rootPath, now));
+            const snapshot = await this.inspectCached(workspace, cacheKey, rootPath, now);
+            nextSnapshots.set(cacheKey, { workspace, root: rootPath, snapshot });
           }),
         );
       }),
     );
 
     let changed = false;
-    for (const [key, incoming] of nextSnapshots) {
+    for (const [key, { workspace, root, snapshot: incoming }] of nextSnapshots) {
       let snapshot = incoming;
       if (this.disposed) break;
-      if (
-        this.registrationEnabled &&
-        !workspaces.some(
-          (workspace) =>
-            this.bindingIsCurrent(workspace, String(snapshot.rootPath || workspace.cwd || "") || null) &&
-            this._cacheKey(workspace.id, String(snapshot.rootPath || workspace.cwd || "") || null) === key,
-        )
-      )
-        continue;
+      if (!this.bindingIsCurrent(workspace, root)) continue;
       const version = this.snapshotGenerations.get(snapshot);
       if (
         version &&

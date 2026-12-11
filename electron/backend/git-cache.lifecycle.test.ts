@@ -52,6 +52,37 @@ function managerFor(
 }
 
 describe("Git cache lifecycle regressions", () => {
+  it("restores shared Git status after a restart and rebuilds comparisons for a different PR role", async () => {
+    const { scratch, root, git } = await createRepo();
+    const pullRequest = { sourceRefName: "feature", targetRefName: "main" };
+    for (const branch of Object.values(pullRequest))
+      await git(root, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+    const workspace = { id: "review", cwd: root, review: { role: "reviewer", pullRequest } };
+    const directory = path.join(scratch, "cache");
+    const firstStore = new GitCacheStore(directory);
+    const first = managerFor(git, { cacheStore: firstStore });
+    try {
+      await first.refreshWorkspaces([workspace]);
+      expect(first.getSnapshot(workspace.id)?.baseBranch).toBe("origin/feature");
+    } finally {
+      first.dispose();
+      await firstStore.close();
+    }
+
+    const reopened = new GitCacheStore(directory);
+    cleanup.push(async () => reopened.close());
+    const runner = vi.fn(git);
+    const second = managerFor(runner, { cacheStore: reopened });
+    const author = { ...workspace, review: { role: "author", pullRequest } };
+    await second.registerWorkspaces([author]);
+    expect(runner).not.toHaveBeenCalled();
+    const restored = second.getSnapshot(author.id);
+    expect(restored).toMatchObject({ branch: "main", stale: true });
+    expect(restored?.baseBranch).not.toBe("origin/feature");
+    await second.refreshWorkspaces([author]);
+    expect(second.getSnapshot(author.id)?.baseBranch).toBe("origin/main");
+  });
+
   it("does not resurrect a workspace snapshot when an in-flight refresh is unregistered", async () => {
     const { root, git } = await createRepo();
     let statusStarted!: () => void;
