@@ -9,6 +9,7 @@ import { SandboxGateway } from "./gateway.js";
 import type { RegistryAudit } from "./registry-audit.js";
 import type { CommandRunner } from "./sandbox-environment.js";
 import {
+  hostNodeReadRoot,
   matchesSandboxDomain,
   SandboxService,
   workspacePathContains,
@@ -75,6 +76,22 @@ class StubSocketGateway extends SandboxGateway {
     return this.stubSocket;
   }
 }
+
+describe("hostNodeReadRoot", () => {
+  it("grants the whole app bundle on macOS, where the executable loads its framework from Contents/Frameworks", () => {
+    expect(
+      hostNodeReadRoot("/Users/u/app/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron", "darwin"),
+    ).toBe("/Users/u/app/node_modules/electron/dist/Electron.app");
+    expect(hostNodeReadRoot("/Applications/strIDEterm.app/Contents/MacOS/strIDEterm", "darwin")).toBe(
+      "/Applications/strIDEterm.app",
+    );
+  });
+
+  it("grants only the executable's folder elsewhere or outside a bundle", () => {
+    expect(hostNodeReadRoot("/opt/homebrew/bin/node", "darwin")).toBe("/opt/homebrew/bin");
+    expect(hostNodeReadRoot("/opt/strideterm/strideterm", "linux")).toBe("/opt/strideterm");
+  });
+});
 
 describe("SandboxService", () => {
   const dirs: string[] = [];

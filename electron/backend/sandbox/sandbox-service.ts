@@ -587,6 +587,7 @@ export class SandboxService {
           content: hostExecShim({
             node: environment.platform === "win32" ? "node" : hostNode,
             asElectron: environment.platform !== "win32",
+            dropElectronCodesignLine: environment.platform === "darwin",
             client,
             name: command.name,
           }),
@@ -615,9 +616,10 @@ export class SandboxService {
     // drops a read path that does not exist and links nothing.
     const keychain = this.keychainReadGrant(environment, ctx.workspace);
     if (keychain) readPaths.push(keychain);
-    // A native host's shims run the app's own executable as Node; the sandbox may read its folder.
+    // A native host's shims run the app's own executable as Node; the sandbox may read its folder. On macOS that is the
+    // whole `.app` bundle: the executable loads its framework from `Contents/Frameworks` and aborts at launch without it.
     if (hostCommands.length && gatewayInfo.active && environment.platform !== "win32") {
-      readPaths.push(path.dirname(hostNode));
+      readPaths.push(hostNodeReadRoot(hostNode, environment.platform));
     }
     const loginLinks = this.windowsLoginLinks(environment, agent);
     let homeOverride: string | undefined;
@@ -1213,4 +1215,13 @@ function statIsDirectory(target: string | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/** What the sandbox must read to run `executable` as Node: its `.app` bundle on macOS, else its folder. */
+export function hostNodeReadRoot(executable: string, platform: NodeJS.Platform): string {
+  if (platform === "darwin") {
+    const at = executable.indexOf(".app/");
+    if (at > 0) return executable.slice(0, at + ".app".length);
+  }
+  return path.dirname(executable);
 }

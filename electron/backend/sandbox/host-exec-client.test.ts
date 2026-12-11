@@ -202,6 +202,46 @@ describe("hostExecShim", () => {
   });
 
   it.skipIf(process.platform === "win32")(
+    "on macOS drops only Electron's code-signing line from stderr and keeps stdout, other stderr and the exit code",
+    async () => {
+      const base = mkdtempSync(path.join(os.tmpdir(), "hostexec-codesign-"));
+      const fake = path.join(base, "Electron");
+      writeFileSync(
+        fake,
+        [
+          "#!/bin/sh",
+          "echo '[1211/2024:ERROR:electron/shell/common/mac/codesign_util.cc:79] task_name_for_pid: (os/kern) failure (5)' >&2",
+          'echo "out:$1:$2:$3"',
+          "echo 'real error' >&2",
+          "exit 7",
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      const shimPath = path.join(base, "admin");
+      const shim = hostExecShim({
+        node: fake,
+        asElectron: true,
+        client: "/client.mjs",
+        name: "admin",
+        dropElectronCodesignLine: true,
+      });
+      writeFileSync(shimPath, shim, { mode: 0o755 });
+      const result = await new Promise<{ out: string; err: string; code: number | null }>((resolve) => {
+        const child = spawn("/bin/sh", [shimPath, "a b"], { env: { PATH: "/usr/bin:/bin" } });
+        let out = "";
+        let err = "";
+        child.stdout.on("data", (chunk) => (out += chunk));
+        child.stderr.on("data", (chunk) => (err += chunk));
+        child.on("close", (code) => resolve({ out, err, code }));
+      });
+      rmSync(base, { recursive: true, force: true });
+      expect(result).toEqual({ out: "out:/client.mjs:admin:a b\n", err: "real error\n", code: 7 });
+      expect(hostExecShim({ node: fake, asElectron: true, client: "/c", name: "a" })).not.toContain("grep");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "looks for a bare node on PATH without its own folder, so the WSL node shim does not rewrite arguments",
     async () => {
       const base = mkdtempSync(path.join(os.tmpdir(), "hostexec-shim-"));

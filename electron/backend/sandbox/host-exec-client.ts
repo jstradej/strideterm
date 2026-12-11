@@ -205,7 +205,14 @@ function shellQuote(value: string): string {
  * The shim `<bin>/<name>`: runs the client under the sandbox's Node. `node` is the command to run it with (the WSL
  * distro's `node`, or on a native host the app's own executable, which needs `ELECTRON_RUN_AS_NODE`).
  */
-export function hostExecShim(input: { node: string; asElectron: boolean; client: string; name: string }): string {
+export function hostExecShim(input: {
+  node: string;
+  asElectron: boolean;
+  client: string;
+  name: string;
+  /** macOS: Electron logs a code-signing check that Seatbelt refuses before the client runs; drop that one line. */
+  dropElectronCodesignLine?: boolean;
+}): string {
   // A bare `node` is looked up on PATH skipping this shim's own folder: the WSL `node` shim sits there and would rewrite
   // a drive-letter argument (`C:\x`) the host command must receive unchanged.
   const bare = !input.node.includes("/");
@@ -224,11 +231,18 @@ export function hostExecShim(input: { node: string; asElectron: boolean; client:
         'if [ -z "$real" ]; then echo "strIDEterm sandbox: node was not found" >&2; exit 127; fi',
       ]
     : [];
+  const run = `${bare ? '"$real"' : shellQuote(input.node)} ${shellQuote(input.client)} ${shellQuote(input.name)} "$@"`;
+  // Only stderr goes through grep: stdout and stdin stay the caller's, and the client's exit code is passed on.
+  const filtered = [
+    "exec 3>&1",
+    `status=$( { { ${run} 2>&1 1>&3 3>&- 4>&-; echo $? >&4; } | grep -v --line-buffered 'codesign_util\\.cc' >&2 3>&- 4>&-; } 4>&1 )`,
+    'exit "${status:-1}"',
+  ];
   return [
     "#!/bin/sh",
     ...(input.asElectron ? ["ELECTRON_RUN_AS_NODE=1", "export ELECTRON_RUN_AS_NODE"] : []),
     ...lookup,
-    `exec ${bare ? '"$real"' : shellQuote(input.node)} ${shellQuote(input.client)} ${shellQuote(input.name)} "$@"`,
+    ...(input.dropElectronCodesignLine ? filtered : [`exec ${run}`]),
     "",
   ].join("\n");
 }
