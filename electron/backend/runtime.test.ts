@@ -18129,17 +18129,15 @@ describe("agent on a failed pipeline run", () => {
       fixture.runtime.startPipelineAgent({ ...input, idempotencyKey: "foreign" }, "win-default"),
     ).rejects.toThrow("Cross-profile refused");
 
+    const finished = watchOperation(fixture);
     const accepted = await fixture.runtime.startPipelineAgent({ ...input, idempotencyKey: "click-1" }, "win-a");
     expect(accepted).toMatchObject({ started: true, replayed: false });
-    await vi.waitFor(() =>
-      expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(
-        expect.objectContaining({
-          operationId: accepted.operationId,
-          kind: "pipeline.agent",
-          result: expect.objectContaining({ launched: true, checkout: "worktree", agentName: "claude", buildId: 77 }),
-        }),
-      ),
-    );
+    const worktreeOutcome = await finished(accepted.operationId);
+    expect(worktreeOutcome).toMatchObject({
+      kind: "pipeline.agent",
+      result: { launched: true, checkout: "worktree", agentName: "claude", buildId: 77 },
+    });
+    expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(worktreeOutcome);
 
     expect(quickFixRequests).toEqual([
       expect.objectContaining({
@@ -18184,14 +18182,9 @@ describe("agent on a failed pipeline run", () => {
       { ...input, buildId: 78, idempotencyKey: "click-3" },
       "win-a",
     );
-    await vi.waitFor(() =>
-      expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(
-        expect.objectContaining({
-          operationId: logsOnly.operationId,
-          result: expect.objectContaining({ launched: true, checkout: "logs-only" }),
-        }),
-      ),
-    );
+    const logsOnlyOutcome = await finished(logsOnly.operationId);
+    expect(logsOnlyOutcome).toMatchObject({ result: { launched: true, checkout: "logs-only" } });
+    expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(logsOnlyOutcome);
     const scratchpad = fixture.store.getState().scratchpads?.find((item) => item.name === "orders-release 20261103.78");
     expect(scratchpad?.profileId).toBe("profile-a");
     expect(
