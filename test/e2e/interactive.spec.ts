@@ -147,8 +147,9 @@ test.describe("Settings pages", () => {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const nav = page.getByRole("navigation", { name: "Settings sections" });
     await expect(nav.getByRole("heading", { name: "Preferences", exact: true })).toBeVisible();
-    await expect(nav.getByRole("heading", { name: "Agents & alerts", exact: true })).toBeVisible();
-    await expect(nav.getByRole("heading", { name: "Connections", exact: true })).toBeVisible();
+    await expect(nav.getByRole("heading", { name: "Agents", exact: true })).toBeVisible();
+    await expect(nav.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
+    await expect(nav.getByRole("heading", { name: "Access & security", exact: true })).toBeVisible();
     await expect(nav.getByRole("heading", { name: "Application", exact: true })).toBeVisible();
     await expect(nav.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
     await expect(nav.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
@@ -255,7 +256,7 @@ test.describe("Settings pages", () => {
     const railWidth = (await sidebar.boundingBox())!.width;
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const nav = page.getByRole("navigation", { name: "Settings sections" });
-    await expect(nav.getByRole("button", { name: "Agents & automations" })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Agent hooks" })).toBeVisible();
     expect((await nav.boundingBox())!.width).toBeGreaterThan(railWidth);
     await page.getByRole("button", { name: /back to workspace/i }).click();
     await expect(sidebar).toBeVisible();

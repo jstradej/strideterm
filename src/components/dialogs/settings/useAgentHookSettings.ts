@@ -494,3 +494,5 @@ export const StridetermNotify = async () => {
     formatMetricsUptime,
   };
 }
+
+export type AgentHookSettings = import("vue").UnwrapRef<ReturnType<typeof useAgentHookSettings>>;

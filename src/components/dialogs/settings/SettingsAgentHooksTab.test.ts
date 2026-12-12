@@ -10,7 +10,7 @@
 import { describe, expect, test, beforeEach, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import SettingsGeneralTab from "./SettingsGeneralTab.vue";
+import SettingsAgentHooksTab from "./SettingsAgentHooksTab.vue";
 
 interface FormOverrides {
   agentHook?: boolean;
@@ -19,23 +19,8 @@ interface FormOverrides {
 
 function buildForm({ agentHook = true, autoApprovePermissions = false }: FormOverrides = {}) {
   return {
-    theme: "dark",
-    terminalFontSize: 13,
-    externalEditor: "",
-    externalPathOpener: { mode: "system", command: "" },
-    clipboardImagePasteEnabled: true,
-    clipboardImagePasteDir: "",
-    logLevel: "info",
     notifications: {
-      promptQuietMs: 900,
-      agentQuietMs: 20000,
-      agentQuietFastMs: 12000,
-      alertCooldownMs: 15000,
-      agentsOnly: true,
-      subagentCompletion: false,
-      shellIntegration: false,
       agentHook,
-      debug: false,
       autoApprovePermissions,
     },
   };
@@ -50,12 +35,9 @@ function mountTab({
   claudeStatus?: string;
   isRemote?: boolean;
 }) {
-  return mount(SettingsGeneralTab, {
+  return mount(SettingsAgentHooksTab, {
     props: {
-      page: "agents",
       api: { isRemote, queryApprovalAuditLog: vi.fn().mockResolvedValue({ entries: [], total: 0 }) },
-      themes: ["dark", "light"],
-      logLevels: ["info", "debug"],
       hookSettings: {
         providers: [
           {
@@ -66,6 +48,7 @@ function mountTab({
           },
         ],
         statusLabels: {},
+        hookTestFailLabel: vi.fn(),
       },
     },
     global: { provide: { settingsForm: form } },
@@ -80,7 +63,7 @@ function autoApproveInput(wrapper: ReturnType<typeof mountTab>) {
   return label.find("input[type='checkbox']");
 }
 
-describe("SettingsGeneralTab — auto-approve checkbox", () => {
+describe("SettingsAgentHooksTab — auto-approve checkbox", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
   });
@@ -103,7 +86,7 @@ describe("SettingsGeneralTab — auto-approve checkbox", () => {
     // registered and approving; refusing the untick leaves no way to stop it.
     const partial = mountTab({ form: buildForm({ autoApprovePermissions: true }), claudeStatus: "partial" });
     expect(autoApproveInput(partial).attributes("disabled")).toBeUndefined();
-    expect(partial.text()).toContain("untick it here to disarm");
+    expect(partial.text()).toContain("Clear this checkbox to turn it off");
 
     const offHook = mountTab({ form: buildForm({ agentHook: false, autoApprovePermissions: true }) });
     expect(autoApproveInput(offHook).attributes("disabled")).toBeUndefined();

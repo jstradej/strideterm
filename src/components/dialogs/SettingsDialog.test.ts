@@ -164,7 +164,7 @@ describe("SettingsDialog — concurrent preference edits", () => {
     const wrapper = await mountDialog(
       { externalPathOpener: { mode: "command", command: "" } },
       { isRemote: false },
-      { initialTab: "terminal" },
+      { initialTab: "terminal-links" },
     );
     const command = wrapper.get(".path-opener-command input");
     await command.setValue("nvim ${path}");
@@ -291,7 +291,7 @@ describe("SettingsDialog — section navigation", () => {
       .trigger("click");
     acknowledge();
     await flushPromises();
-    expect(wrapper.get("h1").text()).toBe("Terminal");
+    expect(wrapper.get("h1").text()).toBe("Terminal font size");
     expect(wrapper.emitted("cancel")).toBeUndefined();
     wrapper.unmount();
   });
@@ -337,7 +337,8 @@ describe("SettingsDialog — section navigation", () => {
       [
         "Appearance",
         "Terminal",
-        "Agents & automations",
+        "Agent hooks",
+        "Isolation",
         "Notifications",
         "Diagnostics",
         "Tab templates",
@@ -546,7 +547,7 @@ describe("SettingsDialog — notifications.subagentCompletion", () => {
 
 describe("SettingsDialog — externalEditor", () => {
   test("input updates round-trip through autosave", async () => {
-    const wrapper = await mountDialog({ externalEditor: "" }, {}, { initialTab: "terminal" });
+    const wrapper = await mountDialog({ externalEditor: "" }, {}, { initialTab: "terminal-links" });
     const input = wrapper.find('input[placeholder^="e.g. code, notepad++"]');
     expect(input.exists()).toBe(true);
     await input.setValue('"C:\\Program Files\\App\\app.exe"');
@@ -615,7 +616,7 @@ describe("SettingsDialog — isolateNewWorkspaces", () => {
   const box = '[data-testid="isolate-new-workspaces"]';
 
   test("desktop: shows the stored value and saves a change", async () => {
-    const wrapper = await mountAgentSettings({ isolateNewWorkspaces: true }, { isRemote: false });
+    const wrapper = await mountDialog({ isolateNewWorkspaces: true }, { isRemote: false }, { initialTab: "isolation" });
     expect((wrapper.get(box).element as HTMLInputElement).checked).toBe(true);
     await wrapper.get(box).setValue(false);
     await waitForSave();
@@ -623,13 +624,14 @@ describe("SettingsDialog — isolateNewWorkspaces", () => {
   });
 
   test("desktop: defaults to off", async () => {
-    const wrapper = await mountAgentSettings({}, { isRemote: false });
+    const wrapper = await mountDialog({}, { isRemote: false }, { initialTab: "isolation" });
     expect((wrapper.get(box).element as HTMLInputElement).checked).toBe(false);
   });
 
   test("remote: no checkbox, and a save never carries the key", async () => {
     const wrapper = await mountAgentSettings({ isolateNewWorkspaces: true }, { isRemote: true });
     expect(wrapper.find(box).exists()).toBe(false);
+    expect(wrapper.find(".settings-sidebar__nav").text()).not.toContain("Isolation");
     await wrapper
       .findAll(".settings-tab-btn")
       .find((tab) => tab.text() === "Terminal")!

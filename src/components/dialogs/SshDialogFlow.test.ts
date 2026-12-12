@@ -514,7 +514,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
       .click();
     await flushPromises();
     await nextTick();
-    await untilMounted(".settings-tab-content");
+    await untilMounted(".theme-control");
     expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("Appearance");
     expect(api.sshKeysRename).not.toHaveBeenCalled();
     wrapper.unmount();

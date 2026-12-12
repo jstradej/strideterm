@@ -22,6 +22,26 @@
     <path d="m5 7 3 3-3 3m5 0h4" />
   </svg>
   <svg
+    v-else-if="section === 'isolation'"
+    class="settings-tab-btn__icon"
+    viewBox="0 0 20 20"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M10 2 17 5v4c0 4-2.5 7-7 9-4.5-2-7-5-7-9V5Z" />
+    <path d="m7 10 2 2 4-4" />
+  </svg>
+  <svg
+    v-else-if="section === 'automations'"
+    class="settings-tab-btn__icon"
+    viewBox="0 0 20 20"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M10 5.5V10l3 2" />
+  </svg>
+  <svg
     v-else-if="section === 'agents'"
     class="settings-tab-btn__icon"
     viewBox="0 0 20 20"

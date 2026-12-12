@@ -36,19 +36,19 @@
                 'settings-tab-btn--open': expanded(tab.id),
               }"
               :aria-current="activeTab === tab.id && !expanded(tab.id) ? 'page' : undefined"
-              :aria-expanded="subpages[tab.id] ? expanded(tab.id) : undefined"
+              :aria-expanded="tab.children ? expanded(tab.id) : undefined"
               :title="tab.title"
               @click="selectSection(tab.id)"
             >
               <SettingsSectionIcon :section="tab.id" />
               <span>{{ tab.label }}</span>
-              <svg v-if="subpages[tab.id]" class="settings-nav-chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <svg v-if="tab.children" class="settings-nav-chevron" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="m6 3.5 4.5 4.5L6 12.5" />
               </svg>
             </button>
             <div v-if="expanded(tab.id)" class="settings-subnav" role="group" :aria-label="tab.label">
               <button
-                v-for="page in subpages[tab.id]"
+                v-for="page in tab.children"
                 :key="page.id"
                 type="button"
                 class="settings-tab-btn settings-subnav__item"
@@ -75,35 +75,23 @@
           <p class="settings-page-description">{{ activeSection.title }}</p>
         </header>
         <div ref="pageBody" :key="activeTab" class="settings-page-body">
-          <div
-            v-if="
-              activeTab === 'general' ||
-              activeTab === 'terminal' ||
-              activeTab === 'agents' ||
-              activeTab === 'notifications' ||
-              activeTab === 'diagnostics'
-            "
-            class="settings-tab-content"
-          >
-            <SettingsGeneralTab
-              v-if="activeTab !== 'agents' || !mobileSession"
-              :page="activeTab"
-              :api="api"
-              :themes="THEMES"
-              :log-levels="LOG_LEVELS"
-              :hook-settings="hookSettings"
-            />
-            <section v-if="activeTab === 'agents'" class="automation-settings">
-              <div v-if="!mobileSession" class="automation-settings__heading">
-                <h2 class="settings-section-heading">Automations</h2>
-                <HelpTooltip
-                  label="Global automation pause help"
-                  text="Pause blocks new scheduled, event and manual starts across all profiles. Active runs continue. Pending events remain queued, and schedules follow Missed runs after resume."
-                />
-              </div>
+          <SettingsAppearanceTab v-if="activeTab === 'general'" />
+          <SettingsTerminalTab
+            v-else-if="activePage === 'terminal' || activePage === 'terminal-links' || activePage === 'terminal-paste'"
+            :page="activePage"
+            :api="api"
+          />
+          <SettingsNotificationsTab v-else-if="activeTab === 'notifications'" />
+          <SettingsIsolationTab v-else-if="activeTab === 'isolation'" />
+          <SettingsAgentHooksTab v-else-if="activeTab === 'agents'" :api="api" :hook-settings="hookSettings" />
+          <SettingsDiagnosticsTab v-else-if="activeTab === 'diagnostics'" :hook-settings="hookSettings" />
+          <div v-else-if="activeTab === 'automations'" class="settings-fields">
+            <section class="automation-settings">
+              <h2 class="settings-section-heading">
+                {{ automationPaused ? "Automations are paused" : "Automations are active" }}
+              </h2>
               <p>
-                Pause new scheduled, event-driven and manual starts across all profiles. Runs already in progress
-                continue.
+                Pause scheduled, event-driven and manual starts across all profiles. Runs already in progress continue.
               </p>
               <button
                 type="button"
@@ -120,6 +108,11 @@
                 {{ automationPaused ? "Resume automations" : "Pause automations" }}
               </button>
             </section>
+            <aside class="settings-hint">
+              <h2>When you resume</h2>
+              <p>Queued events can start runs again. Each schedule follows its <strong>Missed runs</strong> setting.</p>
+              <p>To manage a single automation, open <strong>Notification Center → Automations</strong>.</p>
+            </aside>
           </div>
           <div v-else-if="activeTab === 'git'" class="settings-tab-content"><SettingsGitTab /></div>
           <div v-else-if="activeTab === 'templates'" class="form settings-tab-content"><SettingsTemplatesTab /></div>
@@ -216,15 +209,10 @@
 
 <script setup lang="ts">
 import CustomSelect from "../common/CustomSelect.vue";
-import HelpTooltip from "../common/HelpTooltip.vue";
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from "vue";
-import { applyAppearance, normalizePalette, readMobileAppearance, saveMobileAppearance } from "../../app/appearance.js";
+import { applyAppearance, readMobileAppearance, saveMobileAppearance } from "../../app/appearance.js";
 import { apiKey, appUpdateStatusKey } from "../../types/keys.js";
-import {
-  DEFAULT_TERMINAL_FONT_SIZE,
-  readTerminalFontSize,
-  writeTerminalFontSize,
-} from "../../lib/terminal-font-size.js";
+import { writeTerminalFontSize } from "../../lib/terminal-font-size.js";
 import {
   changedSettingsFields,
   provideSettingsAutosave,
@@ -234,14 +222,20 @@ import { isPeerWindow } from "../../window-backend.js";
 import type { Transport } from "../../transport.js";
 import SettingsAboutTab from "./settings/SettingsAboutTab.vue";
 import SettingsSectionIcon from "./settings/SettingsSectionIcon.vue";
-import SettingsGeneralTab from "./settings/SettingsGeneralTab.vue";
+import SettingsAppearanceTab from "./settings/SettingsAppearanceTab.vue";
+import SettingsTerminalTab from "./settings/SettingsTerminalTab.vue";
+import SettingsNotificationsTab from "./settings/SettingsNotificationsTab.vue";
+import SettingsAgentHooksTab from "./settings/SettingsAgentHooksTab.vue";
+import SettingsIsolationTab from "./settings/SettingsIsolationTab.vue";
+import SettingsDiagnosticsTab from "./settings/SettingsDiagnosticsTab.vue";
+import "./settings/settings-fields.css";
 import SettingsGitTab from "./settings/SettingsGitTab.vue";
 import SettingsRegistryTab from "./settings/SettingsRegistryTab.vue";
 import SettingsCredentialsTab from "./settings/SettingsCredentialsTab.vue";
 import { useAppStore } from "../../stores/app.js";
 import { useSshStore } from "../../stores/ssh.js";
 import type { CredentialRow } from "../../../electron/shared/credential-overview.js";
-import type { RegistryConnection } from "../../../electron/shared/registry.js";
+import { createSettingsForm, notificationTimers, type SettingsObj } from "./settings/settings-form.js";
 import SettingsSshTab from "./settings/SettingsSshTab.vue";
 import SettingsTelegramTab from "./settings/SettingsTelegramTab.vue";
 import SettingsRemoteTab from "./settings/SettingsRemoteTab.vue";
@@ -254,143 +248,12 @@ import SettingsJiraAgentAttachments from "./settings/SettingsJiraAgentAttachment
 import { useAgentHookSettings } from "./settings/useAgentHookSettings.js";
 import { assertNever, providerFromCredentialSystem } from "../../../electron/shared/review-providers.js";
 
-const PREFERENCES = [
-  { id: "general", label: "Appearance", title: "Choose the app theme and color palette." },
-  { id: "terminal", label: "Terminal", title: "Font size, file links and pasted images." },
-  { id: "git", label: "Git", title: "Choose which actions appear in the Git pane." },
-  { id: "templates", label: "Tab templates", title: "Reusable tab presets shown in the “New tab” menu." },
-];
-const AGENT_ALERTS = [
-  {
-    id: "agents",
-    label: "Agents & automations",
-    title: "Set workspace isolation, agent hooks, and automation starts.",
-  },
-  { id: "notifications", label: "Notifications", title: "Choose which events send alerts and when." },
-];
-// The first child keeps the section ID so existing shortcuts land on its default page.
-const subpages: Partial<Record<string, { id: string; label: string; title: string }[]>> = {
-  jira: [
-    { id: "jira", label: "Connections", title: "Manage Jira Cloud, Data Center, and API gateway connections." },
-    { id: "jira-comments", label: "Comments", title: "Choose how technical accounts credit the author of a comment." },
-    {
-      id: "jira-attachments",
-      label: "Attachments",
-      title: "Limit the space used by attachments downloaded by agents.",
-    },
-  ],
-  ssh: [
-    { id: "ssh", label: "Settings", title: "Choose the default connection method for SSH hosts." },
-    { id: "ssh-hosts", label: "Hosts", title: "Add, edit and test saved SSH connections." },
-    { id: "ssh-keys", label: "Keys", title: "Import or generate private keys and manage certificates." },
-  ],
-};
-const CONNECTIONS = [
-  { id: "jira", label: "Jira", title: "Connections, comments and attachments." },
-  { id: "ssh", label: "SSH", title: "Connection defaults, saved hosts and keys." },
-  {
-    id: "telegram",
-    label: "Telegram",
-    title: "Receive alerts and respond to tasks through a Telegram bot.",
-  },
-];
-// Registry connections hold a sign-in the host presents for sandboxed agents: desktop only, like Mobile.
-const REGISTRY_TAB = {
-  id: "registry",
-  label: "Registries",
-  title: "Private Maven, npm, pip and Gradle registries that isolated agents may read through strIDEterm.",
-};
-// The credentials overview lists secrets held for other systems across all profiles: desktop only, like the registries.
-const CREDENTIALS_TAB = {
-  id: "credentials",
-  label: "Credentials",
-  title: "Tokens, passwords and keys strIDEterm stores for other systems. Review and remove them.",
-};
-const ABOUT_TAB = { id: "about", label: "About", title: "Version, repository link, and update check." };
-const DIAGNOSTICS_TAB = {
-  id: "diagnostics",
-  label: "Diagnostics",
-  title: "Troubleshoot with application logs and notification metrics.",
-};
-const REMOTE_TAB = {
-  id: "remote-access",
-  label: "Remote access",
-  title: "Manage browser sharing, phone pairing and access from other desktops.",
-};
-
-const THEMES = ["dark", "light", "system"];
-const LOG_LEVELS = ["error", "warn", "info", "debug", "trace"];
-
-interface TelegramConnectionSetting {
-  id: string;
-  label: string;
-  botTokenRef: string;
-  chatId: string;
-  enabled: boolean;
-  notificationsEnabled?: boolean;
-  pollSeconds: number;
-  profileId?: string;
-  forwardKinds: string[];
-}
+import { settingsGroups } from "./settings/settings-navigation.js";
 
 interface ProfileSetting {
   id: string;
   name: string;
   color?: string;
-}
-
-interface SettingsObj {
-  automations?: { paused?: boolean };
-  theme?: string;
-  palette?: string;
-  logLevel?: string;
-  externalEditor?: string;
-  clipboardImagePasteEnabled?: boolean;
-  clipboardImagePasteDir?: string;
-  isolateNewWorkspaces?: boolean;
-  notifications?: {
-    promptQuietMs?: number;
-    agentQuietMs?: number;
-    agentQuietFastMs?: number;
-    alertCooldownMs?: number;
-    shellIntegration?: boolean;
-    agentHook?: boolean;
-    debug?: boolean;
-    agentsOnly?: boolean;
-    subagentCompletion?: boolean;
-    autoApprovePermissions?: boolean;
-  };
-  git?: { ui?: { showAllActions?: boolean } };
-  externalPathOpener?: { mode?: string; command?: string };
-  ssh?: {
-    preferAgent?: boolean;
-    agentPath?: string;
-    certExpiryWarnHours?: number;
-    defaultLaunchVia?: string;
-    wslDefaultDistro?: string;
-    wslSshExec?: string;
-    systemSshPath?: string;
-    defaultAgentMode?: string;
-    requireEncryptedStorage?: boolean;
-    storagePolicyMigrationNotice?: boolean;
-  };
-  integrations?: {
-    registry?: { connections?: RegistryConnection[] };
-    jira?: {
-      commentAttribution?: { enabled: boolean; text: string; position: "before" | "after" };
-      agentAttachments?: { maxFiles: number; maxMegabytes: number };
-      connections?: Array<{
-        accountPurpose?: string;
-        ownIdentity?: { displayName?: string };
-        verifiedIdentity?: { displayName?: string };
-      }>;
-    };
-    telegram?: {
-      enabled?: boolean;
-      defaultPollSeconds?: number;
-      connections?: TelegramConnectionSetting[];
-    };
-  };
 }
 
 interface TabTemplate {
@@ -459,69 +322,31 @@ async function toggleAutomationPause() {
   }
 }
 
-const REMOTE_TERMINAL_TAB = { id: "terminal", label: "Terminal", title: "Adjust text size in remote terminals." };
-const tabGroups = computed(() =>
-  mobileSession
-    ? [
-        {
-          label: "This device",
-          tabs: [{ id: "general", label: "Appearance", title: "Choose the theme and color palette on this device." }],
-        },
-        {
-          label: "Host",
-          tabs: [
-            REMOTE_TERMINAL_TAB,
-            ...(api?.setAutomationsPaused
-              ? [{ id: "agents", label: "Automations", title: "Control automation starts on the connected desktop." }]
-              : []),
-            ABOUT_TAB,
-          ],
-        },
-      ]
-    : [
-        {
-          label: "Preferences",
-          tabs: api?.isRemote
-            ? PREFERENCES.map((tab) => (tab.id === "terminal" ? REMOTE_TERMINAL_TAB : tab))
-            : PREFERENCES,
-        },
-        { label: "Agents & alerts", tabs: AGENT_ALERTS },
-        {
-          label: "Connections",
-          tabs: [
-            ...CONNECTIONS,
-            ...(api?.saveRegistryConnection ? [REGISTRY_TAB] : []),
-            ...(api?.createMobilePairingInvitation || api?.getPeerHostState || api?.listRemoteSessions
-              ? [REMOTE_TAB]
-              : []),
-            ...(api?.listCredentials ? [CREDENTIALS_TAB] : []),
-          ],
-        },
-        { label: "Application", tabs: [DIAGNOSTICS_TAB, ABOUT_TAB] },
-      ],
-);
+const tabGroups = computed(() => settingsGroups(api, mobileSession));
 const tabs = computed(() => tabGroups.value.flatMap((group) => group.tabs));
 const pages = computed(() =>
   tabs.value.flatMap((tab) =>
-    (subpages[tab.id] ?? [tab]).map((page) => ({
+    (tab.children ?? [tab]).map((page) => ({
       ...page,
       section: tab.id,
-      label: subpages[tab.id] ? `${tab.label} ${page.label.toLowerCase()}` : tab.label,
+      hasChildren: Boolean(tab.children),
+      label: tab.children ? `${tab.label} ${page.label.toLowerCase()}` : tab.label,
     })),
   ),
 );
 const sectionOptions = computed(() => pages.value.map(({ id, label }) => ({ value: id, label })));
-const activePage = ref(pages.value.some((page) => page.id === props.initialTab) ? props.initialTab : "general");
+const initialPage = mobileSession && props.initialTab === "agents" ? "automations" : props.initialTab;
+const activePage = ref(pages.value.some((page) => page.id === initialPage) ? initialPage : "general");
 const activeSection = computed(() => pages.value.find((page) => page.id === activePage.value)!);
 const activeTab = computed(() => activeSection.value.section);
 const collapsed = ref(false);
 const sidebarNav = ref<HTMLElement | null>(null);
 const pageBody = ref<HTMLElement | null>(null);
 function expanded(id: string) {
-  return Boolean(subpages[id] && activeTab.value === id && !collapsed.value);
+  return activeTab.value === id && !collapsed.value && activeSection.value.hasChildren;
 }
 function selectSection(id: string) {
-  if (subpages[id] && activeTab.value === id) {
+  if (activeTab.value === id && activeSection.value.hasChildren) {
     navigationId++;
     collapsed.value = !collapsed.value;
     return;
@@ -544,52 +369,7 @@ const nestedDialogOpen = computed(() =>
 const notifications = computed(() => useNotificationStore());
 const sectionEditor = ref<{ requestClose?: () => Promise<boolean>; backFromEditor?: () => boolean } | null>(null);
 function formFromSettings(settings: SettingsObj) {
-  return {
-    theme: settings.theme || "dark",
-    palette: normalizePalette(settings.palette),
-    ...(mobileSession ? readMobileAppearance() : {}),
-    logLevel: settings.logLevel || "warn",
-    externalEditor: settings.externalEditor || "",
-    clipboardImagePasteEnabled: settings.clipboardImagePasteEnabled !== false,
-    clipboardImagePasteDir: settings.clipboardImagePasteDir || "",
-    isolateNewWorkspaces: settings.isolateNewWorkspaces === true,
-    notifications: {
-      promptQuietMs: settings.notifications?.promptQuietMs ?? 2500,
-      agentQuietMs: settings.notifications?.agentQuietMs ?? 45000,
-      agentQuietFastMs: settings.notifications?.agentQuietFastMs ?? 25000,
-      alertCooldownMs: settings.notifications?.alertCooldownMs ?? 15000,
-      shellIntegration: settings.notifications?.shellIntegration ?? true,
-      agentHook: settings.notifications?.agentHook ?? true,
-      debug: settings.notifications?.debug ?? false,
-      agentsOnly: settings.notifications?.agentsOnly ?? true,
-      subagentCompletion: settings.notifications?.subagentCompletion ?? false,
-      autoApprovePermissions: settings.notifications?.autoApprovePermissions ?? false,
-    },
-    git: {
-      ui: {
-        showAllActions: settings.git?.ui?.showAllActions ?? false,
-      },
-    },
-    externalPathOpener: {
-      mode:
-        settings.externalPathOpener?.mode === "command" || settings.externalPathOpener?.mode === "internal"
-          ? settings.externalPathOpener.mode
-          : "system",
-      command: settings.externalPathOpener?.command || "",
-    },
-    ssh: {
-      preferAgent: settings.ssh?.preferAgent ?? true,
-      agentPath: settings.ssh?.agentPath ?? "",
-      certExpiryWarnHours: settings.ssh?.certExpiryWarnHours ?? 2,
-      defaultLaunchVia: settings.ssh?.defaultLaunchVia || "system-ssh",
-      wslDefaultDistro: settings.ssh?.wslDefaultDistro || "",
-      wslSshExec: settings.ssh?.wslSshExec || "",
-      defaultAgentMode: settings.ssh?.defaultAgentMode || "auto",
-      systemSshPath: settings.ssh?.systemSshPath || "",
-      requireEncryptedStorage: settings.ssh?.requireEncryptedStorage ?? true,
-    },
-    terminalFontSize: readTerminalFontSize(settings, api?.isRemote) ?? DEFAULT_TERMINAL_FONT_SIZE,
-  };
+  return createSettingsForm(settings, mobileSession, Boolean(api?.isRemote));
 }
 const form = reactive(formFromSettings(props.settings));
 
@@ -688,7 +468,7 @@ const saveLabel = computed(() => {
         )
       )
         return "";
-      if (mobileSession && activeTab.value === "agents") return "";
+      if (activeTab.value === "automations") return "";
       return "Changes save automatically";
     case "pending":
     case "saving":
@@ -824,13 +604,8 @@ const preferences = useSettingsAutosave(
     validate(next) {
       if (!Number.isInteger(next.terminalFontSize) || next.terminalFontSize < 8 || next.terminalFontSize > 32)
         return "Enter a terminal font size from 8 to 32 px.";
-      const { promptQuietMs, agentQuietMs, agentQuietFastMs, alertCooldownMs } = next.notifications;
-      for (const [label, value, minimum] of [
-        ["Prompt quiet", promptQuietMs, 1],
-        ["Agent idle", agentQuietMs, 1],
-        ["Agent idle fast", agentQuietFastMs, 1],
-        ["Alert cooldown", alertCooldownMs, 0],
-      ] as const) {
+      for (const { key, label, minimum } of notificationTimers) {
+        const value = next.notifications[key];
         if (!Number.isInteger(value) || value < minimum)
           return `Enter a whole number of at least ${minimum} ms for ${label}.`;
       }
@@ -968,7 +743,7 @@ defineExpose({ requestClose });
   min-width: 0;
   min-height: 0;
   padding: 18px 12px 12px;
-  overflow-y: auto;
+  overflow: hidden;
   border-right: 1px solid var(--border);
   background: var(--base-fill);
 }
@@ -994,6 +769,8 @@ defineExpose({ requestClose });
   line-height: 1.2;
 }
 .settings-sidebar__nav {
+  overflow-y: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1101,11 +878,6 @@ defineExpose({ requestClose });
   line-height: 1.35;
   color: var(--text);
 }
-.automation-settings__heading {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
 .automation-settings p {
   margin: 0 0 10px;
   color: var(--muted);
@@ -1208,9 +980,18 @@ body.platform-darwin .settings-sidebar {
 .settings-page-header {
   -webkit-app-region: drag;
 }
-@media (min-width: 769px) and (min-height: 501px) and (max-height: 780px) {
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 830px) {
+  .settings-sidebar__back {
+    margin-bottom: 8px;
+  }
+  .settings-sidebar__title {
+    margin-bottom: 12px;
+  }
+  .settings-sidebar__nav {
+    gap: 8px;
+  }
   .settings-tab-btn {
-    min-height: 32px;
+    min-height: 29px;
     padding-block: 5px;
   }
 }

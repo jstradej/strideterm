@@ -1,0 +1,93 @@
+.settings-fields {
+  display: grid;
+  gap: 20px;
+}
+
+.settings-fields > div:not(:last-child) {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-fields {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  .settings-input {
+    padding: 6px 10px;
+  }
+  .help-text {
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 4px;
+    display: block;
+  }
+  .settings-check {
+    margin-top: 12px;
+  }
+
+  .settings-check__row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .settings-check__row input[type="checkbox"] {
+    width: auto;
+    padding: 0;
+    border: none;
+    background: none;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+    margin: 0;
+  }
+
+  .settings-check__row span {
+    font-size: 13px;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--text);
+  }
+
+  .settings-check__help {
+    display: block;
+    margin-top: 4px;
+    padding-left: 24px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .settings-check__help--warn {
+    color: var(--warning, #ffb74d);
+  }
+
+  .settings-check__row--disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  .settings-hint {
+    margin-top: 20px;
+    padding: 4px 16px;
+    border-left: 2px solid color-mix(in srgb, var(--accent) 60%, var(--border));
+    color: var(--muted);
+    line-height: 1.5;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .settings-hint h2,
+  .settings-hint summary {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0;
+  }
+  .settings-hint summary {
+    cursor: pointer;
+  }
+  .settings-hint p {
+    margin: 6px 0 0;
+    max-width: 68ch;
+  }
+}

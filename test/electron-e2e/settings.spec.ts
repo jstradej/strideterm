@@ -7,9 +7,9 @@ async function openSection(page: Page, name: string) {
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("button", { name, exact: true });
   await section.click();
-  if (name === "SSH" || name === "Jira") {
+  if (name === "SSH" || name === "Jira" || name === "Terminal") {
     await expect(section).toHaveAttribute("aria-expanded", "true");
-    const first = name === "SSH" ? "Settings" : "Connections";
+    const first = name === "SSH" ? "Settings" : name === "Terminal" ? "Font size" : "Connections";
     await expect(page.getByRole("heading", { name: name + " " + first.toLowerCase(), level: 1 })).toBeVisible();
     await expect(page.getByRole("group", { name, exact: true }).getByRole("button", { name: first })).toHaveAttribute(
       "aria-current",
@@ -33,35 +33,20 @@ test.describe("Desktop settings", () => {
   test("opens every desktop section through the sidebar", async () => {
     const { page } = launched!;
     await openSettings(page);
-    const sections = [
-      "Appearance",
-      "Terminal",
-      "Git",
-      "Tab templates",
-      "Agents & automations",
-      "Notifications",
-      "Jira",
-      "SSH",
-      "Telegram",
-      "Registries",
-      "Remote access",
-      "Credentials",
-      "Diagnostics",
-      "About",
-    ];
+    const groups = {
+      Preferences: ["Appearance", "Terminal", "Git", "Tab templates", "Notifications"],
+      Agents: ["Isolation", "Agent hooks", "Automations", "Registries"],
+      Integrations: ["Jira", "Telegram"],
+      "Access & security": ["SSH", "Remote access", "Credentials"],
+      Application: ["Diagnostics", "About"],
+    };
+    const sections = Object.values(groups).flat();
     const nav = page.getByRole("navigation", { name: "Settings sections" });
-    await expect(nav.getByRole("button")).toHaveCount(sections.length);
-    const connections = nav
-      .locator("section")
-      .filter({ has: page.getByRole("heading", { name: "Connections", exact: true }) });
-    await expect(connections.getByRole("button")).toHaveText([
-      "Jira",
-      "SSH",
-      "Telegram",
-      "Registries",
-      "Remote access",
-      "Credentials",
-    ]);
+    await expect(nav.getByRole("heading")).toHaveText(Object.keys(groups));
+    for (const [label, items] of Object.entries(groups)) {
+      const group = nav.locator("section").filter({ has: page.getByRole("heading", { name: label, exact: true }) });
+      await expect(group.getByRole("button")).toHaveText(items);
+    }
     const main = page.getByRole("main");
     const expectedFont = await main.evaluate((element) => getComputedStyle(element).fontFamily);
     for (const name of sections) {
@@ -87,10 +72,18 @@ test.describe("Desktop settings", () => {
     await openSettings(page);
     const main = page.getByRole("main");
     const status = main.locator(".settings-save-status");
+    const terminal = page.getByRole("group", { name: "Terminal", exact: true });
     await openSection(page, "Terminal");
+    await main.getByLabel("Terminal font size").fill("18");
+    await expect(main.locator(".terminal-preview pre")).toHaveCSS("font-size", "18px");
+    await terminal.getByRole("button", { name: "File links" }).click();
     await main.getByLabel("External editor", { exact: true }).fill("code");
     await main.locator('input[value="command"]').check();
     await main.locator(".path-opener-command input").fill("code ${path}");
+    await expect(main.getByText("File links go to", { exact: false })).toContainText("code");
+    await main.getByText("Command examples").click();
+    await expect(main.getByText("Neovim", { exact: false }).last()).toBeVisible();
+    await terminal.getByRole("button", { name: "Image paste" }).click();
     await main.getByLabel("Screenshot folder").fill("screenshots");
     await openSection(page, "Git");
     await expect(status).toHaveText("Changes save automatically");
@@ -98,7 +91,7 @@ test.describe("Desktop settings", () => {
     const wasChecked = await git.isChecked();
     await git.click();
     await expect(status).toHaveText("Saved");
-    await openSection(page, "Agents & automations");
+    await openSection(page, "Isolation");
     await expect(status).toHaveText("Changes save automatically");
     const isolate = page.getByTestId("isolate-new-workspaces");
     const wasIsolated = await isolate.isChecked();
@@ -113,12 +106,15 @@ test.describe("Desktop settings", () => {
     await page.getByRole("button", { name: /back to workspace/i }).click();
     await openSettings(page);
     await openSection(page, "Terminal");
+    await expect(main.getByLabel("Terminal font size")).toHaveValue("18");
+    await terminal.getByRole("button", { name: "File links" }).click();
     await expect(main.getByLabel("External editor", { exact: true })).toHaveValue("code");
     await expect(main.locator(".path-opener-command input")).toHaveValue("code ${path}");
+    await terminal.getByRole("button", { name: "Image paste" }).click();
     await expect(main.getByLabel("Screenshot folder")).toHaveValue("screenshots");
     await openSection(page, "Git");
     await expect(git).toBeChecked({ checked: !wasChecked });
-    await openSection(page, "Agents & automations");
+    await openSection(page, "Isolation");
     await expect(isolate).toBeChecked({ checked: !wasIsolated });
     await openSection(page, "Notifications");
     for (const [index, delay] of delays.entries()) await expect(timers.nth(index)).toHaveValue(delay);
@@ -263,6 +259,9 @@ test.describe("Desktop settings", () => {
     await openSettings(page);
     const picker = page.getByRole("button", { name: "Settings section", exact: true });
     for (const name of [
+      "Terminal font size",
+      "Terminal file links",
+      "Terminal image paste",
       "SSH hosts",
       "SSH keys",
       "SSH settings",
