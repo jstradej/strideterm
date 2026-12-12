@@ -88,9 +88,9 @@ describe("SshHostKeyWarning", () => {
     await flushPromises();
 
     expect(store.hostKeyWarning?.promptId).toBe("host-key:1");
-    await vi.waitFor(() =>
-      expect(wrapper.get(".dialog__footer button:last-child").attributes("disabled")).toBeUndefined(),
-    );
+    // The failed decision loads the notification store before releasing the buttons.
+    await vi.dynamicImportSettled();
+    await nextTick();
     expect(wrapper.get(".dialog__footer button:last-child").attributes("disabled")).toBeUndefined();
     await wrapper.get(".dialog__footer button:last-child").trigger("click");
     await flushPromises();
