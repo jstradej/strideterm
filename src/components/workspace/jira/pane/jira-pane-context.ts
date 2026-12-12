@@ -765,7 +765,7 @@ export interface JiraPaneContext {
   expandedConnectionId: Ref<string | undefined>;
   openConnectionPanelId: ComputedRef<string>;
   finishSetup: () => void;
-  startConnectionSetup: () => void;
+  startConnectionSetup: () => Promise<void>;
   cancelConnectionSetup: () => void;
   returnFocusFromSetup: () => Promise<void>;
   backToConnectionType: () => void;
@@ -784,7 +784,8 @@ export interface JiraPaneContext {
   editConnectionCredentials: () => void;
   connectionEditTab: Ref<"general" | "connection">;
   credentialsInline: ComputedRef<boolean>;
-  openConnectionEditTab: (tab: "general" | "connection") => void;
+  requestConnectionClose: () => Promise<boolean>;
+  openConnectionEditTab: (tab: "general" | "connection") => Promise<void>;
   closeConnectionEdit: () => void;
   jiraConnectionTypeLabel: (
     connection: JiraConnection,

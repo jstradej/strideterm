@@ -52,9 +52,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, provide, watch } from "vue";
+import { computed, provide } from "vue";
 
-import { confirmDiscardConnection } from "../dialogs/settings/confirm-discard-connection.js";
 import PaneShell from "../layout/PaneShell.vue";
 import { useIsNarrow } from "../../composables/useIsNarrow.js";
 import JiraTopbar from "./jira/JiraTopbar.vue";
@@ -109,25 +108,16 @@ const { isMobile } = useIsNarrow();
 const viewTabsAvailable = computed(
   () => jiraViewId.value === "issues" && !props.connectionsOnly && !setupVisible.value && !noConnectionManager.value,
 );
-let originalMetadata = "";
-let originalCredentials = "";
-const editingCredentials = computed(() => ctx.setupInProgress.value || ctx.credentialsInline.value);
-if (props.connectionsOnly) {
-  watch(ctx.metadataEditing, (open) => {
-    if (open) originalMetadata = JSON.stringify(ctx.metadataDraft);
+function backFromEditor() {
+  if (!ctx.setupInProgress.value && !ctx.metadataEditing.value) return false;
+  void ctx.requestConnectionClose().then((leave) => {
+    if (!leave) return;
+    if (ctx.metadataEditing.value) ctx.closeConnectionEdit();
+    else ctx.cancelConnectionSetup();
   });
-  watch(editingCredentials, (open) => {
-    if (open) originalCredentials = JSON.stringify(ctx.draft);
-  });
+  return true;
 }
-async function requestClose(): Promise<boolean> {
-  if (ctx.connectionSaveBusy.value) return false;
-  const changed =
-    (ctx.metadataEditing.value && JSON.stringify(ctx.metadataDraft) !== originalMetadata) ||
-    (editingCredentials.value && JSON.stringify(ctx.draft) !== originalCredentials);
-  return !changed || confirmDiscardConnection("Jira connection");
-}
-defineExpose({ requestClose });
+defineExpose({ requestClose: ctx.requestConnectionClose, backFromEditor });
 
 const connectionsOnly = computed(() => props.connectionsOnly);
 // The pane provides the context, so it cannot inject it through useJiraFilterSheetMode().

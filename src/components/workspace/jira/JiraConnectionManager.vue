@@ -83,7 +83,7 @@
         role="region"
         :aria-label="`${connection.label} settings`"
       >
-        <div v-if="canManageConnections" class="jira-settings-manager__actions">
+        <div v-if="canManageConnections && !metadataEditing" class="jira-settings-manager__actions">
           <button
             class="button"
             type="button"
@@ -131,7 +131,7 @@
         </p>
         <template v-if="connectionId === connection.id">
           <JiraConnectionDetails />
-          <JiraConnectionIdentity />
+          <JiraConnectionIdentity v-if="!metadataEditing" />
           <JiraSavedQueries />
         </template>
       </div>
@@ -302,6 +302,7 @@ const {
   goToConnectionDetails,
   jiraConnectionTypeLabel,
   loadJiraProjectCatalog,
+  metadataEditing,
   openInlineHumanIdentitySetup,
   projectCatalog,
   projectCatalogError,

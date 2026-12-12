@@ -1,4 +1,5 @@
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
+import { confirmDiscardConnection } from "../../../dialogs/settings/confirm-discard-connection.js";
 import { readJiraViewPreferences } from "../jira-view-preferences.js";
 import { rlog } from "../../../../lib/renderer-log.js";
 import { validateJiraMetadataDraft } from "./jira-metadata-validation.js";
@@ -861,7 +862,23 @@ export function useJiraConnections(ctx: JiraPaneContext) {
     expandedConnectionId.value = undefined;
     activeView.value = "settings";
   }
+  // Only the visible editor can commit its fields. Switching away must never
+  // carry another connection's draft into the next Save action.
+  let originalMetadata = "";
+  let originalCredentials = "";
+  async function requestConnectionClose(): Promise<boolean> {
+    if (connectionSaveBusy.value || isBusy("connection")) return false;
+    const editingCredentials = credentialsInline.value || (setupInProgress.value && setupStep.value !== 3);
+    const changed = editingCredentials
+      ? JSON.stringify(draft) !== originalCredentials
+      : metadataEditing.value && JSON.stringify(metadataDraft) !== originalMetadata;
+    return !changed || confirmDiscardConnection("Jira connection");
+  }
   async function toggleConnectionPanel(id: string) {
+    if (metadataEditing.value && connectionId.value !== id) {
+      if (!(await requestConnectionClose())) return;
+      closeConnectionEdit();
+    }
     if (openConnectionPanelId.value === id) {
       expandedConnectionId.value = "";
       return;
@@ -879,7 +896,8 @@ export function useJiraConnections(ctx: JiraPaneContext) {
     resetConnectionDraft();
     void returnFocusFromSetup();
   }
-  function startConnectionSetup() {
+  async function startConnectionSetup() {
+    if (metadataEditing.value && !(await requestConnectionClose())) return;
     clearConnectionTestResult();
     const activeElement = document.activeElement;
     setupReturnFocus.value =
@@ -893,6 +911,7 @@ export function useJiraConnections(ctx: JiraPaneContext) {
     connectionStatus.value = "";
     setupDismissed.value = false;
     resetConnectionDraft();
+    originalCredentials = JSON.stringify(draft);
     setupStep.value = 1;
     setupInProgress.value = true;
     void focusSetupStep(1);
@@ -1230,11 +1249,18 @@ export function useJiraConnections(ctx: JiraPaneContext) {
     draft.clientCertificatePath = connection.clientCertificatePath || "";
     draft.clientCertificatePassword = "";
   }
-  function openConnectionEditTab(tab: "general" | "connection") {
+  async function openConnectionEditTab(tab: "general" | "connection") {
     if (metadataEditing.value && connectionEditTab.value === tab) return;
+    if (!(await requestConnectionClose())) return;
     const connection = selectedConnection.value;
-    if (tab === "connection" && connection) loadCredentialsDraft(connection);
-    connectionEditTab.value = tab;
+    if (!connection) return;
+    if (tab === "connection") showCredentials(connection);
+    else editConnectionMetadata();
+  }
+  function showCredentials(connection: JiraConnection) {
+    loadCredentialsDraft(connection);
+    originalCredentials = JSON.stringify(draft);
+    connectionEditTab.value = "connection";
   }
   function closeConnectionEdit() {
     const hadCredentials = connectionEditTab.value === "connection";
@@ -1251,7 +1277,7 @@ export function useJiraConnections(ctx: JiraPaneContext) {
     connectionStatus.value = "";
     expandedConnectionId.value = connection.id;
     editConnectionMetadata();
-    openConnectionEditTab("connection");
+    showCredentials(connection);
   }
   function jiraConnectionTypeLabel(connection: JiraConnection) {
     if (connection.deployment === "cloud") return "Jira Cloud · API token";
@@ -1278,6 +1304,7 @@ export function useJiraConnections(ctx: JiraPaneContext) {
     metadataDraft.defaultJql = connection.defaultJql || "";
     metadataDraft.projectKeysText = (connection.projectKeys || []).join(", ");
     metadataDraft.pollSeconds = clampJiraPollSeconds(connection.pollSeconds);
+    originalMetadata = JSON.stringify(metadataDraft);
     metadataTouched.value = false;
     metadataError.value = "";
     if (connectionEditTab.value === "connection") resetConnectionDraft();
@@ -1608,6 +1635,7 @@ export function useJiraConnections(ctx: JiraPaneContext) {
     editConnectionCredentials,
     connectionEditTab,
     credentialsInline,
+    requestConnectionClose,
     openConnectionEditTab,
     closeConnectionEdit,
     jiraConnectionTypeLabel,

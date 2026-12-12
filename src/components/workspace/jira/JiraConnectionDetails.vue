@@ -150,7 +150,7 @@
           (selectedConnection.accountPurpose === "technical" ? "Not set" : "The Jira account")
         }}
         <button
-          v-if="!api.isRemote"
+          v-if="!api.isRemote && !metadataEditing"
           class="jira-connection-status__link"
           type="button"
           :aria-expanded="identityPanelOpen"

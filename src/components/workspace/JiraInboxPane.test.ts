@@ -1337,7 +1337,11 @@ describe("JiraInboxPane", () => {
       .trigger("click");
     await flushPromises();
     expect(wrapper.find(".jira-connection-edit").exists()).toBe(true);
-    await openConnectionTab(wrapper);
+    expect(wrapper.find(".jira-settings-manager__actions").exists()).toBe(false);
+    await wrapper
+      .findAll(".jira-connection-edit-card__tab")
+      .find((tab) => tab.text() === "Connection")!
+      .trigger("click");
     await flushPromises();
     expect(wrapper.get(".jira-setup").text()).toContain("Leave a secret blank to keep the saved value");
     expect(
@@ -6126,6 +6130,27 @@ describe("JiraInboxPane", () => {
     await flushPromises();
     expect(wrapper.get(".jira-setup__test-result").text()).toContain("Jira rejected the email or API token.");
     expect((wrapper.get(".jira-setup input[type=email]").element as HTMLInputElement).value).toBe("me@example.com");
+  });
+
+  test("switching Jira editors protects the current draft and shows only one save action", async () => {
+    const wrapper = mount(JiraInboxPane, { props: { connectionsOnly: true } });
+    await flushPromises();
+    await wrapper.get(".jira-connection-status__link").trigger("click");
+    await wrapper.get(".jira-settings-manager__actions button").trigger("click");
+    expect(wrapper.find(".jira-identity").exists()).toBe(false);
+    const label = wrapper.get(".jira-connection-edit input");
+    await label.setValue("Unsaved Jira");
+    const credentials = wrapper.findAll(".jira-connection-edit-card__tab").find((tab) => tab.text() === "Connection")!;
+    transport.confirmInApp.mockResolvedValueOnce(false);
+    await credentials.trigger("click");
+    await flushPromises();
+    expect((wrapper.get(".jira-connection-edit input").element as HTMLInputElement).value).toBe("Unsaved Jira");
+    await credentials.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".jira-connection-edit").exists()).toBe(false);
+    expect(wrapper.get(".jira-connection-edit-card").text()).toContain("Save connection");
+    expect(transport.updateJiraConnectionMetadata).not.toHaveBeenCalled();
+    wrapper.unmount();
   });
 
   test("edits Jira metadata without asking for or changing the credential", async () => {
