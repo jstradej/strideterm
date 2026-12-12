@@ -145,8 +145,8 @@ const url = computed(() =>
 const unavailableText = computed(() => {
   if (!link.value) return "This issue link is no longer available in this workspace.";
   if (!connection.value)
-    return "The GitHub connection for this issue is turned off or lost access. Check it in Settings → Connections.";
-  return "This issue was linked on a different GitHub server than this connection now uses. Check the connection in Settings → Connections.";
+    return "The GitHub connection for this issue is turned off or lost access. Open the GitHub workspace and check Connections → Edit.";
+  return "This issue was linked on a different GitHub server than this connection now uses. Open the GitHub workspace and check Connections → Edit.";
 });
 
 const webHost = computed(() => (url.value ? URL.parse(url.value)?.host : undefined) || "github.com");

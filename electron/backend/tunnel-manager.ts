@@ -118,7 +118,7 @@ function tailLines(buffer: string, count = ERROR_TAIL_LINES): string {
 function buildDownloadHint(preferredBinary: string): string {
   return preferredBinary
     ? `Configured cloudflared binary could not be started (path: ${preferredBinary}). Verify the path or download a fresh build from ${CLOUDFLARED_DOWNLOAD_URL}`
-    : `cloudflared was not found on PATH. Install it from ${CLOUDFLARED_DOWNLOAD_URL} or set its full path in Settings → Cloudflared binary.`;
+    : `cloudflared was not found on PATH. Install it from ${CLOUDFLARED_DOWNLOAD_URL} or open Settings → Remote access. Under Browser, choose Open → Cloudflare and set the cloudflared path.`;
 }
 
 export function extractQuickTunnelUrl(rawText: unknown): string {

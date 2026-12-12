@@ -128,8 +128,8 @@ export function createSshFileConnections({
       new SshFileError(
         "auth-required",
         kind === "host-key"
-          ? "The host key must be verified before files can be transferred. Connect the SSH tab or test the host in SSH Settings first."
-          : "This SSH host needs a password or passphrase. Connect the SSH tab first, or save the credentials in SSH Settings.",
+          ? "The host key must be verified before files can be transferred. Connect the SSH tab or test the host in Settings → SSH → Hosts first."
+          : "This SSH host needs a password or passphrase. Connect the SSH tab first, or save the credentials in Settings → SSH → Hosts.",
       ),
     );
     void sshManager.stop(sessionId).catch(() => {});

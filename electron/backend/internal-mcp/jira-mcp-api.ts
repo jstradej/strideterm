@@ -338,7 +338,7 @@ export function createJiraInternalMcpApi(options: JiraMcpApiOptions): JiraIntern
           bytes: downloaded.bytes,
           limits: folderLimits(),
           locks: attachmentLocks,
-          limitHint: "Raise it in Settings → Jira → Agent attachment folder.",
+          limitHint: "Raise it in Settings → Jira → Attachments.",
         });
         return jiraMcpAttachmentDtoSchema.parse({
           fileName,

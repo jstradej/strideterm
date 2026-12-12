@@ -258,7 +258,7 @@ export function createGitHubInternalMcpApi(options: GitHubMcpApiOptions): GitHub
     if (!mine.length)
       throw new InternalMcpError(
         "github_unavailable",
-        "No GitHub connection is configured for this profile. Ask the user to add one in Settings → Connections.",
+        "No GitHub connection is configured for this profile. Ask the user to open the GitHub workspace and choose Add GitHub connection.",
       );
     throw new InternalMcpError(
       "invalid_request",
@@ -615,8 +615,7 @@ export function createGitHubInternalMcpApi(options: GitHubMcpApiOptions): GitHub
       bytes,
       limits: { maxFiles: limits.maxFiles, maxBytes: limits.maxMegabytes * 1024 * 1024 },
       locks: attachmentLocks,
-      limitHint:
-        "The agent attachment folder limit (shared with Jira) is in Settings → Jira → Agent attachment folder.",
+      limitHint: "The agent attachment folder limit (shared with Jira) is in Settings → Jira → Attachments.",
     });
     return { fileName, filePath: target, mediaType, sizeBytes: bytes.byteLength };
   }

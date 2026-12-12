@@ -1646,7 +1646,7 @@ export class SessionManager extends EventEmitter {
               exec: sshExec,
               error: errMsg,
               hint: isMissing
-                ? `Could not find “${sshExec}” on PATH. Configure Settings → SSH → System SSH Binary Path, or install OpenSSH (Windows: Settings → Apps → Optional features → OpenSSH Client).`
+                ? `Could not find “${sshExec}” on PATH. Configure Settings → SSH → Settings → Advanced settings → Custom SSH executable, or install OpenSSH (Windows: Settings → Apps → Optional features → OpenSSH Client).`
                 : undefined,
             });
           }),
@@ -1665,7 +1665,7 @@ export class SessionManager extends EventEmitter {
         sessionId,
         data:
           `\r\n\x1b[31m✗ Failed to launch system ssh (${sshExec}): ${msg}\x1b[0m\r\n` +
-          `\x1b[90m  Check Settings → SSH → System SSH Binary Path, or install the OpenSSH client.\x1b[0m\r\n`,
+          `\x1b[90m  Check Settings → SSH → Settings → Advanced settings → Custom SSH executable, or install the OpenSSH client.\x1b[0m\r\n`,
       });
       return null;
     });

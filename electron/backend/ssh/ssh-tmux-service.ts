@@ -212,19 +212,25 @@ function connectionFailure(message: string): SshTmuxFailure {
     return failure(error.code, error.message);
   }
   if (/host key|fingerprint|verification/i.test(message)) {
-    return failure("host-key", "SSH host verification failed. Verify the saved host in SSH Settings and try again.");
+    return failure(
+      "host-key",
+      "SSH host verification failed. Verify the saved host in Settings → SSH → Hosts and try again.",
+    );
   }
   if (/cancelled|canceled/i.test(message)) return failure("cancelled", "The SSH authentication prompt was cancelled.");
   if (/permission denied|authenticat|password|passphrase/i.test(message)) {
     return failure(
       "authentication",
-      "SSH authentication failed. Check the saved host and credentials in SSH Settings.",
+      "SSH authentication failed. Check the saved host and credentials in Settings → SSH → Hosts.",
     );
   }
   if (/WSL distribution/i.test(message)) {
     return failure("ssh-unavailable", "The configured WSL distribution is unavailable. Check the SSH host settings.");
   }
-  return failure("connection", "Could not connect over SSH. Test the saved host in SSH Settings and try again.");
+  return failure(
+    "connection",
+    "Could not connect over SSH. Test the saved host in Settings → SSH → Hosts and try again.",
+  );
 }
 
 function noServer(result: CommandResult): boolean {

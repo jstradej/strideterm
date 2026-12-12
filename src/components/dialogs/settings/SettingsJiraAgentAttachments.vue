@@ -28,8 +28,8 @@
       </label>
     </div>
     <small class="agent-attachments__hint">
-      Attachments an agent downloads are kept per workspace. When a new one would exceed either limit, the oldest files
-      are deleted to make room. The folder is removed with its workspace.
+      These limits apply separately to the Jira and GitHub attachment folders in each workspace. When a download would
+      exceed either limit, the oldest files are deleted to make room. Removing the workspace deletes its folders.
     </small>
     <small v-if="isRemote" class="agent-attachments__hint agent-attachments__hint--warn">
       Desktop only — change this on the machine that runs strIDEterm.

@@ -83,8 +83,8 @@ export function createSshCommandService({ sshManager, getEffectiveLaunchMode }: 
     if (!operation) return;
     const detail =
       kind === "host-key"
-        ? "Host key must be verified in SSH Settings before using agent SSH tools."
-        : "Saved SSH credentials need attention. Complete the connection test in SSH Settings before using agent SSH tools.";
+        ? "Host key must be verified in Settings → SSH → Hosts before using agent SSH tools."
+        : "Saved SSH credentials need attention. Complete the connection test in Settings → SSH → Hosts before using agent SSH tools.";
     operation.rejectSetup(new SshMcpError("setup_required", detail));
     operation.abort();
     void sshManager.stop(sessionId);
@@ -292,18 +292,18 @@ export function createSshCommandService({ sshManager, getEffectiveLaunchMode }: 
       if (/host key|fingerprint|verify|verification/i.test(message)) {
         throw new SshMcpError(
           "setup_required",
-          "Host key must be verified in SSH Settings before using agent SSH tools.",
+          "Host key must be verified in Settings → SSH → Hosts before using agent SSH tools.",
         );
       }
       if (/auth|password|passphrase|keyboard-interactive|authentication/i.test(message)) {
         throw new SshMcpError(
           "setup_required",
-          "Saved SSH credentials need attention. Complete the connection test in SSH Settings before using agent SSH tools.",
+          "Saved SSH credentials need attention. Complete the connection test in Settings → SSH → Hosts before using agent SSH tools.",
         );
       }
       throw new SshMcpError(
         "setup_required",
-        `SSH connection failed. Check the saved host and run its connection test in SSH Settings. (${message})`,
+        `SSH connection failed. Check the saved host and run its connection test in Settings → SSH → Hosts. (${message})`,
       );
     } finally {
       clearTimeout(timeoutHandle);

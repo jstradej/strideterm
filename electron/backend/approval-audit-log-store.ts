@@ -3,7 +3,7 @@ import { createAuditLogStore } from "./shared/base-audit-log-store.js";
 
 /**
  * Approval audit log: every permission prompt strIDEterm answered on the
- * user's behalf (Settings → Agents & automations → Auto-approve permission prompts).
+ * user's behalf (Settings → Agent hooks → Auto-approve permission prompts).
  *
  * Auto-approve is a deliberate bypass, so the trail is not optional — a
  * failed write BLOCKS the approval (see runtime.ts#commitPermissionDecision)

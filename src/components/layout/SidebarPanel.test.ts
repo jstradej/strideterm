@@ -297,7 +297,8 @@ describe("SidebarPanel — linked GitHub issue detail", () => {
     const dialog = mount(GitHubIssueDetailDialog, { props: { workspaceId: "ws-A", issueRef } });
     await flushPromises();
     expect(dialog.text()).toContain("turned off or lost access");
-    expect(dialog.text()).toContain("Settings → Connections");
+    expect(dialog.text()).toContain("GitHub workspace");
+    expect(dialog.text()).toContain("Connections → Edit");
     expect(searchGitHubIssues).not.toHaveBeenCalled();
     dialog.unmount();
   });

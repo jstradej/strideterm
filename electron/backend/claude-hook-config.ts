@@ -33,7 +33,7 @@ const log = getLogger("claude-hook");
  *                    agents work after the turn's Stop
  * - PermissionRequest — Claude is about to ask for permission. The only hook
  *                    whose RESPONSE matters: strIDEterm may answer `allow`
- *                    (Settings → Auto-approve permission prompts, off by
+ *                    (Settings → Agent hooks → Auto-approve permission prompts, off by
  *                    default), and either way the payload names the tool and
  *                    its arguments so the alert can say what is being approved
  *

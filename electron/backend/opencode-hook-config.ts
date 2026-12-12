@@ -47,7 +47,7 @@ const LEGACY_HOOK_KEYS = Object.freeze(["Stop", "UserPromptSubmit"]);
 
 const PLUGIN_CONTENT = `// strIDEterm notification plugin for OpenCode.
 // Installed and overwritten by strIDEterm — edits here are lost on the next
-// "Configure OpenCode" (Settings -> Agent notification hooks).
+// "Configure OpenCode" (Settings → Agent hooks).
 //
 // STRIDETERM_NOTIFY_URL is injected into every strIDEterm PTY session and
 // inherited by the opencode process, so the plugin reports to exactly the tab

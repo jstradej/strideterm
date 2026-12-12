@@ -310,7 +310,7 @@ async function openInInternalViewer(absPath: string, retryViaSystem: () => Promi
       .useNotificationStore()
       .showError(
         "Open in Files failed",
-        "No Files tab in this workspace — open one first, or change the path-opener mode in Settings.",
+        "Add a Files tab to this workspace or choose another action in Settings → Terminal → File links.",
         { profileId },
       );
   } else if (result === "outside") {
@@ -1216,7 +1216,7 @@ export function createTerminalController({
           api.logRenderer?.("error", "[clipboard-paste] backend reported error", { reason });
           void reportImagePasteError(
             `Couldn't save screenshot to the clipboard-image folder: ${reason}. ` +
-              `Check Settings → Terminal → Clipboard image paste folder.`,
+              `Check Settings → Terminal → Image paste → Screenshot folder.`,
           );
         }
         return false;
