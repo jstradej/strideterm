@@ -218,6 +218,7 @@ import SshConnectionTestDialog from "../../ssh/SshConnectionTestDialog.vue";
 import SshKeyTransferDialog from "../../ssh/SshKeyTransferDialog.vue";
 import { provideSshPanelNavigation, type SshPanelDialog } from "../../ssh/ssh-panel-navigation.js";
 
+const props = defineProps<{ flushDefaults?: () => Promise<boolean> }>();
 const form = inject<{ ssh: SshConnectionSettings & { preferAgent: boolean; certExpiryWarnHours: number } }>(
   "settingsForm",
 )!;
@@ -329,6 +330,7 @@ async function onTabKeydown(event: KeyboardEvent) {
 }
 async function switchTab(tab: SshTab) {
   if (tab === activeTab.value) return;
+  if (activeTab.value === "default" && props.flushDefaults && !(await props.flushDefaults())) return;
   if (localFlow.value.length && !(await requestClose())) return;
   if (activeTab.value === "hosts" && hostsPanel.value && !(await hostsPanel.value.requestClose?.())) return;
   if (activeTab.value === "keys" && keysPanel.value && !(await keysPanel.value.requestClose?.())) return;
@@ -346,7 +348,12 @@ async function requestClose(): Promise<boolean> {
   if (activeTab.value === "keys" && keysPanel.value && !(await keysPanel.value.requestClose?.())) return false;
   return true;
 }
-defineExpose({ requestClose });
+function backFromEditor() {
+  if (!localFlow.value.length) return false;
+  void requestLocalBack();
+  return true;
+}
+defineExpose({ requestClose, backFromEditor });
 const capabilities = computed(() => ssh.capabilities);
 const canManage = computed(() => !store.isRemoteTransport && (capabilities.value?.permissions?.canManageHosts ?? true));
 const capabilityReason = computed(

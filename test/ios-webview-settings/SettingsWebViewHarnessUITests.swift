@@ -87,7 +87,8 @@ final class SettingsWebViewHarnessUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(waitForOrientation(webView, landscape: false), "The native WKWebView frame should settle into portrait before reading the edited field.")
         guard let portraitKeyboard = waitForState(probe, timeout: 20, matching: {
-            (($0["field"] as? [String: Any])?["value"] as? String) == "16" && ($0["status"] as? String) == "Saved"
+            (($0["field"] as? [String: Any])?["value"] as? String) == "16" &&
+                ["Saved", "Changes save automatically"].contains($0["status"] as? String ?? "")
         }) else {
             XCTFail("The edit or save status was lost during rotation to portrait.")
             return

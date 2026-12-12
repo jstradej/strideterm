@@ -137,3 +137,23 @@ test("accepts host updates without echoing them and flushes pending input when a
   await flushPromises();
   expect(write).toHaveBeenCalledExactlyOnceWith({ name: "last keystroke" }, { name: "host" });
 });
+
+test("shows a short acknowledgement only for an edit that reached storage", async () => {
+  vi.useFakeTimers();
+  const write = vi.fn().mockResolvedValue(undefined);
+  const { name, save, component } = editor(write);
+  name.value = "draft";
+  name.value = "original";
+  expect(save.status.value).toBe("idle");
+  expect(write).not.toHaveBeenCalled();
+  name.value = "one";
+  await vi.advanceTimersByTimeAsync(400);
+  expect(save.status.value).toBe("saved");
+  save.adopt(() => {
+    name.value = "another window";
+  });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(save.status.value).toBe("idle");
+  expect(write).toHaveBeenCalledTimes(1);
+  component.unmount();
+});

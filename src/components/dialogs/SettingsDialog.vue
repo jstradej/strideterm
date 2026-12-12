@@ -48,9 +48,7 @@
         <header class="settings-page-header">
           <div class="settings-page-heading">
             <h1>{{ activeSection.label }}</h1>
-            <span v-if="showSaveStatus" class="settings-save-status" role="status" aria-live="polite">{{
-              saveLabel
-            }}</span>
+            <span v-if="saveLabel" class="settings-save-status" role="status" aria-live="polite">{{ saveLabel }}</span>
           </div>
           <p class="settings-page-description">{{ activeSection.title }}</p>
         </header>
@@ -122,7 +120,7 @@
             <SettingsCredentialsTab @change="changeCredential" />
           </div>
           <div v-else-if="activeTab === 'ssh'" class="settings-tab-content">
-            <SettingsSshTab ref="sectionEditor" />
+            <SettingsSshTab ref="sectionEditor" :flush-defaults="flushSshDefaults" />
           </div>
           <div v-else-if="activeTab === 'telegram'" class="settings-tab-content">
             <SettingsTelegramTab
@@ -451,7 +449,7 @@ const nestedDialogOpen = computed(() =>
   Boolean((app.overlay && app.overlay !== "SettingsDialog") || sshStore.authPrompt || sshStore.hostKeyWarning),
 );
 const notifications = computed(() => useNotificationStore());
-const sectionEditor = ref<{ requestClose?: () => Promise<boolean> } | null>(null);
+const sectionEditor = ref<{ requestClose?: () => Promise<boolean>; backFromEditor?: () => boolean } | null>(null);
 function formFromSettings(settings: SettingsObj) {
   return {
     theme: settings.theme || "dark",
@@ -586,29 +584,27 @@ watch(cancelChoiceOpen, async (open) => {
   else if (confirmationOpener?.isConnected) confirmationOpener.focus({ preventScroll: true });
 });
 const saveGroup = provideSettingsAutosave();
-const showSaveStatus = computed(() => {
-  if (mobileSession && activeTab.value === "agents") return false;
-  if (activeTab.value === "telegram")
-    return (
-      Boolean(api?.updateTelegramPreferences) &&
-      (!app.isRemoteTransport || app.payload?.meta?.capabilities?.telegramPreferencesAutosave === true)
-    );
-  return !["credentials", "remote-access", "registry", "about"].includes(activeTab.value);
-});
 const saveLabel = computed(() => {
-  const hasConnectionEditor = ["jira", "ssh", "telegram"].includes(activeTab.value);
+  const mixed = ["jira", "telegram"].includes(activeTab.value);
   switch (saveGroup.status.value) {
     case "idle":
-      return hasConnectionEditor ? "Preferences save automatically" : "Changes save automatically";
+      if (mixed || ["ssh", "credentials", "remote-access", "registry", "about"].includes(activeTab.value)) return "";
+      if (mobileSession && activeTab.value === "agents") return "";
+      return "Changes save automatically";
     case "pending":
     case "saving":
-      return "Saving…";
+      return mixed ? "Saving preferences…" : "Saving…";
     case "saved":
-      return hasConnectionEditor ? "Preferences saved" : "Saved";
+      return mixed ? "Preferences saved" : "Saved";
     case "error":
       return "Changes not saved";
   }
 });
+async function flushSshDefaults() {
+  if (!(await saveGroup.flush())) return false;
+  preferences.dismissSaved();
+  return true;
+}
 provide("settingsForm", form);
 
 watch(
@@ -641,6 +637,7 @@ async function switchTab(tabId: string) {
     return;
   }
   await navigate(() => {
+    preferences.dismissSaved();
     activeTab.value = tabId;
   });
 }
@@ -794,6 +791,7 @@ function handleSettingsEscape(event: KeyboardEvent) {
     cancelChoiceOpen.value = false;
     return;
   }
+  if (sectionEditor.value?.backFromEditor?.()) return;
   void requestClose();
 }
 function saveOnHide() {

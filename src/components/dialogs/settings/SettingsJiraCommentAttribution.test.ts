@@ -111,3 +111,19 @@ describe("SettingsJiraCommentAttribution", () => {
     wrapper.unmount();
   });
 });
+
+test("the Jira inbox can retry a failed autosave without the Settings header", async () => {
+  setActivePinia(createPinia());
+  const setJiraCommentAttribution = vi.fn().mockRejectedValueOnce(new Error("Disk full")).mockResolvedValueOnce({});
+  const wrapper = mount(SettingsJiraCommentAttribution, {
+    props: { value },
+    global: { provide: { [apiKey]: { setJiraCommentAttribution } } },
+  });
+  await wrapper.get("textarea").setValue("By {user}");
+  await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain("Disk full"));
+  await wrapper.get("button").trigger("click");
+  await flushPromises();
+  expect(wrapper.get('[role="status"]').text()).toBe("Saved");
+  expect(setJiraCommentAttribution).toHaveBeenCalledTimes(2);
+  wrapper.unmount();
+});

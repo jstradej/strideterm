@@ -64,6 +64,7 @@ export function useSettingsAutosave<T extends object>(
   const serialize = () => JSON.stringify(read());
   let acknowledged = serialize();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let adopting = false;
   let writing: Promise<boolean> | undefined;
   const status = ref<SaveStatus>("idle");
   const error = ref("");
@@ -72,6 +73,14 @@ export function useSettingsAutosave<T extends object>(
     clearTimeout(timer);
     timer = undefined;
   }
+  function dismissSaved() {
+    if (status.value === "saved") status.value = "idle";
+  }
+  watch(status, (state, _, onCleanup) => {
+    if (state !== "saved") return;
+    const timeout = setTimeout(dismissSaved, 3000);
+    onCleanup(() => clearTimeout(timeout));
+  });
   async function write(candidate: string): Promise<boolean> {
     const next = JSON.parse(candidate) as T;
     const invalid = options.validate?.(next);
@@ -110,11 +119,11 @@ export function useSettingsAutosave<T extends object>(
   watch(
     serialize,
     () => {
+      if (adopting || writing) return;
       cancelTimer();
-      if (writing) return;
       error.value = "";
       if (serialize() === acknowledged) {
-        status.value = "saved";
+        status.value = "idle";
         return;
       }
       status.value = "pending";
@@ -128,15 +137,17 @@ export function useSettingsAutosave<T extends object>(
   /** Refresh a pristine form from a host broadcast without writing the same values back. */
   function adopt(update: () => void) {
     if (writing || serialize() !== acknowledged) return;
-    const previousStatus = status.value;
-    update();
-    acknowledged = serialize();
-    cancelTimer();
-    error.value = "";
-    status.value = previousStatus;
+    adopting = true;
+    try {
+      update();
+      acknowledged = serialize();
+    } finally {
+      adopting = false;
+    }
   }
-  const save = { status, error, flush, adopt };
-  const unregister = inject(registerKey, undefined)?.(save);
+  const register = inject(registerKey, undefined);
+  const save = { status, error, flush, adopt, dismissSaved, grouped: Boolean(register) };
+  const unregister = register?.(save);
   onScopeDispose(() => {
     cancelTimer();
     unregister?.();

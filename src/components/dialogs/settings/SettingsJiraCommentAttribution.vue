@@ -56,6 +56,15 @@
         <span v-else class="comment-attribution__preview-added">Nothing is added to comments.</span>
       </div>
     </figure>
+    <template v-if="!autosave.grouped">
+      <div v-if="autosave.error.value" role="alert">
+        {{ autosave.error.value }}
+        <button type="button" class="button button--ghost" @click="autosave.flush()">Retry</button>
+      </div>
+      <small v-else-if="autosave.status.value !== 'idle'" role="status">
+        {{ autosave.status.value === "saved" ? "Saved" : "Saving…" }}
+      </small>
+    </template>
     <small v-if="isRemote" class="comment-attribution__hint comment-attribution__hint--warn">
       Desktop only — change this on the machine that runs strIDEterm.
     </small>

@@ -163,6 +163,8 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     );
     await hostsTab!.click();
     await untilMounted(".ssh-hosts-dialog");
+    expect(api.updateSettings).toHaveBeenCalledWith({ ssh: { defaultLaunchVia: "ssh2" } });
+    expect(document.querySelector(".settings-save-status")).toBeNull();
 
     const search = document.querySelector<HTMLInputElement>(".ssh-hosts-dialog__toolbar input")!;
     search.value = "staging-search";
@@ -191,7 +193,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     const hostLaunchSelect = document.querySelector<HTMLButtonElement>(".ssh-host-editor .custom-select__button")!;
     await hostLaunchSelect.click();
     const hostBuiltInOption = Array.from(document.querySelectorAll<HTMLElement>(".custom-select__option")).find(
-      (option) => option.textContent?.includes("Built-in SSH"),
+      (option) => option.textContent?.trim().startsWith("Built-in SSH"),
     );
     expect(hostBuiltInOption).toBeDefined();
     hostBuiltInOption!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -444,6 +446,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
     await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-hosts"]')!.click();
+    await untilMounted(".ssh-hosts-dialog");
     await document.querySelector<HTMLButtonElement>(".ssh-hosts-dialog__toolbar-actions button")!.click();
     await untilMounted(".ssh-host-editor");
     const hostInput = document.querySelector<HTMLInputElement>(
