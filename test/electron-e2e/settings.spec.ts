@@ -2,14 +2,20 @@ import { expect, test, type Page } from "@playwright/test";
 import { assertNoRendererErrors, closeApp, launchApp, relaunchApp, type LaunchedApp } from "./helpers.js";
 
 const openSettings = (page: Page) => page.getByRole("button", { name: "Settings", exact: true }).click();
+const branches: Partial<Record<string, string[]>> = {
+  Terminal: ["Font size", "File links", "Image paste"],
+  Jira: ["Connections", "Comments", "Attachments"],
+  SSH: ["Settings", "Hosts", "Keys"],
+};
+
 async function openSection(page: Page, name: string) {
   const section = page
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("button", { name, exact: true });
   await section.click();
-  if (name === "SSH" || name === "Jira" || name === "Terminal") {
+  const first = branches[name]?.[0];
+  if (first) {
     await expect(section).toHaveAttribute("aria-expanded", "true");
-    const first = name === "SSH" ? "Settings" : name === "Terminal" ? "Font size" : "Connections";
     await expect(page.getByRole("heading", { name: name + " " + first.toLowerCase(), level: 1 })).toBeVisible();
     await expect(page.getByRole("group", { name, exact: true }).getByRole("button", { name: first })).toHaveAttribute(
       "aria-current",
@@ -30,7 +36,7 @@ test.describe("Desktop settings", () => {
     await closeApp(launched);
   });
 
-  test("opens every desktop section through the sidebar", async () => {
+  test("opens every desktop page through the sidebar with one active item and no global Save", async () => {
     const { page } = launched!;
     await openSettings(page);
     const groups = {
@@ -49,17 +55,36 @@ test.describe("Desktop settings", () => {
     }
     const main = page.getByRole("main");
     const expectedFont = await main.evaluate((element) => getComputedStyle(element).fontFamily);
+    const current = nav.locator('[aria-current="page"]');
+    const title = main.getByRole("heading", { level: 1 });
+    const checkPage = async (label: string, heading: string) => {
+      await expect(current).toHaveText([label]);
+      await expect(title).toHaveText([heading]);
+      await expect(title).toHaveCSS("font-family", expectedFont);
+      await expect(
+        page
+          .getByRole("region", { name: "Settings", exact: true })
+          .getByRole("button", { name: /^save(?: changes)?$/i }),
+      ).toHaveCount(0);
+      for (const section of await main.locator(".settings-section-heading").all()) {
+        await expect(section).toHaveCSS("font-family", expectedFont);
+        await expect(section).toHaveCSS("font-size", "14px");
+        await expect(section).toHaveCSS("font-weight", "600");
+      }
+    };
     for (const name of sections) {
       await openSection(page, name);
-      const title = main.getByRole("heading", { level: 1 });
-      await expect(title).toHaveCount(1);
-      await expect(main.getByRole("button", { name: /^save(?: changes)?$/i })).toHaveCount(0);
-      await expect(title).toHaveCSS("font-family", expectedFont);
-      if (name === "Jira") await expect(main.getByRole("button", { name: "Add connection" })).toBeVisible();
-      for (const heading of await main.locator(".settings-section-heading").all()) {
-        await expect(heading).toHaveCSS("font-family", expectedFont);
-        await expect(heading).toHaveCSS("font-size", "14px");
-        await expect(heading).toHaveCSS("font-weight", "600");
+      const children = branches[name];
+      await expect(nav.getByRole("group")).toHaveCount(children ? 1 : 0);
+      if (!children) {
+        await checkPage(name, name);
+        continue;
+      }
+      const group = nav.getByRole("group", { name, exact: true });
+      await expect(group.getByRole("button")).toHaveText(children);
+      for (const child of children) {
+        if (child !== children[0]) await group.getByRole("button", { name: child, exact: true }).click();
+        await checkPage(child, name + " " + child.toLowerCase());
       }
     }
     await page.keyboard.press("Escape");
@@ -97,9 +122,20 @@ test.describe("Desktop settings", () => {
     const wasIsolated = await isolate.isChecked();
     await isolate.click();
     await openSection(page, "Notifications");
-    const timers = main.getByRole("spinbutton");
-    const delays = ["1000", "18000", "9000", "0"];
-    for (const [index, delay] of delays.entries()) await timers.nth(index).fill(delay);
+    const delays = [
+      ["Prompt quiet", "1250", "1.25 s"],
+      ["Agent idle", "18000", "18 s"],
+      ["Agent idle fast", "9000", "9 s"],
+      ["Alert cooldown", "0", "0 s"],
+    ];
+    const timer = (name: string) => main.getByRole("spinbutton", { name: name + " (ms)", exact: true });
+    await timer("Prompt quiet").fill("0");
+    await expect(main.getByRole("alert")).toContainText("Prompt quiet");
+    await expect(main.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    for (const [label, delay, seconds] of delays) {
+      await timer(label).fill(delay);
+      await expect(main.getByText(seconds, { exact: true })).toBeVisible();
+    }
     await openSection(page, "Diagnostics");
     await main.getByRole("button", { name: "Application log level" }).click();
     await page.getByRole("option", { name: "info", exact: true }).click();
@@ -117,9 +153,74 @@ test.describe("Desktop settings", () => {
     await openSection(page, "Isolation");
     await expect(isolate).toBeChecked({ checked: !wasIsolated });
     await openSection(page, "Notifications");
-    for (const [index, delay] of delays.entries()) await expect(timers.nth(index)).toHaveValue(delay);
+    for (const [label, delay] of delays) await expect(timer(label)).toHaveValue(delay);
     await openSection(page, "Diagnostics");
     await expect(main.getByRole("button", { name: "Application log level" })).toHaveText("info");
+    assertNoRendererErrors(launched!);
+  });
+
+  test("blocks invalid edits before navigation, then lets the user fix or discard them", async () => {
+    const { page } = launched!;
+    await openSettings(page);
+    await openSection(page, "Terminal");
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    const size = page.getByRole("spinbutton", { name: "Terminal font size" });
+    const main = page.getByRole("main");
+    const next = (await size.inputValue()) === "22" ? "21" : "22";
+    const links = nav.getByRole("button", { name: "File links" });
+    await size.fill("7");
+    await links.click();
+    await expect(main.getByRole("alert")).toContainText("8 to 32 px");
+    await expect(main.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await expect(nav.locator('[aria-current="page"]')).toHaveText("Font size");
+    await expect(main.locator(".terminal-preview")).toHaveCount(0);
+    await size.fill(next);
+    await links.press("Enter");
+    await expect(main.getByLabel("External editor")).toBeVisible();
+    await expect(main.getByRole("alert")).toHaveCount(0);
+    await nav.getByRole("button", { name: "Font size" }).press("Enter");
+    await expect(size).toHaveValue(next);
+
+    await size.fill("33");
+    await page.keyboard.press("Escape");
+    const prompt = page.getByRole("alertdialog", { name: "Some changes haven’t been saved" });
+    await expect(prompt.getByRole("button", { name: "Keep editing" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(prompt).toHaveCount(0);
+    await expect(size).toHaveValue("33");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await prompt.getByRole("button", { name: "Leave without saving" }).click();
+    await openSettings(page);
+    await openSection(page, "Terminal");
+    await expect(size).toHaveValue(next);
+    assertNoRendererErrors(launched!);
+  });
+
+  test("keeps agent preferences independent of the global automation pause", async () => {
+    const { page } = launched!;
+    await openSettings(page);
+    await openSection(page, "Agent hooks");
+    const main = page.getByRole("main");
+    const hook = main.getByRole("checkbox", { name: "Agent notification hook", exact: true });
+    const initial = await hook.isChecked();
+    await hook.click();
+    await openSection(page, "Automations");
+    await expect(main.getByRole("checkbox")).toHaveCount(0);
+    await expect(main.locator(".settings-save-status")).toHaveCount(0);
+    const pause = main.getByRole("button", { name: "Pause automations" });
+    const resume = main.getByRole("button", { name: "Resume automations" });
+    await pause.click();
+    await expect(resume).toHaveAttribute("aria-pressed", "true");
+    await openSection(page, "Agent hooks");
+    await expect(hook).toBeChecked({ checked: !initial });
+    await hook.click();
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await openSettings(page);
+    await openSection(page, "Automations");
+    await resume.click();
+    await expect(pause).toHaveAttribute("aria-pressed", "false");
+    await openSection(page, "Agent hooks");
+    await expect(hook).toBeChecked({ checked: initial });
     assertNoRendererErrors(launched!);
   });
 
@@ -201,7 +302,6 @@ test.describe("Desktop settings", () => {
     const nav = page.getByRole("navigation", { name: "Settings sections" });
     const tab = (name: string) => nav.getByRole("button", { name, exact: true });
     await openSection(page, "SSH");
-    await expect(nav.getByRole("group", { name: "SSH" }).getByRole("button")).toHaveText(["Settings", "Hosts", "Keys"]);
     await expect(main.getByRole("tablist")).toHaveCount(0);
     await main.locator(".custom-select__button").click();
     await page.getByRole("option", { name: /Built-in SSH/ }).click();
@@ -258,21 +358,15 @@ test.describe("Desktop settings", () => {
     await page.locator(".mobile-hamburger").click();
     await openSettings(page);
     const picker = page.getByRole("button", { name: "Settings section", exact: true });
-    for (const name of [
-      "Terminal font size",
-      "Terminal file links",
-      "Terminal image paste",
-      "SSH hosts",
-      "SSH keys",
-      "SSH settings",
-      "Jira comments",
-      "Jira attachments",
-      "Jira connections",
-    ]) {
-      await picker.click();
-      await page.getByRole("option", { name, exact: true }).click();
-      await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
-      await expect(picker).toContainText(name);
+    for (const [section, items] of Object.entries(branches)) {
+      for (const child of items ?? []) {
+        const name = section + " " + child.toLowerCase();
+        await picker.click();
+        await page.getByRole("option", { name, exact: true }).click();
+        await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
+        await expect(picker).toContainText(name);
+        await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeHidden();
+      }
     }
     assertNoRendererErrors(launched!);
   });
@@ -294,7 +388,6 @@ test.describe("Desktop settings", () => {
       await button("Cancel").click();
     }
     const jira = page.getByRole("group", { name: "Jira", exact: true });
-    await expect(jira.getByRole("button")).toHaveText(["Connections", "Comments", "Attachments"]);
     await jira.getByRole("button", { name: "Comments" }).click();
     await page.getByTestId("jira-attribution-text").fill("By {user}");
     await page.getByTestId("jira-attribution-after").check();
