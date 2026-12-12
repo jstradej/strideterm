@@ -129,6 +129,7 @@
               :initial-tab="
                 credentialTarget ? (credentialTarget.kind === 'ssh-password' ? 'hosts' : 'keys') : 'default'
               "
+              :storage-policy-migration-notice="liveSettings.ssh?.storagePolicyMigrationNotice"
               :flush-defaults="flushSshDefaults"
             />
           </div>
@@ -331,6 +332,7 @@ interface SettingsObj {
     systemSshPath?: string;
     defaultAgentMode?: string;
     requireEncryptedStorage?: boolean;
+    storagePolicyMigrationNotice?: boolean;
   };
   integrations?: {
     registry?: { connections?: RegistryConnection[] };

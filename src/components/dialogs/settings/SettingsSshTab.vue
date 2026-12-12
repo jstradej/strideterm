@@ -46,9 +46,13 @@
         {{ tab.label }}
       </button>
     </nav>
-    <div v-if="form.ssh.storagePolicyMigrationNotice" class="ssh-secure-warning" role="status">
-      SSH key storage now requires encrypted storage by default. Review the requirement below before importing a private
-      key.
+    <div
+      v-if="props.storagePolicyMigrationNotice && form.ssh.requireEncryptedStorage"
+      class="ssh-secure-warning"
+      role="status"
+    >
+      New SSH keys now require encrypted storage by default. For built-in SSH, review this option under Default →
+      Advanced settings.
     </div>
     <div v-if="!canManage" class="ssh-secure-warning" role="status">
       SSH host and key management is available on the computer running strIDEterm. {{ capabilityReason }}
@@ -218,7 +222,11 @@ import SshConnectionTestDialog from "../../ssh/SshConnectionTestDialog.vue";
 import SshKeyTransferDialog from "../../ssh/SshKeyTransferDialog.vue";
 import { provideSshPanelNavigation, type SshPanelDialog } from "../../ssh/ssh-panel-navigation.js";
 
-const props = defineProps<{ initialTab?: SshTab; flushDefaults?: () => Promise<boolean> }>();
+const props = defineProps<{
+  initialTab?: SshTab;
+  storagePolicyMigrationNotice?: boolean;
+  flushDefaults?: () => Promise<boolean>;
+}>();
 const form = inject<{ ssh: SshConnectionSettings & { preferAgent: boolean; certExpiryWarnHours: number } }>(
   "settingsForm",
 )!;

@@ -15,6 +15,7 @@ async function mountDialog(
   options: {
     initialTab?: string;
     mountGitTab?: boolean;
+    mountSshTab?: boolean;
     mountTemplatesTab?: boolean;
     tabTemplates?: Array<Record<string, unknown>>;
     persistSettings?: (patch: AnySettings) => Promise<void>;
@@ -36,7 +37,7 @@ async function mountDialog(
         CustomSelect: true,
         SettingsTemplatesTab: options.mountTemplatesTab ? false : true,
         SettingsGitTab: options.mountGitTab ? false : true,
-        SettingsSshTab: true,
+        SettingsSshTab: !options.mountSshTab,
         SettingsTelegramTab: true,
         SettingsAboutTab: true,
         JiraInboxPane: true,
@@ -553,6 +554,20 @@ describe("SettingsDialog — externalEditor", () => {
 });
 
 describe("SettingsDialog — untouched preferences", () => {
+  test("shows the SSH storage migration notice without writing it back as a preference", async () => {
+    const wrapper = await mountDialog(
+      { ssh: { storagePolicyMigrationNotice: true, defaultLaunchVia: "ssh2" } },
+      {},
+      { initialTab: "ssh", mountSshTab: true },
+    );
+    expect(wrapper.text()).toContain("require encrypted storage by default");
+    await wrapper.get(".ssh-advanced input[type=checkbox]").setValue(false);
+    await wrapper.get(".settings-sidebar__back").trigger("click");
+    await flushPromises();
+    expect(lastSavedPayload()).toEqual({ ssh: { requireEncryptedStorage: false } });
+    wrapper.unmount();
+  });
+
   test("opening a page and returning leaves existing settings untouched", async () => {
     const wrapper = await mountDialog({ ssh: { allowSystemSshFallback: true, preferAgent: false } });
     await wrapper.get(".settings-sidebar__back").trigger("click");
