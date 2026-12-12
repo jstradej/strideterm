@@ -1,12 +1,12 @@
 <template>
   <section class="comment-attribution" data-testid="jira-comment-attribution">
-    <h3 class="comment-attribution__title">Comment attribution for technical accounts</h3>
+    <component :is="headingTag" class="settings-section-heading">Comment attribution for technical accounts</component>
     <label class="comment-attribution__check" :class="{ 'comment-attribution__check--disabled': isRemote }">
       <input
         type="checkbox"
         data-testid="jira-attribution-enabled"
         :checked="draft.enabled"
-        :disabled="isRemote || busy"
+        :disabled="isRemote"
         @change="onEnabledChange"
       />
       <span>Add a line to comments posted with a technical account</span>
@@ -19,7 +19,6 @@
       maxlength="500"
       aria-label="Attribution text"
       :disabled="isRemote"
-      @change="save"
     ></textarea>
     <small class="comment-attribution__hint">
       Placeholders: <code>{user}</code> (your Jira name on that connection, else the profile name) and
@@ -60,22 +59,14 @@
     <small v-if="isRemote" class="comment-attribution__hint comment-attribution__hint--warn">
       Desktop only — change this on the machine that runs strIDEterm.
     </small>
-    <small
-      v-else
-      class="comment-attribution__status"
-      :class="{ 'comment-attribution__status--failed': status === 'failed' }"
-      role="status"
-    >
-      {{ status === "saved" ? "Saved" : status === "failed" ? "Not saved" : "" }}
-    </small>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, reactive, ref, watch } from "vue";
+import { computed, inject, reactive, watch } from "vue";
 import { apiKey } from "../../../types/keys.js";
-import { useNotificationStore } from "../../../stores/notifications.js";
 import type { Transport } from "../../../transport.js";
+import { changedSettingsFields, useSettingsAutosave } from "../../../composables/useSettingsAutosave.js";
 import {
   DEFAULT_JIRA_COMMENT_ATTRIBUTION,
   applyJiraCommentAttribution,
@@ -88,7 +79,10 @@ interface ConnectionLike {
   verifiedIdentity?: { displayName?: string };
 }
 
-const props = defineProps<{ value?: Partial<JiraCommentAttribution>; connections?: ConnectionLike[] }>();
+const props = withDefaults(
+  defineProps<{ value?: Partial<JiraCommentAttribution>; connections?: ConnectionLike[]; headingTag?: "h2" | "h4" }>(),
+  { headingTag: "h2" },
+);
 const api = inject<Transport>(apiKey);
 const POSITIONS = [
   { value: "before", label: "Before the comment" },
@@ -97,18 +91,28 @@ const POSITIONS = [
 
 const isRemote = computed(() => Boolean(api?.isRemote));
 const draft = reactive<JiraCommentAttribution>({ ...DEFAULT_JIRA_COMMENT_ATTRIBUTION });
-const busy = ref(false);
-const positionLocked = computed(() => isRemote.value || busy.value || !draft.enabled);
-const status = ref<"" | "saved" | "failed">("");
+const positionLocked = computed(() => isRemote.value || !draft.enabled);
 
-function syncFromProps() {
+function adoptProps() {
   const next = { ...DEFAULT_JIRA_COMMENT_ATTRIBUTION, ...(props.value || {}) };
   draft.enabled = next.enabled;
   draft.text = next.text;
   draft.position = next.position;
 }
-syncFromProps();
-watch(() => props.value, syncFromProps, { deep: true });
+adoptProps();
+const autosave = useSettingsAutosave(
+  () => ({ enabled: draft.enabled, text: draft.text, position: draft.position }),
+  async (next, previous) => {
+    if (isRemote.value) return;
+    if (!api?.setJiraCommentAttribution) throw new Error("Comment attribution is unavailable on this machine.");
+    await api.setJiraCommentAttribution(changedSettingsFields(next, previous));
+  },
+);
+watch(
+  () => props.value,
+  () => autosave.adopt(adoptProps),
+  { deep: true },
+);
 
 const SAMPLE_COMMENT = "Deployment completed.";
 const example = computed(() => {
@@ -131,31 +135,13 @@ const exampleLines = computed(() => {
   ].filter((line) => line.text);
 });
 
-async function save() {
-  if (isRemote.value || !api?.setJiraCommentAttribution || busy.value) return;
-  busy.value = true;
-  status.value = "";
-  try {
-    await api.setJiraCommentAttribution({ enabled: draft.enabled, text: draft.text, position: draft.position });
-    status.value = "saved";
-  } catch (error) {
-    status.value = "failed";
-    syncFromProps();
-    useNotificationStore().showError("Failed to save the comment attribution", error);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function onEnabledChange(event: Event) {
+function onEnabledChange(event: Event) {
   draft.enabled = (event.target as HTMLInputElement).checked;
-  await save();
 }
 
-async function setPosition(position: "before" | "after") {
+function setPosition(position: "before" | "after") {
   if (draft.position === position) return;
   draft.position = position;
-  await save();
 }
 </script>
 
@@ -167,11 +153,10 @@ async function setPosition(position: "before" | "after") {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--border);
 }
-.comment-attribution__title {
+.comment-attribution h4 {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
 }
 .comment-attribution__check {
   display: flex;
@@ -199,20 +184,13 @@ async function setPosition(position: "before" | "after") {
   font: inherit;
   font-size: 13px;
 }
-.comment-attribution__hint,
-.comment-attribution__status {
+.comment-attribution__hint {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
 }
 .comment-attribution__hint--warn {
   color: var(--warning, var(--muted));
-}
-.comment-attribution__status {
-  min-height: 1.4em;
-}
-.comment-attribution__status--failed {
-  color: var(--danger, var(--text));
 }
 .comment-attribution__position {
   display: flex;

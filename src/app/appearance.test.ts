@@ -7,6 +7,24 @@ afterEach(() => {
 });
 
 describe("applyAppearance", () => {
+  test("System follows the device while preserving the selected palette", () => {
+    const media = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", () => media);
+    try {
+      applyAppearance({ theme: "system", palette: "winter" });
+      media.matches = true;
+      media.dispatchEvent(new Event("change"));
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.dataset.palette).toBe("winter");
+      applyAppearance({ theme: "dark", palette: "winter" });
+      media.dispatchEvent(new Event("change"));
+      expect(document.documentElement.dataset.theme).toBeUndefined();
+    } finally {
+      applyAppearance({ theme: "dark", palette: "default" });
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("sets the palette attribute, and removes it for the default or an unknown value", () => {
     applyAppearance({ theme: "dark", palette: "winter" });
     expect(document.documentElement.getAttribute("data-palette")).toBe("winter");

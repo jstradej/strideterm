@@ -1,246 +1,161 @@
 <template>
-  <div class="dialog settings-dialog">
-    <div class="dialog__header">
-      <div>
-        <p class="eyebrow">Application</p>
-        <h2>Settings</h2>
-      </div>
-    </div>
-
-    <!-- Tab bar -->
-    <div class="settings-tab-bar" aria-label="Settings sections">
-      <button
-        v-for="tab in TABS"
-        :key="tab.id"
-        type="button"
-        class="settings-tab-btn"
-        :class="{ 'settings-tab-btn--active': activeTab === tab.id }"
-        :aria-pressed="activeTab === tab.id"
-        :title="tab.title"
-        @click="switchTab(tab.id)"
-      >
-        <svg
-          v-if="tab.id === 'general'"
-          class="settings-tab-btn__icon"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="M4 5h12M4 10h12M4 15h12" />
-          <circle cx="7" cy="5" r="1.5" />
-          <circle cx="13" cy="10" r="1.5" />
-          <circle cx="9" cy="15" r="1.5" />
-        </svg>
-        <svg
-          v-else-if="tab.id === 'templates'"
-          class="settings-tab-btn__icon"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <rect x="3" y="3" width="8" height="10" rx="1.5" />
-          <path d="M7 16h8a2 2 0 0 0 2-2V6" />
-        </svg>
-        <svg
-          v-else-if="tab.id === 'git'"
-          class="settings-tab-btn__icon"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <circle cx="5" cy="4" r="2" />
-          <circle cx="5" cy="16" r="2" />
-          <circle cx="15" cy="6" r="2" />
-          <path d="M5 6v8a4 4 0 0 0 4-4V6a4 4 0 0 1 4-4" />
-        </svg>
-        <svg
-          v-else-if="tab.id === 'jira'"
-          class="settings-tab-btn__icon"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="m10 2.5 7 7.5-7 7.5L3 10l7-7.5Z" />
-          <path d="M7.5 8.5h5m-4 3h4" />
-        </svg>
-        <!-- Lucide "square-terminal" (ISC), on its 24 grid like the key below. -->
-        <svg
-          v-else-if="tab.id === 'ssh'"
-          class="settings-tab-btn__icon"
-          style="stroke-width: 1.9"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="m7 11 2-2-2-2" />
-          <path d="M11 13h4" />
-          <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
-        </svg>
-        <!-- Lucide "key-round" (ISC). Drawn on a 24 grid: the stroke is scaled to match the 20-grid icons beside it. -->
-        <svg
-          v-else-if="tab.id === 'credentials'"
-          class="settings-tab-btn__icon"
-          style="stroke-width: 1.9"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path
-            d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"
-          />
-          <circle cx="16.5" cy="7.5" r=".5" style="fill: currentColor" />
-        </svg>
-        <!-- Lucide "package" (ISC). -->
-        <svg
-          v-else-if="tab.id === 'registry'"
-          class="settings-tab-btn__icon"
-          style="stroke-width: 1.9"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path
-            d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"
-          />
-          <path d="M12 22V12" />
-          <path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7" />
-          <path d="m7.5 4.27 9 5.15" />
-        </svg>
-        <svg
-          v-else-if="tab.id === 'telegram'"
-          class="settings-tab-btn__icon"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="m2.5 9 15-6-4.8 14-3.1-5.2L2.5 9Z" />
-          <path d="m9.6 11.8 5-5" />
-        </svg>
-        <svg
-          v-else-if="tab.id === 'remote-access'"
-          class="settings-tab-btn__icon"
-          viewBox="0 0 20 20"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="M4 11a6 6 0 0 1 12 0v4H4v-4Z" />
-          <path d="M7 15v2m6-2v2" />
-        </svg>
-        <svg v-else class="settings-tab-btn__icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-          <circle cx="10" cy="10" r="7.5" />
-          <path d="M10 9v5m0-8h.01" />
-        </svg>
-        <span>{{ tab.label }}</span>
-      </button>
-    </div>
-
-    <div v-if="activeTab === 'general'" class="settings-tab-content">
-      <SettingsGeneralTab :api="api" :themes="THEMES" :log-levels="LOG_LEVELS" :hook-settings="hookSettings" />
-      <section class="automation-settings">
-        <h3>
-          Automations
-          <HelpTooltip
-            label="Global automation pause help"
-            text="Pause blocks new scheduled, event and manual starts across all profiles. Active runs continue. Pending events remain queued, and schedules follow Missed runs after resume."
-          />
-        </h3>
-        <p>Pause scheduled and event-driven starts across all profiles.</p>
-        <button
-          type="button"
-          class="button button--ghost"
-          :disabled="automationPauseBusy"
-          :aria-pressed="automationPaused"
-          :title="
-            automationPaused
-              ? 'Resume starts in all profiles and process queued work.'
-              : 'Pause new starts in all profiles; active runs continue.'
-          "
-          @click="toggleAutomationPause"
-        >
-          {{ automationPaused ? "Resume automations" : "Pause automations" }}
-        </button>
-      </section>
-    </div>
-
-    <div v-else-if="activeTab === 'templates'" class="form settings-tab-content">
-      <SettingsTemplatesTab />
-    </div>
-
-    <div v-else-if="activeTab === 'git'" class="settings-tab-content">
-      <SettingsGitTab />
-    </div>
-
-    <section
-      v-else-if="activeTab === 'jira'"
-      class="settings-tab-content settings-tab-content--jira"
-      data-testid="jira-settings-connections"
+  <div
+    class="settings-dialog"
+    :style="keyboardViewportTop ? { '--settings-viewport-top': keyboardViewportTop + 'px' } : undefined"
+    role="region"
+    aria-label="Settings"
+    :inert="nestedDialogOpen"
+    :aria-hidden="nestedDialogOpen"
+  >
+    <aside
+      class="settings-sidebar"
+      aria-label="Settings navigation"
+      :inert="cancelChoiceOpen"
+      :aria-hidden="cancelChoiceOpen"
     >
-      <SettingsJiraCommentAttribution
-        :value="settings.integrations?.jira?.commentAttribution"
-        :connections="settings.integrations?.jira?.connections"
+      <button ref="backButton" type="button" class="settings-sidebar__back" @click="requestCancel">
+        ← Back to workspace
+      </button>
+      <CustomSelect
+        class="settings-mobile-picker"
+        aria-label="Settings section"
+        :model-value="activeTab"
+        :options="sectionOptions"
+        @update:model-value="switchTab(String($event))"
       />
-      <SettingsJiraAgentAttachments :value="settings.integrations?.jira?.agentAttachments" />
-      <JiraInboxPane connections-only />
-    </section>
-
-    <div v-else-if="activeTab === 'registry'" class="settings-tab-content">
-      <SettingsRegistryTab :connections="settings.integrations?.registry?.connections" />
-    </div>
-
-    <div v-else-if="activeTab === 'credentials'" class="settings-tab-content">
-      <SettingsCredentialsTab @change="changeCredential" />
-    </div>
-
-    <div v-else-if="activeTab === 'ssh'" class="settings-tab-content">
-      <SettingsSshTab ref="sshSettingsTab" />
-    </div>
-
-    <div v-else-if="activeTab === 'telegram'" class="settings-tab-content">
-      <SettingsTelegramTab :telegram-settings="settings.integrations?.telegram" :profiles="profiles" />
-    </div>
-
-    <div v-else-if="activeTab === 'remote-access'" class="settings-tab-content">
-      <SettingsRemoteTab @open-tab="switchTab" />
-    </div>
-
-    <div v-else-if="activeTab === 'about'" class="settings-tab-content">
-      <SettingsAboutTab
-        :api="api"
-        :app-version="appVersion"
-        :repository-url="repositoryUrl"
-        :checking-update="checkingUpdate"
-        :can-check-updates="canCheckForUpdates"
-        :update-info="updateInfo"
-        :app-update="appUpdate"
-        :has-newer-version="Boolean(versionCheck?.versionsBehind)"
-        @check-updates="handleCheckForUpdates"
-        @download-update="downloadAppUpdate"
-        @restart-for-update="restartForAppUpdate"
-      />
-    </div>
-
-    <footer class="dialog__footer settings-footer">
-      <p v-if="saveError" class="save-error">{{ saveError }}</p>
-      <span class="footer-actions">
-        <button
-          type="button"
-          class="button button--ghost"
-          title="Discard unsaved settings and close. Saved host and key changes are kept."
-          @click="requestCancel"
-        >
-          Cancel settings
-        </button>
-        <button
-          type="button"
-          class="button"
-          title="Save pending settings and close. Host and key changes are saved separately."
-          :disabled="saving"
-          @click="handleSave"
-        >
-          Save settings
-        </button>
-      </span>
-    </footer>
+      <h2 class="settings-sidebar__title">Settings</h2>
+      <nav class="settings-sidebar__nav" aria-label="Settings sections">
+        <section v-for="group in tabGroups" :key="group.label" class="settings-nav-group">
+          <h3>{{ group.label }}</h3>
+          <button
+            v-for="tab in group.tabs"
+            :key="tab.id"
+            type="button"
+            class="settings-tab-btn"
+            :class="{ 'settings-tab-btn--active': activeTab === tab.id }"
+            :aria-current="activeTab === tab.id ? 'page' : undefined"
+            :title="tab.title"
+            @click="switchTab(tab.id)"
+          >
+            <SettingsSectionIcon :section="tab.id" />
+            <span>{{ tab.label }}</span>
+          </button>
+        </section>
+      </nav>
+    </aside>
+    <main class="settings-main" :inert="cancelChoiceOpen" :aria-hidden="cancelChoiceOpen">
+      <div ref="mainScrollArea" class="settings-main__inner">
+        <header class="settings-page-header">
+          <div class="settings-page-heading">
+            <h1>{{ activeSection.label }}</h1>
+            <span v-if="showSaveStatus" class="settings-save-status" role="status" aria-live="polite">{{
+              saveLabel
+            }}</span>
+          </div>
+          <p class="settings-page-description">{{ activeSection.title }}</p>
+        </header>
+        <div :key="activeTab" class="settings-page-body">
+          <div
+            v-if="
+              activeTab === 'general' ||
+              activeTab === 'terminal' ||
+              activeTab === 'agents' ||
+              activeTab === 'notifications' ||
+              activeTab === 'diagnostics'
+            "
+            class="settings-tab-content"
+          >
+            <SettingsGeneralTab
+              v-if="activeTab !== 'agents' || !mobileSession"
+              :page="activeTab"
+              :api="api"
+              :themes="THEMES"
+              :log-levels="LOG_LEVELS"
+              :hook-settings="hookSettings"
+            />
+            <section v-if="activeTab === 'agents'" class="automation-settings">
+              <div v-if="!mobileSession" class="automation-settings__heading">
+                <h2 class="settings-section-heading">Automations</h2>
+                <HelpTooltip
+                  label="Global automation pause help"
+                  text="Pause blocks new scheduled, event and manual starts across all profiles. Active runs continue. Pending events remain queued, and schedules follow Missed runs after resume."
+                />
+              </div>
+              <p>
+                Pause new scheduled, event-driven and manual starts across all profiles. Runs already in progress
+                continue.
+              </p>
+              <button
+                type="button"
+                class="button button--ghost"
+                :disabled="automationPauseBusy"
+                :aria-pressed="automationPaused"
+                :title="
+                  automationPaused
+                    ? 'Resume starts in all profiles and process queued work.'
+                    : 'Pause new starts in all profiles; active runs continue.'
+                "
+                @click="toggleAutomationPause"
+              >
+                {{ automationPaused ? "Resume automations" : "Pause automations" }}
+              </button>
+            </section>
+          </div>
+          <div v-else-if="activeTab === 'git'" class="settings-tab-content"><SettingsGitTab /></div>
+          <div v-else-if="activeTab === 'templates'" class="form settings-tab-content"><SettingsTemplatesTab /></div>
+          <section
+            v-else-if="activeTab === 'jira'"
+            class="settings-tab-content settings-tab-content--jira"
+            data-testid="jira-settings-connections"
+          >
+            <JiraInboxPane ref="sectionEditor" connections-only />
+            <SettingsJiraCommentAttribution
+              :value="liveSettings.integrations?.jira?.commentAttribution"
+              :connections="liveSettings.integrations?.jira?.connections"
+            />
+            <SettingsJiraAgentAttachments :value="liveSettings.integrations?.jira?.agentAttachments" />
+          </section>
+          <div v-else-if="activeTab === 'registry'" class="settings-tab-content">
+            <SettingsRegistryTab ref="sectionEditor" :connections="liveSettings.integrations?.registry?.connections" />
+          </div>
+          <div v-else-if="activeTab === 'credentials'" class="settings-tab-content">
+            <SettingsCredentialsTab @change="changeCredential" />
+          </div>
+          <div v-else-if="activeTab === 'ssh'" class="settings-tab-content">
+            <SettingsSshTab ref="sectionEditor" />
+          </div>
+          <div v-else-if="activeTab === 'telegram'" class="settings-tab-content">
+            <SettingsTelegramTab
+              ref="sectionEditor"
+              :telegram-settings="liveSettings.integrations?.telegram"
+              :profiles="profiles"
+            />
+          </div>
+          <div v-else-if="activeTab === 'remote-access'" class="settings-tab-content">
+            <SettingsRemoteTab />
+          </div>
+          <div v-else-if="activeTab === 'about'" class="settings-tab-content">
+            <SettingsAboutTab
+              :api="api"
+              :app-version="appVersion"
+              :repository-url="repositoryUrl"
+              :checking-update="checkingUpdate"
+              :can-check-updates="canCheckForUpdates"
+              :update-info="updateInfo"
+              :app-update="appUpdate"
+              :has-newer-version="Boolean(versionCheck?.versionsBehind)"
+              @check-updates="handleCheckForUpdates"
+              @download-update="downloadAppUpdate"
+              @restart-for-update="restartForAppUpdate"
+            />
+          </div>
+        </div>
+        <footer v-if="saveGroup.error.value" class="settings-save-error" role="alert">
+          <span>{{ saveGroup.error.value }}</span>
+          <button type="button" class="button button--ghost" @click="saveGroup.flush()">Retry</button>
+        </footer>
+      </div>
+    </main>
     <div v-if="cancelChoiceOpen" class="settings-discard-backdrop" role="presentation">
       <section
         class="settings-discard-dialog"
@@ -248,16 +163,11 @@
         aria-modal="true"
         aria-labelledby="settings-discard-title"
       >
-        <h3 id="settings-discard-title">Unsaved Settings changes</h3>
-        <p>Save these changes before leaving Settings?</p>
+        <h3 id="settings-discard-title">Some changes haven’t been saved</h3>
+        <p>{{ saveGroup.error.value }}</p>
         <div class="settings-discard-actions">
-          <button type="button" class="button button--ghost" :disabled="saving" @click="cancelChoiceOpen = false">
-            Stay
-          </button>
-          <button type="button" class="button button--ghost" :disabled="saving" @click="discardSettings">
-            Discard
-          </button>
-          <button type="button" class="button" :disabled="saving" @click="saveAndLeave">Save and leave</button>
+          <button ref="stayButton" type="button" class="button" @click="cancelChoiceOpen = false">Keep editing</button>
+          <button type="button" class="button button--ghost" @click="leaveWithoutSaving">Leave without saving</button>
         </div>
       </section>
     </div>
@@ -265,23 +175,31 @@
 </template>
 
 <script setup lang="ts">
+import CustomSelect from "../common/CustomSelect.vue";
 import HelpTooltip from "../common/HelpTooltip.vue";
-import { computed, inject, onBeforeUnmount, provide, reactive, ref, toRaw, watch } from "vue";
-import { applyAppearance, normalizePalette } from "../../app/appearance.js";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from "vue";
+import { applyAppearance, normalizePalette, readMobileAppearance, saveMobileAppearance } from "../../app/appearance.js";
 import { apiKey, appUpdateStatusKey } from "../../types/keys.js";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
   readTerminalFontSize,
   writeTerminalFontSize,
 } from "../../lib/terminal-font-size.js";
+import {
+  changedSettingsFields,
+  provideSettingsAutosave,
+  useSettingsAutosave,
+} from "../../composables/useSettingsAutosave.js";
 import { isPeerWindow } from "../../window-backend.js";
 import type { Transport } from "../../transport.js";
 import SettingsAboutTab from "./settings/SettingsAboutTab.vue";
+import SettingsSectionIcon from "./settings/SettingsSectionIcon.vue";
 import SettingsGeneralTab from "./settings/SettingsGeneralTab.vue";
 import SettingsGitTab from "./settings/SettingsGitTab.vue";
 import SettingsRegistryTab from "./settings/SettingsRegistryTab.vue";
 import SettingsCredentialsTab from "./settings/SettingsCredentialsTab.vue";
 import { useAppStore } from "../../stores/app.js";
+import { useSshStore } from "../../stores/ssh.js";
 import type { CredentialRow } from "../../../electron/shared/credential-overview.js";
 import type { RegistryConnection } from "../../../electron/shared/registry.js";
 import SettingsSshTab from "./settings/SettingsSshTab.vue";
@@ -296,17 +214,27 @@ import SettingsJiraAgentAttachments from "./settings/SettingsJiraAgentAttachment
 import { useAgentHookSettings } from "./settings/useAgentHookSettings.js";
 import { assertNever, providerFromCredentialSystem } from "../../../electron/shared/review-providers.js";
 
-const BASE_TABS = [
-  { id: "general", label: "General", title: "Theme, logging, notification timing, agent hooks." },
-  { id: "templates", label: "Tab Templates", title: "Reusable tab presets shown in the “New tab” menu." },
-  { id: "git", label: "Git", title: "Git UI options (e.g. always show all actions in the Git pane)." },
+const PREFERENCES = [
+  { id: "general", label: "Appearance", title: "Choose the app theme and color palette." },
+  { id: "terminal", label: "Terminal", title: "Font size, file links and pasted images." },
+  { id: "git", label: "Git", title: "Choose which actions appear in the Git pane." },
+  { id: "templates", label: "Tab templates", title: "Reusable tab presets shown in the “New tab” menu." },
+];
+const AGENT_ALERTS = [
+  {
+    id: "agents",
+    label: "Agents & automations",
+    title: "Set workspace isolation, agent hooks, and automation starts.",
+  },
+  { id: "notifications", label: "Notifications", title: "Choose which events send alerts and when." },
+];
+const CONNECTIONS = [
   { id: "jira", label: "Jira", title: "Manage Jira Cloud, Data Center, and API gateway connections." },
   { id: "ssh", label: "SSH", title: "SSH host/key configuration used by remote terminals." },
   {
     id: "telegram",
     label: "Telegram",
-    title:
-      "Forward strIDEterm alerts to a Telegram bot and act on them (start a task, open a PR review) by replying or pressing inline buttons. No public URL needed — long-polling.",
+    title: "Receive alerts and respond to tasks through a Telegram bot.",
   },
 ];
 // Registry connections hold a sign-in the host presents for sandboxed agents: desktop only, like Mobile.
@@ -322,10 +250,15 @@ const CREDENTIALS_TAB = {
   title: "Tokens, passwords and keys strIDEterm stores for other systems. Review and remove them.",
 };
 const ABOUT_TAB = { id: "about", label: "About", title: "Version, repository link, and update check." };
+const DIAGNOSTICS_TAB = {
+  id: "diagnostics",
+  label: "Diagnostics",
+  title: "Troubleshoot with application logs and notification metrics.",
+};
 const REMOTE_TAB = {
   id: "remote-access",
   label: "Remote access",
-  title: "Overview of the remote channels (phones, other desktops, browser sharing) with links to set them up.",
+  title: "Manage browser sharing, phone pairing and access from other desktops.",
 };
 
 const THEMES = ["dark", "light", "system"];
@@ -418,8 +351,6 @@ interface Props {
   distribution?: AppDistribution | "";
   microsoftStoreUrl?: string;
   versionCheck?: { versionsBehind: number; latestVersion: string; latestUrl: string } | null;
-  saveError?: string;
-  saveCompleted?: number;
   /** Tab to open on mount. Defaults to `"general"`. */
   initialTab?: string;
 }
@@ -434,20 +365,21 @@ const props = withDefaults(defineProps<Props>(), {
   microsoftStoreUrl: "",
   initialTab: "general",
   versionCheck: null,
-  saveError: "",
 });
 
 const emit = defineEmits<{
   cancel: [];
-  save: [settings: unknown];
 }>();
 
 const api = inject<Transport>(apiKey);
 const appUpdate = inject(appUpdateStatusKey, undefined);
-const hookSettings = reactive(useAgentHookSettings(api));
-const automationPaused = ref(props.settings?.automations?.paused === true);
+const app = useAppStore();
+const mobileSession = app.isMobileSession();
+const liveSettings = computed<SettingsObj>(() => app.payload?.appState?.settings ?? props.settings);
+const hookSettings = reactive(useAgentHookSettings(api, !mobileSession));
+const automationPaused = ref(liveSettings.value.automations?.paused === true);
 watch(
-  () => props.settings?.automations?.paused,
+  () => liveSettings.value.automations?.paused,
   (value) => {
     if (typeof value === "boolean") automationPaused.value = value;
   },
@@ -469,67 +401,106 @@ async function toggleAutomationPause() {
   }
 }
 
-// Mobile pairing/device management is Electron/desktop-only (plan §10.5) —
-// the remote-HTTP transport never implements createMobilePairingInvitation
-// (see transport.test.ts's KNOWN_DESKTOP_ONLY_METHODS), so the tab is simply
-// absent there rather than showing controls that would silently no-op —
-// same v-if-on-bridge-method precedent as WorkspaceDialog's browseDirectory.
-const TABS = computed(() => [
-  ...BASE_TABS,
-  ...(api?.saveRegistryConnection ? [REGISTRY_TAB] : []),
-  ...(api?.listCredentials ? [CREDENTIALS_TAB] : []),
-  ...(api?.createMobilePairingInvitation || api?.getPeerHostState || api?.listRemoteSessions ? [REMOTE_TAB] : []),
-  ABOUT_TAB,
-]);
-
-const activeTab = ref(props.initialTab || "general");
+const REMOTE_TERMINAL_TAB = { id: "terminal", label: "Terminal", title: "Adjust text size in remote terminals." };
+const tabGroups = computed(() =>
+  mobileSession
+    ? [
+        {
+          label: "This device",
+          tabs: [{ id: "general", label: "Appearance", title: "Choose the theme and color palette on this device." }],
+        },
+        {
+          label: "Host",
+          tabs: [
+            REMOTE_TERMINAL_TAB,
+            ...(api?.setAutomationsPaused
+              ? [{ id: "agents", label: "Automations", title: "Control automation starts on the connected desktop." }]
+              : []),
+            ABOUT_TAB,
+          ],
+        },
+      ]
+    : [
+        {
+          label: "Preferences",
+          tabs: api?.isRemote
+            ? PREFERENCES.map((tab) => (tab.id === "terminal" ? REMOTE_TERMINAL_TAB : tab))
+            : PREFERENCES,
+        },
+        { label: "Agents & alerts", tabs: AGENT_ALERTS },
+        {
+          label: "Connections",
+          tabs: [
+            ...CONNECTIONS,
+            ...(api?.saveRegistryConnection ? [REGISTRY_TAB] : []),
+            ...(api?.createMobilePairingInvitation || api?.getPeerHostState || api?.listRemoteSessions
+              ? [REMOTE_TAB]
+              : []),
+            ...(api?.listCredentials ? [CREDENTIALS_TAB] : []),
+          ],
+        },
+        { label: "Application", tabs: [DIAGNOSTICS_TAB, ABOUT_TAB] },
+      ],
+);
+const tabs = computed(() => tabGroups.value.flatMap((group) => group.tabs));
+const sectionOptions = computed(() => tabs.value.map(({ id, label }) => ({ value: id, label })));
+const activeTab = ref(tabs.value.some((tab) => tab.id === props.initialTab) ? props.initialTab : "general");
+const activeSection = computed(() => tabs.value.find((tab) => tab.id === activeTab.value)!);
+const sshStore = useSshStore();
+const nestedDialogOpen = computed(() =>
+  Boolean((app.overlay && app.overlay !== "SettingsDialog") || sshStore.authPrompt || sshStore.hostKeyWarning),
+);
 const notifications = computed(() => useNotificationStore());
-const sshSettingsTab = ref<{ requestClose?: () => Promise<boolean> } | null>(null);
-const form = reactive({
-  theme: props.settings.theme || "dark",
-  palette: normalizePalette(props.settings.palette),
-  logLevel: props.settings.logLevel || "warn",
-  externalEditor: props.settings.externalEditor || "",
-  clipboardImagePasteEnabled: props.settings.clipboardImagePasteEnabled !== false,
-  clipboardImagePasteDir: props.settings.clipboardImagePasteDir || "",
-  isolateNewWorkspaces: props.settings.isolateNewWorkspaces === true,
-  notifications: {
-    promptQuietMs: props.settings.notifications?.promptQuietMs ?? 2500,
-    agentQuietMs: props.settings.notifications?.agentQuietMs ?? 45000,
-    agentQuietFastMs: props.settings.notifications?.agentQuietFastMs ?? 25000,
-    alertCooldownMs: props.settings.notifications?.alertCooldownMs ?? 15000,
-    shellIntegration: props.settings.notifications?.shellIntegration ?? true,
-    agentHook: props.settings.notifications?.agentHook ?? true,
-    debug: props.settings.notifications?.debug ?? false,
-    agentsOnly: props.settings.notifications?.agentsOnly ?? true,
-    subagentCompletion: props.settings.notifications?.subagentCompletion ?? false,
-    autoApprovePermissions: props.settings.notifications?.autoApprovePermissions ?? false,
-  },
-  git: {
-    ui: {
-      showAllActions: props.settings.git?.ui?.showAllActions ?? false,
+const sectionEditor = ref<{ requestClose?: () => Promise<boolean> } | null>(null);
+function formFromSettings(settings: SettingsObj) {
+  return {
+    theme: settings.theme || "dark",
+    palette: normalizePalette(settings.palette),
+    ...(mobileSession ? readMobileAppearance() : {}),
+    logLevel: settings.logLevel || "warn",
+    externalEditor: settings.externalEditor || "",
+    clipboardImagePasteEnabled: settings.clipboardImagePasteEnabled !== false,
+    clipboardImagePasteDir: settings.clipboardImagePasteDir || "",
+    isolateNewWorkspaces: settings.isolateNewWorkspaces === true,
+    notifications: {
+      promptQuietMs: settings.notifications?.promptQuietMs ?? 2500,
+      agentQuietMs: settings.notifications?.agentQuietMs ?? 45000,
+      agentQuietFastMs: settings.notifications?.agentQuietFastMs ?? 25000,
+      alertCooldownMs: settings.notifications?.alertCooldownMs ?? 15000,
+      shellIntegration: settings.notifications?.shellIntegration ?? true,
+      agentHook: settings.notifications?.agentHook ?? true,
+      debug: settings.notifications?.debug ?? false,
+      agentsOnly: settings.notifications?.agentsOnly ?? true,
+      subagentCompletion: settings.notifications?.subagentCompletion ?? false,
+      autoApprovePermissions: settings.notifications?.autoApprovePermissions ?? false,
     },
-  },
-  externalPathOpener: {
-    mode:
-      props.settings.externalPathOpener?.mode === "command" || props.settings.externalPathOpener?.mode === "internal"
-        ? props.settings.externalPathOpener.mode
-        : "system",
-    command: props.settings.externalPathOpener?.command || "",
-  },
-  ssh: {
-    preferAgent: props.settings.ssh?.preferAgent ?? true,
-    agentPath: props.settings.ssh?.agentPath ?? "",
-    certExpiryWarnHours: props.settings.ssh?.certExpiryWarnHours ?? 2,
-    defaultLaunchVia: props.settings.ssh?.defaultLaunchVia || "system-ssh",
-    wslDefaultDistro: props.settings.ssh?.wslDefaultDistro || "",
-    wslSshExec: props.settings.ssh?.wslSshExec || "",
-    defaultAgentMode: props.settings.ssh?.defaultAgentMode || "auto",
-    systemSshPath: props.settings.ssh?.systemSshPath || "",
-    requireEncryptedStorage: props.settings.ssh?.requireEncryptedStorage ?? true,
-  },
-  terminalFontSize: readTerminalFontSize(props.settings, api?.isRemote) ?? DEFAULT_TERMINAL_FONT_SIZE,
-});
+    git: {
+      ui: {
+        showAllActions: settings.git?.ui?.showAllActions ?? false,
+      },
+    },
+    externalPathOpener: {
+      mode:
+        settings.externalPathOpener?.mode === "command" || settings.externalPathOpener?.mode === "internal"
+          ? settings.externalPathOpener.mode
+          : "system",
+      command: settings.externalPathOpener?.command || "",
+    },
+    ssh: {
+      preferAgent: settings.ssh?.preferAgent ?? true,
+      agentPath: settings.ssh?.agentPath ?? "",
+      certExpiryWarnHours: settings.ssh?.certExpiryWarnHours ?? 2,
+      defaultLaunchVia: settings.ssh?.defaultLaunchVia || "system-ssh",
+      wslDefaultDistro: settings.ssh?.wslDefaultDistro || "",
+      wslSshExec: settings.ssh?.wslSshExec || "",
+      defaultAgentMode: settings.ssh?.defaultAgentMode || "auto",
+      systemSshPath: settings.ssh?.systemSshPath || "",
+      requireEncryptedStorage: settings.ssh?.requireEncryptedStorage ?? true,
+    },
+    terminalFontSize: readTerminalFontSize(settings, api?.isRemote) ?? DEFAULT_TERMINAL_FONT_SIZE,
+  };
+}
+const form = reactive(formFromSettings(props.settings));
 
 // -- Version check --
 const checkingUpdate = ref(false);
@@ -604,54 +575,74 @@ async function restartForAppUpdate(): Promise<void> {
   }
 }
 const templates = reactive((Array.isArray(props.tabTemplates) ? props.tabTemplates : []).map((t) => ({ ...t })));
-const initialSnapshot = JSON.stringify({ form: toRaw(form), templates: toRaw(templates) });
 const cancelChoiceOpen = ref(false);
-const saving = ref(false);
-const leaveAfterSave = ref(false);
-watch(
-  () => props.saveError,
-  (error) => {
-    if (error) {
-      saving.value = false;
-      leaveAfterSave.value = false;
-    }
-  },
-);
-watch(
-  () => props.saveCompleted,
-  (completed) => {
-    if (!completed || !saving.value) return;
-    saving.value = false;
-    if (leaveAfterSave.value) emit("cancel");
-    leaveAfterSave.value = false;
-  },
-);
-const hasUnsavedChanges = computed(
-  () => JSON.stringify({ form: toRaw(form), templates: toRaw(templates) }) !== initialSnapshot,
-);
+const backButton = ref<HTMLButtonElement | null>(null);
+const stayButton = ref<HTMLButtonElement | null>(null);
+let confirmationOpener: HTMLElement | null = null;
+watch(cancelChoiceOpen, async (open) => {
+  if (open) confirmationOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  await nextTick();
+  if (open) stayButton.value?.focus({ preventScroll: true });
+  else if (confirmationOpener?.isConnected) confirmationOpener.focus({ preventScroll: true });
+});
+const saveGroup = provideSettingsAutosave();
+const showSaveStatus = computed(() => {
+  if (mobileSession && activeTab.value === "agents") return false;
+  if (activeTab.value === "telegram")
+    return (
+      Boolean(api?.updateTelegramPreferences) &&
+      (!app.isRemoteTransport || app.payload?.meta?.capabilities?.telegramPreferencesAutosave === true)
+    );
+  return !["credentials", "remote-access", "registry", "about"].includes(activeTab.value);
+});
+const saveLabel = computed(() => {
+  const hasConnectionEditor = ["jira", "ssh", "telegram"].includes(activeTab.value);
+  switch (saveGroup.status.value) {
+    case "idle":
+      return hasConnectionEditor ? "Preferences save automatically" : "Changes save automatically";
+    case "pending":
+    case "saving":
+      return "Saving…";
+    case "saved":
+      return hasConnectionEditor ? "Preferences saved" : "Saved";
+    case "error":
+      return "Changes not saved";
+  }
+});
 provide("settingsForm", form);
 
-// Theme and palette preview as soon as they are picked. Closing puts back what is saved: after a save that is the new
-// value (and the payload that carries it re-applies it too), after Cancel the old one.
 watch(
   () => [form.theme, form.palette] as const,
   ([theme, palette]) => applyAppearance({ theme, palette }),
 );
 onBeforeUnmount(() => {
-  const saved = useAppStore().payload?.appState?.settings;
-  applyAppearance({ theme: saved?.theme, palette: saved?.palette });
+  navigationId++;
+  window.removeEventListener("keydown", handleSettingsEscape);
+  document.removeEventListener("visibilitychange", saveOnHide);
 });
 provide("settingsTemplates", templates);
 
-async function guardSshSettings(): Promise<boolean> {
-  if (activeTab.value !== "ssh" || !sshSettingsTab.value?.requestClose) return true;
-  return sshSettingsTab.value.requestClose();
+// A second navigation gesture or an incoming dialog takes precedence over a delayed write.
+let navigationId = 0;
+async function navigate(action: () => void, leaving = false) {
+  const id = ++navigationId;
+  if (sectionEditor.value?.requestClose && !(await sectionEditor.value.requestClose())) return;
+  if (id !== navigationId || nestedDialogOpen.value) return;
+  const saved = await saveGroup.flush();
+  if (id !== navigationId || nestedDialogOpen.value) return;
+  if (saved) action();
+  else if (leaving) cancelChoiceOpen.value = true;
 }
 
 async function switchTab(tabId: string) {
-  if (tabId === activeTab.value) return;
-  if (!(await guardSshSettings())) return;
-  activeTab.value = tabId;
+  if (!tabs.value.some((tab) => tab.id === tabId)) return;
+  if (tabId === activeTab.value) {
+    navigationId++;
+    return;
+  }
+  await navigate(() => {
+    activeTab.value = tabId;
+  });
 }
 
 const CREDENTIAL_CHANGE_TABS: Partial<Record<CredentialRow["system"], string>> = {
@@ -661,8 +652,6 @@ const CREDENTIAL_CHANGE_TABS: Partial<Record<CredentialRow["system"], string>> =
   telegram: "telegram",
 };
 
-// A secret is changed where its connection is edited. Azure DevOps, GitHub and GitLab connections have no Settings tab:
-// their dialog replaces this one, so it only opens when no unsaved Settings change would be thrown away.
 async function changeCredential(row: CredentialRow) {
   const tab = CREDENTIAL_CHANGE_TABS[row.system];
   if (tab) {
@@ -671,177 +660,358 @@ async function changeCredential(row: CredentialRow) {
   }
   const provider = providerFromCredentialSystem(row.system);
   if (!provider) return;
-  // Read fresh: `hasUnsavedChanges` is a computed over toRaw() and caches the answer of its first read.
-  if (JSON.stringify({ form: toRaw(form), templates: toRaw(templates) }) !== initialSnapshot) {
-    notifications.value.pushEphemeralToast({
-      title: "Save your settings first",
-      body: "Opening the connection replaces this dialog. Save or discard the pending settings changes, then try again.",
-      durationMs: 6000,
-    });
-    return;
-  }
-  const app = useAppStore();
-  switch (provider) {
-    case "azure-devops":
-      app.openAzureConnectionDialog(row.ownerId);
-      break;
-    case "github":
-      app.openGitHubConnectionDialog(row.ownerId);
-      break;
-    case "gitlab":
-      app.openGitLabConnectionDialog(row.ownerId);
-      break;
-    default:
-      assertNever(provider, "Unhandled connection provider");
-  }
-}
-
-async function handleSave() {
-  if (saving.value) return;
-  if (!(await guardSshSettings())) return;
-  // A window attached to another desktop keeps its font size on this machine; the host refuses to take it.
-  const peerWindow = isPeerWindow();
-  if (peerWindow) {
-    const size = Math.min(32, Math.max(8, Math.round(Number(form.terminalFontSize) || DEFAULT_TERMINAL_FONT_SIZE)));
-    try {
-      await writeTerminalFontSize(size, true, undefined);
-    } catch (err) {
-      useNotificationStore().showError("Could not save the terminal font size", err);
+  await navigate(() => {
+    switch (provider) {
+      case "azure-devops":
+        app.openAzureConnectionDialog(row.ownerId);
+        break;
+      case "github":
+        app.openGitHubConnectionDialog(row.ownerId);
+        break;
+      case "gitlab":
+        app.openGitLabConnectionDialog(row.ownerId);
+        break;
+      default:
+        assertNever(provider, "Unhandled connection provider");
     }
-  }
-  saving.value = true;
-  leaveAfterSave.value = true;
-  emit("save", {
-    theme: form.theme,
-    palette: form.palette,
-    logLevel: form.logLevel,
-    externalEditor: form.externalEditor,
-    clipboardImagePasteEnabled: form.clipboardImagePasteEnabled,
-    clipboardImagePasteDir: form.clipboardImagePasteDir,
-    ...(!api?.isRemote ? { isolateNewWorkspaces: form.isolateNewWorkspaces } : {}),
-    notifications: {
-      promptQuietMs: form.notifications.promptQuietMs,
-      agentQuietMs: form.notifications.agentQuietMs,
-      agentQuietFastMs: form.notifications.agentQuietFastMs,
-      alertCooldownMs: form.notifications.alertCooldownMs,
-      shellIntegration: form.notifications.shellIntegration,
-      agentHook: form.notifications.agentHook,
-      debug: form.notifications.debug,
-      agentsOnly: form.notifications.agentsOnly,
-      subagentCompletion: form.notifications.subagentCompletion,
-      autoApprovePermissions: form.notifications.autoApprovePermissions,
-    },
-    tabTemplates: templates.filter((t) => t.title || t.command).map((t) => ({ ...toRaw(t) })),
-    git: { ui: { showAllActions: form.git.ui.showAllActions } },
-    externalPathOpener: {
-      mode: form.externalPathOpener.mode,
-      command: form.externalPathOpener.command,
-    },
-    ssh: {
-      preferAgent: form.ssh.preferAgent,
-      agentPath: form.ssh.agentPath,
-      certExpiryWarnHours: form.ssh.certExpiryWarnHours,
-      defaultLaunchVia: form.ssh.defaultLaunchVia,
-      wslDefaultDistro: form.ssh.wslDefaultDistro,
-      wslSshExec: form.ssh.wslSshExec,
-      defaultAgentMode: form.ssh.defaultAgentMode,
-      systemSshPath: form.ssh.systemSshPath,
-      requireEncryptedStorage: form.ssh.requireEncryptedStorage,
-    },
-    ...(peerWindow
-      ? {}
-      : api?.isRemote
-        ? { terminalFontSizeRemote: Number(form.terminalFontSize) || 13 }
-        : { terminalFontSizeLocal: Number(form.terminalFontSize) || 13 }),
   });
 }
 
+// The runtime merges these branches per key. Send only fields edited in this window so an
+// unrelated preference or a change from another client survives the autosave.
+function readPreferences() {
+  return {
+    ...form,
+    tabTemplates: templates.filter((item) => item.title || item.command),
+  };
+}
+const preferences = useSettingsAutosave(
+  readPreferences,
+  async (next, previous) => {
+    const patch: Record<string, unknown> = changedSettingsFields(next, previous);
+    if ("externalPathOpener" in patch) {
+      patch.externalPathOpener = changedSettingsFields(next.externalPathOpener, previous.externalPathOpener);
+    }
+    if ("tabTemplates" in patch) {
+      // The runtime rebases this editor's per-template changes onto the latest
+      // list; a full stale snapshot would erase rows another window just added.
+      patch.tabTemplatesBase = previous.tabTemplates;
+    }
+    if (mobileSession && ("theme" in patch || "palette" in patch)) {
+      saveMobileAppearance("theme" in patch ? next.theme : undefined, "palette" in patch ? next.palette : undefined);
+      delete patch.theme;
+      delete patch.palette;
+    }
+    if ("notifications" in patch) {
+      const notifications = changedSettingsFields(next.notifications, previous.notifications);
+      if (api?.isRemote) delete notifications.autoApprovePermissions;
+      patch.notifications = notifications;
+    }
+    if ("ssh" in patch) {
+      const ssh = changedSettingsFields(next.ssh, previous.ssh);
+      if ("wslSshExec" in ssh && !next.ssh.wslSshExec.trim()) ssh.wslSshExec = "ssh";
+      patch.ssh = ssh;
+    }
+    if (api?.isRemote) delete patch.isolateNewWorkspaces;
+    if ("terminalFontSize" in patch) {
+      delete patch.terminalFontSize;
+      if (isPeerWindow()) await writeTerminalFontSize(next.terminalFontSize, true, undefined);
+      else patch[api?.isRemote ? "terminalFontSizeRemote" : "terminalFontSizeLocal"] = next.terminalFontSize;
+    }
+    if (Object.keys(patch).length) await app.persistSettings(patch);
+  },
+  {
+    validate(next) {
+      if (!Number.isInteger(next.terminalFontSize) || next.terminalFontSize < 8 || next.terminalFontSize > 32)
+        return "Enter a terminal font size from 8 to 32 px.";
+      const { promptQuietMs, agentQuietMs, agentQuietFastMs, alertCooldownMs } = next.notifications;
+      if (
+        [promptQuietMs, agentQuietMs, agentQuietFastMs, alertCooldownMs].some(
+          (value) => !Number.isInteger(value) || value < 0,
+        )
+      )
+        return "Enter a whole number of milliseconds, zero or greater, for each notification timer.";
+    },
+  },
+);
+saveGroup.register(preferences);
+
+watch(
+  () => app.payload?.appState?.settings,
+  (settings) => {
+    if (settings) preferences.adopt(() => Object.assign(form, formFromSettings(settings)));
+  },
+);
+watch(
+  () => app.payload?.appState?.tabTemplates,
+  (saved) => {
+    if (!saved) return;
+    preferences.adopt(() => {
+      // A just-added blank row is local until the user enters a title or a command.
+      const blankRows = templates.filter((item) => !item.title && !item.command);
+      templates.splice(0, templates.length, ...saved.map((item) => ({ ...item })), ...blankRows);
+    });
+  },
+);
+watch(
+  () => preferences.status.value,
+  (status) => {
+    if (status !== "saved") return;
+    preferences.adopt(() => {
+      const settings = app.payload?.appState?.settings;
+      if (settings) Object.assign(form, formFromSettings(settings));
+      const saved = app.payload?.appState?.tabTemplates;
+      if (Array.isArray(saved)) {
+        const blankRows = templates.filter((item) => !item.title && !item.command);
+        templates.splice(0, templates.length, ...saved.map((item) => ({ ...item })), ...blankRows);
+      }
+    });
+  },
+);
+watch(
+  () => form.notifications.agentHook,
+  (enabled) => {
+    // Turning the listener off also disarms auto-approval at the host. Reflect that immediately.
+    if (!enabled) form.notifications.autoApprovePermissions = false;
+  },
+  { flush: "sync" },
+);
+
 async function requestCancel() {
-  if (saving.value) return;
-  if (!(await guardSshSettings())) return;
-  if (hasUnsavedChanges.value) cancelChoiceOpen.value = true;
-  else emit("cancel");
+  await navigate(() => emit("cancel"), true);
 }
 
 async function requestClose() {
   await requestCancel();
 }
 
-function discardSettings() {
-  if (saving.value) return;
-  cancelChoiceOpen.value = false;
-  emit("cancel");
+function handleSettingsEscape(event: KeyboardEvent) {
+  if (event.key !== "Escape" || event.defaultPrevented || app.overlay !== "SettingsDialog") return;
+  if (nestedDialogOpen.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (cancelChoiceOpen.value) {
+    cancelChoiceOpen.value = false;
+    return;
+  }
+  void requestClose();
 }
+function saveOnHide() {
+  if (document.visibilityState === "hidden" && saveGroup.status.value === "pending") void saveGroup.flush();
+}
+const mainScrollArea = ref<HTMLElement | null>(null);
+const keyboardViewportTop = ref(0);
+let keyboardResize: ResizeObserver | undefined;
+function updateKeyboardViewportTop() {
+  // WKWebView pans the document to the focused input even after the host has made room for the keyboard.
+  keyboardViewportTop.value = Math.max(0, window.visualViewport?.pageTop ?? window.scrollY);
+}
+onMounted(() => {
+  const area = mainScrollArea.value;
+  if (area && document.documentElement.classList.contains("native-keyboard-viewport")) {
+    updateKeyboardViewportTop();
+    window.visualViewport?.addEventListener("scroll", updateKeyboardViewportTop);
+    window.visualViewport?.addEventListener("resize", updateKeyboardViewportTop);
+    window.addEventListener("scroll", updateKeyboardViewportTop);
+    // The native keyboard changes the scroll area after the WebView has already focused the field.
+    keyboardResize = new ResizeObserver(() => {
+      const field = document.activeElement;
+      if (
+        field instanceof HTMLElement &&
+        area.contains(field) &&
+        field.matches("input, textarea, [contenteditable=true]")
+      ) {
+        field.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    keyboardResize.observe(area);
+  }
+  window.addEventListener("keydown", handleSettingsEscape);
+  document.addEventListener("visibilitychange", saveOnHide);
+  if (!nestedDialogOpen.value) backButton.value?.focus({ preventScroll: true });
+});
+onBeforeUnmount(() => {
+  keyboardResize?.disconnect();
+  window.visualViewport?.removeEventListener("scroll", updateKeyboardViewportTop);
+  window.visualViewport?.removeEventListener("resize", updateKeyboardViewportTop);
+  window.removeEventListener("scroll", updateKeyboardViewportTop);
+});
 
-function saveAndLeave() {
-  cancelChoiceOpen.value = false;
-  leaveAfterSave.value = true;
-  handleSave();
+function leaveWithoutSaving() {
+  const saved = liveSettings.value;
+  applyAppearance({ theme: saved.theme, palette: saved.palette, ...(mobileSession ? readMobileAppearance() : {}) });
+  emit("cancel");
 }
 defineExpose({ requestClose });
 </script>
 
 <style scoped>
-/* Tracks the window like the Remote Access dialog (90e01240): 620px was a postage stamp on a wide
-   screen. The clamp keeps the old size in a small window, and the overlay still caps it. */
 .settings-dialog {
-  width: min(100%, clamp(620px, 60vw, 1100px));
-  height: min(900px, calc(100dvh - 40px));
+  position: relative;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: clamp(190px, var(--sidebar-width), 300px) minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-pane);
+  color: var(--text);
+}
+.settings-sidebar {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px 12px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--base-fill);
 }
-.settings-tab-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 12px 0 16px;
-  padding: 4px;
-  border-radius: 6px;
-  background: rgba(var(--tint), 0.04);
-}
-.settings-tab-btn {
-  flex: 1 1 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 9px;
-  border: none;
+.settings-sidebar__back {
+  align-self: flex-start;
+  margin: 0 0 18px;
+  padding: 6px 8px;
+  border: 0;
   border-radius: 4px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background 0.12s,
-    color 0.12s;
   background: transparent;
   color: var(--muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.settings-tab-btn__icon {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.settings-sidebar__back:hover {
+  background: rgba(var(--tint), 0.08);
+  color: var(--text);
+}
+.settings-sidebar__title {
+  margin: 0 8px 20px;
+  font-size: 21px;
+  line-height: 1.2;
+}
+.settings-sidebar__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-nav-group h3 {
+  margin: 0 8px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.settings-tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-tab-btn:hover {
+  background: rgba(var(--tint), 0.07);
+  color: var(--text);
 }
 .settings-tab-btn--active {
-  background: var(--accent);
-  color: var(--on-accent);
+  box-shadow: inset 3px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font-weight: 600;
 }
-.settings-tab-content {
+.settings-mobile-picker {
+  display: none;
+}
+.settings-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-main__inner {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 28px clamp(18px, 5vw, 72px) 18px;
+  overflow: hidden;
+}
+.settings-page-header,
+.settings-page-body,
+.settings-save-error {
+  width: min(100%, 860px);
+  margin-right: auto;
+  margin-left: auto;
+}
+.settings-page-header {
+  flex: none;
+  margin-bottom: 18px;
+}
+.settings-page-header h1 {
+  margin: 4px 0;
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.settings-page-body :deep(.settings-section-heading) {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+.automation-settings__heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.automation-settings p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-page-body :deep(select) {
+  font-family: inherit;
+}
+.settings-page-body :deep(label > span) {
+  color: inherit;
+  font-size: 13px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.settings-page-body :deep(:is(code, kbd, samp, pre, .settings-code)) {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.settings-page-description {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-page-body {
+  min-height: 0;
   flex: 1;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding-bottom: 4px;
-  padding-right: 4px;
+  padding: 0 4px 12px 0;
+}
+.settings-tab-content {
+  padding-bottom: 8px;
 }
 .settings-tab-content--jira {
-  display: block;
+  display: grid;
+  gap: 14px;
 }
 .settings-tab-content--jira :deep(.workspace-pane__body.workspace-pane__body--git.jira-inbox--connections-only) {
   display: block;
@@ -850,28 +1020,28 @@ defineExpose({ requestClose });
   overflow: visible;
   padding: 0;
 }
-.settings-footer {
-  flex-shrink: 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  margin-top: auto;
-  flex-wrap: wrap;
-}
-.footer-actions {
+.settings-page-heading,
+.settings-save-error {
   display: flex;
-  gap: 6px;
-  margin-left: auto;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
 }
-.save-error {
+.settings-save-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+.settings-save-error {
+  margin-top: 8px;
+  padding: 8px 0;
   color: var(--danger);
   font-size: 13px;
-  width: 100%;
-  margin-bottom: 4px;
 }
 .settings-discard-backdrop {
   position: absolute;
   inset: 0;
-  z-index: 20;
+  z-index: 30;
   display: grid;
   place-items: center;
   padding: 16px;
@@ -896,5 +1066,88 @@ defineExpose({ requestClose });
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+body.platform-darwin .settings-sidebar {
+  padding-top: 40px;
+}
+.settings-sidebar__back,
+.settings-sidebar__nav,
+.settings-mobile-picker {
+  -webkit-app-region: no-drag;
+}
+.settings-sidebar,
+.settings-page-header {
+  -webkit-app-region: drag;
+}
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 780px) {
+  .settings-tab-btn {
+    min-height: 32px;
+    padding-block: 5px;
+  }
+}
+@media (max-width: 768px), (max-height: 500px) {
+  .settings-dialog {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-sidebar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-sidebar__back {
+    margin: 0;
+    align-self: center;
+    font-size: 13px;
+  }
+  .settings-sidebar__title,
+  .settings-sidebar__nav {
+    display: none;
+  }
+  .settings-mobile-picker {
+    display: block;
+    min-width: 0;
+    width: min(45%, 220px);
+  }
+  .settings-main__inner {
+    padding: 16px 14px 12px;
+  }
+  .settings-page-header {
+    margin-bottom: 14px;
+  }
+  body.platform-win32 .settings-sidebar,
+  body.platform-linux .settings-sidebar {
+    padding-top: 36px;
+  }
+}
+html.native-keyboard-viewport .settings-dialog {
+  top: min(var(--settings-viewport-top, 0px), var(--strideterm-keyboard-bottom, 0px));
+  margin-bottom: var(--strideterm-keyboard-bottom, 0px);
+}
+/* In a landscape WebView the keyboard can leave room for just a few lines.
+   The heading and fields must share one scroll area for the input to stay reachable. */
+html.native-keyboard-viewport .settings-main__inner {
+  overflow-y: auto;
+  scroll-padding-block: 12px;
+}
+html.native-keyboard-viewport .settings-page-body {
+  flex: none;
+  overflow: visible;
+}
+@media (pointer: coarse) {
+  .settings-sidebar__back,
+  .settings-mobile-picker :deep(.custom-select__button) {
+    min-height: 44px;
+  }
+  .settings-page-body :deep(input[type="number"]),
+  .settings-page-body :deep(input[type="text"]),
+  .settings-page-body :deep(textarea) {
+    font-size: 16px;
+  }
 }
 </style>

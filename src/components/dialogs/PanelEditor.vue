@@ -212,7 +212,6 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  tabTemplates: () => [],
   heading: "Terminal tabs",
   allowSsh: false,
 });
@@ -272,7 +271,7 @@ function addSshPanel(host: SshHostEntry) {
 const appStore = useAppStore();
 const platform = computed(() => String(appStore.payload?.meta?.platform || ""));
 const resolvedTemplates = computed(() =>
-  (Array.isArray(props.tabTemplates) && props.tabTemplates.length ? props.tabTemplates : DEFAULT_TAB_TEMPLATES).filter(
+  (props.tabTemplates ?? DEFAULT_TAB_TEMPLATES).filter(
     (tmpl) => !Array.isArray(tmpl.platforms) || !platform.value || tmpl.platforms.includes(platform.value),
   ),
 );

@@ -52,6 +52,7 @@ function mountTab({
 }) {
   return mount(SettingsGeneralTab, {
     props: {
+      page: "agents",
       api: { isRemote, queryApprovalAuditLog: vi.fn().mockResolvedValue({ entries: [], total: 0 }) },
       themes: ["dark", "light"],
       logLevels: ["info", "debug"],

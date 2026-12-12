@@ -13,7 +13,7 @@
               <button
                 type="button"
                 class="welcome-screen__link"
-                title="Open the Settings dialog — theme, notifications, agent hooks, SSH, tab templates, and more."
+                title="Open Settings to configure your theme, notifications and agent hooks."
                 @click="$emit('open-settings')"
               >
                 Settings ⚙
@@ -47,7 +47,7 @@
         <button
           type="button"
           class="button button--ghost"
-          title="Open the Settings dialog to configure theme, notifications, agent hooks, SSH defaults, and tab templates before creating a workspace."
+          title="Configure your preferences before creating a workspace."
           @click="$emit('open-settings')"
         >
           ⚙ Open Settings

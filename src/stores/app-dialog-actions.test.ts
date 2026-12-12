@@ -392,18 +392,19 @@ describe("createDialogActions.openRemoteAccessDialog", () => {
     actions.openRemoteAccessDialog({ mode: "mobile", mobileView: "phones" });
     expect(names(actions)).toEqual(["SettingsDialog", "RemoteAccessDialog"]);
   });
-  it("a Settings save result lands on Settings even when a layer was opened before the save resolved", async () => {
+  it("a Settings autosave adopts its payload without changing a layer opened while it was saving", async () => {
     let finish!: (payload: AnyApi) => void;
     const ctx = makeCtx({ appState: {} });
     ctx.getApi = () => ({ updateSettings: () => new Promise((resolve) => (finish = resolve)) });
     const actions = createDialogActions(ctx);
     actions.openSettingsDialog();
-    const saving = (ctx.overlayProps.value.onSave as (patch: AnyApi) => Promise<void>)({ theme: "dark" });
+    const saving = actions.persistSettings({ theme: "dark" });
     actions.openRemoteAccessDialog({ mode: "lan" });
-    finish({ appState: {} });
+    finish({ appState: { settings: { theme: "dark" } } });
     await saving;
     const [settings, layer] = actions.dialogLayers.value;
-    expect(settings!.props.saveCompleted).toEqual(expect.any(Number));
+    expect(ctx.payload.value.appState.settings.theme).toBe("dark");
+    expect(settings!.name).toBe("SettingsDialog");
     expect(layer!.props).not.toHaveProperty("saveCompleted");
     expect(ctx.overlayProps.value).not.toHaveProperty("saveCompleted");
   });

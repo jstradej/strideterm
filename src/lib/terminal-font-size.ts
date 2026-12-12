@@ -1,4 +1,4 @@
-import { isPeerWindow, setWindowBackend, windowBackend } from "../window-backend.js";
+import { setWindowBackend, windowBackend } from "../window-backend.js";
 
 export const DEFAULT_TERMINAL_FONT_SIZE = 13;
 
@@ -32,10 +32,14 @@ export async function writeTerminalFontSize(
   isRemote: boolean | undefined,
   updateSettings: ((settings: Record<string, unknown>) => unknown) | undefined,
 ): Promise<void> {
-  if (isPeerWindow()) {
-    setWindowBackend({ ...windowBackend.value, terminalFontSize: size } as typeof windowBackend.value);
+  const backend = windowBackend.value;
+  if (backend.kind === "peer") {
     const preload = (window as unknown as { strideterm?: PeerFontSizeApi }).strideterm;
     if (preload?.setPeerWindowFontSize) await preload.setPeerWindowFontSize(size);
+    const current = windowBackend.value;
+    if (current.kind === "peer" && current.clientId === backend.clientId) {
+      setWindowBackend({ ...current, terminalFontSize: size });
+    }
     return;
   }
   await updateSettings?.({ [terminalFontSizeKey(isRemote)]: size });

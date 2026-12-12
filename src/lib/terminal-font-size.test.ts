@@ -84,6 +84,7 @@ describe("terminal font size per window kind", () => {
         setPeerWindowFontSize: vi.fn().mockRejectedValue(new Error("refused")),
       };
       await expect(writeTerminalFontSize(12, true, undefined)).rejects.toThrow("refused");
+      expect(readTerminalFontSize(settings, true)).toBe(15);
     });
   });
 });

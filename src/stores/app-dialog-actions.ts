@@ -312,16 +312,6 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     syncDialogTop();
   }
 
-  function updateDialogPropsById(layerId: number, patch: Record<string, unknown>): void {
-    const index = dialogLayers.value.findIndex((layer) => layer.id === layerId);
-    if (index < 0) return;
-    const layer = dialogLayers.value[index]!;
-    const next = [...dialogLayers.value];
-    next[index] = { ...layer, props: { ...layer.props, ...patch } };
-    dialogLayers.value = next;
-    if (index === next.length - 1) syncDialogTop();
-  }
-
   // A follow-up the user is waiting on failed: show it (which also logs it)
   // instead of leaving it in the DevTools console where nobody looks.
   async function reportFailure(title: string, err: unknown): Promise<void> {
@@ -675,7 +665,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       openGroupDialog({ group: workspace });
       return;
     }
-    const tabTemplates = ctx.payload.value?.appState?.tabTemplates || [];
+    const tabTemplates = ctx.payload.value?.appState?.tabTemplates;
     openDialog("WorkspaceDialog", {
       workspace,
       tabTemplates,
@@ -823,6 +813,11 @@ export function createDialogActions(ctx: DialogActionsCtx) {
 
   // --- Settings / help / profiles / azure connection dialogs -------------
 
+  async function persistSettings(patch: Record<string, unknown>): Promise<void> {
+    const payload = await (ctx.getApi() as CallableTransport).updateSettings(patch);
+    ctx.adoptPayload(payload as StatePayload);
+  }
+
   function openSettingsDialog(
     opts: { initialTab?: string; initialMobileView?: "overview" | "phones" | "account" } = {},
   ): void {
@@ -834,7 +829,6 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       openRemoteAccessDialog({ focusSessions: true });
       return;
     }
-    let settingsLayerId = -1;
     openDialog("SettingsDialog", {
       settings: ctx.payload.value?.appState?.settings || {},
       tabTemplates: ctx.payload.value?.appState?.tabTemplates || [],
@@ -846,20 +840,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       versionCheck: (ctx.payload.value as AnyApi)?.meta?.versionCheck || null,
       initialTab: opts.initialTab || "general",
       onCancel: closeDialog,
-      onSave: async (patch: AnyApi) => {
-        updateDialogPropsById(settingsLayerId, { saveError: "" });
-        try {
-          const plain = JSON.parse(JSON.stringify(patch)) as AnyApi;
-          ctx.adoptPayload((await (ctx.getApi() as CallableTransport).updateSettings(plain)) as StatePayload);
-          updateDialogPropsById(settingsLayerId, { saveError: "", saveCompleted: Date.now() });
-        } catch (err) {
-          updateDialogPropsById(settingsLayerId, {
-            saveError: (err as Error).message || "Failed to save settings",
-          });
-        }
-      },
     });
-    settingsLayerId = dialogLayers.value.at(-1)?.id ?? -1;
   }
 
   function openHelpDialog(): void {
@@ -1268,7 +1249,6 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openDialog("WorkspaceDialog", {
       workspace: taskDraft,
       creating: true,
-      tabTemplates: [],
       onCancel: closeDialog,
       onSubmit: async (draft: AnyApi) => {
         try {
@@ -1594,6 +1574,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openNewWorkspaceFlow,
     openPluginWorkspaceDialog,
     openSettingsDialog,
+    persistSettings,
     openHelpDialog,
     openRemoteAccessDialog,
     openProfilesDialog,

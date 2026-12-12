@@ -12,10 +12,17 @@ beforeEach(() => setActivePinia(createPinia()));
 async function mountDialog(
   settings: AnySettings = {},
   apiOverrides: AnySettings = {},
-  options: { initialTab?: string; mountGitTab?: boolean } = {},
+  options: {
+    initialTab?: string;
+    mountGitTab?: boolean;
+    mountTemplatesTab?: boolean;
+    tabTemplates?: Array<Record<string, unknown>>;
+    persistSettings?: (patch: AnySettings) => Promise<void>;
+  } = {},
 ) {
+  vi.spyOn(useAppStore(), "persistSettings").mockImplementation(options.persistSettings ?? (async () => {}));
   const wrapper = mount(SettingsDialog, {
-    props: { settings, initialTab: options.initialTab },
+    props: { settings, initialTab: options.initialTab, tabTemplates: options.tabTemplates },
     global: {
       provide: {
         [apiKey]: {
@@ -27,7 +34,7 @@ async function mountDialog(
       stubs: {
         SettingsHookProviderSection: true,
         CustomSelect: true,
-        SettingsTemplatesTab: true,
+        SettingsTemplatesTab: options.mountTemplatesTab ? false : true,
         SettingsGitTab: options.mountGitTab ? false : true,
         SettingsSshTab: true,
         SettingsTelegramTab: true,
@@ -40,6 +47,14 @@ async function mountDialog(
   return wrapper;
 }
 
+function mountNotificationSettings(settings: AnySettings) {
+  return mountDialog(settings, {}, { initialTab: "notifications" });
+}
+
+function mountAgentSettings(settings: AnySettings, api: AnySettings = {}) {
+  return mountDialog(settings, api, { initialTab: "agents" });
+}
+
 function findAgentsOnlyCheckbox(wrapper: VueWrapper) {
   const labels = wrapper.findAll("label.settings-check__row");
   const target = labels.find((label) => label.text().includes("Notify only from AI agents"));
@@ -47,83 +62,64 @@ function findAgentsOnlyCheckbox(wrapper: VueWrapper) {
   return target.find('input[type="checkbox"]');
 }
 
-function clickSave(wrapper: VueWrapper) {
-  const saveBtn = wrapper.findAll("button").find((b) => b.text() === "Save settings");
-  if (!saveBtn) throw new Error("Save button not found");
-  return saveBtn.trigger("click");
+function persistMock() {
+  return vi.mocked(useAppStore().persistSettings);
 }
-
-function lastSavedNotifications(wrapper: VueWrapper): Record<string, unknown> {
-  const events = wrapper.emitted("save") || [];
-  const last = events.at(-1)?.[0] as { notifications?: Record<string, unknown> } | undefined;
-  if (!last) throw new Error("No save event emitted");
-  return last.notifications ?? {};
+async function waitForSave() {
+  await vi.waitFor(() => expect(persistMock()).toHaveBeenCalled());
+  await flushPromises();
+}
+function lastSavedPayload() {
+  return persistMock().mock.lastCall![0];
+}
+function lastSavedNotifications() {
+  return lastSavedPayload().notifications as Record<string, unknown>;
 }
 
 describe("SettingsDialog — notifications.agentsOnly", () => {
   test("checkbox reflects initial value true", async () => {
-    const wrapper = await mountDialog({ notifications: { agentsOnly: true } });
+    const wrapper = await mountNotificationSettings({ notifications: { agentsOnly: true } });
     const checkbox = findAgentsOnlyCheckbox(wrapper);
     expect((checkbox.element as HTMLInputElement).checked).toBe(true);
   });
 
   test("checkbox reflects initial value false", async () => {
-    const wrapper = await mountDialog({ notifications: { agentsOnly: false } });
+    const wrapper = await mountNotificationSettings({ notifications: { agentsOnly: false } });
     const checkbox = findAgentsOnlyCheckbox(wrapper);
     expect((checkbox.element as HTMLInputElement).checked).toBe(false);
   });
 
   test("checkbox defaults to checked when settings omit agentsOnly", async () => {
-    const wrapper = await mountDialog({ notifications: {} });
+    const wrapper = await mountNotificationSettings({ notifications: {} });
     const checkbox = findAgentsOnlyCheckbox(wrapper);
     expect((checkbox.element as HTMLInputElement).checked).toBe(true);
   });
 
-  test("Save emits agentsOnly=true when the box stays checked", async () => {
-    const wrapper = await mountDialog({ notifications: { agentsOnly: true } });
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).agentsOnly).toBe(true);
-  });
-
-  test("Save emits agentsOnly=false when the box starts unchecked", async () => {
-    const wrapper = await mountDialog({ notifications: { agentsOnly: false } });
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).agentsOnly).toBe(false);
-  });
-
-  test("toggling the checkbox round-trips through Save (false -> true)", async () => {
-    const wrapper = await mountDialog({ notifications: { agentsOnly: false } });
+  test("toggling the checkbox round-trips through autosave (false -> true)", async () => {
+    const wrapper = await mountNotificationSettings({ notifications: { agentsOnly: false } });
     const checkbox = findAgentsOnlyCheckbox(wrapper);
     await checkbox.setValue(true);
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).agentsOnly).toBe(true);
+    await waitForSave();
+    expect(lastSavedNotifications().agentsOnly).toBe(true);
   });
 
-  test("toggling the checkbox round-trips through Save (true -> false)", async () => {
-    const wrapper = await mountDialog({ notifications: { agentsOnly: true } });
+  test("toggling the checkbox round-trips through autosave (true -> false)", async () => {
+    const wrapper = await mountNotificationSettings({ notifications: { agentsOnly: true } });
     const checkbox = findAgentsOnlyCheckbox(wrapper);
     await checkbox.setValue(false);
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).agentsOnly).toBe(false);
+    await waitForSave();
+    expect(lastSavedNotifications().agentsOnly).toBe(false);
   });
 
-  test("Save preserves other notification fields alongside agentsOnly", async () => {
-    const wrapper = await mountDialog({
-      notifications: {
-        agentsOnly: false,
-        promptQuietMs: 1234,
-        agentHook: true,
-        shellIntegration: false,
-      },
-    });
-    await clickSave(wrapper);
-    const notifications = lastSavedNotifications(wrapper);
-    expect(notifications).toMatchObject({
-      agentsOnly: false,
-      promptQuietMs: 1234,
-      agentHook: true,
-      shellIntegration: false,
-    });
+  test("sends only the changed preference so other clients keep their notification choices", async () => {
+    const wrapper = await mountDialog(
+      { notifications: { promptQuietMs: 1200, agentsOnly: true } },
+      {},
+      { initialTab: "notifications" },
+    );
+    await findAgentsOnlyCheckbox(wrapper).setValue(false);
+    await waitForSave();
+    expect(lastSavedPayload()).toEqual({ notifications: { agentsOnly: false } });
   });
 });
 
@@ -136,34 +132,210 @@ describe("SettingsDialog — Git preferences", () => {
     );
     const checkbox = wrapper.find('input[type="checkbox"]');
     expect((checkbox.element as HTMLInputElement).checked).toBe(true);
-    await clickSave(wrapper);
+    await checkbox.setValue(false);
+    await waitForSave();
 
-    const git = lastSavedPayload(wrapper).git as { ui: { showAllActions: boolean } };
-    expect(git.ui).toEqual({ showAllActions: true });
+    const git = lastSavedPayload().git as { ui: { showAllActions: boolean } };
+    expect(git.ui).toEqual({ showAllActions: false });
+  });
+});
+
+describe("SettingsDialog — concurrent preference edits", () => {
+  test("writes only the changed path-opener field after a concurrent settings snapshot", async () => {
+    const wrapper = await mountDialog(
+      { externalPathOpener: { mode: "command", command: "" } },
+      { isRemote: false },
+      { initialTab: "terminal" },
+    );
+    const command = wrapper.get(".path-opener-command input");
+    await command.setValue("nvim ${path}");
+
+    useAppStore().payload = {
+      appState: { settings: { externalPathOpener: { mode: "internal", command: "" } } },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any;
+    await flushPromises();
+    await waitForSave();
+
+    expect(lastSavedPayload().externalPathOpener).toEqual({ command: "nvim ${path}" });
+  });
+
+  test("sends an acknowledged template base so the backend can preserve concurrent edits", async () => {
+    const base = [
+      { id: "one", title: "One", command: "one", icon: "1" },
+      { id: "two", title: "Two", command: "two", icon: "2" },
+    ];
+    const remote = [
+      { ...base[0], icon: "remote" },
+      base[1],
+      { id: "three", title: "Three remote", command: "three", icon: "3" },
+    ];
+    const canonical = [{ ...remote[0], title: "One local" }, ...remote.slice(1)];
+    const wrapper = await mountDialog(
+      {},
+      {},
+      {
+        initialTab: "templates",
+        mountTemplatesTab: true,
+        tabTemplates: base,
+        persistSettings: async () => {
+          useAppStore().payload = {
+            appState: { settings: {}, tabTemplates: canonical },
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          } as any;
+        },
+      },
+    );
+    await wrapper.get('input[placeholder="Title"]').setValue("One local");
+    useAppStore().payload = {
+      appState: { settings: {}, tabTemplates: remote },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any;
+    await flushPromises();
+    await waitForSave();
+
+    expect(lastSavedPayload().tabTemplates).toMatchObject([{ id: "one", title: "One local" }, base[1]]);
+    expect(lastSavedPayload().tabTemplatesBase).toEqual(base);
+    expect(wrapper.findAll(".template-row")).toHaveLength(3);
+    expect((wrapper.findAll('input[placeholder="Title"]')[0].element as HTMLInputElement).value).toBe("One local");
+    expect(wrapper.findAll(".template-icon")[0].text()).toBe("remote");
+    wrapper.unmount();
+  });
+
+  test("keeps a second edit and adopts the merged snapshot after the first write finishes", async () => {
+    const base = [
+      { id: "one", title: "One", command: "one", icon: "1" },
+      { id: "two", title: "Two", command: "two", icon: "2" },
+    ];
+    const mergedFirst = [
+      { ...base[0], title: "One local" },
+      base[1],
+      { id: "three", title: "Three remote", command: "three", icon: "3" },
+    ];
+    const mergedSecond = [{ ...mergedFirst[0], command: "one second edit" }, ...mergedFirst.slice(1)];
+    let finishFirst!: () => void;
+    const firstWrite = new Promise<void>((resolve) => (finishFirst = resolve));
+    let calls = 0;
+    const persistSettings = vi.fn(async () => {
+      calls++;
+      if (calls === 1) await firstWrite;
+      useAppStore().payload = {
+        appState: { settings: {}, tabTemplates: calls === 1 ? mergedFirst : mergedSecond },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any;
+    });
+    const wrapper = await mountDialog(
+      {},
+      {},
+      {
+        initialTab: "templates",
+        mountTemplatesTab: true,
+        tabTemplates: base,
+        persistSettings,
+      },
+    );
+    await wrapper.get('input[placeholder="Title"]').setValue("One local");
+    await vi.waitFor(() => expect(persistMock()).toHaveBeenCalledTimes(1));
+    await wrapper.get('input[placeholder="Command"]').setValue("one second edit");
+    finishFirst();
+    await vi.waitFor(() => expect(persistMock()).toHaveBeenCalledTimes(2));
+    await flushPromises();
+
+    expect(wrapper.findAll(".template-row")).toHaveLength(3);
+    expect((wrapper.findAll('input[placeholder="Title"]')[0].element as HTMLInputElement).value).toBe("One local");
+    expect((wrapper.findAll('input[placeholder="Command"]')[0].element as HTMLInputElement).value).toBe(
+      "one second edit",
+    );
+    expect(wrapper.findAll(".template-icon")[0].text()).toBe("1");
+    wrapper.unmount();
   });
 });
 
 describe("SettingsDialog — section navigation", () => {
-  test("keeps tab labels accessible alongside decorative icons", async () => {
-    const wrapper = await mountDialog({}, { isRemote: false, listRemoteSessions: vi.fn(async () => []) });
-    const tabs = wrapper.findAll(".settings-tab-btn");
-    expect(tabs.map((tab) => tab.text().trim())).toEqual([
-      "General",
-      "Tab Templates",
-      "Git",
-      "Jira",
-      "SSH",
-      "Telegram",
-      "Remote access",
+  test("a section selected during a slow write supersedes an earlier Back action", async () => {
+    let acknowledge!: () => void;
+    const wrapper = await mountDialog(
+      { palette: "forest" },
+      {},
+      {
+        persistSettings: () =>
+          new Promise<void>((done) => {
+            acknowledge = done;
+          }),
+      },
+    );
+    await wrapper.get('[data-palette-option="winter"]').trigger("click");
+    await wrapper.get(".settings-sidebar__back").trigger("click");
+    await wrapper
+      .findAll(".settings-tab-btn")
+      .find((tab) => tab.text() === "Terminal")!
+      .trigger("click");
+    acknowledge();
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("Terminal");
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  test("phone appearance survives reopen and writes no host settings", async () => {
+    vi.spyOn(useAppStore(), "isMobileSession").mockReturnValue(true);
+    const hook = vi.fn();
+    const api = { isRemote: true, getAgentNotifyHookStatus: hook, setAutomationsPaused: vi.fn() };
+    const settings = { palette: "forest", theme: "dark" };
+    const wrapper = await mountDialog(settings, api, { initialTab: "credentials" });
+    expect(wrapper.get("h1").text()).toBe("Appearance");
+    expect(wrapper.findAll(".settings-tab-btn").map((tab) => tab.text())).toEqual([
+      "Appearance",
+      "Terminal",
+      "Automations",
       "About",
     ]);
-    expect(tabs.every((tab) => tab.find('svg[aria-hidden="true"]').exists())).toBe(true);
-    expect(tabs.every((tab) => tab.attributes("aria-pressed") !== undefined)).toBe(true);
-    expect(tabs.find((tab) => tab.text().trim() === "General")?.attributes("aria-pressed")).toBe("true");
+    await wrapper.get('[data-palette-option="winter"]').trigger("click");
+    await wrapper.get(".settings-sidebar__back").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    expect(persistMock()).not.toHaveBeenCalled();
+    wrapper.unmount();
+    const reopened = await mountDialog({ theme: "light", palette: "soft" }, api);
+    expect(reopened.get('[data-palette-option="winter"]').attributes("aria-pressed")).toBe("true");
+    expect(
+      reopened
+        .findAll(".theme-control__option")
+        .find((button) => button.text() === "Light")!
+        .attributes("aria-pressed"),
+    ).toBe("true");
+    expect(hook).not.toHaveBeenCalled();
+    reopened.unmount();
+    window.localStorage.removeItem("strideterm:mobileAppearance");
+    document.documentElement.removeAttribute("data-palette");
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  test("marks the current page in the section navigation", async () => {
+    const wrapper = await mountDialog({}, { isRemote: false, listRemoteSessions: vi.fn(async () => []) });
+    const tabs = wrapper.findAll(".settings-tab-btn");
+    expect(tabs.map((tab) => tab.text().trim()).sort()).toEqual(
+      [
+        "Appearance",
+        "Terminal",
+        "Agents & automations",
+        "Notifications",
+        "Diagnostics",
+        "Tab templates",
+        "Git",
+        "Jira",
+        "SSH",
+        "Telegram",
+        "Remote access",
+        "About",
+      ].sort(),
+    );
+    expect(tabs.find((tab) => tab.text().trim() === "Appearance")?.attributes("aria-current")).toBe("page");
 
     await tabs.find((tab) => tab.text().trim() === "SSH")!.trigger("click");
-    expect(tabs.find((tab) => tab.text().trim() === "SSH")?.attributes("aria-pressed")).toBe("true");
-    expect(tabs.find((tab) => tab.text().trim() === "General")?.attributes("aria-pressed")).toBe("false");
+    await flushPromises();
+    expect(tabs.find((tab) => tab.text().trim() === "SSH")?.attributes("aria-current")).toBe("page");
+    expect(tabs.find((tab) => tab.text().trim() === "Appearance")?.attributes("aria-current")).toBeUndefined();
   });
 });
 
@@ -242,20 +414,22 @@ describe("SettingsDialog — remote access overview", () => {
   });
 
   test("is absent on a remote client, and Save never sends the session length", async () => {
-    const wrapper = await mountWithTransport(
+    const wrapper = await mountDialog(
       { remoteAccess: { sessionIdleTtlMinutes: 777, sessionAbsoluteTtlMinutes: 9999 } },
-      true,
+      { isRemote: true },
     );
     expect(wrapper.findAll(".settings-tab-btn").some((tab) => tab.text().includes("Remote access"))).toBe(false);
-    await clickSave(wrapper);
-    expect(lastSavedPayload(wrapper)).not.toHaveProperty("remoteAccess");
+    await wrapper.get('[data-palette-option="winter"]').trigger("click");
+    await waitForSave();
+    expect(lastSavedPayload()).not.toHaveProperty("remoteAccess");
     wrapper.unmount();
   });
 
   test("Save on the desktop no longer carries the session length", async () => {
     const wrapper = await mountDialog({ remoteAccess: { sessionIdleTtlMinutes: 600 } }, overviewApi());
-    await clickSave(wrapper);
-    expect(lastSavedPayload(wrapper)).not.toHaveProperty("remoteAccess");
+    await wrapper.get('[data-palette-option="winter"]').trigger("click");
+    await waitForSave();
+    expect(lastSavedPayload()).not.toHaveProperty("remoteAccess");
     wrapper.unmount();
   });
 
@@ -329,128 +503,75 @@ describe("SettingsDialog — notifications.subagentCompletion", () => {
   }
 
   test("checkbox defaults to unchecked when settings omit subagentCompletion (opt-in)", async () => {
-    const wrapper = await mountDialog({ notifications: {} });
+    const wrapper = await mountNotificationSettings({ notifications: {} });
     const checkbox = findSubagentCheckbox(wrapper);
     expect((checkbox.element as HTMLInputElement).checked).toBe(false);
   });
 
   test("checkbox reflects initial value true", async () => {
-    const wrapper = await mountDialog({ notifications: { subagentCompletion: true } });
+    const wrapper = await mountNotificationSettings({ notifications: { subagentCompletion: true } });
     const checkbox = findSubagentCheckbox(wrapper);
     expect((checkbox.element as HTMLInputElement).checked).toBe(true);
   });
 
-  test("toggling the checkbox round-trips through Save (false -> true)", async () => {
-    const wrapper = await mountDialog({ notifications: { subagentCompletion: false } });
+  test("toggling the checkbox round-trips through autosave (false -> true)", async () => {
+    const wrapper = await mountNotificationSettings({ notifications: { subagentCompletion: false } });
     const checkbox = findSubagentCheckbox(wrapper);
     await checkbox.setValue(true);
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).subagentCompletion).toBe(true);
-  });
-
-  test("Save emits subagentCompletion=false by default", async () => {
-    const wrapper = await mountDialog({ notifications: {} });
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).subagentCompletion).toBe(false);
+    await waitForSave();
+    expect(lastSavedNotifications().subagentCompletion).toBe(true);
   });
 });
 
-const FONT_SIZE_STUBS = {
-  SettingsHookProviderSection: true,
-  CustomSelect: true,
-  SettingsTemplatesTab: true,
-  SettingsGitTab: true,
-  SettingsSshTab: true,
-  SettingsTelegramTab: true,
-  SettingsAboutTab: true,
-};
-
-async function mountWithTransport(settings: AnySettings, isRemote: boolean) {
-  const wrapper = mount(SettingsDialog, {
-    props: { settings },
-    global: {
-      provide: {
-        [apiKey]: {
-          isRemote,
-          getAgentNotifyHookStatus: async () => ({}),
-          getAgentNotifyHookMetrics: async () => null,
-        },
-      },
-      stubs: FONT_SIZE_STUBS,
-    },
-  });
-  await wrapper.vm.$nextTick();
-  return wrapper;
-}
-
-function lastSavedPayload(wrapper: VueWrapper): Record<string, unknown> {
-  const events = wrapper.emitted("save") || [];
-  const last = events.at(-1)?.[0] as Record<string, unknown> | undefined;
-  if (!last) throw new Error("No save event emitted");
-  return last;
-}
-
 describe("SettingsDialog — externalEditor", () => {
-  test("Save round-trips externalEditor string", async () => {
-    const wrapper = await mountDialog({ externalEditor: "code --wait" });
-    await clickSave(wrapper);
-    expect(lastSavedPayload(wrapper).externalEditor).toBe("code --wait");
-  });
-
-  test("Save emits empty string when settings omit externalEditor", async () => {
-    const wrapper = await mountDialog({});
-    await clickSave(wrapper);
-    expect(lastSavedPayload(wrapper).externalEditor).toBe("");
-  });
-
-  test("input updates round-trip through Save", async () => {
-    const wrapper = await mountDialog({ externalEditor: "" });
+  test("input updates round-trip through autosave", async () => {
+    const wrapper = await mountDialog({ externalEditor: "" }, {}, { initialTab: "terminal" });
     const input = wrapper.find('input[placeholder^="e.g. code, notepad++"]');
     expect(input.exists()).toBe(true);
     await input.setValue('"C:\\Program Files\\App\\app.exe"');
-    await clickSave(wrapper);
-    expect(lastSavedPayload(wrapper).externalEditor).toBe('"C:\\Program Files\\App\\app.exe"');
+    await waitForSave();
+    expect(lastSavedPayload().externalEditor).toBe('"C:\\Program Files\\App\\app.exe"');
   });
 });
 
-describe("SettingsDialog — dead field cleanup", () => {
-  test("Save payload no longer contains ssh.allowSystemSshFallback", async () => {
-    const wrapper = await mountDialog({
-      ssh: { allowSystemSshFallback: true, preferAgent: false },
-    });
-    await clickSave(wrapper);
-    const ssh = lastSavedPayload(wrapper).ssh as Record<string, unknown>;
-    expect(ssh).not.toHaveProperty("allowSystemSshFallback");
-    expect(ssh.preferAgent).toBe(false);
+describe("SettingsDialog — untouched preferences", () => {
+  test("opening a page and returning leaves existing settings untouched", async () => {
+    const wrapper = await mountDialog({ ssh: { allowSystemSshFallback: true, preferAgent: false } });
+    await wrapper.get(".settings-sidebar__back").trigger("click");
+    await flushPromises();
+    expect(persistMock()).not.toHaveBeenCalled();
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
   });
 });
 
 describe("SettingsDialog — terminalFontSize", () => {
   test("desktop: form initializes from terminalFontSizeLocal", async () => {
-    const wrapper = await mountWithTransport({ terminalFontSizeLocal: 18 }, false);
+    const wrapper = await mountDialog({ terminalFontSizeLocal: 18 }, { isRemote: false }, { initialTab: "terminal" });
     const input = wrapper.find(".settings-input--narrow");
     expect((input.element as HTMLInputElement).value).toBe("18");
   });
 
   test("remote: form initializes from terminalFontSizeRemote", async () => {
-    const wrapper = await mountWithTransport({ terminalFontSizeRemote: 20 }, true);
+    const wrapper = await mountDialog({ terminalFontSizeRemote: 20 }, { isRemote: true }, { initialTab: "terminal" });
     const input = wrapper.find(".settings-input--narrow");
     expect((input.element as HTMLInputElement).value).toBe("20");
   });
 
   test("desktop: Save emits terminalFontSizeLocal and not terminalFontSizeRemote", async () => {
-    const wrapper = await mountWithTransport({ terminalFontSizeLocal: 16 }, false);
-    await clickSave(wrapper);
-    const saved = lastSavedPayload(wrapper);
-    expect(saved).toHaveProperty("terminalFontSizeLocal", 16);
+    const wrapper = await mountDialog({ terminalFontSizeLocal: 16 }, { isRemote: false }, { initialTab: "terminal" });
+    await wrapper.get(".settings-input--narrow").setValue("19");
+    await waitForSave();
+    const saved = lastSavedPayload();
+    expect(saved).toHaveProperty("terminalFontSizeLocal", 19);
     expect(saved).not.toHaveProperty("terminalFontSizeRemote");
   });
 
   test("remote: Save emits terminalFontSizeRemote and not terminalFontSizeLocal", async () => {
-    const wrapper = await mountWithTransport({ terminalFontSizeRemote: 22 }, true);
-    await clickSave(wrapper);
-    const saved = lastSavedPayload(wrapper);
-    expect(saved).toHaveProperty("terminalFontSizeRemote", 22);
+    const wrapper = await mountDialog({ terminalFontSizeRemote: 22 }, { isRemote: true }, { initialTab: "terminal" });
+    await wrapper.get(".settings-input--narrow").setValue("19");
+    await waitForSave();
+    const saved = lastSavedPayload();
+    expect(saved).toHaveProperty("terminalFontSizeRemote", 19);
     expect(saved).not.toHaveProperty("terminalFontSizeLocal");
   });
 });
@@ -459,23 +580,29 @@ describe("SettingsDialog — isolateNewWorkspaces", () => {
   const box = '[data-testid="isolate-new-workspaces"]';
 
   test("desktop: shows the stored value and saves a change", async () => {
-    const wrapper = await mountWithTransport({ isolateNewWorkspaces: true }, false);
+    const wrapper = await mountAgentSettings({ isolateNewWorkspaces: true }, { isRemote: false });
     expect((wrapper.get(box).element as HTMLInputElement).checked).toBe(true);
     await wrapper.get(box).setValue(false);
-    await clickSave(wrapper);
-    expect(lastSavedPayload(wrapper)).toHaveProperty("isolateNewWorkspaces", false);
+    await waitForSave();
+    expect(lastSavedPayload()).toHaveProperty("isolateNewWorkspaces", false);
   });
 
   test("desktop: defaults to off", async () => {
-    const wrapper = await mountWithTransport({}, false);
+    const wrapper = await mountAgentSettings({}, { isRemote: false });
     expect((wrapper.get(box).element as HTMLInputElement).checked).toBe(false);
   });
 
   test("remote: no checkbox, and a save never carries the key", async () => {
-    const wrapper = await mountWithTransport({ isolateNewWorkspaces: true }, true);
+    const wrapper = await mountAgentSettings({ isolateNewWorkspaces: true }, { isRemote: true });
     expect(wrapper.find(box).exists()).toBe(false);
-    await clickSave(wrapper);
-    expect(lastSavedPayload(wrapper)).not.toHaveProperty("isolateNewWorkspaces");
+    await wrapper
+      .findAll(".settings-tab-btn")
+      .find((tab) => tab.text() === "Terminal")!
+      .trigger("click");
+    await flushPromises();
+    await wrapper.get("#terminal-font-size").setValue("19");
+    await waitForSave();
+    expect(lastSavedPayload()).not.toHaveProperty("isolateNewWorkspaces");
   });
 });
 
@@ -497,33 +624,27 @@ describe("SettingsDialog — notifications.autoApprovePermissions", () => {
   }
 
   test("defaults to unchecked — the bypass is never armed by omission", async () => {
-    const wrapper = await mountDialog({ notifications: {} }, CLAUDE_CONFIGURED);
+    const wrapper = await mountAgentSettings({ notifications: {} }, CLAUDE_CONFIGURED);
     expect((findAutoApproveCheckbox(wrapper).element as HTMLInputElement).checked).toBe(false);
   });
 
   test("reflects an explicitly enabled value", async () => {
-    const wrapper = await mountDialog(
+    const wrapper = await mountAgentSettings(
       { notifications: { agentHook: true, autoApprovePermissions: true } },
       CLAUDE_CONFIGURED,
     );
     expect((findAutoApproveCheckbox(wrapper).element as HTMLInputElement).checked).toBe(true);
   });
 
-  test("Save emits autoApprovePermissions=false by default", async () => {
-    const wrapper = await mountDialog({ notifications: {} }, CLAUDE_CONFIGURED);
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).autoApprovePermissions).toBe(false);
-  });
-
-  test("toggling round-trips through Save", async () => {
-    const wrapper = await mountDialog({ notifications: { agentHook: true } }, CLAUDE_CONFIGURED);
+  test("toggling round-trips through autosave", async () => {
+    const wrapper = await mountAgentSettings({ notifications: { agentHook: true } }, CLAUDE_CONFIGURED);
     await findAutoApproveCheckbox(wrapper).setValue(true);
-    await clickSave(wrapper);
-    expect(lastSavedNotifications(wrapper).autoApprovePermissions).toBe(true);
+    await waitForSave();
+    expect(lastSavedNotifications().autoApprovePermissions).toBe(true);
   });
 
   test("is disabled with a hint when the agent notification hook is off", async () => {
-    const wrapper = await mountDialog({ notifications: { agentHook: false } }, CLAUDE_CONFIGURED);
+    const wrapper = await mountAgentSettings({ notifications: { agentHook: false } }, CLAUDE_CONFIGURED);
     expect((findAutoApproveCheckbox(wrapper).element as HTMLInputElement).disabled).toBe(true);
     expect(wrapper.text()).toContain("Needs Agent notification hook");
   });
@@ -531,7 +652,7 @@ describe("SettingsDialog — notifications.autoApprovePermissions", () => {
   test("is disabled with a hint when the Claude Code hooks are not configured", async () => {
     // Ticking it would change nothing: the decision travels over the
     // PermissionRequest hook, which isn't registered yet.
-    const wrapper = await mountDialog(
+    const wrapper = await mountAgentSettings(
       { notifications: { agentHook: true } },
       { getClaudeHookStatus: async () => ({ status: "partial" }) },
     );
@@ -540,7 +661,7 @@ describe("SettingsDialog — notifications.autoApprovePermissions", () => {
   });
 
   test("the label spells out that this is a bypass", async () => {
-    const wrapper = await mountDialog({ notifications: { agentHook: true } }, CLAUDE_CONFIGURED);
+    const wrapper = await mountAgentSettings({ notifications: { agentHook: true } }, CLAUDE_CONFIGURED);
     const text = wrapper.text();
     expect(text).toContain("Equivalent to running without permission prompts");
     expect(text).toContain("AskUserQuestion");
@@ -552,7 +673,7 @@ describe("SettingsDialog — auto-approve is desktop-only in the UI too", () => 
   test("a remote client sees the checkbox disabled with a reason, not a Save that does nothing", async () => {
     // The field is dropped by sanitizeSettingsFromRemote, so a tickable box on
     // remote would promise something the server refuses to do.
-    const wrapper = await mountDialog(
+    const wrapper = await mountAgentSettings(
       { notifications: { agentHook: true } },
       { isRemote: true, getClaudeHookStatus: async () => ({ status: "configured" }) },
     );
@@ -588,7 +709,7 @@ describe("SettingsDialog — credentials tab", () => {
     expect(wrapper.find('[data-testid="jira-settings-connections"]').exists()).toBe(true);
   });
 
-  test("Change on an Azure connection opens its dialog, unless Settings has unsaved changes", async () => {
+  test("Change on an Azure connection opens its dialog, after pending preferences are saved", async () => {
     const wrapper = await mountDialog(
       {},
       { listCredentials: vi.fn(async () => ({ rows: [], encryptionAvailable: true })) },
@@ -605,7 +726,8 @@ describe("SettingsDialog — credentials tab", () => {
     (wrapper.vm as unknown as { $: { setupState: { form: { theme: string } } } }).$.setupState.form.theme = "light";
     tab.vm.$emit("change", { system: "azure", ownerId: "ado-1" });
     await flushPromises();
-    expect(open).not.toHaveBeenCalled();
+    expect(lastSavedPayload()).toEqual({ theme: "light" });
+    expect(open).toHaveBeenCalledWith("ado-1");
   });
 });
 
@@ -644,23 +766,31 @@ describe("palette", () => {
     await light!.trigger("click");
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
 
-    await clickSave(wrapper);
-    const saved = (wrapper.emitted("save") || []).at(-1)?.[0] as { palette?: string; theme?: string };
+    await waitForSave();
+    const saved = lastSavedPayload();
     expect(saved).toMatchObject({ palette: "winter", theme: "light" });
   });
 
-  test("closing without saving puts the saved appearance back", async () => {
-    const store = useAppStore();
-    store.payload = { appState: { settings: { theme: "dark", palette: "forest" } } } as never;
-    document.documentElement.setAttribute("data-palette", "forest");
-    const wrapper = await mountDialog({ theme: "dark", palette: "forest" });
-
+  test("a failed write keeps the edit available, and leaving explicitly restores the saved appearance", async () => {
+    const wrapper = await mountDialog(
+      { theme: "dark", palette: "forest" },
+      {},
+      {
+        persistSettings: vi.fn().mockRejectedValue(new Error("Disk full")),
+      },
+    );
     await wrapper.get('[data-palette-option="autumn"]').trigger("click");
+    await wrapper.get(".settings-sidebar__back").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="alertdialog"]').text()).toContain("Disk full");
     expect(document.documentElement.getAttribute("data-palette")).toBe("autumn");
-
-    wrapper.unmount();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Leave without saving")!
+      .trigger("click");
     expect(document.documentElement.getAttribute("data-palette")).toBe("forest");
-    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    wrapper.unmount();
   });
 
   test("an unknown stored palette is treated as the default", async () => {

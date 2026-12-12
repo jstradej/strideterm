@@ -70,7 +70,7 @@
       aria-labelledby="ssh-settings-tab-default"
       class="form-group"
     >
-      <h3 class="section-title">Connection</h3>
+      <h2 class="settings-section-heading">Connection</h2>
       <div class="form-row">
         <label
           >Default connection method <HelpTooltip :text="help.defaultMethod" label="Default connection method help"
@@ -82,9 +82,9 @@
           :disabled="!canManage"
         />
         <p class="form-help">{{ launchModeHelp }}</p>
-        <p v-if="defaultChanged" class="form-help">
-          This changes the next connection for {{ inheritedHostCount }} host(s) using the app default. Open terminals
-          are unchanged.
+        <p v-if="inheritedHostCount" class="form-help">
+          {{ inheritedHostCount }} {{ inheritedHostCount === 1 ? "host uses" : "hosts use" }} this default for new
+          connections.
         </p>
       </div>
     </section>
@@ -163,10 +163,6 @@
       </div>
     </details>
 
-    <p v-if="activeTab !== 'default' && !localFlow.length" class="ssh-persistence-note" role="note">
-      Host, key, and certificate changes are saved as you make them. Settings <strong>Save</strong> applies the default
-      connection settings.
-    </p>
     <section
       v-show="activeTab === 'hosts' && !localFlow.length"
       id="ssh-settings-panel-hosts"
@@ -401,8 +397,6 @@ const launchViaOptions = computed(() => {
 const isBuiltIn = computed(() => form.ssh.defaultLaunchVia === "ssh2");
 const isSystem = computed(() => form.ssh.defaultLaunchVia === "system-ssh");
 const isWslMode = computed(() => form.ssh.defaultLaunchVia === "wsl");
-const savedDefault = computed(() => String(store.payload?.appState?.settings?.ssh?.defaultLaunchVia || "system-ssh"));
-const defaultChanged = computed(() => form.ssh.defaultLaunchVia !== savedDefault.value);
 const inheritedHostCount = computed(
   () => ssh.hosts.filter((host: SshHost) => !host.advanced?.launchVia || host.advanced.launchVia === "default").length,
 );
@@ -488,11 +482,6 @@ onMounted(() => {
 .ssh-embedded-panel {
   overflow: visible;
 }
-.ssh-persistence-note {
-  color: var(--muted);
-  font-size: 12px;
-  margin: 0 0 12px;
-}
 .ssh-local-flow {
   min-height: 320px;
 }
@@ -530,11 +519,6 @@ onMounted(() => {
 }
 .form-row {
   margin-bottom: 14px;
-}
-.section-title {
-  margin: 0 0 10px;
-  font-size: 14px;
-  letter-spacing: 0.3px;
 }
 .section-help,
 .form-help {

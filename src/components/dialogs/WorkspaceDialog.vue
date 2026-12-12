@@ -838,7 +838,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   workspace: null,
-  tabTemplates: () => [],
   creating: false,
 });
 

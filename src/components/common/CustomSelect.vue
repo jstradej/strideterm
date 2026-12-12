@@ -273,10 +273,7 @@ function onWindowBlur() {
 
 function closeIfInactive() {
   setTimeout(() => {
-    if (
-      (rootRef.value?.closest(".overlay") as HTMLElement | null)?.inert ||
-      document.querySelector(".ssh-auth-prompt, .ssh-host-key-warning")
-    )
+    if (rootRef.value?.closest("[inert]") || document.querySelector(".ssh-auth-prompt, .ssh-host-key-warning"))
       closeList();
   }, 0);
 }

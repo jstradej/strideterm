@@ -1,6 +1,5 @@
 <template>
   <section class="credentials-tab" data-testid="credentials-settings">
-    <h3 class="credentials-tab__title">Stored credentials</h3>
     <p class="credentials-tab__hint">
       Every token, password and key strIDEterm keeps on this computer for another system, across all profiles. The
       values are never shown. Removing one here deletes strIDEterm's copy only: the token stays valid at the provider
@@ -229,11 +228,6 @@ onMounted(load);
 .credentials-tab {
   display: grid;
   gap: 10px;
-}
-.credentials-tab__title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
 }
 .credentials-tab__hint,
 .credentials-tab__warn,

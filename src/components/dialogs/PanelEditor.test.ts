@@ -153,6 +153,11 @@ describe("PanelEditor", () => {
     expect(titles["Browser"]).toBe("Add a tab with strIDEterm's built-in browser.");
   });
 
+  test("an intentionally empty template list stays empty in the workspace editor", () => {
+    const wrapper = mount(PanelEditor, { props: { panels: [], tabTemplates: [] } });
+    expect(wrapper.findAll("button.template-btn").map((button) => button.text())).toEqual(["+ Custom"]);
+  });
+
   test("configured templates for another platform are not offered", () => {
     setPlatform("darwin");
     const wrapper = mount(PanelEditor, {

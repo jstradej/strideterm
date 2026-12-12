@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { applyAppearance } from "../app/appearance.js";
+import { applyAppearance, readMobileAppearance } from "../app/appearance.js";
 import { ref, shallowRef, computed, watch } from "vue";
 import {
   getWorkspaceTabs,
@@ -855,8 +855,12 @@ export const useAppStore = defineStore("app", () => {
 
   // Sync the document theme and palette when settings change
   watch(
-    [() => payload.value?.appState?.settings?.theme, () => payload.value?.appState?.settings?.palette] as const,
-    ([theme, palette]) => applyAppearance({ theme, palette }),
+    [
+      () => payload.value?.appState?.settings?.theme,
+      () => payload.value?.appState?.settings?.palette,
+      isMobileSession,
+    ] as const,
+    ([theme, palette, mobile]) => applyAppearance({ theme, palette, ...(mobile ? readMobileAppearance() : {}) }),
     { immediate: true },
   );
 

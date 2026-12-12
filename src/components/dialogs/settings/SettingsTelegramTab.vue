@@ -37,7 +37,7 @@
             >{{ conn.label || conn.chatId }}</span
           >
           <span
-            class="connection-item__meta"
+            class="connection-item__meta settings-code"
             title="Telegram chat ID this bot delivers notifications to. Negative values denote group chats."
             >chat&nbsp;{{ conn.chatId }}</span
           >
@@ -82,11 +82,13 @@
             :detected-chats="detectedChats"
             :detect-info="detectInfoMessage"
             :is-edit="true"
+            :preferences-editable="canEditPreferences"
+            :legacy-manual-save="manualPreferenceSave"
             :profile-options="profileOptions"
             @test="testConnection(editDraft)"
             @detect="detectChats(editDraft)"
             @pick-chat="(c: DetectedChat) => pickDetectedChat(editDraft, c)"
-            @save="saveConnection(editDraft)"
+            @save="saveExistingConnection(editDraft)"
             @delete="deleteConnection(conn.id)"
           />
         </div>
@@ -106,7 +108,7 @@
 
     <!-- Add form -->
     <div v-if="showAddForm" class="connection-form connection-form--add">
-      <h4 class="connection-form__title">New Telegram connection</h4>
+      <h2 class="settings-section-heading">New Telegram connection</h2>
       <ConnectionForm
         :draft="addDraft"
         :busy="busy"
@@ -127,10 +129,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, inject, watch } from "vue";
+import { ref, reactive, inject, watch, computed } from "vue";
 import { apiKey } from "../../../types/keys.js";
 import type { Transport } from "../../../transport.js";
 import { useAppStore } from "../../../stores/app.js";
+import { confirmDiscardConnection } from "./confirm-discard-connection.js";
+import { useSettingsAutosave } from "../../../composables/useSettingsAutosave.js";
 
 interface TelegramConnection {
   id: string;
@@ -169,6 +173,23 @@ const props = withDefaults(defineProps<Props>(), {
 const api = inject<Transport>(apiKey);
 const appStore = useAppStore();
 
+interface TelegramPreferences {
+  label: string;
+  enabled: boolean;
+  notificationsEnabled: boolean;
+  pollSeconds: number;
+  profileId: string;
+  forwardKinds: string[];
+}
+
+const canAutosavePreferences = computed(
+  () =>
+    typeof api?.updateTelegramPreferences === "function" &&
+    (!appStore.isRemoteTransport || appStore.payload?.meta?.capabilities?.telegramPreferencesAutosave === true),
+);
+const manualPreferenceSave = computed(() => !canAutosavePreferences.value && Boolean(api?.saveTelegramConnection));
+const canEditPreferences = computed(() => canAutosavePreferences.value || manualPreferenceSave.value);
+
 const connections = ref<TelegramConnection[]>([...(props.telegramSettings?.connections || [])]);
 const profileOptions = ref<ProfileOption[]>([...(props.profiles || [])]);
 const editingId = ref<string | null>(null);
@@ -202,7 +223,88 @@ function makeBlankDraft() {
 }
 
 const addDraft = makeBlankDraft();
+let initialAddDraft = JSON.stringify(addDraft);
+let initialChatId = "";
 const editDraft = makeBlankDraft();
+const autosaveActive = ref(false);
+const editBaseline = ref<TelegramPreferences | null>(null);
+
+function readDraftPreferences(): TelegramPreferences {
+  return {
+    label: editDraft.label,
+    enabled: Boolean(editDraft.enabled),
+    notificationsEnabled: editDraft.notificationsEnabled !== false,
+    pollSeconds: Number(editDraft.pollSeconds),
+    profileId: editDraft.profileId || "",
+    forwardKinds: [...editDraft.forwardKinds],
+  };
+}
+
+function savedPreferences(id: string): TelegramPreferences | undefined {
+  const saved = connections.value.find((connection) => connection.id === id);
+  return saved
+    ? {
+        label: saved.label,
+        enabled: saved.enabled,
+        notificationsEnabled: saved.notificationsEnabled !== false,
+        pollSeconds: saved.pollSeconds,
+        profileId: saved.profileId || "",
+        forwardKinds: [...saved.forwardKinds],
+      }
+    : undefined;
+}
+
+function readEditPreferences(): TelegramPreferences {
+  return autosaveActive.value ? readDraftPreferences() : (editBaseline.value ?? readDraftPreferences());
+}
+
+const hasManualPreferenceChanges = computed(() => {
+  if (!editingId.value || autosaveActive.value || canAutosavePreferences.value) return false;
+  return JSON.stringify(readDraftPreferences()) !== JSON.stringify(editBaseline.value);
+});
+
+const preferencesSave = useSettingsAutosave<TelegramPreferences>(
+  readEditPreferences,
+  async (next, previous) => {
+    const changed: Partial<TelegramPreferences> = {};
+    if (next.label !== previous.label) changed.label = next.label;
+    if (next.enabled !== previous.enabled) changed.enabled = next.enabled;
+    if (next.notificationsEnabled !== previous.notificationsEnabled) {
+      changed.notificationsEnabled = next.notificationsEnabled;
+    }
+    if (next.pollSeconds !== previous.pollSeconds) changed.pollSeconds = next.pollSeconds;
+    if (next.profileId !== previous.profileId) changed.profileId = next.profileId;
+    if (JSON.stringify(next.forwardKinds) !== JSON.stringify(previous.forwardKinds)) {
+      changed.forwardKinds = [...next.forwardKinds];
+    }
+    if (Object.keys(changed).length === 0) return;
+    if (!api?.updateTelegramPreferences) throw new Error("This host cannot save Telegram preferences automatically.");
+    const response: unknown = await api.updateTelegramPreferences({ id: editDraft.id, ...changed });
+    const payload =
+      response && typeof response === "object" && "payload" in response
+        ? (response as { payload?: unknown }).payload
+        : undefined;
+    const fresh =
+      extractConnectionsFromPayload(payload) ?? extractConnectionsFromPayload(await api?.refreshTelegram?.());
+    if (fresh) {
+      if (appStore.isRemoteTransport && fresh.length === 0) {
+        // Remote payloads intentionally omit Telegram rows. Keep any row this
+        // authorized legacy editor already had, and reflect the acknowledged
+        // preference patch locally until a real state broadcast updates it.
+        const existing = connections.value.find((connection) => connection.id === editDraft.id);
+        if (existing) Object.assign(existing, next, { forwardKinds: [...next.forwardKinds] });
+      } else {
+        connections.value = fresh;
+      }
+    }
+  },
+  {
+    validate: (next) =>
+      !Number.isInteger(next.pollSeconds) || next.pollSeconds < 1 || next.pollSeconds > 3600
+        ? "Polling interval must be between 1 and 3600 seconds."
+        : undefined,
+  },
+);
 
 watch(
   () => props.telegramSettings?.connections,
@@ -218,35 +320,62 @@ watch(
   },
 );
 
-function toggleEdit(id: string) {
+async function requestClose(): Promise<boolean> {
+  if (busy.value) return false;
+  const changed = showAddForm.value
+    ? JSON.stringify(addDraft) !== initialAddDraft
+    : editingId.value &&
+      (hasManualPreferenceChanges.value || editDraft.botToken !== "" || editDraft.chatId !== initialChatId);
+  return !changed || confirmDiscardConnection("Telegram connection");
+}
+defineExpose({ requestClose });
+
+async function toggleEdit(id: string) {
+  if (!(await requestClose())) return;
   if (editingId.value === id) {
-    editingId.value = null;
+    if (!(await preferencesSave.flush())) return;
+    preferencesSave.adopt(() => {
+      autosaveActive.value = false;
+      editingId.value = null;
+    });
     return;
   }
+  if (editingId.value && !(await preferencesSave.flush())) return;
   showAddForm.value = false;
   errorMessage.value = "";
   verification.value = null;
   const conn = connections.value.find((c) => c.id === id);
   if (!conn) return;
-  editDraft.id = conn.id;
-  editDraft.label = conn.label;
-  editDraft.botToken = "";
-  editDraft.chatId = conn.chatId;
-  editDraft.enabled = conn.enabled;
-  editDraft.notificationsEnabled = conn.notificationsEnabled !== false;
-  editDraft.pollSeconds = conn.pollSeconds;
-  editDraft.profileId = conn.profileId || "";
-  editDraft.forwardKinds = [...conn.forwardKinds];
+  preferencesSave.adopt(() => {
+    editDraft.id = conn.id;
+    editDraft.label = conn.label;
+    editDraft.botToken = "";
+    editDraft.chatId = conn.chatId;
+    initialChatId = conn.chatId;
+    editDraft.enabled = conn.enabled;
+    editDraft.notificationsEnabled = conn.notificationsEnabled !== false;
+    editDraft.pollSeconds = conn.pollSeconds;
+    editDraft.profileId = conn.profileId || "";
+    editDraft.forwardKinds = [...conn.forwardKinds];
+    editBaseline.value = savedPreferences(conn.id) ?? null;
+    autosaveActive.value = canAutosavePreferences.value;
+  });
   editingId.value = id;
 }
 
-function openAddForm() {
-  editingId.value = null;
+async function openAddForm() {
+  if (!(await requestClose())) return;
+  if (editingId.value && !(await preferencesSave.flush())) return;
+  preferencesSave.adopt(() => {
+    autosaveActive.value = false;
+    editingId.value = null;
+  });
   errorMessage.value = "";
   verification.value = null;
   detectedChats.value = [];
   detectInfoMessage.value = "";
   Object.assign(addDraft, makeBlankDraft());
+  initialAddDraft = JSON.stringify(addDraft);
   showAddForm.value = true;
 }
 
@@ -382,13 +511,18 @@ async function saveConnection(draft: Draft) {
       forwardKinds: Array.isArray(draft.forwardKinds) ? [...draft.forwardKinds] : [],
     })) as { payload?: unknown } | undefined;
 
-    // The dialog received its `settings` prop as a static snapshot at open
-    // time, so it doesn't auto-update. Pull the new list from the save
-    // response (or, as a fallback, from refreshTelegram).
+    // Reconcile the connection row with the host's current state after saving.
     const fresh =
       extractConnectionsFromPayload(result?.payload) ?? extractConnectionsFromPayload(await api?.refreshTelegram?.());
     if (fresh) {
       connections.value = fresh;
+    }
+
+    if (draft.id) {
+      preferencesSave.adopt(() => {
+        autosaveActive.value = false;
+        editBaseline.value = savedPreferences(draft.id) ?? readDraftPreferences();
+      });
     }
 
     showAddForm.value = false;
@@ -403,7 +537,13 @@ async function saveConnection(draft: Draft) {
   }
 }
 
+async function saveExistingConnection(draft: Draft) {
+  if (!(await preferencesSave.flush())) return;
+  await saveConnection(draft);
+}
+
 async function deleteConnection(id: string) {
+  if (editingId.value === id && autosaveActive.value && !(await preferencesSave.flush())) return;
   const confirmed = await appStore.confirmInApp({
     title: "Delete Telegram connection?",
     message: "This Telegram connection will be removed.",
@@ -475,6 +615,8 @@ export const ConnectionForm = defineComponent({
     detectedChats: { type: Array as () => Array<Record<string, string>>, default: () => [] },
     detectInfo: { type: String, default: "" },
     isEdit: { type: Boolean, default: false },
+    preferencesEditable: { type: Boolean, default: true },
+    legacyManualSave: { type: Boolean, default: false },
     profileOptions: { type: Array as () => Array<{ id: string; name: string; color?: string }>, default: () => [] },
   },
   emits: ["test", "save", "cancel", "delete", "detect", "pickChat"],
@@ -495,6 +637,7 @@ export const ConnectionForm = defineComponent({
               h("input", {
                 value: d.label,
                 class: "settings-input",
+                disabled: props.isEdit && !props.preferencesEditable,
                 placeholder: "My Telegram bot",
                 maxlength: 60,
                 title: "Friendly name for this Telegram connection (e.g. “Personal bot”, “Team alerts”).",
@@ -516,6 +659,7 @@ export const ConnectionForm = defineComponent({
               h("input", {
                 value: d.pollSeconds,
                 type: "number",
+                disabled: props.isEdit && !props.preferencesEditable,
                 min: 1,
                 max: 3600,
                 class: "settings-input",
@@ -537,6 +681,7 @@ export const ConnectionForm = defineComponent({
               h("span", "Profile"),
               h(CustomSelect, {
                 modelValue: String(d.profileId || ""),
+                disabled: props.isEdit && !props.preferencesEditable,
                 ariaLabel: "Profile",
                 title:
                   "Global = receive alerts from every profile (default, recommended for one bot). Specific profile = strict isolation, alerts from other profiles never reach this chat.",
@@ -659,7 +804,7 @@ export const ConnectionForm = defineComponent({
                       Array.isArray(d.forwardKinds) &&
                       ((d.forwardKinds as string[]).includes(kind.value) ||
                         ((d.forwardKinds as string[]).includes("*") && kind.value !== "automation")),
-                    disabled: d.notificationsEnabled === false,
+                    disabled: d.notificationsEnabled === false || (props.isEdit && !props.preferencesEditable),
                     onChange: (e: Event) => {
                       const on = (e.target as HTMLInputElement).checked;
                       let current = Array.isArray(d.forwardKinds) ? [...(d.forwardKinds as string[])] : [];
@@ -704,6 +849,7 @@ export const ConnectionForm = defineComponent({
             h("input", {
               checked: d.enabled,
               type: "checkbox",
+              disabled: props.isEdit && !props.preferencesEditable,
               title: "Toggle polling for this connection without losing its settings.",
               onChange: (e: Event) => {
                 d.enabled = (e.target as HTMLInputElement).checked;
@@ -724,6 +870,7 @@ export const ConnectionForm = defineComponent({
               h("input", {
                 checked: d.notificationsEnabled !== false,
                 type: "checkbox",
+                disabled: props.isEdit && !props.preferencesEditable,
                 title: "Control automatic alert forwarding independently from polling.",
                 onChange: (e: Event) => {
                   d.notificationsEnabled = (e.target as HTMLInputElement).checked;
@@ -739,6 +886,20 @@ export const ConnectionForm = defineComponent({
           ),
         ]),
         props.error ? h("p", { class: "form-error" }, props.error) : null,
+        props.isEdit && !props.preferencesEditable
+          ? h(
+              "small",
+              { class: "help-text", "data-testid": "telegram-preferences-unsupported" },
+              "This host cannot save Telegram preferences separately. These controls are read-only.",
+            )
+          : null,
+        props.isEdit && props.legacyManualSave
+          ? h(
+              "small",
+              { class: "help-text", "data-testid": "telegram-preferences-manual-save" },
+              "Changes on this host save only when you click “Verify and save connection”; that sends a test message.",
+            )
+          : null,
         props.verification
           ? h(
               "div",
@@ -805,10 +966,10 @@ export const ConnectionForm = defineComponent({
               class: ["button", props.busy && "button--busy"],
               disabled: props.busy,
               title:
-                "Verify the connection, persist it, and start (or restart) polling. Test message is sent during verification.",
+                "Verify the bot and chat, send a test message, and save connection changes. Use this for a new bot token or chat ID.",
               onClick: () => emit("save"),
             },
-            props.busy ? "Saving…" : "Save connection",
+            props.busy ? "Saving…" : props.isEdit ? "Verify and save connection" : "Verify and add connection",
           ),
         ]),
       ]);
@@ -895,7 +1056,6 @@ export const ConnectionForm = defineComponent({
 .connection-item__meta {
   font-size: 12px;
   color: var(--muted);
-  font-family: monospace;
 }
 
 .connection-item__chevron {
@@ -938,12 +1098,6 @@ export const ConnectionForm = defineComponent({
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 14px;
-}
-
-.connection-form__title {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-weight: 600;
 }
 </style>
 

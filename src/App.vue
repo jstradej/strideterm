@@ -22,19 +22,21 @@
     class="frame"
     :class="{
       'frame--remote': api?.isRemote,
-      'frame--sidebar-collapsed': store.sidebarCollapsed,
-      'frame--notif-pinned': notifStore.pinned,
-      'frame--has-overlay': !!store.overlay,
+      'frame--sidebar-collapsed': store.sidebarCollapsed && !settingsLayer,
+      'frame--notif-pinned': notifStore.pinned && !settingsLayer,
+      'frame--has-overlay': !!store.overlay && store.overlay !== 'SettingsDialog',
+      'frame--settings': !!settingsLayer,
     }"
   >
     <div
+      v-show="!settingsLayer"
       class="sidebar-backdrop"
       :class="{ 'sidebar-backdrop--visible': sidebarOpen }"
       data-role="sidebar-backdrop"
       @click="closeSidebar"
     ></div>
 
-    <aside ref="sidebarRef" class="sidebar" :class="{ 'sidebar--open': sidebarOpen }">
+    <aside v-show="!settingsLayer" ref="sidebarRef" class="sidebar" :class="{ 'sidebar--open': sidebarOpen }">
       <div class="sidebar__head">
         <h1 class="brand">str<em>IDE</em>term</h1>
         <div class="sidebar__tools">
@@ -61,9 +63,11 @@
             {{ store.starFilterActive ? "★" : "☆" }}
           </button>
           <button
+            ref="settingsTrigger"
             type="button"
             class="sidebar__icon-btn"
-            title="Open the Settings dialog (theme, notifications, agent hooks, SSH, tab templates, Telegram bot, and About)."
+            aria-label="Settings"
+            title="Open application settings."
             @click="store.openSettingsDialog()"
           >
             ⚙
@@ -162,12 +166,13 @@
       <div class="sidebar-resize-handle" data-role="sidebar-resize-handle"></div>
     </aside>
 
-    <main class="workspace" :class="{ 'workspace--usage-status-bar': showUsageStatusBar }">
+    <main v-show="!settingsLayer" class="workspace" :class="{ 'workspace--usage-status-bar': showUsageStatusBar }">
       <section class="workspace-main" :class="{ 'workspace-main--grid': store.isGridVisible }">
         <WorkspaceHero />
 
         <div v-show="!store.isGridVisible" class="terminal-toolbar">
           <button
+            ref="drawerTrigger"
             type="button"
             class="mobile-hamburger"
             title="Open the sidebar drawer (mobile / narrow viewports) — workspace list, profile bar, settings, help, and remote-access controls. The badge shows how many workspaces currently need your attention."
@@ -309,12 +314,14 @@
       <UsageStatusBar v-if="showUsageStatusBar" @open="openUsage" />
     </main>
 
-    <!-- Notification center — direct child of .frame so pinned mode can
-         occupy the 3rd grid column. Unpinned mode uses position: fixed. -->
-    <NotificationCenter
-      :usage-status-bar-visible="usageStatusBarVisible"
-      @usage-status-bar-visibility="setUsageStatusBarVisible"
-    />
+    <!-- display: contents keeps the pinned dock in the third grid column. -->
+    <div v-show="!settingsLayer" class="workspace-dock">
+      <NotificationCenter
+        :usage-status-bar-visible="usageStatusBarVisible"
+        @usage-status-bar-visibility="setUsageStatusBarVisible"
+      />
+    </div>
+    <SettingsPage v-if="settingsLayer" :key="settingsLayer.id" v-bind="settingsLayer.props" />
   </div>
 
   <ReviewPrActionApprovals
@@ -377,7 +384,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onErrorCaptured, onMounted, onUnmounted, provide, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  inject,
+  nextTick,
+  onErrorCaptured,
+  onMounted,
+  onUnmounted,
+  provide,
+  ref,
+  watch,
+} from "vue";
 import type { ComponentPublicInstance } from "vue";
 import type { Transport } from "./transport.js";
 import type { AppDistribution } from "../electron/shared/app-distribution.js";
@@ -438,6 +456,7 @@ import { openQuickFixWizardForKind } from "./app/review-provider-actions.js";
 
 const api = inject(apiKey);
 const store = useAppStore();
+const SettingsPage = defineAsyncComponent(() => import("./components/dialogs/SettingsDialog.vue"));
 
 const peerWindow = isPeerWindow();
 const peerHostLabel = windowBackend.value.kind === "peer" ? windowBackend.value.hostLabel : "";
@@ -519,7 +538,29 @@ useReviewTrustStore().start();
 
 const frameRef = ref<HTMLElement | null>(null);
 const sidebarRef = ref<HTMLElement | null>(null);
+const settingsTrigger = ref<HTMLButtonElement | null>(null);
+const drawerTrigger = ref<HTMLButtonElement | null>(null);
 const sidebarOpen = ref(false);
+const settingsLayer = computed(() => store.dialogLayers.find((layer) => layer.name === "SettingsDialog"));
+let settingsOpener: HTMLElement | null = null;
+watch(
+  () => Boolean(settingsLayer.value),
+  async (open) => {
+    if (open) {
+      const active = document.activeElement;
+      settingsOpener = active instanceof HTMLElement && active !== document.body ? active : settingsTrigger.value;
+      if (sidebarOpen.value) settingsOpener = drawerTrigger.value;
+      closeSidebar();
+      return;
+    }
+    await nextTick();
+    if (store.overlay) return;
+    const fallback = drawerTrigger.value?.getClientRects().length ? drawerTrigger.value : settingsTrigger.value;
+    const target = settingsOpener?.getClientRects().length ? settingsOpener : fallback;
+    target?.focus({ preventScroll: true });
+    settingsOpener = null;
+  },
+);
 const mobileTabOpen = ref(false);
 const mobileTabDropdownTop = ref<number | null>(null);
 const tabPickerAnchor = ref<DOMRect | null>(null);
@@ -952,6 +993,12 @@ useNotificationDockResize(frameRef);
 </script>
 
 <style>
+.frame--settings {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.workspace-dock {
+  display: contents;
+}
 .splash {
   height: 100vh;
   display: flex;

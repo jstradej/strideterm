@@ -101,7 +101,7 @@ function onKeyDown(event: KeyboardEvent) {
 
 function closeIfInactive() {
   setTimeout(() => {
-    if ((root.value?.closest(".overlay") as HTMLElement | null)?.inert) close();
+    if (root.value?.closest("[inert]")) close();
   }, 0);
 }
 function closeForPrompt() {

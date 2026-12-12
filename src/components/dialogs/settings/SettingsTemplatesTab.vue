@@ -1,8 +1,5 @@
 <template>
   <div>
-    <p class="templates-description">
-      These templates appear when adding tabs to workspaces and in the quick-add (+) dropdown.
-    </p>
     <div class="template-list">
       <div v-for="(template, index) in templates" :key="template.id || index" class="template-row">
         <span class="template-icon">{{ template.icon }}</span>
@@ -54,17 +51,12 @@ interface TabTemplate {
 const templates = inject<TabTemplate[]>("settingsTemplates")!;
 
 function addTemplate() {
-  templates.push({ id: `tmpl-${Date.now()}`, title: "", command: "", icon: "\u{1F4BB}" });
+  const id = `tmpl-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
+  templates.push({ id, title: "", command: "", icon: "\u{1F4BB}" });
 }
 </script>
 
 <style scoped>
-.templates-description {
-  color: var(--muted);
-  font-size: 13px;
-  margin-bottom: 8px;
-}
-
 .template-list {
   display: grid;
   gap: 8px;

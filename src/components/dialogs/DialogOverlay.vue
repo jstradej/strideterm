@@ -44,7 +44,6 @@ const DIALOGS = {
   GroupDialog: defineAsyncComponent(() => import("./GroupDialog.vue")),
   ReviewAgentPreparationDialog: defineAsyncComponent(() => import("./ReviewAgentPreparationDialog.vue")),
   CompanionAgentDialog: defineAsyncComponent(() => import("./CompanionAgentDialog.vue")),
-  SettingsDialog: defineAsyncComponent(() => import("./SettingsDialog.vue")),
   ProfilesDialog: defineAsyncComponent(() => import("./ProfilesDialog.vue")),
   PeerConnectDialog: defineAsyncComponent(() => import("../peers/PeerConnectDialog.vue")),
   HostFolderBrowser: defineAsyncComponent(() => import("../peers/HostFolderBrowser.vue")),
@@ -86,7 +85,10 @@ let previousStackLength = store.dialogLayers.length;
 
 const layers = computed(() => {
   if (!store.overlay) return [];
-  const stack = store.dialogLayers;
+  // Settings is a workspace view hosted by App.vue. Its own settings layer stays
+  // in the stack so nested dialogs can return to it, but it is not a modal here.
+  const stack = store.dialogLayers.filter((layer) => layer.name !== "SettingsDialog");
+  if (!stack.length && store.overlay === "SettingsDialog") return [];
   if (!stack.length) return [{ id: -1, name: store.overlay, props: store.overlayProps }];
   const top = stack.at(-1)!;
   if (store.overlay !== top.name) {
@@ -229,7 +231,6 @@ function requestActiveClose(back = false) {
 
 function handleBackdropClick() {
   if (store.overlay === "BusyOverlay") return; // busy overlay cannot be dismissed
-  if (store.overlay === "SettingsDialog") return;
   requestActiveClose();
 }
 
@@ -238,6 +239,7 @@ function handleBackdropClick() {
 function handleEsc(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.defaultPrevented) return;
   if (!store.overlay) return;
+  if (store.overlay === "SettingsDialog") return; // the workspace-hosted Settings view runs its own guarded Escape handler
   if (store.overlay === "BusyOverlay") return;
   if (sshStore.authPrompt || sshStore.hostKeyWarning) return;
   const activeLayer = overlayRef.value?.querySelector(".dialog");

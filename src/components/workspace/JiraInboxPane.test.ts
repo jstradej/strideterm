@@ -788,7 +788,7 @@ describe("JiraInboxPane", () => {
       await flushPromises();
       expect(wrapper.find('[data-testid="jira-comment-attribution"]').exists()).toBe(false);
       expect(wrapper.findAll("h3").map((heading) => heading.text())).not.toContain("General");
-      expect(wrapper.get(".jira-settings-manager h3").text()).toBe("Connections");
+      expect(wrapper.get(".jira-settings-manager h2").text()).toBe("Connections");
       expect(wrapper.findAll("button").filter((button) => button.text() === "Add connection")).toHaveLength(1);
       expect(wrapper.get(".jira-connection-panel__body").find(".jira-identity").exists()).toBe(true);
       wrapper.unmount();

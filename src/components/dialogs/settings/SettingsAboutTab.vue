@@ -1,8 +1,8 @@
 <template>
   <div class="about-content">
-    <h1 class="about-title">str<em class="about-accent">IDE</em>term</h1>
-    <p class="about-subtitle">Multi-workspace terminal hub for developers</p>
-    <p class="about-version">Version {{ appVersion }}</p>
+    <p class="about-version">
+      strIDEterm <span v-if="appVersion">· Version {{ appVersion }}</span>
+    </p>
 
     <template v-if="appUpdate.phase !== 'unsupported'">
       <div
@@ -158,25 +158,6 @@ async function openRelease(): Promise<void> {
 </script>
 
 <style scoped>
-.about-content {
-  text-align: center;
-  padding: 24px 0;
-}
-
-.about-title {
-  font-size: 28px;
-}
-
-.about-accent {
-  color: var(--accent);
-  font-style: normal;
-}
-
-.about-subtitle {
-  color: var(--muted);
-  margin: 8px 0;
-}
-
 .about-version {
   font-size: 13px;
   color: var(--muted);

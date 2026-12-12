@@ -37,6 +37,15 @@ export function useKeyboardShortcuts(api: Transport, { onNewWorkspace }: { onNew
   }
 
   async function handleKeydownInner(event: KeyboardEvent) {
+    // The workspace stays mounted behind Settings. Its shortcuts must not restart a terminal,
+    // close a tab or replace the settings draft while someone is editing it.
+    if (appStore.dialogLayers[0]?.name === "SettingsDialog") {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && ["n", "r", "w"].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+      }
+      return;
+    }
+
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       const digitMatch = event.code?.match(/^Digit([1-9])$/);
       if (digitMatch) {

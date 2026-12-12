@@ -177,7 +177,16 @@ All state is stored in `~/.strideterm/`:
 - `logs/` - structured application logs (winston, configurable level)
 - `plugins/` - user plugins directory
 
-Settings are accessible via the gear icon in the sidebar (General, Tab Templates, Git, SSH, Telegram, About). Notification timing and agent-hook setup live inside the **General** tab. For GitHub builds, strIDEterm checks for new releases on startup and shows a sidebar notification when one is available.
+Open **Settings** with the gear in the sidebar. Preferences save as you edit. Switching sections or returning to the workspace waits for pending changes. If a save fails, the page keeps your edit and offers **Retry**. New connections and credentials use the action shown in their form.
+
+- **Preferences** contains Appearance, Terminal, Git, and Tab templates.
+- **Agents & alerts** contains agent isolation, hooks, automation controls, and notification preferences.
+- **Connections** contains Jira, SSH, Telegram, Registries, Remote access, and Credentials.
+- **Application** contains Diagnostics and About. Diagnostics groups application logs and notification troubleshooting.
+
+On a paired phone, the section picker includes Appearance, Terminal, About, and Automations when supported by the host. Appearance applies to that WebView. Browsers and phones connected to the same desktop share its remote terminal font size.
+
+For GitHub builds, strIDEterm checks for new releases on startup and shows a sidebar notification when one is available.
 
 ### Multiple Instances (Custom Data Directory)
 
@@ -260,7 +269,7 @@ strIDEterm's built-in MCP servers give supported AI agents access to app capabil
 
 ## Agent Notification Hooks
 
-strIDEterm integrates with each supported agent CLI's hook system so you get instant alerts when an agent finishes a turn or needs input — no polling, no silence timers. One-click setup per provider in **Settings → General** (under _Agent notification hook_):
+strIDEterm integrates with each supported agent CLI's hook system so you get instant alerts when an agent finishes a turn or needs input — no polling, no silence timers. One-click setup per provider in **Settings → Agents & alerts → Agents & automations** (under _Agent notification hook_):
 
 | Provider       | Config location                                                             | Events registered                                                                 | Notes                                                                                                                                                                                                                                                                                                                                                    |
 | -------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

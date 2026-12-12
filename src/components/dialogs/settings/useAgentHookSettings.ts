@@ -201,7 +201,7 @@ function formatMetricsUptime(ms: number): string {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function useAgentHookSettings(api: any) {
+export function useAgentHookSettings(api: any, enabled = true) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const metricsSnapshot = ref<any>(null);
   let metricsTimer: ReturnType<typeof setInterval> | undefined;
@@ -467,6 +467,7 @@ export const StridetermNotify = async () => {
   ];
 
   onMounted(() => {
+    if (!enabled) return;
     for (const provider of providers) {
       provider.refresh();
     }

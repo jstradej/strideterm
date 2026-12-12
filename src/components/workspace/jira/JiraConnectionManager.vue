@@ -6,6 +6,7 @@
   >
     <h3>General</h3>
     <SettingsJiraCommentAttribution
+      heading-tag="h4"
       :value="jiraSettings?.commentAttribution"
       :connections="jiraSettings?.connections"
     />
@@ -21,7 +22,8 @@
   >
     <div class="jira-settings-manager__heading">
       <div>
-        <h3>Connections</h3>
+        <h2 v-if="connectionsOnly" class="settings-section-heading">Connections</h2>
+        <h3 v-else>Connections</h3>
         <p>Connect Jira Cloud, a self-hosted Jira site, or a site behind an API gateway.</p>
       </div>
       <button

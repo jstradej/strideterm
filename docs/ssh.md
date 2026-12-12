@@ -70,7 +70,7 @@ Dropping a file onto an SSH terminal does not upload it; it types the file's pat
 
 When you paste an image into a Built-in SSH tab (Ctrl/Cmd+V or right-click), strIDEterm uploads it to `~/.strideterm/paste` on the server and types that path into the terminal, so a tool running there, such as Claude Code, can open it. On a slow connection a short "Uploading screenshot…" message appears until the path is typed. If the upload fails, nothing is typed and a message says why.
 
-This works in the desktop app while the tab is connected, and follows the **Clipboard image paste** setting in Settings → General. Uploaded images stay on the server until you delete them. System SSH and WSL tabs type the path of the image on your computer, as other terminals do.
+This works in the desktop app while the tab is connected, and follows the **Clipboard image paste** setting in Settings → Terminal. Uploaded images stay on the server until you delete them. System SSH and WSL tabs type the path of the image on your computer, as other terminals do.
 
 ### From a remote browser or a phone
 

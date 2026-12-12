@@ -4,7 +4,7 @@
     :class="{
       'jira-pane--plain': connectionsOnly,
       'jira-pane--compact-board': compactBoardLayout,
-      'jira-pane--issues-view': activeView === 'issues',
+      'jira-pane--issues-view': !connectionsOnly && activeView === 'issues',
       'jira-pane--compact-detail': compactSelectedIssue,
     }"
   >
@@ -26,9 +26,9 @@
         'jira-inbox--sign-in': signInExpired,
         'jira-inbox--native-view': jiraViewId !== 'issues',
         'jira-inbox--native-list': nativeListPresentation,
-        'jira-inbox--issues-view': activeView === 'issues',
-        'jira-inbox--board-view': activeView === 'board',
-        'jira-inbox--settings-view': activeView === 'settings',
+        'jira-inbox--issues-view': !connectionsOnly && activeView === 'issues',
+        'jira-inbox--board-view': !connectionsOnly && activeView === 'board',
+        'jira-inbox--settings-view': !connectionsOnly && activeView === 'settings',
         'jira-inbox--filter-sheet': filterSheetMode,
       }"
       @focusin="onFocusin"
@@ -52,8 +52,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, provide } from "vue";
+import { computed, provide, watch } from "vue";
 
+import { confirmDiscardConnection } from "../dialogs/settings/confirm-discard-connection.js";
 import PaneShell from "../layout/PaneShell.vue";
 import { useIsNarrow } from "../../composables/useIsNarrow.js";
 import JiraTopbar from "./jira/JiraTopbar.vue";
@@ -108,6 +109,26 @@ const { isMobile } = useIsNarrow();
 const viewTabsAvailable = computed(
   () => jiraViewId.value === "issues" && !props.connectionsOnly && !setupVisible.value && !noConnectionManager.value,
 );
+let originalMetadata = "";
+let originalCredentials = "";
+const editingCredentials = computed(() => ctx.setupInProgress.value || ctx.credentialsInline.value);
+if (props.connectionsOnly) {
+  watch(ctx.metadataEditing, (open) => {
+    if (open) originalMetadata = JSON.stringify(ctx.metadataDraft);
+  });
+  watch(editingCredentials, (open) => {
+    if (open) originalCredentials = JSON.stringify(ctx.draft);
+  });
+}
+async function requestClose(): Promise<boolean> {
+  if (ctx.connectionSaveBusy.value) return false;
+  const changed =
+    (ctx.metadataEditing.value && JSON.stringify(ctx.metadataDraft) !== originalMetadata) ||
+    (editingCredentials.value && JSON.stringify(ctx.draft) !== originalCredentials);
+  return !changed || confirmDiscardConnection("Jira connection");
+}
+defineExpose({ requestClose });
+
 const connectionsOnly = computed(() => props.connectionsOnly);
 // The pane provides the context, so it cannot inject it through useJiraFilterSheetMode().
 const filterSheetMode = computed(

@@ -3,6 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import DialogOverlay from "./DialogOverlay.vue";
 import { useAppStore } from "../../stores/app.js";
+import { mountDialogShell } from "../../../test/helpers/settings-shell.js";
 
 // The Settings tests load the whole async Settings dialog, which can take over 5 s in a full parallel run.
 describe("DialogOverlay", { timeout: 30_000 }, () => {
@@ -42,7 +43,7 @@ describe("DialogOverlay", { timeout: 30_000 }, () => {
   test("Escape does not dismiss the busy overlay", async () => {
     const store = useAppStore();
     store.overlay = "BusyOverlay";
-    const wrapper = mount(DialogOverlay, { attachTo: document.body });
+    const wrapper = mountDialogShell({ attachTo: document.body });
     await Promise.resolve();
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -52,15 +53,13 @@ describe("DialogOverlay", { timeout: 30_000 }, () => {
     wrapper.unmount();
   });
 
-  test("Settings ignores backdrop clicks but still closes on Escape", async () => {
+  test("Settings stays in the application shell and closes on Escape", async () => {
     const store = useAppStore();
     store.openSettingsDialog();
-    const wrapper = mount(DialogOverlay, { attachTo: document.body });
+    const wrapper = mountDialogShell({ attachTo: document.body });
     await vi.waitFor(() => expect(document.querySelector(".settings-dialog")).not.toBeNull(), { timeout: 10_000 });
 
-    const overlay = document.querySelector<HTMLElement>(".overlay")!;
-    overlay.click();
-    await flushPromises();
+    expect(document.querySelector(".overlay")).toBeNull();
     expect(document.querySelector(".settings-dialog")).not.toBeNull();
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(store.dialogLayers.map((layer) => layer.name)).toEqual(["SettingsDialog"]);
@@ -71,14 +70,29 @@ describe("DialogOverlay", { timeout: 30_000 }, () => {
     wrapper.unmount();
   });
 
-  test("Settings Cancel button still closes the dialog", async () => {
+  test("DialogOverlay leaves the Settings base to the application shell but still renders nested dialogs", async () => {
     const store = useAppStore();
     store.openSettingsDialog();
     const wrapper = mount(DialogOverlay, { attachTo: document.body });
+    await flushPromises();
+
+    expect(document.querySelector(".settings-dialog")).toBeNull();
+    expect(document.querySelector(".overlay")).toBeNull();
+
+    store.openSubDialog("HelpDialog", { onClose: store.backDialog });
+    await vi.waitFor(() => expect(document.querySelector(".overlay")).not.toBeNull(), { timeout: 10_000 });
+    expect(document.querySelector(".settings-dialog")).toBeNull();
+    wrapper.unmount();
+  });
+
+  test("Settings back button still closes the dialog", async () => {
+    const store = useAppStore();
+    store.openSettingsDialog();
+    const wrapper = mountDialogShell({ attachTo: document.body });
     await vi.waitFor(() => expect(document.querySelector(".settings-dialog")).not.toBeNull(), { timeout: 10_000 });
 
     const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>(".settings-dialog button")).find((button) =>
-      button.textContent?.includes("Cancel settings"),
+      button.textContent?.includes("Back to workspace"),
     );
     cancel!.click();
     await vi.waitFor(() => expect(document.querySelector(".settings-dialog")).toBeNull(), { timeout: 10_000 });
@@ -86,42 +100,46 @@ describe("DialogOverlay", { timeout: 30_000 }, () => {
     wrapper.unmount();
   });
 
-  test("Escape on dirty Settings opens its discard confirmation", async () => {
+  test("Escape on a failed autosave offers to keep editing", async () => {
     const store = useAppStore();
     store.openSettingsDialog();
-    const wrapper = mount(DialogOverlay, { attachTo: document.body });
+    vi.spyOn(store, "persistSettings").mockRejectedValue(new Error("Write failed"));
+    const wrapper = mountDialogShell({ attachTo: document.body });
     await vi.waitFor(() => expect(document.querySelector(".settings-dialog")).not.toBeNull(), { timeout: 10_000 });
-    await vi.waitFor(() => expect(document.querySelector(".settings-check__row input")).not.toBeNull(), {
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Color theme"] button')).not.toBeNull(), {
       timeout: 10_000,
     });
 
-    const checkbox = document.querySelector<HTMLInputElement>(".settings-check__row input")!;
-    checkbox.checked = !checkbox.checked;
-    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    const themeButton = document.querySelector<HTMLButtonElement>(
+      '[aria-label="Color theme"] button[aria-pressed="false"]',
+    )!;
+    themeButton.click();
     await flushPromises();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flushPromises();
 
     expect(document.querySelector(".settings-dialog")).not.toBeNull();
-    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Save these changes before leaving");
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Some changes haven’t been saved");
     expect(store.dialogLayers.map((layer) => layer.name)).toEqual(["SettingsDialog"]);
     wrapper.unmount();
   });
 
-  test("Escape on dirty Settings still asks after a layer above it went back", async () => {
+  test("Escape on a failed autosave still asks after a layer above it went back", async () => {
     const store = useAppStore();
     store.openSettingsDialog();
-    const wrapper = mount(DialogOverlay, { attachTo: document.body });
-    await vi.waitFor(() => expect(document.querySelector(".settings-check__row input")).not.toBeNull(), {
+    vi.spyOn(store, "persistSettings").mockRejectedValue(new Error("Write failed"));
+    const wrapper = mountDialogShell({ attachTo: document.body });
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Color theme"] button')).not.toBeNull(), {
       timeout: 10_000,
     });
-    const checkbox = document.querySelector<HTMLInputElement>(".settings-check__row input")!;
-    checkbox.checked = !checkbox.checked;
-    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    const themeButton = document.querySelector<HTMLButtonElement>(
+      '[aria-label="Color theme"] button[aria-pressed="false"]',
+    )!;
+    themeButton.click();
     await flushPromises();
 
     store.openSubDialog("HelpDialog", { onClose: store.backDialog });
-    await vi.waitFor(() => expect(document.querySelectorAll(".overlay").length).toBe(2), {
+    await vi.waitFor(() => expect(document.querySelectorAll(".overlay").length).toBe(1), {
       timeout: 10_000,
     });
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -136,7 +154,7 @@ describe("DialogOverlay", { timeout: 30_000 }, () => {
 
     expect(store.dialogLayers.map((layer) => layer.name)).toEqual(["SettingsDialog"]);
     expect(document.querySelector(".settings-dialog")).not.toBeNull();
-    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Save these changes before leaving");
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Some changes haven’t been saved");
     wrapper.unmount();
   });
 

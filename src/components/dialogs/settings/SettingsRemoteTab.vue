@@ -1,9 +1,5 @@
 <template>
   <div class="remote-overview" data-testid="remote-overview">
-    <p class="remote-overview__intro">
-      Remote channels are set up in Remote Access. Open one below to change it; nothing here is saved with Settings.
-    </p>
-
     <ul v-if="warnings.length" class="remote-overview__warnings" aria-label="Needs attention">
       <li v-for="warning in warnings" :key="warning.id" class="remote-overview__warning" role="status">
         <span>{{ warning.text }}</span>
@@ -61,14 +57,6 @@
           </button>
         </div>
       </li>
-
-      <li class="remote-overview__row" data-testid="remote-row-telegram">
-        <div class="remote-overview__label">
-          <strong>Telegram</strong>
-          <span>{{ telegramStatus }}</span>
-        </div>
-        <button type="button" class="button button--ghost" @click="emit('open-tab', 'telegram')">Open</button>
-      </li>
     </ul>
   </div>
 </template>
@@ -84,8 +72,6 @@ import { useNotificationStore } from "../../../stores/notifications.js";
 import { useRemoteConnection } from "../../../composables/useRemoteConnection.js";
 import { getMobileAccessWarning } from "../../../lib/mobile-access-warning.js";
 import type { PeerAttachedHost, PeerHostState } from "../../../../electron/shared/peers.js";
-
-const emit = defineEmits<{ "open-tab": [tabId: string] }>();
 
 type RemoteMode = "mobile" | "desktops" | "lan" | "cloudflare" | "vps";
 
@@ -157,11 +143,6 @@ const browserStatus = computed(() => {
   return canListSessions
     ? `${sharing} · ${label} · ${plural(sessionCount.value, "active session", "active sessions")}`
     : `${sharing} · ${label}`;
-});
-
-const telegramStatus = computed(() => {
-  const count = store.payload?.appState?.settings?.integrations?.telegram?.connections?.length ?? 0;
-  return count ? plural(count, "bot connection", "bot connections") : "Not set up";
 });
 
 function hostStateText(host: PeerAttachedHost): string {
@@ -277,11 +258,6 @@ watch(
   display: grid;
   gap: 12px;
   align-content: start;
-}
-
-.remote-overview__intro {
-  margin: 0;
-  color: var(--muted);
 }
 
 .remote-overview__warnings,

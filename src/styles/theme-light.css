@@ -174,22 +174,19 @@
 }
 
 /* ── Segmented controls ─────────────────────────────────────────────────
-   Settings sections, the theme picker and the Shell / WSL switch: a quiet
+   The theme picker and the Shell / WSL switch use a quiet
    track with the chosen segment raised in white. */
-:root[data-theme="light"] .settings-tab-bar,
 :root[data-theme="light"] .segmented,
 :root[data-theme="light"] .theme-control {
   background: var(--segment-track);
   border-color: transparent;
 }
 
-:root[data-theme="light"] .settings-tab-btn:hover:not(.settings-tab-btn--active),
 :root[data-theme="light"] .segmented__btn:hover:not(.segmented__btn--active):not(:disabled) {
   background: var(--segment-hover);
   color: var(--text);
 }
 
-:root[data-theme="light"] .settings-tab-btn--active,
 :root[data-theme="light"] .segmented__btn--active {
   background: #ffffff;
   color: var(--text);

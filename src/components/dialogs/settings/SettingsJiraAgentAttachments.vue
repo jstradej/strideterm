@@ -1,6 +1,6 @@
 <template>
   <section class="agent-attachments" data-testid="jira-agent-attachments">
-    <h3 class="agent-attachments__title">Agent attachment folder</h3>
+    <h2 class="settings-section-heading">Agent attachment folder</h2>
     <div class="agent-attachments__row">
       <label class="agent-attachments__field">
         <span>Max files</span>
@@ -10,8 +10,8 @@
           data-testid="jira-agent-attachments-files"
           :min="1"
           :max="JIRA_AGENT_ATTACHMENT_MAX_FILES_LIMIT"
-          :disabled="isRemote || busy"
-          @change="save"
+          :disabled="isRemote"
+          @change="normalizeDraft"
         />
       </label>
       <label class="agent-attachments__field">
@@ -22,8 +22,8 @@
           data-testid="jira-agent-attachments-megabytes"
           :min="1"
           :max="JIRA_AGENT_ATTACHMENT_MAX_MEGABYTES_LIMIT"
-          :disabled="isRemote || busy"
-          @change="save"
+          :disabled="isRemote"
+          @change="normalizeDraft"
         />
       </label>
     </div>
@@ -34,22 +34,14 @@
     <small v-if="isRemote" class="agent-attachments__hint agent-attachments__hint--warn">
       Desktop only — change this on the machine that runs strIDEterm.
     </small>
-    <small
-      v-else
-      class="agent-attachments__status"
-      :class="{ 'agent-attachments__status--failed': status === 'failed' }"
-      role="status"
-    >
-      {{ status === "saved" ? "Saved" : status === "failed" ? "Not saved" : "" }}
-    </small>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, reactive, ref, watch } from "vue";
+import { computed, inject, reactive, watch } from "vue";
 import { apiKey } from "../../../types/keys.js";
-import { useNotificationStore } from "../../../stores/notifications.js";
 import type { Transport } from "../../../transport.js";
+import { changedSettingsFields, useSettingsAutosave } from "../../../composables/useSettingsAutosave.js";
 import {
   DEFAULT_JIRA_AGENT_ATTACHMENT_LIMITS,
   JIRA_AGENT_ATTACHMENT_MAX_FILES_LIMIT,
@@ -63,31 +55,36 @@ const api = inject<Transport>(apiKey);
 
 const isRemote = computed(() => Boolean(api?.isRemote));
 const draft = reactive<JiraAgentAttachmentLimits>({ ...DEFAULT_JIRA_AGENT_ATTACHMENT_LIMITS });
-const busy = ref(false);
-const status = ref<"" | "saved" | "failed">("");
 
-function syncFromProps() {
+function adoptProps() {
   Object.assign(draft, normalizeJiraAgentAttachmentLimits(props.value));
 }
-syncFromProps();
-watch(() => props.value, syncFromProps, { deep: true });
+adoptProps();
+const autosave = useSettingsAutosave(
+  () => ({ maxFiles: draft.maxFiles, maxMegabytes: draft.maxMegabytes }),
+  async (next, previous) => {
+    if (isRemote.value) return;
+    if (!api?.setJiraAgentAttachmentLimits) throw new Error("Agent attachment limits are unavailable on this machine.");
+    await api.setJiraAgentAttachmentLimits(changedSettingsFields(next, previous));
+  },
+  {
+    validate: (next) =>
+      next.maxFiles < 1 || next.maxFiles > JIRA_AGENT_ATTACHMENT_MAX_FILES_LIMIT
+        ? `Max files must be between 1 and ${JIRA_AGENT_ATTACHMENT_MAX_FILES_LIMIT}.`
+        : next.maxMegabytes < 1 || next.maxMegabytes > JIRA_AGENT_ATTACHMENT_MAX_MEGABYTES_LIMIT
+          ? `Max size must be between 1 and ${JIRA_AGENT_ATTACHMENT_MAX_MEGABYTES_LIMIT} MB.`
+          : undefined,
+  },
+);
+watch(
+  () => props.value,
+  () => autosave.adopt(adoptProps),
+  { deep: true },
+);
 
-async function save() {
-  if (isRemote.value || !api?.setJiraAgentAttachmentLimits || busy.value) return;
+function normalizeDraft() {
   const next = normalizeJiraAgentAttachmentLimits(draft);
   Object.assign(draft, next);
-  busy.value = true;
-  status.value = "";
-  try {
-    await api.setJiraAgentAttachmentLimits(next);
-    status.value = "saved";
-  } catch (error) {
-    status.value = "failed";
-    syncFromProps();
-    useNotificationStore().showError("Failed to save the agent attachment limits", error);
-  } finally {
-    busy.value = false;
-  }
 }
 </script>
 
@@ -98,12 +95,6 @@ async function save() {
   margin-bottom: 20px;
   padding-bottom: 16px;
   border-bottom: 1px solid var(--border);
-}
-.agent-attachments__title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
 }
 .agent-attachments__row {
   display: flex;
@@ -120,19 +111,12 @@ async function save() {
   font: inherit;
   font-size: 13px;
 }
-.agent-attachments__hint,
-.agent-attachments__status {
+.agent-attachments__hint {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
 }
 .agent-attachments__hint--warn {
   color: var(--warning, var(--muted));
-}
-.agent-attachments__status {
-  min-height: 1.4em;
-}
-.agent-attachments__status--failed {
-  color: var(--danger, var(--text));
 }
 </style>

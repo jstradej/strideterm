@@ -63,6 +63,8 @@ npm run test:e2e
 
 `npm test` runs the UI and backend unit tests plus packaging configuration tests. `npm run test:e2e` runs the browser end-to-end suite against a mock backend. `npm run test:e2e:electron` runs the desktop Electron end-to-end suite and builds the app first. Use `npm run test:e2e:electron:visual` for visual regression checks; `npm run test:e2e:electron:update` refreshes their reference images.
 
+On macOS, run `bash test/ios-webview-settings/run.sh` to exercise Settings with an iPhone simulator, the native keyboard, and device rotation. See the [iOS WebView test guide](../test/ios-webview-settings/README.md) for setup and screenshots.
+
 ## Build and package
 
 `npm run build` type-checks and compiles the renderer and desktop application into build output; it does not create an installer. `npm start` builds and launches the app from that output outside the Vite development server; it is useful for checking packaged-mode behavior, but does not create a distributable installer. To create a distributable package, run the platform-specific command on the target operating system:

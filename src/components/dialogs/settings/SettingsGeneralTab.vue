@@ -1,7 +1,7 @@
 <template>
   <div class="settings-general-tab">
-    <div>
-      <span class="section-label">Theme</span>
+    <div v-if="page === 'general'">
+      <h2 class="settings-section-heading">Theme</h2>
       <div class="theme-control" role="group" aria-label="Color theme">
         <button
           v-for="theme in themes"
@@ -40,8 +40,8 @@
       </div>
     </div>
 
-    <div>
-      <span class="section-label">Palette</span>
+    <div v-if="page === 'general'">
+      <h2 class="settings-section-heading">Palette</h2>
       <div class="theme-control" role="group" aria-label="Color palette">
         <button
           v-for="palette in PALETTES"
@@ -59,30 +59,40 @@
           <span>{{ PALETTE_LABELS[palette] }}</span>
         </button>
       </div>
-      <small class="help-text">Shows at once; Save keeps it, Cancel puts the previous one back.</small>
     </div>
 
-    <div>
-      <span class="section-label">Terminal font size</span>
+    <div v-if="page === 'terminal'">
+      <label class="settings-section-heading terminal-field-label" for="terminal-font-size">Terminal font size</label>
       <input
+        id="terminal-font-size"
         v-model.number="form.terminalFontSize"
         type="number"
+        inputmode="numeric"
         min="8"
         max="32"
         step="1"
         class="settings-input settings-input--narrow"
         title="Font size for terminal windows (8–32 px). Also adjustable with Ctrl/Cmd + scroll wheel, Ctrl/Cmd + 0 to reset, or pinch on touch screens."
       />
-      <small class="help-text">
-        Font size for terminal windows (8–32 px). Desktop and remote/mobile clients use separate values. Also: Ctrl/Cmd
-        + scroll to zoom, Ctrl/Cmd + 0 to reset to 13, pinch on touch screens.
+      <small v-if="api?.isRemote && !isPeerWindow()" class="help-text">
+        Choose 8–32 px. Browsers and phones connected to this desktop share this size.
+      </small>
+      <small v-else class="help-text">
+        Choose 8–32 px for this client. Use Ctrl/Cmd + scroll or pinch to zoom, and Ctrl/Cmd + 0 to reset to 13 px.
       </small>
     </div>
 
-    <div v-if="!api?.isRemote">
-      <span class="section-label">External editor</span>
+    <div v-if="page === 'terminal' && !api?.isRemote">
+      <label class="settings-section-heading terminal-field-label" for="terminal-external-editor"
+        >External editor</label
+      >
       <div class="input-with-action">
-        <input v-model="form.externalEditor" placeholder="e.g. code, notepad++, vim --wait" class="settings-input" />
+        <input
+          id="terminal-external-editor"
+          v-model="form.externalEditor"
+          placeholder="e.g. code, notepad++, vim --wait"
+          class="settings-input"
+        />
         <button
           v-if="api?.browseFile"
           type="button"
@@ -94,12 +104,8 @@
         </button>
       </div>
       <small class="help-text">
-        When set, clicking on a <strong>file</strong> path in terminal output spawns this binary with the file path
-        appended as the last argument (no shell). <code>code --wait</code> becomes
-        <code>spawn("code", ["--wait", &lt;path&gt;])</code>. Quote binaries with spaces:
-        <code>"C:\Program Files\App\app.exe"</code>. Directory clicks always use the OS default. For
-        <code>{{ "${path}:${line}" }}</code>-style placeholders use "Terminal path links" → Custom command below. Leave
-        empty to fall through to "Terminal path links".
+        Open file links with this editor. The file path is added after any arguments. Quote paths that contain spaces.
+        Leave this empty to use the Terminal path links setting below. Folders open in your system file manager.
       </small>
     </div>
 
@@ -112,8 +118,8 @@
       silently never persist. Hide instead — same shape as the customPublicUrl
       decision (N-2026-05-06-1).
     -->
-    <div v-if="!api?.isRemote">
-      <span class="section-label">Terminal path links</span>
+    <div v-if="page === 'terminal' && !api?.isRemote">
+      <h2 class="settings-section-heading">Terminal path links</h2>
       <div class="path-opener-modes">
         <label
           v-for="opt in pathOpenerModes"
@@ -146,32 +152,25 @@
           <code>subl ${path}:${line}:${column}</code> (Sublime).
         </small>
       </div>
-      <small v-else class="help-text">
-        How clicked file paths in terminal output get opened. Internal viewer requires the active workspace to have a
-        Files tab — open one if it doesn't.
-      </small>
     </div>
 
-    <div v-if="!api?.isRemote">
-      <span class="section-label">Clipboard image paste</span>
+    <div v-if="page === 'terminal' && !api?.isRemote">
+      <h2 class="settings-section-heading">Clipboard image paste</h2>
       <div class="settings-check" title="Master switch for the image-aware terminal paste behaviour described below.">
         <label class="settings-check__row">
           <input v-model="form.clipboardImagePasteEnabled" type="checkbox" />
           <span>Save pasted screenshots and type the file path into the terminal</span>
         </label>
         <small class="settings-check__help">
-          When you press Ctrl/Cmd+V (or right-click paste) and the clipboard holds a screenshot, the image is saved as
-          <code>strideterm-&lt;timestamp&gt;.png</code> and the path is typed into the terminal — so CLIs like Claude
-          Code or Codex can read it off disk. Files already on disk that are also present in the clipboard (Snipping
-          Tool, ShareX, Greenshot) are used in place — no duplicate save. In a Built-in SSH tab the image is also
-          uploaded to ~/.strideterm/paste on the server, and that path is pasted instead. Turn this off for plain xterm
-          paste behaviour.
+          Pasting an image saves it as a PNG or uses the original file if it already exists. Built-in SSH uploads the
+          image to <code>~/.strideterm/paste</code> on the server and inserts its remote path.
         </small>
       </div>
       <div class="clipboard-paste-dir" :class="{ 'clipboard-paste-dir--dim': !form.clipboardImagePasteEnabled }">
         <div class="input-with-action">
           <input
             v-model="form.clipboardImagePasteDir"
+            aria-label="Screenshot folder"
             :placeholder="`Leave empty for OS default (${clipboardImagePasteDefault})`"
             class="settings-input"
             :disabled="!form.clipboardImagePasteEnabled"
@@ -189,15 +188,13 @@
           </button>
         </div>
         <small class="help-text">
-          Folder where the screenshot file is saved. Leave empty to use the OS default (<code>~/Desktop</code> on macOS,
-          <code>~/Pictures/Screenshots</code> on Windows/Linux). A leading <code>~/</code> is expanded to your home
-          directory.
+          Leave empty to save screenshots in <code>{{ clipboardImagePasteDefault }}</code>.
         </small>
       </div>
     </div>
 
-    <div v-if="!api?.isRemote">
-      <span class="section-label">Agent isolation</span>
+    <div v-if="page === 'agents' && !api?.isRemote">
+      <h2 class="settings-section-heading">Agent isolation</h2>
       <div
         class="settings-check"
         title="New workspaces start with Work in isolation switched on. Existing workspaces are not changed."
@@ -213,75 +210,21 @@
       </div>
     </div>
 
-    <div>
-      <span class="section-label">Log Level</span>
-      <CustomSelect v-model="form.logLevel" class="settings-input settings-select" :options="logLevelOptions" />
+    <div v-if="page === 'diagnostics'">
+      <h2 class="settings-section-heading">Application log level</h2>
+      <CustomSelect
+        v-model="form.logLevel"
+        aria-label="Application log level"
+        class="settings-select"
+        :options="logLevelOptions"
+      />
       <small class="help-text"
         >Controls verbosity of application logging. Logs are written to ~/.strideterm/logs/.</small
       >
     </div>
 
-    <div>
-      <span class="section-label">Notification Timing</span>
-      <div class="settings-grid">
-        <label
-          class="settings-grid__field"
-          title="Silence threshold before we decide the shell prompt has returned and raise a 'command finished' alert. Too low = spurious alerts mid-command. Default: 900 ms."
-        >
-          <span class="settings-grid__label">Prompt quiet (ms)</span>
-          <input
-            v-model.number="form.notifications.promptQuietMs"
-            type="number"
-            min="0"
-            step="100"
-            class="settings-input"
-          />
-        </label>
-        <label
-          class="settings-grid__field"
-          title="Silence threshold before an AI agent session is considered idle (default 20 s). Applies when no hook/OSC 133 signal is available."
-        >
-          <span class="settings-grid__label">Agent idle (ms)</span>
-          <input
-            v-model.number="form.notifications.agentQuietMs"
-            type="number"
-            min="0"
-            step="1000"
-            class="settings-input"
-          />
-        </label>
-        <label
-          class="settings-grid__field"
-          title="Shorter idle threshold used after a recent output burst — lets us react faster after the agent was clearly active. Default: 12 s."
-        >
-          <span class="settings-grid__label">Agent idle fast (ms)</span>
-          <input
-            v-model.number="form.notifications.agentQuietFastMs"
-            type="number"
-            min="0"
-            step="1000"
-            class="settings-input"
-          />
-        </label>
-        <label
-          class="settings-grid__field"
-          title="Minimum gap between two alerts from the same session. Prevents alert spam when a session rapidly flips between busy and idle. Default: 15 s."
-        >
-          <span class="settings-grid__label">Alert cooldown (ms)</span>
-          <input
-            v-model.number="form.notifications.alertCooldownMs"
-            type="number"
-            min="0"
-            step="1000"
-            class="settings-input"
-          />
-        </label>
-      </div>
-      <small class="help-text">
-        How long to wait before raising alerts. Prompt quiet = silence before shell prompt alert. Agent idle = silence
-        before agent idle alert. Cooldown = minimum gap between alerts.
-      </small>
-
+    <div v-if="page === 'notifications'">
+      <h2 class="settings-section-heading">Sources</h2>
       <div
         class="settings-check"
         title="Suppress 'command finished' alerts from plain shell sessions. AI agent sessions (Claude Code, Codex, Gemini, Copilot) still alert. Override per-panel in the panel editor for shell tabs where you do want the ping (e.g. long builds)."
@@ -321,7 +264,72 @@
           >Auto-inject shell integration for instant command-completion detection.</small
         >
       </div>
+    </div>
 
+    <div v-if="page === 'notifications'">
+      <h2 class="settings-section-heading">Timing</h2>
+      <div class="settings-grid">
+        <label
+          class="settings-grid__field"
+          title="Silence threshold before we decide the shell prompt has returned and raise a 'command finished' alert. Too low = spurious alerts mid-command. "
+        >
+          <span class="settings-grid__label">Prompt quiet (ms)</span>
+          <input
+            v-model.number="form.notifications.promptQuietMs"
+            type="number"
+            min="0"
+            step="100"
+            class="settings-input"
+          />
+        </label>
+        <label
+          class="settings-grid__field"
+          title="Silence threshold before an AI agent session is considered idle . Applies when no hook/OSC 133 signal is available."
+        >
+          <span class="settings-grid__label">Agent idle (ms)</span>
+          <input
+            v-model.number="form.notifications.agentQuietMs"
+            type="number"
+            min="0"
+            step="1000"
+            class="settings-input"
+          />
+        </label>
+        <label
+          class="settings-grid__field"
+          title="Shorter idle threshold used after a recent output burst — lets us react faster after the agent was clearly active. "
+        >
+          <span class="settings-grid__label">Agent idle fast (ms)</span>
+          <input
+            v-model.number="form.notifications.agentQuietFastMs"
+            type="number"
+            min="0"
+            step="1000"
+            class="settings-input"
+          />
+        </label>
+        <label
+          class="settings-grid__field"
+          title="Minimum gap between two alerts from the same session. Prevents alert spam when a session rapidly flips between busy and idle. Default: 15 s."
+        >
+          <span class="settings-grid__label">Alert cooldown (ms)</span>
+          <input
+            v-model.number="form.notifications.alertCooldownMs"
+            type="number"
+            min="0"
+            step="1000"
+            class="settings-input"
+          />
+        </label>
+      </div>
+      <small class="help-text">
+        How long to wait before raising alerts. Prompt quiet = silence before shell prompt alert. Agent idle = silence
+        before agent idle alert. Cooldown = minimum gap between alerts.
+      </small>
+    </div>
+
+    <div v-if="page === 'agents'">
+      <h2 class="settings-section-heading">Agent hooks</h2>
       <div
         class="settings-check"
         title="Enable the local HTTP listener that receives notification events from Claude Code, Gemini CLI, Codex CLI, and GitHub Copilot hooks. Required before you can Configure any provider below."
@@ -376,6 +384,21 @@
         </small>
       </div>
 
+      <div v-if="form.notifications.agentHook" class="hook-setup-section">
+        <SettingsHookProviderSection
+          v-for="(provider, index) in hookSettings.providers"
+          :key="provider.id"
+          :provider="provider"
+          :status-labels="hookSettings.statusLabels"
+          :hook-test-fail-label="hookSettings.hookTestFailLabel"
+          :api="api"
+          :spaced="index > 0"
+        />
+      </div>
+    </div>
+
+    <div v-if="page === 'diagnostics'">
+      <h2 class="settings-section-heading">Notification diagnostics</h2>
       <div
         class="settings-check"
         title="Verbose logging of detection decisions for diagnosing false positives / missed alerts. Writes to ~/.strideterm/logs/strideterm.log — paste excerpts into bug reports."
@@ -436,18 +459,6 @@
           Refresh
         </button>
       </details>
-
-      <div v-if="form.notifications.agentHook" class="hook-setup-section">
-        <SettingsHookProviderSection
-          v-for="(provider, index) in hookSettings.providers"
-          :key="provider.id"
-          :provider="provider"
-          :status-labels="hookSettings.statusLabels"
-          :hook-test-fail-label="hookSettings.hookTestFailLabel"
-          :api="api"
-          :spaced="index > 0"
-        />
-      </div>
     </div>
   </div>
 </template>
@@ -455,6 +466,7 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import type { Transport } from "../../../transport.js";
+import { isPeerWindow } from "../../../window-backend.js";
 import { pickPath } from "../../../lib/pick-path.js";
 import SettingsHookProviderSection from "./SettingsHookProviderSection.vue";
 import { PALETTES, PALETTE_LABELS } from "../../../app/appearance.js";
@@ -462,6 +474,7 @@ import CustomSelect from "../../common/CustomSelect.vue";
 
 interface Props {
   api?: Transport | null;
+  page: "general" | "terminal" | "agents" | "notifications" | "diagnostics";
   themes: string[];
   logLevels: string[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -568,9 +581,6 @@ async function browseClipboardImageDir() {
   gap: 20px;
 }
 
-/* Visual separator between top-level sections — keeps the increasingly
-   long General tab scannable. Last child has no border so the dialog
-   footer doesn't sit on a double line. */
 .settings-general-tab > div:not(:last-child) {
   padding-bottom: 20px;
   border-bottom: 1px solid var(--border);
@@ -585,13 +595,8 @@ async function browseClipboardImageDir() {
   opacity: 0.5;
 }
 
-.section-label {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--muted);
+.terminal-field-label {
   display: block;
-  margin-bottom: 6px;
 }
 
 .theme-control {
@@ -604,6 +609,17 @@ async function browseClipboardImageDir() {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: rgba(var(--tint), 0.035);
+}
+
+@media (max-width: 520px) {
+  .theme-control {
+    width: 100%;
+  }
+
+  .theme-control__option {
+    flex: 1 1 110px;
+    min-width: 0;
+  }
 }
 
 .theme-control__option {
@@ -707,6 +723,12 @@ async function browseClipboardImageDir() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+@media (max-width: 440px) {
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .settings-grid__field {

@@ -1216,7 +1216,7 @@ export function createTerminalController({
           api.logRenderer?.("error", "[clipboard-paste] backend reported error", { reason });
           void reportImagePasteError(
             `Couldn't save screenshot to the clipboard-image folder: ${reason}. ` +
-              `Check Settings → General → Clipboard image paste folder.`,
+              `Check Settings → Terminal → Clipboard image paste folder.`,
           );
         }
         return false;

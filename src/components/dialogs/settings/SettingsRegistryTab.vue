@@ -1,6 +1,5 @@
 <template>
   <section class="registry-tab" data-testid="registry-settings">
-    <h3 class="registry-tab__title">Package registries</h3>
     <p class="registry-tab__hint">
       A private Maven, npm, pip or Gradle registry that isolated agents may read. strIDEterm signs in on this machine
       and passes only <strong>GET and HEAD</strong> requests through; the sandbox never receives the token.
@@ -24,13 +23,13 @@
         </div>
         <div class="registry-tab__actions">
           <button type="button" class="button button--ghost button--small" :disabled="busy" @click="test(row)">
-            Test
+            Test registry
           </button>
           <button type="button" class="button button--ghost button--small" :disabled="busy" @click="edit(row)">
             Edit
           </button>
           <button type="button" class="button button--ghost button--small" :disabled="busy" @click="remove(row)">
-            Delete
+            Remove
           </button>
         </div>
       </li>
@@ -38,7 +37,7 @@
     <p v-else class="registry-tab__hint">No registries yet.</p>
 
     <form class="registry-tab__form" data-testid="registry-form" @submit.prevent="save">
-      <h4>{{ editingId ? `Edit registry “${editingLabel}”` : "Add a registry" }}</h4>
+      <h2 class="settings-section-heading">{{ editingId ? `Edit registry “${editingLabel}”` : "Add a registry" }}</h2>
       <label>
         <span>Name</span>
         <input v-model="form.label" type="text" maxlength="120" data-testid="registry-label" />
@@ -86,7 +85,9 @@
         {{ formError }}
       </p>
       <div class="registry-tab__actions">
-        <button type="submit" class="button" :disabled="busy" data-testid="registry-save">Save</button>
+        <button type="submit" class="button" :disabled="busy" data-testid="registry-save">
+          {{ editingId ? "Save registry changes" : "Add registry" }}
+        </button>
         <button v-if="editingId" type="button" class="button button--ghost" :disabled="busy" @click="reset">
           Cancel
         </button>
@@ -97,6 +98,7 @@
 
 <script setup lang="ts">
 import { computed, inject, reactive, ref } from "vue";
+import { confirmDiscardConnection } from "./confirm-discard-connection.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 import { apiKey } from "../../../types/keys.js";
 import { useAppStore } from "../../../stores/app.js";
@@ -161,16 +163,25 @@ function emptyForm() {
   };
 }
 const form = reactive(emptyForm());
+let originalForm = JSON.stringify(form);
+async function requestClose(): Promise<boolean> {
+  if (busy.value) return false;
+  return JSON.stringify(form) === originalForm || confirmDiscardConnection("registry");
+}
+defineExpose({ requestClose });
 
 function reset() {
   editingId.value = "";
   formError.value = "";
   Object.assign(form, emptyForm());
+  originalForm = JSON.stringify(form);
 }
 
-function edit(row: RegistryConnection) {
+async function edit(row: RegistryConnection) {
+  if (!(await requestClose())) return;
   editingId.value = row.id;
   Object.assign(form, { ...row, secret: "" });
+  originalForm = JSON.stringify(form);
 }
 
 async function run(title: string, action: () => Promise<void>) {
@@ -235,12 +246,6 @@ async function test(row: RegistryConnection) {
 .registry-tab {
   display: grid;
   gap: 10px;
-}
-.registry-tab__title,
-.registry-tab__form h4 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
 }
 .registry-tab__hint {
   margin: 0;

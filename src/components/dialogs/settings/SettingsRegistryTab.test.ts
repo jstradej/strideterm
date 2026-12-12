@@ -81,7 +81,7 @@ describe("SettingsRegistryTab", () => {
     expect(rows[0].classes()).toContain("registry-tab__row--editing");
     expect(rows[0].attributes("aria-current")).toBe("true");
     expect(rows[1].classes()).not.toContain("registry-tab__row--editing");
-    expect(wrapper.get('[data-testid="registry-form"] h4').text()).toBe("Edit registry “Corp Maven”");
+    expect(wrapper.get('[data-testid="registry-form"] h2').text()).toBe("Edit registry “Corp Maven”");
   });
 
   test("saves a payload the real schema accepts, with the secret only when one was typed", async () => {
@@ -151,7 +151,7 @@ describe("SettingsRegistryTab", () => {
     });
     const showError = vi.spyOn(useNotificationStore(), "showError");
     await wrapper.get('[data-testid="registry-form"]').trigger("submit");
-    for (const label of ["Test", "Delete"]) {
+    for (const label of ["Test registry", "Remove"]) {
       await wrapper
         .findAll("button")
         .find((button) => button.text() === label)!
@@ -172,9 +172,22 @@ describe("SettingsRegistryTab", () => {
     });
     await wrapper
       .findAll("button")
-      .find((button) => button.text() === "Test")!
+      .find((button) => button.text() === "Test registry")!
       .trigger("click");
     await flushPromises();
     expect(wrapper.get("[role=status]").text()).toContain("refused the stored sign-in");
+  });
+
+  test("labels add and edit actions as the operation they perform", async () => {
+    const wrapper = mountTab({}, []);
+    expect(wrapper.get('[data-testid="registry-save"]').text()).toBe("Add registry");
+    const filled = mountTab({}, [connection]);
+    await filled
+      .findAll("button")
+      .find((button) => button.text() === "Edit")!
+      .trigger("click");
+    expect(filled.get('[data-testid="registry-save"]').text()).toBe("Save registry changes");
+    expect(filled.findAll("button").some((button) => button.text() === "Test registry")).toBe(true);
+    expect(filled.findAll("button").some((button) => button.text() === "Remove")).toBe(true);
   });
 });

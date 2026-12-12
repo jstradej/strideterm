@@ -2,7 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { defineComponent, h, nextTick } from "vue";
-import DialogOverlay from "./DialogOverlay.vue";
+import { mountDialogShell } from "../../../test/helpers/settings-shell.js";
 import { useAppStore } from "../../stores/app.js";
 import { useSshStore } from "../../stores/ssh.js";
 import { apiKey } from "../../types/keys.js";
@@ -95,7 +95,13 @@ function createTransport() {
     sshAuthCancel: vi.fn(async () => undefined),
     sshHostKeyAccept: vi.fn(async () => undefined),
     sshHostKeyReject: vi.fn(async () => undefined),
-    updateSettings: vi.fn(async () => payload),
+    updateSettings: vi.fn(
+      async (patch: { ssh?: Partial<typeof payload.appState.settings.ssh>; terminalFontSizeLocal?: number }) => {
+        const current = payload.appState.settings;
+        payload.appState.settings = { ...current, ...patch, ssh: { ...current.ssh, ...patch.ssh } };
+        return payload;
+      },
+    ),
     saveWorkspace: vi.fn(async () => {
       throw new Error("Workspace save rejected");
     }),
@@ -133,7 +139,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await flushPromises();
 
     appStore.openSettingsDialog({ initialTab: "ssh" });
-    const wrapper = mount(DialogOverlay, {
+    const wrapper = mountDialogShell({
       attachTo: document.body,
       global: { provide: { [apiKey]: api } },
     });
@@ -377,7 +383,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await untilGone(".ssh-connection-test");
     await untilMounted(".ssh-host-editor");
 
-    await document.querySelector<HTMLButtonElement>(".settings-footer .button--ghost")!.click();
+    await document.querySelector<HTMLButtonElement>(".settings-sidebar__back")!.click();
     await untilMounted(".confirm-dialog");
     expect(document.querySelector(".settings-dialog")).not.toBeNull();
     await Array.from(document.querySelectorAll<HTMLButtonElement>(".confirm-dialog button"))
@@ -435,7 +441,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     sshStore.init(api as never);
     await flushPromises();
     appStore.openSettingsDialog({ initialTab: "ssh" });
-    const wrapper = mount(DialogOverlay, { attachTo: document.body, global: { provide: { [apiKey]: api } } });
+    const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
     await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-hosts"]')!.click();
     await document.querySelector<HTMLButtonElement>(".ssh-hosts-dialog__toolbar-actions button")!.click();
@@ -447,7 +453,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     hostInput.dispatchEvent(new Event("input", { bubbles: true }));
     await nextTick();
 
-    const cancelSettings = document.querySelector<HTMLButtonElement>(".settings-footer .button--ghost")!;
+    const cancelSettings = document.querySelector<HTMLButtonElement>(".settings-sidebar__back")!;
     await cancelSettings.click();
     await untilMounted(".confirm-dialog");
     expect(document.querySelector(".settings-dialog")).not.toBeNull();
@@ -482,7 +488,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     sshStore.init(api as never);
     await flushPromises();
     appStore.openSettingsDialog({ initialTab: "ssh" });
-    const wrapper = mount(DialogOverlay, { attachTo: document.body, global: { provide: { [apiKey]: api } } });
+    const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
     await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-keys"]')!.click();
     await untilMounted(".ssh-key-manager");
@@ -511,7 +517,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await flushPromises();
     await nextTick();
     await untilMounted(".settings-tab-content");
-    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("General");
+    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("Appearance");
     expect(api.sshKeysRename).not.toHaveBeenCalled();
     wrapper.unmount();
   });
@@ -536,7 +542,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     sshStore.init(api as never);
     await flushPromises();
     appStore.openSettingsDialog({ initialTab: "ssh" });
-    const wrapper = mount(DialogOverlay, { attachTo: document.body, global: { provide: { [apiKey]: api } } });
+    const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
     await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-hosts"]')!.click();
     await untilMounted(".ssh-hosts-dialog");
@@ -560,7 +566,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await flushPromises();
 
     appStore.openSettingsDialog({ initialTab: "ssh" });
-    const wrapper = mount(DialogOverlay, { attachTo: document.body, global: { provide: { [apiKey]: api } } });
+    const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
     await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-hosts"]')!.click();
     await untilMounted(".ssh-hosts-dialog");
@@ -608,44 +614,32 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     wrapper.unmount();
   });
 
-  test("Settings save failure can be retried with the same error and success closes the dialog", async () => {
+  test("autosave retains an edit on failure and retries without leaving its page", async () => {
     const api = createTransport();
     const failure = new Error("Settings write failed");
-    api.updateSettings.mockRejectedValue(failure);
+    api.updateSettings.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
     const appStore = useAppStore();
-    const sshStore = useSshStore();
     appStore.init(api as never);
-    sshStore.init(api as never);
+    useSshStore().init(api as never);
     await flushPromises();
 
-    appStore.openSettingsDialog({ initialTab: "ssh" });
-    const wrapper = mount(DialogOverlay, {
-      attachTo: document.body,
-      global: { provide: { [apiKey]: api } },
-    });
-    await untilMounted(".settings-dialog");
-    const saveButton = () => document.querySelector<HTMLButtonElement>(".settings-footer button:not(.button--ghost)")!;
-
-    saveButton().click();
-    await vi.waitFor(() =>
-      expect(document.querySelector(".settings-footer .save-error")?.textContent).toBe(failure.message),
-    );
-    expect(saveButton().disabled).toBe(false);
-    expect(appStore.dialogLayers).toHaveLength(1);
-
-    saveButton().click();
+    appStore.openSettingsDialog({ initialTab: "terminal" });
+    const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
+    await untilMounted("#terminal-font-size");
+    await wrapper.get("#terminal-font-size").setValue("18");
+    await vi.waitFor(() => expect(wrapper.get(".settings-save-error").text()).toContain(failure.message));
+    await wrapper.get(".settings-save-error button").trigger("click");
     await vi.waitFor(() => expect(api.updateSettings).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() =>
-      expect(document.querySelector(".settings-footer .save-error")?.textContent).toBe(failure.message),
-    );
-    expect(saveButton().disabled).toBe(false);
-    expect(appStore.dialogLayers).toHaveLength(1);
+    await vi.waitFor(() => expect(wrapper.get(".settings-save-error").text()).toContain(failure.message));
+    expect((wrapper.get("#terminal-font-size").element as HTMLInputElement).value).toBe("18");
 
-    api.updateSettings.mockResolvedValue(statePayload() as never);
-    saveButton().click();
-    await untilGone(".settings-dialog");
+    await wrapper.get(".settings-save-error button").trigger("click");
+    await vi.waitFor(() => expect(wrapper.get(".settings-save-status").text()).toBe("Saved"));
+    expect((wrapper.get("#terminal-font-size").element as HTMLInputElement).value).toBe("18");
     expect(api.updateSettings).toHaveBeenCalledTimes(3);
-    expect(appStore.dialogLayers).toHaveLength(0);
+    expect(appStore.dialogLayers).toHaveLength(1);
+    await wrapper.get(".settings-sidebar__back").trigger("click");
+    await untilGone(".settings-dialog");
     wrapper.unmount();
   });
 
@@ -669,7 +663,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await flushPromises();
 
     appStore.openSshKeyManager();
-    const wrapper = mount(DialogOverlay, {
+    const wrapper = mountDialogShell({
       attachTo: document.body,
       global: { provide: { [apiKey]: api } },
     });
@@ -701,7 +695,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await flushPromises();
 
     appStore.openNewTabDialog("", "SSH draft", "", { tabType: "ssh", sshMode: "quick" });
-    const wrapper = mount(DialogOverlay, {
+    const wrapper = mountDialogShell({
       attachTo: document.body,
       global: { provide: { [apiKey]: api } },
     });
@@ -758,7 +752,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     const quickAddTemplateTab = vi.spyOn(appStore, "quickAddTemplateTab").mockResolvedValue(undefined);
     appStore.openSshHostEditor(originalHost as never);
 
-    const wrapper = mount(DialogOverlay, {
+    const wrapper = mountDialogShell({
       attachTo: document.body,
       global: { provide: { [apiKey]: api } },
     });
@@ -828,7 +822,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     sshStore.init(api as never);
     await flushPromises();
     appStore.openSshKeyManager();
-    const overlay = mount(DialogOverlay, {
+    const overlay = mountDialogShell({
       attachTo: document.body,
       global: { provide: { [apiKey]: api } },
     });
