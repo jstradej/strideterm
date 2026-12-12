@@ -300,6 +300,9 @@ describe("SettingsTelegramTab", () => {
     });
 
     await wrapper.find(".connection-item__header").trigger("click");
+    expect(wrapper.get("button.connection-item__header").attributes("aria-expanded")).toBe("true");
+    await wrapper.get('input[placeholder="My Telegram bot"]').setValue("Team bot");
+    expect(wrapper.text()).not.toContain("Verify and save connection");
     await wrapper.get('input[placeholder="1234567890:ABC-..."]').setValue("new-token");
     await wrapper.get('input[placeholder="Auto-fill via Detect, or type manually"]').setValue("67890");
     expect(updateTelegramPreferences).not.toHaveBeenCalled();
@@ -307,11 +310,12 @@ describe("SettingsTelegramTab", () => {
       .findAll("button")
       .find((button) => button.text() === "Verify and save connection")!
       .trigger("click");
+    await flushPromises();
 
     expect(saveTelegramConnection).toHaveBeenCalledWith(
       expect.objectContaining({ id: "tg-1", botToken: "new-token", chatId: "67890" }),
     );
-    expect(updateTelegramPreferences).not.toHaveBeenCalled();
+    expect(updateTelegramPreferences).toHaveBeenCalledWith({ id: "tg-1", label: "Team bot" });
   });
 
   test("turns off automatic forwarding without changing polling and saves the choice", async () => {

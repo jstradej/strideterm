@@ -141,6 +141,7 @@ describe("SettingsRegistryTab", () => {
   });
 
   test("a failed save, test or delete reaches the user", async () => {
+    vi.spyOn(useAppStore(), "confirmInApp").mockResolvedValue(true);
     const boom = vi.fn(async () => {
       throw new Error("refused");
     });
@@ -160,6 +161,24 @@ describe("SettingsRegistryTab", () => {
     await flushPromises();
     expect(wrapper.get('[data-testid="registry-form-error"]').text()).toBe("refused");
     expect(showError).toHaveBeenCalledTimes(2);
+  });
+
+  test("cancelling removal keeps the registry and its draft intact", async () => {
+    const deleteRegistryConnection = vi.fn();
+    vi.spyOn(useAppStore(), "confirmInApp").mockResolvedValue(false);
+    const wrapper = mountTab({ deleteRegistryConnection });
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Edit")!
+      .trigger("click");
+    await wrapper.get('[data-testid="registry-label"]').setValue("Still editing");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Remove")!
+      .trigger("click");
+    await flushPromises();
+    expect(deleteRegistryConnection).not.toHaveBeenCalled();
+    expect((wrapper.get('[data-testid="registry-label"]').element as HTMLInputElement).value).toBe("Still editing");
   });
 
   test("shows what a test found, in words", async () => {

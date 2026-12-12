@@ -22,8 +22,11 @@
         class="connection-item"
         :class="{ 'connection-item--active': editingId === conn.id }"
       >
-        <div
+        <button
+          type="button"
           class="connection-item__header"
+          :aria-expanded="editingId === conn.id"
+          :disabled="busy"
           :title="`Click to expand and edit Telegram connection “${conn.label || conn.chatId}”. Polling status: ${
             conn.enabled ? 'enabled' : 'disabled'
           }.`"
@@ -72,7 +75,7 @@
               ]"
               aria-hidden="true"
           /></span>
-        </div>
+        </button>
         <div v-if="editingId === conn.id" class="connection-form">
           <ConnectionForm
             :draft="editDraft"
@@ -84,6 +87,7 @@
             :is-edit="true"
             :preferences-editable="canEditPreferences"
             :legacy-manual-save="manualPreferenceSave"
+            :show-submit="hasManualPreferenceChanges || identityChanged"
             :profile-options="profileOptions"
             @test="testConnection(editDraft)"
             @detect="detectChats(editDraft)"
@@ -224,8 +228,9 @@ function makeBlankDraft() {
 
 const addDraft = makeBlankDraft();
 let initialAddDraft = JSON.stringify(addDraft);
-let initialChatId = "";
+const initialChatId = ref("");
 const editDraft = makeBlankDraft();
+const identityChanged = computed(() => editDraft.botToken !== "" || editDraft.chatId !== initialChatId.value);
 const autosaveActive = ref(false);
 const editBaseline = ref<TelegramPreferences | null>(null);
 
@@ -324,14 +329,26 @@ async function requestClose(): Promise<boolean> {
   if (busy.value) return false;
   const changed = showAddForm.value
     ? JSON.stringify(addDraft) !== initialAddDraft
-    : editingId.value &&
-      (hasManualPreferenceChanges.value || editDraft.botToken !== "" || editDraft.chatId !== initialChatId);
+    : editingId.value && (hasManualPreferenceChanges.value || identityChanged.value);
   return !changed || confirmDiscardConnection("Telegram connection");
 }
-defineExpose({ requestClose });
+function backFromEditor() {
+  if (editingId.value) {
+    void toggleEdit(editingId.value);
+    return true;
+  }
+  if (!showAddForm.value) return false;
+  void requestClose().then((leave) => {
+    if (leave) cancelAdd();
+  });
+  return true;
+}
+defineExpose({ requestClose, backFromEditor });
 
 async function toggleEdit(id: string) {
   if (!(await requestClose())) return;
+  detectedChats.value = [];
+  detectInfoMessage.value = "";
   if (editingId.value === id) {
     if (!(await preferencesSave.flush())) return;
     preferencesSave.adopt(() => {
@@ -351,7 +368,7 @@ async function toggleEdit(id: string) {
     editDraft.label = conn.label;
     editDraft.botToken = "";
     editDraft.chatId = conn.chatId;
-    initialChatId = conn.chatId;
+    initialChatId.value = conn.chatId;
     editDraft.enabled = conn.enabled;
     editDraft.notificationsEnabled = conn.notificationsEnabled !== false;
     editDraft.pollSeconds = conn.pollSeconds;
@@ -370,6 +387,7 @@ async function openAddForm() {
     autosaveActive.value = false;
     editingId.value = null;
   });
+  preferencesSave.dismissSaved();
   errorMessage.value = "";
   verification.value = null;
   detectedChats.value = [];
@@ -429,7 +447,7 @@ async function detectChats(draft: Draft) {
       if (!draft.label) {
         draft.label = c.title || `@${raw.botUsername || ""}`.trim();
       }
-      detectInfoMessage.value = `Found chat “${c.title}” (id ${c.chatId}). Click Test or Save to finish.`;
+      detectInfoMessage.value = `Found chat “${c.title}” (id ${c.chatId}). Verify the connection to finish.`;
       return;
     }
     // Multiple chats — show selector
@@ -616,6 +634,7 @@ export const ConnectionForm = defineComponent({
     detectInfo: { type: String, default: "" },
     isEdit: { type: Boolean, default: false },
     preferencesEditable: { type: Boolean, default: true },
+    showSubmit: { type: Boolean, default: true },
     legacyManualSave: { type: Boolean, default: false },
     profileOptions: { type: Array as () => Array<{ id: string; name: string; color?: string }>, default: () => [] },
   },
@@ -885,7 +904,14 @@ export const ConnectionForm = defineComponent({
             "When off, Telegram commands and their replies still work. This does not change native or mobile notifications.",
           ),
         ]),
-        props.error ? h("p", { class: "form-error" }, props.error) : null,
+        props.error ? h("p", { class: "form-error", role: "alert" }, props.error) : null,
+        props.isEdit && props.preferencesEditable && !props.legacyManualSave
+          ? h(
+              "p",
+              { class: "help-text" },
+              "Preferences save automatically. Changing the bot token or chat ID requires verification and sends a test message.",
+            )
+          : null,
         props.isEdit && !props.preferencesEditable
           ? h(
               "small",
@@ -927,6 +953,7 @@ export const ConnectionForm = defineComponent({
                 {
                   type: "button",
                   class: "button button--ghost",
+                  disabled: props.busy,
                   title: "Discard the new connection — nothing is saved.",
                   onClick: () => emit("cancel"),
                 },
@@ -959,18 +986,20 @@ export const ConnectionForm = defineComponent({
                 "Delete",
               )
             : null,
-          h(
-            "button",
-            {
-              type: "button",
-              class: ["button", props.busy && "button--busy"],
-              disabled: props.busy,
-              title:
-                "Verify the bot and chat, send a test message, and save connection changes. Use this for a new bot token or chat ID.",
-              onClick: () => emit("save"),
-            },
-            props.busy ? "Saving…" : props.isEdit ? "Verify and save connection" : "Verify and add connection",
-          ),
+          props.showSubmit
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: ["button", props.busy && "button--busy"],
+                  disabled: props.busy,
+                  title:
+                    "Verify the bot and chat, send a test message, and save connection changes. Use this for a new bot token or chat ID.",
+                  onClick: () => emit("save"),
+                },
+                props.busy ? "Saving…" : props.isEdit ? "Verify and save connection" : "Verify and add connection",
+              )
+            : null,
         ]),
       ]);
     };
@@ -1034,6 +1063,12 @@ export const ConnectionForm = defineComponent({
 }
 
 .connection-item__header {
+  width: 100%;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1048,6 +1083,7 @@ export const ConnectionForm = defineComponent({
 }
 
 .connection-item__label {
+  overflow-wrap: anywhere;
   font-weight: 600;
   font-size: 13px;
   flex: 1;
@@ -1108,10 +1144,20 @@ export const ConnectionForm = defineComponent({
   gap: 10px;
 }
 
-.form-row-2 {
+.connection-form__fields .form-row-2 {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
+}
+.connection-form__fields .form-label,
+.connection-form__fields input {
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .connection-form__fields .form-row-2,
+  .connection-form__fields .form-row-with-button {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .form-label {

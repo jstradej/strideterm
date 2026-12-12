@@ -1,8 +1,8 @@
 <template>
   <section class="registry-tab" data-testid="registry-settings">
     <p class="registry-tab__hint">
-      A private Maven, npm, pip or Gradle registry that isolated agents may read. strIDEterm signs in on this machine
-      and passes only <strong>GET and HEAD</strong> requests through; the sandbox never receives the token.
+      strIDEterm signs in on this machine and allows only <strong>GET and HEAD</strong> requests. The token stays
+      outside the sandbox.
       {{ REGISTRY_TOKEN_ADVICE }}
     </p>
 
@@ -25,7 +25,13 @@
           <button type="button" class="button button--ghost button--small" :disabled="busy" @click="test(row)">
             Test registry
           </button>
-          <button type="button" class="button button--ghost button--small" :disabled="busy" @click="edit(row)">
+          <button
+            v-if="row.id !== editingId"
+            type="button"
+            class="button button--ghost button--small"
+            :disabled="busy"
+            @click="edit(row)"
+          >
             Edit
           </button>
           <button type="button" class="button button--ghost button--small" :disabled="busy" @click="remove(row)">
@@ -36,11 +42,11 @@
     </ul>
     <p v-else class="registry-tab__hint">No registries yet.</p>
 
-    <form class="registry-tab__form" data-testid="registry-form" @submit.prevent="save">
+    <form class="registry-tab__form" :inert="busy" data-testid="registry-form" @submit.prevent="save">
       <h2 class="settings-section-heading">{{ editingId ? `Edit registry “${editingLabel}”` : "Add a registry" }}</h2>
       <label>
         <span>Name</span>
-        <input v-model="form.label" type="text" maxlength="120" data-testid="registry-label" />
+        <input ref="nameField" v-model="form.label" type="text" maxlength="120" data-testid="registry-label" />
       </label>
       <label>
         <span>Type</span>
@@ -88,7 +94,7 @@
         <button type="submit" class="button" :disabled="busy" data-testid="registry-save">
           {{ editingId ? "Save registry changes" : "Add registry" }}
         </button>
-        <button v-if="editingId" type="button" class="button button--ghost" :disabled="busy" @click="reset">
+        <button v-if="editingId || dirty" type="button" class="button button--ghost" :disabled="busy" @click="reset">
           Cancel
         </button>
       </div>
@@ -97,7 +103,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, reactive, ref } from "vue";
+import { computed, inject, nextTick, reactive, ref } from "vue";
 import { confirmDiscardConnection } from "./confirm-discard-connection.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 import { apiKey } from "../../../types/keys.js";
@@ -163,25 +169,38 @@ function emptyForm() {
   };
 }
 const form = reactive(emptyForm());
-let originalForm = JSON.stringify(form);
+const nameField = ref<HTMLInputElement>();
+const originalForm = ref(JSON.stringify(form));
+const dirty = computed(() => JSON.stringify(form) !== originalForm.value);
 async function requestClose(): Promise<boolean> {
   if (busy.value) return false;
-  return JSON.stringify(form) === originalForm || confirmDiscardConnection("registry");
+  return !dirty.value || confirmDiscardConnection("registry");
 }
-defineExpose({ requestClose });
+function backFromEditor() {
+  if (!editingId.value && !dirty.value) return false;
+  void requestClose().then((leave) => {
+    if (leave) reset();
+  });
+  return true;
+}
+defineExpose({ requestClose, backFromEditor });
 
 function reset() {
   editingId.value = "";
   formError.value = "";
   Object.assign(form, emptyForm());
-  originalForm = JSON.stringify(form);
+  originalForm.value = JSON.stringify(form);
 }
 
 async function edit(row: RegistryConnection) {
   if (!(await requestClose())) return;
+  formError.value = "";
   editingId.value = row.id;
-  Object.assign(form, { ...row, secret: "" });
-  originalForm = JSON.stringify(form);
+  const { label, kind, url, mode, authKind, username, npmScope } = row;
+  Object.assign(form, { label, kind, url, mode, authKind, username, npmScope, secret: "" });
+  originalForm.value = JSON.stringify(form);
+  await nextTick();
+  nameField.value?.focus();
 }
 
 async function run(title: string, action: () => Promise<void>) {
@@ -226,6 +245,16 @@ async function save() {
 async function remove(row: RegistryConnection) {
   const deleteRegistry = api?.deleteRegistryConnection;
   if (!deleteRegistry) return;
+  if (
+    !(await store.confirmInApp({
+      title: "Remove registry?",
+      message: `Isolated agents will lose access to “${row.label}” through strIDEterm. Its stored sign-in will be removed.`,
+      confirmLabel: "Remove",
+      cancelLabel: "Cancel",
+      danger: true,
+    }))
+  )
+    return;
   await run("Could not delete the registry", async () => {
     await deleteRegistry(row.id);
     delete results[row.id];
@@ -263,6 +292,8 @@ async function test(row: RegistryConnection) {
 .registry-tab__row {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   gap: 12px;
   padding: 8px;
   border: 1px solid var(--border);
@@ -290,6 +321,7 @@ async function test(row: RegistryConnection) {
   font-size: 12px;
 }
 .registry-tab__actions {
+  flex-wrap: wrap;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -299,6 +331,9 @@ async function test(row: RegistryConnection) {
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+}
+.registry-tab__form input {
+  color: var(--text);
 }
 .registry-tab__form label {
   display: grid;
