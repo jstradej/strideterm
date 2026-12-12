@@ -4,7 +4,7 @@ strIDEterm brings GitLab merge requests (MRs) into local review workspaces. Brow
 
 ## Connect GitLab
 
-Open the GitLab workspace and select **Add connection**. Enter the GitLab URL, a personal access token, and a local folder for review workspaces.
+Open the GitLab workspace and select **Add GitLab connection** for your first account. For another account, select **Add connection**. To update an existing account, open **Connections → Edit**. Enter the GitLab URL, a personal access token, and a local folder for review workspaces.
 
 - **URL**: `https://gitlab.com`, or the address of your self-managed instance (an address with a path, such as `https://host/gitlab`, works too). If git over SSH uses a different host than the web address, fill in **SSH host**.
 - **Always use `https://`.** A plain `http://` address sends your token unencrypted; the dialog warns about it. Use it only for a test instance on your own computer.

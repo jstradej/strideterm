@@ -18,7 +18,7 @@ Use it when you let an agent work on its own, for example with permission prompt
 2. strIDEterm checks what your computer needs and shows the result. If something is missing, **Install missing parts** installs it; where it needs your password, it shows the commands to run yourself.
 3. Save. New agent tabs start isolated and show an **isolated** label. A tab that was already running shows **restart to isolate** until you restart it.
 
-To isolate every new workspace, turn on **Settings → Agents & alerts → Agents & automations → Agent isolation**.
+To enable isolation by default for new workspaces, open **Settings → Isolation** under **Agents** and select **Run agents of new workspaces in isolation**. Existing workspaces keep their settings.
 
 A workspace in isolation needs a project folder that excludes your home directory and the strIDEterm data directory.
 

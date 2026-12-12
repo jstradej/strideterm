@@ -34,10 +34,10 @@
   - Audio ding when focused, system notification when in background
   - OSC 133 shell integration (auto-injected for bash/zsh/PowerShell) for instant detection
   - Silence-based heuristics for AI agents with configurable timing
-  - Optional notification hooks for [Claude Code](https://docs.anthropic.com/en/docs/claude-code/hooks), [Gemini CLI](https://geminicli.com/docs/hooks/), [Codex CLI](https://developers.openai.com/codex/hooks), and GitHub Copilot CLI, plus a native [OpenCode plugin](https://opencode.ai/docs/plugins/) — one click in Settings enables instant idle/waiting alerts. Codex requires v0.121.0+ on Windows; Copilot requires v1.0.32+.
+  - Optional notification hooks for [Claude Code](https://docs.anthropic.com/en/docs/claude-code/hooks), [Gemini CLI](https://geminicli.com/docs/hooks/), [Codex CLI](https://developers.openai.com/codex/hooks), and GitHub Copilot CLI, plus a native [OpenCode plugin](https://opencode.ai/docs/plugins/) — configure each provider in **Settings → Agent hooks** for instant idle and waiting alerts. Codex requires v0.121.0+ on Windows; Copilot requires v1.0.32+.
   - **Questions are told apart from idle waiting**: a permission prompt, an `AskUserQuestion`, an MCP elicitation dialog or a background session needing input raises a distinct `question` alert — its own icon, its own three-tone sound, a toast that does not disappear on its own, text saying _what_ is being approved ("Bash: chmod +x deploy.sh"), and a separate Telegram filter. Plain `idle_prompt` (the agent stopped talking) stays the quieter `waiting`
   - **Optional auto-approve with an audit trail** (Claude Code, off by default): strIDEterm can answer tool permission prompts for you so the agent does not stop at them. A request Claude's sandbox blocks for network access is the exception: it reaches strIDEterm with no way to answer it, so its prompt still appears. Every decision is recorded in SQLite, shown in the searchable Approvals tab of the notification panel, added silently to the Notification Center and optionally forwarded to Telegram — and if the record cannot be written, the approval does not happen. `AskUserQuestion`, `ExitPlanMode`, task workspaces and any session that cannot prove it belongs to a terminal this instance spawned are never auto-approved, and the setting cannot be switched on from a remote client
-  - Tunable per user via settings or environment variables
+  - Tune notification sources and timing in **Settings → Notifications** or use environment variables.
 - **Keyboard Shortcuts** - navigate workspaces, tabs, windows, and the grid entirely from the keyboard — see the [shortcut reference](#keyboard-shortcuts) below
 - **Light/Dark Theme** - full theme support including terminal colors and title bar
 - **Drag & Drop** - reorder workspaces and tabs by dragging
@@ -177,12 +177,21 @@ All state is stored in `~/.strideterm/`:
 - `logs/` - structured application logs (winston, configurable level)
 - `plugins/` - user plugins directory
 
-Open **Settings** with the gear in the sidebar. Preferences save as you edit. Switching sections or returning to the workspace waits for pending changes. If a save fails, the page keeps your edit and offers **Retry**. New connections and credentials use the action shown in their form.
+### Settings
 
-- **Preferences** contains Appearance, Terminal, Git, and Tab templates.
-- **Agents & alerts** contains agent isolation, hooks, automation controls, and notification preferences.
-- **Connections** contains Jira, SSH, Telegram, Registries, Remote access, and Credentials.
-- **Application** contains Diagnostics and About. Diagnostics groups application logs and notification troubleshooting.
+Open **Settings** with the gear in the sidebar. Select **Terminal**, **Jira** or **SSH** to reveal its pages. In a narrow window, the section picker lists each page by its full name, such as **SSH hosts**.
+
+| Sidebar group     | Where to go                                                                                                                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preferences       | **Appearance**, **Terminal** (Font size, File links, Image paste), **Git**, **Tab templates**, **Notifications**                                                                                           |
+| Agents            | [Isolation](docs/agent-isolation.md), [Agent hooks](#agent-notification-hooks), [Automations](docs/automations.md#pause-all-automations), [Registries](docs/agent-isolation.md#private-package-registries) |
+| Integrations      | [Jira](docs/jira.md) (Connections, Comments, Attachments), [Telegram](docs/telegram.md)                                                                                                                    |
+| Access & security | [SSH](docs/ssh.md) (Settings, Hosts, Keys), [Remote access](#remote-access), [Credentials](docs/ssh.md#protect-saved-credentials)                                                                          |
+| Application       | **Diagnostics** for logs and notification metrics, [About](docs/updating.md) for version and update information                                                                                            |
+
+Preferences save as you edit. **Saved** appears briefly after a successful change. Switching pages or returning to the workspace waits for pending changes. If a write fails, your edit stays on the page and you can choose **Retry**. For a new [SSH host](docs/ssh.md), open **Settings → SSH → Hosts**, choose **+ Add host**, then **Save host** once.
+
+To add a [GitHub](docs/github-pr-review.md#connect-github), [GitLab](docs/gitlab-mr-review.md#connect-gitlab) or [Azure DevOps](docs/azure-devops-review.md#connect-azure-devops) connection, open that provider's workspace. To change a stored token, open **Settings → Credentials** and choose **Change** on the matching entry.
 
 On a paired phone, the section picker includes Appearance, Terminal, About, and Automations when supported by the host. Appearance applies to that WebView. Browsers and phones connected to the same desktop share its remote terminal font size.
 
@@ -223,12 +232,11 @@ STRIDETERM_DISABLE_WEBGL=1 strideterm
 
 ## Remote Access
 
-For remote access, we recommend installing strIDEterm using the pre-built installers above. Open **Remote Access** in the app and choose a connection:
+For remote access, we recommend installing strIDEterm using the pre-built installers above. In **Settings → Remote access**, choose **Open** next to the connection you want to manage.
 
 - **Mobile** — pair the [strIDEterm mobile app](https://strideterm.com/mobile/) with your desktop. Sessions through the managed relay are end-to-end encrypted between your phone and desktop.
-- **LAN** — connect a browser on the same trusted local network.
-- **Cloudflare** — create a temporary public Quick Tunnel without configuring port forwarding; share its link with the device you want to use.
-- **VPS / Custom** — use your own VPS, reverse proxy, or domain for a public connection.
+- **Desktops — hosting** — let another computer [attach profiles](docs/attach-profiles.md) from this one.
+- **Browser** — choose **LAN** for the same trusted local network, **Cloudflare** for a temporary Quick Tunnel, or **VPS / Custom** for your own server or domain. If strIDEterm cannot find cloudflared, select **Cloudflare**, enter the **cloudflared path** and choose **Use path**.
 
 Keep shared links private because they include your access token. LAN connections are not encrypted.
 
@@ -238,7 +246,7 @@ strIDEterm can forward workspace alerts to a Telegram chat and let you reply to 
 
 1. Talk to **[@BotFather](https://t.me/BotFather)** in Telegram → `/newbot` → copy the token
 2. Send `/start` to your new bot from your account
-3. Open **Settings → Telegram**, paste the token, click **Detect** to find the chat, save
+3. Open **Settings → Telegram**, choose **+ Add connection**, paste the token, select **Detect chat**, then **Verify and add connection**.
 
 The Telegram tab in the notification panel shows each connection's status, poll interval, and forward filter at a glance, with a one-click **Configure** shortcut. From the bot, `/menu` is the recommended entry point on mobile — it gives one-tap access to status, new task, screenshot, workspaces, and help.
 
@@ -269,7 +277,7 @@ strIDEterm's built-in MCP servers give supported AI agents access to app capabil
 
 ## Agent Notification Hooks
 
-strIDEterm integrates with each supported agent CLI's hook system so you get instant alerts when an agent finishes a turn or needs input — no polling, no silence timers. One-click setup per provider in **Settings → Agents & alerts → Agents & automations** (under _Agent notification hook_):
+strIDEterm integrates with each supported agent CLI's hook system so you get instant alerts when an agent finishes a turn or needs input — no polling, no silence timers. In **Settings → Agent hooks**, enable **Agent notification hook** and choose **Configure** for each provider you use.
 
 | Provider       | Config location                                                             | Events registered                                                                 | Notes                                                                                                                                                                                                                                                                                                                                                    |
 | -------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

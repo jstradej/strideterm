@@ -4,7 +4,7 @@ strIDEterm brings GitHub pull requests into local review workspaces. Browse your
 
 ## Connect GitHub
 
-Open the GitHub workspace and select **Add connection**. Enter `https://github.com` or your GitHub Enterprise Server address, a personal access token with access to the repositories you want to review, and a local folder for review workspaces. You can filter the inbox by owner or repository. Keep the token private; strIDEterm stores it with your saved credentials.
+Open the GitHub workspace and select **Add GitHub connection** for your first account. For another account, select **Add connection**. To update an existing account, open **Connections → Edit**. Enter `https://github.com` or your GitHub Enterprise Server address, a personal access token with access to the repositories you want to review, and a local folder for review workspaces. You can filter the inbox by owner or repository. Keep the token private; strIDEterm stores it with your saved credentials.
 
 **Refresh every (seconds)** sets how often the inbox refreshes for this connection, from 15 seconds to an hour. Shorter is fresher but uses more of your GitHub rate limit. Clear **Use this connection** to pause it without deleting it: strIDEterm keeps its settings and token but stops using it, including the inbox refresh, issue search, **New Branch** and agent tools, until you turn it back on.
 
@@ -156,6 +156,8 @@ Agents then act with your GitHub connection's account and **do not ask you first
 - rerun, cancel or start workflows (which run with the repository's secrets and may deploy or publish);
 - change fields of project items;
 - start development on an issue: create a workspace and branch for it, in any repository your connection can reach, and start an agent there.
+
+To limit downloads, open **Settings → Jira → Attachments**. GitHub and Jira use the same limits, applied separately to each workspace’s attachment folders.
 
 `github_get_issue` lists the statuses an issue may be set to (`availableStatuses`), `github_search_issues` takes an exact `status` filter and returns each issue's status, and `github_update_issue` takes a `status` name (not together with `state`). Like the other tools, the status change writes at once.
 

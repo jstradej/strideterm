@@ -173,7 +173,7 @@ An automation disables itself after five consecutive failed or timed-out runs. C
 
 ### Pause all automations
 
-Open **Automations** in Notification Center, or **Settings → Agents & alerts → Agents & automations**, to pause or resume starts across **all profiles**. This includes changes made from a remote or mobile client. Runs already in progress continue; manual starts are also blocked while paused.
+Open **Automations** in Notification Center, or **Settings → Automations**, to pause or resume starts across **all profiles**. This includes changes made from a remote or mobile client. Runs already in progress continue; manual starts are also blocked while paused.
 
 Pending integration events remain queued, subject to cooldown and queue limits, and are processed after resume. Schedules follow their **Missed runs** setting. Pause does not create a separate skipped record for every elapsed slot.
 

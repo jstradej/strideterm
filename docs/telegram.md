@@ -6,8 +6,8 @@ Connect a Telegram bot to strIDEterm to receive selected notifications and contr
 
 1. In Telegram, open [@BotFather](https://t.me/BotFather), run `/newbot`, and copy the bot token.
 2. Send `/start` or another message to the new bot from the chat you want to use.
-3. In strIDEterm, open **Settings → Telegram**, select **Add connection**, paste the token, and select **Detect**.
-4. Choose the chat from the detected list, enable the connection, and choose which notifications to forward.
+3. In strIDEterm, open **Settings → Telegram**, select **+ Add connection**, paste the token, and select **Detect chat**.
+4. Choose the chat from the detected list, enable the connection, and choose which notifications to forward. Select **Verify and add connection**.
 
 Treat the bot token like a password. The connection authorizes the selected chat; messages and button presses from other chats are ignored. Remove or replace the token in Settings if you think it was exposed. You can disable polling without deleting the connection.
 

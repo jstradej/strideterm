@@ -68,7 +68,7 @@ To let agents read Jira, open the workspace settings and enable **Allow Jira MCP
 
 Agents can then search issues, read issues, comments, attachments, boards and sprints, and propose comments. They cannot post comments or change issues. Proposed comments wait in the Jira inbox for you to preview and post or delete.
 
-Attachments an agent downloads are kept per workspace and removed with it. When the folder reaches its limit, the oldest files are deleted to make room. Change the limit in **Settings → Jira → Attachments** (**Max files**, **Max size (MB)**; 50 files and 50 MB by default, desktop app only).
+Attachments an agent downloads are kept per workspace and removed with it. When the folder reaches its limit, the oldest files are deleted to make room. Change the limit in **Settings → Jira → Attachments** (**Max files**, **Max size (MB)**; 50 files and 50 MB by default, desktop app only). These limits also apply to attachments downloaded by agents from GitHub.
 
 Task workspaces have the same option: enable it when creating the task and its Worker and Judge get these tools too. See the [Agent Task Runner guide](agent-task-runner.md).
 

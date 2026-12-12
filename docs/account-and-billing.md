@@ -4,7 +4,7 @@ The desktop app's local features—terminals, workspaces, agents, LAN access, an
 
 ## Sign in and connect a desktop
 
-1. In the desktop app, open **Remote Access → Mobile → Account** (or **Settings → Remote access**, then **Open** next to Mobile).
+1. In **Settings → Remote access**, choose **Open** next to **Mobile**, then select **Account**.
 2. Choose whether to sign in to an existing account or follow the available option to start a trial, then enter your email address.
 3. Open the one-time sign-in link sent to that address. You can open it on this computer or on your phone.
 4. Return to the desktop app and select **Sign in on this computer** to finish. Opening the email link confirms the address; you still need to complete the sign-in in the app.

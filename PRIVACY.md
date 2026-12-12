@@ -63,7 +63,7 @@ automatically uploaded to us; optional features can transmit the data described 
   reconnect; it is not written to disk by the app.
 
 **AI agent integrations.** If you choose to set up notifications for an AI coding agent (for example
-Claude Code, Codex, Gemini CLI, GitHub Copilot CLI or OpenCode) in Settings, the app adds a hook entry
+Claude Code, Codex, Gemini CLI, GitHub Copilot CLI or OpenCode) in **Settings → Agent hooks**, the app adds a hook entry
 to that agent's configuration file in your user profile, and keeps a small routing file in
 `~/.strideterm-hooks`. The agent's hook messages (for example the tool it wants to use and a short
 summary of the command) are sent to the app on your own computer (`127.0.0.1`).
@@ -221,9 +221,11 @@ who has them can try to connect. To report a security problem, see [SECURITY.md]
 ## Your choices and controls
 
 - **Use the app without an account.** Hosted features stay off until you sign in.
-- **Turn features off** in Settings: the phone integration, the managed relay, remote access, the
-  Cloudflare tunnel, Telegram, GitHub, Azure DevOps and GitLab connections, and AI agent hooks. Turning a
-  feature off stops future transfers initiated by that feature; data already sent remains subject to
+- **Turn features off** in **Settings → Remote access** for phone access, the managed relay, browser
+  sharing and the Cloudflare tunnel. Use **Settings → Telegram** for bots and **Settings → Agent hooks**
+  for AI agent notifications. Manage GitHub, Azure DevOps and GitLab connections in the corresponding
+  workspace under **Connections**. Turning a feature off stops future transfers initiated by that
+  feature. Data already sent remains subject to
   the retention periods above.
 - **Unpair a phone** in Remote Access → Mobile to revoke its pairing and remove its registered push token.
 - **Request account deletion** in **Remote Access → Mobile → Account → Delete account**, or write to

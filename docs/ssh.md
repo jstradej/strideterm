@@ -12,7 +12,7 @@ In **Settings → SSH → Settings**, choose the default connection method. You 
 | **SSH on this computer** | You already use the computer's OpenSSH setup, including its config, keys, agent, and `known_hosts`. |
 | **SSH in WSL**           | On Windows, you want to use OpenSSH and its files inside a chosen WSL distribution.                 |
 
-System SSH and WSL use their own OpenSSH configuration and agent. Leave **Username** or **Port** empty to let OpenSSH read it from its config; enter a value to override it. On Windows, choose the WSL distribution and, if needed, its Linux user and SSH executable. System SSH has its own optional executable setting.
+System SSH and WSL use their own OpenSSH configuration and agent. Leave **Username** or **Port** empty to let OpenSSH read it from its config; enter a value to override it. On Windows, choose the WSL distribution and, if needed, its Linux user and SSH executable. To use a specific OpenSSH installation, select **SSH on this computer** and open **Advanced settings → Custom SSH executable**.
 
 ## Add and manage hosts
 
@@ -36,7 +36,7 @@ The key manager can also import OpenSSH certificate metadata alongside a managed
 
 **Settings → SSH → Settings → Advanced settings → Require encrypted storage** is enabled by default. When the computer's secure storage is unavailable, strIDEterm will not save a managed key or passphrase while this option is on. Turning it off may allow credentials to be saved without encryption; leave it enabled unless you understand that risk. This setting applies to keys saved by strIDEterm, not the keys or agents maintained by OpenSSH or WSL.
 
-**Settings → Credentials** (desktop only) lists everything strIDEterm stores for other systems, across all profiles: SSH passwords, keys, passphrases and certificates, and the tokens of Azure DevOps, GitHub, Jira, package registries and Telegram. It never shows a value; it shows what the credential is, what it belongs to and whether it is stored encrypted. You can remove credentials one at a time, or remove the unused ones in one step. Removing a credential deletes strIDEterm's copy only: it is not revoked at the provider, and the connection or host stays and asks for it again.
+**Settings → Credentials** (desktop only) lists everything strIDEterm stores for other systems, across all profiles: SSH passwords, keys, passphrases and certificates, and the tokens of Azure DevOps, GitHub, GitLab, Jira, package registries and Telegram. It never shows a value; it shows what the credential is, what it belongs to and whether it is stored encrypted. You can remove credentials one at a time, or remove the unused ones in one step. Removing a credential deletes strIDEterm's copy only: it is not revoked at the provider, and the connection or host stays and asks for it again.
 
 ## Host verification and advanced options
 
@@ -50,7 +50,7 @@ The host editor's **Advanced** options include:
 - **Startup command** to run after sign-in. A command saved on an SSH tab takes precedence over the host command; leave it blank to use the host command or open a normal shell.
 - **Agent forwarding**, which lets remote programs request authentication through your local SSH agent. Enable it only on hosts you trust: anyone with access to that remote machine could use the forwarded agent while the connection is open.
 
-For Built-in SSH, **Default SSH agent source** in Settings and **Agent source** on an individual host let you choose how strIDEterm reaches an agent. Depending on your computer, the choices include automatic detection, Pageant, the Windows OpenSSH agent pipe, a Unix socket, or no agent. A custom agent path is available for setups that need one. System SSH and WSL ignore these Built-in settings and use their own OpenSSH agent configuration.
+For Built-in SSH, **Default SSH agent source** under **Settings → SSH → Settings → Advanced settings** and **Agent source** on an individual host let you choose how strIDEterm reaches an agent. Depending on your computer, the choices include automatic detection, Pageant, the Windows OpenSSH agent pipe, a Unix socket, or no agent. A custom agent path is available for setups that need one. System SSH and WSL ignore these Built-in settings and use their own OpenSSH agent configuration.
 
 ## Transfer files over SSH
 
@@ -70,7 +70,7 @@ Dropping a file onto an SSH terminal does not upload it; it types the file's pat
 
 When you paste an image into a Built-in SSH tab (Ctrl/Cmd+V or right-click), strIDEterm uploads it to `~/.strideterm/paste` on the server and types that path into the terminal, so a tool running there, such as Claude Code, can open it. On a slow connection a short "Uploading screenshot…" message appears until the path is typed. If the upload fails, nothing is typed and a message says why.
 
-This works in the desktop app while the tab is connected, and follows the **Clipboard image paste** setting in Settings → Terminal. Uploaded images stay on the server until you delete them. System SSH and WSL tabs type the path of the image on your computer, as other terminals do.
+This works in the desktop app while the tab is connected, and follows the options in **Settings → Terminal → Image paste**. Uploaded images stay on the server until you delete them. System SSH and WSL tabs type the path of the image on your computer, as other terminals do.
 
 ### From a remote browser or a phone
 
