@@ -133,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, inject, watch, computed } from "vue";
+import { ref, reactive, inject, watch, computed, onMounted } from "vue";
 import { apiKey } from "../../../types/keys.js";
 import type { Transport } from "../../../transport.js";
 import { useAppStore } from "../../../stores/app.js";
@@ -165,6 +165,7 @@ interface TelegramSettings {
 }
 
 interface Props {
+  editConnectionId?: string;
   telegramSettings?: TelegramSettings | null;
   profiles?: ProfileOption[];
 }
@@ -344,6 +345,10 @@ function backFromEditor() {
   return true;
 }
 defineExpose({ requestClose, backFromEditor });
+
+onMounted(() => {
+  if (props.editConnectionId) void toggleEdit(props.editConnectionId);
+});
 
 async function toggleEdit(id: string) {
   if (!(await requestClose())) return;

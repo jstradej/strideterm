@@ -6132,6 +6132,15 @@ describe("JiraInboxPane", () => {
     expect((wrapper.get(".jira-setup input[type=email]").element as HTMLInputElement).value).toBe("me@example.com");
   });
 
+  test("a credential shortcut opens the selected connection on its credentials tab", async () => {
+    const wrapper = mount(JiraInboxPane, { props: { connectionsOnly: true, editConnectionId: "jira-1" } });
+    await flushPromises();
+    expect(wrapper.get(".jira-connection-edit-card__tab--active").text()).toBe("Connection");
+    expect(wrapper.get(".jira-connection-edit-card").text()).toContain("Save connection");
+    expect(transport.saveJiraConnection).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   test("switching Jira editors protects the current draft and shows only one save action", async () => {
     const wrapper = mount(JiraInboxPane, { props: { connectionsOnly: true } });
     await flushPromises();

@@ -103,7 +103,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onMounted, ref } from "vue";
+import { computed, inject, onMounted, ref, watch } from "vue";
 import { apiKey } from "../../../types/keys.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
@@ -222,6 +222,12 @@ async function manage(row: CredentialRow) {
 }
 
 onMounted(load);
+watch(
+  () => store.overlay,
+  (current, previous) => {
+    if (previous === "ConnectionDialog" && current === "SettingsDialog") void load();
+  },
+);
 </script>
 
 <style scoped>

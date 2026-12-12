@@ -106,7 +106,7 @@
             class="settings-tab-content settings-tab-content--jira"
             data-testid="jira-settings-connections"
           >
-            <JiraInboxPane ref="sectionEditor" connections-only />
+            <JiraInboxPane ref="sectionEditor" connections-only :edit-connection-id="credentialTarget?.ownerId" />
             <SettingsJiraCommentAttribution
               :value="liveSettings.integrations?.jira?.commentAttribution"
               :connections="liveSettings.integrations?.jira?.connections"
@@ -114,17 +114,28 @@
             <SettingsJiraAgentAttachments :value="liveSettings.integrations?.jira?.agentAttachments" />
           </section>
           <div v-else-if="activeTab === 'registry'" class="settings-tab-content">
-            <SettingsRegistryTab ref="sectionEditor" :connections="liveSettings.integrations?.registry?.connections" />
+            <SettingsRegistryTab
+              ref="sectionEditor"
+              :edit-connection-id="credentialTarget?.ownerId"
+              :connections="liveSettings.integrations?.registry?.connections"
+            />
           </div>
           <div v-else-if="activeTab === 'credentials'" class="settings-tab-content">
             <SettingsCredentialsTab @change="changeCredential" />
           </div>
           <div v-else-if="activeTab === 'ssh'" class="settings-tab-content">
-            <SettingsSshTab ref="sectionEditor" :flush-defaults="flushSshDefaults" />
+            <SettingsSshTab
+              ref="sectionEditor"
+              :initial-tab="
+                credentialTarget ? (credentialTarget.kind === 'ssh-password' ? 'hosts' : 'keys') : 'default'
+              "
+              :flush-defaults="flushSshDefaults"
+            />
           </div>
           <div v-else-if="activeTab === 'telegram'" class="settings-tab-content">
             <SettingsTelegramTab
               ref="sectionEditor"
+              :edit-connection-id="credentialTarget?.ownerId"
               :telegram-settings="liveSettings.integrations?.telegram"
               :profiles="profiles"
             />
@@ -638,7 +649,8 @@ async function navigate(action: () => void, leaving = false) {
   else if (leaving) cancelChoiceOpen.value = true;
 }
 
-async function switchTab(tabId: string) {
+const credentialTarget = ref<CredentialRow>();
+async function switchTab(tabId: string, credential?: CredentialRow) {
   if (!tabs.value.some((tab) => tab.id === tabId)) return;
   if (tabId === activeTab.value) {
     navigationId++;
@@ -646,6 +658,7 @@ async function switchTab(tabId: string) {
   }
   await navigate(() => {
     preferences.dismissSaved();
+    credentialTarget.value = credential;
     activeTab.value = tabId;
   });
 }
@@ -660,7 +673,7 @@ const CREDENTIAL_CHANGE_TABS: Partial<Record<CredentialRow["system"], string>> =
 async function changeCredential(row: CredentialRow) {
   const tab = CREDENTIAL_CHANGE_TABS[row.system];
   if (tab) {
-    await switchTab(tab);
+    await switchTab(tab, row);
     return;
   }
   const provider = providerFromCredentialSystem(row.system);

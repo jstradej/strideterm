@@ -359,6 +359,21 @@ describe("createDialogActions.openProfilesDialog", () => {
   });
 });
 
+it("returns to the same Settings page on cancel and save of a provider credential", async () => {
+  const ctx = makeCtx({ appState: { settings: { integrations: { github: { connections: [{ id: "gh-1" }] } } } } });
+  ctx.getApi = () => ({ saveGitHubConnection: vi.fn(async () => ctx.payload.value) });
+  const actions = createDialogActions(ctx);
+  actions.openSettingsDialog({ initialTab: "credentials" });
+  const settings = actions.dialogLayers.value[0];
+  actions.openGitHubConnectionDialog("gh-1");
+  expect(actions.dialogLayers.value.map((layer) => layer.name)).toEqual(["SettingsDialog", "ConnectionDialog"]);
+  ctx.overlayProps.value.onCancel();
+  expect(actions.dialogLayers.value).toEqual([settings]);
+  actions.openGitHubConnectionDialog("gh-1");
+  await ctx.overlayProps.value.onSave({ id: "gh-1" });
+  expect(actions.dialogLayers.value).toEqual([settings]);
+});
+
 describe("createDialogActions.openRemoteAccessDialog", () => {
   const names = (actions: ReturnType<typeof createDialogActions>) => actions.dialogLayers.value.map((l) => l.name);
 

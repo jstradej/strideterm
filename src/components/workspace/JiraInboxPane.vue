@@ -52,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, provide } from "vue";
+import { computed, provide, watch } from "vue";
 
 import PaneShell from "../layout/PaneShell.vue";
 import { useIsNarrow } from "../../composables/useIsNarrow.js";
@@ -75,7 +75,13 @@ import { jiraPaneContextKey } from "./jira/pane/jira-pane-context.js";
 import "./jira/jira-inbox.css";
 
 const props = withDefaults(
-  defineProps<{ workspaceId?: string; jiraViewId?: string; showHeader?: boolean; connectionsOnly?: boolean }>(),
+  defineProps<{
+    workspaceId?: string;
+    jiraViewId?: string;
+    showHeader?: boolean;
+    connectionsOnly?: boolean;
+    editConnectionId?: string;
+  }>(),
   {
     workspaceId: "",
     jiraViewId: "issues",
@@ -108,6 +114,17 @@ const { isMobile } = useIsNarrow();
 const viewTabsAvailable = computed(
   () => jiraViewId.value === "issues" && !props.connectionsOnly && !setupVisible.value && !noConnectionManager.value,
 );
+if (props.connectionsOnly && props.editConnectionId) {
+  const target = props.editConnectionId;
+  watch(
+    ctx.connectionsLoaded,
+    () => {
+      if (ctx.canManageConnections.value && ctx.connections.value.some((connection) => connection.id === target))
+        void ctx.runManagedConnectionAction(target, "credentials");
+    },
+    { once: true },
+  );
+}
 function backFromEditor() {
   if (!ctx.setupInProgress.value && !ctx.metadataEditing.value) return false;
   void ctx.requestConnectionClose().then((leave) => {

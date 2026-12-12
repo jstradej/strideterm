@@ -103,7 +103,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, reactive, ref } from "vue";
+import { computed, inject, nextTick, onMounted, reactive, ref } from "vue";
 import { confirmDiscardConnection } from "./confirm-discard-connection.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 import { apiKey } from "../../../types/keys.js";
@@ -118,7 +118,7 @@ import {
   type RegistryTestResult,
 } from "../../../../electron/shared/registry.js";
 
-const props = defineProps<{ connections?: RegistryConnection[] }>();
+const props = defineProps<{ editConnectionId?: string; connections?: RegistryConnection[] }>();
 
 /** What a repository URL of each kind looks like on a typical private registry (Nexus / Artifactory layout). */
 const URL_EXAMPLES: Record<RegistryConnection["kind"], string> = {
@@ -191,6 +191,11 @@ function reset() {
   Object.assign(form, emptyForm());
   originalForm.value = JSON.stringify(form);
 }
+
+onMounted(() => {
+  const owner = rows.value.find((row) => row.id === props.editConnectionId);
+  if (owner) void edit(owner);
+});
 
 async function edit(row: RegistryConnection) {
   if (!(await requestClose())) return;

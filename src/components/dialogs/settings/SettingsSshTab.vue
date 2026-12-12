@@ -218,7 +218,7 @@ import SshConnectionTestDialog from "../../ssh/SshConnectionTestDialog.vue";
 import SshKeyTransferDialog from "../../ssh/SshKeyTransferDialog.vue";
 import { provideSshPanelNavigation, type SshPanelDialog } from "../../ssh/ssh-panel-navigation.js";
 
-const props = defineProps<{ flushDefaults?: () => Promise<boolean> }>();
+const props = defineProps<{ initialTab?: SshTab; flushDefaults?: () => Promise<boolean> }>();
 const form = inject<{ ssh: SshConnectionSettings & { preferAgent: boolean; certExpiryWarnHours: number } }>(
   "settingsForm",
 )!;
@@ -230,7 +230,7 @@ const sshTabs = [
   { id: "keys", label: "Keys" },
 ] as const;
 type SshTab = (typeof sshTabs)[number]["id"];
-const activeTab = ref<SshTab>("default");
+const activeTab = ref<SshTab>(props.initialTab ?? "default");
 const tabRefs = ref<HTMLElement[]>([]);
 const localFlow = ref<
   Array<{ id: number; name: SshPanelDialog; props: Record<string, unknown>; returnFocus?: HTMLElement }>

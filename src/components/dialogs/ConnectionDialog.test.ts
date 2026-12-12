@@ -10,10 +10,24 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import ConnectionDialog from "./ConnectionDialog.vue";
 import { apiKey } from "../../types/keys.js";
+import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 
 beforeEach(() => {
   setActivePinia(createPinia());
+});
+
+test("Escape keeps a changed provider connection until discard is confirmed", async () => {
+  const confirm = vi.spyOn(useAppStore(), "confirmInApp").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const wrapper = mount(ConnectionDialog, { props: { provider: "github", connection: { id: "gh-1", label: "Team" } } });
+  await wrapper.get("input[maxlength='60']").setValue("Work");
+  const dialog = wrapper.vm as unknown as { requestClose: () => Promise<void> };
+  await dialog.requestClose();
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ cancelLabel: "Keep editing" }));
+  expect(wrapper.emitted("cancel")).toBeUndefined();
+  await dialog.requestClose();
+  expect(wrapper.emitted("cancel")).toHaveLength(1);
+  wrapper.unmount();
 });
 
 describe("ConnectionDialog — browseReviewRoot", () => {

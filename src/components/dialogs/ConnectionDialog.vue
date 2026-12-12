@@ -275,7 +275,13 @@
         </template>
       </div>
       <footer :class="copy.twoColumnGrid ? 'dialog__footer dialog__footer--end' : 'dialog__footer'">
-        <button type="button" class="button button--ghost" :title="copy.cancelTitle" @click="emit('cancel')">
+        <button
+          type="button"
+          class="button button--ghost"
+          :title="copy.cancelTitle"
+          :disabled="busy"
+          @click="emit('cancel')"
+        >
           Cancel
         </button>
         <button
@@ -297,6 +303,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, inject, onMounted, useAttrs } from "vue";
+import { confirmDiscardConnection } from "./settings/confirm-discard-connection.js";
 import { apiKey } from "../../types/keys.js";
 import type { Transport } from "../../transport.js";
 import { useConnectionDialogForm } from "../../composables/useConnectionDialogForm.js";
@@ -464,6 +471,13 @@ const draft = reactive({
   enabled: props.connection?.enabled !== false,
 });
 
+const initialDraft = JSON.stringify(draft);
+async function requestClose() {
+  if (busy.value) return;
+  if (JSON.stringify(draft) === initialDraft || (await confirmDiscardConnection(`${providerLabel.value} connection`)))
+    emit("cancel");
+}
+defineExpose({ requestClose });
 onMounted(() => labelRef.value?.focus());
 
 function buildDraftPayload() {

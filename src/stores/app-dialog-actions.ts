@@ -968,19 +968,24 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     });
   }
 
-  const openAzureConnectionDialog = makeOpenConnectionDialog(ctx, openDialog, closeDialog, currentProfileId, {
+  function openProviderDialog(name: string, props?: Record<string, unknown>) {
+    if (dialogLayers.value.at(-1)?.name === "SettingsDialog") openSubDialog(name, props);
+    else openDialog(name, props);
+  }
+
+  const openAzureConnectionDialog = makeOpenConnectionDialog(ctx, openProviderDialog, backDialog, currentProfileId, {
     settingsKey: "azureDevops",
     provider: "azure",
     saveConnection: (api, draft) => api.saveAzureConnection(draft),
   });
 
-  const openGitHubConnectionDialog = makeOpenConnectionDialog(ctx, openDialog, closeDialog, currentProfileId, {
+  const openGitHubConnectionDialog = makeOpenConnectionDialog(ctx, openProviderDialog, backDialog, currentProfileId, {
     settingsKey: "github",
     provider: "github",
     saveConnection: (api, draft) => api.saveGitHubConnection(draft),
   });
 
-  const openGitLabConnectionDialog = makeOpenConnectionDialog(ctx, openDialog, closeDialog, currentProfileId, {
+  const openGitLabConnectionDialog = makeOpenConnectionDialog(ctx, openProviderDialog, backDialog, currentProfileId, {
     settingsKey: "gitlab",
     provider: "gitlab",
     saveConnection: (api, draft) => api.saveGitLabConnection(draft),
