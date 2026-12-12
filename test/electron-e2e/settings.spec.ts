@@ -58,6 +58,7 @@ test.describe("Desktop settings", () => {
       await openSection(page, name);
       const title = main.getByRole("heading", { level: 1 });
       await expect(title).toHaveCount(1);
+      await expect(main.getByRole("button", { name: /^save(?: changes)?$/i })).toHaveCount(0);
       await expect(title).toHaveCSS("font-family", expectedFont);
       if (name === "Jira") await expect(main.getByRole("button", { name: "Add connection" })).toBeVisible();
       for (const heading of await main.locator(".settings-section-heading").all()) {
@@ -68,6 +69,51 @@ test.describe("Desktop settings", () => {
     }
     await page.keyboard.press("Escape");
     await expect(page.getByRole("region", { name: "Settings" })).toHaveCount(0);
+    assertNoRendererErrors(launched!);
+  });
+
+  test("persists basic preferences across sections without carrying over the save indicator", async () => {
+    const { page } = launched!;
+    await openSettings(page);
+    const main = page.getByRole("main");
+    const status = main.locator(".settings-save-status");
+    await openSection(page, "Terminal");
+    await main.getByLabel("External editor", { exact: true }).fill("code");
+    await main.locator('input[value="command"]').check();
+    await main.locator(".path-opener-command input").fill("code ${path}");
+    await main.getByLabel("Screenshot folder").fill("screenshots");
+    await openSection(page, "Git");
+    await expect(status).toHaveText("Changes save automatically");
+    const git = main.getByRole("checkbox", { name: "Show all actions" });
+    const wasChecked = await git.isChecked();
+    await git.click();
+    await expect(status).toHaveText("Saved");
+    await openSection(page, "Agents & automations");
+    await expect(status).toHaveText("Changes save automatically");
+    const isolate = page.getByTestId("isolate-new-workspaces");
+    const wasIsolated = await isolate.isChecked();
+    await isolate.click();
+    await openSection(page, "Notifications");
+    const timers = main.getByRole("spinbutton");
+    const delays = ["1000", "18000", "9000", "0"];
+    for (const [index, delay] of delays.entries()) await timers.nth(index).fill(delay);
+    await openSection(page, "Diagnostics");
+    await main.getByRole("button", { name: "Application log level" }).click();
+    await page.getByRole("option", { name: "info", exact: true }).click();
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await openSettings(page);
+    await openSection(page, "Terminal");
+    await expect(main.getByLabel("External editor", { exact: true })).toHaveValue("code");
+    await expect(main.locator(".path-opener-command input")).toHaveValue("code ${path}");
+    await expect(main.getByLabel("Screenshot folder")).toHaveValue("screenshots");
+    await openSection(page, "Git");
+    await expect(git).toBeChecked({ checked: !wasChecked });
+    await openSection(page, "Agents & automations");
+    await expect(isolate).toBeChecked({ checked: !wasIsolated });
+    await openSection(page, "Notifications");
+    for (const [index, delay] of delays.entries()) await expect(timers.nth(index)).toHaveValue(delay);
+    await openSection(page, "Diagnostics");
+    await expect(main.getByRole("button", { name: "Application log level" })).toHaveText("info");
     assertNoRendererErrors(launched!);
   });
 
