@@ -468,6 +468,7 @@ import type {
   AppState,
   PanelState,
   SidebarNoteRecord,
+  TabTemplate,
   WindowSlot,
   WindowSlotBounds,
   WorkspaceState,
@@ -489,6 +490,7 @@ import {
 } from "../shared/review-source-identity.js";
 import { reviewAgentPreparationStopSchema } from "./ipc-schemas.js";
 import type {
+  TelegramPreferences,
   ReviewGitStart,
   StartReviewAgentPreparation,
   ReviewPrActionConfirm,
@@ -517,6 +519,7 @@ import { derivePublicKeyLine, installPublicKey } from "./ssh/ssh-key-install.js"
 import type { Client as Ssh2Client, SFTPWrapper } from "ssh2";
 import type { AuthConfig } from "./ssh/ssh-auth.js";
 import { clampJiraPollSeconds } from "../shared/jira-poll-interval.js";
+import { rebaseTabTemplates } from "../shared/tab-templates.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -5401,6 +5404,7 @@ export async function createRuntime({
     return {
       meta: {
         appVersion: packageVersion,
+        capabilities: { telegramPreferencesAutosave: true },
         repositoryUrl: APP_CONFIG.app.repositoryUrl,
         distribution,
         microsoftStoreUrl: APP_CONFIG.app.microsoftStoreUrl,
@@ -16899,6 +16903,16 @@ export async function createRuntime({
         throw new Error(MOBILE_SECURE_STORAGE_REQUIRED_MESSAGE);
       }
       const settingsToSave = { ...settings };
+      // The template base is a delta hint for autosaving settings clients, not
+      // persisted settings data. Clients that only send tabTemplates retain
+      // the historical full-replacement contract.
+      delete settingsToSave.tabTemplatesBase;
+      const tabTemplatesBaseIsValid =
+        Array.isArray(settings.tabTemplatesBase) &&
+        settings.tabTemplatesBase.every(
+          (template: unknown) =>
+            Boolean(template) && typeof template === "object" && typeof (template as TabTemplate).id === "string",
+        );
       // Usage checking and history recording change only through `updateAgentUsageSettings`, so a client holding
       // a stale settings object cannot switch a user's opt-out back.
       delete settingsToSave.agentUsage;
@@ -16918,8 +16932,10 @@ export async function createRuntime({
       const previousConfig = getState().settings.remoteAccess;
       let autoApproveDisarmed = false;
       await store.mutate((draft: AppState) => {
-        if (settings.tabTemplates) {
-          draft.tabTemplates = settings.tabTemplates;
+        if (Array.isArray(settings.tabTemplates)) {
+          draft.tabTemplates = tabTemplatesBaseIsValid
+            ? rebaseTabTemplates(draft.tabTemplates, settings.tabTemplatesBase, settings.tabTemplates)
+            : settings.tabTemplates;
         }
         // A remote save has its review-provider `connections` stripped (they decide where a stored token is sent);
         // the rest of that provider's settings must not reset them, so merge one level deeper in that case.
@@ -16960,6 +16976,10 @@ export async function createRuntime({
             ...draft.settings.ssh,
             ...(settings.ssh || {}),
             storagePolicyMigrationNotice: settings.ssh ? false : draft.settings.ssh.storagePolicyMigrationNotice,
+          },
+          externalPathOpener: {
+            ...draft.settings.externalPathOpener,
+            ...(settings.externalPathOpener || {}),
           },
         };
         // Keep tabTemplates out of the settings object
@@ -17157,6 +17177,29 @@ export async function createRuntime({
         return JSON.parse(JSON.stringify(response));
       }
       return response;
+    },
+
+    async updateTelegramPreferences({ id, ...preferences }: TelegramPreferences, windowId?: string) {
+      const mutablePreferences = new Set([
+        "label",
+        "enabled",
+        "notificationsEnabled",
+        "pollSeconds",
+        "profileId",
+        "forwardKinds",
+      ]);
+      if (Object.keys(preferences).some((key) => !mutablePreferences.has(key))) {
+        throw new ClientRequestError("Telegram connection identity and credentials cannot be changed here.", 400);
+      }
+      await store.mutate((draft: AppState) => {
+        const connections = draft.settings.integrations?.telegram?.connections || [];
+        const connection = findOwnedConnection(connections, id, getWindowProfileId(windowId) || "", true);
+        if (!connection) throw new ClientRequestError("This Telegram connection no longer exists.");
+        Object.assign(connection, preferences);
+      });
+      reconfigureTelegram(getState());
+      broadcastState();
+      return { payload: getPayload() };
     },
 
     async deleteTelegramConnection(connectionId: string) {

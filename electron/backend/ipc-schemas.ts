@@ -595,6 +595,7 @@ export const jiraCommentAttributionSchema = z
     text: z.string().max(500),
     position: z.enum(["before", "after"]),
   })
+  .partial()
   .strict();
 /** Sandbox status query: the distro is only meaningful on Windows. */
 export const sandboxStatusRequestSchema = z
@@ -644,6 +645,7 @@ export const jiraAgentAttachmentLimitsSchema = z
     maxFiles: z.number().int().min(1).max(500),
     maxMegabytes: z.number().int().min(1).max(500),
   })
+  .partial()
   .strict();
 /** `cache-only` never reaches Jira; `if-stale` asks only past the cache TTL; `force` always asks. */
 export const jiraMyIssuesRequestSchema = z
@@ -2255,6 +2257,20 @@ export const telegramConnectionSchema = z
   })
   .passthrough();
 export type TelegramConnectionPayload = z.infer<typeof telegramConnectionSchema>;
+
+// Updating delivery preferences must never create a bot, change its identity, or send a verification message.
+export const telegramPreferencesSchema = telegramConnectionSchema
+  .pick({
+    label: true,
+    enabled: true,
+    notificationsEnabled: true,
+    pollSeconds: true,
+    profileId: true,
+    forwardKinds: true,
+  })
+  .extend({ id: nonEmptyString })
+  .strict();
+export type TelegramPreferences = z.infer<typeof telegramPreferencesSchema>;
 
 export const githubCommentSchema = z.object({
   prKey: nonEmptyString,

@@ -276,6 +276,7 @@ import {
   taskCompanionCreateSchema,
   taskCompanionAnswerSchema,
   telegramConnectionSchema,
+  telegramPreferencesSchema,
   accountCheckoutSchema,
   accountCheckoutCopySchema,
   accountDeleteSchema,
@@ -2721,6 +2722,12 @@ export function registerIpc(
       runtime.detectTelegramChats(validateIpc(telegramConnectionSchema, connection, "telegram:detect-chats"), windowId),
     );
   });
+  handle("telegram:update-preferences", (event, preferences) =>
+    runtime.updateTelegramPreferences(
+      validateIpc(telegramPreferencesSchema, preferences, "telegram:update-preferences"),
+      getWindowIdByWebContentsId?.(event.sender.id) ?? "",
+    ),
+  );
   handle("telegram:save-connection", async (event, connection) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ opId: "telegram:save-connection" }, () =>

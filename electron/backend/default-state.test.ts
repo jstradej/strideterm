@@ -163,6 +163,13 @@ describe("default state", () => {
     expect(state.settings.integrations.jira.connections[1]).not.toHaveProperty("health");
   });
 
+  test("respects removing built-in tab templates, including an empty list, on subsequent saves and reloads", () => {
+    const initial = normalizeState({});
+    const onlyCustom = [{ id: "my-tab", title: "My tab", command: "echo hello", icon: "T" }];
+    expect(normalizeState({ ...initial, tabTemplates: onlyCustom }).tabTemplates).toEqual(onlyCustom);
+    expect(normalizeState({ ...initial, tabTemplates: [] }).tabTemplates).toEqual([]);
+  });
+
   test("normalizeState migrates legacy tabTemplates by adding copilot after gemini", () => {
     // Simulate a pre-Copilot user whose state was saved before the provider was added.
     const state = normalizeState({
@@ -980,6 +987,7 @@ describe("default state", () => {
 
   test("appliedMigrations defaults to an empty list and keeps unknown ids", () => {
     expect(normalizeState({}).settings.appliedMigrations).toEqual([
+      `tab-template-defaults-${process.platform}-v1`,
       TELEGRAM_QUESTION_FORWARD_MIGRATION,
       "ssh-secure-storage-v1",
       "ssh-client-default-v1",
@@ -988,6 +996,7 @@ describe("default state", () => {
     const withOther = normalizeState({ settings: { appliedMigrations: ["some-future-migration"] } });
     expect(withOther.settings.appliedMigrations).toEqual([
       "some-future-migration",
+      `tab-template-defaults-${process.platform}-v1`,
       TELEGRAM_QUESTION_FORWARD_MIGRATION,
       "ssh-secure-storage-v1",
       "ssh-client-default-v1",

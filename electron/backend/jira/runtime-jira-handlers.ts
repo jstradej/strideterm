@@ -2501,23 +2501,29 @@ export function createJiraHandlers(ctx: any) {
       ctx.broadcastState?.();
       return { ok: true };
     },
-    async jiraSetCommentAttribution(input: JiraCommentAttribution, windowId: string) {
+    async jiraSetCommentAttribution(input: Partial<JiraCommentAttribution>, windowId: string) {
       if (!windowId) throw new Error("Jira settings need a trusted desktop window context.");
-      const next = normalizeJiraCommentAttribution(input);
       await ctx.store.mutate((draft: any) => {
-        draft.settings.integrations.jira.commentAttribution = next;
+        const jira = draft.settings.integrations.jira;
+        jira.commentAttribution = normalizeJiraCommentAttribution({
+          ...normalizeJiraCommentAttribution(jira.commentAttribution),
+          ...input,
+        });
       });
       ctx.broadcastState?.();
-      return next;
+      return ctx.getState().settings.integrations.jira?.commentAttribution;
     },
-    async jiraSetAgentAttachmentLimits(input: JiraAgentAttachmentLimits, windowId: string) {
+    async jiraSetAgentAttachmentLimits(input: Partial<JiraAgentAttachmentLimits>, windowId: string) {
       if (!windowId) throw new Error("Jira settings need a trusted desktop window context.");
-      const next = normalizeJiraAgentAttachmentLimits(input);
       await ctx.store.mutate((draft: any) => {
-        draft.settings.integrations.jira.agentAttachments = next;
+        const jira = draft.settings.integrations.jira;
+        jira.agentAttachments = normalizeJiraAgentAttachmentLimits({
+          ...normalizeJiraAgentAttachmentLimits(jira.agentAttachments),
+          ...input,
+        });
       });
       ctx.broadcastState?.();
-      return next;
+      return ctx.getState().settings.integrations.jira?.agentAttachments;
     },
     async jiraVerifyOwnIdentity(input: { connectionId: string; userId: string }, windowId: string) {
       const connection = get(input.connectionId, windowId);

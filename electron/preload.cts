@@ -344,6 +344,7 @@ contextBridge.exposeInMainWorld("strideterm", {
   gitProviderForRemote: (payload) => ipcRenderer.invoke("git:provider-for-remote", payload),
   verifyTelegramConnection: (connection) => ipcRenderer.invoke("telegram:verify-connection", connection),
   detectTelegramChats: (connection) => ipcRenderer.invoke("telegram:detect-chats", connection),
+  updateTelegramPreferences: (preferences) => ipcRenderer.invoke("telegram:update-preferences", preferences),
   saveTelegramConnection: (connection) => ipcRenderer.invoke("telegram:save-connection", connection),
   deleteTelegramConnection: (connectionId) => ipcRenderer.invoke("telegram:delete-connection", connectionId),
   refreshTelegram: () => ipcRenderer.invoke("telegram:refresh"),

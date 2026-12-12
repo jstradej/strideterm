@@ -38,10 +38,16 @@ interface Call {
 
 function makeRuntime(port: number, allowedMobileProfiles: string[] = ["home"]) {
   const payload = {
+    meta: { appVersion: "test", capabilities: { telegramPreferencesAutosave: true } },
     appState: {
       settings: {
         remoteAccess: { enabled: true, host: "127.0.0.1", port, token: MASTER },
         integrations: {
+          telegram: {
+            connections: [
+              { id: "tg-work", profileId: "work", enabled: true, botTokenRef: "cred:tg-work", chatId: "12345" },
+            ],
+          },
           jira: {
             connections: [
               { id: "jira-home", profileId: "home" },
@@ -121,6 +127,10 @@ function makeRuntime(port: number, allowedMobileProfiles: string[] = ["home"]) {
   // Routes that hand back `result.payload` need that shape, not the bare payload.
   base.updateSettings = (...args: unknown[]) => {
     calls.push({ name: "updateSettings", args });
+    return { payload };
+  };
+  base.updateTelegramPreferences = (...args: unknown[]) => {
+    calls.push({ name: "updateTelegramPreferences", args });
     return { payload };
   };
   base.activateTargetForRemoteClient = (clientId: string, profileId: string, workspaceId: string) => {
@@ -310,11 +320,51 @@ describe("mobile remote target activation", () => {
   });
 });
 
+describe("Telegram preference route", () => {
+  test("passes the bound slot to runtime and returns a sanitized remote payload", async () => {
+    const f = await startFixture();
+    const response = await fetch(`${f.base}/api/telegram/preferences`, {
+      method: "POST",
+      headers: { ...tokenClient("work-browser", "work"), "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "tg-work", notificationsEnabled: false }),
+    });
+    expect(response.status).toBe(200);
+    expect(f.called("updateTelegramPreferences")).toEqual([
+      {
+        name: "updateTelegramPreferences",
+        args: [{ id: "tg-work", notificationsEnabled: false }, "remote:token-client:work-browser"],
+      },
+    ]);
+    const result = await response.json();
+    expect(result.appState.settings.remoteAccess.token).toBe("");
+    expect(result.meta.capabilities.telegramPreferencesAutosave).toBe(true);
+    expect(result.appState.settings.integrations.telegram.connections).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain("tg-work");
+
+    const v2Response = await fetch(`${f.base}/api/telegram/preferences`, {
+      method: "POST",
+      headers: {
+        ...tokenClient("work-browser", "work"),
+        "X-Strideterm-State-Protocol": "2",
+        "X-Strideterm-Capabilities": "remote-core-v2",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ id: "tg-work", enabled: false }),
+    });
+    expect(v2Response.status).toBe(200);
+    const v2Result = await v2Response.json();
+    expect(v2Result.stateProtocol).toBe(2);
+    expect(v2Result.appState.settings.integrations.telegram.connections).toEqual([]);
+    expect(JSON.stringify(v2Result)).not.toContain("tg-work");
+  });
+});
+
 describe("routes a mobile session may not call", () => {
   const DENIED: Array<[string, string, Record<string, unknown>]> = [
     ["/api/remote/token/regenerate", "regenerateRemoteToken", {}],
     ["/api/tunnel/create", "createCloudflareTunnel", {}],
     ["/api/tunnel/stop", "stopCloudflareTunnel", {}],
+    ["/api/telegram/preferences", "updateTelegramPreferences", { id: "tg", enabled: true }],
     ["/api/telegram/save-connection", "saveTelegramConnection", { connection: { chatId: "1", botToken: "x" } }],
     ["/api/profile/delete", "deleteProfile", { profileId: "work" }],
     ["/api/profile/save", "saveProfile", { profile: { id: "x" } }],

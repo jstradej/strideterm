@@ -1369,30 +1369,8 @@ export function normalizeWorkspaceGrid(
   return { layout: layout as WorkspaceGridLayout, cellWorkspaceIds };
 }
 
-export function normalizeState(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  rawState: any = {},
-  options: { seedRestoreIdsFromSlots?: boolean } = {},
-): AppState & { activeProjectId: string; projects: WorkspaceState[] } {
-  // The windowSlot → profile restore-id seed is a one-time load-time migration
-  // for legacy state. It must NOT run on every normalize: after deleteWorkspace
-  // clears a profile's lastActive ids, the re-normalize inside store.mutate would
-  // otherwise re-seed them from the slot's still-present activeWorkspaceId. Live
-  // mutate/replace paths pass false; disk-load paths use the default (true).
-  const seedRestoreIdsFromSlots = options.seedRestoreIdsFromSlots ?? true;
-  const defaults = createDefaultState();
-  const rawWorkspaces = rawState.workspaces || rawState.projects || defaults.workspaces;
-  const rawTemplates = rawState.tabTemplates;
-  const tabTemplates =
-    Array.isArray(rawTemplates) && rawTemplates.length
-      ? rawTemplates.map((tmpl) => ({
-          id: tmpl.id || `tmpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          title: repairVisibleText(tmpl.title || "Untitled"),
-          command: tmpl.command ?? "",
-          icon: repairVisibleText(tmpl.icon || "\u{1F4BB}"),
-          ...(Array.isArray(tmpl.platforms) ? { platforms: tmpl.platforms.slice() } : {}),
-        }))
-      : defaults.tabTemplates;
+/** One-time additions to the tab picker for state files created before these templates shipped. */
+function addMissingTabTemplates(tabTemplates: TabTemplate[]): void {
   // Ensure the "files" template exists for existing users.
   if (!tabTemplates.some((t) => t.id === "files" || t.command === "__files__")) {
     tabTemplates.push({ id: "files", title: "Files", command: "__files__", icon: "\u{1F4C2}" });
@@ -1474,6 +1452,41 @@ export function normalizeState(
     if (anchorIdx >= 0) tabTemplates.splice(anchorIdx + 1, 0, tmpl);
     else tabTemplates.push(tmpl);
   }
+}
+
+export function normalizeState(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  rawState: any = {},
+  options: { seedRestoreIdsFromSlots?: boolean } = {},
+): AppState & { activeProjectId: string; projects: WorkspaceState[] } {
+  // The windowSlot → profile restore-id seed is a one-time load-time migration
+  // for legacy state. It must NOT run on every normalize: after deleteWorkspace
+  // clears a profile's lastActive ids, the re-normalize inside store.mutate would
+  // otherwise re-seed them from the slot's still-present activeWorkspaceId. Live
+  // mutate/replace paths pass false; disk-load paths use the default (true).
+  const seedRestoreIdsFromSlots = options.seedRestoreIdsFromSlots ?? true;
+  const defaults = createDefaultState();
+  const rawWorkspaces = rawState.workspaces || rawState.projects || defaults.workspaces;
+  const rawSettings = rawState.settings || {};
+  // One-shot state migrations. A migration id lands here once its work is
+  // done, and every subsequent normalizeState pass sees it and stands down.
+  const rawAppliedMigrations = Array.isArray(rawSettings.appliedMigrations)
+    ? rawSettings.appliedMigrations.filter((id: unknown) => typeof id === "string")
+    : [];
+  const templatesMigration = `tab-template-defaults-${process.platform}-v1`;
+  const addDefaultTemplates = !rawAppliedMigrations.includes(templatesMigration);
+  const rawTemplates = rawState.tabTemplates;
+  const tabTemplates =
+    Array.isArray(rawTemplates) && (rawTemplates.length || !addDefaultTemplates)
+      ? rawTemplates.map((tmpl) => ({
+          id: tmpl.id || `tmpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: repairVisibleText(tmpl.title || "Untitled"),
+          command: tmpl.command ?? "",
+          icon: repairVisibleText(tmpl.icon || "\u{1F4BB}"),
+          ...(Array.isArray(tmpl.platforms) ? { platforms: tmpl.platforms.slice() } : {}),
+        }))
+      : defaults.tabTemplates;
+  if (addDefaultTemplates) addMissingTabTemplates(tabTemplates);
   const profiles = normalizeProfiles(rawState.profiles, defaults);
   // Derive activeProfileId from the active workspace's profile. Used internally for
   // normalizeWindowSlots and activeWorkspaceId validation; not included in the returned state.
@@ -1489,7 +1502,6 @@ export function normalizeState(
   const VALID_LOG_LEVELS = ["error", "warn", "info", "debug", "trace"];
   // Hoisted once instead of re-drilling `(rawState.settings || {})...` at each
   // use site below (previously repeated ~30 times across this block).
-  const rawSettings = rawState.settings || {};
   const rawIntegrations = rawSettings.integrations || {};
   const rawAzureDevops = rawIntegrations.azureDevops || {};
   const rawGithub = rawIntegrations.github || {};
@@ -1521,16 +1533,12 @@ export function normalizeState(
   const rawNotifications = rawSettings.notifications || {};
   const rawExternalEditor = rawSettings.externalEditor;
 
-  // One-shot state migrations. A migration id lands here once its work is
-  // done, and every subsequent normalizeState pass sees it and stands down.
-  const rawAppliedMigrations = Array.isArray(rawSettings.appliedMigrations)
-    ? rawSettings.appliedMigrations.filter((id: unknown) => typeof id === "string")
-    : [];
   const sshStoragePolicyMigration = "ssh-secure-storage-v1";
   const needsSshStoragePolicyMigration = !rawAppliedMigrations.includes(sshStoragePolicyMigration);
   const forwardKindsMigrationPending = !rawAppliedMigrations.includes(TELEGRAM_QUESTION_FORWARD_MIGRATION);
   const appliedMigrations = [
     ...rawAppliedMigrations,
+    ...(addDefaultTemplates ? [templatesMigration] : []),
     ...(forwardKindsMigrationPending ? [TELEGRAM_QUESTION_FORWARD_MIGRATION] : []),
     ...(needsSshStoragePolicyMigration ? [sshStoragePolicyMigration] : []),
   ];

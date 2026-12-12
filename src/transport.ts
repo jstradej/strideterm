@@ -507,12 +507,6 @@ export interface Transport extends Partial<
   }) => Promise<unknown>;
   verifyJiraOwnIdentity?: (payload: { connectionId: string; userId: string }) => Promise<unknown>;
   setJiraOwnIdentity?: (payload: { connectionId: string; userId: string }) => Promise<unknown>;
-  setJiraCommentAttribution?: (payload: {
-    enabled: boolean;
-    text: string;
-    position: "before" | "after";
-  }) => Promise<unknown>;
-  setJiraAgentAttachmentLimits?: (payload: { maxFiles: number; maxMegabytes: number }) => Promise<unknown>;
   /**
    * Agent isolation and private registries. Desktop only: the remote transport has no counterpart, so a
    * browser or phone can neither turn isolation on nor widen what a sandbox may reach.
@@ -3518,6 +3512,9 @@ export function createRemoteTransport(
     gitProviderForRemote: (payload) => fetchJson("/api/git/provider-for-remote", payload),
     verifyTelegramConnection: (connection) => fetchJson("/api/telegram/verify-connection", { connection }),
     detectTelegramChats: (connection) => fetchJson("/api/telegram/detect-chats", { connection }),
+    updateTelegramPreferences: async (preferences) => ({
+      payload: await fetchJson("/api/telegram/preferences", preferences),
+    }),
     saveTelegramConnection: (connection) => fetchJson("/api/telegram/save-connection", { connection }),
     deleteTelegramConnection: (connectionId) => fetchJson("/api/telegram/delete-connection", { connectionId }),
     refreshTelegram: () => fetchJson("/api/telegram/refresh", {}),

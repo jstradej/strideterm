@@ -127,6 +127,7 @@ import {
   gitlabOpenByReferenceSchema,
   gitlabJobLogSchema,
   gitlabIdSchema,
+  telegramPreferencesSchema,
   gitlabAuditLogQuerySchema,
   gitlabAuditLogStatsSchema,
   gitlabQuickFixListReposSchema,
@@ -4596,6 +4597,32 @@ export async function startRemoteServer({
     "/api/telegram/verify-connection": (body, windowId) =>
       runtime.verifyTelegramConnection(body.connection || {}, windowId),
     "/api/telegram/detect-chats": (body, windowId) => runtime.detectTelegramChats(body.connection || {}, windowId),
+    "/api/telegram/preferences": async (body, windowId) => {
+      const preferences = validateIpc(telegramPreferencesSchema, body, "POST /api/telegram/preferences");
+      const { payload } = await runtime.updateTelegramPreferences(preferences, windowId);
+      // This mutation's state response is useful to the desktop renderer, but
+      // Telegram connection identity is desktop-managed. V2 core adaptation
+      // already empties these rows; do it here as well for legacy protocol
+      // clients, which otherwise receive a full composed payload.
+      const appState = payload?.appState;
+      const settings = appState?.settings;
+      const integrations = settings?.integrations;
+      const telegram = integrations?.telegram;
+      if (!telegram || typeof telegram !== "object") return payload;
+      return {
+        ...payload,
+        appState: {
+          ...appState,
+          settings: {
+            ...settings,
+            integrations: {
+              ...integrations,
+              telegram: { ...telegram, connections: [] },
+            },
+          },
+        },
+      };
+    },
     "/api/telegram/save-connection": async (body, windowId) => {
       const result = await runtime.saveTelegramConnection(body.connection || {}, windowId);
       return result.payload;

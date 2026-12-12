@@ -43,6 +43,7 @@ import {
   mobileUpdateDeviceAllowlistSchema,
   mobileAuditLogQuerySchema,
   telegramConnectionSchema,
+  telegramPreferencesSchema,
   accountSignInStartSchema,
   onlineBootstrapStateOutputSchema,
   sanitizeAccountUiStateOutput,
@@ -565,6 +566,19 @@ describe("ipc-schemas", () => {
     expect(() => validateIpc(telegramConnectionSchema, { notificationsEnabled: "off" }, "telegram:save")).toThrow(
       /IPC validation failed/,
     );
+  });
+
+  test("Telegram preference patches are strict and cannot repoint credentials or chat identity", () => {
+    expect(
+      validateIpc(
+        telegramPreferencesSchema,
+        { id: "tg-1", enabled: false, notificationsEnabled: true, pollSeconds: 30, forwardKinds: ["waiting"] },
+        "telegram:update-preferences",
+      ),
+    ).toEqual({ id: "tg-1", enabled: false, notificationsEnabled: true, pollSeconds: 30, forwardKinds: ["waiting"] });
+    for (const extra of [{ botTokenRef: "cred:other" }, { chatId: "attacker-chat" }, { botToken: "secret" }]) {
+      expect(() => telegramPreferencesSchema.parse({ id: "tg-1", enabled: false, ...extra })).toThrow();
+    }
   });
 
   describe("reviewBridgeQueueSchema", () => {

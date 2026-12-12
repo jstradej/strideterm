@@ -28,6 +28,7 @@ import {
   looksLikeStatePayload,
   REMOTE_STATE_PROTOCOL,
 } from "../electron/backend/remote-core.js";
+import { rebaseTabTemplates } from "../electron/shared/tab-templates.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // VITE_DEV_PORT lets test runners point the mock server at a vite instance on
@@ -522,7 +523,21 @@ export async function startMockServer({
         }
 
         if (url.pathname.endsWith("/settings/update") && body.settings) {
-          Object.assign(payload.appState.settings, body.settings);
+          const { tabTemplates, tabTemplatesBase, externalPathOpener, notifications, ssh, git, ...patch } =
+            body.settings;
+          if (Array.isArray(tabTemplates)) {
+            payload.appState.tabTemplates = Array.isArray(tabTemplatesBase)
+              ? rebaseTabTemplates(payload.appState.tabTemplates || [], tabTemplatesBase, tabTemplates)
+              : tabTemplates;
+          }
+          const settings = payload.appState.settings;
+          Object.assign(settings, patch);
+          if (externalPathOpener) {
+            settings.externalPathOpener = { ...settings.externalPathOpener, ...externalPathOpener };
+          }
+          if (notifications) settings.notifications = { ...settings.notifications, ...notifications };
+          if (ssh) settings.ssh = { ...settings.ssh, ...ssh };
+          if (git) settings.git = { ...settings.git, ...git, ui: { ...settings.git?.ui, ...git.ui } };
           broadcastState();
         }
 

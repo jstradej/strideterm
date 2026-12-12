@@ -178,6 +178,12 @@ describe("comment attribution", () => {
     const connectionsBefore = jira.connections;
     await handlers.jiraSetCommentAttribution({ enabled: true, text: "  ab  ", position: "before" }, "window-a");
     expect(jira.commentAttribution).toEqual({ enabled: true, text: "ab", position: "before" });
+    await handlers.jiraSetCommentAttribution({ position: "after" }, "window-a");
+    await handlers.jiraSetCommentAttribution({ text: "Next" }, "window-a");
+    expect(jira.commentAttribution).toEqual({ enabled: true, text: "Next", position: "after" });
+    await handlers.jiraSetAgentAttachmentLimits({ maxFiles: 7 }, "window-a");
+    await handlers.jiraSetAgentAttachmentLimits({ maxMegabytes: 12 }, "window-a");
+    expect(jira.agentAttachments).toEqual({ maxFiles: 7, maxMegabytes: 12 });
     expect(jira.connections).toBe(connectionsBefore);
     await expect(
       handlers.jiraSetCommentAttribution({ enabled: true, text: "x", position: "before" }, ""),

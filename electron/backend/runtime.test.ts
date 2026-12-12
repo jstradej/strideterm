@@ -7381,6 +7381,61 @@ describe("runtime integration", () => {
     expect(fixture.runtime.getNotifyServerInfo().port).toBeGreaterThan(0);
   });
 
+  test("updateSettings preserves untouched external path opener fields on a partial update", async () => {
+    const fixture = await createFixture({
+      initialState: {
+        settings: { externalPathOpener: { mode: "command", command: "code -g ${path}" } },
+      },
+    });
+    fixtures.push(fixture);
+
+    await fixture.runtime.updateSettings({ externalPathOpener: { command: "nvim ${path}" } });
+
+    expect(fixture.runtime.getPayload().appState.settings.externalPathOpener).toEqual({
+      mode: "command",
+      command: "nvim ${path}",
+    });
+  });
+
+  test("updateSettings rebases tab template edits onto concurrent additions", async () => {
+    const fixture = await createFixture();
+    fixtures.push(fixture);
+    const base = structuredClone(fixture.runtime.getPayload().appState.tabTemplates);
+    const local = structuredClone(base);
+    local[0].title = `${local[0].title} local edit`;
+
+    await fixture.store.mutate((draft: any) => {
+      draft.tabTemplates.find((template: TabTemplate) => template.id === base[0].id)!.icon = "R";
+      draft.tabTemplates.push({ id: "remote-addition", title: "Added elsewhere", command: "echo", icon: "R" });
+    });
+    await fixture.runtime.updateSettings({ tabTemplates: local, tabTemplatesBase: base });
+
+    const saved = fixture.runtime.getPayload().appState.tabTemplates;
+    expect(saved.find((template) => template.id === local[0].id)).toMatchObject({ title: local[0].title, icon: "R" });
+    expect(saved.find((template) => template.id === "remote-addition")).toMatchObject({
+      title: "Added elsewhere",
+      command: "echo",
+    });
+    expect(fixture.runtime.getPayload().appState.settings).not.toHaveProperty("tabTemplatesBase");
+  });
+
+  test("updateSettings does not resurrect a template deleted after the editor baseline", async () => {
+    const fixture = await createFixture();
+    fixtures.push(fixture);
+    const base = structuredClone(fixture.runtime.getPayload().appState.tabTemplates);
+    const local = structuredClone(base);
+    local[0].title = `${local[0].title} local edit`;
+
+    await fixture.store.mutate((draft: any) => {
+      draft.tabTemplates = draft.tabTemplates.filter((template: TabTemplate) => template.id !== base[0].id);
+    });
+    await fixture.runtime.updateSettings({ tabTemplates: local, tabTemplatesBase: base });
+
+    expect(fixture.runtime.getPayload().appState.tabTemplates.some((template) => template.id === base[0].id)).toBe(
+      false,
+    );
+  });
+
   test("usage settings change only through their own method and survive a generic settings save", async () => {
     const fixture = await createFixture();
     fixtures.push(fixture);
@@ -16387,6 +16442,101 @@ describe("multiple windows per profile — viewer model", () => {
     } finally {
       vi.stubGlobal("fetch", originalFetch);
     }
+  });
+
+  test("Telegram preference updates patch only delivery settings and never verify or send a test message", async () => {
+    const initialState = makeProfileSwitchState() as any;
+    initialState.settings = {
+      integrations: {
+        telegram: {
+          connections: [
+            {
+              id: "tg-profile-a",
+              label: "Deploy bot",
+              botTokenRef: "cred:tg-profile-a",
+              chatId: "12345",
+              enabled: false,
+              notificationsEnabled: true,
+              pollSeconds: 30,
+              profileId: "profile-a",
+              forwardKinds: ["waiting", "completed"],
+            },
+          ],
+        },
+      },
+    };
+    const fixture = await createFixture({ initialState });
+    fixtures.push(fixture);
+    const manager = fixture.runtime._telegramManagerForTest();
+    const verify = vi.spyOn(manager, "verifyConnection");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- spy on the Telegram transport boundary to catch a test send
+    const apiCall = vi.spyOn(manager as any, "_apiCall");
+
+    const result = await fixture.runtime.updateTelegramPreferences(
+      { id: "tg-profile-a", label: "Nightly deploy", notificationsEnabled: false, forwardKinds: ["waiting"] },
+      "win-1",
+    );
+
+    const saved = fixture.store.getState().settings.integrations.telegram.connections[0];
+    expect(saved).toMatchObject({
+      id: "tg-profile-a",
+      label: "Nightly deploy",
+      botTokenRef: "cred:tg-profile-a",
+      chatId: "12345",
+      enabled: false,
+      notificationsEnabled: false,
+      pollSeconds: 30,
+      profileId: "profile-a",
+      forwardKinds: ["waiting"],
+    });
+    expect(result.payload.appState.settings.integrations.telegram.connections[0]).toMatchObject({
+      id: "tg-profile-a",
+      botTokenRef: "cred:tg-profile-a",
+      chatId: "12345",
+      enabled: false,
+      pollSeconds: 30,
+      profileId: "profile-a",
+    });
+    expect(result.payload.meta.capabilities.telegramPreferencesAutosave).toBe(true);
+    expect(verify).not.toHaveBeenCalled();
+    expect(apiCall).not.toHaveBeenCalled();
+    verify.mockRestore();
+    apiCall.mockRestore();
+  });
+
+  test("Telegram preference updates refuse deleted, foreign-profile, and credential-repointing requests", async () => {
+    const initialState = makeProfileSwitchState() as any;
+    initialState.settings = {
+      integrations: {
+        telegram: {
+          connections: [
+            { id: "tg-profile-a", botTokenRef: "cred:tg-profile-a", chatId: "12345", profileId: "profile-a" },
+            { id: "tg-profile-b", botTokenRef: "cred:tg-profile-b", chatId: "67890", profileId: "profile-b" },
+          ],
+        },
+      },
+    };
+    const fixture = await createFixture({ initialState });
+    fixtures.push(fixture);
+    const before = structuredClone(fixture.store.getState().settings.integrations.telegram.connections);
+
+    await expect(
+      fixture.runtime.updateTelegramPreferences({ id: "tg-deleted", enabled: false }, "win-1"),
+    ).rejects.toMatchObject({ name: "ClientRequestError", status: 400 });
+    await expect(
+      fixture.runtime.updateTelegramPreferences({ id: "tg-profile-b", enabled: false }, "win-1"),
+    ).rejects.toMatchObject({ name: "ClientRequestError", status: 400 });
+    await expect(
+      fixture.runtime.updateTelegramPreferences(
+        { id: "tg-profile-a", botTokenRef: "cred:tg-profile-b" } as never,
+        "win-1",
+      ),
+    ).rejects.toMatchObject({ name: "ClientRequestError", status: 400 });
+    await expect(
+      fixture.runtime.updateTelegramPreferences({ id: "tg-profile-a", chatId: "attacker-chat" } as never, "win-1"),
+    ).rejects.toMatchObject({ name: "ClientRequestError", status: 400 });
+
+    expect(fixture.store.getState().settings.integrations.telegram.connections).toEqual(before);
   });
 
   test("telegram screenshot-current with several profile windows asks the user instead of guessing", async () => {

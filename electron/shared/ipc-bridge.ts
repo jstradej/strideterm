@@ -180,6 +180,7 @@ import type {
   ProfilePayload,
   NotificationShow,
   TelegramConnectionPayload,
+  TelegramPreferences,
   RerunCheck,
   GitHubCheckDetailRequest,
   GitHubReviewThreadResolution,
@@ -492,11 +493,11 @@ export interface StridetermAPI {
   verifyJiraOwnIdentity: (payload: { connectionId: string; userId: string }) => Promise<unknown>;
   setJiraOwnIdentity: (payload: { connectionId: string; userId: string }) => Promise<unknown>;
   setJiraCommentAttribution: (payload: {
-    enabled: boolean;
-    text: string;
-    position: "before" | "after";
+    enabled?: boolean;
+    text?: string;
+    position?: "before" | "after";
   }) => Promise<unknown>;
-  setJiraAgentAttachmentLimits: (payload: { maxFiles: number; maxMegabytes: number }) => Promise<unknown>;
+  setJiraAgentAttachmentLimits: (payload: { maxFiles?: number; maxMegabytes?: number }) => Promise<unknown>;
   /** Agent sandbox (desktop only): what is installed, install what is missing, and the user's answer to "sandbox wanted X". */
   getSandboxStatus: (payload?: { force?: boolean; distro?: string }) => Promise<import("./sandbox.js").SandboxStatus>;
   installSandboxPrerequisites: (payload?: { distro?: string }) => Promise<import("./sandbox.js").SandboxInstallResult>;
@@ -918,6 +919,7 @@ export interface StridetermAPI {
   // Telegram integration
   verifyTelegramConnection: (connection: TelegramConnectionPayload) => Promise<unknown>;
   detectTelegramChats: (connection: TelegramConnectionPayload) => Promise<unknown>;
+  updateTelegramPreferences: (preferences: TelegramPreferences) => Promise<unknown>;
   saveTelegramConnection: (connection: TelegramConnectionPayload) => Promise<unknown>;
   deleteTelegramConnection: (connectionId: string) => Promise<unknown>;
   refreshTelegram: () => Promise<unknown>;
