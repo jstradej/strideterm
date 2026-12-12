@@ -7404,7 +7404,7 @@ describe("runtime integration", () => {
     const local = structuredClone(base);
     local[0].title = `${local[0].title} local edit`;
 
-    await fixture.store.mutate((draft: any) => {
+    await fixture.store.mutate((draft: AppState) => {
       draft.tabTemplates.find((template: TabTemplate) => template.id === base[0].id)!.icon = "R";
       draft.tabTemplates.push({ id: "remote-addition", title: "Added elsewhere", command: "echo", icon: "R" });
     });
@@ -7426,7 +7426,7 @@ describe("runtime integration", () => {
     const local = structuredClone(base);
     local[0].title = `${local[0].title} local edit`;
 
-    await fixture.store.mutate((draft: any) => {
+    await fixture.store.mutate((draft: AppState) => {
       draft.tabTemplates = draft.tabTemplates.filter((template: TabTemplate) => template.id !== base[0].id);
     });
     await fixture.runtime.updateSettings({ tabTemplates: local, tabTemplatesBase: base });
@@ -16445,23 +16445,25 @@ describe("multiple windows per profile — viewer model", () => {
   });
 
   test("Telegram preference updates patch only delivery settings and never verify or send a test message", async () => {
-    const initialState = makeProfileSwitchState() as any;
-    initialState.settings = {
-      integrations: {
-        telegram: {
-          connections: [
-            {
-              id: "tg-profile-a",
-              label: "Deploy bot",
-              botTokenRef: "cred:tg-profile-a",
-              chatId: "12345",
-              enabled: false,
-              notificationsEnabled: true,
-              pollSeconds: 30,
-              profileId: "profile-a",
-              forwardKinds: ["waiting", "completed"],
-            },
-          ],
+    const initialState = {
+      ...makeProfileSwitchState(),
+      settings: {
+        integrations: {
+          telegram: {
+            connections: [
+              {
+                id: "tg-profile-a",
+                label: "Deploy bot",
+                botTokenRef: "cred:tg-profile-a",
+                chatId: "12345",
+                enabled: false,
+                notificationsEnabled: true,
+                pollSeconds: 30,
+                profileId: "profile-a",
+                forwardKinds: ["waiting", "completed"],
+              },
+            ],
+          },
         },
       },
     };
@@ -16505,14 +16507,16 @@ describe("multiple windows per profile — viewer model", () => {
   });
 
   test("Telegram preference updates refuse deleted, foreign-profile, and credential-repointing requests", async () => {
-    const initialState = makeProfileSwitchState() as any;
-    initialState.settings = {
-      integrations: {
-        telegram: {
-          connections: [
-            { id: "tg-profile-a", botTokenRef: "cred:tg-profile-a", chatId: "12345", profileId: "profile-a" },
-            { id: "tg-profile-b", botTokenRef: "cred:tg-profile-b", chatId: "67890", profileId: "profile-b" },
-          ],
+    const initialState = {
+      ...makeProfileSwitchState(),
+      settings: {
+        integrations: {
+          telegram: {
+            connections: [
+              { id: "tg-profile-a", botTokenRef: "cred:tg-profile-a", chatId: "12345", profileId: "profile-a" },
+              { id: "tg-profile-b", botTokenRef: "cred:tg-profile-b", chatId: "67890", profileId: "profile-b" },
+            ],
+          },
         },
       },
     };
