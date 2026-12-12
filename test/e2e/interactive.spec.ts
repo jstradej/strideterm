@@ -191,6 +191,92 @@ test.describe("Settings pages", () => {
     assertNoErrors(page);
   });
 
+  test("keeps the latest edit and destination when a remote save is still in flight", async ({ page }) => {
+    await openApp(page, mock);
+    const open = page.getByRole("button", { name: "Settings", exact: true });
+    const back = page.getByRole("button", { name: /back to workspace/i });
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    const terminal = nav.getByRole("button", { name: "Terminal", exact: true });
+    const size = page.getByRole("spinbutton", { name: "Terminal font size" });
+    const status = page.locator(".settings-save-status");
+    await open.click();
+    await terminal.click();
+    const previous = await size.inputValue();
+    const [first, latest] = [23, 24, 25].filter((value) => value !== Number(previous));
+    const writes: unknown[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/settings/update", async (route) => {
+      writes.push(route.request().postDataJSON().settings);
+      if (writes.length === 1) await pending;
+      await route.continue();
+    });
+
+    try {
+      await size.fill(String(first));
+      await expect.poll(() => writes.length).toBe(1);
+      await expect(status).toHaveText("Saving…");
+      await size.fill(String(latest));
+      await back.click();
+      await nav.getByRole("button", { name: "Notifications", exact: true }).click();
+      await expect(size).toHaveValue(String(latest));
+      await expect(status).toHaveText("Saving…");
+    } finally {
+      release();
+    }
+    await expect(nav.locator('[aria-current="page"]')).toHaveText("Notifications");
+    await expect(status).toHaveText("Changes save automatically");
+    expect(writes).toEqual([{ terminalFontSizeRemote: first }, { terminalFontSizeRemote: latest }]);
+    await page.reload();
+    await open.click();
+    await terminal.click();
+    await expect(size).toHaveValue(String(latest));
+    await size.fill(previous);
+    await expect(status).toHaveText("Saved");
+    await expect(status).toHaveText("Changes save automatically");
+    await back.click();
+    assertNoErrors(page);
+  });
+
+  test("remote desktop and compact navigation expose the same allowed pages", async ({ page }) => {
+    await openApp(page, mock);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    const hidden = [
+      "Isolation",
+      "Registries",
+      "Credentials",
+      "Remote access",
+      "Terminal file links",
+      "Terminal image paste",
+    ];
+    for (const name of hidden) await expect(nav.getByRole("button", { name, exact: true })).toHaveCount(0);
+    const terminal = nav.getByRole("button", { name: "Terminal", exact: true });
+    await terminal.click();
+    await expect(terminal).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("group", { name: "Terminal" })).toHaveCount(0);
+    await expect(page.getByLabel("External editor")).toHaveCount(0);
+    await expect(page.getByLabel("Screenshot folder")).toHaveCount(0);
+    await nav.getByRole("button", { name: "Jira", exact: true }).click();
+    await nav.getByRole("button", { name: "Attachments", exact: true }).click();
+    await expect(page.getByTestId("jira-agent-attachments-files")).toBeDisabled();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const picker = page.getByRole("button", { name: "Settings section", exact: true });
+    await expect(picker).toContainText("Jira attachments");
+    await picker.click();
+    const list = page.getByRole("listbox", { name: "Settings section" });
+    await expect(list).toBeVisible();
+    for (const name of hidden) await expect(list.getByRole("option", { name, exact: true })).toHaveCount(0);
+    await list.getByRole("option", { name: "Jira comments", exact: true }).click();
+    await expect(page.getByTestId("jira-attribution-text")).toBeDisabled();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(nav.getByRole("button", { name: "Jira", exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(nav.locator('[aria-current="page"]')).toHaveText("Comments");
+    assertNoErrors(page);
+  });
+
   test("keeps a failed change editable and persists it when Retry succeeds", async ({ page }) => {
     let rejectWrites = true;
     await page.route("**/api/settings/update", async (route) => {
