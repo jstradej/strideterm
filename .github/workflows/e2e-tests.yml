@@ -83,6 +83,7 @@ jobs:
         run: >
           npx playwright test
           test/e2e/mobile-pane-stage.spec.ts
+          test/e2e/settings-mobile-webview.spec.ts
           test/e2e/workspace-grid-layout.spec.ts
           test/e2e/azure-inbox-mobile.spec.ts
           test/e2e/azure-review-mobile.spec.ts

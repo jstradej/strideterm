@@ -1,0 +1,39 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		A10000000000000000000001 /* Harness.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001; };
+		A10000000000000000000002 /* UITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002; };
+		A20000000000000000000001 /* SettingsWebViewHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWebViewHarness.swift; sourceTree = "<group>"; };
+		A20000000000000000000002 /* SettingsWebViewHarnessUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWebViewHarnessUITests.swift; sourceTree = "<group>"; };
+		A20000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000000000000000000004 /* SettingsWebViewHarness.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SettingsWebViewHarness.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000005 /* SettingsWebViewHarnessUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SettingsWebViewHarnessUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A30000000000000000000001 /* Sources */ = {isa = PBXGroup; children = (A20000000000000000000001, A20000000000000000000002, A20000000000000000000003,); path = .; sourceTree = "<group>"; };
+		A30000000000000000000002 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000004, A20000000000000000000005,); name = Products; sourceTree = "<group>"; };
+		A30000000000000000000003 = {isa = PBXGroup; children = (A30000000000000000000001, A30000000000000000000002,); sourceTree = "<group>"; };
+		A40000000000000000000001 /* App Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001,); runOnlyForDeploymentPostprocessing = 0; };
+		A40000000000000000000002 /* UI Test Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000002,); runOnlyForDeploymentPostprocessing = 0; };
+		A40000000000000000000003 /* App Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A40000000000000000000004 /* UI Test Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A40000000000000000000005 /* App Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A40000000000000000000006 /* Test Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A50000000000000000000001 /* App target */ = {isa = PBXNativeTarget; buildConfigurationList = A70000000000000000000001; buildPhases = (A40000000000000000000001, A40000000000000000000003, A40000000000000000000005,); buildRules = (); dependencies = (); name = SettingsWebViewHarness; productName = SettingsWebViewHarness; productReference = A20000000000000000000004; productType = "com.apple.product-type.application"; };
+		A50000000000000000000002 /* UI test target */ = {isa = PBXNativeTarget; buildConfigurationList = A70000000000000000000002; buildPhases = (A40000000000000000000002, A40000000000000000000004, A40000000000000000000006,); buildRules = (); dependencies = (A60000000000000000000001,); name = SettingsWebViewHarnessUITests; productName = SettingsWebViewHarnessUITests; productReference = A20000000000000000000005; productType = "com.apple.product-type.bundle.ui-testing"; };
+		A60000000000000000000001 /* App dependency */ = {isa = PBXTargetDependency; target = A50000000000000000000001; targetProxy = A60000000000000000000002; };
+		A60000000000000000000002 /* App proxy */ = {isa = PBXContainerItemProxy; containerPortal = A80000000000000000000001; proxyType = 1; remoteGlobalIDString = A50000000000000000000001; remoteInfo = SettingsWebViewHarness; };
+		A80000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {LastUpgradeCheck = 2720; TargetAttributes = {A50000000000000000000001 = {CreatedOnToolsVersion = 27.2; }; A50000000000000000000002 = {CreatedOnToolsVersion = 27.2; }; }; }; buildConfigurationList = A70000000000000000000003; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base,); mainGroup = A30000000000000000000003; productRefGroup = A30000000000000000000002; projectDirPath = ""; projectRoot = ""; targets = (A50000000000000000000001, A50000000000000000000002,); };
+		A70000000000000000000001 /* App configs */ = {isa = XCConfigurationList; buildConfigurations = (A90000000000000000000001, A90000000000000000000002,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A70000000000000000000002 /* UI test configs */ = {isa = XCConfigurationList; buildConfigurations = (A90000000000000000000003, A90000000000000000000004,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A70000000000000000000003 /* Project configs */ = {isa = XCConfigurationList; buildConfigurations = (A90000000000000000000005, A90000000000000000000006,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A90000000000000000000001 /* Debug app */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = dev.codex.strideterm-settings-webview-harness; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; }; name = Debug; };
+		A90000000000000000000002 /* Release app */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = dev.codex.strideterm-settings-webview-harness; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; }; name = Release; };
+		A90000000000000000000003 /* Debug UI test */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = dev.codex.strideterm-settings-webview-harness.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; TEST_TARGET_NAME = SettingsWebViewHarness; }; name = Debug; };
+		A90000000000000000000004 /* Release UI test */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = dev.codex.strideterm-settings-webview-harness.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 1; TEST_TARGET_NAME = SettingsWebViewHarness; }; name = Release; };
+		A90000000000000000000005 /* Debug project */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
+		A90000000000000000000006 /* Release project */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGNING_ALLOWED = NO; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
+	};
+	rootObject = A80000000000000000000001;
+}

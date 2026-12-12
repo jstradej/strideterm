@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { launchApp, closeApp, settleForScreenshot, type LaunchedApp } from "./helpers.js";
@@ -43,13 +43,45 @@ test.describe("Visual snapshots @visual", () => {
     await expect(page).toHaveScreenshot("empty-welcome.png");
   });
 
-  test("empty: settings dialog (General tab)", async () => {
+  test("empty: Appearance settings page", async () => {
     const { page } = empty!;
-    await page.locator("button.sidebar__icon-btn[title^='Open the Settings dialog']").click();
-    await expect(page.locator(".overlay h2")).toHaveText("Settings");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
     await settleForScreenshot(page);
-    await expect(page).toHaveScreenshot("empty-settings-general.png");
-    await page.locator(".overlay").getByRole("button", { name: "Cancel" }).first().click();
+    await expect(
+      page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Notifications" }),
+    ).toBeVisible();
+    await expect(page).toHaveScreenshot("empty-settings-appearance.png");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+  });
+
+  test("empty: light Autumn Appearance preview", async () => {
+    const { page } = empty!;
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+    const themes = page.getByRole("group", { name: "Color theme" });
+    await themes.getByRole("button", { name: "Light", exact: true }).click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page
+      .getByRole("group", { name: "Color palette" })
+      .getByRole("button", { name: "Autumn", exact: true })
+      .click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await settleForScreenshot(page);
+
+    const previewPath = path.resolve("test-results-electron/settings-appearance-light.png");
+    await mkdir(path.dirname(previewPath), { recursive: true });
+    await page.screenshot({ path: previewPath, fullPage: true });
+    await expect(page).toHaveScreenshot("empty-settings-appearance-light-autumn.png");
+
+    await themes.getByRole("button", { name: "Dark", exact: true }).click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page
+      .getByRole("group", { name: "Color palette" })
+      .getByRole("button", { name: "Default", exact: true })
+      .click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
   });
 
   test("empty: help dialog", async () => {

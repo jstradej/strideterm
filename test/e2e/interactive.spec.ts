@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { startMockServer } from "../mock-server.js";
-import { openApp, assertNoErrors } from "./helpers.js";
+import { openApp, assertNoErrors, pickOption } from "./helpers.js";
 
 /**
  * Interactive E2E tests — workspace switching, dialogs, dropdowns, layout,
@@ -131,9 +131,9 @@ test.describe("Layout picker", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Settings dialog — tab navigation and content verification
+// Settings pages — navigation, shared drafts and returning to the workspace
 // ---------------------------------------------------------------------------
-test.describe("Settings dialog", () => {
+test.describe("Settings pages", () => {
   let mock: Awaited<ReturnType<typeof startMockServer>>;
   test.beforeAll(async () => {
     mock = await startMockServer({ fixture: "multi-workspace" });
@@ -142,63 +142,151 @@ test.describe("Settings dialog", () => {
     await mock?.close();
   });
 
-  test("opens on General tab with theme options", async ({ page }) => {
+  test("shows Appearance and the grouped settings navigation", async ({ page }) => {
     await openApp(page, mock);
-    await page.locator("button[title^='Open the Settings dialog']").click();
-    const overlay = page.locator(".overlay");
-    await expect(overlay).toBeVisible({ timeout: 3_000 });
-    await expect(overlay.locator("h2")).toHaveText("Settings");
-
-    // General tab should be active with theme buttons. Scope to the theme
-    // group so "System" does not also match "System default" in the
-    // path-opener-mode group.
-    const themes = overlay.getByRole("group", { name: "Color theme" });
-    await expect(themes.getByRole("button", { name: "Dark", exact: true })).toBeVisible();
-    await expect(themes.getByRole("button", { name: "Light", exact: true })).toBeVisible();
-    await expect(themes.getByRole("button", { name: "System", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    await expect(nav.getByRole("heading", { name: "Preferences", exact: true })).toBeVisible();
+    await expect(nav.getByRole("heading", { name: "Agents & alerts", exact: true })).toBeVisible();
+    await expect(nav.getByRole("heading", { name: "Connections", exact: true })).toBeVisible();
+    await expect(nav.getByRole("heading", { name: "Application", exact: true })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Diagnostics", exact: true })).toBeVisible();
+    const themes = page.getByRole("group", { name: "Color theme" });
+    for (const name of ["Dark", "Light", "System"]) {
+      await expect(themes.getByRole("button", { name, exact: true })).toBeVisible();
+    }
+    await expect(page.getByText("Terminal font size", { exact: true })).toBeHidden();
+    await nav.getByRole("button", { name: "Diagnostics", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Application log level" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Notification diagnostics", level: 2 })).toBeVisible();
     assertNoErrors(page);
   });
 
-  test("navigating to Tab Templates tab changes content", async ({ page }) => {
+  test("waits for autosave and keeps a Terminal edit across pages", async ({ page }) => {
     await openApp(page, mock);
-    await page.locator("button[title^='Open the Settings dialog']").click();
-    const overlay = page.locator(".overlay");
-    await expect(overlay).toBeVisible({ timeout: 3_000 });
-
-    // Theme buttons should be on General tab
-    await expect(overlay.getByText("Dark")).toBeVisible();
-
-    // Switch to Tab Templates
-    await overlay.getByText("Tab Templates").click();
-
-    // Theme buttons should no longer be visible (different tab content)
-    await expect(overlay.getByText("Dark")).not.toBeVisible({ timeout: 3_000 });
+    const open = page.getByRole("button", { name: "Settings", exact: true });
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    await open.click();
+    await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+    const size = page.getByRole("spinbutton");
+    const previous = await size.inputValue();
+    const next = previous === "17" ? "18" : "17";
+    await size.fill(next);
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await nav.getByRole("button", { name: "Tab templates", exact: true }).click();
+    await expect(page.getByRole("button", { name: "+ Add template" })).toBeVisible();
+    await nav.getByRole("button", { name: "About", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "About", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await open.click();
+    await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+    await expect(size).toHaveValue(next);
+    await size.fill(previous);
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
     assertNoErrors(page);
   });
 
-  test("navigating to About tab shows version info", async ({ page }) => {
+  test("keeps a failed change editable and persists it when Retry succeeds", async ({ page }) => {
+    let rejectWrites = true;
+    await page.route("**/api/settings/update", async (route) => {
+      if (rejectWrites) {
+        await route.fulfill({ status: 503, json: { error: "Host is offline" } });
+      } else {
+        await route.continue();
+      }
+    });
     await openApp(page, mock);
-    await page.locator("button[title^='Open the Settings dialog']").click();
-    const overlay = page.locator(".overlay");
-    await expect(overlay).toBeVisible({ timeout: 3_000 });
-
-    await overlay.getByText("About").click();
-    await expect(overlay.getByText("Dark")).not.toBeVisible({ timeout: 3_000 });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+    const size = page.getByRole("spinbutton", { name: "Terminal font size" });
+    const before = await size.inputValue();
+    const next = before === "20" ? "21" : "20";
+    await size.fill(next);
+    const back = page.getByRole("button", { name: /back to workspace/i });
+    await back.click();
+    const prompt = page.getByRole("alertdialog", { name: "Some changes haven’t been saved" });
+    await expect(prompt).toContainText("Remote workspace is temporarily unavailable");
+    await prompt.getByRole("button", { name: "Keep editing" }).click();
+    await expect(size).toHaveValue(next);
+    await expect(page.getByRole("status").filter({ hasText: "Changes not saved" })).toBeVisible();
+    rejectWrites = false;
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page.reload();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await nav.getByRole("button", { name: "Terminal", exact: true }).click();
+    await expect(size).toHaveValue(next);
+    await size.fill(before);
+    await back.click();
     assertNoErrors(page);
   });
 
-  test("Escape dismisses overlay completely", async ({ page }) => {
+  test("saves an Appearance change when Settings closes immediately", async ({ page }) => {
     await openApp(page, mock);
-    await page.locator("button[title^='Open the Settings dialog']").click();
-    await expect(page.locator(".overlay")).toBeVisible({ timeout: 3_000 });
+    const open = page.getByRole("button", { name: "Settings", exact: true });
+    await open.click();
+    const appearance = page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", {
+      name: "Appearance",
+      exact: true,
+    });
+    const autumn = page.getByRole("button", { name: "Autumn", exact: true });
+    await autumn.click();
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
-    // Esc is the canonical dismiss affordance; the in-dialog Close button
-    // was removed across all dialogs.
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".overlay")).not.toBeVisible({ timeout: 3_000 });
-    // Settings button should still work after closing
-    await page.locator("button[title^='Open the Settings dialog']").click();
-    await expect(page.locator(".overlay")).toBeVisible({ timeout: 3_000 });
+    await open.click();
+    await appearance.click();
+    await expect(autumn).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Default", exact: true }).click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    assertNoErrors(page);
+  });
+
+  test("opens at full width from the collapsed workspace rail and restores it on return", async ({ page }) => {
+    await openApp(page, mock);
+    await page.locator('[data-role="sidebar-collapse"]').click();
+    const sidebar = page.locator(".sidebar").first();
+    const railWidth = (await sidebar.boundingBox())!.width;
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    await expect(nav.getByRole("button", { name: "Agents & automations" })).toBeVisible();
+    expect((await nav.boundingBox())!.width).toBeGreaterThan(railWidth);
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(sidebar).toBeVisible();
+    expect((await sidebar.boundingBox())!.width).toBe(railWidth);
+    assertNoErrors(page);
+  });
+
+  test("a narrow browser can round-trip through Settings without an unsaved-changes prompt", async ({ page }) => {
+    await openApp(page, mock);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".mobile-hamburger").click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const sections = page.getByRole("button", { name: "Settings section", exact: true });
+    const autumn = page.getByRole("button", { name: "Autumn", exact: true });
+    await autumn.click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await pickOption(sections, "Terminal");
+    await expect(page.getByRole("spinbutton", { name: "Terminal font size" })).toBeVisible();
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await page.locator(".mobile-hamburger").click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await pickOption(sections, "Appearance");
+    await expect(autumn).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Default", exact: true }).click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(page.locator(".mobile-hamburger")).toBeFocused();
+    await expect(page.locator(".sidebar-backdrop")).toBeHidden();
+    await expect(page.locator("html")).not.toHaveAttribute("data-palette", "autumn");
     assertNoErrors(page);
   });
 });
@@ -331,12 +419,11 @@ test.describe("Visual regression @visual", () => {
     await expect(page).toHaveScreenshot("multi-workspace-default.png");
   });
 
-  test("settings dialog", async ({ page }) => {
+  test("settings pages", async ({ page }) => {
     await openApp(page, mock);
-    await page.locator("button[title^='Open the Settings dialog']").click();
-    await expect(page.locator(".overlay")).toBeVisible({ timeout: 3_000 });
-    await page.waitForTimeout(300);
-    await expect(page).toHaveScreenshot("settings-dialog.png");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+    await expect(page).toHaveScreenshot("settings-appearance.png");
   });
 
   test("tab picker open", async ({ page }) => {

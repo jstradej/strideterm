@@ -38,7 +38,7 @@ test.describe("Electron shell — empty state", () => {
     const { page } = launched!;
     await expect(page.getByRole("heading", { name: "strIDEterm", exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page.locator("button.sidebar__icon-btn[title^='Open the New Workspace picker']")).toBeVisible();
-    await expect(page.locator("button.sidebar__icon-btn[title^='Open the Settings dialog']")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     await expect(page.locator("button.sidebar__icon-btn[title^='Open the Help dialog']")).toBeVisible();
     assertNoRendererErrors(launched!);
   });
@@ -51,25 +51,42 @@ test.describe("Electron shell — empty state", () => {
     assertNoRendererErrors(launched!);
   });
 
-  test("Settings dialog: General tab opens and closes", async () => {
+  test("Settings: Appearance page opens and closes", async () => {
     const { page } = launched!;
-    await page.locator("button.sidebar__icon-btn[title^='Open the Settings dialog']").click();
-    await expect(page.locator(".overlay h2")).toHaveText("Settings");
-    await expect(page.getByText("Theme", { exact: false }).first()).toBeVisible({ timeout: 5_000 });
-    await captureStep(launched!, "settings-general-open");
-    await page.locator(".overlay").getByRole("button", { name: "Cancel" }).first().click();
-    await expect(page.locator(".overlay")).not.toBeVisible({ timeout: 5_000 });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Color theme" })).toBeVisible();
+    await captureStep(launched!, "settings-appearance-open");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible({ timeout: 5_000 });
     assertNoRendererErrors(launched!);
   });
 
-  test("Settings dialog: switching to About tab reveals app metadata", async () => {
+  test("Settings: Appearance change saves when closing immediately", async () => {
     const { page } = launched!;
-    await page.locator("button.sidebar__icon-btn[title^='Open the Settings dialog']").click();
-    await page.locator(".settings-tab-btn", { hasText: "About" }).click();
+    const open = page.getByRole("button", { name: "Settings", exact: true });
+    await open.click();
+    await page.getByRole("group", { name: "Color theme" }).getByRole("button", { name: "Light", exact: true }).click();
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+    await open.click();
+    const themes = page.getByRole("group", { name: "Color theme" });
+    await expect(themes.getByRole("button", { name: "Light", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await themes.getByRole("button", { name: "Dark", exact: true }).click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    assertNoRendererErrors(launched!);
+  });
+
+  test("Settings: switching to About reveals app metadata", async () => {
+    const { page } = launched!;
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "About" }).click();
     await expect(page.locator(".settings-tab-content")).toBeVisible();
     await captureStep(launched!, "settings-about-open");
-    await page.locator(".overlay").getByRole("button", { name: "Cancel" }).first().click();
-    await expect(page.locator(".overlay")).not.toBeVisible();
+    await page.getByRole("button", { name: /back to workspace/i }).click();
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     assertNoRendererErrors(launched!);
   });
 

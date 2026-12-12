@@ -19,7 +19,7 @@ test.describe("Empty state", () => {
     await openApp(page, mock);
     await expect(page.getByRole("heading", { name: "strIDEterm", exact: true })).toBeVisible();
     await expect(page.locator("button.sidebar__icon-btn[title^='Open the New Workspace picker']")).toBeVisible();
-    await expect(page.locator("button.sidebar__icon-btn[title^='Open the Settings dialog']")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     await expect(page.locator("button.sidebar__icon-btn[title^='Open the Help dialog']")).toBeVisible();
     assertNoErrors(page);
   });
@@ -74,15 +74,21 @@ test.describe("Multi-workspace state", () => {
     assertNoErrors(page);
   });
 
-  test("settings dialog opens and closes cleanly", async ({ page }) => {
+  test("leaving Settings returns to the mounted workspace terminal", async ({ page }) => {
     await openApp(page, mock);
-    await page.locator("button[title^='Open the Settings dialog']").click();
-    await expect(page.locator(".overlay")).toBeVisible({ timeout: 3_000 });
-    await expect(page.locator(".overlay h2")).toHaveText("Settings");
-    // Close it — Esc is the canonical close affordance (no more Close button
-    // in the dialog header; backdrop click also disabled).
+    const terminal = page.locator(".xterm").first();
+    await expect(terminal).toBeVisible();
+    const originalTerminal = await terminal.elementHandle();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+    await expect(terminal).toBeHidden();
+    await expect(page.locator(".overlay")).toHaveCount(0);
+
+    await page.keyboard.press("Control+2");
     await page.keyboard.press("Escape");
-    await expect(page.locator(".overlay")).not.toBeVisible({ timeout: 3_000 });
+    await expect(terminal).toBeVisible();
+    await expect(page.locator('[data-role="tab-strip"]').getByText("Dev Server", { exact: true })).toBeVisible();
+    expect(await terminal.evaluate((el, original) => el === original, originalTerminal)).toBe(true);
     assertNoErrors(page);
   });
 
