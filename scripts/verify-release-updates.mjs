@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import yaml from "js-yaml";
+import { load } from "js-yaml";
 import { releaseBuild } from "../electron-builder.release.mjs";
 
 const { version, manifest } = releaseBuild();
@@ -18,7 +18,7 @@ if (!manifest) {
     throw new Error(`Expected only ${manifest} in the release output. Found ${manifests.join(", ") || "none"}.`);
   }
 
-  const info = yaml.load(await readFile(path.join(release, manifest), "utf8"));
+  const info = load(await readFile(path.join(release, manifest), "utf8"));
   if (info?.version !== version || !Array.isArray(info.files) || info.files.length === 0) {
     throw new Error(`Invalid version or artifact list in ${manifest}.`);
   }
@@ -43,7 +43,7 @@ if (!manifest) {
     if (hash.digest("base64") !== sha512) throw new Error(`Update checksum mismatch for ${url}.`);
   }
   if (manifest === "latest.yml") {
-    const config = yaml.load(await readFile(path.join(release, "win-unpacked", "resources", "app-update.yml"), "utf8"));
+    const config = load(await readFile(path.join(release, "win-unpacked", "resources", "app-update.yml"), "utf8"));
     const publishers = Array.isArray(config?.publisherName) ? config.publisherName : [config?.publisherName];
     if (!publishers.length || publishers.some((publisher) => typeof publisher !== "string" || !publisher.trim())) {
       throw new Error("The Windows update feed must specify an Authenticode publisher.");
