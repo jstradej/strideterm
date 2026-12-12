@@ -150,7 +150,14 @@
         </div>
         <footer v-if="saveGroup.error.value" class="settings-save-error" role="alert">
           <span>{{ saveGroup.error.value }}</span>
-          <button type="button" class="button button--ghost" @click="saveGroup.flush()">Retry</button>
+          <button
+            v-if="saveGroup.status.value === 'error'"
+            type="button"
+            class="button button--ghost"
+            @click="saveGroup.flush()"
+          >
+            Retry
+          </button>
         </footer>
       </div>
     </main>
@@ -596,6 +603,7 @@ const saveLabel = computed(() => {
       return mixed ? "Saving preferences…" : "Saving…";
     case "saved":
       return mixed ? "Preferences saved" : "Saved";
+    case "invalid":
     case "error":
       return "Changes not saved";
   }
@@ -722,12 +730,15 @@ const preferences = useSettingsAutosave(
       if (!Number.isInteger(next.terminalFontSize) || next.terminalFontSize < 8 || next.terminalFontSize > 32)
         return "Enter a terminal font size from 8 to 32 px.";
       const { promptQuietMs, agentQuietMs, agentQuietFastMs, alertCooldownMs } = next.notifications;
-      if (
-        [promptQuietMs, agentQuietMs, agentQuietFastMs, alertCooldownMs].some(
-          (value) => !Number.isInteger(value) || value < 0,
-        )
-      )
-        return "Enter a whole number of milliseconds, zero or greater, for each notification timer.";
+      for (const [label, value, minimum] of [
+        ["Prompt quiet", promptQuietMs, 1],
+        ["Agent idle", agentQuietMs, 1],
+        ["Agent idle fast", agentQuietFastMs, 1],
+        ["Alert cooldown", alertCooldownMs, 0],
+      ] as const) {
+        if (!Number.isInteger(value) || value < minimum)
+          return `Enter a whole number of at least ${minimum} ms for ${label}.`;
+      }
     },
   },
 );

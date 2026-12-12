@@ -77,6 +77,24 @@ function lastSavedNotifications() {
 }
 
 describe("SettingsDialog — notifications.agentsOnly", () => {
+  test("invalid timers name the field without offering a pointless retry and cooldown accepts zero", async () => {
+    const wrapper = await mountNotificationSettings({});
+    const fields = wrapper.findAll('input[type="number"]');
+    await fields[0].setValue("0");
+    await wrapper.findAll(".settings-tab-btn")[0].trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain("Prompt quiet");
+    expect(wrapper.find(".settings-save-error button").exists()).toBe(false);
+    expect(persistMock()).not.toHaveBeenCalled();
+    await fields[0].setValue("500");
+    await fields[3].setValue("0");
+    await wrapper.findAll(".settings-tab-btn")[0].trigger("click");
+    await flushPromises();
+    expect(lastSavedNotifications()).toEqual({ promptQuietMs: 500, alertCooldownMs: 0 });
+    expect(wrapper.get(".settings-save-status").text()).toBe("Changes save automatically");
+    wrapper.unmount();
+  });
+
   test("checkbox reflects initial value true", async () => {
     const wrapper = await mountNotificationSettings({ notifications: { agentsOnly: true } });
     const checkbox = findAgentsOnlyCheckbox(wrapper);

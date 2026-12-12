@@ -12,7 +12,7 @@ import {
 import { useNotificationStore } from "../stores/notifications.js";
 import { userFacingMessage } from "../lib/error-message.js";
 
-type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
+type SaveStatus = "idle" | "pending" | "saving" | "saved" | "invalid" | "error";
 interface SettingsSave {
   status: Ref<SaveStatus>;
   error: Ref<string>;
@@ -40,9 +40,13 @@ export function provideSettingsAutosave() {
   provide(registerKey, register);
   const status = computed<SaveStatus>(() => {
     const states = Array.from(editors, (save) => save.status.value);
-    return (["error", "saving", "pending", "saved"] as const).find((state) => states.includes(state)) ?? "idle";
+    return (
+      (["invalid", "error", "saving", "pending", "saved"] as const).find((state) => states.includes(state)) ?? "idle"
+    );
   });
-  const error = computed(() => Array.from(editors).find((save) => save.error.value)?.error.value ?? "");
+  const error = computed(
+    () => Array.from(editors).find((save) => save.status.value === status.value)?.error.value ?? "",
+  );
   async function flush() {
     // Another editor can change while a slower write is still being acknowledged.
     do {
@@ -86,7 +90,7 @@ export function useSettingsAutosave<T extends object>(
     const invalid = options.validate?.(next);
     if (invalid) {
       error.value = invalid;
-      status.value = "error";
+      status.value = "invalid";
       return false;
     }
     status.value = "saving";

@@ -69,9 +69,11 @@ const autosave = useSettingsAutosave(
   },
   {
     validate: (next) =>
-      next.maxFiles < 1 || next.maxFiles > JIRA_AGENT_ATTACHMENT_MAX_FILES_LIMIT
+      !Number.isInteger(next.maxFiles) || next.maxFiles < 1 || next.maxFiles > JIRA_AGENT_ATTACHMENT_MAX_FILES_LIMIT
         ? `Max files must be between 1 and ${JIRA_AGENT_ATTACHMENT_MAX_FILES_LIMIT}.`
-        : next.maxMegabytes < 1 || next.maxMegabytes > JIRA_AGENT_ATTACHMENT_MAX_MEGABYTES_LIMIT
+        : !Number.isInteger(next.maxMegabytes) ||
+            next.maxMegabytes < 1 ||
+            next.maxMegabytes > JIRA_AGENT_ATTACHMENT_MAX_MEGABYTES_LIMIT
           ? `Max size must be between 1 and ${JIRA_AGENT_ATTACHMENT_MAX_MEGABYTES_LIMIT} MB.`
           : undefined,
   },

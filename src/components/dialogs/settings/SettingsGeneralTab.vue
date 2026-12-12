@@ -277,8 +277,8 @@
           <input
             v-model.number="form.notifications.promptQuietMs"
             type="number"
-            min="0"
-            step="100"
+            min="1"
+            step="1"
             class="settings-input"
           />
         </label>
@@ -290,8 +290,8 @@
           <input
             v-model.number="form.notifications.agentQuietMs"
             type="number"
-            min="0"
-            step="1000"
+            min="1"
+            step="1"
             class="settings-input"
           />
         </label>
@@ -303,8 +303,8 @@
           <input
             v-model.number="form.notifications.agentQuietFastMs"
             type="number"
-            min="0"
-            step="1000"
+            min="1"
+            step="1"
             class="settings-input"
           />
         </label>
@@ -317,7 +317,7 @@
             v-model.number="form.notifications.alertCooldownMs"
             type="number"
             min="0"
-            step="1000"
+            step="1"
             class="settings-input"
           />
         </label>
