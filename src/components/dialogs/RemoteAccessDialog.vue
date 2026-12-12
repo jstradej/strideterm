@@ -21,7 +21,7 @@
         >
           {{ remoteConfig.enabled ? "Disable browser sharing" : "Enable browser sharing" }}
         </button>
-        <button type="button" class="button button--ghost" @click="emit('close')">Close</button>
+        <button type="button" class="button button--ghost" @click="requestClose">Close</button>
       </div>
     </div>
 
@@ -220,11 +220,26 @@
             <label class="remote-access__field">
               <span>cloudflared path</span>
               <span class="remote-field">
-                <input v-model="cloudflaredPathInput" placeholder="Leave empty for PATH, or set full path" />
+                <input
+                  v-model="cloudflaredPathInput"
+                  :disabled="savingEndpoint"
+                  placeholder="Leave empty for PATH, or set full path"
+                  @keydown.enter.prevent="applyCloudflaredPath"
+                />
+                <button
+                  v-if="pathDirty"
+                  type="button"
+                  class="button"
+                  :disabled="savingEndpoint"
+                  @click="applyCloudflaredPath"
+                >
+                  {{ cloudflaredPathInput.trim() ? "Use path" : "Use system PATH" }}
+                </button>
                 <button
                   type="button"
                   class="button button--ghost remote-field__copy"
                   title="Open a file picker to locate your cloudflared binary on disk. Leave empty to fall back to the system PATH lookup."
+                  :disabled="savingEndpoint"
                   @click="browseCloudflared"
                 >
                   Browse
@@ -298,12 +313,18 @@
           <label class="remote-access__field">
             <span>Public URL</span>
             <span class="remote-field">
-              <input v-if="!isRemote" v-model="customUrlInput" placeholder="https://strideterm.example.com" />
+              <input
+                v-if="!isRemote"
+                v-model="customUrlInput"
+                :disabled="savingEndpoint"
+                placeholder="https://strideterm.example.com"
+                @keydown.enter.prevent="saveCustomUrl"
+              />
               <input v-else readonly :value="customPublicUrl" />
               <button
                 type="button"
                 class="button button--ghost remote-field__copy"
-                :disabled="!customShareUrl || !normalizedCustomUrl"
+                :disabled="!customShareUrl || !normalizedCustomUrl || urlDirty"
                 title="Copy the saved custom public URL (token included) to the clipboard."
                 @click="store.copyText(customShareUrl)"
               >
@@ -316,6 +337,7 @@
               type="button"
               class="button"
               title="Persist the URL above as the custom public URL for this app — used by the Telegram /tunnel command and the Share URL field above."
+              :disabled="savingEndpoint || !urlDirty || !customUrlInput.trim()"
               @click="saveCustomUrl"
             >
               Save URL
@@ -323,9 +345,9 @@
             <button
               type="button"
               class="button button--ghost"
-              :disabled="!remoteConfig.customPublicUrl"
+              :disabled="savingEndpoint || !remoteConfig.customPublicUrl"
               title="Forget the saved custom public URL — falls back to the Cloudflare tunnel URL or LAN URL as the active share URL."
-              @click="store.clearCustomPublicUrl()"
+              @click="clearCustomUrl"
             >
               Clear
             </button>
@@ -398,7 +420,7 @@
             :disabled="!sessionTtlDirty || !!sessionTtlError || sessionTtlSaving"
             @click="applySessionTtl"
           >
-            Apply
+            Apply session limits
           </button>
         </div>
         <h3>Sessions</h3>
@@ -539,10 +561,23 @@ async function setNetworkAccess(value: boolean): Promise<void> {
 
 const cloudflaredPathInput = ref(remoteConfig.value.cloudflaredPath || "");
 const customUrlInput = ref(customPublicUrl.value);
+const savingEndpoint = ref(false);
+const pathDirty = computed(() => cloudflaredPathInput.value.trim() !== (remoteConfig.value.cloudflaredPath || ""));
+const urlDirty = computed(() => customUrlInput.value.trim() !== customPublicUrl.value);
+watch(customPublicUrl, (url, previous) => {
+  if (customUrlInput.value === previous) customUrlInput.value = url;
+});
+watch(
+  () => remoteConfig.value.cloudflaredPath || "",
+  (path, previous) => {
+    if (cloudflaredPathInput.value === previous) cloudflaredPathInput.value = path;
+  },
+);
 const creatingTunnel = ref(false);
 
 async function createTunnel(): Promise<void> {
-  if (creatingTunnel.value) return;
+  if (creatingTunnel.value || savingEndpoint.value) return;
+  if (pathDirty.value && !(await applyCloudflaredPath())) return;
   creatingTunnel.value = true;
   const restarting = tunnelDegraded.value;
   try {
@@ -571,12 +606,47 @@ async function browseCloudflared(): Promise<void> {
   const selected = await pickPath(() => apiBrowse({ defaultPath: cloudflaredPathInput.value }));
   if (selected) {
     cloudflaredPathInput.value = selected;
-    await store.updateSettings({ remoteAccess: { cloudflaredPath: selected } });
+    await applyCloudflaredPath();
   }
 }
 
-function saveCustomUrl(): void {
-  store.saveCustomPublicUrl(customUrlInput.value.trim());
+// Changing the executable can trigger a binary probe. Only apply a complete
+// path on explicit selection or confirmation, never while it is being typed.
+async function updateEndpoint(action: () => Promise<void>, failure: string): Promise<boolean> {
+  if (savingEndpoint.value) return false;
+  savingEndpoint.value = true;
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    useNotificationStore().showError(failure, error);
+    return false;
+  } finally {
+    savingEndpoint.value = false;
+  }
+}
+async function applyCloudflaredPath() {
+  if (isRemote || !pathDirty.value) return false;
+  const cloudflaredPath = cloudflaredPathInput.value.trim();
+  return updateEndpoint(
+    () => store.updateSettings({ remoteAccess: { cloudflaredPath } }),
+    "Could not set the cloudflared path",
+  );
+}
+
+async function saveCustomUrl() {
+  const url = customUrlInput.value.trim();
+  if (isRemote || !urlDirty.value || !url) return;
+  if (!URL.canParse(url) || !["http:", "https:"].includes(new URL(url).protocol)) {
+    useNotificationStore().showError("Invalid public URL", "Enter a full HTTP or HTTPS address.");
+    return;
+  }
+  await updateEndpoint(() => store.saveCustomPublicUrl(url), "Could not save the public URL");
+}
+
+async function clearCustomUrl() {
+  if (await updateEndpoint(() => store.clearCustomPublicUrl(), "Could not clear the public URL"))
+    customUrlInput.value = "";
 }
 
 // Desktop only, like today's Settings tab: a remote client's transport has no session list.
@@ -644,6 +714,28 @@ const sessionTtlError = computed(() => {
   if (idle > absolute) return "Idle timeout cannot exceed the absolute lifetime.";
   return "";
 });
+async function requestClose() {
+  if (savingEndpoint.value || sessionTtlSaving.value) return;
+  const fields = [
+    pathDirty.value && "Cloudflare path",
+    urlDirty.value && "public URL",
+    sessionTtlDirty.value && "session limits",
+  ].filter(Boolean);
+  if (
+    fields.length &&
+    !(await store.confirmInApp({
+      title: "Discard remote access changes?",
+      message: `Unsaved changes to ${fields.join(", ")} will be lost.`,
+      confirmLabel: "Discard changes",
+      cancelLabel: "Keep editing",
+      danger: true,
+    }))
+  )
+    return;
+  emit("close");
+}
+defineExpose({ requestClose });
+
 async function applySessionTtl(): Promise<void> {
   if (sessionTtlSaving.value || sessionTtlError.value) return;
   sessionTtlSaving.value = true;

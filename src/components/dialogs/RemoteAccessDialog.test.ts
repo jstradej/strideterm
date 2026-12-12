@@ -413,3 +413,43 @@ describe("RemoteAccessDialog — browser sessions", () => {
     unavailable.wrapper.unmount();
   });
 });
+
+test("a typed cloudflared path is applied only once the path is complete", async () => {
+  const store = useAppStore();
+  const update = vi.spyOn(store, "updateSettings").mockResolvedValue(undefined);
+  const wrapper = mount(RemoteAccessDialog, {
+    props: { initialMode: "cloudflare" },
+    global: { stubs: { MobileConnectionPanel: true } },
+  });
+  const field = wrapper.get('input[placeholder*="empty for PATH"]');
+  await field.setValue("/opt/bin/cloudflared");
+  expect(update).not.toHaveBeenCalled();
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Use path")!
+    .trigger("click");
+  await flushPromises();
+  expect(update).toHaveBeenCalledExactlyOnceWith({ remoteAccess: { cloudflaredPath: "/opt/bin/cloudflared" } });
+  wrapper.unmount();
+});
+
+test("remote access keeps an unapplied public URL until discard is confirmed", async () => {
+  const store = useAppStore();
+  const confirm = vi.spyOn(store, "confirmInApp").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const wrapper = mount(RemoteAccessDialog, {
+    props: { initialMode: "vps" },
+    global: { stubs: { MobileConnectionPanel: true } },
+  });
+  const field = wrapper.get('input[placeholder="https://strideterm.example.com"]');
+  await field.setValue("https://remote.example.test");
+  const close = wrapper.findAll("button").find((button) => button.text() === "Close")!;
+  await close.trigger("click");
+  await flushPromises();
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("public URL") }));
+  expect(wrapper.emitted("close")).toBeUndefined();
+  expect((field.element as HTMLInputElement).value).toBe("https://remote.example.test");
+  await close.trigger("click");
+  await flushPromises();
+  expect(wrapper.emitted("close")).toHaveLength(1);
+  wrapper.unmount();
+});

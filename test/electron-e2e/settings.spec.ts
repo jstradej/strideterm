@@ -140,6 +140,7 @@ test.describe("Desktop settings", () => {
     await expect(page.getByTestId("registry-label")).toBeEmpty();
     assertNoRendererErrors(launched!);
   });
+
   test("keeps SSH defaults separate from the host and key editors", async () => {
     const { page } = launched!;
     await openSettings(page);
@@ -223,6 +224,40 @@ test.describe("Desktop settings", () => {
     await expect(page.getByTestId("jira-attribution-after")).toBeChecked();
     await expect(page.getByTestId("jira-agent-attachments-files")).toHaveValue("17");
     await expect(page.getByTestId("jira-agent-attachments-megabytes")).toHaveValue("23");
+    assertNoRendererErrors(launched!);
+  });
+
+  test("returns from remote access modes and protects unapplied connection changes", async () => {
+    const { page } = launched!;
+    await openSettings(page);
+    await openSection(page, "Remote access");
+    const remote = page.locator(".remote-access-dialog");
+    const close = remote.locator(".remote-access__header-actions").getByRole("button", { name: "Close" });
+    for (const [row, mode] of [
+      ["mobile", "Mobile"],
+      ["hosting", "Desktops"],
+      ["browser", "LAN"],
+    ] as const) {
+      await page.getByTestId(`remote-row-${row}`).getByRole("button", { name: "Open", exact: true }).click();
+      await expect(remote.locator(".remote-mode-tab--active")).toHaveText(mode);
+      await close.click();
+      await expect(page.getByRole("heading", { name: "Remote access", exact: true })).toBeVisible();
+    }
+    await page.getByTestId("remote-open-sessions").click();
+    await expect(page.getByTestId("remote-sessions-toggle")).toHaveAttribute("aria-expanded", "true");
+    await remote.getByRole("button", { name: "Cloudflare", exact: true }).click();
+    await remote.getByPlaceholder(/empty for PATH/).fill("example");
+    await expect(remote.getByRole("button", { name: "Use path", exact: true })).toBeVisible();
+    await remote.getByRole("button", { name: "VPS / Custom", exact: true }).click();
+    const url = remote.getByPlaceholder("https://strideterm.example.com");
+    await url.fill("https://remote.example.test");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(url).toHaveValue("https://remote.example.test");
+    await close.click();
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await expect(remote).toHaveCount(0);
+    await expect(page.getByTestId("remote-overview")).toBeVisible();
     assertNoRendererErrors(launched!);
   });
 });
