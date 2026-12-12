@@ -157,10 +157,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await builtInOption!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     await nextTick();
 
-    const settingsSsh = document.querySelector<HTMLElement>(".settings-ssh-tab")!;
-    const hostsTab = settingsSsh.querySelector<HTMLButtonElement>(
-      '[role="tab"][aria-controls="ssh-settings-panel-hosts"]',
-    );
+    const hostsTab = document.querySelector<HTMLButtonElement>('.settings-subnav [data-page="ssh-hosts"]');
     await hostsTab!.click();
     await untilMounted(".ssh-hosts-dialog");
     expect(api.updateSettings).toHaveBeenCalledWith({ ssh: { defaultLaunchVia: "ssh2" } });
@@ -421,13 +418,11 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await untilMounted(".ssh-hosts-dialog");
     expect(document.querySelector<HTMLInputElement>(".ssh-hosts-dialog__toolbar input")?.value).toBe("staging-search");
 
-    const defaultTab = settingsSsh.querySelector<HTMLButtonElement>(
-      '[role="tab"][aria-controls="ssh-settings-panel-default"]',
-    )!;
+    const defaultTab = document.querySelector<HTMLButtonElement>('.settings-subnav [data-page="ssh"]')!;
     await defaultTab.click();
     await untilGone(".ssh-hosts-dialog");
     await untilMounted(".settings-dialog");
-    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("SSH");
+    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("Settings");
     expect(document.querySelector(".settings-ssh-tab .custom-select__button")?.textContent).toContain("Built-in SSH");
     expect(appStore.dialogLayers.map((layer) => layer.name)).toEqual(["SettingsDialog"]);
     expect(nativeConfirm).not.toHaveBeenCalled();
@@ -445,7 +440,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     appStore.openSettingsDialog({ initialTab: "ssh" });
     const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
-    await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-hosts"]')!.click();
+    await document.querySelector<HTMLButtonElement>('.settings-subnav [data-page="ssh-hosts"]')!.click();
     await untilMounted(".ssh-hosts-dialog");
     await document.querySelector<HTMLButtonElement>(".ssh-hosts-dialog__toolbar-actions button")!.click();
     await untilMounted(".ssh-host-editor");
@@ -493,7 +488,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     appStore.openSettingsDialog({ initialTab: "ssh" });
     const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
-    await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-keys"]')!.click();
+    await document.querySelector<HTMLButtonElement>('.settings-subnav [data-page="ssh-keys"]')!.click();
     await untilMounted(".ssh-key-manager");
     await Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-key-manager button"))
       .find((button) => button.textContent?.trim() === "Rename")!
@@ -506,7 +501,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     const generalTab = document.querySelector<HTMLButtonElement>(".settings-tab-btn:not(.settings-tab-btn--active)")!;
     await generalTab.click();
     await untilMounted(".confirm-dialog");
-    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("SSH");
+    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("Keys");
     await Array.from(document.querySelectorAll<HTMLButtonElement>(".confirm-dialog button"))
       .find((button) => button.textContent?.includes("Keep editing"))!
       .click();
@@ -547,16 +542,16 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     appStore.openSettingsDialog({ initialTab: "ssh" });
     const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
-    await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-hosts"]')!.click();
+    await document.querySelector<HTMLButtonElement>('.settings-subnav [data-page="ssh-hosts"]')!.click();
     await untilMounted(".ssh-hosts-dialog");
     await Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-host-card__actions button"))
       .find((button) => button.textContent?.includes("Test connection"))!
       .click();
     await untilMounted(".ssh-connection-test");
-    await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-default"]')!.click();
+    await document.querySelector<HTMLButtonElement>('.settings-subnav [data-page="ssh"]')!.click();
     await vi.waitFor(() => expect(api.sshTestStop).toHaveBeenCalled());
     expect(document.querySelector(".ssh-connection-test")).toBeNull();
-    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("SSH");
+    expect(document.querySelector(".settings-tab-btn--active")?.textContent).toContain("Settings");
     wrapper.unmount();
   });
 
@@ -571,7 +566,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     appStore.openSettingsDialog({ initialTab: "ssh" });
     const wrapper = mountDialogShell({ attachTo: document.body, global: { provide: { [apiKey]: api } } });
     await untilMounted(".settings-dialog");
-    await document.querySelector<HTMLButtonElement>('[aria-controls="ssh-settings-panel-hosts"]')!.click();
+    await document.querySelector<HTMLButtonElement>('.settings-subnav [data-page="ssh-hosts"]')!.click();
     await untilMounted(".ssh-hosts-dialog");
     await document.querySelector<HTMLButtonElement>(".ssh-hosts-dialog__toolbar-actions .button")!.click();
     await untilMounted(".ssh-host-editor");

@@ -19,27 +19,49 @@
       <CustomSelect
         class="settings-mobile-picker"
         aria-label="Settings section"
-        :model-value="activeTab"
+        :model-value="activePage"
         :options="sectionOptions"
         @update:model-value="switchTab(String($event))"
       />
       <h2 class="settings-sidebar__title">Settings</h2>
-      <nav class="settings-sidebar__nav" aria-label="Settings sections">
+      <nav ref="sidebarNav" class="settings-sidebar__nav" aria-label="Settings sections">
         <section v-for="group in tabGroups" :key="group.label" class="settings-nav-group">
           <h3>{{ group.label }}</h3>
-          <button
-            v-for="tab in group.tabs"
-            :key="tab.id"
-            type="button"
-            class="settings-tab-btn"
-            :class="{ 'settings-tab-btn--active': activeTab === tab.id }"
-            :aria-current="activeTab === tab.id ? 'page' : undefined"
-            :title="tab.title"
-            @click="switchTab(tab.id)"
-          >
-            <SettingsSectionIcon :section="tab.id" />
-            <span>{{ tab.label }}</span>
-          </button>
+          <template v-for="tab in group.tabs" :key="tab.id">
+            <button
+              type="button"
+              class="settings-tab-btn"
+              :class="{
+                'settings-tab-btn--active': activeTab === tab.id && !expanded(tab.id),
+                'settings-tab-btn--open': expanded(tab.id),
+              }"
+              :aria-current="activeTab === tab.id && !expanded(tab.id) ? 'page' : undefined"
+              :aria-expanded="subpages[tab.id] ? expanded(tab.id) : undefined"
+              :title="tab.title"
+              @click="selectSection(tab.id)"
+            >
+              <SettingsSectionIcon :section="tab.id" />
+              <span>{{ tab.label }}</span>
+              <svg v-if="subpages[tab.id]" class="settings-nav-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m6 3.5 4.5 4.5L6 12.5" />
+              </svg>
+            </button>
+            <div v-if="expanded(tab.id)" class="settings-subnav" role="group" :aria-label="tab.label">
+              <button
+                v-for="page in subpages[tab.id]"
+                :key="page.id"
+                type="button"
+                class="settings-tab-btn settings-subnav__item"
+                :class="{ 'settings-tab-btn--active': activePage === page.id }"
+                :aria-current="activePage === page.id ? 'page' : undefined"
+                :data-page="page.id"
+                :title="page.title"
+                @click="switchTab(page.id)"
+              >
+                {{ page.label }}
+              </button>
+            </div>
+          </template>
         </section>
       </nav>
     </aside>
@@ -52,7 +74,7 @@
           </div>
           <p class="settings-page-description">{{ activeSection.title }}</p>
         </header>
-        <div :key="activeTab" class="settings-page-body">
+        <div ref="pageBody" :key="activeTab" class="settings-page-body">
           <div
             v-if="
               activeTab === 'general' ||
@@ -102,17 +124,21 @@
           <div v-else-if="activeTab === 'git'" class="settings-tab-content"><SettingsGitTab /></div>
           <div v-else-if="activeTab === 'templates'" class="form settings-tab-content"><SettingsTemplatesTab /></div>
           <section
-            v-else-if="activeTab === 'jira'"
+            v-else-if="activePage === 'jira'"
             class="settings-tab-content settings-tab-content--jira"
             data-testid="jira-settings-connections"
           >
             <JiraInboxPane ref="sectionEditor" connections-only :edit-connection-id="credentialTarget?.ownerId" />
+          </section>
+          <div v-else-if="activePage === 'jira-comments'" class="settings-tab-content">
             <SettingsJiraCommentAttribution
               :value="liveSettings.integrations?.jira?.commentAttribution"
               :connections="liveSettings.integrations?.jira?.connections"
             />
+          </div>
+          <div v-else-if="activePage === 'jira-attachments'" class="settings-tab-content">
             <SettingsJiraAgentAttachments :value="liveSettings.integrations?.jira?.agentAttachments" />
-          </section>
+          </div>
           <div v-else-if="activeTab === 'registry'" class="settings-tab-content">
             <SettingsRegistryTab
               ref="sectionEditor"
@@ -126,11 +152,8 @@
           <div v-else-if="activeTab === 'ssh'" class="settings-tab-content">
             <SettingsSshTab
               ref="sectionEditor"
-              :initial-tab="
-                credentialTarget ? (credentialTarget.kind === 'ssh-password' ? 'hosts' : 'keys') : 'default'
-              "
+              :page="activePage === 'ssh-hosts' ? 'hosts' : activePage === 'ssh-keys' ? 'keys' : 'default'"
               :storage-policy-migration-notice="liveSettings.ssh?.storagePolicyMigrationNotice"
-              :flush-defaults="flushSshDefaults"
             />
           </div>
           <div v-else-if="activeTab === 'telegram'" class="settings-tab-content">
@@ -245,9 +268,26 @@ const AGENT_ALERTS = [
   },
   { id: "notifications", label: "Notifications", title: "Choose which events send alerts and when." },
 ];
+// The first child keeps the section ID so existing shortcuts land on its default page.
+const subpages: Partial<Record<string, { id: string; label: string; title: string }[]>> = {
+  jira: [
+    { id: "jira", label: "Connections", title: "Manage Jira Cloud, Data Center, and API gateway connections." },
+    { id: "jira-comments", label: "Comments", title: "Choose how technical accounts credit the author of a comment." },
+    {
+      id: "jira-attachments",
+      label: "Attachments",
+      title: "Limit the space used by attachments downloaded by agents.",
+    },
+  ],
+  ssh: [
+    { id: "ssh", label: "Settings", title: "Choose the default connection method for SSH hosts." },
+    { id: "ssh-hosts", label: "Hosts", title: "Add, edit and test saved SSH connections." },
+    { id: "ssh-keys", label: "Keys", title: "Import or generate private keys and manage certificates." },
+  ],
+};
 const CONNECTIONS = [
-  { id: "jira", label: "Jira", title: "Manage Jira Cloud, Data Center, and API gateway connections." },
-  { id: "ssh", label: "SSH", title: "SSH host/key configuration used by remote terminals." },
+  { id: "jira", label: "Jira", title: "Connections, comments and attachments." },
+  { id: "ssh", label: "SSH", title: "Connection defaults, saved hosts and keys." },
   {
     id: "telegram",
     label: "Telegram",
@@ -461,9 +501,42 @@ const tabGroups = computed(() =>
       ],
 );
 const tabs = computed(() => tabGroups.value.flatMap((group) => group.tabs));
-const sectionOptions = computed(() => tabs.value.map(({ id, label }) => ({ value: id, label })));
-const activeTab = ref(tabs.value.some((tab) => tab.id === props.initialTab) ? props.initialTab : "general");
-const activeSection = computed(() => tabs.value.find((tab) => tab.id === activeTab.value)!);
+const pages = computed(() =>
+  tabs.value.flatMap((tab) =>
+    (subpages[tab.id] ?? [tab]).map((page) => ({
+      ...page,
+      section: tab.id,
+      label: subpages[tab.id] ? `${tab.label} ${page.label.toLowerCase()}` : tab.label,
+    })),
+  ),
+);
+const sectionOptions = computed(() => pages.value.map(({ id, label }) => ({ value: id, label })));
+const activePage = ref(pages.value.some((page) => page.id === props.initialTab) ? props.initialTab : "general");
+const activeSection = computed(() => pages.value.find((page) => page.id === activePage.value)!);
+const activeTab = computed(() => activeSection.value.section);
+const collapsed = ref(false);
+const sidebarNav = ref<HTMLElement | null>(null);
+const pageBody = ref<HTMLElement | null>(null);
+function expanded(id: string) {
+  return Boolean(subpages[id] && activeTab.value === id && !collapsed.value);
+}
+function selectSection(id: string) {
+  if (subpages[id] && activeTab.value === id) {
+    navigationId++;
+    collapsed.value = !collapsed.value;
+    return;
+  }
+  void switchTab(id);
+}
+watch(
+  [sidebarNav, activePage, collapsed],
+  () => {
+    const nav = sidebarNav.value;
+    const target = nav?.querySelector(".settings-subnav") ?? nav?.querySelector('[aria-current="page"]');
+    target?.scrollIntoView?.({ block: "nearest" });
+  },
+  { flush: "post" },
+);
 const sshStore = useSshStore();
 const nestedDialogOpen = computed(() =>
   Boolean((app.overlay && app.overlay !== "SettingsDialog") || sshStore.authPrompt || sshStore.hostKeyWarning),
@@ -605,10 +678,16 @@ watch(cancelChoiceOpen, async (open) => {
 });
 const saveGroup = provideSettingsAutosave();
 const saveLabel = computed(() => {
-  const mixed = ["jira", "telegram"].includes(activeTab.value);
+  const mixed = activeTab.value === "telegram";
   switch (saveGroup.status.value) {
     case "idle":
-      if (mixed || ["ssh", "credentials", "remote-access", "registry", "about"].includes(activeTab.value)) return "";
+      if (
+        mixed ||
+        ["jira", "ssh-hosts", "ssh-keys", "credentials", "remote-access", "registry", "about"].includes(
+          activePage.value,
+        )
+      )
+        return "";
       if (mobileSession && activeTab.value === "agents") return "";
       return "Changes save automatically";
     case "pending":
@@ -621,11 +700,6 @@ const saveLabel = computed(() => {
       return "Changes not saved";
   }
 });
-async function flushSshDefaults() {
-  if (!(await saveGroup.flush())) return false;
-  preferences.dismissSaved();
-  return true;
-}
 provide("settingsForm", form);
 
 watch(
@@ -653,27 +727,33 @@ async function navigate(action: () => void, leaving = false) {
 
 const credentialTarget = ref<CredentialRow>();
 async function switchTab(tabId: string, credential?: CredentialRow) {
-  if (!tabs.value.some((tab) => tab.id === tabId)) return;
-  if (tabId === activeTab.value) {
+  if (!pages.value.some((page) => page.id === tabId)) return;
+  if (tabId === activePage.value) {
     navigationId++;
     return;
   }
   await navigate(() => {
     preferences.dismissSaved();
     credentialTarget.value = credential;
-    activeTab.value = tabId;
+    activePage.value = tabId;
+    collapsed.value = false;
+    if (pageBody.value) pageBody.value.scrollTop = 0;
   });
 }
 
 const CREDENTIAL_CHANGE_TABS: Partial<Record<CredentialRow["system"], string>> = {
   jira: "jira",
   registry: "registry",
-  ssh: "ssh",
   telegram: "telegram",
 };
 
 async function changeCredential(row: CredentialRow) {
-  const tab = CREDENTIAL_CHANGE_TABS[row.system];
+  const tab =
+    row.system === "ssh"
+      ? row.kind === "ssh-password"
+        ? "ssh-hosts"
+        : "ssh-keys"
+      : CREDENTIAL_CHANGE_TABS[row.system];
   if (tab) {
     await switchTab(tab, row);
     return;
@@ -951,6 +1031,31 @@ defineExpose({ requestClose });
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--text);
   font-weight: 600;
+}
+.settings-tab-btn--open {
+  font-weight: 600;
+}
+.settings-nav-chevron {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.settings-tab-btn--open .settings-nav-chevron {
+  transform: rotate(90deg);
+}
+.settings-subnav {
+  margin: 0 0 4px 17px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.settings-subnav__item {
+  min-height: 32px;
+  padding: 6px 9px 6px 19px;
 }
 .settings-mobile-picker {
   display: none;

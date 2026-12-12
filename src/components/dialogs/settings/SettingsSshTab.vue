@@ -1,57 +1,11 @@
 <template>
   <div class="settings-ssh-tab">
-    <nav class="ssh-subtabs" role="tablist" aria-label="SSH settings sections" @keydown="onTabKeydown">
-      <button
-        v-for="(tab, index) in sshTabs"
-        :id="`ssh-settings-tab-${tab.id}`"
-        :key="tab.id"
-        :ref="(element) => setTabRef(element, index)"
-        type="button"
-        role="tab"
-        class="ssh-subtab"
-        :class="{ 'ssh-subtab--active': activeTab === tab.id }"
-        :aria-selected="activeTab === tab.id"
-        :aria-controls="`ssh-settings-panel-${tab.id}`"
-        :tabindex="activeTab === tab.id ? 0 : -1"
-        :disabled="localFlow.length > 1 && activeTab !== tab.id"
-        :title="
-          localFlow.length > 1 && activeTab !== tab.id
-            ? 'Return to the current editor before changing SSH sections.'
-            : tab.id === 'default'
-              ? 'Set the SSH connection method used by hosts that follow the app default.'
-              : tab.id === 'hosts'
-                ? 'Add and maintain saved SSH endpoints, test connections, and set up public keys.'
-                : 'Import, generate, rename, and manage app-stored SSH keys.'
-        "
-        @click="switchTab(tab.id)"
-      >
-        <svg v-if="tab.id === 'default'" viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M3.5 5h13M3.5 10h13M3.5 15h13" />
-          <circle cx="8" cy="5" r="1.6" />
-          <circle cx="12.5" cy="10" r="1.6" />
-          <circle cx="7" cy="15" r="1.6" />
-        </svg>
-        <svg v-else-if="tab.id === 'hosts'" viewBox="0 0 20 20" aria-hidden="true">
-          <rect x="3" y="3.5" width="14" height="5.5" rx="1" />
-          <rect x="3" y="11" width="14" height="5.5" rx="1" />
-          <path d="M6 6.2h.1M6 13.8h.1M9 6.2h5M9 13.8h5" />
-        </svg>
-        <!-- Lucide "key-round" (ISC), on its 24 grid; the stroke is scaled to match the 20-grid icons beside it. -->
-        <svg v-else viewBox="0 0 24 24" style="stroke-width: 1.9" aria-hidden="true">
-          <path
-            d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"
-          />
-          <circle cx="16.5" cy="7.5" r=".5" style="fill: currentColor" />
-        </svg>
-        {{ tab.label }}
-      </button>
-    </nav>
     <div
       v-if="props.storagePolicyMigrationNotice && form.ssh.requireEncryptedStorage"
       class="ssh-secure-warning"
       role="status"
     >
-      New SSH keys now require encrypted storage by default. For built-in SSH, review this option under Default →
+      New SSH keys now require encrypted storage by default. For built-in SSH, review this option under SSH → Settings →
       Advanced settings.
     </div>
     <div v-if="!canManage" class="ssh-secure-warning" role="status">
@@ -67,13 +21,7 @@
       }}
     </div>
 
-    <section
-      v-if="activeTab === 'default'"
-      :id="`ssh-settings-panel-default`"
-      role="tabpanel"
-      aria-labelledby="ssh-settings-tab-default"
-      class="form-group"
-    >
+    <section v-if="activeTab === 'default'" class="form-group">
       <h2 class="settings-section-heading">Connection</h2>
       <div class="form-row">
         <label
@@ -167,22 +115,10 @@
       </div>
     </details>
 
-    <section
-      v-show="activeTab === 'hosts' && !localFlow.length"
-      id="ssh-settings-panel-hosts"
-      role="tabpanel"
-      aria-labelledby="ssh-settings-tab-hosts"
-      class="ssh-embedded-panel"
-    >
+    <section v-show="activeTab === 'hosts' && !localFlow.length" class="ssh-embedded-panel">
       <KeepAlive><SshHostsDialog v-if="activeTab === 'hosts'" ref="hostsPanel" embedded /></KeepAlive>
     </section>
-    <section
-      v-show="activeTab === 'keys' && !localFlow.length"
-      id="ssh-settings-panel-keys"
-      role="tabpanel"
-      aria-labelledby="ssh-settings-tab-keys"
-      class="ssh-embedded-panel"
-    >
+    <section v-show="activeTab === 'keys' && !localFlow.length" class="ssh-embedded-panel">
       <KeepAlive><SshKeyManager v-if="activeTab === 'keys'" ref="keysPanel" embedded /></KeepAlive>
     </section>
     <div v-if="localFlow.length" class="ssh-local-flow" role="region" aria-label="SSH editor">
@@ -223,23 +159,15 @@ import SshKeyTransferDialog from "../../ssh/SshKeyTransferDialog.vue";
 import { provideSshPanelNavigation, type SshPanelDialog } from "../../ssh/ssh-panel-navigation.js";
 
 const props = defineProps<{
-  initialTab?: SshTab;
+  page: "default" | "hosts" | "keys";
   storagePolicyMigrationNotice?: boolean;
-  flushDefaults?: () => Promise<boolean>;
 }>();
 const form = inject<{ ssh: SshConnectionSettings & { preferAgent: boolean; certExpiryWarnHours: number } }>(
   "settingsForm",
 )!;
 const store = useAppStore();
 const ssh = useSshStore();
-const sshTabs = [
-  { id: "default", label: "Default" },
-  { id: "hosts", label: "Hosts" },
-  { id: "keys", label: "Keys" },
-] as const;
-type SshTab = (typeof sshTabs)[number]["id"];
-const activeTab = ref<SshTab>(props.initialTab ?? "default");
-const tabRefs = ref<HTMLElement[]>([]);
+const activeTab = computed(() => props.page);
 const localFlow = ref<
   Array<{ id: number; name: SshPanelDialog; props: Record<string, unknown>; returnFocus?: HTMLElement }>
 >([]);
@@ -314,35 +242,6 @@ function setFlowComponent(id: number, component: unknown) {
   if (resolved) next.set(id, resolved);
   else next.delete(id);
   flowComponents.value = next;
-}
-function setTabRef(element: unknown, index: number) {
-  if (element instanceof HTMLElement) tabRefs.value[index] = element;
-}
-async function onTabKeydown(event: KeyboardEvent) {
-  if (localFlow.value.length > 1) return;
-  const index = sshTabs.findIndex((tab) => tab.id === activeTab.value);
-  const next =
-    event.key === "ArrowRight"
-      ? (index + 1) % sshTabs.length
-      : event.key === "ArrowLeft"
-        ? (index - 1 + sshTabs.length) % sshTabs.length
-        : event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? sshTabs.length - 1
-            : -1;
-  if (next < 0) return;
-  event.preventDefault();
-  await switchTab(sshTabs[next]!.id);
-  if (activeTab.value === sshTabs[next]!.id) tabRefs.value[next]?.focus();
-}
-async function switchTab(tab: SshTab) {
-  if (tab === activeTab.value) return;
-  if (activeTab.value === "default" && props.flushDefaults && !(await props.flushDefaults())) return;
-  if (localFlow.value.length && !(await requestClose())) return;
-  if (activeTab.value === "hosts" && hostsPanel.value && !(await hostsPanel.value.requestClose?.())) return;
-  if (activeTab.value === "keys" && keysPanel.value && !(await keysPanel.value.requestClose?.())) return;
-  activeTab.value = tab;
 }
 async function requestClose(): Promise<boolean> {
   if (localFlow.value.length) {
@@ -446,53 +345,6 @@ onMounted(() => {
   position: relative;
   padding: 8px;
   min-height: 100%;
-}
-.ssh-subtabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: fit-content;
-  max-width: 100%;
-  margin-bottom: 16px;
-  padding: 2px;
-}
-.ssh-subtab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 36px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 12px;
-  color: var(--muted);
-  background: rgba(var(--tint), 0.025);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.ssh-subtab svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.ssh-subtab--active {
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-}
-.ssh-subtab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.ssh-subtab:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 .ssh-embedded-panel {
   overflow: visible;

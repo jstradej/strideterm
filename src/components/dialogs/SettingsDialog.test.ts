@@ -353,7 +353,8 @@ describe("SettingsDialog — section navigation", () => {
 
     await tabs.find((tab) => tab.text().trim() === "SSH")!.trigger("click");
     await flushPromises();
-    expect(tabs.find((tab) => tab.text().trim() === "SSH")?.attributes("aria-current")).toBe("page");
+    expect(tabs.find((tab) => tab.text().trim() === "SSH")?.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get('[aria-current="page"]').text()).toBe("Settings");
     expect(tabs.find((tab) => tab.text().trim() === "Appearance")?.attributes("aria-current")).toBeUndefined();
   });
 });
@@ -365,12 +366,13 @@ describe("SettingsDialog — Jira connections", () => {
     expect(wrapper.get('[data-testid="jira-settings-connections"]').html()).toContain('connectionsonly="true"');
   });
 
-  test("shows the comment attribution section above the connections", async () => {
+  test("shows comment attribution on its own page", async () => {
     const wrapper = await mountDialog(
       { integrations: { jira: { commentAttribution: { enabled: true, text: "Hi {user}", position: "before" } } } },
       { isRemote: false, setJiraCommentAttribution: vi.fn() },
-      { initialTab: "jira" },
+      { initialTab: "jira-comments" },
     );
+    expect(wrapper.find('[data-testid="jira-settings-connections"]').exists()).toBe(false);
     const section = wrapper.get('[data-testid="jira-comment-attribution"]');
     expect(section.text()).toContain("Comment attribution for technical accounts");
     expect((section.get("textarea").element as HTMLTextAreaElement).value).toBe("Hi {user}");
@@ -740,6 +742,22 @@ describe("SettingsDialog — credentials tab", () => {
     wrapper.findComponent({ name: "SettingsCredentialsTab" }).vm.$emit("change", { system: "jira", ownerId: "j1" });
     await flushPromises();
     expect(wrapper.find('[data-testid="jira-settings-connections"]').exists()).toBe(true);
+  });
+
+  test.each([
+    ["ssh-password", "Hosts"],
+    ["ssh-key-passphrase", "Keys"],
+  ])("Change on %s opens the matching SSH page", async (kind, page) => {
+    const wrapper = await mountDialog(
+      {},
+      { listCredentials: vi.fn(async () => ({ rows: [], encryptionAvailable: true })) },
+      { initialTab: "credentials" },
+    );
+    wrapper.findComponent({ name: "SettingsCredentialsTab" }).vm.$emit("change", { system: "ssh", kind });
+    await flushPromises();
+    expect(wrapper.get('[aria-expanded="true"].settings-tab-btn').text()).toBe("SSH");
+    expect(wrapper.get('[aria-current="page"]').text()).toBe(page);
+    wrapper.unmount();
   });
 
   test("Change on an Azure connection opens its dialog, after pending preferences are saved", async () => {

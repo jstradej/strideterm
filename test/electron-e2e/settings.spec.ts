@@ -7,6 +7,16 @@ async function openSection(page: Page, name: string) {
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("button", { name, exact: true });
   await section.click();
+  if (name === "SSH" || name === "Jira") {
+    await expect(section).toHaveAttribute("aria-expanded", "true");
+    const first = name === "SSH" ? "Settings" : "Connections";
+    await expect(page.getByRole("heading", { name: name + " " + first.toLowerCase(), level: 1 })).toBeVisible();
+    await expect(page.getByRole("group", { name, exact: true }).getByRole("button", { name: first })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    return;
+  }
   await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
   await expect(section).toHaveAttribute("aria-current", "page");
 }
@@ -192,8 +202,11 @@ test.describe("Desktop settings", () => {
     await openSettings(page);
     const main = page.getByRole("main");
     const button = (name: string) => main.getByRole("button", { name, exact: true });
-    const tab = (name: string) => main.getByRole("tab", { name, exact: true });
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    const tab = (name: string) => nav.getByRole("button", { name, exact: true });
     await openSection(page, "SSH");
+    await expect(nav.getByRole("group", { name: "SSH" }).getByRole("button")).toHaveText(["Settings", "Hosts", "Keys"]);
+    await expect(main.getByRole("tablist")).toHaveCount(0);
     await main.locator(".custom-select__button").click();
     await page.getByRole("option", { name: /Built-in SSH/ }).click();
     await tab("Hosts").click();
@@ -203,6 +216,14 @@ test.describe("Desktop settings", () => {
     await expect(main.locator(".ssh-host-editor .custom-select__button").first()).toContainText("Built-in SSH");
     const host = page.getByPlaceholder("server.example.com or prod");
     await host.fill("dev.example.test");
+    await tab("SSH").click();
+    await expect(tab("SSH")).toHaveAttribute("aria-expanded", "false");
+    await expect(host).toHaveValue("dev.example.test");
+    await tab("SSH").click();
+    await tab("Keys").click();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(tab("Hosts")).toHaveAttribute("aria-current", "page");
+    await expect(host).toHaveValue("dev.example.test");
     await page.getByPlaceholder("alice").fill("demo");
     await main.locator(".ssh-host-editor .custom-select__button").nth(1).click();
     await page.getByRole("option", { name: "Key stored in strIDEterm", exact: true }).click();
@@ -235,6 +256,28 @@ test.describe("Desktop settings", () => {
     assertNoRendererErrors(launched!);
   });
 
+  test("lists nested settings by their full name in compact windows", async () => {
+    const { page } = launched!;
+    await page.setViewportSize({ width: 695, height: 630 });
+    await page.locator(".mobile-hamburger").click();
+    await openSettings(page);
+    const picker = page.getByRole("button", { name: "Settings section", exact: true });
+    for (const name of [
+      "SSH hosts",
+      "SSH keys",
+      "SSH settings",
+      "Jira comments",
+      "Jira attachments",
+      "Jira connections",
+    ]) {
+      await picker.click();
+      await page.getByRole("option", { name, exact: true }).click();
+      await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
+      await expect(picker).toContainText(name);
+    }
+    assertNoRendererErrors(launched!);
+  });
+
   test("keeps one explicit action for each Jira setup type and Telegram bot", async () => {
     const { page } = launched!;
     await openSettings(page);
@@ -251,11 +294,15 @@ test.describe("Desktop settings", () => {
       await expect(main.locator(".settings-save-status")).toHaveCount(0);
       await button("Cancel").click();
     }
+    const jira = page.getByRole("group", { name: "Jira", exact: true });
+    await expect(jira.getByRole("button")).toHaveText(["Connections", "Comments", "Attachments"]);
+    await jira.getByRole("button", { name: "Comments" }).click();
     await page.getByTestId("jira-attribution-text").fill("By {user}");
     await page.getByTestId("jira-attribution-after").check();
+    await jira.getByRole("button", { name: "Attachments" }).click();
     await page.getByTestId("jira-agent-attachments-files").fill("17");
     await page.getByTestId("jira-agent-attachments-megabytes").fill("23");
-    await expect(main.locator(".settings-save-status")).toHaveText("Preferences saved");
+    await expect(main.locator(".settings-save-status")).toHaveText("Saved");
     await openSection(page, "Telegram");
     await button("+ Add connection").click();
     await page.getByPlaceholder("My Telegram bot").fill("Draft");
@@ -266,8 +313,10 @@ test.describe("Desktop settings", () => {
     await expect(page.getByPlaceholder("My Telegram bot")).toHaveValue("Draft");
     await button("Cancel").click();
     await openSection(page, "Jira");
+    await jira.getByRole("button", { name: "Comments" }).click();
     await expect(page.getByTestId("jira-attribution-text")).toHaveValue("By {user}");
     await expect(page.getByTestId("jira-attribution-after")).toBeChecked();
+    await jira.getByRole("button", { name: "Attachments" }).click();
     await expect(page.getByTestId("jira-agent-attachments-files")).toHaveValue("17");
     await expect(page.getByTestId("jira-agent-attachments-megabytes")).toHaveValue("23");
     assertNoRendererErrors(launched!);
