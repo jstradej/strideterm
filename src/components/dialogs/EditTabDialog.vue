@@ -98,7 +98,7 @@
                 :disabled="sshHosts.length === 0"
                 :title="
                   sshHosts.length === 0
-                    ? 'Disabled — no saved hosts yet. Switch to Quick connect to type host details by hand, or add a host in Settings → SSH first.'
+                    ? 'Disabled — no saved hosts yet. Switch to Quick connect to type host details by hand, or add a host in Settings → SSH → Hosts first.'
                     : 'Pick a host from your strIDEterm host book below — saved hosts carry their auth, jump chain, and post-login command.'
                 "
                 @click="sshMode = 'saved'"

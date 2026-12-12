@@ -4,7 +4,7 @@ strIDEterm brings Jira issues into a Jira inbox workspace. Search and filter iss
 
 ## Connect Jira
 
-Open **Settings → Jira**, or select **open Jira inbox** at the bottom of the workspace sidebar and add a connection there. Choose the connection type that matches your site:
+Open **Settings → Jira → Connections**, or select **open Jira inbox** at the bottom of the workspace sidebar and add a connection there. Choose the connection type that matches your site:
 
 - **Jira Cloud · API token**: enter your Jira site URL (for example `https://your-site.atlassian.net`), the email of your Atlassian account and an API token. Select **Create an API token** to open the Atlassian page where you create one. The token acts as the account that created it, with that account's Jira permissions, so a technical account works too. It is stored only on this computer. Classic tokens work against the site directly. A scoped token goes through Atlassian's API gateway and needs at least the `read:jira-user` scope, plus read and write scopes for the actions you use.
 - **Jira Data Center · Personal access token**: enter the Jira web URL, the API URL and a personal access token.
@@ -42,7 +42,7 @@ From the issue detail you can:
 
 Every change is shown for you to confirm before it is sent to Jira. If the network fails and strIDEterm cannot tell whether Jira applied a change, it does not let you send it again until it has checked with Jira. Use **Reconcile write status** to check; this prevents duplicate comments or transitions.
 
-When a comment is posted with a technical account, strIDEterm can add a line such as "On behalf of Jane Doe" so readers know who wrote it. It is on by default for technical accounts. Turn it off or edit the text under **Settings → Jira → Comment attribution for technical accounts**. Comments from a personal account are posted exactly as written.
+When a comment is posted with a technical account, strIDEterm can add a line such as "On behalf of Jane Doe" so readers know who wrote it. It is on by default for technical accounts. Turn it off or edit the text under **Settings → Jira → Comments**. Comments from a personal account are posted exactly as written.
 
 ## Start development
 
@@ -68,7 +68,7 @@ To let agents read Jira, open the workspace settings and enable **Allow Jira MCP
 
 Agents can then search issues, read issues, comments, attachments, boards and sprints, and propose comments. They cannot post comments or change issues. Proposed comments wait in the Jira inbox for you to preview and post or delete.
 
-Attachments an agent downloads are kept per workspace and removed with it. When the folder reaches its limit, the oldest files are deleted to make room. Change the limit in **Settings → Jira → Agent attachment folder** (**Max files**, **Max size (MB)**; 50 files and 50 MB by default, desktop app only).
+Attachments an agent downloads are kept per workspace and removed with it. When the folder reaches its limit, the oldest files are deleted to make room. Change the limit in **Settings → Jira → Attachments** (**Max files**, **Max size (MB)**; 50 files and 50 MB by default, desktop app only).
 
 Task workspaces have the same option: enable it when creating the task and its Worker and Judge get these tools too. See the [Agent Task Runner guide](agent-task-runner.md).
 

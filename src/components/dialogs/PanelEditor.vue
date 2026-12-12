@@ -52,8 +52,8 @@
       </template>
       <span v-else-if="sshHostsLoading" class="ssh-host-picker__note">Loading saved SSH hosts…</span>
       <span v-else class="ssh-host-picker__note">
-        No saved SSH hosts yet. Add one in Settings → SSH, or add the SSH tab later with + in the tab bar, which also
-        offers Quick connect.
+        No saved SSH hosts yet. Add one in Settings → SSH → Hosts, or add the SSH tab later with + in the tab bar, which
+        also offers Quick connect.
       </span>
     </div>
     <div class="panel-list">

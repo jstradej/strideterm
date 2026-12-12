@@ -4,7 +4,7 @@ Use SSH terminal tabs to work on remote computers from strIDEterm. Save frequent
 
 ## Choose an SSH client
 
-In **Settings → SSH**, choose the default connection method. You can also choose **Use app default** or a specific method for each host. A changed default affects future connections; open sessions keep their current client.
+In **Settings → SSH → Settings**, choose the default connection method. You can also choose **Use app default** or a specific method for each host. A changed default affects future connections; open sessions keep their current client.
 
 | Method                   | Use it when                                                                                         |
 | ------------------------ | --------------------------------------------------------------------------------------------------- |
@@ -16,17 +16,17 @@ System SSH and WSL use their own OpenSSH configuration and agent. Leave **Userna
 
 ## Add and manage hosts
 
-Open **Settings → SSH → Manage hosts** to add, edit, duplicate, test, or delete a saved host. A host can have an address or alias, display name, username, port, connection method, tags, authentication choice, and advanced connection options. Hosts are available across profiles on the same computer. strIDEterm will prevent deleting a host that is currently used as a jump host by another saved entry.
+Open **Settings → SSH → Hosts** to add, edit, duplicate, test, or delete a saved host. A host can have an address or alias, display name, username, port, connection method, tags, authentication choice, and advanced connection options. Hosts are available across profiles on the same computer. strIDEterm will prevent deleting a host that is currently used as a jump host by another saved entry.
 
 You can preview aliases from your OpenSSH config and add selected aliases to the host book. This imports the alias names only; it does not copy `HostName`, `User`, `Port`, `IdentityFile`, or other config rules. OpenSSH reads those settings itself when you connect, so keep using the same OpenSSH environment that owns the config. Wildcard-only config entries are not saved as hosts.
 
-To connect without saving details, choose **New Tab → SSH → Quick connect**. Fill in the host and sign-in details, then select **Connect**; use **Save to host book** if you want to keep it. To open a saved entry, choose **New Tab → SSH → Saved host**. **Test connection** is also available from Manage Hosts, the host editor, and Quick Connect. It uses the current connection details temporarily, does not create a regular workspace tab, and does not run a startup command. For System SSH or WSL, check the terminal output: the client may still be waiting for a prompt even though it has started.
+To connect without saving details, choose **New Tab → SSH → Quick connect**. Fill in the host and sign-in details, then select **Connect**; use **Save to host book** if you want to keep it. To open a saved entry, choose **New Tab → SSH → Saved host**. **Test connection** is also available from Hosts, the host editor, and Quick Connect. It uses the current connection details temporarily, does not create a regular workspace tab, and does not run a startup command. For System SSH or WSL, check the terminal output: the client may still be waiting for a prompt even though it has started.
 
 ## Authentication and keys
 
 Built-in SSH supports private-key authentication, an SSH agent, an account password, and keyboard-interactive sign-in, including additional verification or MFA prompts. A private-key passphrase unlocks the key; it is separate from your remote account password. Passwords and verification responses are requested when needed rather than saved in a host entry.
 
-In **Settings → SSH → Manage keys**, you can generate Ed25519, ECDSA, or RSA private keys, or import a key from a file or pasted text. You can rename or delete managed keys and copy a key's public half. Built-in SSH uses keys you manage in strIDEterm; it does not automatically scan your computer's `.ssh` folder. System SSH and WSL use keys and agents configured for their respective OpenSSH installations.
+In **Settings → SSH → Keys**, you can generate Ed25519, ECDSA, or RSA private keys, or import a key from a file or pasted text. You can rename or delete managed keys and copy a key's public half. Built-in SSH uses keys you manage in strIDEterm; it does not automatically scan your computer's `.ssh` folder. System SSH and WSL use keys and agents configured for their respective OpenSSH installations.
 
 For a Built-in SSH host, **Transfer public key…** can add a managed key to the remote account's `authorized_keys` file. It uploads the public key only, preserves existing entries, then checks that the selected key can sign in. You may be asked for the account password for this one-time operation; it is not saved. System SSH and WSL connections use your OpenSSH tools for installing a key.
 
@@ -34,7 +34,7 @@ The key manager can also import OpenSSH certificate metadata alongside a managed
 
 ### Protect saved credentials
 
-**Settings → SSH → Require encrypted storage** is enabled by default. When the computer's secure storage is unavailable, strIDEterm will not save a managed key or passphrase while this option is on. Turning it off may allow credentials to be saved without encryption; leave it enabled unless you understand that risk. This setting applies to keys saved by strIDEterm, not the keys or agents maintained by OpenSSH or WSL.
+**Settings → SSH → Settings → Advanced settings → Require encrypted storage** is enabled by default. When the computer's secure storage is unavailable, strIDEterm will not save a managed key or passphrase while this option is on. Turning it off may allow credentials to be saved without encryption; leave it enabled unless you understand that risk. This setting applies to keys saved by strIDEterm, not the keys or agents maintained by OpenSSH or WSL.
 
 **Settings → Credentials** (desktop only) lists everything strIDEterm stores for other systems, across all profiles: SSH passwords, keys, passphrases and certificates, and the tokens of Azure DevOps, GitHub, Jira, package registries and Telegram. It never shows a value; it shows what the credential is, what it belongs to and whether it is stored encrypted. You can remove credentials one at a time, or remove the unused ones in one step. Removing a credential deletes strIDEterm's copy only: it is not revoked at the provider, and the connection or host stays and asks for it again.
 
