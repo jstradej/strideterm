@@ -401,8 +401,12 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     const hostBack = document.querySelector<HTMLButtonElement>('.ssh-host-editor button[aria-label="Back to hosts"]')!;
     await hostBack.click();
     await untilMounted(".confirm-dialog");
+    // A backdrop click keeps the confirmation open; Escape cancels it.
     const activeOverlay = document.querySelector<HTMLElement>(".overlay:not(.overlay--inactive)")!;
     activeOverlay.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flushPromises();
+    expect(document.querySelector(".confirm-dialog")).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await untilGone(".confirm-dialog");
     expect(
       document.querySelector<HTMLInputElement>('.ssh-host-editor input[placeholder="server.example.com or prod"]')
