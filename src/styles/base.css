@@ -181,7 +181,6 @@
   color: var(--danger);
 }
 
-:root[data-theme="light"] .remote-access__qr,
 :root[data-theme="light"] .remote-compact__qr {
   filter: invert(1);
 }

@@ -4,7 +4,7 @@
 // held 0.0.0.0:43123. The dev build's own settings file — its own data dir, written on an earlier
 // run — also said 43123, so its remote server bound nothing, and the phone got `desktopRefused` with
 // `EADDRINUSE: address already in use 0.0.0.0:43123`. The two things that were supposed to fix that
-// both pointed at STRIDETERM_REMOTE_PORT: `dev.ps1` sets it to 43124 for exactly this reason, and
+// both pointed at STRIDETERM_REMOTE_PORT: the dev launchers set it to 43133 for this reason, and
 // the tunnel's own error message tells the user to change it. Neither worked, because the variable
 // was read in one place only — as the default for a settings file that does not exist yet.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -38,9 +38,10 @@ describe("resolveRemoteAccessPort", () => {
   it("lets the variable OVERRIDE a saved port — the whole point", async () => {
     // The regression this file is named after: with a settings file already holding 43123, setting
     // the variable has to move the build off it. This assertion fails against the previous code.
-    const { resolveRemoteAccessPort } = await loadConfig("43124");
-    expect(resolveRemoteAccessPort(43123)).toBe(43124);
-    expect(resolveRemoteAccessPort()).toBe(43124);
+    const { resolveRemoteAccessPort } = await loadConfig("43133");
+    expect(resolveRemoteAccessPort(43123)).toBe(43133);
+    expect(resolveRemoteAccessPort(43124)).toBe(43133);
+    expect(resolveRemoteAccessPort()).toBe(43133);
   });
 
   it("ignores a value that is not a usable port, rather than binding nonsense", async () => {

@@ -254,6 +254,38 @@ describe("Settings → About — update status by distribution", () => {
   const STORE_ANSWER_TEXT =
     "Updates for this copy come only through the Microsoft Store, which strIDEterm cannot query. Open its Store page to see whether one is waiting.";
 
+  test("About shows the app logo, build details and resources for this repository", async () => {
+    const meta = payloadMeta("portable", null);
+    const { wrapper } = await mountAbout({ ...meta, repositoryUrl: meta.repositoryUrl + "/" }, vi.fn());
+    const about = wrapper.get(".about-content");
+    expect(about.get("img").attributes("src")).toBeTruthy();
+    expect(about.get(".about-version").text()).toContain("Version 3.0.6");
+    expect(about.get(".about-platform").text()).toBe("Windows · Portable");
+    const links = about.findAll("a").map((link) => link.attributes("href"));
+    expect(links).toContain(meta.repositoryUrl);
+    expect(links).toContain(meta.repositoryUrl + "/releases");
+    expect(links).toContain(meta.repositoryUrl + "#keyboard-shortcuts");
+    expect(links).toContain(meta.repositoryUrl + "/issues/new");
+    wrapper.unmount();
+  });
+
+  test("copy version details includes only the version, platform and distribution", async () => {
+    const writeText = vi.fn(async () => {});
+    const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      const { wrapper } = await mountAbout(payloadMeta("windows-installer", null), vi.fn());
+      await wrapper.get('[aria-label="Copy version details"]').trigger("click");
+      await flushPromises();
+      expect(writeText).toHaveBeenCalledWith("strIDEterm 3.0.6 · Windows · Installer");
+      expect(wrapper.get(".about-copy").attributes("aria-label")).toBe("Copied");
+      wrapper.unmount();
+    } finally {
+      if (previous) Object.defineProperty(navigator, "clipboard", previous);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   test("supported copies show the download, progress, restart and release fallback", async () => {
     const { checker } = await realUpdateChecker("appimage");
     const status = ref<AppUpdateStatus>({ phase: "idle" });
@@ -291,12 +323,13 @@ describe("Settings → About — update status by distribution", () => {
 
   test("Microsoft Store: Check for updates answers that the Store delivers them, with the link, never asking GitHub", async () => {
     const { checker, githubRequests } = await realUpdateChecker("microsoft-store");
-    const { banner, checkButton, openExternal, toast } = await mountAbout(
+    const { wrapper, banner, checkButton, openExternal, toast } = await mountAbout(
       payloadMeta("microsoft-store", checker.getCachedResult()),
       () => checker.checkForUpdates(true),
     );
 
     expect(banner().get(".update-banner__text").text()).toBe(STORE_STATUS_TEXT);
+    expect(wrapper.find('.about-content a[href$="/releases"]').exists()).toBe(false);
     expect(banner().get("a").text()).toBe("Open in Microsoft Store");
 
     await checkButton()!.trigger("click");

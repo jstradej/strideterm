@@ -9,6 +9,7 @@ import { describe, expect, test, beforeEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import SshHostEditor from "./SshHostEditor.vue";
+import { createSshHostDraft } from "./ssh-host-draft.js";
 import { useSshStore } from "../../stores/ssh.js";
 import { useAppStore } from "../../stores/app.js";
 
@@ -96,17 +97,58 @@ describe("SshHostEditor", () => {
     wrapper.unmount();
   });
 
-  test("embedded host actions stay beside the title with one Back action", async () => {
+  test("embedded editor puts back navigation before the title and host actions in the footer", async () => {
     const wrapper = mount(SshHostEditor, { props: { embedded: true } });
-    expect(wrapper.get(".dialog__header").text()).toContain("Add host");
-    expect(wrapper.get(".ssh-host-editor__heading-actions").text()).toContain("Back");
-    expect(wrapper.get(".ssh-host-editor__heading-actions").text()).toContain("Test connection");
-    expect(wrapper.get(".ssh-host-editor__heading-actions").text()).toContain("Save host");
-    expect(wrapper.findAll(".ssh-host-editor__footer button")).toHaveLength(0);
-    expect(
-      wrapper.findAll(".ssh-host-editor__heading-actions button").filter((button) => button.text() === "Back"),
-    ).toHaveLength(1);
+    const header = wrapper.get(".dialog__header");
+    expect(header.get("button:first-child").attributes("aria-label")).toBe("Back to hosts");
+    expect(header.get("h2").text()).toBe("Add host");
+    expect(header.findAll("button")).toHaveLength(1);
+    expect(wrapper.findAll(".ssh-host-editor__footer button").map((button) => button.text())).toEqual([
+      "Test connection",
+      "Save host",
+    ]);
+    await header.get("button").trigger("click");
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
     wrapper.unmount();
+  });
+
+  test("a key generated while the host editor remounts is selected only in the originating draft", async () => {
+    const ssh = useSshStore();
+    const save = vi.spyOn(ssh, "saveHost").mockResolvedValue({});
+    const generate = vi.spyOn(useAppStore(), "openSshKeyGenerateDialog").mockImplementation(() => {});
+    const draft = createSshHostDraft();
+    draft.form.advanced.launchVia = "ssh2";
+    draft.form.auth.methods = ["publickey"];
+    const props = { embedded: true, draft };
+    const first = mount(SshHostEditor, { props });
+    await first.get(".ssh-identity-fields input").setValue("build.example.com");
+    await first.get('input[placeholder="Defaults to host or alias"]').setValue("Build");
+    await first
+      .findAll("button")
+      .find((button) => button.text() === "Generate…")!
+      .trigger("click");
+    const [onGenerated] = generate.mock.calls[0];
+    first.unmount();
+
+    const restored = mount(SshHostEditor, { props });
+    const key = { id: "new", label: "Work laptop", kind: "ed25519", createdAt: "2026-01-01", hasPassphrase: false };
+    ssh.keys = [{ ...key, id: "old" }, key];
+    onGenerated!(key);
+    await flushPromises();
+    expect(restored.get('[aria-label="Authentication"]').text()).toBe("Key stored in strIDEterm");
+    expect(restored.get(".input-row .custom-select__button").text()).toBe(key.label);
+    await restored.get('input[placeholder="alice"]').setValue("builder");
+    await restored.get(".ssh-host-editor__footer button:last-child").trigger("click");
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: "build.example.com",
+        username: "builder",
+        name: "Build",
+        auth: expect.objectContaining({ methods: ["publickey"], keyRef: key.id }),
+      }),
+    );
+    restored.unmount();
+    expect(createSshHostDraft().form.auth).toMatchObject({ methods: ["agent"], keyRef: "" });
   });
 
   test("connection method help explains when to choose each client", async () => {

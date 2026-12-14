@@ -4,6 +4,7 @@ import { assertNoRendererErrors, closeApp, launchApp, relaunchApp, type Launched
 const openSettings = (page: Page) => page.getByRole("button", { name: "Settings", exact: true }).click();
 const branches: Partial<Record<string, string[]>> = {
   Terminal: ["Font size", "File links", "Image paste"],
+  Isolation: ["Settings", "Registries"],
   Jira: ["Connections", "Comments", "Attachments"],
   SSH: ["Settings", "Hosts", "Keys"],
 };
@@ -41,7 +42,7 @@ test.describe("Desktop settings", () => {
     await openSettings(page);
     const groups = {
       Preferences: ["Appearance", "Terminal", "Git", "Tab templates", "Notifications"],
-      Agents: ["Isolation", "Agent hooks", "Automations", "Registries"],
+      Agents: ["Isolation", "Agent hooks", "Automations"],
       Integrations: ["Jira", "Telegram"],
       "Access & security": ["SSH", "Remote access", "Credentials"],
       Application: ["Diagnostics", "About"],
@@ -280,7 +281,9 @@ test.describe("Desktop settings", () => {
   test("keeps an unsubmitted registry connection until the user chooses to discard it", async () => {
     const { page } = launched!;
     await openSettings(page);
-    await openSection(page, "Registries");
+    await openSection(page, "Isolation");
+    const registries = page.getByRole("group", { name: "Isolation" }).getByRole("button", { name: "Registries" });
+    await registries.click();
     await page.getByTestId("registry-label").fill("Draft registry");
     const back = page.getByRole("button", { name: /back to workspace/i });
     await back.click();
@@ -289,7 +292,8 @@ test.describe("Desktop settings", () => {
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "About" }).click();
     await page.getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "About", exact: true })).toBeVisible();
-    await openSection(page, "Registries");
+    await openSection(page, "Isolation");
+    await registries.click();
     await expect(page.getByTestId("registry-label")).toBeEmpty();
     assertNoRendererErrors(launched!);
   });

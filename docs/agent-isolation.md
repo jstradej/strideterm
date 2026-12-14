@@ -18,7 +18,7 @@ Use it when you let an agent work on its own, for example with permission prompt
 2. strIDEterm checks what your computer needs and shows the result. If something is missing, **Install missing parts** installs it; where it needs your password, it shows the commands to run yourself.
 3. Save. New agent tabs start isolated and show an **isolated** label. A tab that was already running shows **restart to isolate** until you restart it.
 
-To enable isolation by default for new workspaces, open **Settings → Isolation** under **Agents** and select **Run agents of new workspaces in isolation**. Existing workspaces keep their settings.
+To enable isolation by default for new workspaces, open **Settings → Isolation → Settings** under **Agents** and select **Run agents of new workspaces in isolation**. Existing workspaces keep their settings.
 
 A workspace in isolation needs a project folder that excludes your home directory and the strIDEterm data directory.
 
@@ -47,7 +47,7 @@ The workspace settings list the destinations under **Network destinations**: the
 
 ## Private package registries
 
-In **Settings → Registries** connect a private Maven, npm, pip or Gradle registry. Isolated builds then download from it without the token ever reaching the agent. Use a read-only token.
+On the desktop, open **Settings → Isolation → Registries**. Enter the details for your Maven, npm, pip or Gradle registry and select **Add registry**. Use **Test registry** on the saved entry to check the connection. For registries that require a token, use a read-only token. It stays on the host while the isolated build downloads packages.
 
 ## Passwords and sign-ins of your own tools
 

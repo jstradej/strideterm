@@ -1,40 +1,14 @@
 <template>
   <div class="dialog ssh-key-generate">
-    <div v-if="!embedded" class="dialog__header">
-      <div>
-        <p class="eyebrow">SSH</p>
-        <h2>Generate Key</h2>
-      </div>
-    </div>
-    <div v-else class="ssh-embedded-header">
-      <div class="ssh-embedded-header__title">
-        <p class="eyebrow">SSH</p>
-        <h2>Generate Key</h2>
-      </div>
-      <div class="ssh-embedded-header__actions">
-        <button
-          type="button"
-          class="button button--ghost"
-          title="Return to SSH keys without creating a key."
-          :disabled="busy"
-          @click="requestClose"
-        >
-          {{ backLabel }}
-        </button>
-        <button
-          type="button"
-          class="button"
-          title="Generate and save this private key in the strIDEterm credential store."
-          :disabled="busy"
-          @click="generate"
-        >
-          {{ busy ? "Generating…" : "Generate" }}
-        </button>
-      </div>
-    </div>
-    <p v-if="embedded && error" class="error-msg" role="alert">{{ error }}</p>
+    <SshEditorHeader
+      title="Generate Key"
+      :embedded="embedded"
+      :back-label="backLabel"
+      :disabled="busy"
+      @back="requestClose"
+    />
 
-    <div class="form-group">
+    <div class="form-group" :class="{ 'form-group--embedded': embedded }">
       <label
         >Key type
         <HelpTooltip
@@ -60,13 +34,21 @@
       <input v-model="form.passphrase" type="password" class="input" />
     </div>
 
-    <div v-if="!embedded" class="dialog__footer dialog__footer--end">
-      <p v-if="error" class="error-msg">{{ error }}</p>
-      <button type="button" class="button button--ghost" :disabled="busy" @click="requestClose">Cancel</button>
-      <button type="button" class="button" :disabled="busy" @click="generate">
-        {{ busy ? "Generating..." : "Generate" }}
+    <footer class="dialog__footer dialog__footer--end">
+      <p v-if="error" class="error-msg" role="alert">{{ error }}</p>
+      <button v-if="!embedded" type="button" class="button button--ghost" :disabled="busy" @click="requestClose">
+        Cancel
       </button>
-    </div>
+      <button
+        type="button"
+        class="button"
+        title="Generate and save this private key in the strIDEterm credential store."
+        :disabled="busy"
+        @click="generate"
+      >
+        {{ busy ? "Generating…" : "Generate" }}
+      </button>
+    </footer>
   </div>
 </template>
 
@@ -75,10 +57,11 @@ import { ref, reactive } from "vue";
 import { useSshStore } from "../../stores/ssh.js";
 import { useAppStore } from "../../stores/app.js";
 import CustomSelect from "../common/CustomSelect.vue";
+import SshEditorHeader from "./SshEditorHeader.vue";
 import HelpTooltip from "../common/HelpTooltip.vue";
 
 const props = withDefaults(
-  defineProps<{ onGenerated?: (key: unknown) => void; backLabel?: string; embedded?: boolean }>(),
+  defineProps<{ onGenerated?: (_key: unknown) => void; backLabel?: string; embedded?: boolean }>(),
   {
     backLabel: "Back to keys",
     embedded: false,
@@ -86,9 +69,7 @@ const props = withDefaults(
 );
 const { embedded, backLabel } = props;
 
-const emit = defineEmits<{
-  (e: "cancel"): void;
-}>();
+const emit = defineEmits<{ cancel: [] }>();
 const sshStore = useSshStore();
 const appStore = useAppStore();
 const busy = ref(false);
@@ -164,39 +145,20 @@ async function generate() {
   gap: 12px;
   margin-bottom: 0;
 }
+.form-group--embedded {
+  overflow: visible;
+  scrollbar-gutter: auto;
+  gap: 4px;
+}
+.form-group--embedded label:not(:first-child) {
+  margin-top: 10px;
+}
 .dialog__footer {
+  flex-wrap: wrap;
   flex-shrink: 0;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
-}
-.ssh-embedded-header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-  padding: 8px 0;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-}
-.ssh-embedded-header__title {
-  flex: 1 1 auto;
-}
-.ssh-embedded-header__title h2 {
-  margin: 0;
-}
-.ssh-embedded-header__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-left: auto;
 }
 label {
   font-size: 13px;
@@ -214,5 +176,6 @@ label {
   color: var(--danger);
   font-size: 13px;
   margin-right: auto;
+  overflow-wrap: anywhere;
 }
 </style>

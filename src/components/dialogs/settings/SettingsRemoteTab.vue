@@ -9,6 +9,7 @@
 
     <ul class="remote-overview__rows">
       <li class="remote-overview__row" data-testid="remote-row-mobile">
+        <RemoteAccessIcon class="remote-overview__icon" mode="mobile" />
         <div class="remote-overview__label">
           <strong>Mobile</strong>
           <span>{{ mobileStatus }}</span>
@@ -17,6 +18,7 @@
       </li>
 
       <li v-if="canHostPeers" class="remote-overview__row" data-testid="remote-row-hosting">
+        <RemoteAccessIcon class="remote-overview__icon" mode="desktops" />
         <div class="remote-overview__label">
           <strong>Desktops — hosting</strong>
           <span>{{ hostingStatus }}</span>
@@ -31,6 +33,7 @@
           class="remote-overview__row"
           :data-testid="`remote-row-host-${host.id}`"
         >
+          <RemoteAccessIcon class="remote-overview__icon" mode="desktops" />
           <div class="remote-overview__label">
             <strong>Desktops — connected</strong>
             <span>{{ host.label }} · {{ hostStateText(host) }}</span>
@@ -40,6 +43,7 @@
       </template>
 
       <li class="remote-overview__row" data-testid="remote-row-browser">
+        <RemoteAccessIcon class="remote-overview__icon" mode="browser" />
         <div class="remote-overview__label">
           <strong>Browser</strong>
           <span>{{ browserStatus }}</span>
@@ -63,6 +67,7 @@
 
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import RemoteAccessIcon from "../RemoteAccessIcon.vue";
 import { apiKey } from "../../../types/keys.js";
 import type { Transport } from "../../../transport.js";
 import { useAppStore } from "../../../stores/app.js";
@@ -258,6 +263,9 @@ watch(
   display: grid;
   gap: 12px;
   align-content: start;
+  container-type: inline-size;
+  font-size: var(--font-size-body);
+  line-height: 1.4;
 }
 
 .remote-overview__warnings,
@@ -271,18 +279,26 @@ watch(
 
 .remote-overview__warning,
 .remote-overview__row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: 6px;
 }
 
 .remote-overview__warning {
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.remote-overview__icon {
+  width: 22px;
+  height: 22px;
+  color: var(--muted);
 }
 
 .remote-overview__label {
@@ -291,7 +307,13 @@ watch(
   min-width: 0;
 }
 
+.remote-overview__label strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .remote-overview__label span {
+  font-size: var(--font-size-caption);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -299,6 +321,18 @@ watch(
 .remote-overview__actions {
   display: flex;
   gap: 6px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+@container (max-width: 430px) {
+  .remote-overview__row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 10px;
+  }
+
+  .remote-overview__row > :last-child {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 </style>

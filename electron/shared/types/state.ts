@@ -1281,6 +1281,8 @@ export interface RemoteAccessState {
   enabled: boolean;
   host: string;
   port: number;
+  urls?: string[];
+  error?: string;
   tunnel: {
     active: boolean;
     url: string | null;

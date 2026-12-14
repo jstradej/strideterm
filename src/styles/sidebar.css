@@ -810,10 +810,6 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
   flex-shrink: 0;
 }
 
-.remote-card--disabled {
-  opacity: 0.82;
-}
-
 .remote-pill {
   border-radius: 3px;
   padding: 3px 7px;
@@ -1056,11 +1052,6 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
   width: 15px;
   height: 15px;
   flex: 0 0 auto;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.5;
 }
 
 .remote-mode-tab:last-child {
@@ -1247,9 +1238,16 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
   grid-template-columns: 120px minmax(0, 1fr);
 }
 
+.remote-access__hero > :only-child {
+  grid-column: 1 / -1;
+}
+
 .remote-access-dialog .remote-access__qr {
   width: 120px;
   height: 120px;
+  padding: 6px;
+  background: white;
+  image-rendering: pixelated;
 }
 
 .remote-qr-button {
@@ -1260,11 +1258,6 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
   background: transparent;
   cursor: pointer;
   border-radius: 4px;
-  /* Use block layout so the inline `<img>` child doesn't add a baseline
-     descender gap (~4px) below itself — otherwise the button is ~4px
-     taller than the plain `.remote-access__qr--placeholder` div used
-     when no URL is available, and switching to the VPS tab makes the
-     dialog jump. */
   display: block;
   line-height: 0;
 }
@@ -1282,14 +1275,6 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
   border: 1px solid var(--border);
   background: rgba(var(--tint), 0.03);
   object-fit: contain;
-}
-
-.remote-access__qr--placeholder {
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  letter-spacing: 0.18em;
-  font-size: 10px;
 }
 
 .remote-access__meta,

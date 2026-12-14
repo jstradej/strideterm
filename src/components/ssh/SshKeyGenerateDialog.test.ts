@@ -25,10 +25,23 @@ describe("SshKeyGenerateDialog", () => {
     wrapper.unmount();
   });
 
-  test("embedded mode keeps Back and Generate in the header", () => {
-    const wrapper = mount(SshKeyGenerateDialog, { props: { embedded: true, backLabel: "Back to host" } });
-    expect(wrapper.get(".ssh-embedded-header").text()).toContain("Back to host");
-    expect(wrapper.get(".ssh-embedded-header").text()).toContain("Generate");
-    expect(wrapper.find(".dialog__footer").exists()).toBe(false);
-  });
+  test.each([
+    [undefined, "Back to keys"],
+    ["Back to host", "Back to host"],
+  ])(
+    "embedded editor with backLabel %s returns via %s and keeps Generate in the footer",
+    async (backLabel, expectedLabel) => {
+      const wrapper = mount(SshKeyGenerateDialog, { props: { embedded: true, backLabel } });
+      const header = wrapper.get(".dialog__header");
+      const back = header.get("button:first-child");
+      expect(back.attributes("aria-label")).toBe(expectedLabel);
+      expect(back.attributes("title")).toBe(expectedLabel);
+      expect(header.get("h2").text()).toBe("Generate Key");
+      expect(header.findAll("button")).toHaveLength(1);
+      expect(wrapper.findAll(".dialog__footer button").map((button) => button.text())).toEqual(["Generate"]);
+      await back.trigger("click");
+      expect(wrapper.emitted("cancel")).toHaveLength(1);
+      wrapper.unmount();
+    },
+  );
 });

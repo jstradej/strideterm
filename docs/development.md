@@ -46,6 +46,12 @@ Run the launcher from a terminal:
 
 The launcher uses `~/.strideterm-dev`, starts Vite and the backend, preload, and frontend build watchers, and restarts Electron after successful backend rebuilds. Stop all child processes with Ctrl+C. Paths are derived from the launcher location, so it can also be invoked from another directory. Run `./dev.sh --help` for options, including `--data-dir`, `--port`, `--timeout-seconds`, `--no-auto-restart`, and `--mobile-firebase-config-path`.
 
+### Browser sharing port
+
+The installed app defaults to port `43123` for browser sharing and `43124` for desktop hosting. Both `./dev.sh` and `.\dev.ps1` default to `43133` for browser sharing so the two copies can run together.
+
+If **Settings → Remote access → Browser → LAN** reports a port conflict, set `STRIDETERM_REMOTE_PORT` to a free port before starting the affected copy. This overrides its saved browser sharing port. For a development instance, stop and restart the entire launcher. The `--port` option on `./dev.sh` controls Vite.
+
 ### Local account and mobile features
 
 Both launchers select local development mode by default. It looks for the local demo Firebase client configuration in a companion `strideterm-mobile` checkout beside strIDEterm. If it is not present, the desktop app can still start and be developed normally, but account and mobile commands that need that configuration are unavailable. Passwordless sign-in also needs the companion project's local authentication emulator setup; it is not enabled by the basic desktop checkout. Do not point a local build at a production account or service.

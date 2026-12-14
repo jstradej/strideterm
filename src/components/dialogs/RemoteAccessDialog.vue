@@ -1,5 +1,5 @@
 <template>
-  <div :class="['dialog', 'remote-access-dialog', !ownPanelMode && !remoteConfig.enabled && 'remote-card--disabled']">
+  <div class="dialog remote-access-dialog">
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ isRemote ? "Connected Client" : "Remote Access" }}</p>
@@ -44,27 +44,7 @@
         "
         @click="selectMode(tab.id)"
       >
-        <svg class="remote-mode-tab__icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-          <template v-if="tab.id === 'mobile'">
-            <rect x="6" y="2.5" width="8" height="15" rx="1.5" />
-            <path d="M9 15h2" />
-          </template>
-          <template v-else-if="tab.id === 'desktops'">
-            <rect x="2.5" y="3" width="15" height="10" rx="1" />
-            <path d="M7 17h6M10 13v4" />
-          </template>
-          <template v-else-if="tab.id === 'lan'">
-            <circle cx="10" cy="10" r="7.5" />
-            <path d="M2.8 10h14.4M10 2.5a12 12 0 0 1 0 15M10 2.5a12 12 0 0 0 0 15" />
-          </template>
-          <template v-else-if="tab.id === 'cloudflare'">
-            <path d="M5.1 15.5h9.6a3 3 0 0 0 .2-6 4.8 4.8 0 0 0-9.2-1.1 3.6 3.6 0 0 0-.6 7.1Z" />
-          </template>
-          <template v-else>
-            <rect x="3" y="3" width="14" height="10" rx="1" />
-            <path d="M7 17h6M10 13v4" />
-          </template>
-        </svg>
+        <RemoteAccessIcon class="remote-mode-tab__icon" :mode="tab.id" />
         {{ tab.label }}
       </button>
     </div>
@@ -84,26 +64,25 @@
       <!-- QR + share URL hero -->
       <div class="remote-access__hero">
         <button
-          v-if="remoteConfig.enabled && modeShareUrl && qrDataUrl"
+          v-if="shareUrl && qrDataUrl"
           type="button"
           class="remote-qr-button"
           title="Copy the share URL of the currently selected sharing mode (token included) to the clipboard."
-          @click="copyActiveUrl"
+          @click="store.copyText(shareUrl)"
         >
           <img class="remote-access__qr" :src="qrDataUrl" alt="QR code for remote access" />
         </button>
-        <div v-else class="remote-access__qr remote-access__qr--placeholder">QR</div>
-        <div class="remote-access__hero-copy">
+        <p v-if="!shareUrl" class="remote-access__headline" role="status">{{ shareHint }}</p>
+        <div v-else class="remote-access__hero-copy">
           <label class="remote-access__field">
             <span>Share URL</span>
             <span class="remote-field">
-              <input readonly :value="modeShareUrl || 'No URL available for this mode.'" />
+              <input readonly :value="shareUrl" />
               <button
                 type="button"
                 class="button button--ghost remote-field__copy"
-                :disabled="!modeShareUrl"
                 title="Copy the share URL of the currently selected sharing mode (token included) to the clipboard."
-                @click="copyModeUrl"
+                @click="store.copyText(shareUrl)"
               >
                 Copy
               </button>
@@ -121,14 +100,13 @@
           >
             Access this workspace from any device on your local network.
           </p>
-          <label class="remote-access__field">
+          <label v-if="lanShareUrl" class="remote-access__field">
             <span>LAN URL</span>
             <span class="remote-field">
-              <input readonly :value="lanShareUrl || 'Server is not running.'" />
+              <input readonly :value="lanShareUrl" />
               <button
                 type="button"
                 class="button button--ghost remote-field__copy"
-                :disabled="!lanShareUrl"
                 title="Copy the LAN share URL (token included) to the clipboard so you can paste it into a phone or another device on the same network."
                 @click="store.copyText(lanShareUrl)"
               >
@@ -158,10 +136,10 @@
             <span
               :class="['workspace-chip', serverStatus === 'live' ? 'workspace-chip--ok' : 'workspace-chip--default']"
             >
-              <strong>{{ serverStatus }}</strong> server
+              server <strong>{{ serverStatus }}</strong>
             </span>
           </div>
-          <p v-if="runtimeRemote.error" class="inline-error">{{ runtimeRemote.error }}</p>
+          <p v-if="runtimeRemote.error && !portInUse" class="inline-error">{{ runtimeRemote.error }}</p>
           <label
             class="remote-access__checkbox"
             :title="
@@ -461,6 +439,7 @@
 
 <script setup lang="ts">
 import { ref, computed, inject, watch, nextTick, onMounted } from "vue";
+import RemoteAccessIcon from "./RemoteAccessIcon.vue";
 import RemoteAccessPauseControl from "../layout/RemoteAccessPauseControl.vue";
 import MobileConnectionPanel from "./settings/MobileConnectionPanel.vue";
 import PeerHostingPanel from "../peers/PeerHostingPanel.vue";
@@ -468,7 +447,7 @@ import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
 import { useAccountStore } from "../../stores/account.js";
 import { useRemoteConnection } from "../../composables/useRemoteConnection.js";
-import { useQrCode } from "../../composables/useQrCode.js";
+import { QR_COLORS_FOR_SCANNING, useQrCode } from "../../composables/useQrCode.js";
 import type { Transport } from "../../transport.js";
 import { pickPath } from "../../lib/pick-path.js";
 import { rlog } from "../../lib/renderer-log.js";
@@ -537,7 +516,6 @@ const {
   customPublicUrl,
   normalizedCustomUrl,
   modeShareUrl,
-  activeShareUrl,
   serverStatus,
   tunnelDegraded,
   tunnelStatusLabel,
@@ -545,14 +523,32 @@ const {
   cloudflaredHint,
 } = useRemoteConnection();
 
-const { qrDataUrl } = useQrCode(activeShareUrl);
+// The sidebar may prefer a public URL. Here the code and both copy actions must match the selected tab.
+const shareUrl = computed(() => (!ownPanelMode.value && serverStatus.value === "live" ? modeShareUrl.value : ""));
+const { qrDataUrl } = useQrCode(shareUrl, QR_COLORS_FOR_SCANNING);
 
 const lanHost = computed(() => runtimeRemote.value.host || remoteConfig.value.host || "0.0.0.0");
 const lanPort = computed(() => String(runtimeRemote.value.port || remoteConfig.value.port || ""));
+const portInUse = computed(() => serverStatus.value === "offline" && runtimeRemote.value.error?.includes("EADDRINUSE"));
 
 // Default true (today's behaviour); only an explicit false binds loopback. Never flipped
 // automatically — the relay tip above is a hint, not an action.
 const networkAccess = computed(() => remoteConfig.value.networkAccess !== false);
+const shareHint = computed(() => {
+  if (remoteConfig.value.paused) return "Resume remote access to use browser sharing.";
+  if (!remoteConfig.value.enabled) {
+    if (isRemote) return "Browser sharing is off on the host.";
+    return "Browser sharing is off. Select “Enable browser sharing” above. The QR code will appear when a share URL is available.";
+  }
+  if (portInUse.value) {
+    return `Port ${lanPort.value} is already in use. To get a QR code, set STRIDETERM_REMOTE_PORT to a free port and restart strIDEterm.`;
+  }
+  if (serverStatus.value !== "live") return "The sharing server is offline. No QR code is available.";
+  if (selectedMode.value === "cloudflare") return "Create a tunnel to get a Cloudflare URL and QR code.";
+  if (selectedMode.value === "vps") return "Save a public URL below to get its QR code.";
+  if (!networkAccess.value) return "Local network access is off. The LAN QR code is unavailable.";
+  return "No LAN address is available for the QR code. Check the host’s network connection.";
+});
 const relayEnabled = computed(() => store.mobileRelayEnabled === true);
 async function setNetworkAccess(value: boolean): Promise<void> {
   if (isRemote) return;
@@ -587,16 +583,6 @@ async function createTunnel(): Promise<void> {
   } finally {
     creatingTunnel.value = false;
   }
-}
-
-function copyActiveUrl(): void {
-  const url = activeShareUrl.value;
-  if (url) store.copyText(url);
-}
-
-function copyModeUrl(): void {
-  const url = modeShareUrl.value;
-  if (url) store.copyText(url);
 }
 
 async function browseCloudflared(): Promise<void> {

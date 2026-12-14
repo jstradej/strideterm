@@ -1,48 +1,17 @@
 <template>
   <div :class="embedded ? 'dialog ssh-host-editor ssh-host-editor--embedded' : 'dialog ssh-host-editor'">
-    <header class="dialog__header">
-      <div class="ssh-host-editor__heading">
-        <p v-if="!embedded" class="eyebrow">SSH</p>
-        <h2>{{ isNew ? "Add host" : "Edit host" }}</h2>
-      </div>
-      <div v-if="embedded" class="ssh-host-editor__heading-actions">
-        <button
-          type="button"
-          class="button button--ghost"
-          title="Return to SSH host management. Unsaved host changes will be confirmed first."
-          :disabled="busy"
-          @click="requestClose"
-        >
-          Back
-        </button>
-        <button
-          type="button"
-          class="button button--ghost"
-          :disabled="busy || transferBusy || !canTest"
-          :title="
-            canTest
-              ? 'Test sign-in using the host details currently entered. This does not save the host.'
-              : testDisabledReason
-          "
-          @click="openConnectionTest"
-        >
-          Test connection
-        </button>
-        <button
-          type="button"
-          class="button"
-          title="Save this SSH host to the shared host book."
-          :disabled="busy || transferBusy"
-          @click="save"
-        >
-          {{ busy ? "Saving…" : "Save host" }}
-        </button>
-      </div>
-    </header>
+    <SshEditorHeader
+      :title="isNew ? 'Add host' : 'Edit host'"
+      :embedded="embedded"
+      :back-label="backLabel"
+      :disabled="busy"
+      @back="requestClose"
+    />
 
     <div class="ssh-host-editor__content">
       <fieldset class="form-group ssh-host-editor__fields" :disabled="transferOpen">
         <SshConnectionIdentityFields
+          class="ssh-host-editor__pair"
           :host="form.host"
           :username="form.username || ''"
           :require-username="effectiveMode === 'ssh2'"
@@ -50,8 +19,8 @@
           @update:username="updateUsername"
           @host-input="suggestName"
         />
-        <div class="field">
-          <label>Display name</label>
+        <label class="field">
+          <span>Display name</span>
           <input
             v-model.trim="form.name"
             class="input"
@@ -59,21 +28,26 @@
             title="Follows username@host, or the host when username is blank, until you enter your own name."
             @input="markNameEdited"
           />
-        </div>
+        </label>
         <div class="field">
           <label>Connection method <HelpTooltip :text="help.method" label="Connection method help" /></label>
-          <CustomSelect v-model="form.advanced.launchVia" :options="launchViaOptions" />
-          <p class="field-help">{{ methodSummary }}</p>
+          <CustomSelect v-model="form.advanced.launchVia" aria-label="Connection method" :options="launchViaOptions" />
           <p v-if="form.advanced.launchVia === 'default'" class="field-help">
-            This host uses the saved app default ({{ modeLabel(effectiveMode) }}). Settings changes apply to the next
-            connection.
+            If you change the app default, this host will use the new method on its next connection.
           </p>
+          <p v-else class="field-help">{{ methodSummary }}</p>
         </div>
 
         <template v-if="effectiveMode === 'ssh2'">
-          <div class="field">
-            <label>Authentication <HelpTooltip :text="help.auth" label="Authentication help" /></label>
-            <CustomSelect v-model="simpleAuth" :options="authOptions" />
+          <div class="ssh-host-editor__pair">
+            <div class="field">
+              <label>Authentication <HelpTooltip :text="help.auth" label="Authentication help" /></label>
+              <CustomSelect v-model="simpleAuth" aria-label="Authentication" :options="authOptions" />
+            </div>
+            <div v-if="form.auth.methods.includes('agent')" class="field">
+              <label>Agent source <HelpTooltip :text="help.agent" label="Agent source help" /></label>
+              <CustomSelect v-model="agentChoice" aria-label="Agent source" :options="agentOptions" />
+            </div>
           </div>
           <div v-if="form.auth.methods.includes('publickey')" class="field">
             <label>Key stored in strIDEterm <HelpTooltip :text="help.key" label="Saved key help" /></label>
@@ -140,15 +114,11 @@
               Clear certificate reference
             </button>
           </div>
-          <div v-if="form.auth.methods.includes('agent')" class="field">
-            <label>Agent source <HelpTooltip :text="help.agent" label="Agent source help" /></label>
-            <CustomSelect v-model="agentChoice" :options="agentOptions" />
-          </div>
           <p v-if="isCombinedAuth" class="field-help">
             This saved host uses a legacy or combined authentication setup. Its methods are preserved until you change
             them below Advanced authentication.
           </p>
-          <details v-if="isCombinedAuth" class="advanced-auth">
+          <details v-if="isCombinedAuth" class="disclosure advanced-auth">
             <summary>Advanced authentication</summary>
             <label v-for="method in authMethodCheckboxes" :key="method.value" class="checkbox-label">
               <input v-model="form.auth.methods" type="checkbox" :value="method.value" />
@@ -156,23 +126,28 @@
             </label>
           </details>
         </template>
-        <p v-else class="system-auth-note">
-          Your SSH configuration controls sign-in. Password and verification prompts appear in the terminal.
-        </p>
 
-        <details class="advanced-options">
+        <details class="disclosure advanced-options">
           <summary>Advanced</summary>
           <div class="form-group advanced-content">
-            <div class="field">
-              <label>Port <HelpTooltip :text="help.port" label="Port help" /></label>
-              <input
-                v-model.number="portInput"
-                type="number"
-                class="input"
-                min="1"
-                max="65535"
-                placeholder="Use SSH configuration"
-              />
+            <div class="ssh-host-editor__pair">
+              <div class="field">
+                <label>Port <HelpTooltip :text="help.port" label="Port help" /></label>
+                <input
+                  v-model.number="portInput"
+                  type="number"
+                  class="input"
+                  min="1"
+                  max="65535"
+                  placeholder="Use SSH configuration"
+                />
+              </div>
+              <div class="field">
+                <label
+                  >Keep connection alive (seconds)
+                  <HelpTooltip :text="help.keepalive" label="Keep connection alive help" /></label
+                ><input v-model.number="keepaliveSeconds" type="number" class="input" min="0" />
+              </div>
             </div>
             <div v-if="effectiveMode === 'wsl'" class="field">
               <label>WSL distribution <HelpTooltip :text="help.wslDistro" label="WSL distribution help" /></label>
@@ -196,12 +171,6 @@
             </div>
             <div class="field">
               <label>Tags (comma separated)</label><input v-model="tagsString" class="input" placeholder="prod, web" />
-            </div>
-            <div class="field">
-              <label
-                >Keep connection alive (seconds)
-                <HelpTooltip :text="help.keepalive" label="Keep connection alive help" /></label
-              ><input v-model.number="keepaliveSeconds" type="number" class="input" min="0" />
             </div>
             <div class="field">
               <label>Startup command <HelpTooltip :text="commandHelp" label="Startup command help" /></label
@@ -233,39 +202,38 @@
       ><span class="dialog__error-text">{{ errorMessage }}</span>
     </div>
     <footer class="dialog__footer ssh-host-editor__footer">
-      <template v-if="!embedded">
-        <button
-          type="button"
-          class="button button--ghost"
-          title="Discard unsaved changes to this SSH host."
-          :disabled="busy"
-          @click="requestClose"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          class="button button--ghost"
-          :disabled="busy || transferBusy || !canTest"
-          :title="
-            canTest
-              ? 'Test sign-in using the host details currently entered. This does not save the host.'
-              : testDisabledReason
-          "
-          @click="openConnectionTest"
-        >
-          Test connection
-        </button>
-        <button
-          type="button"
-          class="button"
-          title="Save this SSH host to the shared host book."
-          :disabled="busy || transferBusy"
-          @click="save"
-        >
-          {{ busy ? "Saving…" : "Save" }}
-        </button>
-      </template>
+      <button
+        v-if="!embedded"
+        type="button"
+        class="button button--ghost"
+        title="Discard unsaved changes to this SSH host."
+        :disabled="busy"
+        @click="requestClose"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        class="button button--ghost"
+        :disabled="busy || transferBusy || !canTest"
+        :title="
+          canTest
+            ? 'Test sign-in using the host details currently entered. This does not save the host.'
+            : testDisabledReason
+        "
+        @click="openConnectionTest"
+      >
+        Test connection
+      </button>
+      <button
+        type="button"
+        class="button"
+        title="Save this SSH host to the shared host book."
+        :disabled="busy || transferBusy"
+        @click="save"
+      >
+        {{ busy ? "Saving…" : embedded ? "Save host" : "Save" }}
+      </button>
     </footer>
   </div>
 </template>
@@ -276,8 +244,9 @@ import { useSshStore } from "../../stores/ssh.js";
 import { useAppStore } from "../../stores/app.js";
 import CustomSelect from "../common/CustomSelect.vue";
 import HelpTooltip from "../common/HelpTooltip.vue";
+import SshEditorHeader from "./SshEditorHeader.vue";
 import SshConnectionIdentityFields from "./SshConnectionIdentityFields.vue";
-import type { SshHost as BaseSshHost } from "../../../electron/shared/types/ssh.js";
+import { createSshHostDraft, type SshHostForm as SshHost } from "./ssh-host-draft.js";
 import { resolveSshLaunchVia } from "../../../electron/shared/ssh-connection.js";
 import { validateSshConnectionIdentity } from "../../lib/ssh-connection-form.js";
 import { sshAuthenticationHelp, sshDefaultMethodHelp } from "../../lib/ssh-help-text.js";
@@ -285,33 +254,14 @@ import { useSshPanelNavigation } from "./ssh-panel-navigation.js";
 import SshKeyTransferDialog from "./SshKeyTransferDialog.vue";
 import type { SshKeyTransferStart } from "../../../electron/backend/ipc-schemas.js";
 
-type SshHost = Omit<
-  BaseSshHost,
-  "id" | "createdAt" | "updatedAt" | "lastConnectedAt" | "port" | "auth" | "advanced"
-> & {
-  id?: string;
-  name?: string;
-  label?: string;
-  tags?: string[];
-  hostKeyPolicy?: string;
-  advanced: Omit<NonNullable<BaseSshHost["advanced"]>, "keepaliveIntervalMs" | "wsl"> & {
-    keepaliveIntervalMs?: number | null;
-    launchVia?: string;
-    portOverride?: boolean;
-    command?: string;
-    agentForward?: boolean;
-    sshPath?: string;
-    wsl: { distro?: string | null; user?: string | null; exec?: string };
-  };
-  auth: { methods: string[]; keyRef?: string; certRef?: string; agent?: string; [key: string]: unknown };
-  createdAt?: string;
-  updatedAt?: string;
-  lastConnectedAt?: string | null;
-  port?: number;
-  [key: string]: unknown;
-};
 const props = withDefaults(
-  defineProps<{ host?: SshHost | null; backLabel?: string; embedded?: boolean; onSaved?: (_host: SshHost) => void }>(),
+  defineProps<{
+    host?: SshHost | null;
+    draft?: ReturnType<typeof createSshHostDraft>;
+    backLabel?: string;
+    embedded?: boolean;
+    onSaved?: (_host: SshHost) => void;
+  }>(),
   {
     host: null,
     backLabel: "Back to hosts",
@@ -323,10 +273,10 @@ const emit = defineEmits<{ cancel: [] }>();
 const ssh = useSshStore();
 const store = useAppStore();
 const panelNavigation = useSshPanelNavigation();
+const editor = reactive(props.draft ?? createSshHostDraft(props.host));
+const { form, initialDraft } = editor;
 // A host without an id (a quick-connect tab being saved) is prefilled but still created.
-const isNew = !props.host?.id;
-const original = props.host ? (JSON.parse(JSON.stringify(props.host)) as SshHost) : null;
-const nameWasEdited = ref(!isNew);
+const isNew = !form.id;
 const transferOpen = ref(false);
 const keyTransferDialog = ref<{
   requestClose?: () => Promise<boolean>;
@@ -338,24 +288,6 @@ const transferKeyId = ref("");
 const transferBusy = computed(
   () => transferOpen.value && (!keyTransferDialog.value || Boolean(keyTransferDialog.value.isBusy?.())),
 );
-const form = reactive<SshHost>(
-  original || {
-    host: "",
-    name: "",
-    username: "",
-    port: undefined,
-    jump: [],
-    tags: [],
-    auth: { methods: ["agent"], keyRef: "", certRef: "" },
-    advanced: { launchVia: "default", command: "", agentForward: false, wsl: {} },
-  },
-);
-form.name ||= String(form.label || "");
-form.auth ||= { methods: ["agent"], agent: "auto" };
-form.advanced ||= { launchVia: "default", command: "", agentForward: false, wsl: {} };
-form.advanced.wsl ||= {};
-if (form.advanced.launchVia === undefined) form.advanced.launchVia = "ssh2";
-
 const settingsDefault = computed(() =>
   String(store.payload?.appState?.settings?.ssh?.defaultLaunchVia || "system-ssh"),
 );
@@ -364,17 +296,17 @@ const caps = computed(() => ssh.capabilities);
 const launchViaOptions = computed(() => {
   const options = [
     { value: "default", label: `Use app default · ${modeLabel(settingsDefault.value)}` },
-    { value: "ssh2", label: "Built-in SSH (recommended)" },
+    { value: "ssh2", label: "Always use Built-in SSH" },
     {
       value: "system-ssh",
-      label: `SSH on this computer${caps.value && !caps.value.systemSsh ? " · unavailable" : ""}`,
+      label: `Always use SSH on this computer${caps.value && !caps.value.systemSsh ? " · unavailable" : ""}`,
       disabled: caps.value ? !caps.value.systemSsh : false,
     },
   ];
   if (caps.value?.platform === "win32")
     options.push({
       value: "wsl",
-      label: `SSH in WSL${caps.value.wsl?.installed ? "" : " · unavailable"}`,
+      label: `Always use SSH in WSL${caps.value.wsl?.installed ? "" : " · unavailable"}`,
       disabled: !caps.value.wsl?.installed,
     });
   return options;
@@ -402,11 +334,10 @@ const agentOptions = computed(() => [
   { value: "socket", label: "Unix socket (macOS/Linux)" },
   { value: "off", label: "Off" },
 ]);
-const agentWasEdited = ref(false);
 const agentChoice = computed({
   get: () => form.auth?.agent || "default",
   set: (value: string) => {
-    agentWasEdited.value = true;
+    editor.agentWasEdited = true;
     form.auth!.agent = value === "default" ? undefined : value;
   },
 });
@@ -447,12 +378,10 @@ const wslDistroOptions = computed(() => [
   { value: "", label: "Default distribution" },
   ...wslDistros.value.map((name) => ({ value: name, label: name })),
 ]);
-const portWasEdited = ref(false);
-const keepaliveWasEdited = ref(false);
 const portInput = computed({
   get: () => (effectiveMode.value !== "ssh2" && form.advanced.portOverride === false ? "" : (form.port ?? "")),
   set: (value: number | string) => {
-    portWasEdited.value = true;
+    editor.portWasEdited = true;
     form.port = value === "" ? undefined : Number(value);
     form.advanced!.portOverride = value !== "";
   },
@@ -463,7 +392,7 @@ const keepaliveSeconds = computed({
       ? ""
       : Math.round(Number(form.advanced.keepaliveIntervalMs) / 1000),
   set: (value: number | string) => {
-    keepaliveWasEdited.value = true;
+    editor.keepaliveWasEdited = true;
     form.advanced!.keepaliveIntervalMs = value === "" ? undefined : Math.max(0, Number(value) || 0) * 1000;
   },
 });
@@ -487,10 +416,10 @@ const jumpHostsText = computed({
 });
 const methodSummary = computed(() =>
   effectiveMode.value === "system-ssh"
-    ? "Uses OpenSSH configuration, keys and aliases on this computer; sign-in prompts appear in the terminal."
+    ? "Uses this computer’s OpenSSH config and keys. Sign in through the terminal."
     : effectiveMode.value === "wsl"
-      ? "Uses Linux OpenSSH configuration and keys inside WSL; sign-in prompts appear in the terminal."
-      : "Uses strIDEterm sign-in prompts and app-managed keys; does not need OpenSSH installed.",
+      ? "Uses the OpenSSH config and keys in WSL. Sign in through the terminal."
+      : "Sign in through strIDEterm without installing OpenSSH.",
 );
 const commandHelp = computed(() =>
   effectiveMode.value === "ssh2"
@@ -576,7 +505,7 @@ function modeLabel(mode: string) {
   return mode === "system-ssh" ? "SSH on this computer" : mode === "wsl" ? "SSH in WSL" : "Built-in SSH";
 }
 function suggestName() {
-  if (isNew && !nameWasEdited.value) form.name = suggestedName();
+  if (isNew && !editor.nameWasEdited) form.name = suggestedName();
 }
 function suggestedName(): string {
   const host = form.host.trim();
@@ -589,7 +518,7 @@ function updateUsername(username: string) {
   suggestName();
 }
 function markNameEdited() {
-  nameWasEdited.value = true;
+  editor.nameWasEdited = true;
 }
 function openKeyTransfer() {
   if (!canTransferSelectedKey.value || !selectedManagedKey.value) return;
@@ -632,7 +561,6 @@ function openKeyGenerate() {
   else store.openSshKeyGenerateDialog(selectImportedKey, "Back to host");
 }
 
-const initialDraft = JSON.stringify(form);
 async function requestClose() {
   if (busy.value || confirmingDiscard.value) return;
   if (transferOpen.value) {
@@ -705,10 +633,10 @@ async function save() {
     payload.host = payload.host.trim();
     payload.name = payload.name?.trim() || payload.host;
     const updatePayload = payload as unknown as Record<string, unknown>;
-    if (portWasEdited.value && payload.port === undefined && !isNew) updatePayload.port = null;
-    if (keepaliveWasEdited.value && payload.advanced?.keepaliveIntervalMs === undefined && !isNew)
+    if (editor.portWasEdited && payload.port === undefined && !isNew) updatePayload.port = null;
+    if (editor.keepaliveWasEdited && payload.advanced?.keepaliveIntervalMs === undefined && !isNew)
       (payload.advanced as unknown as Record<string, unknown>).keepaliveIntervalMs = null;
-    if (agentWasEdited.value && payload.auth?.agent === undefined && !isNew)
+    if (editor.agentWasEdited && payload.auth?.agent === undefined && !isNew)
       (payload.auth as unknown as Record<string, unknown>).agent = null;
     const result = await ssh.saveHost(payload);
     if (result && typeof result === "object" && "id" in result) props.onSaved?.(result as SshHost);
@@ -734,36 +662,11 @@ async function save() {
   max-height: none;
   overflow: visible;
 }
-.ssh-host-editor--embedded :deep(.dialog__header) {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 8px 0;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
 .ssh-host-editor--embedded .ssh-host-editor__content {
   flex: initial;
   min-height: auto;
   overflow: visible;
-  padding-top: 12px;
-}
-.ssh-host-editor__heading-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-left: auto;
-}
-.ssh-host-editor--embedded .ssh-host-editor__footer {
-  display: none;
+  padding: 0;
 }
 .ssh-host-editor__content {
   flex: 1;
@@ -772,12 +675,19 @@ async function save() {
   scrollbar-gutter: stable;
   padding: 0 4px 4px 0;
 }
+.ssh-host-editor__content,
 .form-group {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
+.ssh-host-editor .ssh-host-editor__pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
 .ssh-host-editor__fields {
+  flex-shrink: 0;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -796,7 +706,10 @@ async function save() {
   flex-direction: column;
   gap: 4px;
 }
-.field > label {
+.field > label,
+label.field > span {
+  letter-spacing: normal;
+  text-transform: none;
   display: block;
   margin: 0;
   color: var(--text);
@@ -811,6 +724,10 @@ async function save() {
   background: rgba(var(--tint), 0.05);
   color: var(--text);
   font: inherit;
+}
+.ssh-host-editor__fields :deep(input.input) {
+  font-size: var(--font-size-body, 13px);
+  line-height: 1.2;
 }
 .input-row {
   display: flex;
@@ -828,25 +745,13 @@ async function save() {
   line-height: 1.4;
   margin: 2px 0 0;
 }
-.system-auth-note {
-  margin: 0;
-  padding: 10px;
-  border-left: 3px solid var(--accent);
-  background: rgba(var(--tint), 0.04);
-  font-size: 12px;
-}
-.advanced-options,
-.advanced-auth {
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
 .advanced-options summary,
 .advanced-auth summary {
-  cursor: pointer;
   font-weight: 600;
+  padding: 4px 0;
 }
 .advanced-content {
-  padding: 12px 0 2px;
+  padding: 6px 0 2px;
 }
 .checkbox-label {
   display: flex;
@@ -871,6 +776,7 @@ async function save() {
 .ssh-host-editor__footer {
   flex-shrink: 0;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 14px;

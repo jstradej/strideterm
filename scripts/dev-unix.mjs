@@ -52,7 +52,8 @@ const env = {
   STRIDETERM_RENDERER_PORT: String(options.port),
   STRIDETERM_ENV: process.env.STRIDETERM_ENV || "local",
   STRIDETERM_LOG_LEVEL: process.env.STRIDETERM_LOG_LEVEL || "trace",
-  STRIDETERM_REMOTE_PORT: process.env.STRIDETERM_REMOTE_PORT || "43124",
+  // Match dev.ps1 and leave production browser sharing (43123) and desktop hosting (43124) free.
+  STRIDETERM_REMOTE_PORT: process.env.STRIDETERM_REMOTE_PORT || "43133",
 };
 const log = (message) => console.log(`[${new Date().toLocaleTimeString()}] ${message}`);
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));

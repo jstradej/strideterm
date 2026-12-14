@@ -72,10 +72,9 @@ export function useQrCode(
     if (currentKey === key) return;
     currentKey = key;
 
-    if (!url) {
-      qrDataUrl.value = "";
-      return;
-    }
+    // Never leave a previous address scannable while rendering a different one.
+    qrDataUrl.value = "";
+    if (!url) return;
 
     try {
       const dataUrl = await QRCode.toDataURL(url, {

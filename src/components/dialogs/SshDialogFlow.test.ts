@@ -188,9 +188,10 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await nextTick();
 
     const hostLaunchSelect = document.querySelector<HTMLButtonElement>(".ssh-host-editor .custom-select__button")!;
+    expect(hostLaunchSelect.textContent).toContain("Use app default · Built-in SSH");
     await hostLaunchSelect.click();
     const hostBuiltInOption = Array.from(document.querySelectorAll<HTMLElement>(".custom-select__option")).find(
-      (option) => option.textContent?.trim().startsWith("Built-in SSH"),
+      (option) => option.textContent?.trim() === "Always use Built-in SSH",
     );
     expect(hostBuiltInOption).toBeDefined();
     hostBuiltInOption!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -294,12 +295,12 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
       .querySelector<HTMLButtonElement>(".ssh-key-transfer-dialog__footer button.button:not(.button--ghost)")!
       .click();
     const testHostButton = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-host-editor__heading-actions button")).find(
-        (button) => button.textContent?.includes("Test connection"),
+      Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-host-editor__footer button")).find((button) =>
+        button.textContent?.includes("Test connection"),
       )!;
     const saveHostButton = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-host-editor__heading-actions button")).find(
-        (button) => button.textContent?.includes("Save host"),
+      Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-host-editor__footer button")).find((button) =>
+        button.textContent?.includes("Save host"),
       )!;
     expect(testHostButton().disabled).toBe(true);
     expect(saveHostButton().disabled).toBe(true);
@@ -397,7 +398,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
       document.querySelectorAll<HTMLButtonElement>(".ssh-host-editor .custom-select__button")[2]?.textContent,
     ).toContain("Work laptop");
 
-    const hostBack = document.querySelector<HTMLButtonElement>(".ssh-host-editor__heading-actions .button--ghost")!;
+    const hostBack = document.querySelector<HTMLButtonElement>('.ssh-host-editor button[aria-label="Back to hosts"]')!;
     await hostBack.click();
     await untilMounted(".confirm-dialog");
     const activeOverlay = document.querySelector<HTMLElement>(".overlay:not(.overlay--inactive)")!;
@@ -582,7 +583,7 @@ describe("SSH dialog navigation flow", { timeout: 30_000 }, () => {
     await document.querySelector<HTMLElement>(".ssh-host-editor .advanced-options summary")!.click();
     setInput('.ssh-host-editor input[placeholder="Use SSH configuration"]', "2222");
 
-    await Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-host-editor__heading-actions button"))
+    await Array.from(document.querySelectorAll<HTMLButtonElement>(".ssh-host-editor__footer button"))
       .find((button) => button.textContent?.includes("Test connection"))!
       .click();
     await untilMounted(".ssh-connection-test");

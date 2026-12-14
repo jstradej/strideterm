@@ -179,17 +179,17 @@ All state is stored in `~/.strideterm/`:
 
 ### Settings
 
-Open **Settings** with the gear in the sidebar. Select **Terminal**, **Jira** or **SSH** to reveal its pages. In a narrow window, the section picker lists each page by its full name, such as **SSH hosts**.
+Open **Settings** with the gear in the sidebar. Select **Terminal**, **Isolation**, **Jira** or **SSH** to reveal its pages. In a narrow window, the section picker lists each page by its full name, such as **SSH hosts**.
 
-| Sidebar group     | Where to go                                                                                                                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Preferences       | **Appearance**, **Terminal** (Font size, File links, Image paste), **Git**, **Tab templates**, **Notifications**                                                                                           |
-| Agents            | [Isolation](docs/agent-isolation.md), [Agent hooks](#agent-notification-hooks), [Automations](docs/automations.md#pause-all-automations), [Registries](docs/agent-isolation.md#private-package-registries) |
-| Integrations      | [Jira](docs/jira.md) (Connections, Comments, Attachments), [Telegram](docs/telegram.md)                                                                                                                    |
-| Access & security | [SSH](docs/ssh.md) (Settings, Hosts, Keys), [Remote access](#remote-access), [Credentials](docs/ssh.md#protect-saved-credentials)                                                                          |
-| Application       | **Diagnostics** for logs and notification metrics, [About](docs/updating.md) for version and update information                                                                                            |
+| Sidebar group     | Where to go                                                                                                                                                                                                           |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preferences       | **Appearance**, **Terminal** (Font size, File links, Image paste), **Git**, **Tab templates**, **Notifications**                                                                                                      |
+| Agents            | [Isolation](docs/agent-isolation.md) (Settings, [Registries](docs/agent-isolation.md#private-package-registries)), [Agent hooks](#agent-notification-hooks), [Automations](docs/automations.md#pause-all-automations) |
+| Integrations      | [Jira](docs/jira.md) (Connections, Comments, Attachments), [Telegram](docs/telegram.md)                                                                                                                               |
+| Access & security | [SSH](docs/ssh.md) (Settings, Hosts, Keys), [Remote access](#remote-access), [Credentials](docs/ssh.md#protect-saved-credentials)                                                                                     |
+| Application       | **Diagnostics** for logs and notification metrics, [About](docs/updating.md) for version details, updates and project links                                                                                           |
 
-Preferences save as you edit. **Saved** appears briefly after a successful change. Switching pages or returning to the workspace waits for pending changes. If a write fails, your edit stays on the page and you can choose **Retry**. For a new [SSH host](docs/ssh.md), open **Settings → SSH → Hosts**, choose **+ Add host**, then **Save host** once.
+Preferences save as you edit. **Saved** appears briefly after a successful change. Switching pages or returning to the workspace waits for pending changes. If a write fails, your edit stays on the page and you can choose **Retry**. For a new [SSH host](docs/ssh.md), open **Settings → SSH → Hosts**, choose **+ Add host**, enter the connection details and select **Save host** at the bottom of the form.
 
 To add a [GitHub](docs/github-pr-review.md#connect-github), [GitLab](docs/gitlab-mr-review.md#connect-gitlab) or [Azure DevOps](docs/azure-devops-review.md#connect-azure-devops) connection, open that provider's workspace. To change a stored token, open **Settings → Credentials** and choose **Change** on the matching entry.
 
@@ -238,7 +238,9 @@ For remote access, we recommend installing strIDEterm using the pre-built instal
 - **Desktops — hosting** — let another computer [attach profiles](docs/attach-profiles.md) from this one.
 - **Browser** — choose **LAN** for the same trusted local network, **Cloudflare** for a temporary Quick Tunnel, or **VPS / Custom** for your own server or domain. If strIDEterm cannot find cloudflared, select **Cloudflare**, enter the **cloudflared path** and choose **Use path**.
 
-Keep shared links private because they include your access token. LAN connections are not encrypted.
+For a LAN QR code, open **Browser**, select **LAN** and choose **Enable browser sharing** if sharing is off. Check **Allow access from other devices on the network**. The QR code appears when the server is running and has a LAN address. If the port is in use, [choose a different port](docs/development.md#browser-sharing-port) and restart strIDEterm.
+
+Keep shared links and QR codes private because they include your access token. If you expose one, select **Regenerate token** and use the new link. LAN connections are not encrypted.
 
 ## Telegram Bot
 

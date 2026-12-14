@@ -201,7 +201,7 @@ const server = http.createServer((request, response) => {
         case "GET /relay/status":
           json(200, runtime.getMobileRelayStatus());
           return;
-        // The same switch Settings → Mobile drives (`runtime.setMobileRelayEnabled`), exposed so a
+        // Expose the managed relay switch from Settings → Remote access → Mobile so the
         // harness can turn the connector off and on again. That is not a convenience: the manager
         // backs off exponentially after a refusal, and on the deployed tier its FIRST attempts are
         // refused by design — `issueRelayConnectorGrant` is authorized against a pairing that does

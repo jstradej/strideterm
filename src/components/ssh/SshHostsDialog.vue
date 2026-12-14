@@ -162,6 +162,7 @@ import SshKeyTransferDialog from "./SshKeyTransferDialog.vue";
 import type { SshTestStatePayload } from "../../transport.js";
 import Spinner from "../common/Spinner.vue";
 import HelpTooltip from "../common/HelpTooltip.vue";
+import { createSshHostDraft } from "./ssh-host-draft.js";
 import { useSshPanelNavigation } from "./ssh-panel-navigation.js";
 import { resolveSshLaunchVia } from "../../../electron/shared/ssh-connection.js";
 
@@ -327,7 +328,8 @@ async function openHostEditor(host: SshHost | null = null): Promise<void> {
       ) === "ssh2";
     recentlySavedHostId.value = selectedNewKey && builtIn ? saved.id || null : null;
   };
-  if (panelNavigation) panelNavigation.open("SshHostEditor", { host, onSaved });
+  // Keep the draft with this navigation entry so key dialogs still update it if the editor remounts.
+  if (panelNavigation) panelNavigation.open("SshHostEditor", { draft: createSshHostDraft(host), onSaved });
   else store.openSshHostEditor(host);
 }
 

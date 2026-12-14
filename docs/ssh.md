@@ -4,7 +4,7 @@ Use SSH terminal tabs to work on remote computers from strIDEterm. Save frequent
 
 ## Choose an SSH client
 
-In **Settings → SSH → Settings**, choose the default connection method. You can also choose **Use app default** or a specific method for each host. A changed default affects future connections; open sessions keep their current client.
+In **Settings → SSH → Settings**, choose the default connection method. In the host editor, **Use app default** follows that setting on each new connection. Choose **Always use Built-in SSH** to keep a host on Built-in SSH even if you later change the default. Open sessions keep their current client.
 
 | Method                   | Use it when                                                                                         |
 | ------------------------ | --------------------------------------------------------------------------------------------------- |
@@ -12,11 +12,13 @@ In **Settings → SSH → Settings**, choose the default connection method. You 
 | **SSH on this computer** | You already use the computer's OpenSSH setup, including its config, keys, agent, and `known_hosts`. |
 | **SSH in WSL**           | On Windows, you want to use OpenSSH and its files inside a chosen WSL distribution.                 |
 
-System SSH and WSL use their own OpenSSH configuration and agent. Leave **Username** or **Port** empty to let OpenSSH read it from its config; enter a value to override it. On Windows, choose the WSL distribution and, if needed, its Linux user and SSH executable. To use a specific OpenSSH installation, select **SSH on this computer** and open **Advanced settings → Custom SSH executable**.
+System SSH and WSL use their own OpenSSH configuration and agent. Leave **Username** or **Port** empty to let OpenSSH read it from its config; enter a value to override it. On Windows, choose the WSL distribution and, if needed, its Linux user and SSH executable. To use a specific OpenSSH installation by default, select **SSH on this computer** in **Settings → SSH → Settings** and open **Advanced settings → Custom SSH executable**. For a single host, choose **Always use SSH on this computer** and set **Advanced → Custom SSH executable** in its editor.
 
 ## Add and manage hosts
 
 Open **Settings → SSH → Hosts** to add, edit, duplicate, test, or delete a saved host. A host can have an address or alias, display name, username, port, connection method, tags, authentication choice, and advanced connection options. Hosts are available across profiles on the same computer. strIDEterm will prevent deleting a host that is currently used as a jump host by another saved entry.
+
+Select **+ Add host** and enter the host or SSH alias. For a custom port, expand **Advanced**. **Test connection** and **Save host** are at the bottom of the form. The back arrow beside the heading returns to the host list.
 
 You can preview aliases from your OpenSSH config and add selected aliases to the host book. This imports the alias names only; it does not copy `HostName`, `User`, `Port`, `IdentityFile`, or other config rules. OpenSSH reads those settings itself when you connect, so keep using the same OpenSSH environment that owns the config. Wildcard-only config entries are not saved as hosts.
 
@@ -27,6 +29,8 @@ To connect without saving details, choose **New Tab → SSH → Quick connect**.
 Built-in SSH supports private-key authentication, an SSH agent, an account password, and keyboard-interactive sign-in, including additional verification or MFA prompts. A private-key passphrase unlocks the key; it is separate from your remote account password. Passwords and verification responses are requested when needed rather than saved in a host entry.
 
 In **Settings → SSH → Keys**, you can generate Ed25519, ECDSA, or RSA private keys, or import a key from a file or pasted text. You can rename or delete managed keys and copy a key's public half. Built-in SSH uses keys you manage in strIDEterm; it does not automatically scan your computer's `.ssh` folder. System SSH and WSL use keys and agents configured for their respective OpenSSH installations.
+
+To create a key while adding a Built-in SSH host, set **Authentication** to **Key stored in strIDEterm** and select **Generate…**. Choose the key type, then select **Generate** at the bottom. The host editor reopens with the new key selected. Select **Save host** to keep the connection.
 
 For a Built-in SSH host, **Transfer public key…** can add a managed key to the remote account's `authorized_keys` file. It uploads the public key only, preserves existing entries, then checks that the selected key can sign in. You may be asked for the account password for this one-time operation; it is not saved. System SSH and WSL connections use your OpenSSH tools for installing a key.
 
@@ -45,8 +49,8 @@ On a first Built-in SSH connection, check the server's host-key fingerprint befo
 The host editor's **Advanced** options include:
 
 - **Tags** to organize and filter the host book.
-- **Keepalive** to send periodic traffic and help detect or prevent an idle connection from being dropped.
-- **Jump hosts** to connect through another saved SSH host before reaching the target. Select a host already in your host book.
+- **Keep connection alive (seconds)** to send periodic traffic and help detect or prevent an idle connection from being dropped.
+- **Jump hosts** to connect through another saved SSH host before reaching the target. Enter saved host IDs separated by commas. Aliases and display names are unsupported.
 - **Startup command** to run after sign-in. A command saved on an SSH tab takes precedence over the host command; leave it blank to use the host command or open a normal shell.
 - **Agent forwarding**, which lets remote programs request authentication through your local SSH agent. Enable it only on hosts you trust: anyone with access to that remote machine could use the forwarded agent while the connection is open.
 

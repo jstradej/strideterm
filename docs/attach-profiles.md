@@ -14,7 +14,7 @@ The computer that owns the profiles is the **host**. The computer that shows the
 
 ## Set up the host
 
-1. On the host, open **Remote Access** and select the **Desktops** tab.
+1. On the host, go to **Settings → Remote access** and choose **Open** next to **Desktops — hosting**. This opens the **Desktops** tab.
 2. Turn on **Let other strIDEterm desktops attach profiles of this one**. It is off by default and independent of browser sharing and the mobile relay, so it works while they are off.
 3. Keep the default **Port** or enter another and select **Apply**. If the port is taken, the panel says so; choose a different one.
 

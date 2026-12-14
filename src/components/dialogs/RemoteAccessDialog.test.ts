@@ -16,10 +16,14 @@ import MobileConnectionPanel from "./settings/MobileConnectionPanel.vue";
 import PeerHostingPanel from "../peers/PeerHostingPanel.vue";
 import { useNotificationStore } from "../../stores/notifications.js";
 
+const toDataURL = vi.hoisted(() => vi.fn(async () => "data:image/png;base64,qr"));
+vi.mock("qrcode", () => ({ default: { toDataURL } }));
+
 type MobileConnectionPanelProps = { visible?: boolean; initialView?: string };
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  toDataURL.mockClear();
 });
 
 describe("RemoteAccessDialog — browseCloudflared", () => {
@@ -122,6 +126,67 @@ describe("RemoteAccessDialog — network access (opt-in loopback bind)", () => {
     await lan!.trigger("click");
     return { wrapper, updateSettings };
   }
+
+  test("explains why there is no LAN QR code when sharing is off", async () => {
+    const { wrapper } = await openLan({}, { enabled: false });
+    expect(wrapper.get(".remote-access__hero").text()).toContain("Enable browser sharing");
+    expect(wrapper.get(".remote-access__stats").text()).toContain("server off");
+    expect(wrapper.find(".remote-qr-button").exists()).toBe(false);
+    expect(toDataURL).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  test("explains a port conflict and shows the QR code once the server starts on the new port", async () => {
+    const { wrapper } = await openLan();
+    const store = useAppStore();
+    const remoteAccess = {
+      ...store.payload!.remoteAccess,
+      enabled: false,
+      port: 43124,
+      error: "listen EADDRINUSE: address already in use 0.0.0.0:43124",
+    };
+    store.payload = { ...store.payload!, remoteAccess };
+    await flushPromises();
+    const hint = wrapper.get(".remote-access__hero").text();
+    expect(hint).toContain("Port 43124 is already in use");
+    expect(hint).toContain("STRIDETERM_REMOTE_PORT");
+    expect(wrapper.text()).not.toContain("EADDRINUSE");
+    expect(wrapper.find(".remote-qr-button").exists()).toBe(false);
+
+    store.payload = {
+      ...store.payload!,
+      remoteAccess: { ...remoteAccess, enabled: true, port: 43133, error: "", urls: ["http://192.168.1.50:43133/"] },
+    };
+    await flushPromises();
+    expect(wrapper.find(".remote-qr-button").exists()).toBe(true);
+    expect(wrapper.get<HTMLInputElement>(".remote-access__hero input").element.value).toContain("192.168.1.50:43133");
+    expect(wrapper.text()).not.toContain("already in use");
+    wrapper.unmount();
+  });
+
+  test("the LAN QR and its copy action use the displayed address even with a public URL configured", async () => {
+    const { wrapper } = await openLan({}, { customPublicUrl: "https://public.example.test" });
+    const store = useAppStore();
+    const copy = vi.spyOn(store, "copyText").mockResolvedValue(undefined);
+    const remoteAccess = { ...store.payload!.remoteAccess, urls: ["http://192.168.1.50:43123/"] };
+    store.payload = { ...store.payload!, remoteAccess };
+    await flushPromises();
+    const address = wrapper.get<HTMLInputElement>(".remote-access__hero input").element.value;
+    expect(address).toContain("192.168.1.50");
+    expect(toDataURL).toHaveBeenLastCalledWith(
+      address,
+      expect.objectContaining({
+        color: { dark: "#000000", light: "#ffffff" },
+      }),
+    );
+    await wrapper.get(".remote-qr-button").trigger("click");
+    expect(copy).toHaveBeenCalledWith(address);
+    store.payload = { ...store.payload!, remoteAccess: { ...remoteAccess, enabled: false } };
+    await flushPromises();
+    expect(wrapper.find(".remote-qr-button").exists()).toBe(false);
+    expect(wrapper.get(".remote-access__hero").text()).toContain("offline");
+    wrapper.unmount();
+  });
 
   test("is checked by default and says the traffic is not encrypted", async () => {
     const { wrapper } = await openLan();

@@ -65,7 +65,11 @@ export function useRemoteConnection() {
     return lanShareUrl.value;
   });
 
-  const serverStatus = computed(() => (runtimeRemote.value.error ? "offline" : "live"));
+  const serverStatus = computed(() => {
+    if (remoteConfig.value.paused) return "paused";
+    if (!remoteConfig.value.enabled) return "off";
+    return runtimeRemote.value.enabled && !runtimeRemote.value.error ? "live" : "offline";
+  });
   const tunnelDegraded = computed(() => tunnel.value.status === "degraded");
   const tunnelStatusLabel = computed(() =>
     tunnelDegraded.value ? "degraded" : tunnel.value.publicUrl ? "connected" : tunnel.value.status || "idle",

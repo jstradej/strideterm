@@ -7,6 +7,8 @@
 3. When the update is ready, choose **Restart and install**. If strIDEterm asks for confirmation, finish any work you want to keep running first. **Keep working** cancels the restart and leaves the update ready for later in the same session.
 4. Check **Settings → About** after the app reopens to see the installed version.
 
+To share your version when reporting an issue, use **Copy version details** next to the version number in **Settings → About**. In a remote session, this page shows the host version.
+
 ## Choose the update method for your installation
 
 In-app updates start with the first stable release that includes the updater for your package. Install that release once using the package for your platform. [GitHub Releases](https://github.com/jstradej/strideterm/releases/latest)

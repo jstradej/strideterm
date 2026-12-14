@@ -31,8 +31,21 @@ const terminal = {
   ],
 };
 const remoteTerminal = { id: "terminal", label: "Terminal", title: "Adjust text size in remote terminals." };
+const isolation = { id: "isolation", label: "Isolation", title: "Choose the default for agents in new workspaces." };
+const isolationWithRegistries = {
+  ...isolation,
+  title: "Workspace isolation and private package registries.",
+  children: [
+    { ...isolation, label: "Settings" },
+    {
+      id: "registry",
+      label: "Registries",
+      title: "Give isolated builds access to private Maven, npm, pip and Gradle registries.",
+    },
+  ],
+};
 const automations = { id: "automations", label: "Automations", title: "Control new runs across all profiles." };
-const about = { id: "about", label: "About", title: "Version, repository link, and update check." };
+const about = { id: "about", label: "About", title: "Version, updates and project resources." };
 const jira = {
   id: "jira",
   label: "Jira",
@@ -70,8 +83,7 @@ export function settingsGroups(api: Transport | undefined, mobileSession: boolea
     ];
 
   const agents: Section[] = [];
-  if (!api?.isRemote)
-    agents.push({ id: "isolation", label: "Isolation", title: "Choose the default for agents in new workspaces." });
+  if (!api?.isRemote) agents.push(api?.saveRegistryConnection ? isolationWithRegistries : isolation);
   agents.push(
     {
       id: "agents",
@@ -80,12 +92,6 @@ export function settingsGroups(api: Transport | undefined, mobileSession: boolea
     },
     ...automationPages,
   );
-  if (api?.saveRegistryConnection)
-    agents.push({
-      id: "registry",
-      label: "Registries",
-      title: "Give isolated builds access to private Maven, npm, pip and Gradle registries.",
-    });
 
   const access: Section[] = [ssh];
   if (api?.createMobilePairingInvitation || api?.getPeerHostState || api?.listRemoteSessions)

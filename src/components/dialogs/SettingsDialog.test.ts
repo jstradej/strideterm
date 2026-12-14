@@ -626,6 +626,37 @@ describe("SettingsDialog — isolateNewWorkspaces", () => {
   test("desktop: defaults to off", async () => {
     const wrapper = await mountDialog({}, { isRemote: false }, { initialTab: "isolation" });
     expect((wrapper.get(box).element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.find('[role="group"][aria-label="Isolation"]').exists()).toBe(false);
+  });
+
+  test("a registry credential opens its editor under Isolation", async () => {
+    const connection = {
+      id: "maven-1",
+      label: "Private Maven",
+      kind: "maven",
+      url: "https://registry.example.test/maven/",
+      mode: "mirror",
+      authKind: "basic",
+    };
+    const wrapper = await mountDialog(
+      { integrations: { registry: { connections: [connection] } } },
+      {
+        listCredentials: vi.fn(async () => ({ rows: [], encryptionAvailable: true })),
+        saveRegistryConnection: vi.fn(),
+      },
+      { initialTab: "credentials" },
+    );
+    wrapper.findComponent({ name: "SettingsCredentialsTab" }).vm.$emit("change", {
+      system: "registry",
+      ownerId: connection.id,
+    });
+    await flushPromises();
+    expect(wrapper.get('[aria-expanded="true"].settings-tab-btn').text()).toBe("Isolation");
+    expect(wrapper.get('[aria-current="page"]').text()).toBe("Registries");
+    expect(wrapper.get<HTMLInputElement>('[data-testid="registry-label"]').element.value).toBe(connection.label);
+    expect(wrapper.find(box).exists()).toBe(false);
+    expect(wrapper.find(".settings-save-status").exists()).toBe(false);
+    wrapper.unmount();
   });
 
   test("remote: no checkbox, and a save never carries the key", async () => {

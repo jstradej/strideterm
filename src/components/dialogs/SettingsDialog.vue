@@ -82,7 +82,14 @@
             :api="api"
           />
           <SettingsNotificationsTab v-else-if="activeTab === 'notifications'" />
-          <SettingsIsolationTab v-else-if="activeTab === 'isolation'" />
+          <SettingsIsolationTab v-else-if="activePage === 'isolation'" />
+          <div v-else-if="activePage === 'registry'" class="settings-tab-content">
+            <SettingsRegistryTab
+              ref="sectionEditor"
+              :edit-connection-id="credentialTarget?.ownerId"
+              :connections="liveSettings.integrations?.registry?.connections"
+            />
+          </div>
           <SettingsAgentHooksTab v-else-if="activeTab === 'agents'" :api="api" :hook-settings="hookSettings" />
           <SettingsDiagnosticsTab v-else-if="activeTab === 'diagnostics'" :hook-settings="hookSettings" />
           <div v-else-if="activeTab === 'automations'" class="settings-fields">
@@ -132,13 +139,6 @@
           <div v-else-if="activePage === 'jira-attachments'" class="settings-tab-content">
             <SettingsJiraAgentAttachments :value="liveSettings.integrations?.jira?.agentAttachments" />
           </div>
-          <div v-else-if="activeTab === 'registry'" class="settings-tab-content">
-            <SettingsRegistryTab
-              ref="sectionEditor"
-              :edit-connection-id="credentialTarget?.ownerId"
-              :connections="liveSettings.integrations?.registry?.connections"
-            />
-          </div>
           <div v-else-if="activeTab === 'credentials'" class="settings-tab-content">
             <SettingsCredentialsTab @change="changeCredential" />
           </div>
@@ -164,6 +164,8 @@
             <SettingsAboutTab
               :api="api"
               :app-version="appVersion"
+              :platform="app.payload?.meta?.platform"
+              :distribution="distribution"
               :repository-url="repositoryUrl"
               :checking-update="checkingUpdate"
               :can-check-updates="canCheckForUpdates"
