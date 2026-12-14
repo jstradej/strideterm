@@ -172,6 +172,123 @@ describe("JiraHeaderSearch", () => {
     });
   });
 
+  it("searches Gitea issues from the provider selector and opens details for development", async () => {
+    const giteaRequest = vi.fn(async (request: AnyApi) => {
+      if (request.operation === "repositories") return { repositories: [{ fullName: "acme/widgets" }] };
+      if (request.operation === "issues")
+        return {
+          items: [
+            {
+              id: 8,
+              number: 42,
+              title: "Build the new dashboard",
+              body: "Issue body",
+              state: "open",
+              user: { login: "alice" },
+              labels: [],
+              repositoryName: "acme/widgets",
+              html_url: "https://gitea.example/acme/widgets/issues/42",
+            },
+          ],
+          partial: false,
+        };
+      if (request.operation === "issue")
+        return {
+          issue: {
+            id: 8,
+            number: 42,
+            title: "Build the new dashboard",
+            body: "Issue body",
+            state: "open",
+            user: { login: "alice" },
+            labels: [],
+          },
+        };
+      throw new Error(`Unexpected Gitea operation: ${request.operation}`);
+    });
+    const giteaConnection = {
+      id: "gt-1",
+      label: "Gitea test",
+      hostUrl: "https://gitea.example",
+      profileId: "default",
+      enabled: true,
+      repositoryFilters: [],
+    };
+    const { store, wrapper } = setup({
+      listJiraConnections: vi.fn().mockResolvedValue([connection("jira-1", "Jira one")]),
+      searchJiraIssues: vi.fn().mockResolvedValue({ issues: [] }),
+      giteaRequest,
+    });
+    vi.spyOn(store, "giteaRequest").mockImplementation(giteaRequest);
+    store.payload = {
+      ...store.payload,
+      appState: {
+        ...store.payload!.appState,
+        settings: { integrations: { gitea: { enabled: true, connections: [giteaConnection] } } },
+      },
+      gitea: { connections: [giteaConnection] },
+    } as AnyApi;
+    const startDevelopment = vi.spyOn(store, "openGiteaIssueDevelopment").mockImplementation(() => undefined);
+    await flushPromises();
+    await wrapper.find("input").trigger("focus");
+    await flushPromises();
+    const source = document.querySelector<HTMLButtonElement>('button[aria-label="Issue source"]');
+    expect(source).not.toBeNull();
+    source!.click();
+    await flushPromises();
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (entry) => entry.textContent?.trim() === "Gitea",
+    );
+    expect(option).toBeDefined();
+    option!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await flushPromises();
+    expect(document.querySelector('button[aria-label="Gitea connection"]')?.textContent).toContain("Gitea test");
+    expect(giteaRequest.mock.calls.map(([request]) => request.operation)).toContain("repositories");
+    const input = wrapper.get<HTMLInputElement>('input[aria-label="Search Gitea"]');
+    await input.setValue("dashboard");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(giteaRequest).toHaveBeenCalledWith({
+      operation: "issues",
+      connectionId: "gt-1",
+      query: "dashboard",
+      state: "all",
+    });
+    expect(document.body.textContent).toContain("Build the new dashboard");
+    document.querySelector<HTMLButtonElement>('button[aria-label="Gitea search repository"]')!.click();
+    await flushPromises();
+    const repositoryOption = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (entry) => entry.textContent?.trim() === "acme/widgets",
+    );
+    expect(repositoryOption).toBeDefined();
+    repositoryOption!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await flushPromises();
+    await input.setValue("dashboard local");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(giteaRequest).toHaveBeenCalledWith({
+      operation: "issues",
+      connectionId: "gt-1",
+      repository: "acme/widgets",
+      query: "dashboard local",
+      state: "all",
+    });
+    document.querySelector<HTMLButtonElement>(".gitea-header-search__result")!.click();
+    await flushPromises();
+    expect(document.body.textContent).toContain("Issue body");
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .find((button) => button.textContent?.trim() === "Start development")!
+      .click();
+    await flushPromises();
+    expect(startDevelopment).toHaveBeenCalledWith({
+      connectionId: "gt-1",
+      repository: "acme/widgets",
+      number: 42,
+      title: "Build the new dashboard",
+      url: "https://gitea.example/acme/widgets/issues/42",
+    });
+  });
+
   it("keeps the result screen with Start development when an attachment of the new issue failed", async () => {
     const repository = "acme/widgets";
     const issue = createdIssue(repository);

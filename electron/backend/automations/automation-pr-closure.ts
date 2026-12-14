@@ -1,3 +1,4 @@
+import { parseGiteaPullRequestKey } from "../../shared/gitea-host.js";
 import type { AutomationEvent } from "../../shared/automation-events.js";
 import { assertNever, isReviewProviderId, type ReviewProviderId } from "../../shared/review-providers.js";
 
@@ -12,6 +13,7 @@ export interface AutomationPrReference {
   projectName: string;
   projectId: string;
   pullRequestNumber: number;
+  providerResourceId?: number;
   title: string;
   webUrl: string;
   headSha: string;
@@ -53,6 +55,7 @@ export function parseAutomationPrReference(value: unknown): AutomationPrReferenc
     project: { name: ref.projectName, id: ref.projectId },
     pullRequest: {
       number: ref.pullRequestNumber,
+      restId: ref.providerResourceId,
       title: ref.title,
       webUrl: ref.webUrl,
       headSha: ref.headSha,
@@ -72,6 +75,7 @@ export function automationPrReference(
     | {
         id?: string | number;
         number?: number;
+        restId?: number;
         title?: string;
         webUrl?: string;
         headSha?: string;
@@ -99,6 +103,21 @@ export function automationPrReference(
   )
     return null;
   switch (source) {
+    case "gitea": {
+      const parsed = parseGiteaPullRequestKey(prKey);
+      if (
+        !parsed ||
+        parsed.connectionId !== connectionId ||
+        parsed.number !== pullRequestNumber ||
+        parsed.repository !== repositoryName.toLowerCase() ||
+        !/^\d+$/u.test(String(repository?.id || "")) ||
+        typeof pr.restId !== "number" ||
+        !Number.isSafeInteger(pr.restId) ||
+        pr.restId < 1
+      )
+        return null;
+      break;
+    }
     case "github":
       if (!repositoryName.includes("/")) return null;
       break;
@@ -126,6 +145,7 @@ export function automationPrReference(
     projectName: String(project?.name || ""),
     projectId: String(project?.id || ""),
     pullRequestNumber,
+    ...(source === "gitea" && { providerResourceId: pr.restId }),
     title: String(pr.title || ""),
     webUrl: String(pr.webUrl || ""),
     headSha: String(pr.headSha || pr.sourceCommitId || ""),

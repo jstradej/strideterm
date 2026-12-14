@@ -102,6 +102,7 @@ export interface InternalTaskCreate {
   /** Runtime-only GitHub tools opt-in inherited from an automation parent. */
   githubMcpEnabled?: boolean;
   gitlabMcpEnabled?: boolean;
+  giteaMcpEnabled?: boolean;
   automationParent?: { id: string; profileId: string; cwd: string; updatedAt: string };
   /** Runs once TASK.md is on disk and before the workspace is saved (e.g. source snapshots). */
   afterFilesWritten?: (workspace: { cwd: string; task: { taskId: string } }) => Promise<void>;
@@ -201,6 +202,7 @@ function jiraPreviewRepoName(provider: JiraPreviewRepoProvider, repo: JiraPrevie
       return String(repo.name);
     case "github":
       return `${repo.owner}/${repo.name}`;
+    case "gitea":
     case "gitlab":
       return String(repo.fullName ?? "");
     default:
@@ -213,6 +215,7 @@ const JIRA_PREVIEW_REPO_NAME_MISMATCH: Record<JiraPreviewRepoProvider, string> =
   azure: "Selected repository changed.",
   github: "Selected repository is no longer available.",
   gitlab: "Selected repository changed.",
+  gitea: "Selected repository changed.",
 };
 
 interface JiraPreviewRepository {
@@ -284,6 +287,14 @@ interface JiraTaskPreviewRuntime {
     connectionId: string;
     search?: string;
   }): Promise<{ repositories?: JiraPreviewRepository[] }>;
+  giteaQuickFixListRepos(
+    input: { connectionId: string; search?: string },
+    profileId: string,
+  ): Promise<{ repositories?: JiraPreviewRepository[] }>;
+  giteaQuickFixListBranches(
+    input: { connectionId: string; repository: string },
+    profileId: string,
+  ): Promise<{ branches?: JiraPreviewBranches[] }>;
   gitlabQuickFixListBranches(input: {
     connectionId: string;
     projectId: string;
@@ -310,6 +321,7 @@ function jiraRepoIdentityOptions(
     case "azure":
     case "github":
       return undefined;
+    case "gitea":
     case "gitlab":
       return gitlabIdentityOptions(connection);
     default:
@@ -320,11 +332,16 @@ function jiraRepoIdentityOptions(
 async function listJiraPreviewRepos(
   runtime: JiraTaskPreviewRuntime,
   provider: JiraPreviewRepoProvider,
-  input: { connectionId: string; projectId?: string; repoName?: string },
+  input: { connectionId: string; profileId: string; projectId?: string; repoName?: string },
 ): Promise<{ repositories?: JiraPreviewRepository[] }> {
   switch (provider) {
     case "github":
       return runtime.githubQuickFixListRepos({ connectionId: input.connectionId });
+    case "gitea":
+      return runtime.giteaQuickFixListRepos(
+        { connectionId: input.connectionId, search: input.repoName },
+        input.profileId,
+      );
     case "gitlab":
       return runtime.gitlabQuickFixListRepos({ connectionId: input.connectionId, search: input.repoName });
     case "azure":
@@ -335,7 +352,7 @@ async function listJiraPreviewRepos(
 async function listJiraPreviewBranches(
   runtime: JiraTaskPreviewRuntime,
   provider: JiraPreviewRepoProvider,
-  input: { connectionId: string; projectId?: string },
+  input: { connectionId: string; profileId: string; projectId?: string },
   repo: JiraPreviewRepository,
 ): Promise<{ branches?: JiraPreviewBranches[] }> {
   switch (provider) {
@@ -345,6 +362,11 @@ async function listJiraPreviewBranches(
         owner: repo.owner,
         repo: repo.name,
       });
+    case "gitea":
+      return runtime.giteaQuickFixListBranches(
+        { connectionId: input.connectionId, repository: String(repo.fullName) },
+        input.profileId,
+      );
     case "gitlab":
       return runtime.gitlabQuickFixListBranches({ connectionId: input.connectionId, projectId: String(repo.id) });
     case "azure":
@@ -1027,6 +1049,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       if (!providerConnection) throw new Error("Repository connection is missing or belongs to another profile.");
       const reposResponse = await listJiraPreviewRepos(this as unknown as JiraTaskPreviewRuntime, provider, {
         connectionId: input.repo.connectionId,
+        profileId,
         projectId: input.repo.projectId,
         repoName: input.repo.repoName,
       });
@@ -1052,7 +1075,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       const branchPayload = await listJiraPreviewBranches(
         this as unknown as JiraTaskPreviewRuntime,
         provider,
-        { connectionId: input.repo.connectionId, projectId: input.repo.projectId },
+        { connectionId: input.repo.connectionId, projectId: input.repo.projectId, profileId },
         repo,
       );
       const branches = branchPayload?.branches || [];
@@ -1305,6 +1328,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
             expectedRepo.provider,
             {
               connectionId: expectedRepo.connectionId,
+              profileId: callerProfileId,
               projectId: expectedRepo.projectId,
               repoName: expectedRepo.repoName,
             },
@@ -1315,7 +1339,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
           const freshBranches = await listJiraPreviewBranches(
             this as unknown as JiraTaskPreviewRuntime,
             expectedRepo.provider,
-            { connectionId: expectedRepo.connectionId, projectId: expectedRepo.projectId },
+            { connectionId: expectedRepo.connectionId, projectId: expectedRepo.projectId, profileId: callerProfileId },
             repo,
           );
           const freshBranchNames = (freshBranches?.branches || []).map((item) =>
@@ -1476,6 +1500,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
           jiraMcpEnabled:
             internal?.jiraMcpEnabled === true ||
             (config.jiraMcpEnabled === true && Boolean(windowId) && !parseRemoteViewerId(windowId)),
+          giteaMcpEnabled: internal?.giteaMcpEnabled === true,
           githubMcpEnabled:
             internal?.githubMcpEnabled === true ||
             (config.githubMcpEnabled === true && Boolean(windowId) && !parseRemoteViewerId(windowId)),

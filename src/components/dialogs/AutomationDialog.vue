@@ -263,7 +263,7 @@
                 >Subject cooldown (minutes)
                 <HelpTooltip
                   label="Subject cooldown help"
-                  text="Minimum time from a run's start before another event for the same PR, GitHub issue or Jira issue is accepted. Zero removes this extra delay. Events for that subject are still skipped during its run and for one polling interval afterward, including changes made by someone else." /></span
+                  text="Minimum time from a run's start before another event for the same pull request or issue is accepted. Zero removes this extra delay. Events for that subject are still skipped during its run and for one polling interval afterward, including changes made by someone else." /></span
               ><input v-model.number="cooldown" aria-label="Subject cooldown (minutes)" type="number" min="0" required
             /></label>
           </template>
@@ -380,7 +380,7 @@
               Agent tools
               <HelpTooltip
                 label="Automation tools help"
-                text="Jira, GitHub and SSH tools must also be enabled in the parent workspace. Turning them off in the parent revokes automation access. Worker + Judge can inherit Jira and GitHub tools; PR review agents receive review tools only. GitHub tools can write to GitHub without asking."
+                text="Jira, GitHub, Gitea and SSH tools must also be enabled in the parent workspace. Turning them off in the parent revokes automation access. Worker + Judge can inherit Jira, GitHub and Gitea tools; PR review agents receive review tools only. GitHub and Gitea tools can write to their connected instances."
               />
             </legend>
             <label
@@ -509,6 +509,7 @@ import {
   isIssueRepositoryForSource,
 } from "../../../electron/shared/automation-events.js";
 import { matchesGitLabProjectFilters } from "../../../electron/shared/gitlab-host.js";
+import { giteaRepositoryInScope } from "../../../electron/shared/gitea-host.js";
 import { scheduleTriggerSchema, type ScheduleTrigger } from "../../../electron/shared/automation.js";
 import type { WorkspaceState } from "../../../electron/shared/types/state.js";
 import { EFFORT_LEVELS, PROVIDER_CHOICES } from "../../../electron/shared/agent-provider-catalog.js";
@@ -523,7 +524,7 @@ Event-triggered runs receive EVENT.json: a JSON array of the events grouped into
 
 Every event: id, detectedAt, source, kind, profileId, connectionId.
 Pull requests (pr): prKey, repositoryName, pullRequestNumber, title, webUrl, headSha, role, draft, and targetBranch when available.
-Repository issues (issue): host, repositoryName, number, title, webUrl, labels, state, and actor, label (issue labelled) or assignee (issue assigned) when known. Read the issue description with github_get_issue or gitlab_get_issue.
+Repository issues (issue): host, repositoryName, number, title, webUrl, labels, state, and actor, label (issue labelled) or assignee (issue assigned) when known. Read the issue description with github_get_issue, gitea_get_issue or gitlab_get_issue.
 Jira (jira): issueId, issueKey, queryId. A changed event does not identify the changed field.
 Checks (check), when present: checkId, name, result.
 
@@ -591,12 +592,14 @@ const sourceOptions = [
   { value: "github", label: "GitHub" },
   { value: "azure-devops", label: "Azure DevOps" },
   { value: "gitlab", label: "GitLab" },
+  { value: "gitea", label: "Gitea" },
   { value: "jira", label: "Jira" },
 ];
 const observerLabels: Record<AutomationEventSource, string> = {
   github: "Observer (assigned, watched, followed)",
   "azure-devops": "Observer",
   gitlab: "Observer (followed)",
+  gitea: "Observer",
   jira: "Observer",
 };
 const roleOptions = computed(() => [
@@ -690,12 +693,19 @@ const unreadableRepositories = computed(() => {
       (repository) => !connections.some((item) => matchesGitLabProjectFilters(repository, item.projectFilters)),
     );
   }
+  if (source.value === "gitea") {
+    const connections = integrations?.gitea?.enabled ? integrations.gitea.connections.filter(available) : [];
+    return paths.filter(
+      (repository) => !connections.some((item) => giteaRepositoryInScope(repository, item.repositoryFilters)),
+    );
+  }
   const connections = (integrations?.github?.connections ?? []).filter(available);
   return paths.filter((repository) => !connections.some((item) => githubConnectionAllowsRepository(item, repository)));
 });
 const followedRoleHint = computed(() => {
   if (issueMode.value || role.value === "observer" || role.value === "any") return "";
   switch (source.value) {
+    case "gitea":
     case "github":
       if (kinds.value.includes("pr-checks-passed"))
         return "Checks passed comes from pull requests you follow. Set Role to Observer or Any role, otherwise this trigger never fires.";
@@ -798,12 +808,18 @@ const isolated = ref(props.workspace?.sandboxEnabled === true || props.parent.sa
 const jiraEnabled = ref(
   props.workspace ? props.workspace.jiraMcpEnabled === true : props.parent.jiraMcpEnabled === true,
 );
-const repositoryTools = [
-  { id: "github", name: "GitHub", flag: "githubMcpEnabled" },
-  { id: "gitlab", name: "GitLab", flag: "gitlabMcpEnabled" },
-] as const;
+const repositoryTools = computed(() =>
+  (
+    [
+      { id: "github", name: "GitHub", flag: "githubMcpEnabled" },
+      { id: "gitea", name: "Gitea", flag: "giteaMcpEnabled" },
+      { id: "gitlab", name: "GitLab", flag: "gitlabMcpEnabled" },
+    ] as const
+  ).filter((option) => option.id !== "gitea" || !app.isRemoteTransport),
+);
 const repositoryToolsEnabled = ref({
   github: props.workspace?.githubMcpEnabled === true,
+  gitea: props.workspace?.giteaMcpEnabled === true,
   gitlab: props.workspace?.gitlabMcpEnabled === true,
 });
 const sshEnabled = ref(props.workspace ? props.workspace.sshMcpEnabled === true : props.parent.sshMcpEnabled === true);
@@ -978,6 +994,7 @@ async function submit(testRun = false) {
       isolated: isolated.value,
       jiraMcpEnabled: jiraEnabled.value,
       githubMcpEnabled: repositoryToolsEnabled.value.github,
+      ...(!app.isRemoteTransport && { giteaMcpEnabled: repositoryToolsEnabled.value.gitea }),
       gitlabMcpEnabled: repositoryToolsEnabled.value.gitlab,
       sshMcpEnabled: sshEnabled.value,
       ...(testRun ? { testRun: true } : {}),

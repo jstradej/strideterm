@@ -46,7 +46,7 @@ When a comment is posted with a technical account, strIDEterm can add a line suc
 
 ## Start development
 
-Select **Start development** on an issue. You need an Azure DevOps, GitHub or GitLab connection in the same profile as the Jira connection for the repository.
+Select **Start development** on an issue. You need an Azure DevOps, GitHub, GitLab or [Gitea connection](gitea-pr-review.md#connect-gitea) for the repository in the same profile as the Jira connection.
 
 1. Pick the connection, repository and base branch. Azure DevOps also needs a **Project**. The new branch name is suggested from the issue key and summary; change it freely. A repository with no branches yet offers **First branch** instead; the workspace starts its first commit there, and the **Pull request** tab publishes it rather than creating a pull request.
 2. Choose an **Agent**, optionally a **Model** and **Effort**, or **No agent** to only prepare the branch (the button then reads **Create branch**).
@@ -80,4 +80,4 @@ Nothing else is refreshed on a timer. The inbox loads saved data first and refre
 
 ## Remote and mobile access
 
-From a remote browser or a paired phone you can browse issues and boards in an existing Jira inbox of the profile that session belongs to, comment, change status, assign and log work (each change is previewed and confirmed first, as on the desktop), and use **Start development**. It needs a Jira connection and an Azure DevOps, GitHub or GitLab connection in that profile, and the setup continues on the desktop after you close the dialog. A phone cannot create the Jira inbox: if the profile has none, create it on the desktop first. Adding connections, attachments (upload and save), linking workspaces and enabling Jira tools for agents are available only in the desktop app.
+From a remote browser or a paired phone you can browse issues and boards in an existing Jira inbox of the profile that session belongs to, comment, change status, assign and log work (each change is previewed and confirmed first, as on the desktop), and use **Start development**. It needs a Jira connection and an Azure DevOps, GitHub, GitLab or Gitea connection in that profile, and the setup continues on the desktop after you close the dialog. A phone cannot create the Jira inbox: if the profile has none, create it on the desktop first. Adding connections, attachments (upload and save), linking workspaces and enabling Jira tools for agents are available only in the desktop app.

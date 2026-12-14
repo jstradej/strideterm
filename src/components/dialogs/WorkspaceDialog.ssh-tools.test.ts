@@ -44,6 +44,7 @@ describe("WorkspaceDialog SSH tools option", () => {
       "jira-mcp-checkbox",
       "github-mcp-checkbox",
       "gitlab-mcp-checkbox",
+      "gitea-mcp-checkbox",
     ]);
     expect((wrapper.get(checkbox).element as HTMLInputElement).checked).toBe(false);
     await wrapper.get("input").setValue("Name");

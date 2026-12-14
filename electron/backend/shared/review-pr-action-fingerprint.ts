@@ -18,6 +18,7 @@ export function reviewPrActionSnapshotFingerprint(snapshot: ReviewPrActionSnapsh
     number: snapshot.number,
     githubNodeId: snapshot.githubNodeId,
     githubRestId: snapshot.githubRestId,
+    providerResourceId: snapshot.providerResourceId,
     url: snapshot.url,
     title: snapshot.title,
     state: snapshot.state,

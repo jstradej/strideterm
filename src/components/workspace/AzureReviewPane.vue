@@ -417,10 +417,27 @@
           :jira-routes="jiraIssueRoutes.routes.value"
           @new-comment="openAzureComment"
         >
-          <template v-if="isGitHub && githubPrActionsAvailable" #provider-actions>
+          <template v-if="(isGitHub || isGitea) && githubPrActionsAvailable" #provider-actions>
+            <div v-if="isGitea && pullRequest.state === 'open'" class="docker-card__actions">
+              <button type="button" class="button button--ghost" @click="giteaDecision('COMMENT')">
+                Submit review
+              </button>
+              <button
+                v-if="detail.role !== 'author'"
+                type="button"
+                class="button button--ghost"
+                @click="giteaDecision('REQUEST_CHANGES')"
+              >
+                Request changes
+              </button>
+              <button type="button" class="button button--ghost" @click="giteaReviewer">Request review</button>
+              <button type="button" class="button button--ghost" @click="giteaFollow(detail?.followed !== true)">
+                {{ detail?.followed ? "Unsubscribe" : "Subscribe" }}
+              </button>
+            </div>
             <div
               class="docker-card__actions docker-card__actions--end github-pr-actions"
-              aria-label="GitHub pull request actions"
+              :aria-label="`${providerLabel} pull request actions`"
             >
               <button
                 type="button"
@@ -433,7 +450,7 @@
               <CustomSelect
                 v-if="showGitHubMergeMethods"
                 v-model="githubMergeMethod"
-                aria-label="GitHub merge method"
+                :aria-label="`${providerLabel} merge method`"
                 :options="githubMergeMethodOptions"
                 :disabled="githubPrActionBusy"
               />
@@ -886,6 +903,13 @@
           @prepare-fix-context="previewGitHubCheckContext"
         />
 
+        <GiteaActionsPanel
+          v-else-if="activeTab === 'gitea-actions' && detail?.repository?.fullName"
+          :connection-id="String(detail.connectionId || '')"
+          :repository="detail.repository.fullName"
+          :head-sha="pullRequest.headSha"
+        />
+
         <!-- Agent panel -->
         <ReviewAgentTab
           v-else-if="activeTab === 'agent'"
@@ -902,6 +926,7 @@
 </template>
 
 <script setup lang="ts">
+import GiteaActionsPanel from "./gitea/GiteaActionsPanel.vue";
 import { gitHubWorkItemOrigin, githubWorkItemRepository } from "../../../electron/shared/github-work-item.js";
 import { computed, ref, inject, watch, onMounted, onUnmounted, nextTick } from "vue";
 import { Splitpanes, Pane } from "splitpanes";
@@ -1022,6 +1047,7 @@ const prIdPrefix = computed(() => providerInfo.value?.prIdPrefix ?? "#");
 
 const isGitHub = computed(() => reviewProvider.value === "github");
 const isGitLab = computed(() => reviewProvider.value === "gitlab");
+const isGitea = computed(() => reviewProvider.value === "gitea");
 const githubReviewAccount = computed(() => {
   if (!isGitHub.value) return undefined;
   const connectionId = workspace.value?.review?.connectionId;
@@ -1130,7 +1156,7 @@ watch(
 
 async function prepareGitHubPrAction(action?: ReviewPrAction): Promise<void> {
   const request = appStore.getApi()?.prepareReviewPrAction;
-  if (!request || !isGitHub.value || !prKey.value || githubPrActionBusy.value) return;
+  if (!request || (!isGitHub.value && !isGitea.value) || !prKey.value || githubPrActionBusy.value) return;
   const generation = ++githubPrActionRequestGeneration;
   githubPrActionBusy.value = true;
   githubPrActionError.value = "";
@@ -1159,7 +1185,7 @@ async function prepareGitHubPrAction(action?: ReviewPrAction): Promise<void> {
     }
   } catch (error) {
     if (generation !== githubPrActionRequestGeneration) return;
-    githubPrActionError.value = error instanceof Error ? error.message : "Could not load GitHub pull request actions.";
+    githubPrActionError.value = error instanceof Error ? error.message : "Could not load pull request actions.";
     githubPrActions.value = undefined;
   } finally {
     if (generation === githubPrActionRequestGeneration) githubPrActionBusy.value = false;
@@ -1270,6 +1296,20 @@ const PANE_SHAPES: Record<ReviewProviderId, PaneShape> = {
       return { status, conflicts: status === "dirty", blocked: false, readiness: null };
     },
     inlineComments: "never",
+    repoFullName: true,
+    gitlabTools: false,
+  },
+  gitea: {
+    normalizeDetail: (raw) => raw,
+    normalizePullRequest: (pr) => ({ ...pr, id: pr.number || pr.id, isDraft: pr.draft === true }),
+    normalizeChecks: (raw) => raw,
+    serverMerge: (pr) => ({
+      status: pr.mergeable === false && !pr.draft ? "Merge is currently unavailable" : "",
+      conflicts: false,
+      blocked: false,
+      readiness: null,
+    }),
+    inlineComments: "always",
     repoFullName: true,
     gitlabTools: false,
   },
@@ -1413,6 +1453,10 @@ function providerActions(): { refresh: () => Promise<unknown>; markSeen: (prKey:
     github: {
       refresh: () => appStore.refreshGitHub(),
       markSeen: (key) => Promise.resolve(appStore.markGitHubPrSeen(key)),
+    },
+    gitea: {
+      refresh: () => appStore.giteaRequest({ operation: "pull", prKey: prKey.value }),
+      markSeen: (key) => appStore.markGiteaPrSeen(key),
     },
     gitlab: {
       refresh: () => appStore.refreshGitLab(),
@@ -1686,6 +1730,20 @@ type ReviewThread = {
 };
 
 const checkpointKey = computed(() => {
+  if (isGitea.value) {
+    const identity = detail.value?.giteaRevision;
+    const connectionId = detail.value?.connectionId;
+    const repositoryId = detail.value?.repository?.id;
+    const profileId = workspace.value?.profileId || "default";
+    if (!identity || !connectionId || !repositoryId || detail.value?.profileId !== profileId) return undefined;
+    return `strideterm-gitea-review-checkpoint-v1:${JSON.stringify([
+      profileId,
+      detail.value.hostUrl,
+      connectionId,
+      repositoryId,
+      identity.pullRequestId,
+    ])}`;
+  }
   const connectionId = String(detail.value?.connectionId || workspace.value?.review?.connectionId || "");
   const profileId = String(workspace.value?.profileId || "default");
   if (isGitHub.value) {
@@ -1810,15 +1868,24 @@ watch(
 );
 
 const currentCheckpoint = computed(() => {
-  if (!checkpointKey.value) return undefined;
-  if (isGitHub.value) {
-    if (detail.value?.githubCheckpointComplete !== true) return undefined;
+  if (isGitHub.value || isGitea.value) {
+    const current = detail.value;
+    if (!checkpointKey.value || !current) return undefined;
+    const revision = isGitea.value
+      ? current.giteaCheckpointComplete &&
+        current.giteaRevision && {
+          ...current.giteaRevision,
+          mergeBaseSha: current.pullRequest?.mergeBaseSha,
+        }
+      : current.githubCheckpointComplete && current.githubDiffRevision;
+    if (!revision) return undefined;
     return makeReviewCheckpoint(
-      detail.value.githubDiffRevision,
-      detail.value.changedFiles as ReviewCheckpointFile[],
+      revision,
+      current.changedFiles as ReviewCheckpointFile[],
       checkpointThreads.value.map(({ id, stamp }) => ({ id, stamp })),
     );
   }
+  if (!checkpointKey.value) return undefined;
   const refs = detail.value?.diffRefs;
   if (
     !isGitLab.value ||
@@ -1873,6 +1940,7 @@ function saveSelectedCheckpointFile() {
 }
 
 const checkpointHistoryRequest = computed(() => {
+  if (isGitea.value) return undefined;
   const saved = savedCheckpoint.value;
   const current = currentCheckpoint.value;
   if (!saved || !current || saved.headSha === current.headSha || saved.baseSha !== current.baseSha) return undefined;
@@ -1963,6 +2031,12 @@ const checkpointHistoryState = computed(() => {
     return "merge-base-changed";
   }
   if (saved.headSha === current.headSha) return "verified";
+  if (isGitea.value) {
+    // The pinned current PR's commit list can prove ancestry if it still contains the reviewed head.
+    return detail.value?.commits?.some((commit: { id: string }) => commit.id === saved.headSha)
+      ? "verified"
+      : "unavailable";
+  }
   const history = checkpointHistory.value;
   if (!history || history.key !== checkpointHistoryKey.value) return "unavailable";
   if (history.state === "verified" && saved.mergeBaseSha && history.mergeBaseSha !== saved.mergeBaseSha) {
@@ -1988,6 +2062,7 @@ function checkpointHistoryCheckingText(): string {
 }
 
 function checkpointHistoryUnavailableText(): string {
+  if (isGitea.value) return "Gitea revision history could not be verified. All files are visible.";
   if (isGitLab.value) return "GitLab revision continuity could not be verified. All files are visible.";
   return "GitHub revision history could not be verified. All files are visible.";
 }
@@ -2020,7 +2095,10 @@ const checkpointComparison = computed(() => {
   for (const file of (detail.value?.changedFiles ?? []) as ReviewCheckpointFile[]) {
     if (file.previousPath && attention.has(file.previousPath)) attention.add(file.path);
   }
-  if (detail.value?.githubThreadsPartial === true || (isGitLab.value && detail.value?.threadsPartial === true)) {
+  if (
+    detail.value?.githubThreadsPartial === true ||
+    ((isGitLab.value || isGitea.value) && detail.value?.threadsPartial === true)
+  ) {
     for (const file of currentCheckpoint.value.files) attention.add(file.path);
   }
   return compareReviewCheckpoint(
@@ -2547,6 +2625,7 @@ const checksTabLabels: Record<ReviewProviderId, string> = {
   "azure-devops": "Pipelines",
   github: "Checks",
   gitlab: "Pipelines",
+  gitea: "Checks",
 };
 // The revision the GitHub checks tab pins its detail reads to; the other providers pin nothing.
 const githubChecksExpectations = computed(() => {
@@ -2576,6 +2655,7 @@ const reviewTabs = computed(() => [
     count: (checks.value.failedCount || 0) + (checks.value.pendingCount || 0) || null,
     alert: (checks.value.failedCount || 0) > 0,
   },
+  ...(isGitea.value ? [{ id: "gitea-actions", label: "Actions", count: null, alert: false }] : []),
   { id: "agent", label: "Agent", count: null, alert: false },
 ]);
 
@@ -3401,6 +3481,50 @@ function stripRef(ref: unknown) {
 function openBrowser() {
   const url = pullRequest.value.webUrl || pullRequest.value.url || "";
   if (url) openExternal(url);
+}
+
+async function giteaFollow(follow: boolean) {
+  await notifications.runWithToast("Could not update the Gitea subscription", () =>
+    appStore.giteaRequest({ operation: "follow", prKey: prKey.value, follow }),
+  );
+}
+
+function giteaDecision(event: "COMMENT" | "REQUEST_CHANGES") {
+  const title = event === "COMMENT" ? "Submit Gitea review" : "Request changes on Gitea";
+  const request = {
+    operation: "review" as const,
+    prKey: prKey.value,
+    event,
+    headSha: String(pullRequest.value.headSha || ""),
+  };
+  appStore.openDialog("TextAreaDialog", {
+    title,
+    label: "Review comment",
+    submitLabel: title,
+    onCancel: () => appStore.closeDialog(),
+    onSubmit: async (body: string) => {
+      const completed = await notifications.runWithToast("Could not submit the Gitea review", () =>
+        appStore.giteaRequest({ ...request, body }),
+      );
+      if (completed) appStore.closeDialog();
+    },
+  });
+}
+
+function giteaReviewer() {
+  const key = prKey.value;
+  appStore.openDialog("TextAreaDialog", {
+    title: "Request Gitea review",
+    label: "Reviewer username",
+    submitLabel: "Request review",
+    onCancel: () => appStore.closeDialog(),
+    onSubmit: async (login: string) => {
+      const completed = await notifications.runWithToast("Could not request the Gitea review", () =>
+        appStore.giteaRequest({ operation: "request-review", prKey: key, login: login.trim() }),
+      );
+      if (completed) appStore.closeDialog();
+    },
+  });
 }
 
 function openAzureComment() {

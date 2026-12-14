@@ -272,6 +272,16 @@ const AUDIT_SHAPES: Record<ReviewProviderId, AuditShape> = {
     exportColumns: () => EXPORT_COLUMNS,
     copyScopeLines: (entry) => [`Project: ${entry.project || "-"}`, `Organization: ${entry.organization || "-"}`],
   },
+  gitea: {
+    api: { query: "", stats: "" },
+    scopeLabel: "Repository",
+    hasOperationId: true,
+    projectSortField: "repository",
+    projectCell: ownerRepo,
+    scopeCell: ownerRepo,
+    exportColumns: () => EXPORT_COLUMNS,
+    copyScopeLines: (entry) => [`Repository: ${ownerRepo(entry)}`],
+  },
   gitlab: {
     api: { query: "queryGitLabAuditLog", stats: "getGitLabAuditStats" },
     scopeLabel: "Project / MR",
@@ -493,8 +503,13 @@ function buildFilters(): Record<string, unknown> {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function queryFnOf(): ((args: Record<string, unknown>) => Promise<any>) | undefined {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return auditApi.value ? (getApi() as any)[auditApi.value.query] : undefined;
+  if (providerId.value === "gitea")
+    return (filters) =>
+      getApi()?.giteaRequest?.({ operation: "audit", ...filters }) ??
+      Promise.reject(new Error("Gitea is unavailable."));
+  const api = getApi() as unknown as
+    Record<string, ((args: Record<string, unknown>) => Promise<unknown>) | undefined> | undefined;
+  return auditApi.value ? api?.[auditApi.value.query] : undefined;
 }
 
 async function loadEntries() {
@@ -524,6 +539,13 @@ async function loadEntries() {
 
 async function loadStats() {
   try {
+    if (providerId.value === "gitea") {
+      stats.value = (await getApi()?.giteaRequest?.({
+        operation: "audit-stats",
+        ...buildFilters(),
+      })) as typeof stats.value;
+      return;
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const statsFn: ((args: Record<string, unknown>) => Promise<any>) | undefined = auditApi.value
       ? // eslint-disable-next-line @typescript-eslint/no-explicit-any

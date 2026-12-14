@@ -1,3 +1,4 @@
+import { giteaIssueLinkSchema } from "../shared/gitea-requests.js";
 /// <reference types="node" />
 import os from "node:os";
 import { automationStateSchema } from "../shared/automation.js";
@@ -25,6 +26,7 @@ import type {
 import { isCompanionPrimaryViewId, parseCompanionPrimaryViewId } from "../shared/companion-primary.js";
 import { isFullSha } from "../shared/review-source-identity.js";
 import { GITLAB_DEFAULT_HOST_URL, parseGitLabHostUrl } from "../shared/gitlab-host.js";
+import { normalizeGiteaRepositoryFilters, parseGiteaHost } from "../shared/gitea-host.js";
 import { connectionSecretRef } from "./shared/connection-secret.js";
 import { isProviderInboxKind, providerFromWorkspaceKind, reviewProviderInfo } from "../shared/review-providers.js";
 import { normalizeRemoteCwd } from "../shared/ssh-remote-cwd.js";
@@ -270,6 +272,7 @@ const KNOWN_VIEW_PREFIXES = [
   "azure:",
   "github:",
   "gitlab:",
+  "gitea:",
   "review:",
   "files:",
   "sftp:",
@@ -771,6 +774,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
         }
       : null,
     ...(gitlabIssueSource ? { gitlabIssueSource } : {}),
+    ...(workspace.giteaIssue && { giteaIssue: giteaIssueLinkSchema.safeParse(workspace.giteaIssue).data }),
     quickfix: workspace.quickfix
       ? {
           connectionId: workspace.quickfix.connectionId || "",
@@ -821,6 +825,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
     jiraMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.jiraMcpEnabled === true,
     githubMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.githubMcpEnabled === true,
     gitlabMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.gitlabMcpEnabled === true,
+    giteaMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.giteaMcpEnabled === true,
     jiraMcpCommentDrafts:
       !isJiraBoardWorkspace && !isGroupWorkspace && Array.isArray(workspace.jiraMcpCommentDrafts)
         ? workspace.jiraMcpCommentDrafts.slice(-100)
@@ -957,6 +962,12 @@ export function createDefaultState(): AppState & { activeProjectId: string; proj
         gitlab: {
           enabled: true,
           reviewRoot: defaultGitLabReviewRoot(),
+          defaultPollSeconds: 120,
+          connections: [],
+        },
+        gitea: {
+          enabled: true,
+          reviewRoot: path.join(strideDataDir(), "gitea-pr"),
           defaultPollSeconds: 120,
           connections: [],
         },
@@ -1582,6 +1593,7 @@ export function normalizeState(
   const rawAzureDevops = rawIntegrations.azureDevops || {};
   const rawGithub = rawIntegrations.github || {};
   const rawGitlab = rawIntegrations.gitlab || {};
+  const rawGitea = rawIntegrations.gitea || {};
   const rawTelegram = rawIntegrations.telegram || {};
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: raw JSON from disk has unknown Jira shape
   const { pollingState: rawJiraPollingState, ...rawJira } = (rawIntegrations.jira || {}) as Record<string, any>;
@@ -1984,6 +1996,32 @@ export function normalizeState(
         connections: normalizeConnections(rawGitlab, (connection, index) =>
           normalizeGitLabConnection(connection, index),
         ),
+      },
+      gitea: {
+        enabled: rawGitea.enabled !== false,
+        reviewRoot:
+          (typeof rawGitea.reviewRoot === "string" && rawGitea.reviewRoot.trim()) ||
+          defaults.settings.integrations.gitea.reviewRoot,
+        defaultPollSeconds: Math.max(30, Number(rawGitea.defaultPollSeconds) || 120),
+        connections: normalizeConnections(rawGitea, (connection, index) => {
+          const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+          const id = text(connection.id) || `gitea-${index + 1}`;
+          return {
+            id,
+            label: text(connection.label) || id,
+            enabled: connection.enabled !== false,
+            profileId: text(connection.profileId) || "default",
+            hostUrl: parseGiteaHost(connection.hostUrl)?.hostUrl ?? "",
+            tokenRef: connectionSecretRef(id),
+            currentUserId: text(connection.currentUserId),
+            currentUserLogin: text(connection.currentUserLogin),
+            currentUserName: text(connection.currentUserName),
+            version: text(connection.version),
+            repositoryFilters: normalizeGiteaRepositoryFilters(connection.repositoryFilters),
+            pollSeconds: Math.max(30, Number(connection.pollSeconds) || 120),
+            reviewRoot: text(connection.reviewRoot),
+          };
+        }),
       },
       jira: {
         ...defaults.settings.integrations.jira,

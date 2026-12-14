@@ -216,6 +216,7 @@ const TELEGRAM_PROVIDER_EMOJI: Record<ReviewProviderId, string> = {
   "azure-devops": "🔷",
   github: "🐙",
   gitlab: "🦊",
+  gitea: "🍵",
 };
 
 /** Label from the registry; an unknown provider id is shown as-is, never as Azure. */

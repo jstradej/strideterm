@@ -770,6 +770,7 @@ async function onRefresh() {
       azure: store.refreshAzure,
       github: store.refreshGitHub,
       gitlab: store.refreshGitLab,
+      gitea: store.refreshGitea,
     };
     const refresh = refreshByKind[kind];
     await useNotificationStore().runWithToast("Refresh failed", () => refresh());

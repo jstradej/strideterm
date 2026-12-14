@@ -23,8 +23,9 @@ import type { StatePayload } from "../../../electron/shared/types/state.js";
 
 declare const setMatchMediaResult: (query: string, matches: boolean) => void;
 
-function buildPayload(provider: "azure-devops" | "github" = "azure-devops"): StatePayload {
-  const prKey = provider === "github" ? "github:42" : "ado:1";
+function buildPayload(provider: "azure-devops" | "github" | "gitea" = "azure-devops"): StatePayload {
+  const prKey = { github: "github:42", "azure-devops": "ado:1", gitea: "gitea-1:team/repo:42" }[provider];
+  const connectionId = { github: "gh-1", "azure-devops": "ado-1", gitea: "gitea-1" }[provider];
   const detail = {
     pullRequest: {
       id: provider === "github" ? 42 : 1,
@@ -63,7 +64,7 @@ function buildPayload(provider: "azure-devops" | "github" = "azure-devops"): Sta
           activeViewId: "review:ws-review",
           panels: [],
           profileId: "default",
-          review: { provider, connectionId: provider === "github" ? "gh-1" : "ado-1", prKey },
+          review: { provider, connectionId, prKey },
         },
       ],
       profiles: [{ id: "default", name: "Default", color: "", workspaceIds: ["ws-review"] }],
@@ -75,20 +76,21 @@ function buildPayload(provider: "azure-devops" | "github" = "azure-devops"): Sta
         kind: "terminal",
         panels: [],
         profileId: "default",
-        review: { provider, connectionId: provider === "github" ? "gh-1" : "ado-1", prKey },
+        review: { provider, connectionId, prKey },
       },
       project: null,
       sessions: [],
     },
     azureDevops: provider === "azure-devops" ? { pullRequests: { [prKey]: detail } } : { pullRequests: {} },
     github: provider === "github" ? { pullRequests: { [prKey]: detail } } : { pullRequests: {} },
+    gitea: provider === "gitea" ? { pullRequests: { [prKey]: detail } } : { pullRequests: {} },
     reviewBridge: { pullRequests: {}, agentPrompts: [], syncQueue: [] },
     git: { workspaces: {} },
   } as unknown as StatePayload;
 }
 
 function mountPane(
-  provider: "azure-devops" | "github" = "azure-devops",
+  provider: "azure-devops" | "github" | "gitea" = "azure-devops",
   options: {
     includeComments?: boolean;
     payload?: StatePayload;
@@ -2616,6 +2618,44 @@ test("previews selected failed checks with their GitHub PR and checkout revision
     headSha: "source-commit-sha",
     checks: [{ name: "Build" }],
   });
+});
+
+test("uses a Gitea checkpoint to show changed files when the reviewed revision is in the PR history", async () => {
+  const payload = buildPayload("gitea");
+  const gitea = payload.gitea as unknown as { pullRequests: Record<string, object> };
+  const detail = gitea.pullRequests["gitea-1:team/repo:42"];
+  const revision = { headSha: "a".repeat(40), baseSha: "b".repeat(40), pullRequestId: 30 };
+  const stable = { path: "stable.ts", reviewFileFingerprint: "c".repeat(64) };
+  const edited = { path: "edited.ts", reviewFileFingerprint: "d".repeat(64) };
+  Object.assign(detail, {
+    repository: { id: "19", fullName: "team/repo" },
+    hostUrl: "https://forge.example.com",
+    connectionId: "gitea-1",
+    profileId: "default",
+    giteaRevision: revision,
+    giteaCheckpointComplete: true,
+    changedFiles: [stable, edited],
+  });
+  const first = mountPane("gitea", { payload });
+  const click = async (wrapper: ReturnType<typeof mountPane>, text: string) => {
+    const button = wrapper.findAll("button").find((item) => item.text().startsWith(text));
+    expect(button, text).toBeDefined();
+    await button!.trigger("click");
+    await flushPromises();
+  };
+  await click(first, "Files");
+  await click(first, "Mark revision reviewed locally");
+  first.unmount();
+  Object.assign(detail, {
+    giteaRevision: { ...revision, headSha: "e".repeat(40) },
+    changedFiles: [stable, { ...edited, reviewFileFingerprint: "f".repeat(64) }],
+    commits: [{ id: revision.headSha }, { id: "e".repeat(40) }],
+  });
+  const next = mountPane("gitea", { payload });
+  if (!next.findComponent({ name: "GitChangeTree" }).exists()) await click(next, "Files");
+  await click(next, "Changes since my review");
+  expect(next.findComponent({ name: "GitChangeTree" }).props("files")).toMatchObject([{ path: "edited.ts" }]);
+  next.unmount();
 });
 
 test("uses a local checkpoint to highlight GitHub files changed after the reviewed revision", async () => {

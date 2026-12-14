@@ -195,7 +195,7 @@ export function isGitLabViewId(value: unknown): boolean {
 }
 
 /** Providers an older paired host does not know: its payload has no slice for them. Azure and GitHub always exist. */
-const PROVIDERS_MISSING_ON_OLD_HOSTS: readonly ReviewProviderId[] = ["gitlab"];
+const PROVIDERS_MISSING_ON_OLD_HOSTS: readonly ReviewProviderId[] = ["gitlab", "gitea"];
 
 /**
  * Whether a plugin workspace template can be offered for this payload. A paired desktop on an older host gets no

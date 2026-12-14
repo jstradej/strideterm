@@ -129,10 +129,11 @@ describe("automation definition", () => {
       for (const role of ["author", "reviewer", "observer", "any"]) expect(parse(role)).toBe(true);
       expect(parse("owner")).toBe(false);
     });
-    it("catalogues pr-checks-passed for GitHub and GitLab", () => {
+    it("catalogues pr-checks-passed for GitHub, GitLab and Gitea", () => {
       expect(AUTOMATION_EVENT_CATALOG.find((event) => event.kind === "pr-checks-passed")?.sources).toEqual([
         "github",
         "gitlab",
+        "gitea",
       ]);
     });
   });

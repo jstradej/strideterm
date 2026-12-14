@@ -43,6 +43,7 @@ const CHECK_NORMALIZERS: Record<ReviewProviderId, (items: any[]) => any[]> = {
   "azure-devops": (items) => items,
   github: (items) => items,
   gitlab: normalizeGitLabChecks,
+  gitea: (items) => items,
 };
 
 function extractChecks(
@@ -111,6 +112,7 @@ export function usePipelineNotifications() {
     github: () => appStore.payload?.github?.connections as DeniableConnection[] | undefined,
     "azure-devops": () => undefined,
     gitlab: () => undefined,
+    gitea: () => undefined,
   };
 
   // Seed initial states so we don't fire for checks already in terminal state at startup

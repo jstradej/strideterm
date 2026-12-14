@@ -94,6 +94,24 @@ describe("automation definitions", () => {
     await x.definitions.update(id, workspace.automation!.updatedAt, x.input, { kind: "remote" }, { [flag]: false });
     expect(workspace[flag]).toBe(false);
   });
+  it("scopes Gitea tools to an explicit desktop opt-in backed by the parent", async () => {
+    const x = setup();
+    const parent = x.state.workspaces.find((item) => item.id === "parent")!;
+    const grant = { giteaMcpEnabled: true };
+    await expect(x.definitions.create(parent.id, "Denied", x.input, { kind: "desktop" }, false, grant)).rejects.toThrow(
+      "Enable Gitea tools",
+    );
+    parent.giteaMcpEnabled = true;
+    await expect(x.definitions.create(parent.id, "Remote", x.input, { kind: "remote" }, false, grant)).rejects.toThrow(
+      "desktop app",
+    );
+    const id = await x.definitions.create(parent.id, "Gitea", x.input, { kind: "desktop" }, false, grant);
+    const workspace = x.state.workspaces.find((item) => item.id === id)!;
+    expect(workspace.giteaMcpEnabled).toBe(true);
+    parent.giteaMcpEnabled = false;
+    await x.definitions.update(id, workspace.automation!.updatedAt, x.input, { kind: "desktop" });
+    expect(workspace.giteaMcpEnabled).toBe(false);
+  });
   it("rejects stale edits and prevents tools from exceeding the parent", async () => {
     const x = setup();
     const id = await x.definitions.create("parent", "Job", x.input, { kind: "remote" });

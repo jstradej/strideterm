@@ -101,6 +101,7 @@ const PROVIDER_REFRESH_SCOPE: Record<ReviewProviderId, string> = {
   "azure-devops": "PRs, threads, votes, checks",
   github: "PRs, reviews, threads, checks",
   gitlab: "MRs, discussions, approvals, pipelines",
+  gitea: "PRs, reviews, threads, checks",
 };
 
 const store = useAppStore();

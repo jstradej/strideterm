@@ -130,6 +130,7 @@ export interface GitHubIssueCursor {
   eventId: number;
   commentId: number;
   issueNumber: number;
+  seenActivity?: Record<string, string>;
 }
 export const ISSUE_ACTIVITY_OVERLAP_MS = 120_000;
 const MAX_COMMENT_ISSUE_LOOKUPS = 10;

@@ -2,6 +2,7 @@ import { connectionSecretRef } from "./shared/connection-secret.js";
 import type { CredentialEntry, CredentialKind, CredentialSystem } from "../shared/credential-overview.js";
 import { CREDENTIAL_SYSTEMS } from "../shared/credential-overview.js";
 import { gitlabTokenPage } from "../shared/gitlab-host.js";
+import { giteaTokenPage } from "../shared/gitea-host.js";
 
 export { gitlabTokenPage };
 
@@ -37,6 +38,7 @@ export interface CredentialOwnerState {
       azureDevops?: { connections?: Array<Owned & { orgUrl?: string; tokenRef?: string }> };
       github?: { connections?: Array<Owned & { hostUrl?: string; tokenRef?: string }> };
       gitlab?: { connections?: Array<Owned & { hostUrl?: string; tokenRef?: string }> };
+      gitea?: { connections?: Array<Owned & { hostUrl?: string }> };
       telegram?: { connections?: Array<Owned & { botTokenRef?: string }> };
       jira?: {
         connections?: Array<
@@ -105,6 +107,7 @@ export function classifyCredentials(state: CredentialOwnerState, refs: readonly 
   const azure = integrations.azureDevops?.connections ?? [];
   const github = integrations.github?.connections ?? [];
   const gitlab = integrations.gitlab?.connections ?? [];
+  const gitea = integrations.gitea?.connections ?? [];
   const telegram = integrations.telegram?.connections ?? [];
   const jira = integrations.jira?.connections ?? [];
   const registry = integrations.registry?.connections ?? [];
@@ -154,6 +157,7 @@ export function classifyCredentials(state: CredentialOwnerState, refs: readonly 
       const ado = azure.find((connection) => ownRef(connection, connection.tokenRef) === ref);
       const gh = github.find((connection) => ownRef(connection, connection.tokenRef) === ref);
       const gl = gitlab.find((connection) => ownRef(connection, connection.tokenRef) === ref);
+      const gt = gitea.find((connection) => connectionSecretRef(connection.id) === ref);
       const tg = telegram.find((connection) => ownRef(connection, connection.botTokenRef) === ref);
       if (ado) {
         add(
@@ -179,6 +183,14 @@ export function classifyCredentials(state: CredentialOwnerState, refs: readonly 
           "personal-access-token",
           { id: gl.id, label: gl.label || gl.id, profile: profileName(gl.profileId) },
           gitlabTokenPage(gl.hostUrl),
+        );
+      } else if (gt) {
+        add(
+          ref,
+          "gitea",
+          "personal-access-token",
+          { id: gt.id, label: gt.label || gt.id, profile: profileName(gt.profileId) },
+          giteaTokenPage(gt.hostUrl),
         );
       } else if (tg) {
         add(ref, "telegram", "bot-token", {

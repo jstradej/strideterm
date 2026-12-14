@@ -109,6 +109,13 @@ export interface GitLabIntegrationSettings {
   connections: GitLabConnection[];
 }
 
+export interface GiteaIntegrationSettings {
+  enabled: boolean;
+  reviewRoot: string;
+  defaultPollSeconds: number;
+  connections: GiteaConnection[];
+}
+
 export interface JiraConnection {
   id: string;
   profileId: string;
@@ -159,7 +166,7 @@ export interface JiraRepoBindingPreference {
   profileId: string;
   jiraConnectionId: string;
   projectKey: string;
-  provider: "azure" | "github" | "gitlab";
+  provider: import("../review-providers.js").ReviewWorkspaceKind;
   connectionId: string;
   repoId: string;
   projectId?: string;
@@ -352,6 +359,7 @@ export interface IntegrationSettings {
   azureDevops: AzureIntegrationSettings;
   github: GitHubIntegrationSettings;
   gitlab: GitLabIntegrationSettings;
+  gitea: GiteaIntegrationSettings;
   jira: JiraIntegrationSettings;
   telegram: TelegramIntegrationSettings;
   mobile: MobileIntegrationSettings;
@@ -729,7 +737,7 @@ export interface GitLabIssueWorkspaceSource {
   title: string;
 }
 
-export type WorkspaceKind = "docker" | "azure" | "github" | "gitlab" | "task" | "manual" | string;
+export type WorkspaceKind = "docker" | "azure" | "github" | "gitlab" | "gitea" | "task" | "manual" | string;
 export type WorkspaceSource = "plugin" | "manual";
 
 /** A saved Jira board view, represented as a child workspace of its Jira inbox. */
@@ -792,6 +800,9 @@ export interface WorkspaceState {
    */
   githubMcpEnabled?: boolean;
   gitlabMcpEnabled?: boolean;
+  /** Opt-in to Gitea read and write tools for local agents in this workspace. */
+  giteaMcpEnabled?: boolean;
+  giteaIssue?: import("../gitea-requests.js").GiteaIssueLink;
   /** Jira MCP comment suggestions awaiting review; never posted automatically. */
   jiraMcpCommentDrafts?: import("./task.js").JiraCommentDraft[];
   /**
@@ -921,6 +932,23 @@ export interface GitLabConnection {
   server?: { version: string; revision?: string; enterprise?: boolean; plan?: string; checkedAt: string };
   token?: { scopes: string[]; expiresAt: string | null; granular: boolean; checkedAt: string };
   capabilities?: GitLabConnectionCapabilities;
+}
+
+export interface GiteaConnection {
+  id: string;
+  label: string;
+  enabled: boolean;
+  profileId: string;
+  /** Instance root, including the reverse proxy path when present. */
+  hostUrl: string;
+  tokenRef: string;
+  currentUserId: string;
+  currentUserLogin: string;
+  currentUserName: string;
+  version: string;
+  repositoryFilters: string[];
+  pollSeconds: number;
+  reviewRoot: string;
 }
 
 // ------- Workspace grid -------
@@ -1475,7 +1503,7 @@ export interface AutomationUiState {
     id: string;
     label: string;
     profileId: string;
-    source: "github" | "gitlab" | "azure-devops" | "jira";
+    source: import("../automation-events.js").AutomationEventSource;
   }>;
   queries?: Array<{ id: string; name: string; connectionId: string; profileId: string }>;
 }
@@ -1490,6 +1518,7 @@ export interface StatePayload {
   azureDevops: AzureDevopsState;
   github: ProviderSnapshotState;
   gitlab: ProviderSnapshotState;
+  gitea: ProviderSnapshotState;
   reviewBridge: ReviewBridgeState;
   plugins: unknown[];
   environment: Record<string, unknown>;
@@ -1631,6 +1660,8 @@ export interface RemoteStateV2 {
   azureDevops: RemoteProviderSummary;
   github: RemoteProviderSummary;
   gitlab: RemoteProviderSummary;
+  /** Older desktops omit this provider. */
+  gitea?: RemoteProviderSummary;
   /** Per-PR badge counts/status only. agentPrompts + full contexts are detail. */
   reviewBridge: { pullRequests: Record<string, unknown> };
   docker: Record<string, unknown>;

@@ -1050,7 +1050,12 @@ const providerInfo = computed(() => reviewProviderInfo(props.provider));
 // Whether the provider reports a pipeline > stage > job tree (sections, the "other" bucket, cancel, job logs) rather
 // than a flat list of checks. Exhaustive: a provider added to the registry fails typecheck here. An unknown provider
 // gets the flat list and no actions.
-const CHECK_TREE: Record<ReviewProviderId, boolean> = { "azure-devops": false, github: false, gitlab: true };
+const CHECK_TREE: Record<ReviewProviderId, boolean> = {
+  "azure-devops": false,
+  github: false,
+  gitlab: true,
+  gitea: false,
+};
 const hasCheckTree = computed(() => {
   const id = providerInfo.value?.id;
   // eslint-disable-next-line security/detect-object-injection -- id is a registry id

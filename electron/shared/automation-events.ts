@@ -1,4 +1,6 @@
-export type AutomationEventSource = "azure-devops" | "github" | "gitlab" | "jira";
+import type { ReviewProviderId } from "./review-providers.js";
+
+export type AutomationEventSource = ReviewProviderId | "jira";
 
 /** Only metadata is carried into an automation; event bodies are fetched separately by the agent. */
 export interface AutomationEvent {
@@ -46,21 +48,21 @@ const EVENT_CATALOG = [
   {
     kind: "pr-new",
     label: "Pull request added",
-    sources: ["azure-devops", "github", "gitlab"],
+    sources: ["azure-devops", "github", "gitlab", "gitea"],
     restrictions: "Azure DevOps: reviewer only; GitLab: reviewer or assignee",
   },
-  { kind: "pr-ready", label: "Pull request ready", sources: ["azure-devops", "github", "gitlab"] },
+  { kind: "pr-ready", label: "Pull request ready", sources: ["azure-devops", "github", "gitlab", "gitea"] },
   {
     kind: "pr-new-comment",
     label: "Pull request comment",
-    sources: ["azure-devops", "github", "gitlab"],
+    sources: ["azure-devops", "github", "gitlab", "gitea"],
     restrictions: "Own comments and GitLab system notes are excluded",
   },
-  { kind: "pr-vote-changed", label: "Review vote changed", sources: ["azure-devops", "github", "gitlab"] },
+  { kind: "pr-vote-changed", label: "Review vote changed", sources: ["azure-devops", "github", "gitlab", "gitea"] },
   {
     kind: "pr-source-updated",
     label: "Pull request source updated",
-    sources: ["azure-devops", "github", "gitlab"],
+    sources: ["azure-devops", "github", "gitlab", "gitea"],
     restrictions: "GitHub: reviewer or followed PRs; GitLab: merge requests you did not author",
   },
   {
@@ -72,29 +74,29 @@ const EVENT_CATALOG = [
   {
     kind: "pr-checks-failed",
     label: "Checks failed",
-    sources: ["github", "gitlab"],
-    restrictions: "GitHub: authored or followed PRs; GitLab: author only",
+    sources: ["github", "gitlab", "gitea"],
+    restrictions: "GitHub: authored or followed PRs; GitLab: author only; Gitea: author or followed PRs",
   },
   {
     kind: "pr-checks-passed",
     label: "Checks passed",
-    sources: ["github", "gitlab"],
-    restrictions: "GitHub: followed PRs; GitLab: same-commit result change",
+    sources: ["github", "gitlab", "gitea"],
+    restrictions: "GitHub and Gitea: followed PRs; GitLab: same-commit result change",
   },
-  { kind: "pr-check-finished", label: "Check finished", sources: ["azure-devops", "github", "gitlab"] },
-  { kind: "pr-merged", label: "Pull request merged", sources: ["azure-devops", "github", "gitlab"] },
-  { kind: "pr-closed", label: "Pull request closed", sources: ["azure-devops", "github", "gitlab"] },
-  { kind: "issue-new", label: "Issue opened", sources: ["github", "gitlab"] },
+  { kind: "pr-check-finished", label: "Check finished", sources: ["azure-devops", "github", "gitlab", "gitea"] },
+  { kind: "pr-merged", label: "Pull request merged", sources: ["azure-devops", "github", "gitlab", "gitea"] },
+  { kind: "pr-closed", label: "Pull request closed", sources: ["azure-devops", "github", "gitlab", "gitea"] },
+  { kind: "issue-new", label: "Issue opened", sources: ["github", "gitlab", "gitea"] },
   {
     kind: "issue-labeled",
     label: "Issue labelled",
-    sources: ["github", "gitlab"],
+    sources: ["github", "gitlab", "gitea"],
     restrictions: "Labels filter matches the added label",
   },
-  { kind: "issue-assigned", label: "Issue assigned", sources: ["github", "gitlab"] },
-  { kind: "issue-new-comment", label: "Issue comment", sources: ["github", "gitlab"] },
-  { kind: "issue-closed", label: "Issue closed", sources: ["github", "gitlab"] },
-  { kind: "issue-reopened", label: "Issue reopened", sources: ["github", "gitlab"] },
+  { kind: "issue-assigned", label: "Issue assigned", sources: ["github", "gitlab", "gitea"] },
+  { kind: "issue-new-comment", label: "Issue comment", sources: ["github", "gitlab", "gitea"] },
+  { kind: "issue-closed", label: "Issue closed", sources: ["github", "gitlab", "gitea"] },
+  { kind: "issue-reopened", label: "Issue reopened", sources: ["github", "gitlab", "gitea"] },
   { kind: "jira-issue-added", label: "Jira issue added", sources: ["jira"] },
   { kind: "jira-issue-removed", label: "Jira issue removed", sources: ["jira"] },
   { kind: "jira-issue-changed", label: "Jira issue changed", sources: ["jira"] },
@@ -126,6 +128,7 @@ export function isIssueRepositoryForSource(source: AutomationEventSource, reposi
   if (!parts.every((part) => /^[A-Za-z0-9_.-]+$/u.test(part) && part !== "." && part !== "..")) return false;
   switch (source) {
     case "github":
+    case "gitea":
       return parts.length === 2;
     case "gitlab":
       return parts.length >= 2;

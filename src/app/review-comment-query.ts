@@ -33,6 +33,7 @@ const TARGET_KINDS_BY_PROVIDER: Record<ReviewProviderId, ReadonlyArray<ReviewNot
   "azure-devops": ["azure-thread-comment"],
   github: ["github-issue-comment", "github-review-comment"],
   gitlab: ["gitlab-discussion-note", "gitlab-overview-note"],
+  gitea: [],
 };
 
 export function parseReviewCommentQuery(href: string): {
@@ -101,6 +102,7 @@ type ReviewQueryState = {
     integrations?: {
       azureDevops?: { connections?: Array<{ id?: string; profileId?: string }> };
       github?: { connections?: Array<{ id?: string; profileId?: string }> };
+      gitea?: { connections?: { id?: string; profileId?: string }[] };
       gitlab?: { connections?: Array<{ id?: string; profileId?: string }> };
     };
   };

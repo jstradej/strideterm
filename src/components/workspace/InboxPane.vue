@@ -14,7 +14,7 @@
     <div v-else-if="!connections.length" class="terminal-empty" style="align-content: start; padding-top: 32px">
       <p>No {{ ui.label }} connections yet</p>
       <small>{{ ui.emptyHint }}</small>
-      <div class="docker-card__actions" style="margin-top: 12px">
+      <div v-if="canEditConnections" class="docker-card__actions" style="margin-top: 12px">
         <button
           type="button"
           class="button"
@@ -111,6 +111,7 @@
             {{ busyAction === "refresh" ? "Refreshing…" : "Refresh" }}
           </button>
           <button
+            v-if="canEditConnections"
             type="button"
             class="button button--ghost"
             :title="ui.addConnectionTitle"
@@ -125,15 +126,21 @@
         v-if="ui?.hasOpenByReference && activeTab !== 'project-pipelines' && activeTab !== 'issues'"
         class="azure-inbox__open-ref"
         role="search"
-        aria-label="Open a merge request by link or reference"
+        :aria-label="`Open a ${ui.prNoun} by link or reference`"
         @submit.prevent="handleOpenByReference"
       >
         <input
           v-model="openReference"
           type="text"
           class="input azure-inbox__open-ref-input"
-          placeholder="Open a merge request: paste a link or group/project!123"
-          aria-label="Merge request link or group/project!iid"
+          :placeholder="
+            isGitea
+              ? 'Open a pull request: paste a link or owner/repository#123'
+              : 'Open a merge request: paste a link or group/project!123'
+          "
+          :aria-label="
+            isGitea ? 'Pull request link or owner/repository#number' : 'Merge request link or group/project!iid'
+          "
           autocomplete="off"
           spellcheck="false"
           :disabled="openingReference"
@@ -142,7 +149,7 @@
           v-if="connections.length > 1"
           :model-value="openTargetConnectionId"
           class="azure-inbox__open-ref-connection"
-          aria-label="GitLab connection to open the merge request on"
+          :aria-label="`${ui.label} connection`"
           data-testid="open-ref-connection"
           placeholder="Choose connection…"
           :options="openConnectionOptions"
@@ -153,7 +160,7 @@
           type="submit"
           :class="['button', 'button--ghost', openingReference && 'button--busy']"
           :disabled="!openReference.trim() || openingReference || !!openingPrKey || !openTargetConnectionId"
-          title="Open this merge request even if it is not in the lists. It must be on a host you have a connection for."
+          :title="`Open a ${ui.prNoun} from a connected instance by URL or reference.`"
         >
           {{ openingReference ? "Opening…" : "Open" }}
         </button>
@@ -998,7 +1005,7 @@
                   <span :class="['workspace-chip', conn.status !== 'ok' && 'workspace-chip--alert']">{{
                     conn.status === "ok" ? "Connected" : conn.status || "idle"
                   }}</span>
-                  <div class="connection-card__actions">
+                  <div v-if="canEditConnections" class="connection-card__actions">
                     <button
                       type="button"
                       class="button button--ghost button--small"
@@ -1103,6 +1110,11 @@
           <template v-else-if="tab.id === 'activity' && activeTab === 'activity'">
             <AuditLog :provider="provider" />
           </template>
+          <GiteaWorkspaceTab
+            v-else-if="isGitea && activeTab === tab.id && giteaTabs.has(tab.id)"
+            :mode="tab.id"
+            :connections="connections"
+          />
           <template v-else-if="tab.id === 'issues' && activeTab === 'issues'">
             <GitLabIssuesPane v-if="providerId === 'gitlab'" :connections="connections" />
             <JiraHeaderSearch v-else :ref="setIssuesSearch" github-pane />
@@ -1222,7 +1234,10 @@
               {{ githubInboxDeferredCount }} pull request{{ githubInboxDeferredCount === 1 ? "" : "s" }} will be
               refreshed in later syncs.
             </p>
-            <div v-if="isGitHub || tabItems(activeTab).length || hasActiveFilters" class="azure-inbox__filters">
+            <div
+              v-if="ui?.hasSavedInboxViews || tabItems(activeTab).length || hasActiveFilters"
+              class="azure-inbox__filters"
+            >
               <div
                 v-if="repoChips.length > 1 || repoFilter.length"
                 class="azure-inbox__filter-row"
@@ -1321,7 +1336,10 @@
                     </span>
                   </div>
                 </div>
-                <div v-if="isGitHub && (tabItems(activeTab).length || inboxQuery)" class="github-inbox__query">
+                <div
+                  v-if="ui?.hasSavedInboxViews && (tabItems(activeTab).length || inboxQuery)"
+                  class="github-inbox__query"
+                >
                   <svg class="pr-icon" viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx="11" cy="11" r="7" />
                     <path d="m20 20-3.5-3.5" />
@@ -1349,7 +1367,7 @@
                     Hide drafts
                   </label>
                   <details
-                    v-if="isGitHub"
+                    v-if="ui?.hasSavedInboxViews"
                     :ref="setInboxViewsMenu"
                     class="github-inbox__saved-views"
                     :open="inboxViewsOpen"
@@ -1555,6 +1573,7 @@ import GitHubProjectsPane from "./GitHubProjectsPane.vue";
 import JiraHeaderSearch from "../layout/JiraHeaderSearch.vue";
 import MarkdownContent from "./azure/MarkdownContent.vue";
 import AzurePipelinesTab from "./azure/AzurePipelinesTab.vue";
+import GiteaWorkspaceTab from "./gitea/GiteaWorkspaceTab.vue";
 import {
   REVIEW_PROVIDERS,
   providerFromWorkspaceKind,
@@ -1586,7 +1605,7 @@ interface InboxUi {
   /** What a connection card shows under its name: the Azure organization URL, or host URL and signed-in login. */
   connectionHost: "org-url" | "host-url-and-login";
   /** Connection card body: which filters and facts it lists. */
-  connectionDetails: "azure" | "github" | "gitlab";
+  connectionDetails: ReviewWorkspaceKind;
   /** Open a merge request by pasted reference or URL (the form above the lists). */
   hasOpenByReference: boolean;
   /** Reviewer-group recognition status on the connection card (Azure DevOps). */
@@ -1629,6 +1648,18 @@ const INBOX_UI: Record<ReviewWorkspaceKind, InboxUi> = {
     preWrapErrors: false,
     azureStyleCard: false,
   },
+  gitea: {
+    accent: REVIEW_PROVIDERS.gitea.color,
+    emptyHint: "Add a Gitea instance and access token from the desktop.",
+    addLabel: "Add Gitea connection",
+    quickFixTitle: "Create a branch workspace from a Gitea repository.",
+    connectionHost: "host-url-and-login",
+    connectionDetails: "gitea",
+    hasOpenByReference: true,
+    hasGroupMembership: false,
+    preWrapErrors: false,
+    azureStyleCard: false,
+  },
   gitlab: {
     accent: REVIEW_PROVIDERS.gitlab.color,
     emptyHint: "Add a connection with the GitLab host URL, an access token and a review checkout path.",
@@ -1660,6 +1691,7 @@ const ui = computed(() => {
   return {
     ...INBOX_UI[info.workspaceKind],
     hasAuthorFilter,
+    hasSavedInboxViews: info.capabilities.hasSavedInboxViews,
     hasAttentionBuckets,
     hasWaitingOnMe,
     hasInboxPipelinesTab: hasPipelinesTab,
@@ -1674,11 +1706,15 @@ const ui = computed(() => {
   };
 });
 const isGitHub = computed(() => providerId.value === "github");
+const isGitea = computed(() => providerId.value === "gitea");
+const giteaTabs = new Set(["issues", "actions", "projects", "closed", "find"]);
+
 const provider = computed(() => props.provider);
 
 const appStore = useAppStore();
 const pipelinesStore = useAzurePipelinesStore();
 const notifications = useNotificationStore();
+const canEditConnections = computed(() => !isGitea.value || !!appStore.getApi()?.saveGiteaConnection);
 // Fetch + keep this provider's inbox (lists + connections) current while mounted.
 useResourceInterest(() => (providerId.value ? REVIEW_PROVIDERS[providerId.value].inboxResourceKey : []));
 const { isMobile, menuOpen, tabsMenuOpen, toggleActionsMenu, toggleTabsMenu, closeAllMenus, onTabClick } =
@@ -3029,6 +3065,17 @@ function connectionMeta(conn: (typeof connections.value)[number]): string {
     ].join(" · ");
     return [conn.hostUrl, conn.currentUserLogin || "unknown user", scope, poll].filter(Boolean).join(" · ");
   }
+  if (isGitea.value) {
+    return [
+      conn.hostUrl,
+      conn.currentUserLogin,
+      conn.version && `Gitea ${conn.version}`,
+      conn.repositoryFilters?.join(", ") || "all repositories",
+      poll,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (providerId.value === "gitlab") {
     return [
       conn.hostUrl,
@@ -3158,6 +3205,16 @@ const inboxTabs = computed(() => {
     appStore.getApi()?.searchGitLabIssues
   ) {
     tabs.push({ id: "issues", label: "Issues", count: null, alert: false, emptyMessage: "" });
+  } else if (isGitea.value) {
+    for (const [id, label] of [
+      ["find", "Find PR"],
+      ["closed", "Recently closed"],
+      ["actions", "Actions"],
+      ["issues", "Issues"],
+      ["projects", "Projects"],
+    ]) {
+      tabs.push({ id, label, count: null, alert: false, emptyMessage: "" });
+    }
   } else if (ui.value?.hasInboxPipelinesTab) {
     tabs.push({
       id: "pipelines",
@@ -3479,10 +3536,10 @@ interface SavedInboxView {
   hideDrafts: boolean;
   query: string;
 }
-// Saved views exist for the GitHub inbox only; an empty key means none.
+// Keep the GitHub key stable for existing saved views; each provider gets its own namespace.
 const savedInboxViewsKey = computed(() => {
-  if (!isGitHub.value) return "";
-  return `strideterm.github-inbox-views.${encodeURIComponent(JSON.stringify([appStore.myActiveProfileId || "default", props.workspaceId]))}`;
+  if (!providerId.value || !ui.value?.hasSavedInboxViews) return "";
+  return `strideterm.${providerId.value}-inbox-views.${encodeURIComponent(JSON.stringify([appStore.myActiveProfileId || "default", props.workspaceId]))}`;
 });
 const savedInboxViews = ref<SavedInboxView[]>([]);
 const inboxViewName = ref("");
@@ -3953,8 +4010,8 @@ onMounted(() => {
 const hasActiveFilters = computed(() =>
   Boolean(
     repoFilter.value.length ||
-    // The two filters are independent: GitHub has the text query, a provider with an author filter has the authors.
-    (isGitHub.value && inboxQueryTerms.value.length) ||
+    // The text query is available in GitHub and Gitea; providers with an author filter have that separate filter.
+    (ui.value?.hasSavedInboxViews && inboxQueryTerms.value.length) ||
     (ui.value?.hasAuthorFilter && authorFilter.value.length) ||
     hideDrafts.value,
   ),
@@ -3963,7 +4020,7 @@ const hasActiveFilters = computed(() =>
 function matchesActiveFilters(item: InboxItem) {
   if (repoFilter.value.length && !repoFilter.value.includes(repoKey(item))) return false;
   if (hideDrafts.value && isDraftItem(item)) return false;
-  if (isGitHub.value && inboxQueryTerms.value.length) {
+  if (ui.value?.hasSavedInboxViews && inboxQueryTerms.value.length) {
     const repository = repoKey(item);
     const number = item.pullRequest?.number;
     const text = [
@@ -4230,6 +4287,15 @@ function providerActions(kind = props.provider) {
       ) => appStore.openGitHubPullRequest(key, ws, o),
       markSeen: (key: string) => appStore.markGitHubPrSeen(key),
     },
+    gitea: {
+      openConnectionDialog: (id: string) => appStore.openGiteaConnectionDialog(id),
+      openQuickFixWizard: () => appStore.openGiteaQuickFixWizard(),
+      refresh: () => appStore.refreshGitea(),
+      deleteConnection: (id: string) => appStore.deleteGiteaConnection(id),
+      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
+        appStore.openGiteaPullRequest(key, ws, o),
+      markSeen: (key: string) => appStore.markGiteaPrSeen(key),
+    },
     gitlab: {
       openConnectionDialog: (id: string) => appStore.openGitLabConnectionDialog(id),
       openQuickFixWizard: () => appStore.openGitLabQuickFixWizard(),
@@ -4471,8 +4537,20 @@ async function handleOpenByReference() {
   openingReference.value = true;
   try {
     // A merge request that cannot be found is an error toast (and a log line), never a quiet "closed".
-    const opened = await notifications.runWithToast("Could not open the merge request", () =>
-      appStore.gitlabOpenByReference({ reference, connectionId }),
+    const opened = await notifications.runWithToast(
+      `Could not open the ${ui.value?.prNoun || "pull request"}`,
+      async () => {
+        if (isGitea.value) {
+          const { prKey } = await appStore.giteaRequest<{ prKey: string }>({
+            operation: "reference",
+            reference,
+            connectionId,
+          });
+          await appStore.openGiteaPullRequest(prKey, "");
+          return true;
+        }
+        return appStore.gitlabOpenByReference({ reference, connectionId });
+      },
     );
     if (opened) openReference.value = "";
   } finally {

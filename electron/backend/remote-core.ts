@@ -715,6 +715,7 @@ export function slimRemoteSettings(settings: AnyRecord | undefined): AnyRecord {
       // GitLab never stores the token in state (it lives in the credential store); strip the field anyway so a
       // stray `token` (the connection's token METADATA is `token: {scopes, expiresAt}`) never leaves the machine.
       gitlab: reduceProviderIntegrationConfig(integrations.gitlab as AnyRecord | undefined, "token"),
+      gitea: reduceProviderIntegrationConfig(integrations.gitea as AnyRecord | undefined, "token"),
       telegram: telegram ? { connections: [] } : telegram,
     },
   };
@@ -926,6 +927,7 @@ export function buildRemoteCore(
     azureDevops: buildProviderCoreSummary(composed.azureDevops, scope),
     github: buildProviderCoreSummary(composed.github, scope),
     gitlab: buildProviderCoreSummary(composed.gitlab, scope),
+    gitea: buildProviderCoreSummary(composed.gitea, scope),
     reviewBridge: buildReviewBridgeCoreSummary(composed.reviewBridge, composed, scope),
     docker: buildDockerCoreSummary(composed.docker),
     revisions: buildCoreRevisions(composed, inProfile),
@@ -964,6 +966,7 @@ export const STATE_PAYLOAD_KEYS: ReadonlySet<string> = new Set([
   "azureDevops",
   "github",
   "gitlab",
+  "gitea",
   "telegram",
   "reviewBridge",
   "plugins",

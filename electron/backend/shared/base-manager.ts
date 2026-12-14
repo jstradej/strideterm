@@ -45,7 +45,7 @@ import {
   parseAutomationPrReference,
   type AutomationPrReference,
 } from "../automations/automation-pr-closure.js";
-import type { ReviewInfo, ReviewSourceRepository } from "../../shared/types/state.js";
+import type { ReviewInfo, ReviewSourceRepository, WorkspaceState } from "../../shared/types/state.js";
 import { createReviewGitEngine, type ReviewGitEngine } from "../review-git/engine.js";
 import { sharedReviewGitLocks, type ReviewGitLocks } from "../review-git/locks.js";
 import { compareCommits } from "../review-git/inspect.js";
@@ -371,7 +371,7 @@ interface OpenQuickFixWorkspaceHooks {
     parentWorkspaceId: string;
     options: OpenQuickFixWorkspaceOptions;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  }): { review: Record<string, any>; quickfix: Record<string, any> };
+  }): { review: Record<string, any>; quickfix: Record<string, any>; giteaIssue?: WorkspaceState["giteaIssue"] };
 }
 
 interface AuditLogStore {
@@ -738,7 +738,11 @@ export class BaseProviderManager extends EventEmitter {
                   fullName: reference.repositoryName,
                 },
                 project: { id: reference.projectId, name: reference.projectName },
-                pullRequest: { id: reference.pullRequestNumber, number: reference.pullRequestNumber },
+                pullRequest: {
+                  id: reference.pullRequestNumber,
+                  number: reference.pullRequestNumber,
+                  restId: reference.providerResourceId,
+                },
                 automationProbe: true,
               },
             };
@@ -747,6 +751,12 @@ export class BaseProviderManager extends EventEmitter {
         }
         if (stale()) return this.getSnapshot();
         if (!resolved || !hooks.isPrResolved(resolved)) continue;
+        if (
+          reference.providerResourceId &&
+          ((resolved.pullRequest as { restId?: number } | undefined)?.restId !== reference.providerResourceId ||
+            String((resolved.repository as { id?: string } | undefined)?.id) !== reference.repositoryId)
+        )
+          continue;
         if (!hooks.wantsAutomationClosure(reference)) continue;
         const pr = resolved.pullRequest as
           | {
@@ -1994,7 +2004,7 @@ export class BaseProviderManager extends EventEmitter {
       (state.tabTemplates || []) as PanelTemplate[],
     );
 
-    const { review, quickfix } = hooks.buildQuickFixMetadata({
+    const { review, quickfix, giteaIssue } = hooks.buildQuickFixMetadata({
       connection,
       checkout,
       parentWorkspaceId: parentWorkspace?.id || "",
@@ -2023,6 +2033,7 @@ export class BaseProviderManager extends EventEmitter {
       sandboxHostCommands: cloneSandboxHostCommands(parentWorkspace?.sandboxHostCommands),
       review,
       quickfix,
+      ...(giteaIssue && { giteaIssue }),
     };
 
     return { workspace, parentWorkspaceId: parentWorkspace?.id || "" };

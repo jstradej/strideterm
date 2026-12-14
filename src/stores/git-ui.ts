@@ -1,3 +1,4 @@
+import { giteaRepositoryFromRemote, parseGiteaHost } from "../../electron/shared/gitea-host.js";
 import { defineStore } from "pinia";
 import { markRaw, ref, watch } from "vue";
 import type { Transport, CallableTransport } from "../transport.js";
@@ -2309,7 +2310,25 @@ export const useGitUiStore = defineStore("git-ui", () => {
     "azure-devops": { create: "azureCreatePullRequest", listBranches: "azureListRemoteBranches" },
     github: { create: "githubCreatePullRequest", listBranches: "githubListRemoteBranches" },
     gitlab: { create: "gitlabCreatePullRequest", listBranches: "gitlabListRemoteBranches" },
-  } as const satisfies Record<ReviewProviderId, { create: string; listBranches: string }>;
+  } as const satisfies Record<Exclude<ReviewProviderId, "gitea">, { create: string; listBranches: string }>;
+
+  async function giteaWorkspaceRepo(workspaceId: string, rootPath: string) {
+    const { useAppStore } = await import("./app.js");
+    const app = useAppStore();
+    const snapshot = app.getGitSnapshot(workspaceId, rootPath) as { remotes?: { origin?: string } } | null;
+    const remoteUrl = snapshot?.remotes?.origin;
+    if (!remoteUrl) throw new Error("The workspace has no Gitea Git remote.");
+    const match = (await _api?.gitProviderForRemote?.({ workspaceId, remoteUrl })) as
+      { provider?: string; connectionId?: string } | undefined;
+    const connection = app.payload?.appState?.settings?.integrations?.gitea?.connections.find(
+      (candidate) => candidate.id === match?.connectionId,
+    );
+    const host = parseGiteaHost(connection?.hostUrl);
+    const repository = host && giteaRepositoryFromRemote(host, remoteUrl);
+    if (!connection || match?.provider !== "gitea" || !repository)
+      throw new Error("The workspace's Git remote has no Gitea connection.");
+    return { app, connectionId: connection.id, repository: repository.fullName };
+  }
 
   async function createPullRequest(
     workspaceId: string,
@@ -2343,6 +2362,27 @@ export const useGitUiStore = defineStore("git-ui", () => {
     },
   ): Promise<unknown> {
     const rootPath = getActiveRoot(workspaceId);
+    if (provider === "gitea") {
+      return runGitAction(
+        workspaceId,
+        "create-pr",
+        async () => {
+          const { app, ...target } = await giteaWorkspaceRepo(workspaceId, rootPath);
+          const result = await app.giteaRequest<{ pullRequestNumber: number; url: string; title: string }>({
+            operation: "create-pull",
+            ...target,
+            workspaceId,
+            title,
+            body: description,
+            targetBranch,
+            draft: isDraft,
+            rootPath,
+          });
+          return { result: { ...result, ok: true, pullRequestId: result.pullRequestNumber } };
+        },
+        { rootPath, requireRefreshBeforeRetry: true },
+      );
+    }
     // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
     const method = PROVIDER_PR_METHODS[provider].create;
     const request = {
@@ -2390,12 +2430,18 @@ export const useGitUiStore = defineStore("git-ui", () => {
     ui.remoteBranchesLoading = true;
     const rootPath = getActiveRoot(workspaceId);
     try {
-      // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
-      const method = PROVIDER_PR_METHODS[provider].listBranches;
-      const result = (await (_api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method]!({
-        workspaceId,
-        rootPath,
-      })) as { branches?: string[]; targetProjects?: { id: string; label: string }[] } | undefined;
+      let result: { branches?: string[]; targetProjects?: { id: string; label: string }[] } | undefined;
+      if (provider === "gitea") {
+        const { app, ...target } = await giteaWorkspaceRepo(workspaceId, rootPath);
+        result = await app.giteaRequest({ operation: "branches", ...target });
+      } else {
+        // eslint-disable-next-line security/detect-object-injection -- provider is a ReviewProviderId
+        const method = PROVIDER_PR_METHODS[provider].listBranches;
+        result = (await (_api as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method]!({
+          workspaceId,
+          rootPath,
+        })) as typeof result;
+      }
       if (rootPath !== getActiveRoot(workspaceId)) return;
       ui.remoteBranches = result?.branches || [];
       ui.remoteTargetProjects = Array.isArray(result?.targetProjects) ? result.targetProjects : [];

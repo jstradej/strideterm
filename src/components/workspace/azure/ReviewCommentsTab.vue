@@ -457,6 +457,26 @@
                   Reactivate
                 </button>
               </template>
+              <template v-else-if="shape.threadActions === 'gitea' && thread.commentKind === 'gitea-review-comment'">
+                <button
+                  v-if="thread.status === 'active'"
+                  type="button"
+                  class="button button--ghost"
+                  :disabled="!!busyAction"
+                  @click="handleResolveThread(thread.id)"
+                >
+                  Resolve thread
+                </button>
+                <button
+                  v-else-if="thread.status === 'resolved'"
+                  type="button"
+                  class="button button--ghost"
+                  :disabled="!!busyAction"
+                  @click="handleReactivateThread(thread.id)"
+                >
+                  Reopen thread
+                </button>
+              </template>
               <template v-else-if="shape.threadActions === 'github'">
                 <button
                   v-if="provider === 'github' && thread.status === 'active' && thread.viewerCanResolve === true"
@@ -1032,6 +1052,7 @@ const notifications = useNotificationStore();
 const STALE_ANCHOR_MESSAGES: Record<ReviewProviderId, string> = {
   github: "Anchor out of date. Use Move anchor to place it on the current diff before publishing.",
   "azure-devops": "Anchor out of date. Delete this comment and add it again before publishing.",
+  gitea: "Anchor out of date. Add the comment again on the current diff before publishing.",
   gitlab: "Anchor out of date. Delete this comment and add it again before publishing.",
 };
 const staleAnchorMessage = computed(() => STALE_ANCHOR_MESSAGES[props.provider]);
@@ -1051,7 +1072,7 @@ interface CommentsShape {
   activeFilterLabel: string;
   staleLabel: string;
   reactivateFailure: string;
-  threadActions: "discussion" | "numeric" | "github";
+  threadActions: "discussion" | "numeric" | "github" | "gitea";
   /** The kind a thread or comment gets when the payload names none. */
   defaultKind: string;
   /** Kinds are normalised from the payload's `commentKind` (GitLab's `gitlab-*-note`). */
@@ -1077,6 +1098,16 @@ const COMMENTS_SHAPES: Record<ReviewProviderId, CommentsShape> = {
     reactivateFailure: "Reactivate thread failed",
     threadActions: "github",
     defaultKind: "github-review-comment",
+    normalizesKind: false,
+    discussionStatuses: false,
+  },
+  gitea: {
+    activeFilterTitle: "Show only unresolved threads",
+    activeFilterLabel: "Unresolved",
+    staleLabel: "older context",
+    reactivateFailure: "Unresolve thread failed",
+    threadActions: "gitea",
+    defaultKind: "gitea-review-comment",
     normalizesKind: false,
     discussionStatuses: false,
   },
@@ -1444,6 +1475,9 @@ async function setThreadState(threadId: number | string, resolved: boolean): Pro
       await (resolved ? appStore.azureResolveThread(props.prKey, id) : appStore.azureReactivateThread(props.prKey, id));
       return;
     }
+    case "gitea":
+      await appStore.giteaRequest({ operation: "resolve-thread", prKey: props.prKey, id: Number(threadId), resolved });
+      return;
     case "gitlab":
       await appStore.gitlabThreadStatus(props.prKey, String(threadId), resolved);
       return;

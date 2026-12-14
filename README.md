@@ -19,6 +19,7 @@
 - **Azure DevOps PR Review** - browse pull requests, review changes with AI agents, and publish updates — see the [Azure DevOps review guide](docs/azure-devops-review.md)
 - **GitHub PR Review** - browse pull requests, review changes with AI agents, and publish updates — see the [GitHub review guide](docs/github-pr-review.md)
 - **GitLab** - search, follow and review merge requests on GitLab.com or self-managed GitLab, track changes since your last review, work with issues, inspect project pipelines, and give agents or automations GitLab tools. [GitLab guide](docs/gitlab-mr-review.md)
+- **Gitea PR Review** - browse pull requests, issues, repository projects and Actions on a Gitea instance, and review changes with AI agents. See the [Gitea review guide](docs/gitea-pr-review.md).
 - **Jira** - search issues and boards in Jira Cloud or Data Center, comment and change status, and start development on an issue in a new branch workspace with an AI agent — see the [Jira guide](docs/jira.md)
 - **Working in isolation** - run a workspace's AI agents in a sandbox that cannot read your home folder or reach the network except through strIDEterm — see the [isolation guide](docs/agent-isolation.md)
 - **Agent Task Runner** - supervise coding tasks with Worker and Judge agents from supported AI coding tools — see the [Agent Task Runner guide](docs/agent-task-runner.md)
@@ -41,7 +42,7 @@
 - **Keyboard Shortcuts** - navigate workspaces, tabs, windows, and the grid entirely from the keyboard — see the [shortcut reference](#keyboard-shortcuts) below
 - **Light/Dark Theme** - full theme support including terminal colors and title bar
 - **Drag & Drop** - reorder workspaces and tabs by dragging
-- **Mobile-Responsive Remote UI** - the web client served by the remote-access server adapts to phone-width viewports: the workspace sidebar, Git pane chrome, Azure DevOps / GitHub / GitLab PR inbox and review panes, and per-tab actions all collapse into popovers and full-width controls so you can drive a workspace from a phone over LAN or a Cloudflare tunnel
+- **Mobile-Responsive Remote UI** - the web client served by the remote-access server adapts to phone-width viewports: the workspace sidebar, Git pane chrome, Azure DevOps / GitHub / GitLab / Gitea PR inbox and review panes, and per-tab actions all collapse into popovers and full-width controls so you can drive a workspace from a phone over LAN or a Cloudflare tunnel
 - **Select Text by Touch** - a long press in the terminal (or the ⿴ control on any touch device, or **Select text** in the mobile input bar's ⋯ menu) opens a snapshot of the visible screen as plain text. Select words and ranges with the phone's own handles and copy with **Copy selection**, **Copy all**, or the system Copy menu — the snapshot holds still while the PTY keeps writing and a TUI keeps repainting. **Include earlier output** re-takes it with up to 500 lines of scrollback
 - **Free and hosted features** — local terminals, workspaces, agents, LAN access, and Cloudflare Quick Tunnel are free and work without an account. Hosted Mobile companion services require a subscription. See [strIDEterm Mobile](https://strideterm.com/mobile/) and the [account and billing guide](docs/account-and-billing.md) for setup and plan management.
 
@@ -181,17 +182,17 @@ All state is stored in `~/.strideterm/`:
 
 Open **Settings** with the gear in the sidebar. Select **Terminal**, **Isolation**, **Jira** or **SSH** to reveal its pages. In a narrow window, the section picker lists each page by its full name, such as **SSH hosts**.
 
-| Sidebar group     | Where to go                                                                                                                                                                                                           |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Preferences       | **Appearance**, **Terminal** (Font size, File links, Image paste), **Git**, **Tab templates**, **Notifications**                                                                                                      |
-| Agents            | [Isolation](docs/agent-isolation.md) (Settings, [Registries](docs/agent-isolation.md#private-package-registries)), [Agent hooks](#agent-notification-hooks), [Automations](docs/automations.md#pause-all-automations) |
-| Integrations      | [Jira](docs/jira.md) (Connections, Comments, Attachments), [GitHub](docs/github-pr-review.md), [GitLab](docs/gitlab-mr-review.md), [Azure DevOps](docs/azure-devops-review.md), [Telegram](docs/telegram.md)          |
-| Access & security | [SSH](docs/ssh.md) (Settings, Hosts, Keys), [Remote access](#remote-access), [Credentials](docs/ssh.md#protect-saved-credentials)                                                                                     |
-| Application       | **Diagnostics** for logs and notification metrics, [About](docs/updating.md) for version details, updates and project links                                                                                           |
+| Sidebar group     | Where to go                                                                                                                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preferences       | **Appearance**, **Terminal** (Font size, File links, Image paste), **Git**, **Tab templates**, **Notifications**                                                                                                                               |
+| Agents            | [Isolation](docs/agent-isolation.md) (Settings, [Registries](docs/agent-isolation.md#private-package-registries)), [Agent hooks](#agent-notification-hooks), [Automations](docs/automations.md#pause-all-automations)                          |
+| Integrations      | [Jira](docs/jira.md) (Connections, Comments, Attachments), [GitHub](docs/github-pr-review.md), [GitLab](docs/gitlab-mr-review.md), [Gitea](docs/gitea-pr-review.md), [Azure DevOps](docs/azure-devops-review.md), [Telegram](docs/telegram.md) |
+| Access & security | [SSH](docs/ssh.md) (Settings, Hosts, Keys), [Remote access](#remote-access), [Credentials](docs/ssh.md#protect-saved-credentials)                                                                                                              |
+| Application       | **Diagnostics** for logs and notification metrics, [About](docs/updating.md) for version details, updates and project links                                                                                                                    |
 
 Preferences save as you edit. **Saved** appears briefly after a successful change. Switching pages or returning to the workspace waits for pending changes. If a write fails, your edit stays on the page and you can choose **Retry**. For a new [SSH host](docs/ssh.md), open **Settings → SSH → Hosts**, choose **+ Add host**, enter the connection details and select **Save host** at the bottom of the form.
 
-To add a [GitHub](docs/github-pr-review.md#connect-github), [GitLab](docs/gitlab-mr-review.md#connect-gitlab) or [Azure DevOps](docs/azure-devops-review.md#connect-azure-devops) connection, choose the provider under **Settings → Integrations** and select **Add connection**. You can also manage connections in the provider's workspace. To change a stored token, open **Settings → Credentials** and choose **Change** on the matching entry.
+To add a [GitHub](docs/github-pr-review.md#connect-github), [GitLab](docs/gitlab-mr-review.md#connect-gitlab), [Gitea](docs/gitea-pr-review.md#connect-gitea) or [Azure DevOps](docs/azure-devops-review.md#connect-azure-devops) connection, choose the provider under **Settings → Integrations** and select **Add connection**. You can also manage connections in the provider's workspace. To change a stored token, open **Settings → Credentials** and choose **Change** on the matching entry.
 
 On a paired phone, the section picker includes Appearance, Terminal, About, and Automations when supported by the host. Appearance applies to that WebView. Browsers and phones connected to the same desktop share its remote terminal font size.
 
@@ -273,7 +274,8 @@ strIDEterm's built-in MCP servers give supported AI agents access to app capabil
 
 - **Task orchestration** — supported AI agents can prepare and monitor coding tasks; strIDEterm asks you to approve the task before it starts.
 - **Automations** — agents with task tools enabled can manage automations belonging to their current workspace; their changes appear in Notification Center.
-- **Pull-request review** — AI agents can help inspect and respond to pull requests and merge requests in Azure DevOps, GitHub and GitLab review workspaces.
+- **Pull-request review** — AI agents can help inspect and respond to pull requests and merge requests in Azure DevOps, GitHub, GitLab and Gitea review workspaces.
+- **Gitea** — with workspace opt-in, agents can read and update issues, pull requests and Actions through the profile's Gitea connections. See the [Gitea agent tools](docs/gitea-pr-review.md#agent-tools).
 - **SSH commands** — supported AI agents can run commands on saved SSH hosts from a terminal.
 - **Jira** — in workspaces where you allow it, AI agents can read Jira issues and boards and propose comments for you to post.
 
@@ -320,6 +322,7 @@ Built-in plugins (under `plugins/`):
 - **Azure DevOps** — workspace template for the Azure DevOps PR inbox
 - **GitHub** — workspace template for the GitHub PR inbox
 - **GitLab** — workspace template for merge requests, issues and project pipelines
+- **Gitea** — workspace template for the Gitea pull request and issue inbox
 - **Docker Ops** — container management workspace
 - **System Monitor** — system dashboard
 

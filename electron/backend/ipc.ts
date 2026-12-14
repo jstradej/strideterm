@@ -1,3 +1,4 @@
+import { giteaConnectionSchema, giteaRequestSchema } from "../shared/gitea-requests.js";
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
 import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
 import {
@@ -2590,6 +2591,31 @@ export function registerIpc(
       ),
     );
   });
+
+  handle("gitea:verify-connection", (event, input) =>
+    runtime.verifyGiteaConnection(
+      validateIpc(giteaConnectionSchema, input, "gitea:verify-connection"),
+      getWindowIdByWebContentsId?.(event.sender.id) ?? "",
+    ),
+  );
+  handle("gitea:save-connection", (event, input) =>
+    runtime.saveGiteaConnection(
+      validateIpc(giteaConnectionSchema, input, "gitea:save-connection"),
+      getWindowIdByWebContentsId?.(event.sender.id) ?? "",
+    ),
+  );
+  handle("gitea:delete-connection", (event, id) =>
+    runtime.deleteGiteaConnection(
+      validateIpc(gitlabIdSchema, id, "gitea:delete-connection"),
+      getWindowIdByWebContentsId?.(event.sender.id) ?? "",
+    ),
+  );
+  handle("gitea:request", (event, input) =>
+    runtime.giteaRequest(
+      validateIpc(giteaRequestSchema, input, "gitea:request"),
+      getWindowIdByWebContentsId?.(event.sender.id) ?? "",
+    ),
+  );
 
   // --- GitLab ---
   handle("gitlab:verify-connection", async (event, connection) => {

@@ -1320,7 +1320,7 @@ export interface JiraPaneContext {
   branchRepoSearch: Ref<string, string>;
   searchBranchRepos: () => void;
   branchBasesLoading: Ref<boolean, boolean>;
-  branchProvider: ComputedRef<"azure" | "github" | "gitlab" | null>;
+  branchProvider: ComputedRef<"azure" | "github" | "gitlab" | "gitea" | null>;
   branchProviderFacts: ComputedRef<{
     hasProjectLevel: boolean;
     hasServerRepoSearch: boolean;
@@ -1340,7 +1340,7 @@ export interface JiraPaneContext {
   loadBranchRepos: () => Promise<void>;
   selectBranchRepo: () => Promise<void>;
   startBranch: () => Promise<void>;
-  addBranchConnection: (provider: "azure" | "github" | "gitlab") => void;
+  addBranchConnection: (provider: "azure" | "github" | "gitlab" | "gitea") => void;
   openBranchStart: () => Promise<void>;
   closeBranchStart: () => void;
   branchAgent: Ref<import("../../../../../electron/shared/jira-development.js").JiraDevelopmentAgent | "">;

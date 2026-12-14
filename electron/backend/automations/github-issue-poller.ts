@@ -1,3 +1,4 @@
+import { giteaRepositoryInScope } from "../../shared/gitea-host.js";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -45,16 +46,22 @@ export interface RepositoryIssuePollPlan<Target extends RepositoryIssuePollTarge
  * profile that are allowed to see it. Nothing is polled for a repository no enabled automation names; one that no
  * connection may read is reported in `unreachable` instead of being dropped without a trace.
  */
-export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "settings">): RepositoryIssuePollPlan {
+export function planIssuePolling(
+  state: Pick<AppState, "workspaces" | "settings">,
+  source: "github" | "gitea",
+): RepositoryIssuePollPlan {
+  const name = source === "gitea" ? "Gitea" : "GitHub";
   const targets = new Map<string, RepositoryIssuePollTarget>();
   const unreachable: UnreachableIssueRepository[] = [];
-  const connections = state.settings.integrations.github.connections;
+  const githubConnections = state.settings.integrations.github.connections;
+  const gitea = state.settings.integrations.gitea;
+  const giteaConnections = gitea?.enabled ? gitea.connections : [];
   for (const workspace of state.workspaces) {
     const trigger = workspace.kind === "automation" ? workspace.automation?.trigger : undefined;
     if (
       !workspace.automation?.enabled ||
       trigger?.type !== "event" ||
-      trigger.source !== "github" ||
+      trigger.source !== source ||
       !trigger.kinds.some(isRepositoryIssueEventKind)
     )
       continue;
@@ -64,13 +71,16 @@ export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "set
       // Without a pinned connection every enabled connection of the profile that may see the repository is read, so a
       // private repository is found whichever token can reach it. Event ids do not depend on the connection, so the
       // same activity seen twice is delivered once.
-      const readers = connections.filter(
-        (item) =>
-          item.enabled !== false &&
-          (item.profileId || "default") === profileId &&
-          (!trigger.connectionId || item.id === trigger.connectionId) &&
-          githubConnectionAllowsRepository(item, repositoryName),
-      );
+      const canUse = (item: { id: string; enabled?: boolean; profileId?: string }) =>
+        item.enabled !== false &&
+        (item.profileId || "default") === profileId &&
+        (!trigger.connectionId || item.id === trigger.connectionId);
+      const readers =
+        source === "gitea"
+          ? giteaConnections.filter(
+              (item) => canUse(item) && giteaRepositoryInScope(repositoryName, item.repositoryFilters),
+            )
+          : githubConnections.filter((item) => canUse(item) && githubConnectionAllowsRepository(item, repositoryName));
       if (!readers.length)
         unreachable.push({
           workspaceId: workspace.id,
@@ -78,7 +88,7 @@ export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "set
           repositoryName,
           message: trigger.connectionId
             ? `The connection pinned for ${repositoryName} is disabled, was removed, or its owner and repository filters exclude it.`
-            : `No enabled GitHub connection in this profile can read ${repositoryName} (check the connection's owner and repository filters).`,
+            : `No enabled ${name} connection in this profile can read ${repositoryName} (check the connection's owner and repository filters).`,
         });
       for (const connection of readers) {
         const target = { profileId, connectionId: connection.id, repositoryName };
@@ -87,6 +97,10 @@ export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "set
     }
   }
   return { targets: [...targets.values()], unreachable };
+}
+
+export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "settings">): RepositoryIssuePollPlan {
+  return planIssuePolling(state, "github");
 }
 
 export function githubIssuePollTargets(state: Pick<AppState, "workspaces" | "settings">): RepositoryIssuePollTarget[] {
@@ -238,8 +252,8 @@ export class IssueCursorStore<Cursor> {
 }
 
 export class GitHubIssueCursorStore extends IssueCursorStore<GitHubIssueCursor> {
-  constructor(file: string, warn: (message: string) => void) {
-    super(file, warn, cursorSchema, "GitHub");
+  constructor(file: string, warn: (message: string) => void, provider = "GitHub") {
+    super(file, warn, cursorSchema, provider);
   }
 }
 

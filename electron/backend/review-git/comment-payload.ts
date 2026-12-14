@@ -16,8 +16,19 @@ export function reviewCommentPayload(
     lineNumber?: number;
     lineSide?: string;
     anchor?: unknown;
+    giteaRevision?: unknown;
   };
   switch (provider) {
+    case "gitea":
+      return {
+        prKey,
+        body: entry.body,
+        threadId: entry.remoteThreadId,
+        filePath: comment.filePath,
+        lineNumber: comment.lineNumber,
+        lineSide: comment.lineSide,
+        revision: comment.giteaRevision,
+      };
     case "github":
       return {
         prKey,

@@ -470,6 +470,22 @@ const ROW_SHAPES: Record<ReviewProviderId, RowShape> = {
     gitlabChips: false,
     latestComment: false,
   },
+  gitea: {
+    number: (pr) => pr.number || pr.id,
+    hasDraftFlag: true,
+    bodyDescription: true,
+    merge: (pr) => ({
+      conflicts: pr.mergeable === false && !pr.draft,
+      clean: pr.mergeable === true,
+      text: pr.mergeable === true ? "Mergeable" : "Check merge readiness",
+    }),
+    unresolvedField: "unresolvedThreadCount",
+    loginReviewers: true,
+    itemHeadSha: false,
+    projectReference: false,
+    gitlabChips: false,
+    latestComment: true,
+  },
   gitlab: {
     number: (pr, item) => pr.iid || item.iid || pr.number || pr.id,
     hasDraftFlag: true,

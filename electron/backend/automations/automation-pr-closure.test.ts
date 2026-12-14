@@ -76,3 +76,19 @@ describe("automation PR closure references", () => {
     for (const role of ["author", "reviewer"]) expect(automationPrReference("github", summary(role))?.role).toBe(role);
   });
 });
+
+describe("Gitea automation PR references", () => {
+  it("pins the instance connection, repository id and internal pull request id", () => {
+    const value = {
+      ...summary("reviewer"),
+      repository: { fullName: "Org/Repo", id: "17" },
+      pullRequest: { ...summary("reviewer").pullRequest, restId: 99 },
+    };
+    const reference = automationPrReference("gitea", value);
+    expect(reference).toMatchObject({ repositoryId: "17", providerResourceId: 99 });
+    expect(parseAutomationPrReference(reference)).toEqual(reference);
+    expect(parseAutomationPrReference({ ...reference, providerResourceId: undefined })).toBeNull();
+    expect(automationPrReference("gitea", { ...value, prKey: "other:org/repo:7" })).toBeNull();
+    expect(automationPrReference("gitea", { ...value, prKey: "c:another/repo:7" })).toBeNull();
+  });
+});

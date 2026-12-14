@@ -404,8 +404,9 @@ export function deviceHasCapability(device: MobileDeviceRecord, capability: stri
  * Azure DevOps and GitHub need no feature.
  */
 export function deviceSupportsReviewProvider(device: MobileDeviceRecord, provider: string | undefined): boolean {
-  if (provider !== "gitlab") return true;
-  return device.notificationFeatures.includes("review-provider-gitlab-v1");
+  if (provider === "gitlab") return device.notificationFeatures.includes("review-provider-gitlab-v1");
+  if (provider === "gitea") return device.notificationFeatures.includes("review-provider-gitea-v1");
+  return true;
 }
 
 export function deviceAllowsProfile(device: MobileDeviceRecord, profileId: string): boolean {

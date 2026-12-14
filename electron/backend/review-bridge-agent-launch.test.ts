@@ -46,14 +46,14 @@ function createWorkspace() {
 }
 
 describe("review bridge agent launch", () => {
-  test("the standing review prompt names every provider, GitLab included", () => {
+  test("the standing review prompt names every registered review provider", () => {
     const launch = buildReviewAgentLaunch({
       workspace: createWorkspace(),
       panel: { id: "reviewer", title: "Reviewer", command: "claude --model sonnet" },
       context: createContext(),
       processInfo: { platform: "linux", execPath: "/usr/bin/node" },
     })!;
-    expect(launch.args.join(" ")).toContain("pull request provider (Azure DevOps / GitHub / GitLab) directly");
+    expect(launch.args.join(" ")).toContain("pull request provider (Azure DevOps / GitHub / GitLab / Gitea) directly");
   });
 
   test.each([

@@ -986,6 +986,54 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     saveConnection: (api, draft) => api.saveGitHubConnection(draft),
   });
 
+  const openGiteaConnectionDialog = makeOpenConnectionDialog(ctx, openProviderDialog, backDialog, currentProfileId, {
+    settingsKey: "gitea",
+    provider: "gitea",
+    saveConnection: (api, draft) => {
+      if (!api.saveGiteaConnection) throw new Error("Edit Gitea connections on the desktop.");
+      const { id, label, hostUrl, pat, repositoryFilters, enabled, pollSeconds, reviewRoot } = draft;
+      return api.saveGiteaConnection({
+        id: id || undefined,
+        label,
+        hostUrl: hostUrl || "",
+        pat,
+        repositoryFilters: Array.isArray(repositoryFilters) ? repositoryFilters : undefined,
+        enabled,
+        pollSeconds,
+        reviewRoot,
+      });
+    },
+  });
+  const openGiteaQuickFixWizard = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
+    settingsKey: "gitea",
+    dialogProvider: "gitea",
+    openConnectionDialog: openGiteaConnectionDialog,
+  });
+
+  function openGiteaIssueDevelopment(issue: {
+    connectionId: string;
+    repository: string;
+    number: number;
+    title: string;
+    url: string;
+  }) {
+    const connections = ctx.payload.value?.appState?.settings?.integrations?.gitea?.connections || [];
+    const connection = connections.find(
+      (item) => item.id === issue.connectionId && item.profileId === currentProfileId() && item.enabled,
+    );
+    if (!connection) throw new Error("The Gitea connection for this issue is unavailable.");
+    openDialog("QuickFixWizardDialog", {
+      provider: "gitea",
+      connections: [connection],
+      giteaIssue: issue,
+      onCancel: closeDialog,
+      onCreate: (result: StatePayload) => {
+        if (result) ctx.adoptPayload(result);
+        closeDialog();
+      },
+    });
+  }
+
   const openGitLabConnectionDialog = makeOpenConnectionDialog(ctx, openProviderDialog, backDialog, currentProfileId, {
     settingsKey: "gitlab",
     provider: "gitlab",
@@ -1690,6 +1738,9 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openGitHubQuickFixWizard,
     openGitLabConnectionDialog,
     openGitLabQuickFixWizard,
+    openGiteaConnectionDialog,
+    openGiteaQuickFixWizard,
+    openGiteaIssueDevelopment,
     openGitHubIssueDevelopment,
     openGitLabIssueDevelopment,
     openGitHubPullRequestDevelopment,

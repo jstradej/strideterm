@@ -87,6 +87,7 @@ import {
   repositoryIssuePollingProblems,
   IssueCursorStore,
   planGitHubIssuePolling,
+  planIssuePolling,
   RepositoryIssuePoller,
 } from "./automations/github-issue-poller.js";
 import {
@@ -97,6 +98,9 @@ import {
   type GitLabIssueCursor,
   type GitLabIssuePollTarget,
 } from "./automations/gitlab-issue-polling.js";
+import type { GitHubIssueCursor } from "./automations/github-issue-activity.js";
+import { pollGiteaIssueActivity } from "./automations/gitea-issue-activity.js";
+import { GiteaHttpError } from "./gitea-api.js";
 import { automationPrTerminalEvent, type AutomationPrReference } from "./automations/automation-pr-closure.js";
 import { isRepositoryIssueEventKind, type AutomationEvent } from "../shared/automation-events.js";
 import * as fm from "./file-manager.js";
@@ -190,6 +194,7 @@ import { createGitHubAuditLogStore } from "./github-audit-log-store.js";
 import {
   REVIEW_PROVIDERS,
   REVIEW_PROVIDER_IDS,
+  REVIEW_SETTINGS_KEYS,
   assertNever,
   isProviderInboxKind,
   isReviewProviderId,
@@ -198,6 +203,11 @@ import {
   requireReviewProvider,
   type ReviewProviderId,
 } from "../shared/review-providers.js";
+import { INTERNAL_MCP_GITEA_ENABLED_ENV } from "../shared/gitea-mcp.js";
+import { GiteaManager } from "./gitea-manager.js";
+import { createGiteaAuditLogStore } from "./gitea-audit-log-store.js";
+import { createGiteaHandlers } from "./runtime-gitea-handlers.js";
+import { parseGiteaPullRequestKey } from "../shared/gitea-host.js";
 import { GitLabManager } from "./gitlab-manager.js";
 import { createGitLabAuditLogStore } from "./gitlab-audit-log-store.js";
 import { TelegramManager } from "./telegram-manager.js";
@@ -348,7 +358,8 @@ import {
 import { writeFileAtomic } from "./shared/fs-durable.js";
 import { pollJiraQuery } from "./jira/jira-polling-runtime.js";
 import { stripJiraPrivatePayload } from "./jira/jira-payload.js";
-import { createJiraInternalMcpApi } from "./internal-mcp/jira-mcp-api.js";
+import { attachmentDirectory, createJiraInternalMcpApi, writeManagedAttachment } from "./internal-mcp/jira-mcp-api.js";
+import type { GiteaAttachmentData } from "../shared/gitea-requests.js";
 import {
   createGitHubInternalMcpApi,
   type GitHubDevelopmentFinish,
@@ -1590,7 +1601,8 @@ export async function createRuntime({
       if (
         internalMcpBroker &&
         !pendingReview &&
-        ((workspace?.internalMcpEnabled === true && internalMcpWorkspaceSupported(workspace)) ||
+        ((workspace?.giteaMcpEnabled === true && githubMcpWorkspaceSupported(workspace)) ||
+          (workspace?.internalMcpEnabled === true && internalMcpWorkspaceSupported(workspace)) ||
           (workspace?.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
           (workspace?.githubMcpEnabled === true && githubMcpWorkspaceSupported(workspace)) ||
           (workspace?.gitlabMcpEnabled === true && jiraMcpWorkspaceSupported(workspace))) &&
@@ -1608,6 +1620,7 @@ export async function createRuntime({
           jiraEnabled: workspace.jiraMcpEnabled === true,
           githubEnabled: workspace.githubMcpEnabled === true,
           gitlabEnabled: workspace.gitlabMcpEnabled === true,
+          giteaEnabled: workspace.giteaMcpEnabled === true,
         });
         internalMcpEnv = {
           [INTERNAL_MCP_URL_ENV]: grant.url,
@@ -1616,6 +1629,7 @@ export async function createRuntime({
           [INTERNAL_MCP_JIRA_ENABLED_ENV]: workspace.jiraMcpEnabled === true ? "1" : "0",
           [INTERNAL_MCP_GITHUB_ENABLED_ENV]: workspace.githubMcpEnabled === true ? "1" : "0",
           [INTERNAL_MCP_GITLAB_ENABLED_ENV]: workspace.gitlabMcpEnabled === true ? "1" : "0",
+          [INTERNAL_MCP_GITEA_ENABLED_ENV]: workspace.giteaMcpEnabled === true ? "1" : "0",
         };
       }
       reviewGitBroker?.revokeSession(sessionId);
@@ -1849,7 +1863,7 @@ export async function createRuntime({
           (kind) =>
             kind === "pr-checks-failed" ||
             kind === "pr-check-finished" ||
-            (source === "gitlab" && kind === "pr-checks-passed"),
+            ((source === "gitlab" || source === "gitea") && kind === "pr-checks-passed"),
         )
       )
         return false;
@@ -1937,13 +1951,29 @@ export async function createRuntime({
   });
   // Review Git operations record the PR source baseline (and lazily captured
   // source identity) through normal app state — same atomic store write.
+  const giteaAuditLogStore = createGiteaAuditLogStore(path.join(reviewBridgeRoot, "gitea-audit.db"));
+  const gitea = new GiteaManager({
+    credentialStore,
+    reviewStore: azureReviewStore,
+    reviewBridgeStore,
+    auditLogStore: giteaAuditLogStore,
+    fetchImpl: dependencies.fetchImpl || globalThis.fetch,
+    execFileTextImpl,
+    connections: () => (getGiteaSettings().enabled ? getGiteaSettings().connections : []),
+    wantsAutomationClosure,
+    onAutomationClosure: deliverAutomationClosure,
+    wantsChecks: (summary) => wantsAutomationChecks("gitea", summary),
+    onChecks: (summary, detectedAt) => automationCheckTracker.observe("gitea", summary, detectedAt),
+    onReviewActivity: (events, detectedAt) => automationEventBus.publishReviewActivity(events, detectedAt),
+  });
   const reviewMetadataStore = createReviewMetadataStore(store);
+  gitea.setReviewWorkspaceMetadataStore(reviewMetadataStore);
   azure.setReviewWorkspaceMetadataStore?.(reviewMetadataStore);
   github.setReviewWorkspaceMetadataStore?.(reviewMetadataStore);
   gitlab.setReviewWorkspaceMetadataStore?.(reviewMetadataStore);
   /** The provider manager for a registry id; an unknown provider is an error, never Azure. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const managersByProvider: Record<ReviewProviderId, any> = { "azure-devops": azure, github, gitlab };
+  const managersByProvider: Record<ReviewProviderId, any> = { "azure-devops": azure, github, gitlab, gitea };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function managerForProvider(provider: unknown): any {
     return managersByProvider[requireReviewProvider(provider).id];
@@ -4916,9 +4946,30 @@ export async function createRuntime({
     return filterConnectionsByOpenProfiles(all, state.windowSlots);
   }
 
+  function getGiteaSettings(state = getState()): AppState["settings"]["integrations"]["gitea"] {
+    return (
+      state.settings.integrations.gitea ?? {
+        enabled: true,
+        reviewRoot: path.join(userDataPath, REVIEW_PROVIDERS.gitea.reviewRootDir),
+        defaultPollSeconds: 120,
+        connections: [],
+      }
+    );
+  }
+
+  function getGiteaConnections(state = getState()) {
+    const settings = getGiteaSettings(state);
+    return settings.enabled ? settings.connections : [];
+  }
+
   /** Refresh one provider's inbox through the lifecycle the registry id names. */
   function refreshProvider(provider: ReviewProviderId): Promise<unknown> {
-    const refreshers = { "azure-devops": refreshAzure, github: refreshGitHub, gitlab: refreshGitLab };
+    const refreshers = {
+      "azure-devops": refreshAzure,
+      github: refreshGitHub,
+      gitlab: refreshGitLab,
+      gitea: refreshGitea,
+    };
 
     return refreshers[requireReviewProvider(provider).id]();
   }
@@ -4929,6 +4980,7 @@ export async function createRuntime({
       "azure-devops": getAzureSettings,
       github: getGitHubSettings,
       gitlab: getGitLabSettings,
+      gitea: getGiteaSettings,
     };
 
     return getters[requireReviewProvider(provider).id](state);
@@ -4986,6 +5038,7 @@ export async function createRuntime({
       ...getAzureConnections(state).map((c) => ({ ...c, provider: "azure-devops" as const })),
       ...getGitHubConnections(state).map((c) => ({ ...c, provider: "github" as const })),
       ...getGitLabConnections(state).map((c) => ({ ...c, provider: "gitlab" as const })),
+      ...getGiteaConnections(state).map((c) => ({ ...c, provider: "gitea" as const })),
     ];
   }
 
@@ -5009,7 +5062,10 @@ export async function createRuntime({
     const gitlabConns = (getGitLabSettings(state).connections || [])
       .filter(match)
       .map((c) => ({ ...c, provider: "gitlab" as const }));
-    return [...azureConns, ...githubConns, ...gitlabConns];
+    const giteaConns = getGiteaConnections(state)
+      .filter((c) => c.enabled && match(c))
+      .map((c) => ({ ...c, provider: "gitea" as const }));
+    return [...azureConns, ...githubConns, ...gitlabConns, ...giteaConns];
   }
 
   /**
@@ -5128,6 +5184,9 @@ export async function createRuntime({
 
   // --- Provider workspace lifecycle (extracted to runtime-provider-lifecycle.js) ---
   const providerLifecycle = createProviderLifecycle({
+    gitea,
+    getGiteaSettings,
+    getGiteaConnections,
     getState,
     store,
     azure,
@@ -5157,12 +5216,17 @@ export async function createRuntime({
     ensureGitLabWorkspace,
     refreshGitLab,
     scheduleGitLabPolling,
+    ensureGiteaWorkspace,
+    refreshGitea,
+    scheduleGiteaPolling,
   } = providerLifecycle;
 
   // Review Git: one state-based flow for the UI and the agents' MCP tools.
   // Operations answer at once and report by event / payload; the broker is the
   // loopback door the review MCP server uses, scoped by per-tab capability.
   const reviewGitService = createReviewGitService({
+    gitea,
+    refreshGitea,
     getState,
     azure,
     github,
@@ -5178,6 +5242,7 @@ export async function createRuntime({
       azure: auditLogStore,
       github: githubAuditLogStore,
       gitlab: gitlabAuditLogStore,
+      gitea: giteaAuditLogStore,
       system: gitAuditLogStore,
     },
     log,
@@ -5414,6 +5479,7 @@ export async function createRuntime({
 
   let githubIssuePollHealth: () => RepositoryIssuePollHealth[] = () => [];
   let gitlabIssuePollHealth: () => RepositoryIssuePollHealth[] = () => [];
+  let giteaIssuePollHealth: () => RepositoryIssuePollHealth[] = () => [];
   let jiraWorkspaceViewsSnapshot: () => JiraWorkspaceViewsSnapshot = () => ({});
   let automationsSnapshot: () => import("../shared/types/state.js").AutomationUiState = () => ({
     paused: getState().settings.automations.paused,
@@ -5443,6 +5509,9 @@ export async function createRuntime({
         }
         if (cloned.settings?.integrations?.github) {
           cloned.settings.integrations.github.connections = getGitHubConnections(state);
+        }
+        if (cloned.settings?.integrations?.gitea) {
+          cloned.settings.integrations.gitea.connections = getGiteaSettings(state).connections;
         }
         if (cloned.settings?.integrations?.gitlab) {
           cloned.settings.integrations.gitlab.connections = getGitLabConnections(state);
@@ -5512,6 +5581,7 @@ export async function createRuntime({
         ...github.getSnapshot(),
       },
       gitlab: gitlab.getSnapshot(),
+      gitea: gitea.getSnapshot(),
       telegram: telegramManager.getSnapshot(),
       reviewBridge: getReviewBridgeSnapshot(state),
       plugins: pluginManager ? pluginManager.getPlugins() : [],
@@ -6059,6 +6129,7 @@ export async function createRuntime({
   };
   automationsSnapshot = () => {
     const state = getState();
+    const giteaPlan = planIssuePolling(state, "gitea");
     const githubIssuePlan = planGitHubIssuePolling(state);
     const gitlabIssuePlan = planGitLabIssuePolling(state);
     const issuePollingProblems = (workspace: (typeof state.workspaces)[number]) => {
@@ -6068,6 +6139,8 @@ export async function createRuntime({
         return repositoryIssuePollingProblems(workspace, githubIssuePlan, githubIssuePollHealth());
       if (trigger.source === "gitlab")
         return repositoryIssuePollingProblems(workspace, gitlabIssuePlan, gitlabIssuePollHealth());
+      if (trigger.source === "gitea")
+        return repositoryIssuePollingProblems(workspace, giteaPlan, giteaIssuePollHealth());
       return [];
     };
     const byWorkspaceId: Record<string, unknown> = {};
@@ -6113,7 +6186,7 @@ export async function createRuntime({
     }
     const integrations = state.settings.integrations;
     const connections = [
-      ...(["github", "azure-devops", "gitlab"] as const).flatMap((provider) =>
+      ...REVIEW_PROVIDER_IDS.flatMap((provider) =>
         providerConnectionsFromSettings(integrations, provider).map((connection) => ({
           id: connection.id,
           label: (connection as { label?: string }).label || connection.id,
@@ -6393,6 +6466,7 @@ export async function createRuntime({
               task.jiraMcpEnabled = parent.jiraMcpEnabled === true;
               task.githubMcpEnabled = parent.githubMcpEnabled === true;
               task.gitlabMcpEnabled = parent.gitlabMcpEnabled === true;
+              task.giteaMcpEnabled = parent.giteaMcpEnabled === true;
               task.sandboxEnabled = true;
               task.sandboxHostCommands = cloneSandboxHostCommands(parent.sandboxHostCommands);
             });
@@ -6422,6 +6496,7 @@ export async function createRuntime({
             jiraMcpEnabled: workspace.jiraMcpEnabled === true,
             githubMcpEnabled: workspace.githubMcpEnabled === true,
             gitlabMcpEnabled: workspace.gitlabMcpEnabled === true,
+            giteaMcpEnabled: workspace.giteaMcpEnabled === true,
             automationParent: {
               id: workspaceId,
               profileId: workspace.profileId || "default",
@@ -6750,6 +6825,44 @@ export async function createRuntime({
     info: (message, meta) => log.info(message, meta),
   });
   gitlabIssuePollHealth = () => gitlabIssuePoller.health();
+  const giteaIssuePoller = new RepositoryIssuePoller<GitHubIssueCursor>({
+    provider: "Gitea",
+    targets: () => planIssuePolling(getState(), "gitea").targets,
+    unreachable: () => planIssuePolling(getState(), "gitea").unreachable,
+    onHealthChange: () => broadcastState(),
+    resolve: (target) => {
+      const session = gitea.session(target.connectionId, target.profileId);
+      const repository = session.repository(target.repositoryName);
+      return {
+        intervalMs: computeMinPollSeconds([session.connection], getGiteaSettings().defaultPollSeconds) * 1000,
+        read: (cursor, now) =>
+          pollGiteaIssueActivity(
+            repository,
+            target.repositoryName,
+            session.connection,
+            cursor,
+            now,
+            session.assertCurrent,
+          ),
+      };
+    },
+    failure: (error, repository) => {
+      const detail =
+        error instanceof GiteaHttpError || error instanceof ClientRequestError
+          ? error.message
+          : "Gitea could not return a complete issue activity window.";
+      return { message: `Issue polling for ${repository} is failing. ${detail}` };
+    },
+    cursors: new GitHubIssueCursorStore(
+      path.join(userDataPath, "gitea-issue-cursors.json"),
+      (message) => log.warn(message),
+      "Gitea",
+    ),
+    publish: (event) => automationEventBus.publish(event),
+    warn: (message, meta) => log.warn(message, meta),
+    info: (message, meta) => log.info(message, meta),
+  });
+  giteaIssuePollHealth = () => giteaIssuePoller.health();
   deliverAutomationClosure = async (event) => {
     await Promise.all(
       getState()
@@ -7908,6 +8021,7 @@ export async function createRuntime({
     broadcastState();
   });
 
+  gitea.on("updated", () => broadcastState());
   gitlab.on("updated", () => {
     broadcastState();
   });
@@ -8211,7 +8325,13 @@ export async function createRuntime({
     getState,
     locate: (workspaceId, profileId) => reviewGitService.locate(workspaceId, profileId),
     operations,
-    auditStores: { azure: auditLogStore, github: githubAuditLogStore, gitlab: gitlabAuditLogStore },
+    auditStores: {
+      azure: auditLogStore,
+      github: githubAuditLogStore,
+      gitlab: gitlabAuditLogStore,
+      gitea: giteaAuditLogStore,
+    },
+    refreshGitea,
     refreshAzure,
     refreshGitHub,
     refreshGitLab,
@@ -8272,6 +8392,28 @@ export async function createRuntime({
       // One direct read of the merge request (state only), like Azure DevOps: no discussions, pipelines or diffs.
       status: (connectionId, { ids }, profileId) =>
         gitlab.getPullRequestStatus(`${connectionId}:${ids.projectId}:${ids.iid}`, { callerProfileId: profileId }),
+      closedStatuses: ["merged", "closed"],
+    },
+    gitea: {
+      connections: getGiteaConnections,
+      identify: (review, connectionId) => {
+        const parsed = parseGiteaPullRequestKey(review.prKey);
+        const id = review.repository?.id;
+        if (
+          !parsed ||
+          parsed.connectionId !== connectionId ||
+          !id ||
+          !/^\d+$/u.test(id) ||
+          parsed.number !== Number(review.pullRequest?.id) ||
+          parsed.repository !== review.repository?.fullName?.toLowerCase()
+        )
+          return null;
+        const repositoryId = String(review.repository?.id || "");
+        if (!/^\d+$/u.test(repositoryId)) return null;
+        return { prKey: review.prKey, diskName: `pr-${id}-${parsed.number}`, ids: { repositoryId, pullRequestId: id } };
+      },
+      status: (_connectionId, identity, profileId) =>
+        gitea.getPullRequestStatus(identity.prKey, { callerProfileId: profileId, ...identity.ids }),
       closedStatuses: ["merged", "closed"],
     },
   };
@@ -9149,6 +9291,8 @@ export async function createRuntime({
     scheduleGitHubPolling();
     await refreshGitLab();
     scheduleGitLabPolling();
+    await refreshGitea();
+    scheduleGiteaPolling();
     await syncWorktrees();
     await tunnel.refreshAvailability();
 
@@ -9288,7 +9432,33 @@ export async function createRuntime({
   const jiraAttachmentCache = createJiraAttachmentCache(path.join(userDataPath, "jira-attachment-cache"));
   const jiraManager = new JiraManager(credentialStore, dependencies.fetchImpl, jiraCache);
   jiraManager.retainConfiguredScopes((getState().settings.integrations.jira?.connections || []) as JiraConnection[]);
+  const giteaHandlers = createGiteaHandlers({
+    gitea,
+    getState,
+    getPayload,
+    store,
+    credentialStore,
+    audit: giteaAuditLogStore,
+    ensureWorkspace: ensureGiteaWorkspace,
+    refresh: refreshGitea,
+    schedulePolling: scheduleGiteaPolling,
+    getViewerProfileId: getWindowProfileId,
+    getViewerActiveWorkspaceId,
+    mirrorRemoteViewerWorkspace,
+    async openWorkspaceSessions(workspaceId) {
+      sessions.syncWithState(getState());
+      await git.registerWorkspaces?.(getState().workspaces);
+      syncInterestedGitWorkspaces();
+      await refreshGit(workspaceId);
+      ensureVisibleSession(workspaceId);
+    },
+    gitSnapshot: (workspace, rootPath) => git.getSnapshot(workspace.id, resolveGitRootPath(workspace, rootPath || "")),
+    broadcastState,
+    log,
+  });
   const providerHandlers = createProviderHandlers({
+    gitea,
+    refreshGitea,
     log,
     operations,
     startGitHubIssueAgent,
@@ -9806,6 +9976,7 @@ export async function createRuntime({
   }
   await syncJiraPolling();
   if (dependencies.enableInternalMcp === true) {
+    const giteaAttachmentLocks = new Map<string, Promise<void>>();
     internalMcpBroker = createInternalMcpBroker({
       service: taskService,
       jira: jiraMcpApi,
@@ -9815,6 +9986,71 @@ export async function createRuntime({
         connections: () => (getGitLabSettings().enabled ? getGitLabConnections() : []),
         onWrite: (metadata) => log.info("gitlab mcp write", metadata),
       }),
+      gitea: async (grant, command, ensureGrant) => {
+        const viewer = agentViewerId(grant.sessionId);
+        const assertGrant = () => {
+          ensureGrant();
+          const workspace = getState().workspaces.find((candidate) => candidate.id === grant.workspaceId);
+          if (
+            getWindowProfileId(viewer) !== grant.profileId ||
+            !workspace?.giteaMcpEnabled ||
+            !githubMcpWorkspaceSupported(workspace)
+          )
+            throw new ClientRequestError("The Gitea agent grant is no longer active.", 403);
+        };
+        return gitea.runAsAgent(assertGrant, async () => {
+          if (!command) {
+            return getGiteaConnections()
+              .filter((connection) => connection.enabled && connection.profileId === grant.profileId)
+              .map(({ id, label, hostUrl, currentUserLogin, repositoryFilters }) => ({
+                id,
+                label,
+                hostUrl,
+                currentUserLogin,
+                repositoryFilters,
+              }));
+          }
+          if (command.operation === "create-pull" && command.workspaceId !== grant.workspaceId) {
+            throw new ClientRequestError("Gitea tools can create pull requests only from their own checkout.", 403);
+          }
+          if (command.operation === "quickfix") {
+            const result = await giteaHandlers.giteaQuickFixCreateWorkspace(
+              { ...command, deferActivation: true, holdAgentTabs: true },
+              viewer,
+            );
+            return { workspaceId: result.workspaceId };
+          }
+          const result = await giteaHandlers.giteaRequest(command, viewer);
+          assertGrant();
+          if (command.operation === "get-issue-attachment") {
+            const asset = result as GiteaAttachmentData;
+            const name = asset.fileName
+              .replace(/[^A-Za-z0-9._ -]/gu, "_")
+              .slice(0, 100)
+              .replace(/[. ]+$/u, "");
+            const fileName = `gitea-${command.attachmentId}-${randomUUID().slice(0, 8)}-${name || "attachment.bin"}`;
+            const root = await attachmentDirectory(
+              grant,
+              async () => path.join(strideDataDir(), "agent-data"),
+              "gitea-attachments",
+            );
+            const filePath = path.join(root, fileName);
+            const limits = normalizeJiraAgentAttachmentLimits(getState().settings.integrations.jira?.agentAttachments);
+            assertGrant();
+            await writeManagedAttachment({
+              root,
+              target: filePath,
+              bytes: Buffer.from(asset.data, "base64"),
+              limits: { maxFiles: limits.maxFiles, maxBytes: limits.maxMegabytes * 1024 * 1024 },
+              locks: giteaAttachmentLocks,
+              assertGrant,
+              limitHint: "Adjust the agent attachment folder limit in Settings → Jira.",
+            });
+            return { fileName, filePath, mediaType: asset.contentType, sizeBytes: asset.size };
+          }
+          return result;
+        });
+      },
       automation: createAutomationMcpApi({
         getState,
         snapshot: () => automationsSnapshot(),
@@ -9976,9 +10212,12 @@ export async function createRuntime({
           workspace &&
           String(workspace.profileId || "default") === grant.profileId &&
           state.profiles.some((profile) => profile.id === grant.profileId) &&
-          ((grant.tasksEnabled === true &&
-            workspace.internalMcpEnabled === true &&
-            internalMcpWorkspaceSupported(workspace)) ||
+          ((grant.giteaEnabled === true &&
+            workspace.giteaMcpEnabled === true &&
+            githubMcpWorkspaceSupported(workspace)) ||
+            (grant.tasksEnabled === true &&
+              workspace.internalMcpEnabled === true &&
+              internalMcpWorkspaceSupported(workspace)) ||
             (grant.jiraEnabled === true && workspace.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
             (grant.githubEnabled === true &&
               workspace.githubMcpEnabled === true &&
@@ -9990,6 +10229,7 @@ export async function createRuntime({
           grant.jiraEnabled === (workspace.jiraMcpEnabled === true) &&
           (grant.githubEnabled === true) === (workspace.githubMcpEnabled === true) &&
           (grant.gitlabEnabled === true) === (workspace.gitlabMcpEnabled === true) &&
+          (grant.giteaEnabled === true) === (workspace.giteaMcpEnabled === true) &&
           panel &&
           !panel.launch &&
           panel.command === grant.command &&
@@ -11581,6 +11821,14 @@ export async function createRuntime({
         "azure-devops": providerHandlers.azureQuickFixCreateWorkspace,
         github: providerHandlers.githubQuickFixCreateWorkspace,
         gitlab: providerHandlers.gitlabQuickFixCreateWorkspace,
+        gitea: () => {
+          if (target.provider !== "gitea") throw new Error("Expected a Gitea repository.");
+          return giteaHandlers.giteaQuickFixCreateWorkspace(
+            { ...target, holdAgentTabs: true, deferActivation: true },
+            windowId,
+            accepted,
+          );
+        },
       }[targetProvider];
       const { workspaceId } = await quickFixCreateWorkspace(linkedPayload, windowId, accepted);
       await handle.update({ step: "issue", workspaceId, artifacts: { workspaceId } });
@@ -11591,6 +11839,8 @@ export async function createRuntime({
         switch (target.provider) {
           case "azure":
             return target.repositoryName;
+          case "gitea":
+            return target.repository;
           case "gitlab":
             return target.projectPath;
           case "github":
@@ -11831,6 +12081,8 @@ export async function createRuntime({
     const [remoteHost, ...remoteRest] = remote.split("/");
     const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
     // GitLab: the connection's own host (and relative-URL prefix / SSH host) decides.
+    const giteaMatch = gitea.findConnectionForRemote(input.remoteUrl, profileId, getGiteaConnections(state));
+    if (giteaMatch) return { provider: "gitea", connectionId: giteaMatch.connection.id };
     const gitlabMatch = gitlab.findConnectionForRemote(input.remoteUrl, profileId, enabled("gitlab"));
     if (gitlabMatch) return { provider: "gitlab", connectionId: gitlabMatch.connection.id };
     // GitHub: the connection's host (github.com unless the connection names an enterprise host).
@@ -12887,6 +13139,16 @@ export async function createRuntime({
 
   const returnObj = {
     ...providerHandlers,
+    ...giteaHandlers,
+    async giteaQuickFixListRepos(input: { connectionId: string; search?: string }, profileId: string) {
+      return gitea.listRepositories(input.connectionId, profileId, input.search);
+    },
+    async giteaQuickFixListBranches(input: { connectionId: string; repository: string }, profileId: string) {
+      const session = gitea.session(input.connectionId, profileId);
+      const result = await session.repository(input.repository).branches();
+      session.assertCurrent();
+      return { branches: result.items.map((branch) => branch.name) };
+    },
     ...gitHandlers,
     _gitInterestGenerationCountForTest: () => gitInterestGenerations.size,
     ...sshHandlers,
@@ -12904,6 +13166,7 @@ export async function createRuntime({
         jiraMcpEnabled?: boolean;
         githubMcpEnabled?: boolean;
         gitlabMcpEnabled?: boolean;
+        giteaMcpEnabled?: boolean;
         sshMcpEnabled?: boolean;
         checkout?: { mode: "here" } | { mode: "worktree"; repository?: string; branch: string };
         idempotencyKey?: string;
@@ -12919,6 +13182,7 @@ export async function createRuntime({
       // GitHub write access is switched on only at the desktop (or by an agent that has it itself).
       const githubOptIn = parseRemoteViewerId(windowId) ? false : input.githubMcpEnabled;
       const gitlabOptIn = parseRemoteViewerId(windowId) ? false : input.gitlabMcpEnabled;
+      const giteaOptIn = actor.kind === "desktop" && input.giteaMcpEnabled === true;
       if (input.checkout?.mode === "worktree") {
         if (internal) {
           internal.assertGrant();
@@ -12954,6 +13218,7 @@ export async function createRuntime({
         if (input.jiraMcpEnabled && !parent.jiraMcpEnabled) throw new Error("Parent has not enabled Jira tools");
         if (input.githubMcpEnabled && !parent.githubMcpEnabled) throw new Error("Parent has not enabled GitHub tools");
         if (input.gitlabMcpEnabled && !parent.gitlabMcpEnabled) throw new Error("Parent has not enabled GitLab tools");
+        if (giteaOptIn && !parent.giteaMcpEnabled) throw new Error("Parent has not enabled Gitea tools");
         if (input.sshMcpEnabled && !parent.sshMcpEnabled) throw new Error("Parent has not enabled SSH tools");
         if (
           state.workspaces.filter(
@@ -13024,6 +13289,7 @@ export async function createRuntime({
                     jiraMcpEnabled: input.jiraMcpEnabled,
                     githubMcpEnabled: githubOptIn,
                     gitlabMcpEnabled: gitlabOptIn,
+                    giteaMcpEnabled: giteaOptIn,
                     sshMcpEnabled: input.sshMcpEnabled,
                   },
                   { workspaceId: reservedWorkspaceId, cwd: worktree, parentCwd, profileId },
@@ -13064,6 +13330,7 @@ export async function createRuntime({
           jiraMcpEnabled: input.jiraMcpEnabled,
           githubMcpEnabled: githubOptIn,
           gitlabMcpEnabled: gitlabOptIn,
+          giteaMcpEnabled: giteaOptIn,
           sshMcpEnabled: input.sshMcpEnabled,
         },
       );
@@ -13079,6 +13346,7 @@ export async function createRuntime({
         jiraMcpEnabled?: boolean;
         githubMcpEnabled?: boolean;
         gitlabMcpEnabled?: boolean;
+        giteaMcpEnabled?: boolean;
         sshMcpEnabled?: boolean;
       },
       windowId?: string,
@@ -13103,6 +13371,7 @@ export async function createRuntime({
               ? false
               : undefined
             : input.gitlabMcpEnabled,
+          giteaMcpEnabled: actor.kind === "desktop" ? input.giteaMcpEnabled : undefined,
           sshMcpEnabled: input.sshMcpEnabled,
           name: input.name,
           isolated: input.isolated,
@@ -15503,6 +15772,8 @@ export async function createRuntime({
         }
         // Issue links and the development source are set only by the verified link/unlink and start
         // development actions: they drive resuming a workspace, the issue agent and the "Fixes #N" picker.
+        delete normalized.giteaIssue;
+        if (storedWorkspace?.giteaIssue) normalized.giteaIssue = storedWorkspace.giteaIssue;
         delete normalized.githubWorkItems;
         if (storedWorkspace?.githubWorkItems) normalized.githubWorkItems = storedWorkspace.githubWorkItems;
         // Only the verified GitLab issue start-development action may set this identity. Preserve it
@@ -15538,6 +15809,7 @@ export async function createRuntime({
           normalized.jiraMcpEnabled = normalized.jiraMcpEnabled === true && parent.jiraMcpEnabled === true;
           normalized.githubMcpEnabled = normalized.githubMcpEnabled === true && parent.githubMcpEnabled === true;
           normalized.gitlabMcpEnabled = normalized.gitlabMcpEnabled === true && parent.gitlabMcpEnabled === true;
+          normalized.giteaMcpEnabled = normalized.giteaMcpEnabled === true && parent.giteaMcpEnabled === true;
           if (parent.sandboxEnabled && !normalized.sandboxEnabled) {
             normalized.sandboxEnabled = true;
             normalized.sandboxAllowedDomains = [...(parent.sandboxAllowedDomains || [])];
@@ -15560,6 +15832,7 @@ export async function createRuntime({
             normalized.jiraMcpEnabled = storedAutomation.jiraMcpEnabled;
             normalized.githubMcpEnabled = storedAutomation.githubMcpEnabled;
             normalized.gitlabMcpEnabled = storedAutomation.gitlabMcpEnabled;
+            normalized.giteaMcpEnabled = storedAutomation.giteaMcpEnabled;
             normalized.sshMcpEnabled = storedAutomation.sshMcpEnabled;
             normalized.internalMcpEnabled = false;
           } else {
@@ -15572,6 +15845,7 @@ export async function createRuntime({
           normalized.internalMcpEnabled = priorWorkspace?.internalMcpEnabled === true;
           normalized.sshMcpEnabled = priorWorkspace?.sshMcpEnabled === true;
           normalized.jiraMcpEnabled = priorWorkspace?.jiraMcpEnabled === true;
+          normalized.giteaMcpEnabled = priorWorkspace?.giteaMcpEnabled === true;
           // GitHub write access only narrows from a remote viewer: it may switch it off, never on. Read from the
           // raw request, because an older client that omits the field normalizes to false and must not switch it off.
           normalized.githubMcpEnabled =
@@ -15749,7 +16023,8 @@ export async function createRuntime({
           (normalized.jiraMcpEnabled !== true ||
             normalized.sshMcpEnabled !== true ||
             normalized.githubMcpEnabled !== true ||
-            normalized.gitlabMcpEnabled !== true)
+            normalized.gitlabMcpEnabled !== true ||
+            normalized.giteaMcpEnabled !== true)
         ) {
           for (const child of draft.workspaces) {
             if (child.kind !== "automation" || child.automation?.parentWorkspaceId !== normalized.id) continue;
@@ -15763,6 +16038,12 @@ export async function createRuntime({
               child.gitlabMcpEnabled = false;
               for (const task of draft.workspaces) {
                 if (task.kind === "task" && task.task?.parentWorkspaceId === child.id) task.gitlabMcpEnabled = false;
+              }
+            }
+            if (normalized.giteaMcpEnabled !== true) {
+              child.giteaMcpEnabled = false;
+              for (const task of draft.workspaces) {
+                if (task.kind === "task" && task.task?.parentWorkspaceId === child.id) task.giteaMcpEnabled = false;
               }
             }
             if (normalized.jiraMcpEnabled !== true) child.jiraMcpEnabled = false;
@@ -16326,8 +16607,9 @@ export async function createRuntime({
         if (getWindowProfileId(windowId) !== profileId) throw new Error("The calling profile changed.");
         assertWorkspaceInViewerProfile(input.workspaceId, windowId);
         const workspace = getState().workspaces.find((item) => item.id === input.workspaceId);
-        if (workspace?.review?.provider !== "github" || workspace.review.prKey !== input.prKey) {
-          throw new Error("The GitHub pull request for this workspace changed.");
+        const review = workspace?.review;
+        if ((review?.provider !== "github" && review?.provider !== "gitea") || review.prKey !== input.prKey) {
+          throw new Error("The pull request for this workspace changed.");
         }
       };
       assertTarget();
@@ -16474,6 +16756,25 @@ export async function createRuntime({
             remoteUrl: repository.remoteUrl,
             reviewRoot,
           });
+          agentName = parsedAgent.provider;
+        } else if (input.provider === "gitea") {
+          const session = gitea.session(input.connectionId, profileId);
+          const repository = (await gitea.listRepositories(input.connectionId, profileId)).repositories.find(
+            (item) => item.fullName.toLowerCase() === input.repository.toLowerCase(),
+          );
+          if (!repository) throw new Error("The selected Gitea repository is no longer available.");
+          session.assertCurrent();
+          cacheRepoPath = await gitea.ensureCacheRepoAt({
+            filterBlobs: false,
+            connectionId: input.connectionId,
+            repoIdentifier: `${session.connection.hostUrl}/${repository.id}`,
+            repoLabel: repository.fullName,
+            remoteUrl: repository.remoteUrl,
+            reviewRoot: parentRoot || session.connection.reviewRoot || gitea.getDefaultReviewRoot(),
+            token: session.token,
+            login: session.connection.currentUserLogin,
+          });
+          repositoryName = repository.fullName;
           agentName = parsedAgent.provider;
         } else if (input.provider === "gitlab") {
           const repository = (await gitlab.listQuickFixRepositories(input.connectionId)).find(
@@ -17062,7 +17363,7 @@ export async function createRuntime({
         // A remote save has its review-provider `connections` stripped (they decide where a stored token is sent);
         // the rest of that provider's settings must not reset them, so merge one level deeper in that case.
         const mergedProviderSettings: Record<string, unknown> = {};
-        for (const key of ["github", "azureDevops", "gitlab"] as const) {
+        for (const key of REVIEW_SETTINGS_KEYS) {
           const incoming = integrationsToSave[key];
           if (incoming && typeof incoming === "object" && !("connections" in incoming)) {
             mergedProviderSettings[key] = { ...draft.settings.integrations[key], ...incoming };
@@ -18300,6 +18601,7 @@ export async function createRuntime({
       automationScheduler.stop();
       githubIssuePoller.stop();
       gitlabIssuePoller.stop();
+      giteaIssuePoller.stop();
       automationRunner?.dispose();
       reviewTrust.dispose();
       ++mobileReconfigureGeneration;
@@ -18359,6 +18661,7 @@ export async function createRuntime({
       azure.stopPolling();
       github.stopPolling();
       gitlab.stopPolling();
+      gitea.stopPolling();
       telegramManager.stop();
       await timedStep("mobile manager", () => mobileManager.stop());
       // The account's own timers: a poll waiting on a sign-in link, and the retention timer that
@@ -18386,6 +18689,7 @@ export async function createRuntime({
       auditLogStore.close?.();
       githubAuditLogStore.close?.();
       gitlabAuditLogStore.close?.();
+      giteaAuditLogStore.close();
       gitAuditLogStore.close?.();
       telegramAuditLogStore.close?.();
       approvalAuditLogStore.close?.();
@@ -18601,5 +18905,6 @@ export async function createRuntime({
   await automationScheduler.refresh(true).catch((error) => reportAutomationError("scheduler", error));
   githubIssuePoller.start();
   gitlabIssuePoller.start();
+  giteaIssuePoller.start();
   return returnObj;
 }

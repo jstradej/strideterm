@@ -53,6 +53,17 @@ export const startJiraDevelopmentSchema = z
         .strict(),
       z
         .object({
+          provider: z.literal("gitea"),
+          connectionId: id,
+          repository: id,
+          remoteUrl: z.string().max(2000).optional(),
+          baseBranch: branch,
+          newBranchName: branch,
+          initialCommit: z.literal(true).optional(),
+        })
+        .strict(),
+      z
+        .object({
           provider: z.literal("gitlab"),
           connectionId: id,
           /** Numeric GitLab project id: the identity of the repo, the path is display only. */

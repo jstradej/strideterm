@@ -265,7 +265,11 @@ export const NotificationAcknowledgePayloadSchema = z.object({
 export type NotificationAcknowledgePayload = z.infer<typeof NotificationAcknowledgePayloadSchema>;
 
 /** Mirrors `MobileNotificationFeature`; `review-provider-gitlab-v1` gates every GitLab event and `review.start`. */
-export const MOBILE_NOTIFICATION_FEATURES = ["review-comment-target-v1", "review-provider-gitlab-v1"] as const;
+export const MOBILE_NOTIFICATION_FEATURES = [
+  "review-comment-target-v1",
+  "review-provider-gitlab-v1",
+  "review-provider-gitea-v1",
+] as const;
 
 export const NotificationFeaturesPayloadSchema = z.object({
   supportedFeatures: z.array(z.enum(MOBILE_NOTIFICATION_FEATURES)),

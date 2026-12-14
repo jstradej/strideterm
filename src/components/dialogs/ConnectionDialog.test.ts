@@ -302,7 +302,7 @@ describe("ConnectionDialog — provider=gitlab", () => {
 describe("ConnectionDialog — unknown provider", () => {
   test("fails instead of falling back to Azure DevOps", () => {
     const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(() => mount(ConnectionDialog, { props: { provider: "gitea" as never } })).toThrow(
+    expect(() => mount(ConnectionDialog, { props: { provider: "bitbucket" as never } })).toThrow(
       /Unknown connection provider/,
     );
     quiet.mockRestore();
@@ -325,4 +325,38 @@ describe("ConnectionDialog — use this connection", () => {
       expect(interval.attributes("disabled")).toBeDefined();
     },
   );
+});
+
+describe("ConnectionDialog — provider=gitea", () => {
+  test("verifies and saves a self-hosted connection with a proxy path and repository filters", async () => {
+    const hostUrl = "https://forge.example.test:8443/git";
+    const verifyGiteaConnection = vi.fn().mockResolvedValue({ login: "reviewer", version: "1.26.3" });
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mount(ConnectionDialog, {
+      props: { provider: "gitea", onSave },
+      global: { provide: { [apiKey]: { verifyGiteaConnection } } },
+    });
+
+    await wrapper.find('input[placeholder="https://gitea.example.com"]').setValue(hostUrl);
+    await wrapper.find('input[type="password"]').setValue("fixture-token");
+    await wrapper.find('input[placeholder="owner/repo, team/*"]').setValue("owner/repo, team/*");
+    expect(wrapper.get("a").attributes("href")).toBe(`${hostUrl}/user/settings/applications`);
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Test connection")!
+      .trigger("click");
+    await flushPromises();
+
+    const expected = { hostUrl, pat: "fixture-token", repositoryFilters: ["owner/repo", "team/*"] };
+    expect(verifyGiteaConnection).toHaveBeenCalledWith(expect.objectContaining(expected));
+    expect(wrapper.text()).toContain("reviewer");
+    expect(wrapper.text()).toContain("Server Gitea 1.26.3");
+    expect(onSave).not.toHaveBeenCalled();
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining(expected));
+    expect(onSave.mock.calls[0][0].id).toBeUndefined();
+  });
 });

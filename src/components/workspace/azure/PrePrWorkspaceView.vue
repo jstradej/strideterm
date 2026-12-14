@@ -22,6 +22,20 @@
         </button>
       </div>
 
+      <section v-if="workspace?.giteaIssue" class="nb-issue" aria-label="Linked Gitea issue">
+        <div class="nb-issue__text">
+          <p class="eyebrow">Gitea issue</p>
+          <strong>{{ workspace.giteaIssue.repository }}#{{ workspace.giteaIssue.number }}</strong>
+          <span> · {{ workspace.giteaIssue.title }}</span>
+        </div>
+        <a
+          class="button button--ghost button--small"
+          :href="workspace.giteaIssue.url"
+          @click.prevent="openExternal(workspace.giteaIssue.url)"
+          >Open in Gitea ↗</a
+        >
+      </section>
+
       <section v-for="item in linkedIssues" :key="item.ref.issueId" class="nb-issue" aria-label="Linked Jira issue">
         <div class="nb-issue__text">
           <p class="eyebrow">Jira issue</p>
@@ -534,6 +548,34 @@ function providerCalls() {
       refresh: () => appStore.refreshGitHub(),
       markSeen: (key: string) => appStore.markGitHubPrSeen(key),
     },
+    gitea: {
+      listBranches: () =>
+        appStore.giteaRequest({
+          operation: "branches",
+          connectionId: String(workspace.value?.review?.connectionId || ""),
+          repository: String(workspace.value?.review?.repository?.fullName || ""),
+        }),
+      create: async (input: {
+        workspaceId: string;
+        title: string;
+        description: string;
+        targetBranch: string;
+        isDraft: boolean;
+      }) => ({
+        result: await appStore.giteaRequest({
+          operation: "create-pull",
+          connectionId: String(workspace.value?.review?.connectionId || ""),
+          repository: String(workspace.value?.review?.repository?.fullName || ""),
+          workspaceId: input.workspaceId,
+          title: input.title,
+          body: input.description,
+          targetBranch: input.targetBranch,
+          draft: input.isDraft,
+        }),
+      }),
+      refresh: () => appStore.refreshGitea(),
+      markSeen: (key: string) => appStore.markGiteaPrSeen(key),
+    },
     gitlab: {
       listBranches: api.gitlabListRemoteBranches,
       create: api.gitlabCreatePullRequest,
@@ -1036,6 +1078,17 @@ function generatePrTitleAndDescription() {
     prFormTitle.value = branchSuffix.replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prFormDescription.value = commits.map((c: any) => `- ${c.subject}`).join("\n");
+  }
+  const linkedGiteaIssue = workspace.value?.giteaIssue;
+  if (
+    linkedGiteaIssue &&
+    workspace.value?.review?.provider === "gitea" &&
+    workspace.value.review.connectionId === linkedGiteaIssue.connectionId &&
+    workspace.value.review.repository?.fullName?.toLowerCase() === linkedGiteaIssue.repository.toLowerCase()
+  ) {
+    prFormDescription.value = [prFormDescription.value, `Closes #${linkedGiteaIssue.number}`]
+      .filter(Boolean)
+      .join("\n\n");
   }
   prFormAutoFilled = true;
 }

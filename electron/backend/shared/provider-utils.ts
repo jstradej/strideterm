@@ -95,6 +95,7 @@ export function extractErrorText(error: unknown): string {
  * satisfy this — we type-parameterise so the helper returns the input shape.
  */
 export interface PrSummaryDedupShape {
+  profileId?: string;
   orgUrl?: string;
   // GitHub summaries key their host as `hostUrl` instead of `orgUrl`, and
   // identify a repository by `fullName` rather than a numeric `id` — both
@@ -115,7 +116,8 @@ export interface PrSummaryDedupShape {
  * connection's poll appends its own copy and the inbox shows the same PR
  * N times.
  *
- * Canonical key = `${orgUrl}|${repository.id}|${pullRequest.id}`. When
+ * Connections in the same profile share a key of host, repository and PR.
+ * The same PR can have a different role and checkout in another profile. When
  * duplicates collide, we keep the entry with the strongest signal so the
  * surviving row is the most useful one for the user:
  *   1. `hasAttention === true` wins (something needs the user's action)
@@ -135,7 +137,7 @@ export function dedupePrSummaries<T extends PrSummaryDedupShape>(summaries: T[])
       byKey.set(`__nokey__${summary.prKey || byKey.size}`, summary);
       continue;
     }
-    const key = `${orgUrl}|${repoId}|${prId}`;
+    const key = JSON.stringify([summary.profileId || "default", orgUrl, repoId, prId]);
     const existing = byKey.get(key);
     if (!existing || comparePrSummariesForDedup(summary, existing) > 0) {
       byKey.set(key, summary);
@@ -259,12 +261,14 @@ export function assertPrKeyBelongsToProvider(
       if (other === provider) continue;
       // eslint-disable-next-line security/detect-object-injection -- keys come from the registry
       const connections = connectionsByKey[REVIEW_PROVIDERS[other].settingsKey]?.connections ?? [];
-      if (connections.some((connection) => typeof connection?.id === "string" && prKey.startsWith(`${connection.id}:`)))
+      if (
+        connections.some((connection) => typeof connection?.id === "string" && prKey.startsWith(`${connection.id}:`))
+      ) {
+        if (other === "gitlab") throw new Error(GITLAB_UNKNOWN_TO_CLIENT_MESSAGE);
         throw new Error(
-          REVIEW_PROVIDERS[other].knownToLegacyClients
-            ? `Pull request ${prKey} belongs to ${REVIEW_PROVIDERS[other].label}, not ${REVIEW_PROVIDERS[provider].label}.`
-            : GITLAB_UNKNOWN_TO_CLIENT_MESSAGE,
+          `Pull request ${prKey} belongs to ${REVIEW_PROVIDERS[other].label}, not ${REVIEW_PROVIDERS[provider].label}.`,
         );
+      }
     }
   }
   if (provider !== "gitlab") {

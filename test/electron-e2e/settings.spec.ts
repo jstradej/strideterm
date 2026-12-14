@@ -43,7 +43,7 @@ test.describe("Desktop settings", () => {
     const groups = {
       Preferences: ["Appearance", "Terminal", "Git", "Tab templates", "Notifications"],
       Agents: ["Isolation", "Agent hooks", "Automations"],
-      Integrations: ["Jira", "GitHub", "GitLab", "Azure DevOps", "Telegram"],
+      Integrations: ["Jira", "GitHub", "GitLab", "Gitea", "Azure DevOps", "Telegram"],
       "Access & security": ["SSH", "Remote access", "Credentials"],
       Application: ["Diagnostics", "About"],
     };
@@ -96,7 +96,7 @@ test.describe("Desktop settings", () => {
   test("opens provider connections and returns to the selected settings page", async () => {
     const { page } = launched!;
     await openSettings(page);
-    for (const name of ["GitHub", "GitLab", "Azure DevOps"]) {
+    for (const name of ["GitHub", "GitLab", "Gitea", "Azure DevOps"]) {
       await openSection(page, name);
       const add = page.getByRole("main").getByRole("button", { name: "Add connection" });
       await add.click();

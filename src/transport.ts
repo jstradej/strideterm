@@ -849,6 +849,7 @@ function detailEndpointFor(resource: string): string | null {
   if (resource === "azure-inbox") return "/api/azure/inbox";
   if (resource === "github-inbox") return "/api/github/inbox";
   if (resource === "gitlab-inbox") return "/api/gitlab/inbox";
+  if (resource === "gitea-inbox") return "/api/gitea/inbox";
   if (resource === "agent-prompts") return "/api/review-bridge/agent-prompts";
   const idx = resource.indexOf(":");
   if (idx < 0) return null;
@@ -863,6 +864,8 @@ function detailEndpointFor(resource: string): string | null {
       return `/api/azure/pull-request-detail?prKey=${q}`;
     case "github-pr":
       return `/api/github/pull-request-detail?prKey=${q}`;
+    case "gitea-pr":
+      return `/api/gitea/pull-request-detail?prKey=${q}`;
     case "gitlab-pr":
       return `/api/gitlab/pull-request-detail?prKey=${q}`;
     case "review-bridge":
@@ -3487,6 +3490,7 @@ export function createRemoteTransport(
     githubQuickFixListBranches: (payload) => fetchJson("/api/github/quickfix/list-branches", payload),
     githubQuickFixCreate: (payload) => fetchJson("/api/github/quickfix/create", payload),
     // Connection CRUD is remote-mapped exactly like GitHub's (plan §2.7); mobile is refused server-side.
+    giteaRequest: (input) => fetchJson("/api/gitea/request", input),
     verifyGitLabConnection: (connection) => fetchJson("/api/gitlab/verify-connection", { connection }),
     saveGitLabConnection: (connection) => fetchJson("/api/gitlab/save-connection", { connection }),
     deleteGitLabConnection: (connectionId) => fetchJson("/api/gitlab/delete-connection", { connectionId }),

@@ -28,6 +28,7 @@ interface ProviderLifecycleCtx {
   azure: AnyManager;
   github: AnyManager;
   gitlab: AnyManager;
+  gitea: AnyManager;
   git: AnyManager;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   azureReviewStore: any;
@@ -43,6 +44,8 @@ interface ProviderLifecycleCtx {
   getGitLabSettings: (state?: AppState) => any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getGitLabConnections: (state?: AppState) => any[];
+  getGiteaSettings: (state?: AppState) => AppState["settings"]["integrations"]["gitea"];
+  getGiteaConnections: (state?: AppState) => AppState["settings"]["integrations"]["gitea"]["connections"];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   parseAzureReviewWorkspaceHint: (workspace: WorkspaceState) => any;
   normalizeFsPath: (p: string) => string;
@@ -61,6 +64,7 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
     azure,
     github,
     gitlab,
+    gitea,
     git,
     azureReviewStore,
     getAzureSettings,
@@ -69,6 +73,8 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
     getGitHubConnections,
     getGitLabSettings,
     getGitLabConnections,
+    getGiteaSettings,
+    getGiteaConnections,
     parseAzureReviewWorkspaceHint,
     normalizeFsPath,
     createAzureWorkspaceReviewPanels,
@@ -209,6 +215,7 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
       const state = String(pullRequest?.state || "").toLowerCase();
       return !!state && state !== "open";
     },
+    gitea: (pullRequest) => pullRequest?.state === "merged" || pullRequest?.state === "closed",
     // `opened` and `locked` (GitLab holds it while merging) are not terminal.
     gitlab: (pullRequest) => {
       const state = String(pullRequest?.state || "").toLowerCase();
@@ -473,7 +480,19 @@ export function createProviderLifecycle(ctx: ProviderLifecycleCtx) {
     afterSync: () => detachTerminalAttachedReviews("gitlab", gitlab),
   });
 
+  const giteaLifecycle = makeProviderLifecycle({
+    ...registryDescriptor("gitea", REVIEW_PROVIDERS.gitea.reviewRootDir),
+    logLabel: "Gitea",
+    manager: gitea,
+    getSettings: getGiteaSettings,
+    getConnections: getGiteaConnections,
+    afterSync: () => detachTerminalAttachedReviews("gitea", gitea),
+  });
+
   return {
+    ensureGiteaWorkspace: giteaLifecycle.ensureWorkspace,
+    refreshGitea: giteaLifecycle.refresh,
+    scheduleGiteaPolling: giteaLifecycle.schedulePolling,
     ensureAzureWorkspace: azureLifecycle.ensureWorkspace,
     refreshAzure: azureLifecycle.refresh,
     scheduleAzurePolling: azureLifecycle.schedulePolling,

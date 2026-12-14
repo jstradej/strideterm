@@ -1,3 +1,5 @@
+import { giteaMcpCommand } from "../../shared/gitea-mcp.js";
+import type { GiteaRequest } from "../../shared/gitea-requests.js";
 import { randomBytes } from "node:crypto";
 import type http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -29,6 +31,7 @@ export interface InternalMcpGrantContext extends InternalMcpScope {
   jiraEnabled?: boolean;
   githubEnabled?: boolean;
   gitlabEnabled?: boolean;
+  giteaEnabled?: boolean;
 }
 
 export interface InternalMcpBrokerOptions {
@@ -47,6 +50,11 @@ export interface InternalMcpBrokerOptions {
   jira?: JiraInternalMcpApi;
   github?: GitHubInternalMcpApi;
   gitlab?: GitLabInternalMcpApi;
+  gitea?: (
+    _grant: Readonly<InternalMcpGrantContext>,
+    _input: GiteaRequest | null,
+    _assertGrant: () => void,
+  ) => Promise<unknown>;
   automation?: AutomationInternalMcpApi;
   isGrantLive: (_grant: Readonly<InternalMcpGrantContext>) => boolean | Promise<boolean>;
   onError?: (message: string, details: Record<string, unknown>) => void;
@@ -187,6 +195,7 @@ export function createInternalMcpBroker({
   jira: jiraApi,
   github: githubApi,
   gitlab: gitlabApi,
+  gitea: giteaApi,
   automation,
   isGrantLive,
   onError,
@@ -286,6 +295,21 @@ export function createInternalMcpBroker({
       return githubApi.execute(grant.context, request, assertGrant);
     }
     switch (request.operation) {
+      case "gitea": {
+        if (!grant.context.giteaEnabled)
+          throw new InternalMcpError("scope_denied", "Gitea tools are not enabled for this workspace.");
+        if (!giteaApi) throw new InternalMcpError("internal_error", "Gitea tools are unavailable.");
+        let command: GiteaRequest | null;
+        try {
+          command = giteaMcpCommand(request.input);
+        } catch {
+          throw new InternalMcpError("invalid_request", "The Gitea tool inputs do not match its schema.");
+        }
+        return giteaApi(grant.context, command, () => {
+          if (![...grants.values()].includes(grant))
+            throw new InternalMcpError("scope_denied", "The Gitea grant has expired.");
+        });
+      }
       case "prepare":
         if (!grant.context.tasksEnabled)
           throw new InternalMcpError("scope_denied", "Task tools are not enabled for this workspace.");

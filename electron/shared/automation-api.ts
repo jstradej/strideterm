@@ -38,6 +38,7 @@ export const automationCreateSchema = z
     jiraMcpEnabled: z.boolean().optional(),
     githubMcpEnabled: z.boolean().optional(),
     gitlabMcpEnabled: z.boolean().optional(),
+    giteaMcpEnabled: z.boolean().optional(),
     sshMcpEnabled: z.boolean().optional(),
     checkout: checkoutSchema.optional(),
     idempotencyKey: key.optional(),
@@ -57,6 +58,7 @@ export const automationUpdateSchema = z
     jiraMcpEnabled: z.boolean().optional(),
     githubMcpEnabled: z.boolean().optional(),
     gitlabMcpEnabled: z.boolean().optional(),
+    giteaMcpEnabled: z.boolean().optional(),
     sshMcpEnabled: z.boolean().optional(),
   })
   .strict();

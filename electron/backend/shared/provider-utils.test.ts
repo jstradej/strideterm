@@ -97,6 +97,13 @@ describe("dedupePrSummaries", () => {
     expect(result[0]).toBe(newer);
   });
 
+  it("keeps the author and reviewer views of a PR in their own profiles", () => {
+    const shared = { hostUrl: "https://forge.example.com", repository: { id: "1" }, pullRequest: { id: 9 } };
+    const reviewer = { ...shared, prKey: "one", profileId: "default", role: "reviewer", hasAttention: true };
+    const author = { ...shared, prKey: "two", profileId: "other", role: "author" };
+    expect(dedupePrSummaries([reviewer, author])).toEqual([reviewer, author]);
+  });
+
   it("preserves entries with no canonical key under a synthetic id so they aren't dropped", () => {
     const broken1 = { prKey: "a", orgUrl: "o", repository: {}, pullRequest: {} };
     const broken2 = { prKey: "b", orgUrl: "o", repository: {}, pullRequest: {} };

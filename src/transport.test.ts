@@ -2964,6 +2964,9 @@ describe("remote transport API parity — no method silently missing its remote 
     "uploadGitLabIssueAttachment",
     "linkGitLabIssueToWorkspace",
     "unlinkGitLabIssueFromWorkspace",
+    "verifyGiteaConnection",
+    "saveGiteaConnection",
+    "deleteGiteaConnection",
     // Desktop IPC uses a request ID; remote clients abort their HTTP request directly.
     "cancelGitHubCheckDetail",
     // Native OS integration with no remote-browser equivalent.

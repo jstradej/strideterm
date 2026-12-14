@@ -11,16 +11,16 @@ export interface EventAutomation {
 }
 
 export function automationEventSubject(event: AutomationEvent): string | null {
-  if (event.source === "gitlab" && event.pr) {
-    return `pr:gitlab:${encodeURIComponent(event.connectionId)}:${event.pr.repositoryName.toLowerCase()}:${event.pr.pullRequestNumber}`;
+  if ((event.source === "gitlab" || event.source === "gitea") && event.pr) {
+    return `pr:${event.source}:${encodeURIComponent(event.connectionId)}:${event.pr.repositoryName.toLowerCase()}:${event.pr.pullRequestNumber}`;
   }
   if (event.pr) return `pr:${event.source}:${event.pr.repositoryName.toLowerCase()}:${event.pr.pullRequestNumber}`;
   if (event.issue) {
     const repository = event.issue.repositoryName.toLowerCase();
     if (event.source === "gitlab")
       return `issue:gitlab:${encodeURIComponent(event.connectionId)}:${repository}:${event.issue.number}`;
-    if (event.source === "github")
-      return `issue:github:${event.issue.host.toLowerCase()}/${repository}:${event.issue.number}`;
+    if (event.source === "github" || event.source === "gitea")
+      return `issue:${event.source}:${event.issue.host.toLowerCase()}/${repository}:${event.issue.number}`;
     return null;
   }
   if (event.jira) return `jira:${event.connectionId}:${event.jira.issueId}`;
@@ -41,10 +41,10 @@ export function automationSubjectLabel(subject: string, events: readonly unknown
     const [, provider, scope, number] = pr;
     const prefix = reviewProviderInfo(provider)?.prIdPrefix ?? "#";
     let repository = scope;
-    if (provider === "gitlab") repository = scope.slice(scope.indexOf(":") + 1);
+    if (provider === "gitlab" || provider === "gitea") repository = scope.slice(scope.indexOf(":") + 1);
     return `${repository} ${prefix}${number}`;
   }
-  const issue = /^issue:(?:github:[^/]+\/|gitlab:[^:]+:)(.+):(\d+)$/u.exec(subject);
+  const issue = /^issue:(?:(?:github|gitea):[^/]+\/|gitlab:[^:]+:)(.+):(\d+)$/u.exec(subject);
   if (issue) return `${issue[1]} #${issue[2]}`;
   return subject.startsWith("jira:") ? "Jira issue" : subject;
 }

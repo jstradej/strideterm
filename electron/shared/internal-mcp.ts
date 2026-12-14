@@ -1,3 +1,4 @@
+import { giteaMcpInputSchema } from "./gitea-mcp.js";
 import { z } from "zod";
 import {
   EFFORT_LEVELS,
@@ -565,6 +566,7 @@ export const OPERATION_KIND_GITHUB_MCP_DEVELOPMENT = "github-mcp-development";
 /** The one request envelope the stdio bridge sends to the broker. */
 export const internalMcpRequestSchema = z.discriminatedUnion("operation", [
   ...gitlabMcpRequestSchemas,
+  z.strictObject({ operation: z.literal("gitea"), input: giteaMcpInputSchema }),
   z.object({ operation: z.literal("prepare"), input: internalMcpPrepareInputSchema }).strict(),
   z.object({ operation: z.literal("start"), input: internalMcpStartInputSchema }).strict(),
   z.object({ operation: z.literal("operation_get"), input: internalMcpOperationGetInputSchema }).strict(),

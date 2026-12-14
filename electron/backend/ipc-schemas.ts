@@ -221,6 +221,7 @@ export const workspaceSchema = z
     jiraMcpEnabled: z.boolean().optional(),
     githubMcpEnabled: z.boolean().optional(),
     gitlabMcpEnabled: z.boolean().optional(),
+    giteaMcpEnabled: z.boolean().optional(),
     jiraMcpCommentDrafts: z
       .array(
         z
@@ -2169,6 +2170,16 @@ export const quickFixCreateSchema = z.object({
 });
 
 export const startReviewAgentPreparationSchema = z.discriminatedUnion("provider", [
+  z
+    .object({
+      parentWorkspaceId: nonEmptyString,
+      provider: z.literal("gitea"),
+      connectionId: nonEmptyString,
+      repository: nonEmptyString,
+      panelId: nonEmptyString,
+      idempotencyKey: nonEmptyString,
+    })
+    .strict(),
   z
     .object({
       parentWorkspaceId: nonEmptyString,

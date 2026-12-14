@@ -700,7 +700,10 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
         const rows = projectMobileWorkspaces(
           profileWorkspaces,
           runtimePayload as Parameters<typeof projectMobileWorkspaces>[1],
-          { supportsGitLabProvider: deviceSupportsReviewProvider(device, "gitlab") },
+          {
+            supportsGitLabProvider: deviceSupportsReviewProvider(device, "gitlab"),
+            supportsGiteaProvider: deviceSupportsReviewProvider(device, "gitea"),
+          },
         );
         const parents = workspaceParentIds(profileWorkspaces);
         const catalogToken = workspaceCatalogToken(profileWorkspaces, parents);

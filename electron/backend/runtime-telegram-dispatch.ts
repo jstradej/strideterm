@@ -668,6 +668,9 @@ export function createTelegramDispatch(ctx: TelegramDispatchCtx) {
       case "github":
         await getRt()?.openGitHubPullRequest({ prKey: cmd.prKey }, targetWindowId);
         break;
+      case "gitea":
+        await getRt()?.giteaRequest({ operation: "open", prKey: cmd.prKey }, targetWindowId);
+        break;
       case "gitlab":
         await getRt()?.openGitLabPullRequest({ prKey: cmd.prKey }, targetWindowId);
         break;

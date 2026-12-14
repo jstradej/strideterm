@@ -29,14 +29,28 @@
           <input
             v-model.number="draft.pollSeconds"
             type="number"
-            min="15"
+            :min="isGitea ? 30 : 15"
             max="3600"
             :disabled="!draft.enabled"
             :title="draft.enabled ? copy.pollSecondsTitle : 'This connection is not used, so it is not refreshed.'"
           />
         </label>
       </div>
-      <label v-if="isGitLab">
+      <label v-if="isGitea">
+        <span>Instance URL</span>
+        <input
+          v-model="draft.hostUrl"
+          placeholder="https://gitea.example.com"
+          required
+          :readonly="!!connection"
+          data-validation-required="Enter the Gitea instance URL."
+          maxlength="300"
+        />
+        <small v-if="tokenPage"
+          ><a :href="tokenPage" target="_blank" rel="noopener noreferrer">Manage Gitea access tokens</a></small
+        >
+      </label>
+      <label v-else-if="isGitLab">
         <span>Host URL</span>
         <input
           v-model="draft.hostUrl"
@@ -87,7 +101,23 @@
           >A project or repository page URL also works. The app will normalize it.</small
         >
       </label>
-      <template v-if="isGitLab">
+      <template v-if="isGitea">
+        <label>
+          <span>PAT {{ connection ? "(leave empty to keep current token)" : "" }}</span>
+          <input
+            v-model="draft.pat"
+            type="password"
+            autocomplete="off"
+            placeholder="Personal Access Token"
+            maxlength="300"
+          />
+          <small
+            >Use <code>read:user</code>, <code>read:repository</code> and <code>read:issue</code> for reads. Use
+            <code>write:repository</code> and <code>write:issue</code> for reviews, Actions, and issue edits.</small
+          >
+        </label>
+      </template>
+      <template v-else-if="isGitLab">
         <label>
           <span>PAT {{ connection ? "(leave empty to keep current token)" : "" }}</span>
           <input
@@ -178,7 +208,7 @@
           >Only when git over SSH uses a different host than the URL above.</small
         >
       </label>
-      <div v-else-if="isGitHub || isAzure" :class="copy.twoColumnGrid ? 'grid grid--two-col' : 'grid'">
+      <div v-else-if="isGitHub || isAzure || isGitea" :class="copy.twoColumnGrid ? 'grid grid--two-col' : 'grid'">
         <label v-if="isGitHub">
           <span>Owner filters</span>
           <input
@@ -255,7 +285,8 @@
             >{{ warning }}</small
           >
         </template>
-        <template v-else-if="isGitHub">
+        <template v-else-if="isGitHub || isGitea">
+          <small v-if="isGitea && verification.version">Server Gitea {{ verification.version }}</small>
           <small style="color: var(--muted)"
             >Authenticated as <strong>{{ verification.login }}</strong>{{
               verification.name && verification.name !== verification.login ? ` (${verification.name})` : ""
@@ -302,6 +333,9 @@
 </template>
 
 <script setup lang="ts">
+import { giteaTokenPage } from "../../../electron/shared/gitea-host.js";
+import type { GiteaConnectionInput } from "../../../electron/shared/gitea-requests.js";
+import type { ReviewWorkspaceKind } from "../../../electron/shared/review-providers.js";
 import { ref, reactive, computed, inject, onMounted, useAttrs } from "vue";
 import { confirmDiscardConnection } from "./settings/confirm-discard-connection.js";
 import { apiKey } from "../../types/keys.js";
@@ -334,6 +368,7 @@ interface ConnectionDraftSource {
 
 interface VerificationResult {
   projectCount?: number;
+  version?: string;
   projects?: { name: string }[];
   login?: string;
   name?: string;
@@ -349,7 +384,7 @@ interface Props {
   connection?: ConnectionDraftSource | null;
   defaultReviewRoot?: string;
   /** Workspace kind of the provider; required, so an omitted value is an error and never Azure DevOps. */
-  provider: "azure" | "github" | "gitlab";
+  provider: ReviewWorkspaceKind;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -370,6 +405,7 @@ const providerId: ReviewProviderId = (() => {
 const providerInfo = REVIEW_PROVIDERS[providerId];
 const isGitHub = computed(() => providerId === "github");
 const isGitLab = computed(() => providerId === "gitlab");
+const isGitea = computed(() => providerId === "gitea");
 const isAzure = computed(() => providerId === "azure-devops");
 // A plain-http GitLab host sends the PAT in cleartext. It is allowed (a lab instance may have no TLS) but warned about.
 const insecureHostUrl = computed(() => isGitLab.value && /^http:\/\//i.test(draft.hostUrl.trim()));
@@ -432,6 +468,12 @@ const FORM_COPY: Record<ReviewProviderId, FormCopy> = {
     saveTitle: "Save this connection and (when enabled) start refreshing it on the configured interval.",
   },
   gitlab: { twoColumnGrid: false, defaultHostUrl: "https://gitlab.com" },
+  gitea: {
+    twoColumnGrid: false,
+    defaultHostUrl: "",
+    repositoryFiltersPlaceholder: "owner/repo, team/*",
+    repositoryFiltersHint: "Optional comma-separated owner/repository names or owner/*.",
+  },
 };
 const copy = FORM_COPY[providerId];
 
@@ -478,6 +520,9 @@ async function requestClose() {
     emit("cancel");
 }
 defineExpose({ requestClose });
+
+const tokenPage = computed(() => giteaTokenPage(draft.hostUrl));
+
 onMounted(() => labelRef.value?.focus());
 
 function buildDraftPayload() {
@@ -499,6 +544,8 @@ function buildDraftPayload() {
       .map((v) => v.trim())
       .filter(Boolean);
   switch (providerId) {
+    case "gitea":
+      return { ...base, id: base.id || undefined, hostUrl: draft.hostUrl.trim() };
     case "gitlab":
       return {
         id: base.id,
@@ -535,6 +582,9 @@ const { busy, errorMessage, verification, browseReviewRoot, testConnection, hand
   buildPayload: buildDraftPayload,
   verify: (payload) => {
     switch (providerId) {
+      case "gitea":
+        return api?.verifyGiteaConnection?.({ ...payload, hostUrl: draft.hostUrl.trim() } as GiteaConnectionInput) as
+          Promise<VerificationResult | null> | undefined;
       case "gitlab":
         return api?.verifyGitLabConnection?.(payload) as Promise<VerificationResult | null> | undefined;
       case "github":

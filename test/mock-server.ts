@@ -310,6 +310,8 @@ export async function startMockServer({
         return "github-inbox";
       case "/api/gitlab/inbox":
         return "gitlab-inbox";
+      case "/api/gitea/inbox":
+        return "gitea-inbox";
       case "/api/git/workspace-detail": {
         const id = u.searchParams.get("workspaceId");
         return id ? `git:${id}` : null;
@@ -325,6 +327,10 @@ export async function startMockServer({
       case "/api/gitlab/pull-request-detail": {
         const k = u.searchParams.get("prKey");
         return k ? `gitlab-pr:${k}` : null;
+      }
+      case "/api/gitea/pull-request-detail": {
+        const k = u.searchParams.get("prKey");
+        return k ? `gitea-pr:${k}` : null;
       }
       // Authorised like the PR detail (prKey + profile); answered below from the fixture, not from the payload.
       case "/api/gitlab/job-log": {

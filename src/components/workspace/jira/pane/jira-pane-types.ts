@@ -338,7 +338,7 @@ export type JiraUiApi = {
 export type JiraIssueRef = { provider: "jira"; connectionId: string; issueId: string; issueKey: string };
 
 export type JiraRepoBindingPreference = {
-  provider: "azure" | "github" | "gitlab";
+  provider: "azure" | "github" | "gitlab" | "gitea";
   connectionId: string;
   repoId: string;
   projectId?: string;

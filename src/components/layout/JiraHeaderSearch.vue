@@ -76,7 +76,7 @@
           v-if="
             (githubConnections.length ||
               issueSourceOptions.length > 1 ||
-              (!githubPane && issueProvider === 'github')) &&
+              (!githubPane && issueProvider !== 'jira')) &&
             !((selectedGitHubIssue || issueCreation) && !githubPane)
           "
           class="jira-header-search__sources"
@@ -691,7 +691,7 @@
               <Spinner size="sm" aria-hidden="true" />
               Loading issue…
             </p>
-            <GitHubIssueAttachmentStrip
+            <IssueAttachmentStrip
               v-if="selectedGitHubIssue.body && !busy"
               :connection-id="selectedGitHubIssue.connectionId"
               :repository="selectedGitHubIssue.repository"
@@ -1180,7 +1180,7 @@
                   </a>
                 </header>
                 <pre class="jira-header-search__body">{{ comment.body }}</pre>
-                <GitHubIssueAttachmentStrip
+                <IssueAttachmentStrip
                   v-if="commentsOpen"
                   :connection-id="selectedGitHubIssue.connectionId"
                   :repository="selectedGitHubIssue.repository"
@@ -1248,6 +1248,13 @@
           </article>
         </template>
         <!-- The results scroll on their own, so the actions and filters above stay in view. -->
+        <GiteaHeaderSearch
+          v-else-if="issueProvider === 'gitea'"
+          ref="giteaSearchRef"
+          :query="text"
+          :profile-id="profileId"
+          @start-development="dismissSearch"
+        />
         <div v-else class="jira-header-search__results">
           <template v-if="showMine">
             <div v-if="!isMobile" class="jira-header-search__mine-head">
@@ -1590,11 +1597,12 @@ import {
 import CustomSelect from "../common/CustomSelect.vue";
 import GitLabIssuesPane from "../workspace/GitLabIssuesPane.vue";
 import type { GitLabConnection } from "../../../electron/shared/types/state.js";
+import GiteaHeaderSearch from "./GiteaHeaderSearch.vue";
 import GitHubRepositoryCombobox from "../common/GitHubRepositoryCombobox.vue";
 import Combobox from "../common/Combobox.vue";
 import type { ComboboxOption } from "../common/combobox-options.js";
 import GitHubAttachmentsCard from "../common/GitHubAttachmentsCard.vue";
-import GitHubIssueAttachmentStrip from "../common/GitHubIssueAttachmentStrip.vue";
+import IssueAttachmentStrip from "../common/IssueAttachmentStrip.vue";
 import { useGitHubAttachmentDraft, type GitHubTextFile } from "../../composables/useGitHubAttachmentDraft.js";
 import { formatGitHubTextFileBlock } from "../../../electron/shared/github-issue-attachments.js";
 import { parseGitHubRepositoryRemote } from "../../../electron/shared/github-repository-remote.js";
@@ -1680,6 +1688,16 @@ const githubConnections = computed(() => {
     (account) => account.enabled !== false && (account.profileId || "default") === profileId.value,
   );
 });
+type GiteaConnectionRow = { id: string; label?: string; enabled?: boolean; profileId?: string };
+const giteaConnections = computed(() => {
+  const settings = store.payload?.appState?.settings?.integrations?.gitea as
+    { connections?: GiteaConnectionRow[] } | undefined;
+  const snapshot = store.payload?.gitea as { connections?: GiteaConnectionRow[] } | undefined;
+  return (settings?.connections || snapshot?.connections || []).filter(
+    (connection) => connection.enabled !== false && (connection.profileId || "default") === profileId.value,
+  );
+});
+const giteaSearchRef = ref<{ searchNow: () => Promise<void> } | null>(null);
 const gitlabConnections = computed(() => {
   const snapshot = store.payload?.gitlab as
     { connections?: Array<GitLabConnection & { accessDenied?: boolean }> } | undefined;
@@ -1688,17 +1706,19 @@ const gitlabConnections = computed(() => {
       account.enabled !== false && !account.accessDenied && (account.profileId || "default") === profileId.value,
   );
 });
-const issueProvider = ref<"jira" | "github" | "gitlab">(githubPane ? "github" : "jira");
+const issueProvider = ref<"jira" | "github" | "gitlab" | "gitea">(githubPane ? "github" : "jira");
 const ISSUE_PROVIDER_LABELS: Record<typeof issueProvider.value, string> = {
   jira: "Jira",
   github: "GitHub",
   gitlab: "GitLab",
+  gitea: "Gitea",
 };
 const issueSourceOptions = computed(() => {
   const sources: (typeof issueProvider.value)[] = [];
   if (routes.value.length) sources.push("jira");
   if (githubConnections.value.length) sources.push("github");
   if (gitlabConnections.value.length && store.getApi()?.searchGitLabIssues) sources.push("gitlab");
+  if (giteaConnections.value.length && store.getApi()?.giteaRequest) sources.push("gitea");
   return sources.map((value) => ({ value, label: ISSUE_PROVIDER_LABELS[value] }));
 });
 const gitlabIssuePane = ref<InstanceType<typeof GitLabIssuesPane>>();
@@ -2836,6 +2856,10 @@ function onInput(): void {
   selectedGitHubIssue.value = null;
   listMode.value = null;
   if (debounceTimer) clearTimeout(debounceTimer);
+  if (issueProvider.value === "gitea") {
+    if (text.value.trim()) openPanel();
+    return;
+  }
   const value = text.value.trim();
   if (value.length < 2 || (issueProvider.value === "jira" && isIssueKey(value))) {
     // On GitHub the list is kept while typing, so a text too short to search clears it instead of leaving stale
@@ -4202,6 +4226,10 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (event.key !== "Enter") return;
   event.preventDefault();
+  if (issueProvider.value === "gitea") {
+    void giteaSearchRef.value?.searchNow();
+    return;
+  }
   if (open.value && showMine.value) {
     if (activeIndex.value >= 0 && activeIndex.value < visibleRows.value.length)
       void openIssue(visibleRows.value[activeIndex.value]);

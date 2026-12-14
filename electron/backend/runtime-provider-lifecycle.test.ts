@@ -75,6 +75,9 @@ function makeCtx(state: ReturnType<typeof makeState>) {
     azure,
     github,
     gitlab,
+    gitea: { ...gitlab },
+    getGiteaSettings: (s: AppState = state as unknown as AppState) => s.settings.integrations.gitea,
+    getGiteaConnections: (s: AppState = state as unknown as AppState) => s.settings.integrations.gitea.connections,
     git,
     azureReviewStore,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

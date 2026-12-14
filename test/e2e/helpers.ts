@@ -12,14 +12,14 @@ declare module "@playwright/test" {
   }
 }
 
-export async function openApp(page: Page, mock: MockServer): Promise<void> {
+export async function openApp(page: Page, mock: MockServer, startupTimeout?: number): Promise<void> {
   // Track JS errors — any uncaught exception will fail the test in assertNoErrors()
   if (!page.__errorTracker) {
     page.__errorTracker = [];
     page.on("pageerror", (err) => page.__errorTracker!.push(err.message));
   }
   await page.goto(`${mock.url}/?token=${mock.token}`);
-  await expect(page.getByRole("heading", { name: "strIDEterm", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "strIDEterm", exact: true })).toBeVisible({ timeout: startupTimeout });
 }
 
 export function assertNoErrors(page: Page): void {

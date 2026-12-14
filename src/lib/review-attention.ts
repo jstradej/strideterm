@@ -117,6 +117,14 @@ const ATTENTION_ADAPTERS: Record<ReviewAttentionProvider, AttentionAdapter> = {
     login: (connection) => connection.currentUserLogin,
     pinsRevision: true,
   },
+  gitea: {
+    scopeUrl: (connection) => connection.hostUrl || "",
+    repositoryLabel: (pr) => pr.repository.fullName,
+    state: (pr) => pr.pullRequest.state,
+    reviewRequested: (pr) => pr.reviewerSummary?.myIsRequested,
+    login: (connection) => connection.currentUserLogin,
+    pinsRevision: true,
+  },
   azure: {
     scopeUrl: (connection) => connection.orgUrl || "",
     repositoryLabel: (pr) => [pr.project?.name, pr.repository.name].filter(Boolean).join("/"),

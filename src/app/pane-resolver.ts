@@ -29,6 +29,7 @@ const PROVIDER_INBOX_PANES: Record<ReviewWorkspaceKind, unknown> = {
   azure: InboxPane,
   github: InboxPane,
   gitlab: InboxPane,
+  gitea: InboxPane,
 };
 
 const PANE_COMPONENTS: Record<string, unknown> = {

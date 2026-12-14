@@ -6,6 +6,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createInternalMcpBroker, type InternalMcpGrantContext } from "./internal-mcp/internal-mcp-broker.js";
 import { InternalMcpError } from "./internal-mcp/errors.js";
+import { GITEA_MCP_TOOLS, INTERNAL_MCP_GITEA_ENABLED_ENV, giteaMcpCommand } from "../shared/gitea-mcp.js";
 import { createInternalMcpStdioHandlers, readInternalMcpStdioConfig } from "./internal-mcp/internal-mcp-stdio.js";
 import {
   INTERNAL_MCP_CAPABILITY_ENV,
@@ -241,6 +242,87 @@ describe("internal MCP stdio end-to-end", () => {
     broker.revokeSession(context.sessionId);
     const expired = toolText(await client.callTool({ name: "gitlab_list_connections", arguments: {} }));
     expect(expired.isError).toBe(true);
+  });
+
+  test("exposes Gitea tools for a Gitea grant and validates their domain and scope", async () => {
+    const execute = vi.fn(
+      async (scope: Readonly<InternalMcpGrantContext>, command: ReturnType<typeof giteaMcpCommand>) => ({
+        profileId: scope.profileId,
+        workspaceId: scope.workspaceId,
+        command,
+      }),
+    );
+    const broker = createInternalMcpBroker({
+      service: createService() as never,
+      isGrantLive: () => true,
+      gitea: async (scope, command, assertGrant) => {
+        assertGrant();
+        return execute(scope, command);
+      },
+    });
+    await broker.start();
+    cleanups.push(() => broker.close());
+    const grant = broker.mintGrant({ ...context, tasksEnabled: false, jiraEnabled: false, giteaEnabled: true });
+    const client = await connect({
+      [INTERNAL_MCP_URL_ENV]: grant.url,
+      [INTERNAL_MCP_CAPABILITY_ENV]: grant.capability,
+      [INTERNAL_MCP_GITEA_ENABLED_ENV]: "1",
+      [INTERNAL_MCP_TASKS_ENABLED_ENV]: "0",
+      [INTERNAL_MCP_JIRA_ENABLED_ENV]: "0",
+      [INTERNAL_MCP_GITHUB_ENABLED_ENV]: "0",
+    });
+    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(
+      Object.keys(GITEA_MCP_TOOLS).sort(),
+    );
+    const result = toolText(
+      await client.callTool({
+        name: "gitea_get_issue",
+        arguments: { connectionId: "gitea-dev", repository: "team/service", number: 7 },
+      }),
+    );
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text)).toEqual({
+      profileId: "profile-a",
+      workspaceId: "parent",
+      command: { operation: "issue", connectionId: "gitea-dev", repository: "team/service", number: 7 },
+    });
+    const prKey = "gitea-dev:team/service:7";
+    const revision = { headSha: "a".repeat(40), baseSha: "b".repeat(40), pullRequestId: 31 };
+    for (const [tool, operation, params] of [
+      ["gitea_update_pull_request", "edit-pull", { contentVersion: 0, body: "Updated description" }],
+      ["gitea_pull_request_action", "pull-action", { action: "close" }],
+      ["gitea_add_pull_request_labels", "add-pull-labels", { labels: [4] }],
+      ["gitea_add_pull_request_assignees", "add-pull-assignees", { assignees: ["developer"] }],
+    ] as const) {
+      const target = { prKey, revision, ...params };
+      const called = toolText(await client.callTool({ name: tool, arguments: target }));
+      expect(called.isError).toBe(false);
+      expect(JSON.parse(called.text)).toMatchObject({ command: { operation, ...target } });
+    }
+    for (const [tool, operation, params] of [
+      ["gitea_get_issue_attachment", "get-issue-attachment", { number: 7, commentId: 3, attachmentId: 5 }],
+      ["gitea_get_workflow_run", "run-detail", { runId: 4, attempt: 1 }],
+    ] as const) {
+      const target = { connectionId: "gitea-dev", repository: "team/service", ...params };
+      const result = toolText(await client.callTool({ name: tool, arguments: target }));
+      expect(result.isError).toBe(false);
+      expect(JSON.parse(result.text)).toMatchObject({
+        profileId: "profile-a",
+        workspaceId: "parent",
+        command: { operation, ...target },
+      });
+    }
+    const disabled = broker.mintGrant({ ...context, sessionId: "disabled:agent", giteaEnabled: false });
+    const send = async (target: typeof grant, params: Record<string, unknown>) =>
+      fetch(target.url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${target.capability}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "gitea", input: { tool: "gitea_get_issue", params } }),
+      });
+    const request = { connectionId: "gitea-dev", repository: "team/service", number: 7 };
+    expect((await send(disabled, request)).status).toBe(403);
+    expect((await send(grant, { ...request, profileId: "other-profile" })).ok).toBe(false);
+    expect(execute).toHaveBeenCalledTimes(7);
   });
 
   test("exposes task, companion and Jira tools and carries calls to the broker", async () => {

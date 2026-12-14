@@ -1,3 +1,4 @@
+import { giteaReviewRevisionSchema, type GiteaReviewRevision } from "../shared/gitea-requests.js";
 /// <reference types="node" />
 import fs from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -104,6 +105,7 @@ interface SyncSummary {
   lastSeenActivityAt?: string | null;
   changedFiles?: unknown[];
   githubDiffRevision?: GitHubDiffSnapshot | null;
+  giteaRevision?: GiteaReviewRevision;
   githubDiffIdentity?: GitHubDiffIdentity;
   githubReviewCommentsPartial?: boolean;
   localChangedFiles?: unknown[];
@@ -1173,6 +1175,7 @@ export async function createReviewBridgeStore(rootPath: string) {
             toJson(summary.localChangedFiles || []),
             toJson({
               githubDiffRevision: preserveGitHubDiff ? previousRevision : summary.githubDiffRevision,
+              giteaRevision: summary.giteaRevision,
               ...(summary.provider === "github" && {
                 githubReviewCommentIdentity: commentIdentity || undefined,
                 githubReviewCommentsPartial: partialReviewComments,
@@ -1450,7 +1453,15 @@ export async function createReviewBridgeStore(rootPath: string) {
             "The displayed GitHub patch changed or could not be verified. Reload it before creating the draft.",
           );
         }
+        const giteaRevision =
+          context?.provider === "gitea"
+            ? giteaReviewRevisionSchema.safeParse((context.payload as { giteaRevision?: unknown })?.giteaRevision)
+            : undefined;
+        if (giteaRevision && (!giteaRevision.success || !normalizedFilePath || !normalizedLine)) {
+          throw new Error("Open the current Gitea diff before adding an inline draft.");
+        }
         const commentPayload = {
+          ...(giteaRevision?.success && { giteaRevision: giteaRevision.data }),
           ...(githubDiffAnchor && { githubDiffAnchor }),
           source: "draft-comment",
           authorAgent: String(authorAgent || ""),

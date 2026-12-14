@@ -1,9 +1,8 @@
 /**
  * Central registry of review providers (pull / merge request hosts).
  *
- * The codebase carries three vocabularies for the same providers: `"azure" | "github" | "gitlab"` (workspace
- * kind, credential system), `"azure-devops" | "github" | "gitlab"` (review.provider, notifications,
- * automations, mobile) and the `azureDevops` / `github` / `gitlab` keys (settings, payload). Adding a
+ * Azure DevOps uses different names for its workspace kind, provider id and settings key.
+ * GitHub, GitLab and Gitea use the same name across these surfaces. Adding a
  * provider to a union type does not find the many "if it is not GitHub it is Azure" sites, so:
  *
  * - A per-provider FACT (a label, a noun, an id prefix, a directory, a payload field name, a capability) is a
@@ -19,18 +18,18 @@
  * comparison or flag, "everything but github and gitlab is Azure" checks) down; it only ever goes down.
  */
 
-export const REVIEW_PROVIDER_IDS = ["azure-devops", "github", "gitlab"] as const;
+export const REVIEW_PROVIDER_IDS = ["azure-devops", "github", "gitlab", "gitea"] as const;
 export type ReviewProviderId = (typeof REVIEW_PROVIDER_IDS)[number];
 
 /** Workspace kinds of the provider inbox workspaces (`azure` is the legacy name of Azure DevOps). */
-export const REVIEW_WORKSPACE_KINDS = ["azure", "github", "gitlab"] as const;
+export const REVIEW_WORKSPACE_KINDS = ["azure", "github", "gitlab", "gitea"] as const;
 export type ReviewWorkspaceKind = (typeof REVIEW_WORKSPACE_KINDS)[number];
 
 /** Keys under `settings.integrations` and the keys of `StatePayload` / `RemoteStateV2`. */
-export const REVIEW_SETTINGS_KEYS = ["azureDevops", "github", "gitlab"] as const;
+export const REVIEW_SETTINGS_KEYS = ["azureDevops", "github", "gitlab", "gitea"] as const;
 export type ReviewSettingsKey = (typeof REVIEW_SETTINGS_KEYS)[number];
 
-export type ReviewCredentialSystem = "azure" | "github" | "gitlab";
+export type ReviewCredentialSystem = ReviewWorkspaceKind;
 
 export interface ReviewProviderInfo {
   id: ReviewProviderId;
@@ -84,6 +83,8 @@ export interface ReviewProviderInfo {
   /** What the provider's inbox pane offers (read by `InboxPane.vue`). */
   capabilities: {
     hasAuthorFilter: boolean;
+    /** The inbox supports a text filter and saves filter combinations. */
+    hasSavedInboxViews: boolean;
     /** The inbox itself has a Pipelines tab (Azure DevOps' pipeline catalogue); GitHub/GitLab pipelines live in the PR detail. */
     hasPipelinesTab: boolean;
     /** A project-scoped CI/CD catalogue tab (GitLab). */
@@ -136,6 +137,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     terminalStates: { completed: "pr-merged", abandoned: "pr-closed" },
     capabilities: {
       hasAuthorFilter: true,
+      hasSavedInboxViews: false,
       hasPipelinesTab: true,
       hasProjectPipelinesTab: false,
       hasAttentionBuckets: true,
@@ -178,6 +180,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     terminalStates: { merged: "pr-merged", closed: "pr-closed" },
     capabilities: {
       hasAuthorFilter: false,
+      hasSavedInboxViews: true,
       hasPipelinesTab: false,
       hasProjectPipelinesTab: false,
       hasAttentionBuckets: false,
@@ -220,12 +223,56 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     terminalStates: { merged: "pr-merged", closed: "pr-closed" },
     capabilities: {
       hasAuthorFilter: true,
+      hasSavedInboxViews: false,
       hasPipelinesTab: false,
       hasProjectPipelinesTab: true,
       hasAttentionBuckets: true,
       hasProjectLevel: false,
       hasOpenThreadCount: true,
       hasServerRepoSearch: true,
+      hasClosedPrCleanup: true,
+      hasWaitingOnMe: true,
+    },
+  },
+  gitea: {
+    id: "gitea",
+    workspaceKind: "gitea",
+    settingsKey: "gitea",
+    payloadKey: "gitea",
+    credentialSystem: "gitea",
+    label: "Gitea",
+    shortLabel: "Gitea",
+    prNoun: "pull request",
+    prNounShort: "PR",
+    repoNoun: "repository",
+    prIdPrefix: "#",
+    reviewRootDir: "gitea-pr",
+    repoPathCaseSensitive: false,
+    closedStatesLabel: "merged or closed",
+    repoPathSeparator: "/",
+    repoOwnerSplit: "first-slash",
+    prWebUrlField: "webUrl",
+    prStateField: "state",
+    headShaField: "headSha",
+    gitFallbackLogin: "git",
+    knownToLegacyClients: false,
+    gitLoginFromCurrentUser: true,
+    icon: "GT",
+    color: "#609926",
+    inboxResourceKey: "gitea-inbox",
+    prResourcePrefix: "gitea-pr:",
+    viewPrefix: "gitea:",
+    routePrefix: "gitea",
+    terminalStates: { merged: "pr-merged", closed: "pr-closed" },
+    capabilities: {
+      hasAuthorFilter: true,
+      hasSavedInboxViews: true,
+      hasPipelinesTab: false,
+      hasProjectPipelinesTab: false,
+      hasAttentionBuckets: false,
+      hasProjectLevel: false,
+      hasOpenThreadCount: true,
+      hasServerRepoSearch: false,
       hasClosedPrCleanup: true,
       hasWaitingOnMe: true,
     },

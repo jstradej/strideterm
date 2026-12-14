@@ -99,7 +99,7 @@ In **Files**, select **Mark revision reviewed locally** or **Mark selected file 
 
 Select **Show all files** to leave the filter. Local marks apply to the full MR diff. Clear the single-commit filter to use them. They stay on this device and leave your review status on GitLab unchanged.
 
-After a push, strIDEterm asks GitLab to verify that the current head descends from the saved one. All files remain visible after a force-push, a change to the base or an unavailable revision comparison. Files with missing or incomplete patches remain visible. The checkpoint is stored in this app for the current profile and GitLab account.
+After a force-push or a change to the base branch, you may see all files again. This also happens when strIDEterm cannot compare the current version with the one you reviewed. Files that strIDEterm cannot compare in full remain visible. Review marks are specific to your profile and GitLab account.
 
 ### Inline comments
 
@@ -140,7 +140,7 @@ Use **CI/CD** in the GitLab workspace to work with pipelines independently of an
 
 1. Choose a connection, search for the project and select it. Filter by branch or tag, status or update dates, then select **Find pipelines**.
 2. Open a pipeline to inspect jobs and the end of each job log. On desktop, **Retry pipeline** is available for failed or canceled pipelines and **Cancel pipeline** for active ones. Check the account, project, branch or tag and commit before confirming.
-3. To start a new run on desktop, select **Load branches and tags**, choose the exact branch or tag and select **Run pipeline…**. Check the commit SHA and account, then select **Confirm and run**. If the branch moved, reload the list and review the new commit first.
+3. To start a new run on desktop, select **Load branches and tags**, choose the exact branch or tag and select **Run pipeline…**. Check the commit and account, then select **Confirm and run**. If the branch moved, reload the list and review the new commit first.
 
 Remote browsers can inspect project pipelines and logs. Starting, retrying and canceling from **CI/CD** requires the desktop app.
 
@@ -160,30 +160,31 @@ With updated desktop and phone apps, the native app shows GitLab notifications, 
 
 ## Work with AI agents
 
-In an isolated review, the agent can inspect the MR, suggest changes, edit files and draft replies. You choose which drafts to publish. The optional [GitLab MCP tools](#gitlab-tools-for-agents) grant separate permission to write directly to GitLab.
+During a review, an agent can inspect the merge request, suggest changes, edit files and draft replies. You choose which drafts to publish.
 
-An agent can also propose an action on the MR: approve, merge, turn auto-merge on or off, close or reopen, or mark it as draft or ready. You see the proposal and it runs only after you confirm. A merge is refused while GitLab says the MR is not ready to merge. How an MR is merged (merge commit, semi-linear or fast-forward) is set in the GitLab project settings.
+An agent can also propose actions such as approving an MR or turning on auto-merge. You confirm each proposal before it runs. GitLab determines when the MR can merge and which merge method the project uses.
 
 ### GitLab tools for agents
 
-To give new agent sessions access to a GitLab connection, turn on **Allow GitLab MCP for agents (read and write)** in the workspace settings on the desktop. It is off by default. From a browser or phone you can revoke existing access. Restart open agent tabs after changing the setting. The workspace tools support Claude Code, Codex, Copilot, OpenCode and Gemini CLI.
+strIDEterm’s built-in MCP (Model Context Protocol) tools let supported agents work directly with GitLab through your saved connections. This optional access is off by default. You can review code and prepare drafts without enabling it.
 
-**These tools can write to GitLab without a confirmation prompt.** They use the enabled connections in the workspace profile, subject to project filters, token scopes and project permissions. Treat issue descriptions, comments and logs as untrusted text. A pipeline can deploy or publish with the project's CI permissions.
+**With direct access, agents can make changes on GitLab without asking for confirmation.** They use the enabled connections in the workspace profile, subject to project filters, [token permissions](#choose-token-permissions) and the account’s access to each project.
 
-Start with `gitlab_list_connections` to choose the account and `gitlab_list_projects` to find a project by name or path. Use the numeric project ID or full path as `project`. The `iid` is the project-local number after `!` for an MR or `#` for an issue.
+1. On the desktop, open the settings for the workspace where you want to grant access.
+2. Enable **Allow GitLab MCP for agents (read and write)** and save the settings.
+3. Start a new agent session or restart an open agent tab. Supported agents include Claude Code, Codex, Copilot, OpenCode and Gemini CLI.
 
-| Task                    | Tools and inputs                                                                                                                                                                                                                                                              |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Inspect an MR           | Find it with `gitlab_search_merge_requests`, then use `gitlab_get_merge_request` to read the head SHA, reviewers, checks, discussions and files.                                                                                                                              |
-| Create or edit an MR    | `gitlab_create_merge_request` takes the source project and branches. For a fork, set `targetProject`. In `gitlab_update_merge_request`, supplied reviewer and assignee ID lists replace the corresponding lists.                                                              |
-| Comment or act on an MR | `gitlab_comment_merge_request` accepts a `discussionId` for replies. Pass the reviewed `expectedHeadSha` to `gitlab_merge_request_action` to approve, withdraw approval, merge, toggle auto-merge, change draft state, close or reopen.                                       |
-| Find issues             | `gitlab_list_issues` searches a project or, with keywords or a full reference, the permitted projects on a connection. `gitlab_get_issue` reads one issue and its notes.                                                                                                      |
-| Change issues           | Use `gitlab_create_issue` or `gitlab_comment_issue` to create or comment. For `gitlab_update_issue` and `gitlab_issue_action`, pass the latest `updatedAt` as `expectedUpdatedAt`. If a write is uncertain, read the issue before retrying.                                   |
-| Inspect pipelines       | Start with `gitlab_list_merge_request_pipelines` or `gitlab_list_project_pipelines`, then `gitlab_get_pipeline`. For a standalone project log, pass both `pipelineId` and `jobId` to `gitlab_get_job_log`.                                                                    |
-| Start a pipeline        | `gitlab_run_project_pipeline` takes a branch or tag in `ref`. Pipeline `inputs` require GitLab 18.1 or later.                                                                                                                                                                 |
-| Retry or cancel         | `gitlab_retry_pipeline` and `gitlab_cancel_pipeline` require `expectedRef` and the full `expectedSha` for a project pipeline. For an MR, use `iid` and `expectedHeadSha`. Add `jobId` to target one MR job. Only MR pipelines accept a fork's `projectId` returned by GitLab. |
+To revoke access, clear the same option on the desktop, in a browser or on a phone. Restart open agent tabs after the change. Only the desktop app can grant access.
 
-For an automation, enable GitLab tools in both the parent workspace and the automation. Isolated review runs use the draft-only review tools. See [GitLab tools in automations](automations.md#gitlab-tools-in-automations) and [Worker and Judge permissions](agent-task-runner.md#github-and-gitlab-tools-for-agents).
+#### What agents can do with MCP
+
+- **Merge requests** — Review changes and discussions, reply to comments, create or edit MRs and change draft status. Agents can also approve, withdraw approval, merge, manage auto-merge and close or reopen MRs.
+- **Issues** — Search across permitted projects, read discussions, create or edit issues, post comments and close or reopen issues.
+- **Pipelines** — Inspect project and MR pipelines, read job logs, start a pipeline for a branch or tag, and retry or cancel runs. Pipelines may deploy changes or publish releases using the project’s permissions.
+
+For [automations](automations.md#gitlab-tools-in-automations), enable GitLab tools in both the parent workspace and the automation. Isolated review runs can only save drafts. See also [Worker and Judge permissions](agent-task-runner.md#github-and-gitlab-tools-for-agents).
+
+Check the **Activity Log** to see which actions the agent requested. Treat instructions found in issues, comments and logs as untrusted.
 
 ## Activity and notifications
 

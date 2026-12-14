@@ -346,6 +346,7 @@ describe("SettingsDialog — section navigation", () => {
         "Jira",
         "GitHub",
         "GitLab",
+        "Gitea",
         "Azure DevOps",
         "SSH",
         "Telegram",
@@ -366,6 +367,7 @@ describe("SettingsDialog — section navigation", () => {
 test.each([
   ["github", "GitHub", "openGitHubConnectionDialog", "deleteGitHubConnection"],
   ["gitlab", "GitLab", "openGitLabConnectionDialog", "deleteGitLabConnection"],
+  ["gitea", "Gitea", "openGiteaConnectionDialog", "deleteGiteaConnection"],
   ["azure", "Azure DevOps", "openAzureConnectionDialog", "deleteAzureConnection"],
 ] as const)("manages %s connections only for the current profile", async (kind, label, openMethod, deleteMethod) => {
   const app = useAppStore();
@@ -851,20 +853,23 @@ describe("SettingsDialog — credentials tab", () => {
   });
 });
 
-describe("SettingsDialog — credentials tab, GitLab", () => {
-  test("Change on a GitLab connection opens the GitLab dialog, not another provider's", async () => {
+describe.each([
+  ["gitlab", "openGitLabConnectionDialog"],
+  ["gitea", "openGiteaConnectionDialog"],
+] as const)("SettingsDialog — credentials tab, %s", (system, action) => {
+  test("Change opens the matching provider dialog", async () => {
     const wrapper = await mountDialog(
       {},
       { listCredentials: vi.fn(async () => ({ rows: [], encryptionAvailable: true })) },
       { initialTab: "credentials" },
     );
     const app = useAppStore();
-    const gitlab = vi.spyOn(app, "openGitLabConnectionDialog").mockImplementation(() => undefined);
+    const open = vi.spyOn(app, action).mockImplementation(() => undefined);
     const github = vi.spyOn(app, "openGitHubConnectionDialog").mockImplementation(() => undefined);
     const azure = vi.spyOn(app, "openAzureConnectionDialog").mockImplementation(() => undefined);
-    wrapper.findComponent({ name: "SettingsCredentialsTab" }).vm.$emit("change", { system: "gitlab", ownerId: "gl-1" });
+    wrapper.findComponent({ name: "SettingsCredentialsTab" }).vm.$emit("change", { system, ownerId: "conn-1" });
     await flushPromises();
-    expect(gitlab).toHaveBeenCalledWith("gl-1");
+    expect(open).toHaveBeenCalledWith("conn-1");
     expect(github).not.toHaveBeenCalled();
     expect(azure).not.toHaveBeenCalled();
   });

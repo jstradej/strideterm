@@ -111,6 +111,7 @@ export function sameProviderRepository(
   const right = parseRemote(actual);
   if (!left || !right) return false;
   switch (provider) {
+    case "gitea":
     case "gitlab":
       return sameGitLabRepository(left, right, gitlab);
     case "github": {

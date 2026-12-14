@@ -150,6 +150,8 @@ export const MOBILE_GET_DETAIL_ROUTES: ReadonlySet<string> = new Set([
   "/api/github/inbox",
   "/api/azure/pull-request-detail",
   "/api/github/pull-request-detail",
+  "/api/gitea/inbox",
+  "/api/gitea/pull-request-detail",
   "/api/gitlab/inbox",
   "/api/gitlab/pull-request-detail",
   // Authorised by prKey + the session's profile like the PR detail; the log is read on demand, never in the payload.

@@ -9,6 +9,7 @@ type Settings = {
   github: ProviderSettings;
   azureDevops: ProviderSettings;
   gitlab: ProviderSettings;
+  gitea?: ProviderSettings;
   jira: {
     defaultPollSeconds: number;
     connections: Connection[];
@@ -34,7 +35,7 @@ export function automationPollIntervalMs(event: AutomationEvent, settings: Setti
   }
   const providerInfo = reviewProviderInfo(event.source);
   if (!providerInfo) throw new Error(`Unknown automation event source: ${event.source}`);
-  const provider = settings[providerInfo.settingsKey];
+  const provider = settings[providerInfo.settingsKey] ?? { connections: [], defaultPollSeconds: 120 };
   if (event.issue) {
     // Issue activity is polled per connection, so its quiet window is that connection's own interval.
     const connection = provider.connections.find(

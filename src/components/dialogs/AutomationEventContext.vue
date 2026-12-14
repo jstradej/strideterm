@@ -64,6 +64,7 @@ const PR_SAMPLES: Record<Exclude<AutomationEventSource, "jira">, { repositoryNam
     repositoryName: "repository",
     webUrl: "https://dev.azure.com/example/project/_git/repository/pullrequest/42",
   },
+  gitea: { repositoryName: "owner/repo", webUrl: "https://gitea.example.com/owner/repo/pulls/42" },
   gitlab: {
     repositoryName: "example-group/repository",
     webUrl: "https://gitlab.com/example-group/repository/-/merge_requests/42",
@@ -81,15 +82,17 @@ const sampleIssue = computed(() => {
       actor: "reviewer",
     };
   }
+  const host = props.source === "gitea" ? "gitea.example.com" : "github.com";
   return {
-    host: "github.com",
+    host,
     repositoryName: "example/ideas",
-    webUrl: "https://github.com/example/ideas/issues/17",
+    webUrl: `https://${host}/example/ideas/issues/17`,
     actor: "octocat",
   };
 });
 const issueTool = computed(() => {
   if (props.source === "gitlab") return "gitlab_get_issue";
+  if (props.source === "gitea") return "gitea_get_issue";
   return "github_get_issue";
 });
 const example = computed<AutomationEvent[]>(() => {

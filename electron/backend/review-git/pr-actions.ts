@@ -148,6 +148,7 @@ function hash(value: unknown): string {
 function identityRepository(snapshot: ReviewPrActionSnapshot): string {
   switch (snapshot.provider) {
     case "github":
+    case "gitea":
       return snapshot.repository.toLowerCase();
     case "azure-devops":
     case "gitlab":
@@ -200,6 +201,7 @@ const APPROVE_TEXT: Record<ReviewProviderId, string> = {
     "Submit an approval vote for this pull request after checking its current source commit; Azure DevOps applies the vote at PR level.",
   github: "Submit an approval for this exact source commit.",
   gitlab: "Submit an approval for this exact source commit (the merge request head SHA).",
+  gitea: "Submit an approval for this exact source commit.",
 };
 
 function actionMessage(
@@ -254,6 +256,7 @@ function auditIdentity(
         project: located.workspace.review?.project?.name || snapshot.repository.split("/")[0] || "",
       };
     case "github":
+    case "gitea":
       return {
         ...empty,
         owner: snapshot.repository.split("/")[0] || "",
@@ -293,6 +296,8 @@ function auditProviderColumns(
     case "azure-devops":
     case "github":
       return {};
+    case "gitea":
+      return {};
     case "gitlab":
       return gitlabAuditTarget(snapshot, prKey);
     default:
@@ -327,6 +332,7 @@ export function createReviewPrActionService({
   refreshAzure,
   refreshGitHub,
   refreshGitLab,
+  refreshGitea,
   broadcastState,
   log,
   now = Date.now,
@@ -334,10 +340,11 @@ export function createReviewPrActionService({
   getState: () => { workspaces: WorkspaceState[]; profiles: Array<{ id: string }> };
   locate: (workspaceId: string, profileId: string) => Located;
   operations: OperationRegistry;
-  auditStores: { azure?: AuditStore; github?: AuditStore; gitlab?: AuditStore };
+  auditStores: { azure?: AuditStore; github?: AuditStore; gitlab?: AuditStore; gitea?: AuditStore };
   refreshAzure: () => Promise<unknown>;
   refreshGitHub: () => Promise<unknown>;
   refreshGitLab?: () => Promise<unknown>;
+  refreshGitea?: () => Promise<unknown>;
   broadcastState: () => void;
   log: {
     info(message: string, meta?: Record<string, unknown>): void;
@@ -402,6 +409,13 @@ export function createReviewPrActionService({
       located.provider === "github" &&
       ((review.pullRequest?.nodeId !== undefined && snapshot.githubNodeId !== review.pullRequest.nodeId) ||
         (review.pullRequest?.restId !== undefined && snapshot.githubRestId !== review.pullRequest.restId))
+    ) {
+      throw new Error("The provider returned a pull request that does not match this review workspace.");
+    }
+    if (
+      located.provider === "gitea" &&
+      (String(review.pullRequest?.restId || "") !== snapshot.providerResourceId ||
+        String(review.repository?.id || "") !== String(snapshot.target.repositoryId || ""))
     ) {
       throw new Error("The provider returned a pull request that does not match this review workspace.");
     }
@@ -639,6 +653,7 @@ export function createReviewPrActionService({
       "azure-devops": auditStores.azure,
       github: auditStores.github,
       gitlab: auditStores.gitlab,
+      gitea: auditStores.gitea,
     }[located.provider];
     if (!store?.insertEntry || !store.finishEntry) throw new Error("The pull request action audit is unavailable.");
     const snapshot = stored.proposal.snapshot;
@@ -875,9 +890,12 @@ export function createReviewPrActionService({
         log.warn("PR action outcome could not be saved before refresh", { operationId, err: String(error) });
       }
       try {
-        const refresh = { "azure-devops": refreshAzure, github: refreshGitHub, gitlab: refreshGitLab }[
-          proposal.provider
-        ];
+        const refresh = {
+          "azure-devops": refreshAzure,
+          github: refreshGitHub,
+          gitlab: refreshGitLab,
+          gitea: refreshGitea,
+        }[proposal.provider];
         if (!refresh) throw new Error(`${requireReviewProvider(proposal.provider).label} refresh is not available.`);
         await refresh();
       } catch (error) {

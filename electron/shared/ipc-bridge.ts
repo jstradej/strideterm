@@ -1,3 +1,4 @@
+import type { GiteaConnectionInput, GiteaRequest } from "./gitea-requests.js";
 import type { GitHubWorkspacePullRequestChange } from "./github-workspace-pr.js";
 import type { GitHubForkTarget } from "./github-repository-remote.js";
 import type { GitHubReactionRequest } from "./github-reaction.js";
@@ -919,6 +920,11 @@ export interface StridetermAPI {
   githubQuickFixListRepos: (payload: GithubQuickFixListRepos, options?: { quiet?: boolean }) => Promise<unknown>;
   githubQuickFixListBranches: (payload: GithubQuickFixListBranches) => Promise<unknown>;
   githubQuickFixCreate: (payload: GithubQuickFixCreate) => Promise<unknown>;
+
+  verifyGiteaConnection: (input: GiteaConnectionInput) => Promise<unknown>;
+  saveGiteaConnection: (input: GiteaConnectionInput) => Promise<unknown>;
+  deleteGiteaConnection: (connectionId: string) => Promise<unknown>;
+  giteaRequest: (input: GiteaRequest) => Promise<unknown>;
 
   // GitLab integration
   verifyGitLabConnection: (connection: GitLabConnectionPayload) => Promise<unknown>;

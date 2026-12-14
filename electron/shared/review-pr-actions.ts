@@ -73,6 +73,7 @@ export const reviewPrActionSnapshotSchema = z
     number: z.union([z.string(), z.number()]),
     githubNodeId: z.string().min(1).optional(),
     githubRestId: z.number().int().positive().optional(),
+    providerResourceId: z.string().min(1).optional(),
     url: z.string().optional(),
     title: z.string(),
     state: reviewPrStateSchema,

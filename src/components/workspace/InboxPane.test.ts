@@ -168,6 +168,54 @@ function buildGitHubPayload(): StatePayload {
   } as unknown as StatePayload;
 }
 
+function buildGiteaPayload(workspaceId = "ws-gitea"): StatePayload {
+  const github = buildGitHubPayload() as unknown as {
+    github: { inbox: { recentlyUpdated: Array<Record<string, unknown>> } };
+  };
+  const pull = github.github.inbox.recentlyUpdated[0];
+  return {
+    appState: {
+      activeWorkspaceId: workspaceId,
+      activeProfileId: "default",
+      workspaces: [{ id: workspaceId, name: "Gitea Inbox", kind: "gitea", panels: [] }],
+      profiles: [{ id: "default", name: "Default", color: "", workspaceIds: [workspaceId] }],
+      settings: { integrations: { gitea: { enabled: true, connections: [] } } },
+    },
+    gitea: {
+      connections: [
+        {
+          id: "gt-1",
+          label: "Mock Gitea",
+          hostUrl: "https://gitea.example.com",
+          currentUserLogin: "you",
+          status: "ok",
+          enabled: true,
+        },
+      ],
+      inbox: {
+        recentlyUpdated: [
+          {
+            ...pull,
+            provider: "gitea",
+            prKey: "https://gitea.example.com/mock-org/strideterm:42",
+            connectionId: "gt-1",
+            repository: { id: "17", name: "strideterm", fullName: "mock-org/strideterm" },
+            pullRequest: {
+              ...(pull.pullRequest as Record<string, unknown>),
+              title: "Sample Gitea PR",
+              number: 42,
+              webUrl: "https://gitea.example.com/mock-org/strideterm/pulls/42",
+            },
+          },
+        ],
+        needsAttention: [],
+        needsMyReview: [],
+        myPullRequests: [],
+      },
+    },
+  } as unknown as StatePayload;
+}
+
 function mountAzurePane(payload = buildAzurePayload()) {
   const appStore = useAppStore();
   appStore.payload = payload;
@@ -202,6 +250,18 @@ function mountGitHubPane(payload = buildGitHubPayload()) {
         AuditLog: true,
         AzurePipelinesTab: true,
       },
+    },
+  });
+}
+
+function mountGiteaPane(payload = buildGiteaPayload()) {
+  const appStore = useAppStore();
+  appStore.payload = payload;
+  const workspaceId = payload.appState.workspaces[0]?.id || "ws-gitea";
+  return mount(InboxPane, {
+    props: { workspaceId, provider: "gitea" },
+    global: {
+      stubs: { PaneShell: true, PrRow: true, AuditLog: true, AzurePipelinesTab: true },
     },
   });
 }
@@ -417,6 +477,35 @@ test("filters loaded GitHub pull requests and restores the query from a saved vi
   await saved.trigger("click");
   expect(query.element.value).toBe("sample ALICE #42");
   expect(wrapper.text()).not.toContain("No pull requests match the selected filters.");
+  wrapper.unmount();
+});
+
+test("Gitea saves and restores inbox views in a provider-specific key", async () => {
+  const workspaceId = "shared-test-inbox";
+  const githubKey = `strideterm.github-inbox-views.${encodeURIComponent(JSON.stringify(["default", workspaceId]))}`;
+  const giteaKey = `strideterm.gitea-inbox-views.${encodeURIComponent(JSON.stringify(["default", workspaceId]))}`;
+  window.localStorage.setItem(
+    githubKey,
+    JSON.stringify([{ name: "GitHub only", tab: "all", repos: [], sort: "activity", hideDrafts: false, query: "" }]),
+  );
+  const wrapper = mountGiteaPane(buildGiteaPayload(workspaceId));
+  expect(wrapper.text()).not.toContain("GitHub only");
+  const query = wrapper.get<HTMLInputElement>('input[aria-label="Filter loaded pull requests"]');
+  await query.setValue("sample GITEA #42");
+  await wrapper.get('input[aria-label="Inbox view name"]').setValue("Gitea sample");
+  await wrapper
+    .findAll("form")
+    .find((form) => form.find('input[aria-label="Inbox view name"]').exists())!
+    .trigger("submit");
+  expect(JSON.parse(window.localStorage.getItem(giteaKey) || "[]")).toMatchObject([
+    { name: "Gitea sample", tab: "all", query: "sample GITEA #42" },
+  ]);
+  await query.setValue("unmatched");
+  expect(wrapper.text()).toContain("No pull requests match the selected filters.");
+  await wrapper.get('button[title="Apply the filters saved in this view"]').trigger("click");
+  expect(query.element.value).toBe("sample GITEA #42");
+  expect(wrapper.text()).not.toContain("No pull requests match the selected filters.");
+  expect(window.localStorage.getItem(githubKey)).toContain("GitHub only");
   wrapper.unmount();
 });
 
@@ -2735,6 +2824,7 @@ describe("InboxPane (gitlab)", () => {
   test("the registry capabilities describe what each inbox really shows", () => {
     expect(REVIEW_PROVIDERS["azure-devops"].capabilities).toEqual({
       hasAuthorFilter: true,
+      hasSavedInboxViews: false,
       hasPipelinesTab: true,
       hasProjectPipelinesTab: false,
       hasAttentionBuckets: true,
@@ -2746,6 +2836,7 @@ describe("InboxPane (gitlab)", () => {
     });
     expect(REVIEW_PROVIDERS.github.capabilities).toEqual({
       hasAuthorFilter: false,
+      hasSavedInboxViews: true,
       hasPipelinesTab: false,
       hasProjectPipelinesTab: false,
       hasAttentionBuckets: false,
@@ -2757,6 +2848,7 @@ describe("InboxPane (gitlab)", () => {
     });
     expect(REVIEW_PROVIDERS.gitlab.capabilities).toEqual({
       hasAuthorFilter: true,
+      hasSavedInboxViews: false,
       hasPipelinesTab: false,
       hasProjectPipelinesTab: true,
       hasAttentionBuckets: true,
@@ -2766,6 +2858,7 @@ describe("InboxPane (gitlab)", () => {
       hasClosedPrCleanup: true,
       hasWaitingOnMe: true,
     });
+    expect(REVIEW_PROVIDERS.gitea.capabilities.hasSavedInboxViews).toBe(true);
   });
 
   test("Azure DevOps and GitHub keep their own tab sets (registry flags are not read inverted)", async () => {

@@ -20,6 +20,7 @@ interface ReviewBridgeHandlerCtx {
   github: AnyManager;
   /** Required to publish drafts of a GitLab merge request. */
   gitlab?: AnyManager;
+  gitea?: AnyManager;
   git: AnyManager;
   reviewBridgeStore: AnyManager;
   getPayload: () => unknown;
@@ -27,6 +28,7 @@ interface ReviewBridgeHandlerCtx {
   refreshAzure: () => Promise<unknown>;
   refreshGitHub: () => Promise<unknown>;
   refreshGitLab?: () => Promise<unknown>;
+  refreshGitea?: () => Promise<unknown>;
   refreshGit: (workspaceId?: string | null) => Promise<void>;
   /** Throws when the workspace lives in a profile other than the caller
    * window's bound slot. No-op when windowId is missing (legacy / tests). */
@@ -47,6 +49,7 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     azure,
     github,
     gitlab,
+    gitea,
     git,
     reviewBridgeStore,
     getPayload,
@@ -54,6 +57,7 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     refreshAzure,
     refreshGitHub,
     refreshGitLab,
+    refreshGitea,
     refreshGit,
     assertWorkspaceInViewerProfile,
     assertPrInViewerProfile,
@@ -63,11 +67,13 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     "azure-devops": azure,
     github,
     gitlab,
+    gitea,
   };
   const refreshers: Record<ReviewProviderId, (() => Promise<unknown>) | undefined> = {
     "azure-devops": refreshAzure,
     github: refreshGitHub,
     gitlab: refreshGitLab,
+    gitea: refreshGitea,
   };
 
   /**

@@ -43,7 +43,7 @@ export interface ProviderPullRequestStore {
 }
 
 /** How each provider writes the number of a change request (`#42`, GitLab `!42`). */
-const NUMBER_SIGIL: Record<ReviewProviderId, string> = { "azure-devops": "#", github: "#", gitlab: "!" };
+const NUMBER_SIGIL: Record<ReviewProviderId, string> = { "azure-devops": "#", github: "#", gitlab: "!", gitea: "#" };
 
 export async function submitPullRequest(
   gitUiStore: ProviderPullRequestStore,

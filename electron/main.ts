@@ -2284,6 +2284,11 @@ async function loadBootstrapPayload(): Promise<Record<string, unknown>> {
         },
         pullRequests: {},
       },
+      gitea: {
+        connections: [],
+        inbox: { needsMyReview: [], myPullRequests: [], needsAttention: [] },
+        pullRequests: {},
+      },
       reviewBridge: {
         pullRequests: {},
       },

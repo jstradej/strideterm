@@ -127,6 +127,43 @@ const PROVIDER_API_METHODS: Record<ProviderKind, ProviderApiMethods> = {
     deleteConnection: (api, connectionId) => api.deleteGitHubConnection(connectionId),
     saveConnection: (api, draft) => api.saveGitHubConnection(draft),
   },
+  gitea: {
+    displayName: "Gitea connection",
+    refresh: async (api) => {
+      await api.giteaRequest({ operation: "refresh" });
+      return api.getState();
+    },
+    markPrSeen: async (api, prKey) => {
+      await api.giteaRequest({ operation: "seen", prKey });
+      return api.getState();
+    },
+    openPullRequest: async (api, { prKey, workspaceId, forceReview }) => {
+      const result = await api.giteaRequest({
+        operation: "open",
+        prKey,
+        workspaceId: workspaceId || undefined,
+        forceReview,
+      });
+      return result?.payload || api.getState();
+    },
+    deleteConnection: async (api, connectionId) => {
+      await api.deleteGiteaConnection(connectionId);
+      return api.getState();
+    },
+    saveConnection: (api, draft) => {
+      const { id, label, hostUrl, pat, repositoryFilters, enabled, pollSeconds, reviewRoot } = draft;
+      return api.saveGiteaConnection({
+        id: id || undefined,
+        label,
+        hostUrl: hostUrl || "",
+        pat,
+        repositoryFilters: Array.isArray(repositoryFilters) ? repositoryFilters : undefined,
+        enabled,
+        pollSeconds,
+        reviewRoot,
+      });
+    },
+  },
   gitlab: {
     displayName: "GitLab connection",
     refresh: (api) => api.refreshGitLab(),
@@ -527,6 +564,13 @@ export function createApiActions(ctx: ApiActionsCtx) {
   // --- GitLab ------------------------------------------------------------
 
   const gitlabApi = makeProviderApiActions(ctx, setPayload, "gitlab");
+  const giteaApi = makeProviderApiActions(ctx, setPayload, "gitea");
+
+  async function giteaRequest<T>(input: TransportPayload<"giteaRequest">): Promise<T> {
+    const call = ctx.getApi()?.giteaRequest;
+    if (!call) throw new Error("Gitea is unavailable on this host.");
+    return (await call(input)) as T;
+  }
 
   async function gitlabComment(params: TransportPayload<"commentGitLabPullRequest">): Promise<void> {
     if (!params.prKey) return;
@@ -1050,6 +1094,11 @@ export function createApiActions(ctx: ApiActionsCtx) {
     githubSubmitReview,
     deleteGitHubConnection: githubApi.deleteConnection,
     saveGitHubConnection: githubApi.saveConnection,
+    refreshGitea: giteaApi.refresh,
+    openGiteaPullRequest: giteaApi.openPullRequest,
+    markGiteaPrSeen: giteaApi.markPrSeen,
+    deleteGiteaConnection: giteaApi.deleteConnection,
+    giteaRequest,
     // GitLab
     refreshGitLab: gitlabApi.refresh,
     markGitLabPrSeen: gitlabApi.markPrSeen,

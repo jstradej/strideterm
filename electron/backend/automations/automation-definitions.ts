@@ -128,6 +128,7 @@ export class AutomationDefinitions {
       jiraMcpEnabled?: boolean;
       githubMcpEnabled?: boolean;
       gitlabMcpEnabled?: boolean;
+      giteaMcpEnabled?: boolean;
       sshMcpEnabled?: boolean;
     } = {},
     checkout?: { workspaceId: string; cwd: string; parentCwd: string; profileId: string },
@@ -150,6 +151,8 @@ export class AutomationDefinitions {
         throw new Error("Parent has not enabled GitHub tools");
       if (optIns.gitlabMcpEnabled === true && !parent.gitlabMcpEnabled)
         throw new Error("Parent has not enabled GitLab tools");
+      if (optIns.giteaMcpEnabled === true && (actor.kind !== "desktop" || !parent.giteaMcpEnabled))
+        throw new Error("Enable Gitea tools for this automation and its parent from the desktop app.");
       if (optIns.sshMcpEnabled === true && !parent.sshMcpEnabled) throw new Error("Parent has not enabled SSH tools");
       if (
         state.workspaces.filter(
@@ -190,6 +193,7 @@ export class AutomationDefinitions {
         // Write access to GitHub is an explicit opt-in: a parent that has it does not hand it on by default.
         githubMcpEnabled: parent.githubMcpEnabled === true && optIns.githubMcpEnabled === true,
         gitlabMcpEnabled: parent.gitlabMcpEnabled === true && optIns.gitlabMcpEnabled === true,
+        giteaMcpEnabled: parent.giteaMcpEnabled === true && optIns.giteaMcpEnabled === true,
         sshMcpEnabled: parent.sshMcpEnabled === true && optIns.sshMcpEnabled !== false,
         internalMcpEnabled: false,
         sandboxEnabled: parent.sandboxEnabled === true || isolated,
@@ -213,6 +217,7 @@ export class AutomationDefinitions {
       jiraMcpEnabled?: boolean;
       githubMcpEnabled?: boolean;
       gitlabMcpEnabled?: boolean;
+      giteaMcpEnabled?: boolean;
       sshMcpEnabled?: boolean;
       name?: string;
       isolated?: boolean;
@@ -235,6 +240,8 @@ export class AutomationDefinitions {
         throw new Error("Parent has not enabled GitHub tools");
       if (optIns.gitlabMcpEnabled === true && !parent.gitlabMcpEnabled)
         throw new Error("Parent has not enabled GitLab tools");
+      if (optIns.giteaMcpEnabled === true && (actor.kind !== "desktop" || !parent.giteaMcpEnabled))
+        throw new Error("Enable Gitea tools for this automation and its parent from the desktop app.");
       if (optIns.sshMcpEnabled === true && !parent.sshMcpEnabled) throw new Error("Parent has not enabled SSH tools");
       const input = definitionInput && typeof definitionInput === "object" ? definitionInput : {};
       const at = updatedAt(prior.updatedAt, this.now());
@@ -294,6 +301,13 @@ export class AutomationDefinitions {
         parent.githubMcpEnabled === true && (optIns.githubMcpEnabled ?? workspace.githubMcpEnabled) === true;
       workspace.gitlabMcpEnabled =
         parent.gitlabMcpEnabled === true && (optIns.gitlabMcpEnabled ?? workspace.gitlabMcpEnabled) === true;
+      workspace.giteaMcpEnabled =
+        parent.giteaMcpEnabled === true && (optIns.giteaMcpEnabled ?? workspace.giteaMcpEnabled) === true;
+      if (!workspace.giteaMcpEnabled) {
+        for (const child of state.workspaces) {
+          if (child.kind === "task" && child.task?.parentWorkspaceId === workspace.id) child.giteaMcpEnabled = false;
+        }
+      }
       workspace.sshMcpEnabled =
         parent.sshMcpEnabled === true && (optIns.sshMcpEnabled ?? workspace.sshMcpEnabled) === true;
       if (!workspace.githubMcpEnabled) {

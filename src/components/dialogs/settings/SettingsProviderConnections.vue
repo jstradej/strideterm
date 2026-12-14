@@ -77,6 +77,7 @@ async function remove(id: string) {
   const actions = {
     github: app.deleteGitHubConnection,
     gitlab: app.deleteGitLabConnection,
+    gitea: app.deleteGiteaConnection,
     "azure-devops": app.deleteAzureConnection,
   } satisfies Record<ReviewProviderId, (_id: string) => Promise<void>>;
   busy.value = true;

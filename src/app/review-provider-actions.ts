@@ -4,6 +4,7 @@ interface QuickFixWizardOpeners {
   openQuickFixWizard: () => void;
   openGitHubQuickFixWizard: () => void;
   openGitLabQuickFixWizard: () => void;
+  openGiteaQuickFixWizard: () => void;
 }
 
 /**
@@ -17,6 +18,7 @@ export function openQuickFixWizardForKind(store: QuickFixWizardOpeners, kind: un
     "azure-devops": () => store.openQuickFixWizard(),
     github: () => store.openGitHubQuickFixWizard(),
     gitlab: () => store.openGitLabQuickFixWizard(),
+    gitea: () => store.openGiteaQuickFixWizard(),
   };
   openers[provider]();
   return true;

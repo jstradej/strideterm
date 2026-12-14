@@ -11,13 +11,13 @@ strIDEterm must be running for schedules and integration polling. You can leave 
 3. Choose a **Trigger**: **Schedule** or **Event**.
 4. Choose an **Executor**. **Agent** runs one agent; **Worker + Judge** has a worker carry out the prompt and a judge assess its work, up to **Maximum rounds**. See the [task runner guide](agent-task-runner.md).
 5. Select the provider and, optionally, its model and effort. Leave these blank for provider defaults. Set **Maximum run time** between 5 and 720 minutes; time spent waiting for your answer counts toward this limit.
-6. Enter a **Prompt** describing the work and the result you want. Configure **Run in isolation** and any Jira or SSH tools, then choose **Save**.
+6. Enter a **Prompt** describing the work and the result you want. Configure **Run in isolation** and any integration tools the agent needs, then choose **Save**.
 
 New automations are enabled immediately. Each project can have up to 20 automations. Workspaces whose agent commands start through `wsl …` cannot be automation parents.
 
 If task tools are enabled for the parent workspace's agent, you can also ask that agent to create or manage its automations. Its changes appear in Notification Center. It can only use permissions already available to it and the parent; agents inside an automation cannot create further automations.
 
-**Skip permission prompts** requests the provider's unattended permission mode. Folder trust, sign-in and isolation network requests may still need your answer. Jira and SSH tools must be enabled in both the parent workspace and the automation; turning them off in the parent revokes access for its automations. Worker + Judge runs can inherit the permitted Jira tools. PR review agents receive review tools only.
+**Skip permission prompts** requests the provider's unattended permission mode. Folder trust, sign-in and isolation network requests may still need your answer. Jira, GitHub, Gitea and SSH tools must be enabled in both the parent workspace and the automation. Turning them off in the parent revokes access for its automations. Worker + Judge runs can inherit the permitted Jira, GitHub and Gitea tools. PR review agents receive review tools only.
 
 **Run in isolation** limits agent access to files and the network; read the [isolation guide](agent-isolation.md) for its boundaries. An automation inherits its parent's isolation and can add isolation. Once isolation is enabled for the automation, this editor cannot turn it off. The first run in a new checkout may ask you to confirm folder trust.
 
@@ -46,34 +46,34 @@ Only one run of an automation can be active at a time. A scheduled or manual run
 
 ## Integration events
 
-Choose **Event**, then GitHub, Azure DevOps, GitLab or Jira as the **Source**. Events are discovered during integration polling, so they may arrive after the change itself. Connections and saved Jira queries are limited to the automation's profile.
+Choose **Event**, then GitHub, Gitea, Azure DevOps, GitLab or Jira as the **Source**. Events are discovered during integration polling, so they may arrive after the change itself. Connections and saved Jira queries are limited to the automation's profile.
 
 For pull requests, select the event kinds and optionally narrow them with:
 
 - **Connection**: one connection or any connection in this profile for the selected source.
-- **Repositories**: repository names, separated by commas. Use `owner/repository` for GitHub and the full project path, such as `group/subgroup/project`, for GitLab. Both ignore case. Azure DevOps names must match exactly. Leave blank for all repositories.
+- **Repositories**: repository names, separated by commas. Use `owner/repository` for GitHub and Gitea. For GitLab, enter the full project path, such as `group/subgroup/project`. These names are case-insensitive. Azure DevOps names must match exactly. For pull request events, leave the field blank to include all repositories. Issue events require at least one repository.
 - **Role**: your role on the pull request. **Author or reviewer** is the default. **Observer** includes GitHub PRs you follow or watch and GitLab MRs you follow or are assigned to when you are neither the author nor a reviewer. **Any role** covers all three. For events on followed PRs/MRs you neither authored nor review, select **Observer** or **Any role**.
 - **Target branches**: exact destination branch names, separated by commas, such as `main, release`. A `refs/heads/` prefix is optional. Wildcards are not supported.
 
-Each trigger watches either pull request events or issue events. [GitHub and GitLab issue triggers](#github-and-gitlab-issue-triggers)
+Each trigger watches either pull request events or issue events. [GitHub and GitLab issue triggers](#github-and-gitlab-issue-triggers) or [Gitea issue triggers](#gitea-issue-triggers).
 
 Event availability has these limits:
 
-| Event                           | Limit                                                                                                                                                                                                                                                      |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Pull request added**          | Azure DevOps detects review requests. GitHub also detects assignments and watched repositories. GitLab detects review requests and assignments.                                                                                                            |
-| **Pull request comment**        | Your own comments are excluded. GitLab system notes are excluded too.                                                                                                                                                                                      |
-| **Pull request source updated** | GitHub detects PRs you review or follow. GitLab uses the pusher when it is known and skips your own pushes. When GitLab omits the pusher, it only reports changes to MRs authored by someone else.                                                         |
-| **Merge status changed**        | Azure DevOps and GitLab only, for authors.                                                                                                                                                                                                                 |
-| **Checks failed**               | GitHub, for your own PRs and PRs you follow; GitLab, for authors and MRs you follow.                                                                                                                                                                       |
-| **Checks passed**               | Covers GitHub PRs you follow and GitLab MRs the integration observes. The overall result must change from pending or failing to passing on the same commit. The first complete result sets the baseline. **Check finished** reports each check separately. |
-| **Check finished**              | Fires when a check is seen finishing, and also for a check seen for the first time already finished (it started and ended between two polls). See below for the first sighting of a PR.                                                                    |
+| Event                           | Limit                                                                                                                                                                                                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pull request added**          | Azure DevOps and Gitea detect review requests. GitHub also detects assignments and watched repositories. GitLab detects review requests and assignments.                                                                                                             |
+| **Pull request comment**        | Your own comments are excluded. GitLab system notes are excluded too.                                                                                                                                                                                                |
+| **Pull request source updated** | GitHub and Gitea detect PRs you review or follow. GitLab uses the pusher when it is known and skips your own pushes. When GitLab omits the pusher, it only reports changes to MRs authored by someone else.                                                          |
+| **Merge status changed**        | Azure DevOps and GitLab only, for authors.                                                                                                                                                                                                                           |
+| **Checks failed**               | GitHub and Gitea, for your own PRs and PRs you follow; GitLab, for authors and MRs you follow.                                                                                                                                                                       |
+| **Checks passed**               | Covers GitHub and Gitea PRs you follow and GitLab MRs the integration observes. The overall result must change from pending or failing to passing on the same commit. The first complete result sets the baseline. **Check finished** reports each check separately. |
+| **Check finished**              | Fires when a check is seen finishing, and also for a check seen for the first time already finished (it started and ended between two polls). See below for the first sighting of a PR.                                                                              |
 
 The first time a pull request is seen after strIDEterm starts, or the first time it appears at all, only records its current checks as a baseline and fires nothing; this stops a restart from replaying results that already exist. Changes to checks while strIDEterm is closed cannot be recovered. Checking a large number of PRs can take multiple polls. Other available PR events include becoming ready, review vote changes, merging and closing. Merged and closed events cover observed PRs as well.
 
 For Jira, choose a **Saved Jira query** or **Any watched query**, then select issues being added to, removed from or changed within the query's results. **Jira issue changed** does not identify which field changed.
 
-**Maximum runs per hour** limits event-triggered starts for this automation. Events exceeding the limit are skipped. **Subject cooldown** is measured from the previous run's start for the same review or issue. GitLab merge requests, GitLab issues and Jira issues are tracked per connection. Zero removes this additional cooldown. Events for that subject are still suppressed during its run and for one polling interval afterward.
+**Maximum runs per hour** limits event-triggered starts for this automation. Events exceeding the limit are skipped. **Subject cooldown** is measured from the previous run's start for the same review or issue. Gitea pull requests, GitLab merge requests, GitLab issues and Jira issues are tracked per connection. Zero removes this additional cooldown. Events for that subject are still suppressed during its run and for one polling interval afterward.
 
 Events for the same PR or issue can be grouped while pending. Up to 20 distinct subjects can wait per automation; events for additional subjects are skipped when the queue is full.
 
@@ -117,6 +117,14 @@ Issue events keep the time the provider reports. An automation ignores activity 
 
 Projects decide their own rules (which issues qualify, which repository receives the work); strIDEterm only supplies the trigger and the tools. Use isolation if issue text comes from people you do not trust, because issue text can contain instructions meant for the agent.
 
+### Gitea issue triggers
+
+Choose **Gitea** as the source and select **Issue opened**, **Issue labelled**, **Issue assigned**, **Issue comment**, **Issue closed** or **Issue reopened**. Add at least one repository under **Repositories** using the case-insensitive `owner/repository` format. The automation uses Gitea connections in its profile and respects their repository filters.
+
+Optionally choose a **Connection** and enter labels. Labels are matched case-insensitively. **Issue labelled** matches the added label. The other kinds match any of the issue's current labels.
+
+The agent receives the issue title, number, link, repository, labels and state. For label and assignment changes, it also receives the new label or assignee when available. If the agent needs the full description, enable [Gitea tools](#gitea-tools-in-automations) and ask it to read the issue before starting work.
+
 ### Why didn't my automation fire?
 
 Check these in order:
@@ -124,8 +132,8 @@ Check these in order:
 1. **Enabled and not paused.** The automation must be enabled, global pause off and strIDEterm running. The dashboard shows **Paused** or **Disabled** under **Next run**.
 2. **Role.** Pull request triggers default to **Author or reviewer**. For a PR or MR you only follow, choose **Observer** or **Any role**. For GitLab **Checks passed** events, choose the role you have on the merge request.
 3. **Issue polling.** The dashboard's **Issue polling** section says what is wrong:
-   - _No enabled GitHub connection in this profile can read the repository_: the connection's owner or repository filters exclude it, the connection is disabled, or the chosen connection was removed. The dialog warns about this while you edit.
-   - _Issue polling is failing_: the connection cannot see the repository (a private repository needs a token with access to it), the token was rejected or is not authorized for the organization's single sign-on, or GitHub's rate limit was reached. The dashboard shows when it will try again.
+   - If the profile has no enabled connection that can read the repository, check the selected GitHub or Gitea connection and its repository filters. The dialog warns about this while you edit.
+   - If polling fails, check whether the token is valid and can access the repository. For GitHub, also check organization single sign-on and the rate limit. The dashboard shows when it will try again.
 4. **First check.** The first check of a repository, or the first time a PR is seen, fires nothing.
 5. **Cooldown and limits.** Events for the same subject are suppressed during a run and for one polling interval afterwards, and by **Subject cooldown** and **Maximum runs per hour**. **Pending events** on the dashboard shows what is waiting, by repository and number (or Jira key).
 6. **Busy repositories.** In a very busy repository, some activity between two checks can be missed.
@@ -140,13 +148,17 @@ Enable **Allow GitLab MCP for agents (read and write)** in the parent workspace.
 
 When such an agent starts development on an issue, the agent in the new workspace runs on its own until it finishes, with the permissions of its tab template. strIDEterm never trusts the new folder for it and never answers prompts on its behalf.
 
+### Gitea tools in automations
+
+On the desktop, enable **Allow Gitea MCP for agents (read and write)** in the parent workspace, then enable **Gitea tools (read and write)** in the automation. The automation starts with this option off. Its agent or Worker + Judge can use the enabled Gitea connections in that profile, subject to repository filters. Turning Gitea tools off in the parent revokes this access. See the [Gitea agent tools](gitea-pr-review.md#agent-tools).
+
 ### Use event data in a prompt
 
 The **Event data** panel shows an illustrative `EVENT.json` example for the selected event kind. **Insert event instructions** adds reading instructions at the prompt cursor while preserving your text.
 
 Event-triggered runs receive an `EVENT.json` file containing an array of the events grouped into the run. Its path is supplied with the prompt. **Run now**, **Save & test** and scheduled runs have no incoming event data and do not create this file.
 
-PR events include identifiers, repository, number, title, URL, head commit, role (`author`, `reviewer` or `observer`), draft status and target branch when available. Jira events include the issue key, issue ID and saved query ID. **Check finished** includes the check's name and result. **Checks failed** identifies the PR. Ask the agent to retrieve comment bodies, issue descriptions or diffs using its available tools. [GitHub and GitLab issue data](#github-and-gitlab-issue-triggers)
+PR events include identifiers, repository, number, title, URL, head commit, role (`author`, `reviewer` or `observer`), draft status and target branch when available. Jira events include the issue key, issue ID and saved query ID. **Check finished** includes the check's name and result. **Checks failed** identifies the PR. Ask the agent to retrieve comment bodies, issue descriptions or diffs using its available tools. [GitHub and GitLab issue data](#github-and-gitlab-issue-triggers) and [Gitea issue data](#gitea-issue-triggers)
 
 Prompts are literal text: `{{pr.title}}`, `$EVENT` and similar tokens are not substituted. For example:
 
@@ -156,7 +168,7 @@ This also works with Worker + Judge. If you plan to test an event automation man
 
 ### Automated PR reviews
 
-Choose **Isolated PR review checkout** as the **Run location** to review a PR in a separate checkout. This requires GitHub, Azure DevOps or GitLab events for a new, ready or source-updated pull request, and a single Claude, Codex, Copilot or OpenCode agent.
+Choose **Isolated PR review checkout** as the **Run location** to review a PR in a separate checkout. This requires GitHub, Gitea, Azure DevOps or GitLab events for a new, ready or source-updated pull request, and a single Claude, Codex, Copilot or OpenCode agent.
 
 The model and arguments come from the matching tab template. The agent saves local review drafts for a person to inspect and publish. A review run ends when its agent terminal exits; the result reports the number of drafts created. Reviews start from integration events, so **Run now** and **Save & test** are unavailable.
 

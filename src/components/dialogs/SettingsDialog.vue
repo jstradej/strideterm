@@ -568,6 +568,9 @@ function openProviderConnection(provider: ReviewProviderId, id: string) {
       case "github":
         app.openGitHubConnectionDialog(id);
         break;
+      case "gitea":
+        app.openGiteaConnectionDialog(id);
+        break;
       case "gitlab":
         app.openGitLabConnectionDialog(id);
         break;

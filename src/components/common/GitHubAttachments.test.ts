@@ -12,7 +12,7 @@ const showError = vi.fn();
 vi.mock("../../stores/notifications.js", () => ({ useNotificationStore: () => ({ showError }) }));
 
 import GitHubAttachmentsCard from "./GitHubAttachmentsCard.vue";
-import GitHubIssueAttachmentStrip from "./GitHubIssueAttachmentStrip.vue";
+import IssueAttachmentStrip from "./IssueAttachmentStrip.vue";
 import { useGitHubAttachmentDraft, type GitHubAttachmentDraft } from "../../composables/useGitHubAttachmentDraft.js";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
@@ -390,7 +390,7 @@ describe("attachment strip", () => {
     api.getGitHubIssueAttachment = vi
       .fn()
       .mockResolvedValue({ state: "ok", contentType: "image/png", size: 12, data: btoa(String.fromCharCode(...PNG)) });
-    const wrapper = mount(GitHubIssueAttachmentStrip, {
+    const wrapper = mount(IssueAttachmentStrip, {
       props: { connectionId: "gh-1", repository: "acme/web", issueNumber: 7, text, host: "github.com" },
       attachTo: document.body,
     });
@@ -402,7 +402,7 @@ describe("attachment strip", () => {
 
   test("a failed fetch becomes an Open on GitHub link", async () => {
     api.getGitHubIssueAttachment = vi.fn().mockResolvedValue({ state: "error", code: "not-image", message: "no" });
-    const wrapper = mount(GitHubIssueAttachmentStrip, {
+    const wrapper = mount(IssueAttachmentStrip, {
       props: { connectionId: "gh-1", repository: "acme/web", issueNumber: 7, text, host: "github.com" },
       attachTo: document.body,
     });

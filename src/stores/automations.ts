@@ -24,6 +24,7 @@ interface EditorInput {
   jiraMcpEnabled: boolean;
   githubMcpEnabled: boolean;
   gitlabMcpEnabled: boolean;
+  giteaMcpEnabled?: boolean;
   sshMcpEnabled: boolean;
   checkout?: AutomationCreateInput["checkout"];
   idempotencyKey?: string;
@@ -181,6 +182,7 @@ export const useAutomationsStore = defineStore("automations", () => {
           jiraMcpEnabled: value.jiraMcpEnabled,
           githubMcpEnabled: value.githubMcpEnabled,
           gitlabMcpEnabled: value.gitlabMcpEnabled,
+          giteaMcpEnabled: value.giteaMcpEnabled,
           sshMcpEnabled: value.sshMcpEnabled,
         });
         if (payload && typeof payload === "object" && "appState" in payload)
@@ -194,6 +196,7 @@ export const useAutomationsStore = defineStore("automations", () => {
           jiraMcpEnabled: value.jiraMcpEnabled,
           githubMcpEnabled: value.githubMcpEnabled,
           gitlabMcpEnabled: value.gitlabMcpEnabled,
+          giteaMcpEnabled: value.giteaMcpEnabled,
           sshMcpEnabled: value.sshMcpEnabled,
           checkout: value.checkout,
           idempotencyKey: value.idempotencyKey,

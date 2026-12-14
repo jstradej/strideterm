@@ -578,6 +578,7 @@ const workspaceCards = computed((): WorkspaceCardData[] => {
           return { status: "active", lastActivityAt };
         }
         case "github":
+        case "gitea":
         case "gitlab": {
           // GitHub and GitLab share the merged / closed / open state vocabulary.
           const pr = entry?.pullRequest;

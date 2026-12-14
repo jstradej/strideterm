@@ -818,6 +818,7 @@ interface WorkspaceDraft {
   // GitHub read and write access for agents is another one.
   githubMcpEnabled?: boolean;
   gitlabMcpEnabled?: boolean;
+  giteaMcpEnabled?: boolean;
   // Agent isolation (workspace level, desktop-only to change). Its destination rules are not part of the draft:
   // they change through their own handlers, and a saved copy never writes them.
   sandboxEnabled?: boolean;
@@ -901,11 +902,13 @@ if (rawDraft.kind === "task") {
 if (rawDraft.kind === "docker" || isProviderInboxKind(rawDraft.kind)) {
   delete rawDraft.jiraMcpEnabled;
   delete rawDraft.githubMcpEnabled;
+  delete rawDraft.giteaMcpEnabled;
   delete rawDraft.gitlabMcpEnabled;
 } else {
   rawDraft.jiraMcpEnabled = rawDraft.jiraMcpEnabled === true;
   rawDraft.githubMcpEnabled = rawDraft.githubMcpEnabled === true;
   rawDraft.gitlabMcpEnabled = rawDraft.gitlabMcpEnabled === true;
+  rawDraft.giteaMcpEnabled = rawDraft.giteaMcpEnabled === true;
 }
 delete rawDraft.sandboxAllowedDomains;
 delete rawDraft.sandboxBlockedDomains;
@@ -1024,23 +1027,34 @@ const isTask = computed(() => draft.kind === "task");
 const isCreatingTask = computed(() => isTask.value && props.creating);
 const showInternalMcpOption = computed(() => !isTask.value && !isDocker.value);
 const showSandboxOption = computed(() => !isTask.value && !isDocker.value);
-const repositoryMcpOptions = [
-  {
-    flag: "githubMcpEnabled",
-    testId: "github-mcp-checkbox",
-    label: "Allow GitHub MCP for agents (read and write)",
-    title:
-      "Agents in this workspace can read AND write GitHub through the strIDEterm MCP, with the account of this profile's GitHub connections, without asking you.",
-    hint: "Lets supported agents search and read issues, pull requests and workflow runs, and also create and edit issues, comment, open and merge pull requests, run workflows and start development in any repository the connection can reach, using the connection's account and without asking you first. Enable it only for work you trust the agent with.",
-  },
-  {
-    flag: "gitlabMcpEnabled",
-    testId: "gitlab-mcp-checkbox",
-    label: "Allow GitLab MCP for agents (read and write)",
-    title: "Agents in this workspace can read and write GitLab with this profile's connections without asking you.",
-    hint: "Lets supported agents read merge requests, pipelines and job logs, create or merge requests, and retry or cancel jobs using this profile’s GitLab connections, without asking you first.",
-  },
-] as const;
+const repositoryMcpOptions = computed(() =>
+  (
+    [
+      {
+        flag: "githubMcpEnabled",
+        testId: "github-mcp-checkbox",
+        label: "Allow GitHub MCP for agents (read and write)",
+        title:
+          "Agents in this workspace can read AND write GitHub through the strIDEterm MCP, with the account of this profile's GitHub connections, without asking you.",
+        hint: "Lets supported agents search and read issues, pull requests and workflow runs, and also create and edit issues, comment, open and merge pull requests, run workflows and start development in any repository the connection can reach, using the connection's account and without asking you first. Enable it only for work you trust the agent with.",
+      },
+      {
+        flag: "gitlabMcpEnabled",
+        testId: "gitlab-mcp-checkbox",
+        label: "Allow GitLab MCP for agents (read and write)",
+        title: "Agents in this workspace can read and write GitLab with this profile's connections without asking you.",
+        hint: "Lets supported agents read merge requests, pipelines and job logs, create or merge requests, and retry or cancel jobs using this profile’s GitLab connections, without asking you first.",
+      },
+      {
+        flag: "giteaMcpEnabled",
+        testId: "gitea-mcp-checkbox",
+        label: "Allow Gitea MCP for agents (read and write)",
+        title: "Agents in this workspace can read and write Gitea with this profile's connections without asking you.",
+        hint: "Lets supported agents read and edit issues, review and merge pull requests and run workflows using this profile’s Gitea connections.",
+      },
+    ] as const
+  ).filter((option) => option.flag !== "giteaMcpEnabled" || !store.isRemoteTransport),
+);
 const REPOSITORY_MCP_APPLY_HINT =
   "Turning it on applies to agent tabs started after saving. Changing it disconnects strIDEterm tools in open agent tabs until they are restarted.";
 const REPOSITORY_MCP_REMOTE_HINT = "On a remote device you can turn this off, but only the desktop app can turn it on.";
@@ -1472,6 +1486,7 @@ async function listPreparationProjects(
       return (await api?.azureQuickFixListProjects?.({ connectionId })) as
         { projects?: { id?: string; name: string }[] } | undefined;
     case "github":
+    case "gitea":
     case "gitlab":
       throw new Error(`${REVIEW_PROVIDERS[provider].label} has no project level to list.`);
     default:
@@ -1512,6 +1527,19 @@ async function listPreparationRepositories(
             id: String(repository.id),
             label: repository.fullName || repository.name,
           })),
+      };
+    }
+    case "gitea": {
+      const result = (await api?.giteaRequest?.({ operation: "repositories", connectionId })) as
+        { repositories?: { fullName: string; name: string; owner: string }[]; partial?: boolean } | undefined;
+      return {
+        partial: result?.partial === true,
+        repositories: (result?.repositories || []).map((repo) => ({
+          key: repo.fullName,
+          label: repo.fullName,
+          owner: repo.owner,
+          repo: repo.name,
+        })),
       };
     }
     case "github": {
@@ -1675,6 +1703,8 @@ function buildPreparationSelection(repository: PreparationRepository): ReviewAge
         repositoryId: repository.id!,
         panelId,
       };
+    case "gitea":
+      return { provider: "gitea", connectionId, repository: repository.key, panelId };
     case "gitlab":
       return { provider: "gitlab", connectionId, projectId: repository.id!, panelId };
     case "github":

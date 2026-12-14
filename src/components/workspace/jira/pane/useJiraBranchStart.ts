@@ -51,6 +51,7 @@ const PROVIDER_LABEL: Record<BranchProvider, string> = {
   azure: REVIEW_PROVIDERS["azure-devops"].label,
   github: REVIEW_PROVIDERS.github.label,
   gitlab: REVIEW_PROVIDERS.gitlab.label,
+  gitea: REVIEW_PROVIDERS.gitea.label,
 };
 
 /** The start-development target of the picked repository; each provider names its repository differently. */
@@ -69,6 +70,16 @@ function buildStartTarget(
         projectName: fields.projectName,
         repositoryId: fields.repoId,
         repositoryName: repo.name,
+        remoteUrl: repo.remoteUrl || "",
+        baseBranch,
+        newBranchName,
+        ...first,
+      };
+    case "gitea":
+      return {
+        provider: "gitea",
+        connectionId: connection.id,
+        repository: repo.fullName || repo.name,
         remoteUrl: repo.remoteUrl || "",
         baseBranch,
         newBranchName,
@@ -237,6 +248,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
                   azureDevops?: { connections?: TaskConnection[] };
                   github?: { connections?: TaskConnection[] };
                   gitlab?: { connections?: TaskConnection[] };
+                  gitea?: { connections?: TaskConnection[] };
                 };
               };
             };
@@ -251,6 +263,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       ...own(integrations?.azureDevops?.connections, "azure"),
       ...own(integrations?.github?.connections, "github"),
       ...own(integrations?.gitlab?.connections, "gitlab"),
+      ...own(integrations?.gitea?.connections, "gitea"),
     ];
   });
   const hasBranchConnections = computed(() => branchConnections.value.length > 0);
@@ -427,6 +440,9 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       if (!hasProjectLevel) {
         let result: { repositories?: TaskRepo[]; partial?: boolean } | undefined;
         switch (connection.provider) {
+          case "gitea":
+            result = await store.giteaRequest({ operation: "repositories", connectionId: connection.id });
+            break;
           case "gitlab":
             result = await dynamicApi.gitlabQuickFixListRepos?.({ connectionId: connection.id });
             break;
@@ -546,6 +562,13 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
             connectionId: connection.id,
             projectName: branchProjectName.value,
             repositoryId: requestedRepoId,
+          });
+          break;
+        case "gitea":
+          result = await store.giteaRequest({
+            operation: "branches",
+            connectionId: connection.id,
+            repository: repo.fullName || repo.name,
           });
           break;
         case "gitlab":
@@ -791,6 +814,9 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     switch (provider) {
       case "github":
         store.openGitHubConnectionDialog("");
+        break;
+      case "gitea":
+        store.openGiteaConnectionDialog("");
         break;
       case "gitlab":
         store.openGitLabConnectionDialog("");

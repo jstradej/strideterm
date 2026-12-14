@@ -35,7 +35,7 @@
           <p v-if="issue.labels?.length" class="github-issue-detail__meta">Labels · {{ issue.labels.join(", ") }}</p>
         </div>
         <pre v-if="issue.body" class="github-issue-detail__body">{{ issue.body }}</pre>
-        <GitHubIssueAttachmentStrip
+        <IssueAttachmentStrip
           v-if="issue.body"
           :connection-id="issue.connectionId"
           :repository="issue.repository"
@@ -82,7 +82,7 @@ import { userFacingMessage } from "../../lib/error-message.js";
 import { useAppStore } from "../../stores/app.js";
 import { rlog } from "../../lib/renderer-log.js";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
-import GitHubIssueAttachmentStrip from "../common/GitHubIssueAttachmentStrip.vue";
+import IssueAttachmentStrip from "../common/IssueAttachmentStrip.vue";
 
 const props = defineProps<{ workspaceId: string; issueRef: GitHubWorkItem["ref"] }>();
 const store = useAppStore();

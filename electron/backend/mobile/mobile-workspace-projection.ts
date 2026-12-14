@@ -16,6 +16,7 @@ interface RuntimeProjectionPayload {
   azureDevops?: { pullRequests?: Record<string, PullRequestSummary> };
   github?: { pullRequests?: Record<string, PullRequestSummary> };
   gitlab?: { pullRequests?: Record<string, PullRequestSummary> };
+  gitea?: { pullRequests?: Record<string, PullRequestSummary> };
 }
 
 interface GitWorkspaceSummary {
@@ -64,6 +65,7 @@ export interface MobileProjectionOptions {
    * false, so a caller that cannot name a device (the profile-shared system channel) never leaks the value.
    */
   supportsGitLabProvider?: boolean;
+  supportsGiteaProvider?: boolean;
 }
 
 export function projectMobileWorkspaces(
@@ -136,6 +138,7 @@ export function projectMobileWorkspaces(
           prStatus = reviewPr?.status === "completed" || reviewPr?.status === "abandoned" ? reviewPr.status : "active";
           if (prStatus !== "active" && reviewPr?.closedDate) prClosedAt = reviewPr.closedDate;
           break;
+        case "gitea":
         case "gitlab":
           // GitLab states are `opened | merged | closed | locked`; only merged and closed are terminal.
           // (GitHub's "state !== open" test would wrongly treat every `opened` MR as abandoned.)
@@ -197,7 +200,15 @@ export function projectMobileWorkspaces(
             ...(gitLastChangeAt ? { gitLastChangeAt } : {}),
           }
         : {}),
-      ...(reviewProvider && (reviewProvider !== "gitlab" || options.supportsGitLabProvider) ? { reviewProvider } : {}),
+      ...(reviewProvider &&
+      {
+        "azure-devops": true,
+        github: true,
+        gitlab: options.supportsGitLabProvider,
+        gitea: options.supportsGiteaProvider,
+      }[reviewProvider]
+        ? { reviewProvider }
+        : {}),
       ...(reviewCheckoutMode ? { reviewCheckoutMode } : {}),
       ...(isReviewChild ? { reviewHasPullRequest: Boolean(review?.pullRequest) } : {}),
       ...(prStatus ? { prStatus } : {}),

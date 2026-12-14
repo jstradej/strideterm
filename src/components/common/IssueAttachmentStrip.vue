@@ -1,5 +1,11 @@
 <template>
-  <div v-if="entries.length" class="gh-strip" data-testid="gh-attachment-strip" role="group" :aria-label="label">
+  <div
+    v-if="entries.length"
+    class="gh-strip"
+    :data-testid="provider === 'gitea' ? 'gitea-attachment-strip' : 'gh-attachment-strip'"
+    role="group"
+    :aria-label="label"
+  >
     <template v-for="entry in entries" :key="entry.uuid">
       <button
         v-if="entry.state === 'ready'"
@@ -20,10 +26,12 @@
         :href="entry.url"
         target="_blank"
         rel="noopener noreferrer"
-        :title="entry.message || 'Open this attachment on GitHub.'"
+        :title="entry.message || `Open this attachment on ${providerLabel}.`"
         :data-reason="entry.reason"
       >
-        <span class="gh-strip__link-main">Open on GitHub</span>
+        <span class="gh-strip__link-main">{{
+          provider === "gitea" && entry.alt ? entry.alt : `Open on ${providerLabel}`
+        }}</span>
         <span v-if="entry.message" class="gh-strip__link-note">{{ entry.message }}</span>
       </a>
     </template>
@@ -36,7 +44,7 @@
       role="dialog"
       aria-modal="true"
       :aria-label="viewing.alt || 'Attachment'"
-      data-testid="gh-attachment-lightbox"
+      :data-testid="provider === 'gitea' ? 'gitea-attachment-lightbox' : 'gh-attachment-lightbox'"
       tabindex="-1"
       @click.self="close"
       @keydown.esc.stop.prevent="close"
@@ -71,8 +79,8 @@
           :href="viewing.url"
           target="_blank"
           rel="noopener noreferrer"
-          title="Open this attachment on GitHub."
-          >Open on GitHub</a
+          :title="`Open this attachment on ${providerLabel}.`"
+          >Open on {{ providerLabel }}</a
         >
         <button ref="closeButton" type="button" class="button button--small" title="Close (Esc)" @click="close">
           Close
@@ -87,14 +95,18 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Spinner from "./Spinner.vue";
 import {
   extractGitHubAttachmentReferences,
+  githubAttachmentTypeOfName,
   type GitHubIssueAttachmentError,
 } from "../../../electron/shared/github-issue-attachments.js";
+import { GITEA_ATTACHMENT_MAX_BYTES, type GiteaAttachmentData } from "../../../electron/shared/gitea-requests.js";
+import { giteaAttachmentUrl, parseGiteaHost } from "../../../electron/shared/gitea-host.js";
+import type { GiteaAttachment } from "../../../electron/backend/gitea-api.js";
 import { rlog } from "../../lib/renderer-log.js";
 import { useAppStore } from "../../stores/app.js";
 
 /**
  * The attachments an issue body or comment points at. Images are fetched by the runtime with the connection's token
- * and shown as thumbnails; a video, another file, or an image that could not be read is a link to GitHub.
+ * and shown as thumbnails. Other files and unavailable previews link to the original attachment.
  * Loading starts when this component is mounted (the issue was opened), never from polling, and every blob URL is
  * revoked when it goes away.
  */
@@ -102,10 +114,14 @@ const props = defineProps<{
   connectionId: string;
   repository: string;
   issueNumber: number;
-  /** The issue body or one comment, as GitHub returned it. */
-  text: string;
-  /** The connection's web host, `github.com` unless the connection says otherwise. */
+  provider?: "github" | "gitea";
+  /** GitHub discovers attachment URLs in the issue or comment body. */
+  text?: string;
+  /** GitHub web host or Gitea instance base URL. */
   host: string;
+  /** Gitea returns attachments on the issue and each comment. */
+  assets?: readonly GiteaAttachment[];
+  commentId?: number;
   label?: string;
 }>();
 
@@ -117,6 +133,7 @@ interface Entry {
   src: string;
   reason: string;
   message: string;
+  attachmentId?: number;
 }
 
 const store = useAppStore();
@@ -126,6 +143,7 @@ const closeButton = ref<HTMLButtonElement | null>(null);
 const blobUrls = new Set<string>();
 let generation = 0;
 
+const providerLabel = computed(() => (props.provider === "gitea" ? "Gitea" : "GitHub"));
 const readyEntries = computed(() => entries.value.filter((entry) => entry.state === "ready"));
 const viewing = computed(() =>
   entries.value.find((entry) => entry.uuid === viewingId.value && entry.state === "ready"),
@@ -155,45 +173,79 @@ function fromBase64(data: string): Uint8Array<ArrayBuffer> {
 async function load(): Promise<void> {
   const current = ++generation;
   release();
-  const references = extractGitHubAttachmentReferences(props.text ?? "", props.host);
+  viewingId.value = "";
   const api = store.getApi();
-  entries.value = references.map((reference) => ({
-    uuid: reference.uuid,
-    url: reference.url,
-    alt: reference.alt,
-    state: reference.image && api?.getGitHubIssueAttachment ? "loading" : "link",
-    src: "",
-    reason: "",
-    message: "",
-  }));
-  if (!api?.getGitHubIssueAttachment) return;
+  if (props.provider === "gitea") {
+    const host = parseGiteaHost(props.host);
+    entries.value = (props.assets || []).flatMap((asset) => {
+      const url = host && giteaAttachmentUrl(host, asset.uuid);
+      if (!url) return [];
+      const image = ["png", "jpeg", "gif", "webp"].includes(githubAttachmentTypeOfName(asset.name) || "");
+      const tooLarge = asset.size > GITEA_ATTACHMENT_MAX_BYTES;
+      return [
+        {
+          uuid: asset.uuid,
+          url,
+          alt: asset.name,
+          attachmentId: asset.id,
+          state: image && !tooLarge && api?.giteaRequest ? "loading" : "link",
+          src: "",
+          reason: image && tooLarge ? "too-large" : "",
+          message: image && tooLarge ? reasons["too-large"] : "",
+        },
+      ];
+    });
+  } else {
+    entries.value = extractGitHubAttachmentReferences(props.text ?? "", props.host).map((reference) => ({
+      uuid: reference.uuid,
+      url: reference.url,
+      alt: reference.alt,
+      state: reference.image && api?.getGitHubIssueAttachment ? "loading" : "link",
+      src: "",
+      reason: "",
+      message: "",
+    }));
+  }
   const queue = entries.value.filter((entry) => entry.state === "loading");
   const worker = async () => {
     for (let entry = queue.shift(); entry; entry = queue.shift()) {
       try {
-        const result = await api.getGitHubIssueAttachment!({
-          connectionId: props.connectionId,
-          repository: props.repository,
-          issueNumber: props.issueNumber,
-          assetUrl: entry.url,
-        });
+        const result = entry.attachmentId
+          ? await store.giteaRequest<GiteaAttachmentData>({
+              operation: "get-issue-attachment",
+              connectionId: props.connectionId,
+              repository: props.repository,
+              number: props.issueNumber,
+              attachmentId: entry.attachmentId,
+              commentId: props.commentId,
+            })
+          : await api!.getGitHubIssueAttachment!({
+              connectionId: props.connectionId,
+              repository: props.repository,
+              issueNumber: props.issueNumber,
+              assetUrl: entry.url,
+            });
         if (current !== generation) return;
-        if (result.state === "ok") {
+        if ("state" in result && result.state === "error") {
+          entry.state = "link";
+          entry.reason = result.code;
+          entry.message = reasons[result.code];
+        } else if (result.contentType.startsWith("image/")) {
           const src = URL.createObjectURL(new Blob([fromBase64(result.data)], { type: result.contentType }));
           blobUrls.add(src);
           entry.src = src;
           entry.state = "ready";
         } else {
           entry.state = "link";
-          entry.reason = result.code;
-          entry.message = reasons[result.code];
+          entry.reason = "not-image";
         }
       } catch (cause) {
         if (current !== generation) return;
         entry.state = "link";
         entry.reason = "unavailable";
         entry.message = reasons.unavailable;
-        rlog("warn", "[github-attachments] could not load an attachment", {
+        rlog("warn", "Could not load an issue attachment", {
+          provider: props.provider || "github",
           message: cause instanceof Error ? cause.message : "unknown error",
         });
       }
@@ -219,7 +271,16 @@ function step(direction: 1 | -1): void {
 }
 
 watch(
-  () => [props.text, props.connectionId, props.repository, props.issueNumber, props.host],
+  () => [
+    props.provider,
+    props.text,
+    props.assets,
+    props.commentId,
+    props.connectionId,
+    props.repository,
+    props.issueNumber,
+    props.host,
+  ],
   () => void load(),
   { immediate: true },
 );

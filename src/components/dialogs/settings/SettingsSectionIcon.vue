@@ -140,6 +140,11 @@
   <svg v-else-if="section === 'gitlab'" class="settings-tab-btn__icon" viewBox="0 0 20 20" aria-hidden="true">
     <path d="m2 11 2.5-9 2 6h7l2-6 2.5 9-8 7zM2 11l4.5-3L10 18l3.5-10 4.5 3" />
   </svg>
+  <svg v-else-if="section === 'gitea'" class="settings-tab-btn__icon" viewBox="0 0 20 20" aria-hidden="true">
+    <path d="M5 5h13l-2 10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 5Zm0 1H4a2.5 2.5 0 0 0 0 5h2M10 5v4l3 2" />
+    <circle cx="10" cy="12" r="1" />
+    <path d="M10 9v2" />
+  </svg>
   <svg v-else-if="section === 'azure-devops'" class="settings-tab-btn__icon" viewBox="0 0 20 20" aria-hidden="true">
     <path d="m2 7 9-5v3l7 2v9l-7 2-5-4h7V7L6 9v5l-4-2z" />
   </svg>

@@ -406,9 +406,10 @@ interface WizardSource {
 interface Props {
   connections?: Connection[];
   /** Workspace kind of the provider; required, so an omitted value is an error and never Azure DevOps. */
-  provider: "azure" | "github" | "gitlab";
+  provider: "azure" | "github" | "gitlab" | "gitea";
   gitHubIssue?: GitHubWorkItem;
   gitLabIssue?: GitLabIssue;
+  giteaIssue?: { connectionId: string; repository: string; number: number; title: string; url: string };
   agentTemplates?: Array<{ command?: string; title?: string; launch?: unknown; sshMcpEnabled?: boolean }>;
   gitHubPullRequest?: GitHubPullRequestLookup & { connectionId: string };
   gitHubProjectDraft?: GitHubProjectDraftIdentity & { viewId?: string; title: string };
@@ -451,6 +452,7 @@ const REPO_SEARCH_MODE: Record<ReviewProviderId, "server" | "local" | "none"> = 
   "azure-devops": "none",
   github: "local",
   gitlab: "server",
+  gitea: "local",
 };
 const repoSearchMode = REPO_SEARCH_MODE[providerId];
 
@@ -468,6 +470,10 @@ const CONNECTION_COPY: Record<
     title: (conn) => `Use the ${providerLabel} connection at ${conn.hostUrl} (signed in as ${conn.currentUserLogin}).`,
     hint: (conn) => `${conn.currentUserLogin} · ${conn.hostUrl}`,
   },
+  gitea: {
+    title: (conn) => `Use the Gitea connection at ${conn.hostUrl}.`,
+    hint: (conn) => `${conn.currentUserLogin} · ${conn.hostUrl}`,
+  },
   gitlab: {
     title: (conn) => `Use the ${providerLabel} connection at ${conn.hostUrl} (signed in as ${conn.currentUserLogin}).`,
     hint: (conn) => `${conn.currentUserLogin} · ${conn.hostUrl}`,
@@ -480,6 +486,7 @@ function isRepositorySelected(repo: RepositoryEntry): boolean {
     case "azure-devops":
       return selected.value.repositoryId === repo.id;
     case "github":
+    case "gitea":
     case "gitlab":
       return selected.value.fullName === repo.fullName;
     default:
@@ -526,6 +533,9 @@ const initialBranch = ref("");
 
 const branchPrefix = ref(loadPrefixPreference());
 const source = computed<WizardSource | undefined>(() => {
+  if (props.giteaIssue) {
+    return { ...props.giteaIssue, label: "issue", origin: gitHubWorkItemOrigin(props.giteaIssue.url) || "" };
+  }
   if (props.gitHubIssue) {
     return { ...props.gitHubIssue.ref, label: "issue", title: props.gitHubIssue.summary };
   }
@@ -776,6 +786,12 @@ async function loadRepositories() {
           projectName: selected.value.projectName,
         })) as { repositories?: RepositoryEntry[] } | undefined;
         break;
+      case "gitea":
+        result = (await api?.giteaRequest?.({
+          operation: "repositories",
+          connectionId: selected.value.connectionId,
+        })) as typeof result;
+        break;
       case "gitlab":
         result = (await api?.gitlabQuickFixListRepos?.({
           connectionId: selected.value.connectionId,
@@ -853,6 +869,7 @@ async function selectRepository(repo: RepositoryEntry) {
       selected.value.repositoryName = repo.name;
       selected.value.remoteUrl = repo.remoteUrl ?? "";
       break;
+    case "gitea":
     case "gitlab":
       selected.value.projectId = repo.id === undefined ? "" : String(repo.id);
       selected.value.fullName = repo.fullName || repo.name;
@@ -886,6 +903,13 @@ async function loadBranches(preferredBranch = "", defaultBranch = ""): Promise<v
           projectName: selected.value.projectName,
           repositoryId: selected.value.repositoryId,
         })) as { branches?: string[] } | undefined;
+        break;
+      case "gitea":
+        result = (await api?.giteaRequest?.({
+          operation: "branches",
+          connectionId: selected.value.connectionId,
+          repository: selected.value.fullName,
+        })) as typeof result;
         break;
       case "gitlab":
         result = (await api?.gitlabQuickFixListBranches?.({
@@ -944,6 +968,24 @@ async function handleCreate() {
           ...(emptyRepository.value && { initialCommit: true as const }),
         });
         break;
+      case "gitea": {
+        const created = (await api?.giteaRequest?.({
+          operation: "quickfix",
+          connectionId: selected.value.connectionId,
+          repository: selected.value.fullName,
+          baseBranch: baseForCreate.value,
+          newBranchName: branchToCreate.value,
+          initialCommit: emptyRepository.value,
+          issueNumber:
+            props.giteaIssue?.connectionId === selected.value.connectionId &&
+            props.giteaIssue.repository.toLowerCase() === selected.value.fullName.toLowerCase()
+              ? props.giteaIssue.number
+              : undefined,
+        })) as { payload?: unknown; workspaceId?: string } | undefined;
+        if (!created?.payload && !created?.workspaceId) throw new Error("Gitea did not return a branch workspace.");
+        result = created.payload ?? (await api?.getState?.());
+        break;
+      }
       case "gitlab":
         result = await api?.gitlabQuickFixCreate?.({
           connectionId: selected.value.connectionId,

@@ -28,7 +28,7 @@ A classic token does not split these up: `repo` allows all of the repository act
 Some things work only with a classic token:
 
 - **Project boards owned by a user account.** Fine-grained tokens can open only organization projects.
-- **Rerunning a check from the Checks tab.** Fine-grained tokens cannot use GitHub's Checks API. Rerun the workflow from the Actions tab instead.
+- **Rerunning a check from the Checks tab.** With a fine-grained token, open **Actions** to rerun the workflow.
 
 When GitHub refuses an action because the token lacks a permission, strIDEterm shows the refusal. Add the permission to the token, or leave it out if you do not want that action.
 
@@ -74,7 +74,7 @@ When you create a pull request from a workspace linked to open issues, **Close a
 
 ### Cache
 
-strIDEterm keeps recent issue results in `github-issue-cache.sqlite` in the data directory, so the **Issues** tab opens with the last list at once and refreshes it in the background when it is more than two minutes old; ↻ always reloads from GitHub. Your own changes to issues clear the cached results. The cache holds no tokens, is kept per profile and connection, and is deleted with the connection. Agent tools use it too, but never get outdated results.
+The **Issues** tab opens with the last results for the current profile and connection. Results older than two minutes refresh automatically. Select **↻** to reload immediately. Editing an issue clears the saved results. Removing the connection deletes them.
 
 ## Attach files to an issue
 
@@ -142,26 +142,31 @@ An inline draft stays tied to the version of the code you commented on. If the p
 
 ## Work with AI agents
 
-Agent tabs can inspect pull-request discussions and code, suggest changes, edit files, and draft replies. They cannot publish comments for you. Review their changes and draft comments before selecting **Push & publish**. Git actions that can change the checkout or remote branch are shown for your approval before they run.
+During a review, an agent can inspect code and discussions, suggest changes, edit files and draft replies. You decide which drafts to publish with **Push & publish**. The review tools ask for approval before running Git actions that can change your checkout or the remote branch.
 
 ### GitHub tools for agents
 
-To let agents work with GitHub themselves, open the workspace settings and enable **Allow GitHub MCP for agents (read and write)**. It is off by default and can be turned on only in the desktop app; a browser or phone can only turn it off. It applies to agent tabs started afterwards, in Claude Code, Codex, Copilot, OpenCode and Gemini CLI.
+strIDEterm’s built-in MCP (Model Context Protocol) tools let supported agents work directly with GitHub through your saved connections. This optional access is off by default. You can review code and prepare drafts without enabling it.
 
-Agents then act with your GitHub connection's account and **do not ask you first**. They can:
+**With direct access, agents can make changes on GitHub without asking for confirmation.** They use the enabled connections in the workspace profile, subject to repository filters, [token permissions](#choose-what-the-token-may-do) and the account’s access to each repository.
 
-- read repositories, issues with their comments and attachments, pull requests, workflow runs and job logs, and project boards;
-- create, edit and comment on issues (including their status) and attach files;
-- create, comment on and update pull requests, merge, close or reopen them, mark them ready and turn auto-merge on or off;
-- rerun, cancel or start workflows (which run with the repository's secrets and may deploy or publish);
-- change fields of project items;
-- start development on an issue: create a workspace and branch for it, in any repository your connection can reach, and start an agent there.
+1. On the desktop, open the settings for the workspace where you want to grant access.
+2. Enable **Allow GitHub MCP for agents (read and write)** and save the settings.
+3. Start a new agent session or restart an open agent tab. Supported agents include Claude Code, Codex, Copilot, OpenCode and Gemini CLI.
 
-To limit downloads, open **Settings → Jira → Attachments**. GitHub and Jira use the same limits, applied separately to each workspace’s attachment folders.
+To revoke access, clear the same option on the desktop, in a browser or on a phone. Restart open agent tabs after the change. Only the desktop app can grant access.
 
-`github_get_issue` lists the statuses an issue may be set to (`availableStatuses`), `github_search_issues` takes an exact `status` filter and returns each issue's status, and `github_update_issue` takes a `status` name (not together with `state`). Like the other tools, the status change writes at once.
+#### What agents can do with MCP
 
-Turn it on only for workspaces where you want agents to make these changes unattended, for example in [automations](automations.md#github-tools-in-automations). Agents stay within your connection's repository filters, the profile of the workspace and [what the token allows](#choose-what-the-token-may-do). Their requests are recorded in the **Activity Log** like your own. Treat issue and pull request text as untrusted: anyone who can write it can try to give your agent instructions.
+- **Pull requests** — Find, create or update pull requests, post comments, mark drafts ready, merge, close or reopen pull requests, and turn auto-merge on or off.
+- **Issues and projects** — Search by status, create or edit issues, add comments and attachments, change issue statuses and update project cards. An agent can also create a branch and workspace for an issue and start another agent there.
+- **Actions** — Inspect workflow runs and job logs, start or rerun workflows and cancel runs. Workflows may use repository secrets, deploy changes or publish releases.
+
+To limit attachment downloads, open **Settings → Jira → Attachments**. GitHub and Jira share these settings. The limits apply separately to each workspace’s GitHub and Jira attachments.
+
+For [automations](automations.md#github-tools-in-automations), enable GitHub tools in both the parent workspace and the automation.
+
+Check the **Activity Log** to see which actions the agent requested. Treat instructions found in issues, comments and logs as untrusted.
 
 ## Activity and notifications
 

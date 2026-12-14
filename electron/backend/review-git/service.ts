@@ -54,11 +54,13 @@ export interface ReviewGitServiceCtx {
   github: AnyManager;
   /** Required for a GitLab review workspace; its absence is reported, never routed to another provider. */
   gitlab?: AnyManager;
+  gitea?: AnyManager;
   reviewBridgeStore: AnyManager;
   refreshGit: (workspaceId?: string | null) => Promise<void>;
   refreshAzure: () => Promise<unknown>;
   refreshGitHub: () => Promise<unknown>;
   refreshGitLab?: () => Promise<unknown>;
+  refreshGitea?: () => Promise<unknown>;
   broadcastState: () => void;
   emit: (channel: string, payload: unknown) => void;
   /** The audit stores a review operation may have written to. */
@@ -66,6 +68,7 @@ export interface ReviewGitServiceCtx {
     azure?: AnyManager;
     github?: AnyManager;
     gitlab?: AnyManager;
+    gitea?: AnyManager;
     system?: AnyManager;
   };
   log: {
@@ -242,6 +245,7 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
       "azure-devops": ctx.azure,
       github: ctx.github,
       gitlab: ctx.gitlab,
+      gitea: ctx.gitea,
     };
     const manager = managers[info.id];
     if (!manager) throw new Error(`${info.label} is not available in this installation.`);
@@ -254,6 +258,7 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
       "azure-devops": ctx.refreshAzure,
       github: ctx.refreshGitHub,
       gitlab: ctx.refreshGitLab,
+      gitea: ctx.refreshGitea,
     };
     const refresh = refreshers[provider];
     if (!refresh) throw new Error(`${requireReviewProvider(provider).label} refresh is not available.`);
@@ -933,6 +938,7 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
           "azure-devops": ctx.auditStores.azure,
           github: ctx.auditStores.github,
           gitlab: ctx.auditStores.gitlab,
+          gitea: ctx.auditStores.gitea,
         };
         const providerStore = auditStores[located.provider];
         if (providerStore?.query) {

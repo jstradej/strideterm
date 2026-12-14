@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { parseGitLabHostUrl } from "../../shared/gitlab-host.js";
+import { parseGiteaHost } from "../../shared/gitea-host.js";
 import { REVIEW_PROVIDERS, reviewProviderInfo } from "../../shared/review-providers.js";
 
 /**
@@ -164,6 +165,10 @@ export function connectionGitAuthScopes(
 ): string[] {
   if (provider === "gitlab") {
     const host = parseGitLabHostUrl(connection?.hostUrl);
+    return host ? [host.origin] : [];
+  }
+  if (provider === "gitea") {
+    const host = parseGiteaHost(connection?.hostUrl);
     return host ? [host.origin] : [];
   }
   const orgUrl = String(connection?.orgUrl || "").trim();

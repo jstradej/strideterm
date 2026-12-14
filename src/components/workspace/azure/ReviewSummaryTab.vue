@@ -577,6 +577,7 @@ const NOT_REVIEWER_HINT: Record<ReviewProviderId, string> = {
     "Only assigned reviewers can vote. Add yourself as a reviewer in Azure or via the &quot;Add me&quot; flow.",
   github: "Only assigned reviewers can vote. Request a review from yourself on GitHub first.",
   gitlab: "Only assigned reviewers can vote.",
+  gitea: "Only assigned reviewers can vote.",
 };
 
 const voteDisabledReason = computed(() => {

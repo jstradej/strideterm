@@ -1,3 +1,4 @@
+import { giteaRequestSchema } from "../shared/gitea-requests.js";
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
 import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
 import { gitHubActionsCatalogSchema, gitHubActionsJobLogSchema } from "../shared/github-actions-catalog.js";
@@ -1087,7 +1088,7 @@ function sanitizeRegistryFromRemote(settings: Record<string, unknown>): string[]
  * save-connection handlers, which refuse to reuse a stored token for another host; a settings write must not be a
  * way round them. The runtime keeps the stored `connections` when the key is absent.
  */
-const REMOTE_BLOCKED_PROVIDER_CONNECTION_INTEGRATIONS = ["github", "azureDevops", "gitlab"] as const;
+const REMOTE_BLOCKED_PROVIDER_CONNECTION_INTEGRATIONS = ["github", "azureDevops", "gitlab", "gitea"] as const;
 
 function sanitizeProviderConnectionsFromRemote(settings: Record<string, unknown>): string[] {
   const integrations = settings.integrations as Record<string, unknown> | undefined;
@@ -3956,6 +3957,11 @@ export async function startRemoteServer({
     "/api/azure/inbox": () => "azure-inbox",
     "/api/github/inbox": () => "github-inbox",
     "/api/gitlab/inbox": () => "gitlab-inbox",
+    "/api/gitea/inbox": () => "gitea-inbox",
+    "/api/gitea/pull-request-detail": (url) => {
+      const key = url.searchParams.get("prKey");
+      return key ? `gitea-pr:${key}` : null;
+    },
     "/api/azure/pull-request-detail": (u) => {
       const k = u.searchParams.get("prKey");
       return k ? `azure-pr:${k}` : null;
@@ -4159,6 +4165,8 @@ export async function startRemoteServer({
     },
     "/api/azure/pull-request/open": (body, windowId) => runtime.openAzurePullRequest(body, windowId),
     "/api/github/pull-request/open": (body, windowId) => runtime.openGitHubPullRequest(body, windowId),
+    "/api/gitea/request": (body, windowId) =>
+      runtime.giteaRequest(validateIpc(giteaRequestSchema, body, "POST /api/gitea/request"), windowId),
     "/api/gitlab/pull-request/open": (body, windowId) => runtime.openGitLabPullRequest(body, windowId),
     "/api/gitlab/pull-request/open-by-reference": (body, windowId) =>
       runtime.openGitLabPullRequestByReference(
@@ -4988,6 +4996,7 @@ export async function startRemoteServer({
           ...(integrations.azureDevops?.connections || []),
           ...(integrations.github?.connections || []),
           ...(integrations.gitlab?.connections || []),
+          ...(integrations.gitea?.connections || []),
           ...jiraConnections,
         ];
         const found = all.find((c) => c.id === connectionId);

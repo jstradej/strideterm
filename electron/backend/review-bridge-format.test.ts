@@ -14,9 +14,9 @@ import {
 
 describe("review bridge format (provider vocabulary)", () => {
   test("the provider names in agent-facing text come from the registry", () => {
-    expect(REVIEW_PROVIDER_LABELS_TEXT).toBe("Azure DevOps / GitHub / GitLab");
+    expect(REVIEW_PROVIDER_LABELS_TEXT).toBe("Azure DevOps / GitHub / GitLab / Gitea");
     const instructions = buildAgentInstructions({ provider: "gitlab", prKey: "c:1:2" });
-    expect(instructions.purpose).toContain("Azure DevOps / GitHub / GitLab");
+    expect(instructions.purpose).toContain("Azure DevOps / GitHub / GitLab / Gitea");
   });
 
   test("an unknown or missing provider is an error, not the Azure DevOps export directory or env", () => {

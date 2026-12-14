@@ -388,9 +388,11 @@ export async function writeManagedAttachment(input: {
   limits: { maxFiles: number; maxBytes: number };
   locks: Map<string, Promise<void>>;
   limitHint: string;
+  assertGrant?: () => void;
 }): Promise<void> {
   const { root, target, bytes, limits, locks } = input;
   await withAttachmentLock(root, locks, async () => {
+    input.assertGrant?.();
     if (bytes.byteLength > limits.maxBytes)
       throw new InternalMcpError(
         "file_not_accessible",
@@ -408,6 +410,7 @@ export async function writeManagedAttachment(input: {
         throw error;
       });
     if (existing) throw new InternalMcpError("file_not_accessible", "The attachment target already exists.");
+    input.assertGrant?.();
     let totalBytes = files.reduce((sum, file) => sum + file.size, 0);
     files.sort((left, right) => left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name));
     while (files.length > 0 && (files.length >= limits.maxFiles || totalBytes + bytes.byteLength > limits.maxBytes)) {
