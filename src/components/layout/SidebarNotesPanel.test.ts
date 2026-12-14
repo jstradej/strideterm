@@ -87,6 +87,9 @@ function mountPanel(workspaceId = "workspace-a", isRemote = false) {
 }
 
 beforeEach(() => {
+  // Synthetic pointer events don't register an active pointer in jsdom.
+  // These tests dispatch moves directly to the grip or divider.
+  vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => {});
   vi.useFakeTimers();
   localStorage.removeItem("strideterm.sidebarNotes.open");
   localStorage.removeItem("strideterm.sidebarNotes.installationCollapsed");
@@ -108,6 +111,7 @@ beforeEach(() => {
 afterEach(() => {
   wrapper.unmount();
   host.remove();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
