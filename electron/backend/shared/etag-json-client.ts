@@ -169,7 +169,14 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
 
   const etagCache = new Map<string, EtagCacheEntry>();
 
+  // Only the latest GET may change its validator. Clearing a connection also
+  // revokes reads whose response has not yet reached the cache.
+  const writers = new Map<string, { scope?: string }>();
+
   function clearCacheScope(scope: string): void {
+    for (const [key, owner] of writers) {
+      if (owner.scope === scope) writers.delete(key);
+    }
     for (const [key, entry] of etagCache) {
       if (entry.scope === scope) etagCache.delete(key);
     }
@@ -208,7 +215,7 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
   async function requestJsonWithMeta(
     url: string,
     options: TOptions = {} as TOptions,
-    allowStaleRetry = true,
+    retryOwner?: { scope?: string },
   ): Promise<EtagJsonResponse> {
     const startTime = Date.now();
     const method = (options.method || "GET").toUpperCase();
@@ -236,9 +243,12 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
         .update(JSON.stringify([scope, options.cacheScope, method, url, headerValue("accept")]))
         .digest("hex");
     }
-    const cached = cacheKey ? etagCache.get(cacheKey) : undefined;
+    const owner = retryOwner ?? { scope: options.cacheScope };
+    const cached = cacheKey && !retryOwner ? etagCache.get(cacheKey) : undefined;
     if (cached) requestHeaders["If-None-Match"] = cached.etag;
+    if (cacheKey && !retryOwner) writers.set(cacheKey, owner);
 
+    let retrying = false;
     try {
       options.signal?.throwIfAborted();
       const response = await fetchImpl(url, {
@@ -272,9 +282,10 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
         // between sending If-None-Match and this 304 arriving, so there's
         // nothing to return. Re-issue the same request once without
         // If-None-Match to force a full response with a real body.
-        if (allowStaleRetry) {
+        if (!retryOwner) {
           audit({ method, url, statusCode: 304, success: true, durationMs: Date.now() - startTime });
-          return requestJsonWithMeta(url, options, false);
+          retrying = true;
+          return requestJsonWithMeta(url, options, owner);
         }
       }
 
@@ -284,6 +295,7 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
           response.headers?.get?.("x-ratelimit-remaining") === "0" || Boolean(response.headers?.get?.("retry-after"));
         if (
           cacheKey &&
+          writers.get(cacheKey) === owner &&
           (response.status === 401 || response.status === 404 || (response.status === 403 && !rateLimited))
         ) {
           etagCache.delete(cacheKey);
@@ -306,16 +318,16 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
       options.signal?.throwIfAborted();
       const bodyError = options.successResponseError?.(response, data);
       if (bodyError) {
-        if (cacheKey) etagCache.delete(cacheKey);
+        if (cacheKey && writers.get(cacheKey) === owner) etagCache.delete(cacheKey);
         throw bodyError;
       }
 
       // Cache ETag for GET responses
-      if (cacheKey) {
+      if (cacheKey && writers.get(cacheKey) === owner) {
         const etag = typeof response.headers?.get === "function" ? response.headers.get("etag") : null;
         if (etag) {
           // Evict oldest entries if cache grows too large
-          if (etagCache.size >= maxCacheSize) {
+          if (!etagCache.has(cacheKey) && etagCache.size >= maxCacheSize) {
             const firstKey = etagCache.keys().next().value;
             etagCache.delete(firstKey!);
           }
@@ -345,6 +357,8 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
         requestId,
       });
       throw err;
+    } finally {
+      if (!retrying && cacheKey && writers.get(cacheKey) === owner) writers.delete(cacheKey);
     }
   }
 

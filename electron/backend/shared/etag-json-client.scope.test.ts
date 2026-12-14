@@ -132,3 +132,57 @@ describe("createEtagJsonClient options", () => {
     await expect(client.requestJson("https://w/x", { token: "a" })).rejects.toThrow(new RangeError("418:teapot"));
   });
 });
+
+describe("overlapping conditional reads", () => {
+  it("refreshing an existing entry at capacity keeps the other cached response", async () => {
+    const tags: (string | null)[] = [];
+    const client = createEtagJsonClient(
+      async (_, init) => {
+        tags.push(new Headers(init?.headers).get("If-None-Match"));
+        return Response.json({}, { headers: { etag: '"v1"' } });
+      },
+      {
+        buildJsonHeaders: () => ({}),
+        errorPrefix: "Test",
+        extractErrorMessage: (_, fallback) => fallback,
+        maxCacheSize: 2,
+      },
+    );
+    for (const id of ["a", "b", "b", "a"]) await client.requestJson("https://example.test/" + id);
+    expect(tags).toEqual([null, null, '"v1"', '"v1"']);
+  });
+
+  it.each(["late response", "late error", "cleared connection", "late 304"])(
+    "preserves the current validator after a %s",
+    async (scenario) => {
+      let release!: (_value: Response) => void;
+      const delayed = new Promise<Response>((resolve) => (release = resolve));
+      const tags: (string | null)[] = [];
+      const client = createEtagJsonClient<{ cacheScope: string }>(
+        async (_, init) => {
+          tags.push(new Headers(init?.headers).get("If-None-Match"));
+          if (tags.length === 1) return delayed;
+          return Response.json({ version: tags.length }, { headers: { etag: '"v' + tags.length + '"' } });
+        },
+        { buildJsonHeaders: () => ({}), errorPrefix: "Test", extractErrorMessage: (_, fallback) => fallback },
+      );
+      const read = () => client.requestJson("https://example.test/data", { cacheScope: "c1" });
+      const old = read();
+      if (scenario === "cleared connection") client.clearCacheScope("c1");
+      else await read();
+      if (scenario === "late error") {
+        release(new Response(null, { status: 404 }));
+        await expect(old).rejects.toThrow();
+      } else {
+        release(
+          scenario === "late 304"
+            ? new Response(null, { status: 304 })
+            : Response.json({ version: 1 }, { headers: { etag: '"v1"' } }),
+        );
+        await old;
+      }
+      await read();
+      expect(tags.at(-1)).toBe(scenario === "cleared connection" ? null : '"v2"');
+    },
+  );
+});
