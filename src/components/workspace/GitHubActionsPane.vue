@@ -568,9 +568,7 @@ const workflowPage = ref(1);
 const runPage = ref(1);
 const busy = ref(false);
 const error = ref("");
-const canReadJobLog = computed(
-  () => typeof window.StridetermHost?.postMessage !== "function" && Boolean(appStore.getApi()?.getGitHubActionsJobLog),
-);
+const canReadJobLog = computed(() => Boolean(appStore.getApi()?.getGitHubActionsJobLog));
 const selectedWorkflow = computed(() => workflows.value?.items.find((item) => item.id === Number(workflowId.value)));
 const repositoryWriteAccess = ref<GitHubActionsCatalogResult["repositoryWriteAccess"]>();
 const hasLocalCommandApi = computed(

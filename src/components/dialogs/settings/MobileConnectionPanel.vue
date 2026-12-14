@@ -1052,14 +1052,13 @@ const CAPABILITY_OPTIONS: Array<{ id: MobileCapability; label: string; title: st
   {
     id: "review.start",
     label: "Start PR reviews",
-    title:
-      "Ask this desktop to launch a basic review agent for a ready Azure DevOps or GitHub pull request or GitLab merge request.",
+    title: "Prepare review agents and start reviews of Azure DevOps or GitHub pull requests and GitLab merge requests.",
   },
   { id: "status.read", label: "Read status", title: "See workspace and remote-access status. Read-only." },
   {
     id: "task.control",
     label: "Control tasks",
-    title: "Pause, resume, edit the description, and re-send the last instruction.",
+    title: "Pause, resume, edit the description, re-send the last instruction, and send a task back with feedback.",
   },
   {
     id: "task.destructive",

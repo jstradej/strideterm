@@ -1882,17 +1882,17 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       broadcastState();
       return { ok: true, payload: getPayload() };
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async rejectTaskVerdict(workspaceId: any, feedback: any) {
+    async rejectTaskVerdict(workspaceId: string, feedback: string, windowId?: string) {
+      assertWorkspaceInViewerProfile(workspaceId, windowId);
       const result = await taskRunner.rejectTaskVerdict(workspaceId, feedback);
       // Rejecting a verdict with feedback is the user answering the loop —
       // work, like answerCompanionTask (V2 plan allowlist).
-      if (result) await recordWorkspaceWork(String(workspaceId));
+      if (result) await recordWorkspaceWork(workspaceId, windowId);
       return { ok: result, payload: getPayload() };
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async resendTaskInstruction(workspaceId: any, role: any) {
-      const result = await taskRunner.resendLastInstruction(String(workspaceId), role === "judge" ? "judge" : "worker");
+    async resendTaskInstruction(workspaceId: string, role: "worker" | "judge", windowId?: string) {
+      assertWorkspaceInViewerProfile(workspaceId, windowId);
+      const result = await taskRunner.resendLastInstruction(workspaceId, role);
       return { ok: result, payload: getPayload() };
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

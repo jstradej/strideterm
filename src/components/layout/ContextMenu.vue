@@ -606,7 +606,7 @@ function onFocus() {
 function onRestart() {
   const id = viewId.value;
   store.hideContextMenu();
-  store.restartSession(id);
+  void useNotificationStore().runWithToast("Couldn't restart the terminal", () => store.restartSession(id));
 }
 
 function onEdit() {

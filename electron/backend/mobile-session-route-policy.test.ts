@@ -24,10 +24,11 @@ const CONNECTIONS: Record<string, string> = {
   "gl-work": "work",
 };
 
-function decide(pathname: string, body: Record<string, unknown> = {}) {
+function decide(pathname: string, body: Record<string, unknown> = {}, capabilities: string[] = []) {
   const input: MobileRouteInput = {
     pathname,
     body,
+    capabilities,
     profileId: PROFILE,
     workspaceProfile: (id) => WORKSPACES[id],
     connectionProfile: (id) => CONNECTIONS[id],
@@ -146,15 +147,15 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/session/activate": "deny",
   "/api/session/activate-in-window": "deny",
   "/api/settings/update": "deny",
-  "/api/task/reject-verdict": "deny",
-  "/api/task/resend-instruction": "deny",
+  "/api/task/reject-verdict": "guarded",
+  "/api/task/resend-instruction": "guarded",
   "/api/telegram/delete-connection": "deny",
   "/api/telegram/detect-chats": "deny",
   "/api/telegram/refresh": "deny",
   "/api/telegram/preferences": "deny",
   "/api/telegram/save-connection": "deny",
   "/api/telegram/verify-connection": "deny",
-  "/api/terminal/restart": "deny",
+  "/api/terminal/restart": "guarded",
   "/api/tunnel/create": "deny",
   "/api/tunnel/refresh": "deny",
   "/api/tunnel/stop": "deny",
@@ -344,8 +345,8 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/github/file-viewed": "guarded",
   "/api/github/comment-reaction": "guarded",
   "/api/github/review-thread-resolution": "guarded",
-  "/api/github/actions-job-log": "deny",
-  "/api/github/check-detail": "deny",
+  "/api/github/actions-job-log": "guarded",
+  "/api/github/check-detail": "guarded",
   "/api/github/issue-search": "guarded",
   "/api/github/issue-filter-options": "guarded",
   "/api/github/issue-attachment": "guarded",
@@ -375,8 +376,8 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/review-pr-action/prepare": "guarded",
   "/api/review/start": "guarded",
   "/api/review/trust-folder": "guarded",
-  "/api/review/agent-prepare": "deny",
-  "/api/review/agent-prepare/stop": "deny",
+  "/api/review/agent-prepare": "guarded",
+  "/api/review/agent-prepare/stop": "guarded",
   "/api/review-bridge/pull-request/sync": "guarded",
   "/api/ssh/auth/answer": "guarded",
   "/api/ssh/auth/cancel": "guarded",
@@ -509,9 +510,6 @@ describe("mobile session route policy", () => {
     "/api/gitlab/save-connection",
     "/api/gitlab/delete-connection",
     "/api/gitlab/verify-connection",
-    "/api/task/reject-verdict",
-    "/api/task/resend-instruction",
-    "/api/terminal/restart",
     "/api/session/activate",
     "/api/file/write",
     "/api/file/create-file",
@@ -524,6 +522,22 @@ describe("mobile session route policy", () => {
     "/api/ssh-file/download",
   ])("%s is never available to a mobile session", (route) => {
     expect(decide(route, { workspaceId: "ws-home" })).toMatchObject({ allow: false });
+  });
+
+  test("terminal restart requires a session id in an existing workspace of the current profile", () => {
+    const route = "/api/terminal/restart";
+    expect(decide(route, { sessionId: "ws-home:a" })).toEqual({ allow: true });
+    for (const sessionId of [
+      "ws-work:a",
+      "unknown:a",
+      "ws-home",
+      "ws-home:",
+      "ws-home:a:b",
+      ["ws-home:a"],
+      undefined,
+    ]) {
+      expect(decide(route, { sessionId })).toMatchObject({ allow: false, reason: "target-outside-profile" });
+    }
   });
 
   test("SSH file routes are guarded by the workspace named in the body; download is never available", () => {
@@ -696,6 +710,19 @@ describe("mobile session route policy", () => {
     ]) {
       expect(decide(route, { sessionId: "ssh-file:0b1c2d3e", promptId: "p1" })).toEqual({ allow: true });
     }
+  });
+
+  test.each([
+    ["/api/task/reject-verdict", "task.control", "workspaceId"],
+    ["/api/task/resend-instruction", "task.control", "workspaceId"],
+    ["/api/review/agent-prepare", "review.start", "parentWorkspaceId"],
+  ])("%s requires the device grant and stays within the current profile", (route, capability, key) => {
+    expect(decide(route, { [key]: "ws-home" })).toMatchObject({ allow: false, reason: "capability-missing" });
+    expect(decide(route, { [key]: "ws-home" }, [capability])).toEqual({ allow: true });
+    expect(decide(route, { [key]: "ws-work" }, [capability])).toMatchObject({
+      allow: false,
+      reason: "target-outside-profile",
+    });
   });
 
   test("review start requires its explicit capability grant", () => {

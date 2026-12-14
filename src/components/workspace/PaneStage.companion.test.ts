@@ -4,7 +4,7 @@
  * workspace left with nothing to show must say where its Primary went instead
  * of rendering a bare "no active terminal".
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { setActivePinia, createPinia } from "pinia";
 import PaneStage from "./PaneStage.vue";
@@ -91,6 +91,23 @@ describe("PaneStage — relocated Companion Primary", () => {
     expect(pane.attributes("data-session-id")).toBe("ws-source:panel-primary");
     // The pane is still located under the virtual view id.
     expect(wrapper.find("[data-view-id='attached-primary:ws-task']").exists()).toBe(true);
+  });
+
+  it("restarts the selected pane from a split header", async () => {
+    const store = useAppStore();
+    store.payload = makePayload("running", "ws-task", [{ id: "panel-primary", title: "Claude", command: "claude" }]);
+    store.activeViewId = "ws-task:panel-judge";
+    store.splitGroup = { layout: "cols", viewIds: ["ws-task:panel-judge", "attached-primary:ws-task"] };
+    const restart = vi.spyOn(store, "restartSession").mockResolvedValue(undefined);
+    const wrapper = mountStage();
+    try {
+      await wrapper
+        .get('[data-view-id="attached-primary:ws-task"] button[title^="Kill the current process"]')
+        .trigger("click");
+      expect(restart).toHaveBeenCalledExactlyOnceWith("attached-primary:ws-task");
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("tells the source workspace where its Primary went", () => {

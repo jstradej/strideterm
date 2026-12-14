@@ -81,7 +81,7 @@ export const useTerminalStore = defineStore("terminal", () => {
   const buffers = shallowRef(new Map<string, string>()); // sessionId → queued data string
   // Sessions that have shown output; reactive per key so only the pane of that session re-renders.
   const outputSessions = reactive(new Set<string>());
-  const retainedTestSessionIds = new Set<string>();
+  const retainedTestSessionIds = reactive(new Set<string>());
 
   let controller: ReturnType<typeof createTerminalController> | null = null;
   let reconnectFitTimer = 0;
@@ -538,6 +538,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     scheduleActiveResize,
     scheduleAllVisibleResize,
     pruneTerminalViews,
+    retainedTestSessionIds,
     retainTestSession,
     releaseTestSession,
     exportTerminalTranscript,

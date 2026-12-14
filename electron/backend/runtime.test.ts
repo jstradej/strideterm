@@ -3977,6 +3977,24 @@ describe("runtime integration", () => {
     expect(read("forged-ws")).toMatchObject({ repository: null, sourceRepository: null });
   });
 
+  test("a mobile restart checks the live panel and preserves the desktop selection", async () => {
+    const fixture = await createFixture({ initialState: questionFixtureState() });
+    fixtures.push(fixture);
+    const { runtime, sessionManager, store } = fixture;
+    const restart = vi.spyOn(sessionManager, "restartSession");
+    const options = { mobileProfileId: "default" };
+    sessionManager.emit("terminal:data", { sessionId: "backend:shell", data: "hello" });
+    await expect(runtime.restartSession("backend:shell", { mobileProfileId: "other" })).rejects.toThrow("profile");
+    await expect(runtime.restartSession("backend:removed", options)).rejects.toThrow("profile");
+    expect(restart).not.toHaveBeenCalled();
+    expect(runtime.getTerminalReplay("backend:shell")).toEqual({ data: "hello" });
+
+    await runtime.restartSession("backend:shell", options);
+    expect(restart).toHaveBeenCalledOnce();
+    expect(runtime.getTerminalReplay("backend:shell")).toEqual({ data: "" });
+    expect(store.getState().activeWorkspaceId).toBe("frontend");
+  });
+
   test("keeps a bounded terminal replay tail for renderer startup attach", async () => {
     const fixture = await createFixture();
     fixtures.push(fixture);

@@ -17598,26 +17598,35 @@ export async function createRuntime({
 
       return getPayload();
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async restartSession(sessionId: any, options: { sshPasswordSignIn?: boolean; agentSignIn?: boolean } = {}) {
+    async restartSession(
+      sessionId: string,
+      options: { sshPasswordSignIn?: boolean; agentSignIn?: boolean; mobileProfileId?: string } = {},
+    ) {
       const descriptor = parseSessionId(sessionId);
+      // Recheck the live panel before clearing input, replay or grants. A phone
+      // has its own selection and must not activate this tab on the desktop.
+      if (options.mobileProfileId !== undefined) {
+        const workspace = descriptor && getState().workspaces.find((ws) => ws.id === descriptor.workspaceId);
+        if (
+          !workspace ||
+          (workspace.profileId || "default") !== options.mobileProfileId ||
+          !workspace.panels.some((panel) => panel.id === descriptor.panelId)
+        ) {
+          throw new Error("Target session is not available in this profile");
+        }
+      }
       taskRunner.cancelPendingInput(String(sessionId || ""));
       clearTerminalReplay(String(sessionId || ""));
       sshMcpBroker?.revokeSession(String(sessionId || ""));
       internalMcpBroker?.revokeSession(String(sessionId || ""));
-      await store.mutate((draft: AppState) => {
-        if (!descriptor) {
-          return;
-        }
-
-        const workspace = findWorkspace(draft, descriptor.workspaceId);
-        if (!workspace) {
-          return;
-        }
-
-        draft.activeWorkspaceId = descriptor.workspaceId;
-        workspace.activePanelId = descriptor.panelId;
-      });
+      if (options.mobileProfileId === undefined && descriptor) {
+        await store.mutate((draft: AppState) => {
+          const workspace = findWorkspace(draft, descriptor.workspaceId);
+          if (!workspace) return;
+          draft.activeWorkspaceId = descriptor.workspaceId;
+          workspace.activePanelId = descriptor.panelId;
+        });
+      }
 
       const restarted = await sessions.restartSession(getState, sessionId, {
         sshPasswordSignIn: options?.sshPasswordSignIn === true,

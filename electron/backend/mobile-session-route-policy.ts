@@ -10,7 +10,7 @@
  * Two layers, both pure:
  *  1. a route that is never available to a mobile session (global security
  *     posture: tokens, tunnels, hooks, profiles, credentials, docker mutation,
- *     file writes, anything that restarts or steers another task);
+ *     file writes);
  *  2. for every other route, a blanket guard over the targets the body names —
  *     a workspace, project, session, connection or profile that EXISTS must
  *     belong to the session's profile. An id that does not exist is allowed:
@@ -45,15 +45,8 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/gitlab/save-connection",
   "/api/gitlab/delete-connection",
   "/api/gitlab/verify-connection",
-  "/api/github/actions-job-log",
-  "/api/github/check-detail",
-  "/api/task/reject-verdict",
-  "/api/task/resend-instruction",
-  "/api/terminal/restart",
   "/api/session/activate",
   "/api/session/activate-in-window",
-  "/api/review/agent-prepare",
-  "/api/review/agent-prepare/stop",
   "/api/file/write",
   "/api/file/create-file",
   "/api/file/create-dir",
@@ -205,7 +198,11 @@ export const MOBILE_PROBE_ROUTES: ReadonlySet<string> = new Set([
 /** Routes that need an explicit paired-device grant in addition to profile scoping. */
 export const MOBILE_REQUIRED_CAPABILITIES: Readonly<Record<string, string>> = {
   "/api/agent-usage/read": "status.read",
+  "/api/task/reject-verdict": "task.control",
+  "/api/task/resend-instruction": "task.control",
   "/api/review/start": "review.start",
+  // Starting setup needs the review grant. Its owner can always stop it to clean up.
+  "/api/review/agent-prepare": "review.start",
   // Answers the folder-trust question of a review that grant started; the session it names is profile-guarded.
   "/api/review/trust-folder": "review.start",
 };
@@ -279,6 +276,19 @@ export function evaluateMobileRoute(input: MobileRouteInput): MobileRouteDecisio
     const owner = input.workspaceProfile(id);
     return owner === undefined || owner === profileId;
   };
+
+  // Restart can only target an existing workspace. Require exactly the two
+  // parts parseSessionId consumes, so the guard and runtime agree on the id.
+  if (pathname === "/api/terminal/restart") {
+    const id = body.sessionId;
+    if (
+      typeof id !== "string" ||
+      !/^[^:]+:[^:]+$/.test(id) ||
+      input.workspaceProfile(workspaceOfSessionId(id)) !== profileId
+    ) {
+      return outside("session", typeof id === "string" ? id : "");
+    }
+  }
 
   for (const key of WORKSPACE_ID_KEYS) {
     const id = body[key];

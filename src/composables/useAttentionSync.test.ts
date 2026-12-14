@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { effectScope, nextTick } from "vue";
 import { setActivePinia, createPinia } from "pinia";
 import { useAppStore } from "../stores/app.js";
+import { useTerminalStore } from "../stores/terminal.js";
 import { deriveAttentionSync, deriveGridSessionIds, useAttentionSync } from "./useAttentionSync.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -254,6 +255,21 @@ describe("useAttentionSync — terminal:removed resyncs deterministically (findi
     useAttentionSync(api as never);
     return { api, appStore };
   }
+
+  test("streams a temporary setup terminal only while its dialog holds it", async () => {
+    const { api } = await mount();
+    const terminal = useTerminalStore();
+    const sessionId = "review-agent-setup-123:agent";
+    terminal.retainTestSession(sessionId);
+    await nextTick();
+    vi.advanceTimersByTime(60);
+    expect(api.subscribeTerminals).toHaveBeenLastCalledWith([sessionId]);
+    expect(api.syncAttentionContext).toHaveBeenLastCalledWith(expect.objectContaining({ visibleSessionIds: [] }));
+    terminal.releaseTestSession(sessionId);
+    await nextTick();
+    vi.advanceTimersByTime(60);
+    expect(api.subscribeTerminals).toHaveBeenLastCalledWith([]);
+  });
 
   test("does NOT resync on a timer over stale state; waits for the next state:updated", async () => {
     const { api, appStore } = await mount();

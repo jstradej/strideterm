@@ -155,29 +155,6 @@ describe("WorkspaceDialog", () => {
       );
     });
 
-    test("hides agent preparation and skips discovery in a paired mobile session", async () => {
-      const store = useAppStore();
-      vi.spyOn(store, "isMobileSession").mockReturnValue(true);
-      store.payload = {
-        appState: {
-          settings: {
-            integrations: {
-              azureDevops: { connections: [{ id: "az-1", enabled: true, profileId: "default" }] },
-            },
-          },
-        },
-      } as never;
-      const azureQuickFixListProjects = vi.fn();
-      const onPrepareAgent = vi.fn();
-      const wrapper = mountDialog({ workspace: parent("azure"), onPrepareAgent }, { azureQuickFixListProjects });
-
-      await flushPromises();
-
-      expect(wrapper.find('[data-testid="review-agent-preparation"]').exists()).toBe(false);
-      expect(azureQuickFixListProjects).not.toHaveBeenCalled();
-      expect(onPrepareAgent).not.toHaveBeenCalled();
-    });
-
     test("a plain terminal workspace discovers nothing and reports no preparation error", async () => {
       const store = useAppStore();
       store.payload = {
@@ -287,8 +264,10 @@ describe("WorkspaceDialog", () => {
       expect(azureQuickFixListProjects).toHaveBeenCalledWith({ connectionId: "az-1" });
     });
 
-    test("discovers and selects a GitHub repository without project steps", async () => {
+    test.each([false, true])("discovers and prepares a GitHub repository (paired phone: %s)", async (mobile) => {
       const store = useAppStore();
+      store.isRemoteTransport = mobile;
+      vi.spyOn(store, "isMobileSession").mockReturnValue(mobile);
       store.payload = {
         appState: {
           settings: {

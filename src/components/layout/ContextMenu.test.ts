@@ -8,6 +8,7 @@ import { useTerminalStore } from "../../stores/terminal.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 
 beforeEach(() => {
+  window.localStorage.removeItem("strideterm-notifications-v2");
   setActivePinia(createPinia());
 });
 
@@ -63,6 +64,27 @@ describe("ContextMenu", () => {
     const texts = Array.from(buttons).map((b) => b.textContent);
     expect(texts.some((t) => t.includes("Restart"))).toBe(true);
     wrapper.unmount();
+  });
+
+  test("restarts the chosen tab and shows a failed restart", async () => {
+    const store = useAppStore();
+    store.activeSessionId = "ws:shell-a";
+    store.contextMenu = { viewId: "ws:shell-b", x: 0, y: 0 };
+    const restart = vi.spyOn(store, "restartSession").mockRejectedValue(new Error("Session no longer available"));
+    const wrapper = mount(ContextMenu, { attachTo: document.body });
+    try {
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu button"));
+      buttons.find((button) => button.textContent?.includes("Restart"))!.click();
+      await flushPromises();
+      expect(restart).toHaveBeenCalledExactlyOnceWith("ws:shell-b");
+      expect(store.contextMenu).toBeNull();
+      expect(useNotificationStore().persistentToasts[0]).toMatchObject({
+        title: "Couldn't restart the terminal",
+        body: "Session no longer available",
+      });
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   test("opens text selection for the menu's terminal instead of the active session", () => {

@@ -54,7 +54,30 @@
       <TerminalPane v-if="sessionId" :key="sessionId" :session-id="sessionId" />
     </main>
     <footer class="dialog__footer">
-      <span>Use the terminal normally to confirm trust. Alt+N stops this session and continues.</span>
+      <div v-if="app.isMobileSession()" class="setup-keys" role="group" aria-label="Setup terminal keys">
+        <button
+          type="button"
+          class="button button--ghost"
+          aria-label="Open keyboard for setup terminal"
+          :disabled="!sessionId || busy || closed"
+          @mousedown.prevent
+          @click="terminal.views.get(sessionId)?.term.focus()"
+        >
+          ⌨
+        </button>
+        <button
+          v-for="key in setupKeys"
+          :key="key.label"
+          type="button"
+          class="button button--ghost"
+          :disabled="!sessionId || busy || closed"
+          @mousedown.prevent
+          @click="app.getApi().writeTerminal(sessionId, key.data)"
+        >
+          {{ key.label }}
+        </button>
+      </div>
+      <span v-else>Use the terminal normally to confirm trust. Alt+N stops this session and continues.</span>
     </footer>
   </section>
 </template>
@@ -92,6 +115,12 @@ const props = defineProps<{
 const terminal = useTerminalStore();
 const notifications = useNotificationStore();
 const app = useAppStore();
+const setupKeys = [
+  { label: "Esc", data: "\x1b" },
+  { label: "↑", data: "\x1b[A" },
+  { label: "↓", data: "\x1b[B" },
+  { label: "Enter", data: "\r" },
+];
 const queue = props.selections;
 const index = ref(0);
 const sessionId = ref("");
@@ -111,6 +140,7 @@ let stopPromise: Promise<void> | undefined;
 let lastHandledOperationId = "";
 
 function focusTemporaryTerminal(): void {
+  if (app.isMobileSession()) return;
   let attempts = 0;
   const tryFocus = () => {
     if (closed.value || stopping.value || !sessionId.value) return;
@@ -330,5 +360,24 @@ onBeforeUnmount(() => {
   margin-top: 12px;
   padding-top: 10px;
   line-height: 1.45;
+}
+.setup-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setup-keys button {
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (max-width: 600px), (max-height: 540px) {
+  .review-agent-preparation-dialog > .dialog__header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .review-agent-preparation-dialog__terminal,
+  .review-agent-preparation-dialog__terminal :deep(.workspace-pane__body--terminal) {
+    min-height: 120px;
+  }
 }
 </style>

@@ -94,6 +94,17 @@ function makeCtx(initialPayload: AnyApi, apiOverrides: AnyApi = {}) {
   return { ctx: ctx as any, api, payload, optimisticallyDeletedIds, overlay, overlayProps };
 }
 
+it("restarts the source terminal of a companion Primary while keeping its displayed tab selected", async () => {
+  setActivePinia(createPinia());
+  const restartTerminal = vi.fn().mockResolvedValue({});
+  const { ctx } = makeCtx({}, { restartTerminal });
+  const viewId = "attached-primary:task";
+  ctx.workspaceTabs = computed(() => [{ id: viewId, sessionId: "source:agent" }]);
+  await createWorkspaceActions(ctx).restartSession(viewId);
+  expect(restartTerminal).toHaveBeenCalledExactlyOnceWith("source:agent", {});
+  expect(ctx.activeViewId.value).toBe(viewId);
+});
+
 describe("review agent preparation operation delivery", () => {
   beforeEach(() => {
     setActivePinia(createPinia());

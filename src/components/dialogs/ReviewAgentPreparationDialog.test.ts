@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ReviewAgentPreparationDialog from "./ReviewAgentPreparationDialog.vue";
 import type { OperationFinished } from "../../../electron/shared/operation-events.js";
+import { useAppStore } from "../../stores/app.js";
 import { useTerminalStore } from "../../stores/terminal.js";
 
 vi.mock("../workspace/TerminalPane.vue", () => ({ default: { template: "<div data-testid='terminal' />" } }));
@@ -83,6 +84,52 @@ describe("ReviewAgentPreparationDialog", () => {
     const finishButton = wrapper.findAll("button").find((button) => button.text() === "Finish");
     expect(finishButton?.attributes("title")).toContain("close setup");
     wrapper.unmount();
+  });
+
+  it("a phone sends keys only on tap and only to its temporary terminal", async () => {
+    const app = useAppStore();
+    const focus = vi.fn();
+    useTerminalStore().views.set("setup:agent", { term: { focus } } as never);
+    const writeTerminal = vi.fn();
+    vi.spyOn(app, "isMobileSession").mockReturnValue(true);
+    vi.spyOn(app, "getApi").mockReturnValue({ writeTerminal } as never);
+    const wrapper = mount(ReviewAgentPreparationDialog, {
+      props: {
+        parentWorkspaceId: "parent",
+        profileId: "default",
+        selections: [
+          {
+            repositoryName: "repo",
+            selection: { provider: "github", connectionId: "gh", owner: "o", repo: "repo", panelId: "agent" },
+          },
+        ],
+        onStart: async () => ({ operationId: "prepare" }),
+        onStop: vi.fn().mockResolvedValue({ ok: true }),
+        subscribe: () => () => {},
+        getResult: () => ({
+          operationId: "prepare",
+          kind: "review-agent.prepare",
+          profileId: "default",
+          finishedAt: new Date().toISOString(),
+          result: { sessionId: "setup:agent", repositoryName: "repo" },
+        }),
+        onCancel: vi.fn(),
+      },
+    });
+    try {
+      await flushPromises();
+      expect(writeTerminal).not.toHaveBeenCalled();
+      expect(focus).not.toHaveBeenCalled();
+      await wrapper.get('[aria-label="Open keyboard for setup terminal"]').trigger("click");
+      expect(focus).toHaveBeenCalledOnce();
+      await wrapper
+        .findAll(".setup-keys button")
+        .find((button) => button.text() === "Enter")!
+        .trigger("click");
+      expect(writeTerminal).toHaveBeenCalledExactlyOnceWith("setup:agent", "\r");
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("stops an accepted operation when closed while its start request is pending", async () => {

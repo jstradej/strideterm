@@ -54,6 +54,12 @@ function makeRuntime(port: number, allowedMobileProfiles: string[] = ["home"]) {
               { id: "jira-work", profileId: "work" },
             ],
           },
+          github: {
+            connections: [
+              { id: "gh-home", profileId: "home" },
+              { id: "gh-work", profileId: "work" },
+            ],
+          },
           gitlab: {
             connections: [
               { id: "gl-home", profileId: "home", hostUrl: "https://gitlab.example", token: { scopes: ["api"] } },
@@ -359,6 +365,88 @@ describe("Telegram preference route", () => {
   });
 });
 
+test("a phone can restart a terminal only in its current profile, even when paired for both", async () => {
+  const f = await startFixture(["home", "work"]);
+  const cookie = await f.mobileCookie();
+  const route = "/api/terminal/restart";
+  for (const sessionId of ["ws-work:a", "unknown:a", "ssh-test:a", "review-agent-setup-1:agent"]) {
+    expect((await post(f, route, cookie, { sessionId })).status).toBe(403);
+  }
+  expect(f.called("restartSession")).toEqual([]);
+  expect((await post(f, route, cookie, { sessionId: "ws-home:a", agentSignIn: true })).status).toBe(200);
+  expect(f.called("restartSession").map((call) => call.args)).toEqual([
+    ["ws-home:a", { mobileProfileId: "home", sshPasswordSignIn: false }],
+  ]);
+});
+
+test("a phone can send feedback and resend instructions only for its own tasks with task.control", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const capabilities: string[] = [];
+  f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities } });
+  for (const [route, method, params] of [
+    ["/api/task/reject-verdict", "rejectTaskVerdict", { feedback: "Try again" }],
+    ["/api/task/resend-instruction", "resendTaskInstruction", { role: "judge" }],
+  ] as const) {
+    const body = { workspaceId: "ws-home", ...params };
+    expect((await post(f, route, cookie, body)).status).toBe(403);
+    capabilities.push("task.control");
+    expect((await post(f, route, cookie, { ...body, workspaceId: "ws-work" })).status).toBe(403);
+    expect((await post(f, route, cookie, { ...body, workspaceId: ["ws-work"] })).status).toBe(400);
+    expect((await post(f, route, cookie, body)).status).toBe(200);
+    expect(f.called(method).map((call) => call.args)).toEqual([
+      ["ws-home", Object.values(params)[0], `remote:${cookie.split("=")[1]}`],
+    ]);
+    capabilities.pop();
+  }
+});
+
+test("mobile GitHub job logs and check details use the phone's viewer", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const job = {
+    connectionId: "gh-home",
+    repository: "acme/widgets",
+    runId: 50,
+    attempt: 1,
+    jobId: 55,
+    headSha: "a".repeat(40),
+  };
+  const check = { prKey: "gh-home:acme/widgets:1", checkRunId: 55, expectedHeadSha: job.headSha, includeLog: true };
+  const logRoute = "/api/github/actions-job-log";
+  expect((await post(f, logRoute, cookie, { ...job, connectionId: "gh-work" })).status).toBe(403);
+  expect((await post(f, logRoute, cookie, job)).status).toBe(200);
+  expect((await post(f, "/api/github/check-detail", cookie, check)).status).toBe(200);
+  const viewerId = `remote:${cookie.split("=")[1]}`;
+  expect(f.called("getGitHubActionsJobLog").map((call) => call.args.slice(0, 2))).toEqual([[job, viewerId]]);
+  expect(f.called("getGitHubCheckDetail").map((call) => call.args.slice(0, 2))).toEqual([[check, viewerId]]);
+});
+
+test("review setup requires review.start and a parent and connection in the phone's profile", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const capabilities: string[] = [];
+  f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities } });
+  const route = "/api/review/agent-prepare";
+  const request = {
+    parentWorkspaceId: "ws-home",
+    provider: "github",
+    connectionId: "gh-home",
+    owner: "acme",
+    repo: "widgets",
+    panelId: "a",
+    idempotencyKey: "prepare-1",
+  };
+  expect((await post(f, route, cookie, request)).status).toBe(403);
+  capabilities.push("review.start");
+  expect((await post(f, route, cookie, { ...request, parentWorkspaceId: "ws-work" })).status).toBe(403);
+  expect((await post(f, route, cookie, { ...request, connectionId: "gh-work" })).status).toBe(403);
+  expect((await post(f, route, cookie, request)).status).toBe(200);
+  expect(f.called("startReviewAgentPreparation").map((call) => call.args)).toEqual([
+    [request, `remote:${cookie.split("=")[1]}`],
+  ]);
+});
+
 describe("routes a mobile session may not call", () => {
   const DENIED: Array<[string, string, Record<string, unknown>]> = [
     ["/api/remote/token/regenerate", "regenerateRemoteToken", {}],
@@ -381,9 +469,6 @@ describe("routes a mobile session may not call", () => {
     ["/api/gitlab/save-connection", "saveGitLabConnection", { connection: { hostUrl: "https://gitlab.example" } }],
     ["/api/gitlab/delete-connection", "deleteGitLabConnection", { connectionId: "gl-home" }],
     ["/api/gitlab/verify-connection", "verifyGitLabConnection", { connection: { hostUrl: "https://gitlab.example" } }],
-    ["/api/task/reject-verdict", "rejectTaskVerdict", { workspaceId: "ws-home" }],
-    ["/api/task/resend-instruction", "resendTaskInstruction", { workspaceId: "ws-home" }],
-    ["/api/terminal/restart", "restartTerminal", { sessionId: "ws-home:a" }],
     ["/api/session/activate", "activateSession", { sessionId: "ws-home:a" }],
     ["/api/file/write", "", { rootPath: "/home-root", relativePath: "x", content: "y" }],
     ["/api/file/delete", "", { rootPath: "/home-root", relativePath: "x" }],

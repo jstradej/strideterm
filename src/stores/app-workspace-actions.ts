@@ -1,4 +1,4 @@
-import { getWorkspaceTabs, getWorkspacePanelByViewId } from "../app/selectors.js";
+import { getWorkspaceTabs, getWorkspacePanelByViewId, tabSessionId } from "../app/selectors.js";
 import { jiraViewIdFromTab, jiraViewTabId } from "../app/jira-view-tabs.js";
 import type {
   JiraWorkspaceViewInput,
@@ -87,6 +87,7 @@ interface SplitGroup {
 
 interface WorkspaceTab {
   id: string;
+  sessionId?: string;
   type: string;
   title: string;
   status: string;
@@ -1591,12 +1592,14 @@ Its workspaces are kept and become ungrouped.`
   // --- Session / panel ---------------------------------------------------
 
   async function restartSession(
-    sessionId: string,
+    viewId: string,
     options: { sshPasswordSignIn?: boolean; agentSignIn?: boolean } = {},
   ): Promise<void> {
-    if (!sessionId) return;
+    if (!viewId) return;
+    // A companion's Primary tab shows a session owned by another workspace.
+    const sessionId = tabSessionId(ctx.workspaceTabs.value.find((tab) => tab.id === viewId)) || viewId;
     ctx.adoptPayload((await ctx.getApi().restartTerminal(sessionId, options)) as StatePayload);
-    ctx.activeViewId.value = sessionId;
+    ctx.activeViewId.value = viewId;
   }
 
   async function reorderPanels(draggedViewId: string, dropViewId: string, insertBefore: boolean): Promise<void> {

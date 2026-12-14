@@ -6871,22 +6871,23 @@ describe("a mobile session is finite", () => {
     }
   });
 
-  test("mobile sessions cannot claim review-setup ownership through HTTP or WebSocket", async () => {
+  test("a phone controls only its own review setup in the current profile over HTTP and WebSocket", async () => {
     const port = await getFreePort();
     const { seedTicket, runtime } = makeFiniteSessionRuntime(port);
     seedTicket("review-ticket", "review-secret", "dev-review");
     const sessionId = "review-agent-setup-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:agent";
-    let claimedOwner = "";
+    let owner = "remote:another-session";
+    let profile = "default";
     const write = vi.fn();
     const resize = vi.fn();
     const stop = vi.fn(async () => ({ ok: true }));
     Object.assign(runtime, {
       isReviewAgentPreparationSessionId: (id: unknown) =>
         typeof id === "string" && id.startsWith("review-agent-setup-") && id.endsWith(":agent"),
-      reviewAgentPreparationSessionOwner: () => claimedOwner,
-      reviewAgentPreparationSessionProfile: () => "default",
-      getTerminalReplay: () => ({ sessionId, data: "MOBILE-MUST-NOT-SEE", throughSeq: 1 }),
-      getTerminalReplaySnapshot: () => ({ data: "MOBILE-MUST-NOT-SEE", throughSeq: 1 }),
+      reviewAgentPreparationSessionOwner: () => owner,
+      reviewAgentPreparationSessionProfile: () => profile,
+      getTerminalReplay: () => ({ sessionId, data: "PRIVATE-SETUP", throughSeq: 1 }),
+      getTerminalReplaySnapshot: () => ({ data: "PRIVATE-SETUP", throughSeq: 1 }),
       reviewAgentPreparationWrite: write,
       reviewAgentPreparationResize: resize,
       stopReviewAgentPreparation: stop,
@@ -6900,7 +6901,7 @@ describe("a mobile session is finite", () => {
     try {
       const cookie = await bootstrap(baseUrl, "review-ticket", "review-secret");
       const mobileSessionId = cookie.split("=")[1]!;
-      claimedOwner = `remote:${mobileSessionId}`;
+      const viewer = `remote:${mobileSessionId}`;
 
       const deniedStop = await fetch(`${baseUrl}/api/review/agent-prepare/stop`, {
         method: "POST",
@@ -6908,18 +6909,19 @@ describe("a mobile session is finite", () => {
         body: JSON.stringify({
           operationId: "review-agent-setup-operation",
           sessionId,
-          ownerWindowId: claimedOwner,
+          ownerWindowId: viewer,
         }),
       });
-      expect(deniedStop.status).toBe(403);
+      expect(deniedStop.status).toBe(400);
       expect(stop).not.toHaveBeenCalled();
 
-      const replay = await fetch(`${baseUrl}/api/terminal/replay`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({ sessionId }),
-      });
-      expect(replay.status).not.toBe(200);
+      const replay = () =>
+        fetch(`${baseUrl}/api/terminal/replay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: cookie },
+          body: JSON.stringify({ sessionId }),
+        });
+      expect((await replay()).status).toBe(403);
 
       ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { Cookie: cookie } });
       const messages: { type: string; payload?: unknown }[] = [];
@@ -6932,10 +6934,31 @@ describe("a mobile session is finite", () => {
       ws.send(JSON.stringify({ type: "terminal:input", sessionId, data: "approve" }));
       ws.send(JSON.stringify({ type: "terminal:resize", sessionId, cols: 100, rows: 30 }));
       await new Promise((resolve) => setTimeout(resolve, 80));
-      expect(messages.some((message) => JSON.stringify(message).includes("MOBILE-MUST-NOT-SEE"))).toBe(false);
+      expect(messages.some((message) => JSON.stringify(message).includes("PRIVATE-SETUP"))).toBe(false);
       expect(messages.some((message) => message.type === "terminal:replay")).toBe(false);
       expect(write).not.toHaveBeenCalled();
       expect(resize).not.toHaveBeenCalled();
+
+      owner = viewer;
+      profile = "another-profile";
+      expect((await replay()).status).toBe(403);
+      profile = "default";
+      expect((await replay()).status).toBe(200);
+      ws.send(JSON.stringify({ type: "terminal:subscribe", sessionIds: [sessionId] }));
+      await vi.waitFor(() => expect(messages.some((message) => message.type === "terminal:replay")).toBe(true));
+      expect(JSON.stringify(messages)).toContain("PRIVATE-SETUP");
+      ws.send(JSON.stringify({ type: "terminal:input", sessionId, data: "input" }));
+      ws.send(JSON.stringify({ type: "terminal:resize", sessionId, cols: 80, rows: 24 }));
+      await vi.waitFor(() => expect(resize).toHaveBeenCalledOnce());
+      expect(write).toHaveBeenCalledExactlyOnceWith(sessionId, "input", viewer);
+      expect(resize).toHaveBeenCalledExactlyOnceWith(sessionId, 80, 24, viewer);
+      const stopped = await fetch(`${baseUrl}/api/review/agent-prepare/stop`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ operationId: "review-agent-setup-operation" }),
+      });
+      expect(stopped.status).toBe(200);
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ operationId: "review-agent-setup-operation" }, viewer);
     } finally {
       ws?.close();
       await server.close();

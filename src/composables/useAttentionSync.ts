@@ -1,5 +1,6 @@
 import { watch, onScopeDispose } from "vue";
 import { useAppStore } from "../stores/app.js";
+import { useTerminalStore } from "../stores/terminal.js";
 import { classifyViewType } from "../app/helpers.js";
 import { tabSessionId } from "../app/selectors.js";
 import { isCompanionPrimaryViewId, resolveCompanionPrimaryBinding } from "../../electron/shared/companion-primary.js";
@@ -116,6 +117,7 @@ export function deriveAttentionSync(
 
 export function useAttentionSync(api: Transport) {
   const appStore = useAppStore();
+  const terminal = useTerminalStore();
   const documentTitleBase = document.title || "strIDEterm";
   let browserBadgeKey = "";
   let resyncTimer: ReturnType<typeof setTimeout> | undefined;
@@ -209,8 +211,11 @@ export function useAttentionSync(api: Transport) {
       isMobileViewport.value,
     );
     const visibleSessionIds = hostVisible ? derived.visibleSessionIds : [];
-    const subscriptionIds = hostVisible ? derived.subscriptionIds : [];
-    const syncKey = `${derived.syncKey}:${hostVisible}`;
+    // Setup dialogs are outside the workspace tabs. Stream their terminals
+    // without treating them as workspace activity or replacing the tab list.
+    const setupIds = [...terminal.retainedTestSessionIds];
+    const subscriptionIds = hostVisible ? [...derived.subscriptionIds, ...setupIds] : [];
+    const syncKey = `${derived.syncKey}:${hostVisible}:${setupIds.join(",")}`;
 
     // Deduplicate: skip API call if nothing changed
     if (syncKey === lastSyncKey) return;
@@ -259,6 +264,7 @@ export function useAttentionSync(api: Transport) {
         appStore.attentionSummary,
         appStore.activeProfile.id,
         appStore.visibleTabs,
+        ...terminal.retainedTestSessionIds,
         // Grid inputs: cell add/remove/tab-switch changes the rendered
         // terminal set even when the active workspace's tabs are unchanged.
         appStore.isGridVisible,

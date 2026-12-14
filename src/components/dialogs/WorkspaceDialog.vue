@@ -370,11 +370,7 @@
           :heading="isProviderInbox ? 'Review workspace tabs' : 'Terminal tabs'"
           :allow-ssh="!isProviderInbox"
         />
-        <section
-          v-if="isProviderInbox && !isMobileSession"
-          class="review-agent-preparation"
-          data-testid="review-agent-preparation"
-        >
+        <section v-if="isProviderInbox" class="review-agent-preparation" data-testid="review-agent-preparation">
           <h3>
             <button
               type="button"
@@ -908,7 +904,6 @@ if (rawDraft.kind === "docker") {
 const draft = reactive(rawDraft);
 
 const store = useAppStore();
-const isMobileSession = computed(() => store.isMobileSession());
 // A new workspace starts from the desktop's default for isolation. A remote client never applies it: the
 // runtime starts what a remote client creates off, whatever this box says.
 if (
@@ -962,7 +957,6 @@ const preparationExpanded = ref(false);
 let preparationLoadGeneration = 0;
 const canPrepareAgent = computed(
   () =>
-    !isMobileSession.value &&
     preparationConnections.value.some((connection) => connection.id === preparationConnectionId.value) &&
     (!providerInfo.value?.capabilities.hasProjectLevel || !!preparationProjectName.value) &&
     selectedPreparationRepositoryKeys.value.length > 0 &&
@@ -1525,7 +1519,7 @@ async function loadPreparationProjects() {
   selectedPreparationRepositoryKeys.value = [];
   preparationProjects.value = [];
   preparationRepositories.value = [];
-  if (store.isMobileSession() || !connectionId || !api || !provider) return;
+  if (!connectionId || !api || !provider) return;
   // Providers without a project level (GitHub, GitLab) load their repositories straight after the connection.
   if (!REVIEW_PROVIDERS[provider].capabilities.hasProjectLevel) {
     await loadPreparationRepositories();
@@ -1566,7 +1560,7 @@ async function loadPreparationRepositories() {
   preparationRepositories.value = [];
   preparationSearch.value = "";
   preparationPartial.value = false;
-  if (store.isMobileSession() || !connectionId || !api || !provider) return;
+  if (!connectionId || !api || !provider) return;
   if (REVIEW_PROVIDERS[provider].capabilities.hasProjectLevel && !projectName) return;
   preparationLoading.value = true;
   try {
@@ -1609,14 +1603,7 @@ async function searchPreparationRepositories(): Promise<void> {
   const connectionId = preparationConnectionId.value;
   const query = preparationSearch.value.trim();
   const provider = providerFromWorkspaceKind(draft.kind);
-  if (
-    !provider ||
-    !REVIEW_PROVIDERS[provider].capabilities.hasServerRepoSearch ||
-    !connectionId ||
-    !api ||
-    store.isMobileSession()
-  )
-    return;
+  if (!provider || !REVIEW_PROVIDERS[provider].capabilities.hasServerRepoSearch || !connectionId || !api) return;
   const generation = ++preparationLoadGeneration;
   preparationError.value = "";
   try {
@@ -1672,7 +1659,7 @@ function buildPreparationSelection(repository: PreparationRepository): ReviewAge
 }
 
 async function prepareReviewAgent() {
-  if (store.isMobileSession() || !canPrepareAgent.value) return;
+  if (!canPrepareAgent.value) return;
   const repositories = preparationRepositories.value.filter((entry) =>
     selectedPreparationRepositoryKeys.value.includes(entry.key),
   );

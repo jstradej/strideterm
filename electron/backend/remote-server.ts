@@ -116,6 +116,8 @@ import {
   reviewAgentPreparationStopSchema,
   mobileAttachmentEnvelopeSchema,
   mobileAttachmentOperationSchema,
+  taskRejectVerdictSchema,
+  taskResendInstructionSchema,
   taskUpdateDescriptionSchema,
   taskWorkspaceCreateSchema,
   quickFixCreateSchema,
@@ -2250,8 +2252,22 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   "/api/task/check-git-repo": (runtime, body) => runtime.checkIsGitRepo(String(body?.cwd || "")),
   "/api/fs/probe-directory": (runtime, body) => runtime.probeDirectory(String(body?.cwd || "")),
   // /api/task/create is handled in the outer dispatch (slot-aware).
-  "/api/task/reject-verdict": (runtime, body) => runtime.rejectTaskVerdict(body.workspaceId, body.feedback),
-  "/api/task/resend-instruction": (runtime, body) => runtime.resendTaskInstruction(body.workspaceId, body.role),
+  "/api/task/reject-verdict": (runtime, body, caller) => {
+    const { workspaceId, feedback } = validateIpc(taskRejectVerdictSchema, body, "POST /api/task/reject-verdict");
+    return runtime.rejectTaskVerdict(
+      workspaceId,
+      feedback,
+      caller?.sessionId ? remoteViewerId(caller.sessionId) : undefined,
+    );
+  },
+  "/api/task/resend-instruction": (runtime, body, caller) => {
+    const { workspaceId, role } = validateIpc(taskResendInstructionSchema, body, "POST /api/task/resend-instruction");
+    return runtime.resendTaskInstruction(
+      workspaceId,
+      role,
+      caller?.sessionId ? remoteViewerId(caller.sessionId) : undefined,
+    );
+  },
   // /api/task-recovery/resolve is handled in the outer dispatch (slotAwareRoute)
   // so it resolves the caller's viewer id: an interactive Resume / Start fresh
   // stamps `lastWorkedAt` in the deciding viewer's own context.
@@ -2265,17 +2281,21 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   // the runtime fell back to windowSlots[0]'s profile, letting a remote
   // client on profile B mutate profile A's state.
 
-  "/api/terminal/restart": (runtime, body) => {
+  "/api/terminal/restart": (runtime, body, caller) => {
     if (isDesktopPrivateSshSession(runtime, body.sessionId))
       throw new Error("Desktop-only SSH operations cannot be controlled remotely");
-    return runtime.restartSession(body.sessionId, { sshPasswordSignIn: body.sshPasswordSignIn === true });
+    if (caller?.mobile && runtime.isReviewAgentPreparationSessionId?.(body.sessionId))
+      throw new ClientRequestError("Review setup session is not available to this client", 403);
+    return runtime.restartSession(body.sessionId, {
+      sshPasswordSignIn: body.sshPasswordSignIn === true,
+      ...(caller?.mobile ? { mobileProfileId: caller.profileId } : {}),
+    });
   },
   "/api/terminal/replay": (runtime, body, caller) => {
     const parsed = validateIpc(terminalSessionSchema, body, "/api/terminal/replay");
     if (runtime.isReviewAgentPreparationSessionId?.(parsed.sessionId)) {
       if (
         !caller ||
-        caller.mobile ||
         runtime.reviewAgentPreparationSessionOwner?.(parsed.sessionId) !== remoteViewerId(caller.sessionId) ||
         runtime.reviewAgentPreparationSessionProfile?.(parsed.sessionId) !== caller.profileId
       )
@@ -6293,7 +6313,7 @@ export async function startRemoteServer({
   function viewerMayTouchReviewSetup(clientSessionId: string, terminalSessionId: string): boolean {
     if (!runtime.isReviewAgentPreparationSessionId?.(terminalSessionId)) return false;
     const client = clientSessionId ? registry.get(clientSessionId) : undefined;
-    if (!client || activeSessions.get(clientSessionId)?.deviceId) return false;
+    if (!client) return false;
     return (
       runtime.reviewAgentPreparationSessionOwner?.(terminalSessionId) === remoteViewerId(clientSessionId) &&
       runtime.reviewAgentPreparationSessionProfile?.(terminalSessionId) === client.profileId

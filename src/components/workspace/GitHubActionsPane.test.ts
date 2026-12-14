@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import GitHubActionsPane from "./GitHubActionsPane.vue";
 import { useNotificationStore } from "../../stores/notifications.js";
@@ -206,7 +206,13 @@ test("closes cached Actions results when the provider marks the account denied",
   wrapper.unmount();
 });
 
-test("rejects foreign attempt details and cancels a job log on connection revision changes", async () => {
+test.each([false, true])("scopes job logs to the current connection (phone: %s)", async (mobile) => {
+  if (mobile) {
+    vi.stubGlobal("StridetermHost", { postMessage: vi.fn() });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+  }
   const account = { id: "gh", repositoryFilters: ["acme/widgets"], connectionScopeRevision: 1 };
   const run = {
     id: 50,

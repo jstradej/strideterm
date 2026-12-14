@@ -452,6 +452,9 @@ function onPaneAction(
     case "clear-terminal":
       termStore.clearTerminalViewport(action.sessionId);
       break;
+    case "restart-session":
+      void notifications.runWithToast("Couldn't restart the terminal", () => store.restartSession(tab.id));
+      break;
     case "swap-with":
       store.swapInSplit(action.viewId, action.targetViewId);
       break;
@@ -462,7 +465,6 @@ function onPaneAction(
       store.showContextMenu(x, y, tab.id);
       break;
     }
-    // Other actions (restart-session, close-tab, etc.) handled in Phase 4
   }
 }
 
