@@ -103,8 +103,9 @@ test.describe("GitLab Review pane — mocked", () => {
         await openTab(page, /^Files/, true);
         const progress = page.getByRole("region", { name: "Local review progress" });
         await progress.getByRole("button", { name: "Changes since my review" }).click();
-        await expect(progress).toContainText("Verifying GitLab revision history");
+        // The mock answers at once, so the transient "Verifying…" state is not asserted; the verified result is.
         await expect(page.locator(".review-file-tree .gct-node__name", { hasText: "README.md" })).toHaveCount(0);
+        await expect(progress).not.toContainText("could not be verified");
 
         await page.evaluate(() => {
           const key = Object.keys(localStorage).find((candidate) =>
