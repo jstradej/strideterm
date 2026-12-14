@@ -194,6 +194,14 @@ interface SyncOptions {
   activeProfileId?: string;
 }
 
+type GitLabIdentity = { id: string; login: string };
+
+interface GitLabMetadata {
+  scope: string;
+  identity?: GitLabIdentity | Promise<GitLabIdentity>;
+  projects: Map<number, { pending: Promise<Raw>; value?: never } | { value: Raw; at: number }>;
+}
+
 /** The raw MR plus everything fetched beyond it; kept per prKey so an unchanged MR is not re-hydrated. */
 interface MrExtras {
   /** `updated_at|sha|user_notes_count` of the MR this was fetched for. */
@@ -385,8 +393,9 @@ export class GitLabManager extends BaseProviderManager {
   /** Per connection: where the next cycle's check of vanished MRs starts. */
   private readonly vanishedCursor = new Map<string, number>();
   private readonly followedCursor = new Map<string, number>();
-  private readonly projectCache = new Map<string, { value: Raw; at: number }>();
-  private readonly identityCache = new Map<string, { id: string; login: string }>();
+  private readonly metadata = new Map<string, GitLabMetadata>();
+  private readonly pollWriters = new Map<string, object>();
+  private readonly detailWriters = new Map<string, object>();
   /** Capabilities learnt by probing `approval_state`, per connection; valid while the stored ones are what they were derived from. */
   private readonly probedCapabilities = new Map<string, { base: string; capabilities: GitLabConnectionCapabilities }>();
   private readonly onCapabilitiesProbed?: (
@@ -660,6 +669,8 @@ export class GitLabManager extends BaseProviderManager {
   }
 
   private invalidate(prKey: string): void {
+    this.pollWriters.delete(prKey);
+    this.detailWriters.delete(prKey);
     this.hydration.delete(prKey);
   }
 
@@ -668,13 +679,37 @@ export class GitLabManager extends BaseProviderManager {
     return workspaces.filter((ws) => (ws.profileId || "default") === profileId);
   }
 
+  // Keep pending reads in the same scope as completed values. Replacing the
+  // scope detaches old requests, so they cannot populate a new account's cache.
+  private metadataFor(connection: GitLabManagerConnection, token: string): GitLabMetadata {
+    const scope = JSON.stringify([
+      connection.hostUrl,
+      connection.profileId,
+      createHash("sha256").update(token).digest("hex"),
+    ]);
+    let cache = this.metadata.get(connection.id);
+    if (cache?.scope !== scope) {
+      cache = { scope, projects: new Map() };
+      this.metadata.set(connection.id, cache);
+    }
+    return cache;
+  }
+
   private async getProjectCached(connection: GitLabManagerConnection, token: string, projectId: number): Promise<Raw> {
-    const key = `${connection.id}\0${projectId}`;
-    const hit = this.projectCache.get(key);
+    const { projects } = this.metadataFor(connection, token);
+    const hit = projects.get(projectId);
+    if (hit && "pending" in hit) return hit.pending;
     if (hit && this.now() - hit.at < PROJECT_CACHE_TTL_MS) return hit.value;
-    const value = await this.gl.getProject(connection, token, projectId);
-    this.projectCache.set(key, { value, at: this.now() });
-    return value;
+    const pending = this.gl.getProject(connection, token, projectId);
+    projects.set(projectId, { pending });
+    try {
+      const value = await pending;
+      projects.set(projectId, { value, at: this.now() });
+      return value;
+    } catch (error) {
+      projects.delete(projectId);
+      throw error;
+    }
   }
 
   /** The user's id and login: from the connection when verification stored them, otherwise `GET /user` (cached). */
@@ -685,14 +720,21 @@ export class GitLabManager extends BaseProviderManager {
     const storedId = String(connection.currentUserId || "").trim();
     const storedLogin = String(connection.currentUserLogin || "").trim();
     if (storedId && storedLogin) return { id: storedId, login: storedLogin };
-    const slot = `${connection.id}\0${connection.hostUrl}`;
-    const cached = this.identityCache.get(slot);
-    if (cached) return cached;
-    const user = await this.gl.getCurrentUser(connection, token);
-    const identity = { id: String(user?.id ?? storedId), login: String(user?.username || storedLogin) };
-    if (!identity.id && !identity.login) throw new Error("GitLab returned no authenticated user identity.");
-    this.identityCache.set(slot, identity);
-    return identity;
+    const cache = this.metadataFor(connection, token);
+    if (cache.identity) return cache.identity;
+    cache.identity = this.gl.getCurrentUser(connection, token).then((user) => {
+      const identity = { id: String(user?.id ?? storedId), login: String(user?.username || storedLogin) };
+      if (!identity.id && !identity.login) throw new Error("GitLab returned no authenticated user identity.");
+      return identity;
+    });
+    try {
+      const identity = await cache.identity;
+      cache.identity = identity;
+      return identity;
+    } catch (error) {
+      delete cache.identity;
+      throw error;
+    }
   }
 
   /** Swallows only "this optional resource is not available to the token"; auth, rate limit and network errors surface. */
@@ -794,7 +836,7 @@ export class GitLabManager extends BaseProviderManager {
     activeProfileId = "default",
   }: SyncOptions = {}): Promise<Record<string, unknown>> {
     const ids = new Set(connections.map((connection) => connection.id));
-    for (const slot of this.identityCache.keys()) if (!ids.has(slot.split("\0")[0])) this.identityCache.delete(slot);
+    for (const id of this.metadata.keys()) if (!ids.has(id)) this.metadata.delete(id);
     const replacedFollowKeys = new Set<string>();
     const snapshot = await this.syncCore(
       { connections: connections as any, workspaces, gitSnapshots, activeProfileId },
@@ -990,9 +1032,10 @@ export class GitLabManager extends BaseProviderManager {
     }
 
     const profileWorkspaces = this.profileWorkspaces(workspaces, connection, activeProfileId);
+    const { projects } = this.metadataFor(connection, token);
     const buildFor = (prKey: string, listMr: Raw, extras: MrExtras | undefined, tracked: Raw) => {
       const mr = extras ? { ...extras.mr, ...listMr } : listMr;
-      const project = this.projectCache.get(`${connection.id}\0${mr.project_id}`)?.value;
+      const project = projects.get(Number(mr.project_id))?.value;
       return buildPullRequestSummary(summaryConnection, mr, {
         reviewers: extras?.reviewers,
         approvals: extras?.approvals,
@@ -1068,14 +1111,19 @@ export class GitLabManager extends BaseProviderManager {
     const todo = [...fullTaken, ...pipelineTaken].sort((a, b) => a.rank - b.rank || a.order - b.order);
     const hydratedNow = new Set<string>();
     for (const plan of todo) {
+      // A mutation or detail refresh can supersede this poll while another MR is loading.
+      if (this.hydration.get(plan.prKey) !== plan.cached) continue;
+      const owner = {};
+      this.pollWriters.set(plan.prKey, owner);
       try {
-        plan.cached =
+        const extras =
           plan.mode === "full" || !plan.cached
             ? await this.loadExtras(connection, token, plan.mr, { discussions: true })
             : await this.refreshPipeline(connection, token, plan.mr, plan.cached, {
                 reviewers: Boolean(candidates.get(plan.prKey)?.followed),
               });
-        this.hydration.set(plan.prKey, plan.cached);
+        if (this.pollWriters.get(plan.prKey) !== owner) continue;
+        this.hydration.set(plan.prKey, extras);
         hydratedNow.add(plan.prKey);
       } catch (error) {
         // One MR that cannot be hydrated must not fail the connection; auth and rate-limit problems already
@@ -1084,6 +1132,8 @@ export class GitLabManager extends BaseProviderManager {
           prKey: plan.prKey,
           err: errorText(error),
         });
+      } finally {
+        if (this.pollWriters.get(plan.prKey) === owner) this.pollWriters.delete(plan.prKey);
       }
     }
 
@@ -1092,7 +1142,7 @@ export class GitLabManager extends BaseProviderManager {
       const { prKey, mr, assigned, tracked } = plan;
       const followed = candidates.get(prKey)?.followed;
       seenKeys.add(prKey);
-      const extras = plan.cached;
+      const extras = this.hydration.get(prKey);
       const hasExtras = Boolean(extras?.discussions);
       const built = buildFor(prKey, mr, extras, tracked);
       const summary = built.summary;
@@ -1798,6 +1848,22 @@ export class GitLabManager extends BaseProviderManager {
     ) {
       return current;
     }
+    const owner = {};
+    this.detailWriters.set(prKey, owner);
+    try {
+      return await this.loadPullRequestDetail(prKey, ref, workspaces, owner, current);
+    } finally {
+      if (this.detailWriters.get(prKey) === owner) this.detailWriters.delete(prKey);
+    }
+  }
+
+  private async loadPullRequestDetail(
+    prKey: string,
+    ref: ReturnType<GitLabManager["resolveMr"]>,
+    workspaces: SyncWorkspace[],
+    owner: object,
+    current: Raw | null,
+  ) {
     const { connection, token, projectId, iid } = ref;
     const gl = this.gl;
 
@@ -1951,6 +2017,8 @@ export class GitLabManager extends BaseProviderManager {
       detailKey: `${summary.headSha}|${summary.pullRequest.updatedAt}`,
     };
 
+    if (this.detailWriters.get(prKey) !== owner) return next;
+    this.pollWriters.delete(prKey);
     this.hydration.set(prKey, {
       stamp: stampOf(mr),
       mr,

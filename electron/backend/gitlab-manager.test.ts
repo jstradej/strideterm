@@ -1599,3 +1599,63 @@ describe("GitLabManager project issues", () => {
     expect(h.exec).not.toHaveBeenCalled();
   });
 });
+
+describe("GitLab metadata and overlapping refreshes", () => {
+  it("shares project and identity reads only within one host and credential, then retries failures", async () => {
+    const h = createHarness({ connection: makeConnection({ currentUserId: "", currentUserLogin: "" }) });
+    const manager = h.manager as any;
+    const project = vi.spyOn(manager.gl, "getProject").mockResolvedValue({ id: 3 });
+    const user = vi.spyOn(manager.gl, "getCurrentUser").mockResolvedValue({ id: 42, username: "jane" });
+    const read = (token: string, hostUrl = HOST) => {
+      const conn = { ...h.connection, hostUrl };
+      return Promise.all([manager.getProjectCached(conn, token, 3), manager.currentIdentity(conn, token)]);
+    };
+    await Promise.all([read(TOKEN), read(TOKEN)]);
+    await read(TOKEN);
+    expect(project).toHaveBeenCalledTimes(1);
+    expect(user).toHaveBeenCalledTimes(1);
+    await read("rotated");
+    await read("rotated", "https://other.example.com");
+    expect(project).toHaveBeenCalledTimes(3);
+    expect(user).toHaveBeenCalledTimes(3);
+    project.mockRejectedValueOnce(new Error("offline"));
+    user.mockRejectedValueOnce(new Error("offline"));
+    await expect(read("retry")).rejects.toThrow("offline");
+    await read("retry");
+    expect(project).toHaveBeenCalledTimes(5);
+    expect(user).toHaveBeenCalledTimes(5);
+  });
+
+  it("only publishes the latest detail when two forced reads finish out of order", async () => {
+    const h = createHarness();
+    h.seedConnection();
+    const api = (h.manager as any).gl;
+    let release!: (_value: Record<string, unknown>) => void;
+    const delayed = new Promise<Record<string, unknown>>((resolve) => (release = resolve));
+    vi.spyOn(api, "getMergeRequest").mockReturnValueOnce(delayed);
+    const first = h.manager.ensurePullRequestDetail(KEY, { force: true });
+    const latest = await h.manager.ensurePullRequestDetail(KEY, { force: true });
+    release({ ...fixture("merge-request"), title: "Outdated" });
+    await first;
+    expect(h.manager.getSnapshot().pullRequests[KEY]).toMatchObject({
+      pullRequest: { title: latest.pullRequest.title },
+    });
+    expect(h.bridge?.syncPullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not restore invalidated merge request data when a poll finishes late", async () => {
+    const h = createHarness();
+    const manager = h.manager as any;
+    const original = manager.loadExtras.bind(manager);
+    vi.spyOn(manager, "loadExtras").mockImplementationOnce(async (...args) => {
+      const extras = await original(...args);
+      manager.invalidate(KEY);
+      return extras;
+    });
+    await h.sync();
+    expect(manager.loadExtras).toHaveBeenCalled();
+    expect(manager.hydration.has(KEY)).toBe(false);
+    await h.sync();
+    expect(manager.hydration.has(KEY)).toBe(true);
+  });
+});
