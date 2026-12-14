@@ -2118,9 +2118,11 @@ describe("Git refresh acknowledgement", () => {
     const payloadGitMap = vi.spyOn(fixture.git, "getProjectMap");
     expect(fixture.runtime.getWorkspaceProfileId("multi")).toBe("default");
     expect(fixture.runtime.getWorkspaceProfileId("missing")).toBeNull();
+    // The refresh uses the root as stored, which is normalized to forward slashes on Windows.
+    const storedOther = fixture.store.getState().workspaces.find((w: any) => w.id === "multi")!.gitRoots![1];
     await fixture.runtime.refreshGitState("multi", { force: true, rootPath: other, ackOnly: true });
-    expect(invalidate.mock.calls).toEqual([["multi", other]]);
-    expect(refresh.mock.calls[0]?.[0]).toMatchObject([{ id: "multi", gitRoots: [other] }]);
+    expect(invalidate.mock.calls).toEqual([["multi", storedOther]]);
+    expect(refresh.mock.calls[0]?.[0]).toMatchObject([{ id: "multi", gitRoots: [storedOther] }]);
     expect(payloadGitMap).not.toHaveBeenCalled();
     await fixture.runtime.refreshGitState("multi", { rootPath: other });
     expect(payloadGitMap).toHaveBeenCalledOnce();

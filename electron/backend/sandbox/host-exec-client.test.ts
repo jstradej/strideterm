@@ -9,6 +9,10 @@ import type { RegistryAudit } from "./registry-audit.js";
 import { WSL_NODE_SHIM } from "./windows-path-shim.js";
 import { HOST_EXEC_CLIENT_SOURCE, HOST_EXEC_URL_ENV, hostExecShim } from "./host-exec-client.js";
 
+// The client runs inside the Linux (WSL) or macOS sandbox, never as a Windows process: Windows pipes are
+// neither a FIFO nor a socket to fstat, and Windows has no SIGTERM, so those cases run only off Windows.
+const offWindows = it.skipIf(process.platform === "win32");
+
 describe("host-exec client", () => {
   let dir: string;
   let client: string;
@@ -63,20 +67,23 @@ describe("host-exec client", () => {
     return { child, done };
   }
 
-  it("sends the name, arguments, folder and piped input, prints the output and exits with the command's code", async () => {
-    let received: Record<string, unknown> = {};
-    run.mockImplementation(async (_s, body: unknown, _sig, sink: HostExecSink) => {
-      received = body as Record<string, unknown>;
-      sink.write({ o: Buffer.from("out\n").toString("base64") });
-      sink.write({ e: Buffer.from("err\n").toString("base64") });
-      sink.write({ exit: 7 });
-      return { outcome: "exited", exitCode: 7, bytes: 8 };
-    });
-    const result = await exec(["get", "-x"], { stdin: "piped" }).done;
-    expect(result).toMatchObject({ code: 7, stdout: "out\n", stderr: "err\n" });
-    expect(received).toMatchObject({ name: "admin", args: ["get", "-x"], cwd: process.cwd() });
-    expect(Buffer.from(received.stdin as string, "base64").toString()).toBe("piped");
-  });
+  offWindows(
+    "sends the name, arguments, folder and piped input, prints the output and exits with the command's code",
+    async () => {
+      let received: Record<string, unknown> = {};
+      run.mockImplementation(async (_s, body: unknown, _sig, sink: HostExecSink) => {
+        received = body as Record<string, unknown>;
+        sink.write({ o: Buffer.from("out\n").toString("base64") });
+        sink.write({ e: Buffer.from("err\n").toString("base64") });
+        sink.write({ exit: 7 });
+        return { outcome: "exited", exitCode: 7, bytes: 8 };
+      });
+      const result = await exec(["get", "-x"], { stdin: "piped" }).done;
+      expect(result).toMatchObject({ code: 7, stdout: "out\n", stderr: "err\n" });
+      expect(received).toMatchObject({ name: "admin", args: ["get", "-x"], cwd: process.cwd() });
+      expect(Buffer.from(received.stdin as string, "base64").toString()).toBe("piped");
+    },
+  );
 
   it("sends no input field when nothing is piped", async () => {
     let received: Record<string, unknown> = {};
@@ -159,27 +166,30 @@ describe("host-exec client", () => {
     expect(result.stdout.length).toBe(chunk.length * 40);
   });
 
-  it("refuses standard input over 8 MiB", async () => {
+  offWindows("refuses standard input over 8 MiB", async () => {
     const result = await exec([], { stdin: "a".repeat(8 * 1024 * 1024 + 1) }).done;
     expect(result.code).toBe(126);
     expect(result.stderr).toMatch(/strIDEterm: standard input is larger than 8 MiB/u);
     expect(run).not.toHaveBeenCalled();
   });
 
-  it("closes the connection and exits 143 on SIGTERM, which the host sees as the client going away", async () => {
-    run.mockImplementation(async (_s, _b, signal: AbortSignal, sink: HostExecSink) => {
-      sink.write({ o: Buffer.from("started").toString("base64") });
-      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      aborted = true;
-      return { outcome: "failed", exitCode: null, bytes: 7 };
-    });
-    const { child, done } = exec([]);
-    await vi.waitFor(() => expect(run).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    child.kill("SIGTERM");
-    expect((await done).code).toBe(143);
-    await vi.waitFor(() => expect(aborted).toBe(true));
-  });
+  offWindows(
+    "closes the connection and exits 143 on SIGTERM, which the host sees as the client going away",
+    async () => {
+      run.mockImplementation(async (_s, _b, signal: AbortSignal, sink: HostExecSink) => {
+        sink.write({ o: Buffer.from("started").toString("base64") });
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        aborted = true;
+        return { outcome: "failed", exitCode: null, bytes: 7 };
+      });
+      const { child, done } = exec([]);
+      await vi.waitFor(() => expect(run).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      child.kill("SIGTERM");
+      expect((await done).code).toBe(143);
+      await vi.waitFor(() => expect(aborted).toBe(true));
+    },
+  );
 
   it("says why when it cannot reach a gateway", async () => {
     const noUrl = await exec([], { env: { [HOST_EXEC_URL_ENV]: "" } }).done;
