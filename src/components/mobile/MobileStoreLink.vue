@@ -3,17 +3,16 @@
     <img
       v-if="qrDataUrl"
       :src="qrDataUrl"
-      alt="QR code for strIDEterm Mobile on Google Play"
+      alt="Scan to download strIDEterm Mobile for iPhone, iPad or Android"
       class="mobile-store-link__qr"
     />
     <div class="mobile-store-link__text">
       <strong>Get strIDEterm Mobile</strong>
-      <p>
-        strIDEterm Mobile for Android is available on Google Play. Scan the code with your phone, or open the listing.
-      </p>
-      <a :href="GOOGLE_PLAY_URL" target="_blank" rel="noopener noreferrer" class="mobile-store-link__link"
-        >Get it on Google Play</a
-      >
+      <p>Scan the QR code with your iPhone, iPad or Android device to open its app store.</p>
+      <div class="mobile-store-link__links">
+        <a :href="APP_STORE_URL" target="_blank" rel="noopener noreferrer">Download on the App Store</a>
+        <a :href="GOOGLE_PLAY_URL" target="_blank" rel="noopener noreferrer">Get it on Google Play</a>
+      </div>
     </div>
   </div>
 </template>
@@ -22,9 +21,11 @@
 import { ref } from "vue";
 import { QR_COLORS_FOR_SCANNING, useQrCode } from "../../composables/useQrCode.js";
 
+const MOBILE_DOWNLOAD_URL = "https://strideterm.com/mobile/get/";
+const APP_STORE_URL = "https://apps.apple.com/app/id6843077559";
 const GOOGLE_PLAY_URL = "https://play.google.com/store/apps/details?id=com.strideterm.mobile";
 
-const { qrDataUrl } = useQrCode(ref(GOOGLE_PLAY_URL), QR_COLORS_FOR_SCANNING, 4);
+const { qrDataUrl } = useQrCode(ref(MOBILE_DOWNLOAD_URL), QR_COLORS_FOR_SCANNING, 4);
 </script>
 
 <style scoped>
@@ -59,8 +60,14 @@ const { qrDataUrl } = useQrCode(ref(GOOGLE_PLAY_URL), QR_COLORS_FOR_SCANNING, 4)
   color: var(--muted);
 }
 
-.mobile-store-link__link {
-  justify-self: start;
+.mobile-store-link__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.mobile-store-link__links a {
+  color: var(--accent);
   font-weight: 600;
 }
 

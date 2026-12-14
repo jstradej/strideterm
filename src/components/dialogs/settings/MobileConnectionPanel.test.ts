@@ -1,6 +1,7 @@
 import { mount, flushPromises } from "@vue/test-utils";
+import QRCode from "qrcode";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import MobileConnectionPanel from "./MobileConnectionPanel.vue";
 import { useAppStore } from "../../../stores/app.js";
 import { useAccountStore } from "../../../stores/account.js";
@@ -194,7 +195,9 @@ describe("MobileConnectionPanel", () => {
     expect(wrapper.find(".mobile-store-link").exists()).toBe(false);
   });
 
-  test("shows the Google Play link before phone pairing", async () => {
+  test("shows both stores and a device-aware download QR code before phone pairing", async () => {
+    const qr = vi.spyOn(QRCode, "toDataURL").mockImplementation(async () => "data:image/png;base64,AA==");
+    onTestFinished(() => qr.mockRestore());
     const account = useAccountStore();
     account.attach({
       getAccountState: async () => ({
@@ -209,17 +212,20 @@ describe("MobileConnectionPanel", () => {
     expect(account.entitlement?.source).toBe("trial");
     const notice = wrapper.find(".mobile-store-link");
 
-    expect(notice.text()).toContain("strIDEterm Mobile for Android is available on Google Play");
-    expect(notice.find("a").attributes("href")).toBe(
+    expect(qr).toHaveBeenCalledWith("https://strideterm.com/mobile/get/", expect.any(Object));
+    expect(notice.get("img").attributes("alt")).toContain("iPhone, iPad or Android");
+    const storeLinks = [
+      "https://apps.apple.com/app/id6843077559",
       "https://play.google.com/store/apps/details?id=com.strideterm.mobile",
-    );
+    ];
+    expect(notice.findAll("a").map((link) => link.attributes("href"))).toEqual(storeLinks);
     expect(wrapper.find(".pairing-section__action").text()).toContain("Pair a phone");
 
     await wrapper
       .findAll('[role="tab"]')
       .find((tab) => tab.text() === "Overview")!
       .trigger("click");
-    expect(wrapper.find(".mobile-store-link").text()).toContain("Get it on Google Play");
+    expect(wrapper.findAll(".mobile-store-link a").map((link) => link.attributes("href"))).toEqual(storeLinks);
     expect(wrapper.text()).toContain("Connect first phone");
   });
 
@@ -2041,7 +2047,7 @@ describe("MobileConnectionPanel", () => {
     expect(wrapper.text()).toContain("Enable Mobile");
   });
 
-  test("trial users with a paired phone can add phones without the Google Play link", async () => {
+  test("trial users with a paired phone can add phones without the store links", async () => {
     const account = useAccountStore();
     account.attach({
       getAccountState: async () => ({
