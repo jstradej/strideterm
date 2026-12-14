@@ -1770,6 +1770,7 @@ Its workspaces are kept and become ungrouped.`
       internalMcpEnabled: false,
       jiraMcpEnabled: false,
       githubMcpEnabled: false,
+      gitlabMcpEnabled: false,
       jiraMcpCommentDrafts: [],
       jiraBoard: {
         parentWorkspaceId: parent.id,

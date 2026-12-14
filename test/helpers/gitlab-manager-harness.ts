@@ -45,9 +45,16 @@ export function createReviewStore(initial: { tracked?: Record<string, any> } = {
     state,
     getState: () => state,
     getTrackedPullRequest: (key: string) => state.trackedPullRequests[key] || null,
-    upsertTrackedPullRequest: vi.fn(async (key: string, patch: Record<string, unknown>) => {
-      state.trackedPullRequests[key] = { ...(state.trackedPullRequests[key] || {}), ...patch };
-    }),
+    upsertTrackedPullRequest: vi.fn(
+      async (
+        key: string,
+        patch: Record<string, unknown>,
+        assertCurrent?: (current: Record<string, unknown> | undefined) => void,
+      ) => {
+        assertCurrent?.(state.trackedPullRequests[key]);
+        state.trackedPullRequests[key] = { ...(state.trackedPullRequests[key] || {}), ...patch };
+      },
+    ),
     upsertConnectionState: vi.fn(async (id: string, patch: Record<string, unknown>) => {
       state.connections[id] = { ...(state.connections[id] || {}), ...patch };
     }),

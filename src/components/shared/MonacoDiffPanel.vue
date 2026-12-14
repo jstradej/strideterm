@@ -1027,8 +1027,9 @@ defineExpose({ goToChange });
 
 .mdp__toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   font-size: 11px;
@@ -1036,7 +1037,6 @@ defineExpose({ goToChange });
 }
 
 .mdp--fullscreen .mdp__toolbar {
-  flex-wrap: wrap;
   padding-top: 8px;
   padding-bottom: 8px;
 }
@@ -1049,6 +1049,7 @@ defineExpose({ goToChange });
 }
 
 .mdp__layout-toggle {
+  flex-wrap: wrap;
   margin-left: auto;
 }
 
@@ -1102,6 +1103,25 @@ defineExpose({ goToChange });
 .mdp__btn--popout:hover:not(:disabled) {
   background: rgba(127, 188, 236, 0.12);
   border-color: rgba(127, 188, 236, 0.6);
+}
+
+@media (max-height: 430px) {
+  .mdp__toolbar {
+    column-gap: 4px;
+    padding-inline: 6px;
+  }
+
+  .mdp__toolbar .mdp__btn {
+    padding-inline: 5px;
+  }
+
+  .mdp__nav-counter {
+    min-width: 34px;
+  }
+
+  .mdp__btn--popout {
+    margin-left: 4px;
+  }
 }
 
 .mdp__body {

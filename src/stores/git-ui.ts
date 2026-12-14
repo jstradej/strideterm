@@ -855,7 +855,8 @@ export const useGitUiStore = defineStore("git-ui", () => {
     const branch = String(snapshot?.branch || "");
     const prId = review.pullRequest?.id ?? review.pullRequest?.number ?? "";
     const onPullRequestBranch =
-      !!branch && (isManagedReviewBranch(branch, prId, sourceRef) || branch === sourceBranchName(sourceRef));
+      !!branch &&
+      (isManagedReviewBranch(branch, prId, sourceRef, review.provider) || branch === sourceBranchName(sourceRef));
     return {
       onPullRequestBranch,
       targetBranch: String(review.pullRequest?.targetRefName || "").replace(/^refs\/heads\//, ""),

@@ -152,44 +152,56 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
   // callers all await the same poll and get the same fresh payload.
   let azureRefreshInFlight: Promise<unknown> | null = null;
 
+  // Testing and saving must use the same profile and destination checks before reading a saved PAT.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function checkConnection(connection: any, callerWindowProfileId: string) {
+    const normalizedInput = normalizeConnectionInput(connection);
+    const connectionId = String(normalizedInput.id || `ado-${randomUUID()}`);
+    // When the caller's viewer is known (IPC window / remote client), pin
+    // the connection's profile to the viewer's profile. Works for remote
+    // clients whose profile has no desktop window — the viewer id resolves
+    // through the RemoteClientRegistry. No windowSlots[0] fallback: a
+    // caller without a viewer context lands in "default" explicitly.
+    // The secret ref is derived from the id, never taken from the request
+    // (shared/connection-secret.ts). An edit that sends no PAT may reuse the
+    // stored one only while the organization URL it is sent to is unchanged.
+    const existingConnection = findOwnedConnection(
+      getAzureConnections(getState()),
+      connectionId,
+      callerWindowProfileId,
+    );
+    const tokenRef = connectionSecretRef(connectionId);
+    const orgUnchanged =
+      Boolean(existingConnection) &&
+      trimTrailingSlash(String(existingConnection.orgUrl || "")) ===
+        trimTrailingSlash(String(normalizedInput.orgUrl || ""));
+    const pat = String(connection.pat || "").trim() || (orgUnchanged ? credentialStore.getSecret(tokenRef) : "");
+    if (!pat) {
+      throw new ClientRequestError(
+        "A PAT is required: the stored one is reused only while the organization URL is unchanged, so enter the PAT again.",
+      );
+    }
+    const verification = await azure.verifyConnection({
+      ...normalizedInput,
+      pat,
+    });
+    return { normalizedInput, connectionId, callerWindowProfileId, tokenRef, pat, verification };
+  }
+
   const handlers = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async verifyAzureConnection(connection: any) {
-      return azure.verifyConnection(connection);
+    async verifyAzureConnection(connection: any, windowId?: string) {
+      const profileId = getViewerProfileId(windowId) || "";
+      if (!String(connection.pat || "").trim() && !profileId) {
+        throw new ClientRequestError("Select a profile before testing a saved connection.");
+      }
+      const { verification } = await checkConnection(connection, profileId);
+      return verification;
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async saveAzureConnection(connection: any, windowId?: string) {
-      const normalizedInput = normalizeConnectionInput(connection);
-      const connectionId = String(normalizedInput.id || `ado-${randomUUID()}`);
-      // When the caller's viewer is known (IPC window / remote client), pin
-      // the connection's profile to the viewer's profile. Works for remote
-      // clients whose profile has no desktop window — the viewer id resolves
-      // through the RemoteClientRegistry. No windowSlots[0] fallback: a
-      // caller without a viewer context lands in "default" explicitly.
-      const callerWindowProfileId = getViewerProfileId(windowId) || "";
-      // The secret ref is derived from the id, never taken from the request
-      // (shared/connection-secret.ts). An edit that sends no PAT may reuse the
-      // stored one only while the organization URL it is sent to is unchanged.
-      const existingConnection = findOwnedConnection(
-        getAzureConnections(getState()),
-        connectionId,
-        callerWindowProfileId,
-      );
-      const tokenRef = connectionSecretRef(connectionId);
-      const orgUnchanged =
-        Boolean(existingConnection) &&
-        trimTrailingSlash(String(existingConnection.orgUrl || "")) ===
-          trimTrailingSlash(String(normalizedInput.orgUrl || ""));
-      const pat = connection.pat || (orgUnchanged ? credentialStore.getSecret(tokenRef) : "");
-      if (!pat) {
-        throw new ClientRequestError(
-          "A PAT is required: the stored one is reused only while the organization URL is unchanged, so enter the PAT again.",
-        );
-      }
-      const verification = await azure.verifyConnection({
-        ...normalizedInput,
-        pat,
-      });
+      const { normalizedInput, connectionId, callerWindowProfileId, tokenRef, pat, verification } =
+        await checkConnection(connection, getViewerProfileId(windowId) || "");
       if (callerWindowProfileId && connection.profileId && connection.profileId !== callerWindowProfileId) {
         throw new Error(
           `Cross-profile refused: saveAzureConnection payload targets profile ${connection.profileId}, window ${windowId} is bound to ${callerWindowProfileId}.`,

@@ -53,6 +53,8 @@ export interface ReviewProviderInfo {
   closedStatesLabel: string;
   /** How a repository's display path joins its parts: `Project / repo` (Azure) or `owner/repo`. */
   repoPathSeparator: " / " | "/";
+  /** Whether repository filters compare names exactly. */
+  repoPathCaseSensitive: boolean;
   /** Where a `fullName` splits into owner and name: Azure keeps them apart, GitHub splits at the first slash, GitLab (nested groups) at the last. */
   repoOwnerSplit: "none" | "first-slash" | "last-slash";
   /** Field of the PR summary that holds the browser URL (Azure DevOps keeps it in `url`). */
@@ -84,6 +86,8 @@ export interface ReviewProviderInfo {
     hasAuthorFilter: boolean;
     /** The inbox itself has a Pipelines tab (Azure DevOps' pipeline catalogue); GitHub/GitLab pipelines live in the PR detail. */
     hasPipelinesTab: boolean;
+    /** A project-scoped CI/CD catalogue tab (GitLab). */
+    hasProjectPipelinesTab: boolean;
     /** "Needs attention" is grouped by why (role / reason); it is also the default tab. */
     hasAttentionBuckets: boolean;
     /** Repositories sit below a project (Azure DevOps): pickers have a project step first. */
@@ -115,6 +119,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     reviewRootDir: "azure-pr",
     closedStatesLabel: "completed or abandoned",
     repoPathSeparator: " / ",
+    repoPathCaseSensitive: true,
     repoOwnerSplit: "none",
     prWebUrlField: "url",
     prStateField: "status",
@@ -132,6 +137,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     capabilities: {
       hasAuthorFilter: true,
       hasPipelinesTab: true,
+      hasProjectPipelinesTab: false,
       hasAttentionBuckets: true,
       hasProjectLevel: true,
       hasOpenThreadCount: true,
@@ -155,6 +161,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     reviewRootDir: "github-pr",
     closedStatesLabel: "merged or closed",
     repoPathSeparator: "/",
+    repoPathCaseSensitive: false,
     repoOwnerSplit: "first-slash",
     prWebUrlField: "webUrl",
     prStateField: "state",
@@ -172,6 +179,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     capabilities: {
       hasAuthorFilter: false,
       hasPipelinesTab: false,
+      hasProjectPipelinesTab: false,
       hasAttentionBuckets: false,
       hasProjectLevel: false,
       hasOpenThreadCount: false,
@@ -195,6 +203,7 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     reviewRootDir: "gitlab-mr",
     closedStatesLabel: "merged or closed",
     repoPathSeparator: "/",
+    repoPathCaseSensitive: false,
     repoOwnerSplit: "last-slash",
     prWebUrlField: "webUrl",
     prStateField: "state",
@@ -212,12 +221,13 @@ export const REVIEW_PROVIDERS: Record<ReviewProviderId, ReviewProviderInfo> = {
     capabilities: {
       hasAuthorFilter: true,
       hasPipelinesTab: false,
+      hasProjectPipelinesTab: true,
       hasAttentionBuckets: true,
       hasProjectLevel: false,
       hasOpenThreadCount: true,
       hasServerRepoSearch: true,
       hasClosedPrCleanup: true,
-      hasWaitingOnMe: false,
+      hasWaitingOnMe: true,
     },
   },
 };

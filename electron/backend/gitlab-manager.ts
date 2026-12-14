@@ -12,15 +12,33 @@
  * `gitlab-logging-source-shape.test.ts`).
  */
 import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { AutomationPrReference } from "./automations/automation-pr-closure.js";
+import type { GitLabMergeRequestSearchRequest } from "../shared/gitlab-merge-request-discovery.js";
+import {
+  pollGitLabIssueActivity,
+  type GitLabIssueCursor,
+  type GitLabIssuePollTarget,
+} from "./automations/gitlab-issue-polling.js";
 import type { AutomationEvent } from "../shared/automation-events.js";
 import { execFileText } from "./process-utils.js";
 import { assertPrKeyBelongsToProvider } from "./shared/provider-utils.js";
 import { createGitLabApi, isGitLabRequestError, type GitLabApi } from "./gitlab-api.js";
-import { publishReviewDrafts, type GitLabPublishResult, type PublishReviewDraftsInput } from "./gitlab-publish.js";
+import {
+  isAmbiguousSendError,
+  publishReviewDrafts,
+  type GitLabPublishResult,
+  type PublishReviewDraftsInput,
+} from "./gitlab-publish.js";
 import { BaseProviderManager, ownedReviewWorkspaceId } from "./shared/base-manager.js";
-import { carryOverSourceBaseline } from "../shared/review-source-identity.js";
-import type { GitLabConnectionCapabilities, ReviewInfo } from "../shared/types/state.js";
+import { carryOverSourceBaseline, managedReviewBranchAlias } from "../shared/review-source-identity.js";
+import type {
+  GitLabConnection,
+  GitLabConnectionCapabilities,
+  GitLabIssueWorkspaceSource,
+  ReviewInfo,
+} from "../shared/types/state.js";
 import type {
   ReviewPrAction,
   ReviewPrActionOptions,
@@ -33,11 +51,34 @@ import type {
   GitLabCommentInput,
   GitLabDraftAnchor,
   GitLabJobLogResult,
+  GitLabProjectJobLogResult,
   GitLabReviewDecision,
 } from "../shared/gitlab-types.js";
 import { GITLAB_JOB_LOG_DEFAULT_MAX_BYTES } from "../shared/gitlab-types.js";
-import { GITLAB_ANCHOR_SUPPORTS_RANGE, isGitLabDraftAnchor } from "../shared/review-draft-anchor.js";
-import { parseGitLabHostUrl } from "../shared/gitlab-host.js";
+import { gitLabReviewHistorySchema, type GitLabReviewHistoryRequest } from "../shared/gitlab-review-history.js";
+import type {
+  GitLabIssue,
+  GitLabIssueAttachmentUpload,
+  GitLabIssueAttachmentUploadResult,
+  GitLabIssueComment,
+  GitLabIssueCreate,
+  GitLabIssueDetail,
+  GitLabIssueNote,
+  GitLabIssueProject,
+  GitLabIssueProjects,
+  GitLabIssueAssignees,
+  GitLabIssueRef,
+  GitLabIssueSearch,
+  GitLabIssueSearchResult,
+  GitLabIssueStatus,
+  GitLabIssueUpdate,
+  GitLabIssueWorkspaceLinkRequest,
+} from "../shared/gitlab-issues.js";
+import { gitLabIssueAttachmentMaxBytes } from "../shared/gitlab-issues.js";
+import { parseGitLabIssueReference, parseGitLabIssueTarget } from "../shared/gitlab-issues.js";
+import { readGitLabReviewHistory } from "./gitlab-review-history.js";
+import { isGitLabDraftAnchor } from "../shared/review-draft-anchor.js";
+import { matchesGitLabProjectFilters as matchesProjectFilters, parseGitLabHostUrl } from "../shared/gitlab-host.js";
 import { connectionGitAuthScopes, GITLAB_GIT_LOGIN } from "./shared/git-auth-utils.js";
 import { toGitLabAuditEntry } from "./gitlab-audit-log-store.js";
 import {
@@ -48,12 +89,12 @@ import {
 } from "./gitlab-pr-summary.js";
 import {
   anchorMatchesDiffRefs,
-  buildGitLabPosition,
   buildRangeFallbackBody,
   diffFileFlags,
   diffRefsFromVersion,
   hasDiffRefs,
   parseUnifiedDiff,
+  positionForGitLabAnchor,
   resolveInlineAnchor,
   type GitLabApiDiffFile,
   type InlineAnchorInput,
@@ -73,13 +114,13 @@ import {
   GITLAB_DEFAULT_HOST_URL,
   getDefaultReviewRoot,
   clone,
-  sanitizePathSegment,
   normalizeReviewRoot,
   createPullRequestKey,
   parseGitLabPrKey,
   parseGitLabRemote,
   deriveApiBaseUrl,
   deriveCapabilities,
+  gitlabSupportsInlineRanges,
   gitlabVersionAtLeast,
   isSupportedGitLabVersion,
   normalizeMergeReadiness,
@@ -135,7 +176,11 @@ interface GitLabReviewStore {
     trackedPullRequests?: Record<string, Record<string, unknown>>;
   };
   getTrackedPullRequest(key: string): Record<string, unknown> | null;
-  upsertTrackedPullRequest(key: string, patch: Record<string, unknown>): Promise<void>;
+  upsertTrackedPullRequest(
+    key: string,
+    patch: Record<string, unknown>,
+    assertCurrent?: (current: Record<string, unknown> | undefined) => void,
+  ): Promise<void>;
   upsertConnectionState(
     connectionId: string,
     patch: { status: string; lastError?: string; lastSyncAt?: string; lastSuccessAt?: string },
@@ -156,6 +201,7 @@ interface MrExtras {
   /** The full single-MR object (the list endpoint omits `diff_refs`, `head_pipeline`, …). */
   mr: Raw;
   reviewers?: Raw[];
+  reviewersComplete?: boolean;
   approvals?: Raw | null;
   approvalState?: Raw | null;
   discussions?: Raw[];
@@ -164,6 +210,7 @@ interface MrExtras {
   headPipeline?: Raw | null;
   pipelineJobs?: Raw[];
   commitStatuses?: Raw[];
+  checksIncomplete?: boolean;
 }
 
 interface ActivityNote {
@@ -221,12 +268,51 @@ interface OpenQuickFixWorkspaceOptions {
   callerProfileId?: string;
   /** Start the first commit of an empty repository (see `prepareQuickFixCheckout`). */
   initialCommit?: boolean;
+  gitLabIssueRef?: { connectionId: string; projectId: number; iid: number; expectedUpdatedAt: string };
+  assertIssueCurrent?: () => void | Promise<void>;
 }
 
 const MERGE_REQUEST_HYDRATION_BUDGET = 10;
 const PROJECT_CACHE_TTL_MS = 10 * 60_000;
 const KNOWN_NOTE_IDS_CAP = 300;
 const VANISHED_CHECK_BUDGET = 5;
+const FOLLOW_POLL_BUDGET = 8;
+
+interface FollowedGitLabMergeRequest {
+  host: string;
+  profileId: string;
+  userId: string;
+  login: string;
+  projectId: number;
+  projectPath: string;
+  iid: number;
+  generation: string;
+}
+
+function matchesFollowedGitLabScope(
+  value: unknown,
+  connection: GitLabManagerConnection,
+  identity: { id: string; login: string },
+): value is FollowedGitLabMergeRequest {
+  const follow = value as Partial<FollowedGitLabMergeRequest> | null;
+  const host = parseGitLabHostUrl(connection.hostUrl || GITLAB_DEFAULT_HOST_URL);
+  return Boolean(
+    host &&
+    follow &&
+    follow.host === `${host.origin}${host.pathPrefix}` &&
+    follow.profileId === (connection.profileId || "default") &&
+    follow.userId === identity.id &&
+    follow.login === identity.login.toLowerCase() &&
+    Number.isSafeInteger(follow.projectId) &&
+    Number(follow.projectId) > 0 &&
+    Number.isSafeInteger(follow.iid) &&
+    Number(follow.iid) > 0 &&
+    typeof follow.projectPath === "string" &&
+    Boolean(follow.projectPath) &&
+    typeof follow.generation === "string" &&
+    Boolean(follow.generation),
+  );
+}
 const RATE_LIMIT_SKIP_FRACTION = 0.1;
 const ACTIVE_PIPELINE_STATES = new Set([
   "running",
@@ -258,19 +344,7 @@ function projectPathOf(mr: Raw): string {
   return String(mr.references?.full || "").replace(/!\d+$/, "");
 }
 
-/** `group`, `group/sub` and `group/sub/project` filters; matching is by whole path segments, case-insensitive. */
-function matchesProjectFilters(projectPath: string, filters: string[] | undefined): boolean {
-  if (!filters?.length) return true;
-  if (!projectPath) return false;
-  const lower = projectPath.toLowerCase();
-  return filters.some((filter) => {
-    const f = filter
-      .trim()
-      .replace(/^\/+|\/+$/g, "")
-      .toLowerCase();
-    return Boolean(f) && (lower === f || lower.startsWith(`${f}/`));
-  });
-}
+export { matchesProjectFilters };
 
 function assertSafeBranchName(name: string, label: string): void {
   const bad =
@@ -310,6 +384,7 @@ export class GitLabManager extends BaseProviderManager {
   private readonly pipelineCursor = new Map<string, number>();
   /** Per connection: where the next cycle's check of vanished MRs starts. */
   private readonly vanishedCursor = new Map<string, number>();
+  private readonly followedCursor = new Map<string, number>();
   private readonly projectCache = new Map<string, { value: Raw; at: number }>();
   private readonly identityCache = new Map<string, { id: string; login: string }>();
   /** Capabilities learnt by probing `approval_state`, per connection; valid while the stored ones are what they were derived from. */
@@ -407,16 +482,55 @@ export class GitLabManager extends BaseProviderManager {
     if (this.projectPaths.size > 1000) this.projectPaths.delete(this.projectPaths.keys().next().value as string);
   }
 
+  private readonly auditContext = new AsyncLocalStorage<{
+    sessionId?: string;
+    connectionId: string;
+    userInitiated: boolean;
+  }>();
+
+  runAsAgent<T>(sessionId: string, connectionId: string, request: () => T): T {
+    return this.auditContext.run({ sessionId, connectionId, userInitiated: true }, request);
+  }
+
+  withAuditConnection<T>(connectionId: string, userInitiated: boolean, request: () => T): T {
+    if (this.auditContext.getStore()) return request();
+    return this.auditContext.run({ connectionId, userInitiated }, request);
+  }
+
+  override setAuditContext(context?: Parameters<BaseProviderManager["setAuditContext"]>[0]): void {
+    if (!this.auditContext.getStore()) super.setAuditContext(context);
+  }
+
+  pollIssueActivity(
+    connection: GitLabConnection,
+    token: string,
+    target: GitLabIssuePollTarget,
+    cursor: GitLabIssueCursor | undefined,
+    now: Date,
+  ) {
+    return this.withAuditConnection(connection.id, false, () =>
+      pollGitLabIssueActivity(this.gl, connection, token, target, cursor, now),
+    );
+  }
+
   override _logAudit(raw: any): void {
     if (!this.auditLogStore) return;
+    const audit = this.auditContext.getStore();
     const entry = toGitLabAuditEntry(raw, {
-      connectionId: this._auditConnectionId,
-      userInitiated: this._auditUserInitiated,
+      connectionId: audit?.connectionId ?? this._auditConnectionId,
+      userInitiated: audit?.userInitiated ?? this._auditUserInitiated,
     });
     if (entry.projectId && !entry.projectPath) {
       entry.projectPath = this.projectPaths.get(`${entry.connectionId}:${entry.projectId}`) ?? "";
     }
-    this.auditLogStore.logEntry(entry);
+    this.auditLogStore.logEntry(
+      audit?.sessionId
+        ? {
+            ...entry,
+            details: JSON.stringify({ origin: "agent", sessionId: audit.sessionId }),
+          }
+        : entry,
+    );
   }
 
   /** What the "Send as review" module (`gitlab-publish.ts`) needs: the typed API, an API-ready connection + token, the clock. */
@@ -681,6 +795,7 @@ export class GitLabManager extends BaseProviderManager {
   }: SyncOptions = {}): Promise<Record<string, unknown>> {
     const ids = new Set(connections.map((connection) => connection.id));
     for (const slot of this.identityCache.keys()) if (!ids.has(slot.split("\0")[0])) this.identityCache.delete(slot);
+    const replacedFollowKeys = new Set<string>();
     const snapshot = await this.syncCore(
       { connections: connections as any, workspaces, gitSnapshots, activeProfileId },
       {
@@ -693,6 +808,31 @@ export class GitLabManager extends BaseProviderManager {
           ),
         fetchConnectionPrs: (connection, token, ctx) =>
           this._fetchGitLabConnectionPrs(connection as any, token, ctx as any),
+        keepPullRequestSummary: (key) => !replacedFollowKeys.has(key.toLowerCase()),
+        keepReviewActivity: (event, fresh) => {
+          const key = (event as { prKey?: unknown } | null)?.prKey;
+          return typeof key !== "string" || !fresh || !replacedFollowKeys.has(key.toLowerCase());
+        },
+        persistTrackedPullRequest: async (key, patch) => {
+          const replaced = Symbol();
+          const {
+            lastSeenActivityAt: _seen,
+            reviewWorkspaceId: _reviewWorkspace,
+            gitlabFollowObservedGeneration: observedGeneration,
+            ...syncOwned
+          } = patch;
+          try {
+            await this.reviewStore.upsertTrackedPullRequest(key, syncOwned, (current) => {
+              const followed = current?.gitlabFollow as FollowedGitLabMergeRequest | undefined;
+              if ((followed?.generation ?? null) !== (observedGeneration ?? null)) throw replaced;
+            });
+            return true;
+          } catch (error) {
+            if (error !== replaced) throw error;
+            replacedFollowKeys.add(key.toLowerCase());
+            return false;
+          }
+        },
         isPrResolved: (existing) => (existing?.pullRequest as Raw | undefined)?.state !== "open",
         resolveStalePr: (ws, existing, conn, token) =>
           this._resolveStaleGitLabPr(ws as SyncWorkspace, existing, conn as any, token),
@@ -769,7 +909,7 @@ export class GitLabManager extends BaseProviderManager {
     const summaryConnection = { ...connection, currentUserId: me.id, currentUserLogin: me.login };
 
     // Three full lists every cycle (no `updated_after`): syncCore treats a missing MR as gone (plan §2.5).
-    const candidates = new Map<string, { mr: Raw; assigned: boolean }>();
+    const candidates = new Map<string, { mr: Raw; assigned: boolean; followed?: FollowedGitLabMergeRequest }>();
     const collect = (items: Raw[], assigned: boolean) => {
       for (const mr of items) {
         if (!mr?.project_id || !mr?.iid) continue;
@@ -793,6 +933,56 @@ export class GitLabManager extends BaseProviderManager {
       collect(await list("where you are a reviewer", { reviewerId: myId }), false);
     } else {
       throw new Error("GitLab user id is not known. Re-verify the connection.");
+    }
+    const identity = { id: String(me.id), login: String(me.login || "").toLowerCase() };
+    const followedEntries = Object.entries(this.reviewStore.getState().trackedPullRequests || {}).flatMap(
+      ([prKey, tracked]) => {
+        const followed = tracked.gitlabFollow as FollowedGitLabMergeRequest | undefined;
+        const parsed = parseGitLabPrKey(prKey);
+        if (
+          tracked.connectionId !== connection.id ||
+          !parsed ||
+          parsed.connectionId !== connection.id ||
+          !matchesFollowedGitLabScope(followed, connection, identity) ||
+          followed.projectId !== parsed.projectId ||
+          followed.iid !== parsed.iid ||
+          tracked.gitlabFollowState === "merged" ||
+          tracked.gitlabFollowState === "closed"
+        ) {
+          return [];
+        }
+        return [{ prKey, followed, parsed }];
+      },
+    );
+    for (const entry of followedEntries) {
+      const listed = candidates.get(entry.prKey);
+      if (listed) listed.followed = entry.followed;
+    }
+    const followedToPoll = followedEntries.filter((entry) => !candidates.has(entry.prKey));
+    const followCursor = followedToPoll.length
+      ? (this.followedCursor.get(connection.id) ?? 0) % followedToPoll.length
+      : 0;
+    const followedBatch = [...followedToPoll.slice(followCursor), ...followedToPoll.slice(0, followCursor)].slice(
+      0,
+      FOLLOW_POLL_BUDGET,
+    );
+    this.followedCursor.set(connection.id, followCursor + followedBatch.length);
+    for (const entry of followedBatch) {
+      try {
+        const mr = await this.gl.getMergeRequest(connection, token, entry.parsed.projectId, entry.parsed.iid);
+        if (
+          Number(mr.project_id) !== entry.followed.projectId ||
+          Number(mr.iid) !== entry.followed.iid ||
+          projectPathOf(mr).toLowerCase() !== entry.followed.projectPath.toLowerCase() ||
+          !matchesProjectFilters(projectPathOf(mr), connection.projectFilters)
+        ) {
+          continue;
+        }
+        this.rememberProjectPath(connection.id, mr.project_id, projectPathOf(mr));
+        candidates.set(entry.prKey, { mr, assigned: false, followed: entry.followed });
+      } catch (error) {
+        this.log.debug("GitLab followed merge request poll failed", { prKey: entry.prKey, err: errorText(error) });
+      }
     }
     if (ctx.connectionSnapshot && cutLists.length) {
       ctx.connectionSnapshot.partial = true;
@@ -842,7 +1032,13 @@ export class GitLabManager extends BaseProviderManager {
       );
       let mode: Plan["mode"] = "none";
       if (!fresh) mode = "full";
-      else if (hasWorkspace || pipelineActive || this.wantsAutomationChecks(provisional)) mode = "pipeline";
+      else if (
+        hasWorkspace ||
+        pipelineActive ||
+        this.wantsAutomationChecks(provisional) ||
+        Boolean(candidates.get(prKey)?.followed)
+      )
+        mode = "pipeline";
       plans.push({
         prKey,
         mr,
@@ -876,7 +1072,9 @@ export class GitLabManager extends BaseProviderManager {
         plan.cached =
           plan.mode === "full" || !plan.cached
             ? await this.loadExtras(connection, token, plan.mr, { discussions: true })
-            : await this.refreshPipeline(connection, token, plan.mr, plan.cached);
+            : await this.refreshPipeline(connection, token, plan.mr, plan.cached, {
+                reviewers: Boolean(candidates.get(plan.prKey)?.followed),
+              });
         this.hydration.set(plan.prKey, plan.cached);
         hydratedNow.add(plan.prKey);
       } catch (error) {
@@ -892,11 +1090,13 @@ export class GitLabManager extends BaseProviderManager {
     const seenKeys = new Set<string>();
     for (const plan of plans) {
       const { prKey, mr, assigned, tracked } = plan;
+      const followed = candidates.get(prKey)?.followed;
       seenKeys.add(prKey);
       const extras = plan.cached;
       const hasExtras = Boolean(extras?.discussions);
       const built = buildFor(prKey, mr, extras, tracked);
       const summary = built.summary;
+      summary.followed = Boolean(followed);
       const internals = built.internals;
       if (!hasExtras) {
         // Nothing was fetched yet (restart, or over budget): carry the tracked signatures so no false event fires,
@@ -910,20 +1110,97 @@ export class GitLabManager extends BaseProviderManager {
         ? this.collectActivityNotes(extras.discussions, summaryConnection)
         : [];
       internals.mergeStatus = String(summary.detailedMergeStatus || "");
-      summary.notificationInterest = assigned && summary.role !== "author" ? "assigned" : "inbox";
-      visibleSummaries.push(summary);
+      summary.notificationInterest = followed
+        ? "followed"
+        : assigned && summary.role !== "author"
+          ? "assigned"
+          : "inbox";
+      if (!followed || summary.pullRequest?.state === "open") visibleSummaries.push(summary);
 
       const { events, lastNotifiedActivityAt } = this._detectGitLabReviewActivityDeltas({
         tracked,
         summary,
         internals,
-        seedingConnection,
+        seedingConnection:
+          seedingConnection || Boolean(followed && tracked.gitlabFollowBaseline !== followed.generation),
       });
+      const followState = String(summary.pullRequest?.state || "open");
+      const followBaseline = followed?.generation || null;
+      const sameFollow = Boolean(followBaseline && tracked.gitlabFollowBaseline === followBaseline);
+      const checkHead = String(summary.headSha || "");
+      const sameCheckHead = sameFollow && tracked.gitlabFollowCheckHead === checkHead;
+      const checksComplete = Boolean(
+        followed && hydratedNow.has(prKey) && !extras?.checksIncomplete && extras?.mr.sha === checkHead && checkHead,
+      );
+      const nextFollowCheckState = checksComplete
+        ? summary.checks?.state === "failure"
+          ? "failed"
+          : summary.checks?.state === "pending"
+            ? "pending"
+            : summary.checks?.state === "success"
+              ? "passed"
+              : null
+        : null;
+      const previousFollowCheckState = sameCheckHead ? tracked.gitlabFollowCheckState : null;
+      if (
+        followed &&
+        checksComplete &&
+        previousFollowCheckState &&
+        nextFollowCheckState &&
+        nextFollowCheckState !== "pending" &&
+        previousFollowCheckState !== nextFollowCheckState &&
+        !events.some(
+          (event) => event.kind === (nextFollowCheckState === "passed" ? "pr-checks-passed" : "pr-checks-failed"),
+        )
+      ) {
+        events.push(
+          buildReviewActivityEvent({
+            provider: "gitlab",
+            summary: summary as unknown as Parameters<typeof buildReviewActivityEvent>[0]["summary"],
+            kind: nextFollowCheckState === "passed" ? "pr-checks-passed" : "pr-checks-failed",
+            at: new Date(this.now()).toISOString(),
+            title: `Checks ${nextFollowCheckState} on ${summary.repository?.fullName} !${summary.iid}`,
+            body: truncateBody(String(summary.pullRequest?.title || "")),
+            urgency: nextFollowCheckState === "failed" ? "urgent" : "normal",
+          }),
+        );
+      }
+      const requestedReviewersComplete = Boolean(followed && hydratedNow.has(prKey) && extras?.reviewersComplete);
+      const requestedReviewers = requestedReviewersComplete
+        ? ((summary.reviewerSummary?.reviewers || []) as Array<{ login?: string; isRequested?: boolean }>)
+            .filter((reviewer) => reviewer.isRequested && reviewer.login)
+            .map((reviewer) => String(reviewer.login).toLowerCase())
+            .sort()
+        : null;
+      const previousRequestedReviewers =
+        sameFollow && Array.isArray(tracked.gitlabFollowReviewerRequests)
+          ? (tracked.gitlabFollowReviewerRequests as string[])
+          : null;
+      if (previousRequestedReviewers && requestedReviewers) {
+        const previous = new Set(previousRequestedReviewers);
+        const added = requestedReviewers.filter((username) => !previous.has(username) && username !== identity.login);
+        if (added.length) {
+          events.push(
+            buildReviewActivityEvent({
+              provider: "gitlab",
+              summary: summary as unknown as Parameters<typeof buildReviewActivityEvent>[0]["summary"],
+              kind: "pr-reviewer-requested",
+              at: new Date(this.now()).toISOString(),
+              title: `Review requested on ${summary.repository?.fullName} !${summary.iid}`,
+              body: truncateBody(added.map((username) => `@${username}`).join(", ")),
+            }),
+          );
+        }
+      }
       ctx.newActivityEvents.push(...events);
 
       if (hydratedNow.has(prKey)) {
         if (this.wantsAutomationChecks(summary)) {
-          this.onAutomationChecks?.(normalizeGitLabChecksForAutomation(summary), new Date(this.now()).toISOString());
+          const incomplete = extras?.checksIncomplete || extras?.mr.sha !== summary.headSha;
+          this.onAutomationChecks?.(
+            normalizeGitLabChecksForAutomation(summary, incomplete),
+            new Date(this.now()).toISOString(),
+          );
         }
         if (extras?.discussionsComplete) await this.syncBridge(summary);
       }
@@ -944,11 +1221,27 @@ export class GitLabManager extends BaseProviderManager {
         lastDraftState: summary.draft === true ? "draft" : "ready",
         lastChecksSignature: internals.checksSignature,
         lastMergeStatus: internals.mergeStatus,
-        lastState: "open",
+        lastState: followState,
         lastRole: summary.role,
         knownNoteIds,
         lastSeenActivityAt: tracked.lastSeenActivityAt || null,
         lastNotifiedActivityAt,
+        gitlabFollow: followed || null,
+        gitlabFollowObservedGeneration:
+          (tracked.gitlabFollow as FollowedGitLabMergeRequest | undefined)?.generation ?? null,
+        gitlabFollowBaseline: followed?.generation || null,
+        gitlabFollowState: followed ? followState : null,
+        gitlabFollowCheckHead: followed ? checkHead || null : null,
+        gitlabFollowCheckState: followed
+          ? checksComplete
+            ? nextFollowCheckState
+            : sameCheckHead
+              ? tracked.gitlabFollowCheckState || null
+              : null
+          : null,
+        gitlabFollowReviewerRequests: followed
+          ? requestedReviewers || (sameFollow ? tracked.gitlabFollowReviewerRequests || null : null)
+          : null,
       };
       const existing = ctx.detailMap[prKey] || {};
       const preserved: Raw = {};
@@ -1374,35 +1667,37 @@ export class GitLabManager extends BaseProviderManager {
     connection: GitLabManagerConnection,
     token: string,
     mr: Raw,
-  ): Promise<Pick<MrExtras, "headPipeline" | "pipelineJobs" | "commitStatuses">> {
+  ): Promise<Pick<MrExtras, "headPipeline" | "pipelineJobs" | "commitStatuses" | "checksIncomplete">> {
     const stub = mr.head_pipeline;
     const allowed = new Set([mr.project_id, mr.source_project_id, mr.target_project_id].map(Number));
     let headPipeline: Raw | null = null;
     let pipelineJobs: Raw[] = [];
+    let checksIncomplete = false;
+    const partialPage = { items: [], partial: true, pages: 0 };
     if (stub?.id) {
       const pipelineProject = Number(stub.project_id) || Number(mr.project_id);
       if (allowed.has(pipelineProject)) {
-        headPipeline = await this.softly(this.gl.getPipeline(connection, token, pipelineProject, stub.id), stub);
-        pipelineJobs = (
-          await this.softly(this.gl.listPipelineJobs(connection, token, pipelineProject, stub.id), {
-            items: [],
-            partial: false,
-            pages: 0,
-          })
-        ).items;
+        const [pipeline, jobs] = await Promise.all([
+          this.softly(this.gl.getPipeline(connection, token, pipelineProject, stub.id), null),
+          this.softly(this.gl.listPipelineJobs(connection, token, pipelineProject, stub.id), partialPage),
+        ]);
+        headPipeline = pipeline ?? stub;
+        pipelineJobs = jobs.items;
+        checksIncomplete = !pipeline || jobs.partial;
+      } else {
+        checksIncomplete = true;
       }
     }
     const statusProject = Number(mr.source_project_id) || Number(mr.project_id);
-    const commitStatuses = mr.sha
-      ? (
-          await this.softly(this.gl.listCommitStatuses(connection, token, statusProject, String(mr.sha)), {
-            items: [],
-            partial: false,
-            pages: 0,
-          })
-        ).items
-      : [];
-    return { headPipeline, pipelineJobs, commitStatuses };
+    const statuses = mr.sha
+      ? await this.softly(this.gl.listCommitStatuses(connection, token, statusProject, String(mr.sha)), partialPage)
+      : partialPage;
+    return {
+      headPipeline,
+      pipelineJobs,
+      commitStatuses: statuses.items,
+      checksIncomplete: checksIncomplete || statuses.partial,
+    };
   }
 
   /** Reviewers, approvals, (Premium) approval state and every discussion page, plus the pipeline part. */
@@ -1429,6 +1724,7 @@ export class GitLabManager extends BaseProviderManager {
       stamp: stampOf(mr),
       mr,
       reviewers,
+      reviewersComplete: Array.isArray(reviewers),
       approvals,
       approvalState,
       discussions: discussions?.items,
@@ -1443,9 +1739,23 @@ export class GitLabManager extends BaseProviderManager {
     token: string,
     listMr: Raw,
     cached: MrExtras,
+    opts: { reviewers?: boolean } = {},
   ): Promise<MrExtras> {
     const mr = await this.gl.getMergeRequest(connection, token, Number(listMr.project_id), Number(listMr.iid));
-    return { ...cached, mr, stamp: cached.stamp, ...(await this.loadPipelinePart(connection, token, mr)) };
+    const [pipelinePart, reviewers] = await Promise.all([
+      this.loadPipelinePart(connection, token, mr),
+      opts.reviewers
+        ? this.softly(this.gl.listReviewers(connection, token, Number(mr.project_id), Number(mr.iid)), undefined)
+        : undefined,
+    ]);
+    return {
+      ...cached,
+      mr,
+      stamp: cached.stamp,
+      ...(opts.reviewers && reviewers !== undefined && { reviewers, reviewersComplete: true }),
+      ...(opts.reviewers && reviewers === undefined && { reviewersComplete: false }),
+      ...pipelinePart,
+    };
   }
 
   /**
@@ -1578,7 +1888,32 @@ export class GitLabManager extends BaseProviderManager {
               : "modified",
         additions: lines.filter((l) => l.kind === "added").length,
         deletions: lines.filter((l) => l.kind === "removed").length,
+        oldMode: file.old_mode,
+        newMode: file.new_mode,
+        collapsed: file.collapsed === true,
+        tooLarge: file.too_large === true,
+        binary: file.binary === true,
         patch: file.diff || "",
+        ...(file.collapsed !== true &&
+          file.too_large !== true &&
+          file.binary !== true &&
+          ((typeof file.diff === "string" && file.diff.length > 0) ||
+            (!file.diff && file.old_mode && file.new_mode && file.old_mode !== file.new_mode)) && {
+            reviewFileFingerprint: createHash("sha256")
+              .update(
+                JSON.stringify([
+                  file.old_path,
+                  file.new_path,
+                  file.new_file === true,
+                  file.deleted_file === true,
+                  file.renamed_file === true,
+                  file.old_mode ?? null,
+                  file.new_mode ?? null,
+                  (file.diff || "").replace(/\r\n/g, "\n"),
+                ]),
+              )
+              .digest("hex"),
+          }),
       };
     });
 
@@ -1599,6 +1934,7 @@ export class GitLabManager extends BaseProviderManager {
       checks,
       diffRefs: diffRefs || null,
       diffRefsPending: !diffRefs && summary.state === "opened",
+      inlineRangeSupported: gitlabSupportsInlineRanges(connection.server?.version),
       diffFiles: files.map(diffFileFlags),
       diffPartial: diffs?.partial === true,
       threadsPartial: !discussions || discussions.partial,
@@ -1625,13 +1961,70 @@ export class GitLabManager extends BaseProviderManager {
       discussionsComplete: Boolean(discussions && !discussions.partial),
       ...pipelinePart,
     });
-    this.onAutomationChecks?.(normalizeGitLabChecksForAutomation(next), new Date(this.now()).toISOString());
+    if (this.wantsAutomationChecks(next)) {
+      this.onAutomationChecks?.(
+        normalizeGitLabChecksForAutomation(next, pipelinePart.checksIncomplete),
+        new Date(this.now()).toISOString(),
+      );
+    }
     this.setSnapshot({
       ...this.snapshot,
       pullRequests: { ...this.snapshot.pullRequests, [prKey]: next as any },
     });
     if (discussions && !discussions.partial) await this.syncBridge(next);
     return next;
+  }
+
+  async getReviewHistory(input: GitLabReviewHistoryRequest) {
+    const parsed = gitLabReviewHistorySchema.safeParse(input);
+    if (!parsed.success) return { state: "unavailable" as const };
+    const request = parsed.data;
+    try {
+      const { connection, token, projectId, iid } = this.resolveMr(request.prKey);
+      if (
+        connection.id !== request.connectionId ||
+        (connection.profileId || "default") !== request.profileId ||
+        projectId !== request.projectId
+      ) {
+        return { state: "unavailable" as const };
+      }
+      this.setAuditContext({ connectionId: connection.id, userInitiated: true });
+      const [mr, versions] = await Promise.all([
+        this.gl.getMergeRequest(connection, token, projectId, iid),
+        this.gl.listVersions(connection, token, projectId, iid),
+      ]);
+      const versionRows = versions as Raw[];
+      const refs = diffRefsFromVersion(versionRows[0]);
+      if (
+        !hasDiffRefs(refs) ||
+        Number(mr.project_id) !== projectId ||
+        Number(mr.iid) !== iid ||
+        String(mr.sha || "").toLowerCase() !== refs.headSha.toLowerCase()
+      ) {
+        return { state: "unavailable" as const };
+      }
+      const previousVersionExists = versionRows.some((version) => {
+        const old = diffRefsFromVersion(version);
+        return (
+          old.headSha.toLowerCase() === request.previousHeadSha.toLowerCase() &&
+          old.startSha.toLowerCase() === request.previousBaseSha.toLowerCase() &&
+          (!request.previousMergeBaseSha || old.baseSha.toLowerCase() === request.previousMergeBaseSha.toLowerCase())
+        );
+      });
+      if (!previousVersionExists) return { state: "unavailable" as const };
+      const sourceProjectId = Number(mr.source_project_id);
+      if (!Number.isSafeInteger(sourceProjectId) || sourceProjectId <= 0) return { state: "unavailable" as const };
+      return await readGitLabReviewHistory(request, refs, async (oldHead, newHead) => {
+        const common = await this.gl.getRepositoryMergeBase(connection, token, sourceProjectId, [oldHead, newHead]);
+        return typeof common?.id === "string" && /^[a-f0-9]{40}$/i.test(common.id) ? common.id : undefined;
+      });
+    } catch (error) {
+      this.log.debug("GitLab review revision history could not be verified", {
+        prKey: request.prKey,
+        err: errorText(error),
+      });
+      return { state: "unavailable" as const };
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1646,13 +2039,18 @@ export class GitLabManager extends BaseProviderManager {
   private async verifyCheckTarget(
     ref: ReturnType<GitLabManager["resolveMr"]>,
     item: { kind?: string; jobId?: number; pipelineId?: number; projectId?: number },
-    opts: { requireCurrent: boolean },
+    opts: { requireCurrent: boolean; expectedHeadSha?: string },
   ): Promise<{ kind: "job" | "pipeline"; projectId: number; jobId?: number; pipelineId: number; job?: Raw }> {
     const { connection, token, projectId, iid } = ref;
     const [mr, listed] = await Promise.all([
       this.gl.getMergeRequest(connection, token, projectId, iid),
       this.gl.listMergeRequestPipelines(connection, token, projectId, iid),
     ]);
+    if (opts.expectedHeadSha && String(mr.sha || "").toLowerCase() !== opts.expectedHeadSha.toLowerCase()) {
+      throw new Error(
+        "The merge request head changed. Read the current merge request and pipeline before trying again.",
+      );
+    }
     const allowed = new Set([mr.project_id, mr.source_project_id, mr.target_project_id].map(Number));
     const pipelines = [...(listed.items as Raw[]), ...(mr.head_pipeline?.id ? [mr.head_pipeline] : [])]
       .map((p) => ({ ...p, project_id: Number(p.project_id) || projectId }))
@@ -1681,6 +2079,7 @@ export class GitLabManager extends BaseProviderManager {
     const owner = pipelines.find(
       (p) =>
         p.id === job?.pipeline?.id &&
+        (item.pipelineId === undefined || p.id === item.pipelineId) &&
         (Number(job.pipeline.project_id) || jobProject) === p.project_id &&
         p.project_id === jobProject,
     );
@@ -1694,10 +2093,14 @@ export class GitLabManager extends BaseProviderManager {
   async rerunCheck(
     prKey: string,
     checkItem: Partial<GitLabCheckItem> & { id?: string },
-    opts: { callerProfileId?: string } = {},
+    opts: { callerProfileId?: string; expectedHeadSha?: string; assertCurrent?: () => void | Promise<void> } = {},
   ): Promise<Record<string, any>> {
     const ref = this.resolveMr(prKey, opts);
-    const target = await this.verifyCheckTarget(ref, checkItem, { requireCurrent: true });
+    const target = await this.verifyCheckTarget(ref, checkItem, {
+      requireCurrent: true,
+      expectedHeadSha: opts.expectedHeadSha,
+    });
+    if (opts.assertCurrent) await opts.assertCurrent();
     if (target.kind === "job") await this.gl.retryJob(ref.connection, ref.token, target.projectId, target.jobId!);
     else await this.gl.retryPipeline(ref.connection, ref.token, target.projectId, target.pipelineId);
     this.invalidate(prKey);
@@ -1707,14 +2110,32 @@ export class GitLabManager extends BaseProviderManager {
   async cancelCheck(
     prKey: string,
     checkItem: Partial<GitLabCheckItem> & { id?: string },
-    opts: { callerProfileId?: string } = {},
+    opts: { callerProfileId?: string; expectedHeadSha?: string; assertCurrent?: () => void | Promise<void> } = {},
   ): Promise<Record<string, any>> {
     const ref = this.resolveMr(prKey, opts);
-    const target = await this.verifyCheckTarget(ref, checkItem, { requireCurrent: false });
+    const target = await this.verifyCheckTarget(ref, checkItem, {
+      requireCurrent: false,
+      expectedHeadSha: opts.expectedHeadSha,
+    });
+    if (opts.assertCurrent) await opts.assertCurrent();
     if (target.kind === "job") await this.gl.cancelJob(ref.connection, ref.token, target.projectId, target.jobId!);
     else await this.gl.cancelPipeline(ref.connection, ref.token, target.projectId, target.pipelineId);
     this.invalidate(prKey);
     return this.ensurePullRequestDetail(prKey, { force: true });
+  }
+
+  async readMergeRequestPipeline(
+    prKey: string,
+    item: { pipelineId: number; projectId?: number },
+    opts: { callerProfileId: string },
+  ) {
+    const ref = this.resolveMr(prKey, opts);
+    const target = await this.verifyCheckTarget(ref, { kind: "pipeline", ...item }, { requireCurrent: false });
+    const [pipeline, jobs] = await Promise.all([
+      this.gl.getPipeline(ref.connection, ref.token, target.projectId, target.pipelineId),
+      this.gl.listPipelineJobs(ref.connection, ref.token, target.projectId, target.pipelineId, { maxPages: 2 }),
+    ]);
+    return { pipeline, jobs };
   }
 
   /**
@@ -1810,6 +2231,7 @@ export class GitLabManager extends BaseProviderManager {
       remoteUrl,
       reviewRoot: normalizeReviewRoot(reviewRoot),
       token,
+      filterBlobs: false,
     });
   }
 
@@ -1859,7 +2281,7 @@ export class GitLabManager extends BaseProviderManager {
         shortPathKey(connection.id, "connection"),
         `mr-${projectId}-${iid}${suffix}`,
       );
-      const localBranch = `mr-${iid}-${sanitizePathSegment(sourceBranch)}${suffix}`;
+      const localBranch = `${managedReviewBranchAlias(iid, sourceBranch, "gitlab")}${suffix}`;
       const isFork = Number(summary.sourceProjectId) !== Number(summary.targetProjectId);
       const auth = { token, authUrl: remoteUrl };
 
@@ -1905,6 +2327,7 @@ export class GitLabManager extends BaseProviderManager {
         worktreePath,
         localBranch,
         sourceBranch: worktreeSource,
+        expectedSourceSha: summary.headSha || summary.pullRequest?.headSha,
         fetchRefspecs: refspecs,
         remoteUrl,
         token,
@@ -2000,7 +2423,12 @@ export class GitLabManager extends BaseProviderManager {
     const { newest, refs, behind } = await this.newestVersion(connection, token, projectId, iid);
     if (!newest || !hasDiffRefs(refs) || behind) return resolveInlineAnchor({ input, diffRefs: null, files: [] });
     const version = await this.gl.getVersion(connection, token, projectId, iid, newest.id);
-    return resolveInlineAnchor({ input, diffRefs: refs, files: (version?.diffs || []) as GitLabApiDiffFile[] });
+    return resolveInlineAnchor({
+      input,
+      diffRefs: refs,
+      files: (version?.diffs || []) as GitLabApiDiffFile[],
+      supportsRange: gitlabSupportsInlineRanges(connection.server?.version),
+    });
   }
 
   /**
@@ -2044,6 +2472,7 @@ export class GitLabManager extends BaseProviderManager {
       }
       let body = text;
       let anchor: GitLabDraftAnchor;
+      let files: GitLabApiDiffFile[] = [];
       if (isGitLabDraftAnchor(input.anchor)) {
         // A draft anchor names the version it was made on; a newer version means the line may have moved.
         if (!anchorMatchesDiffRefs(input.anchor, refs)) {
@@ -2052,12 +2481,18 @@ export class GitLabManager extends BaseProviderManager {
           );
         }
         anchor = input.anchor;
+        if (anchor.lineRange) {
+          const version = await this.gl.getVersion(connection, token, projectId, iid, newest.id);
+          files = version?.diffs || [];
+        }
       } else {
         const version = await this.gl.getVersion(connection, token, projectId, iid, newest.id);
+        files = version?.diffs || [];
         const resolved = resolveInlineAnchor({
           input: input.anchor as InlineAnchorInput,
           diffRefs: refs,
-          files: (version?.diffs || []) as GitLabApiDiffFile[],
+          files,
+          supportsRange: gitlabSupportsInlineRanges(connection.server?.version),
         });
         if (!resolved.ok) throw new Error(resolved.message);
         anchor = resolved.anchor;
@@ -2065,7 +2500,7 @@ export class GitLabManager extends BaseProviderManager {
       }
       result = await this.gl.createDiscussion(connection, token, projectId, iid, {
         body,
-        position: buildGitLabPosition(anchor, { supportsRange: GITLAB_ANCHOR_SUPPORTS_RANGE }),
+        position: positionForGitLabAnchor(anchor, files),
       });
     } else {
       throw new Error("Unknown comment kind.");
@@ -2148,6 +2583,28 @@ export class GitLabManager extends BaseProviderManager {
     }
     this.invalidate(prKey);
     return { decision, ok: true };
+  }
+
+  async editMergeRequest(
+    prKey: string,
+    fields: { title?: string; description?: string; reviewerIds?: number[]; assigneeIds?: number[] },
+    opts: { callerProfileId: string; assertCurrent: () => Promise<void> },
+  ) {
+    const ref = this.resolveMr(prKey, opts);
+    let title: string | undefined;
+    if (fields.title !== undefined) {
+      const mr = await this.gl.getMergeRequest(ref.connection, ref.token, ref.projectId, ref.iid);
+      const subject = fields.title.replace(DRAFT_PREFIX, "").trim();
+      if (!subject || DRAFT_PREFIX.test(subject)) throw new Error("Use a merge request title without a draft prefix.");
+      title = mr.draft === true || mr.work_in_progress === true ? `Draft: ${subject}` : subject;
+    }
+    await opts.assertCurrent();
+    const updated = await this.gl.updateMergeRequest(ref.connection, ref.token, ref.projectId, ref.iid, {
+      ...fields,
+      title,
+    });
+    this.invalidate(prKey);
+    return updated;
   }
 
   /** A GitLab error with a friendlier text for the statuses named in `byStatus`; any other error is returned unchanged. */
@@ -2274,12 +2731,14 @@ export class GitLabManager extends BaseProviderManager {
     options = {},
     expectedSnapshot,
     callerProfileId,
+    assertCurrent,
   }: {
     prKey: string;
     action: ReviewPrAction;
     options?: ReviewPrActionOptions;
     expectedSnapshot: ReviewPrActionSnapshot;
     callerProfileId?: string;
+    assertCurrent?: () => void | Promise<void>;
   }): Promise<ReviewPrActionOutcome> {
     if (options.mergeMethod === "rebase") {
       throw new Error(
@@ -2305,6 +2764,7 @@ export class GitLabManager extends BaseProviderManager {
     const caps = connection.capabilities;
     let message = "GitLab accepted the merge request action.";
     let confirmed = false;
+    if (assertCurrent && action !== "set_draft" && action !== "set_ready") await assertCurrent();
     try {
       if (action === "approve") {
         await this.gl.approveMergeRequest(connection, token, projectId, iid, { sha });
@@ -2342,6 +2802,7 @@ export class GitLabManager extends BaseProviderManager {
         const wantDraft = action === "set_draft";
         const stripped = String(fresh.title || "").replace(DRAFT_PREFIX, "");
         const title = wantDraft ? `Draft: ${stripped}` : stripped;
+        if (assertCurrent) await assertCurrent();
         const result = await this.gl.updateMergeRequest(connection, token, projectId, iid, { title });
         confirmed = (result?.draft === true) === wantDraft && result?.draft !== undefined;
       } else {
@@ -2395,6 +2856,1024 @@ export class GitLabManager extends BaseProviderManager {
     const { connection, token } = this.resolveGl(connectionId);
     const result = await this.gl.listBranches(connection, token, Number(projectId), { search });
     return (result.items as Raw[]).map((branch) => String(branch.name));
+  }
+
+  private async resolveProjectPipelineScope(
+    connectionId: string,
+    projectId: number,
+    callerProfileId?: string,
+  ): Promise<{ connection: GitLabManagerConnection; token: string; project: Raw }> {
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("A valid GitLab project id is required.");
+    this.setAuditContext({ connectionId, userInitiated: true });
+    const { connection, token } = this.resolveGl(connectionId);
+    this.assertCallerProfile(connection, callerProfileId);
+    // Permission and path checks are security decisions; do not make them from the UI cache.
+    const project = await this.gl.getProject(connection, token, projectId);
+    if (Number(project.id) !== projectId)
+      throw new Error("GitLab returned a different project than the selected project.");
+    const path = String(project.path_with_namespace || "");
+    if (!path || !matchesProjectFilters(path, connection.projectFilters)) {
+      throw new Error("That GitLab project is outside this connection's configured project scope.");
+    }
+    return { connection, token, project };
+  }
+
+  private assertProjectPipelineScopeUnchanged(
+    connectionId: string,
+    original: GitLabManagerConnection,
+    originalToken: string,
+    projectPath: string,
+  ): void {
+    const latest = this.resolveGl(connectionId);
+    if (
+      latest.connection.id !== original.id ||
+      latest.connection.profileId !== original.profileId ||
+      latest.connection.hostUrl !== original.hostUrl ||
+      latest.connection.tokenRef !== original.tokenRef ||
+      latest.token !== originalToken ||
+      JSON.stringify(latest.connection.projectFilters || []) !== JSON.stringify(original.projectFilters || []) ||
+      !matchesProjectFilters(projectPath, latest.connection.projectFilters)
+    ) {
+      throw new Error("This GitLab connection changed while the pipeline action was being prepared; retry it.");
+    }
+  }
+
+  private assertCanWriteProjectPipelines(project: Raw): void {
+    const permissions = project.permissions || {};
+    const access = Math.max(
+      Number(permissions.project_access?.access_level || 0),
+      Number(permissions.group_access?.access_level || 0),
+    );
+    if (project.archived === true || access < 30) {
+      throw new Error("This GitLab account does not have permission to change pipelines in that project.");
+    }
+  }
+
+  private async resolveProjectIssueScope(
+    connectionId: string,
+    projectId: number,
+    callerProfileId?: string,
+  ): Promise<{ connection: GitLabManagerConnection; token: string; project: Raw }> {
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("A valid GitLab project id is required.");
+    this.setAuditContext({ connectionId, userInitiated: true });
+    const { connection, token } = this.resolveGl(connectionId);
+    this.assertCallerProfile(connection, callerProfileId);
+    const project = await this.gl.getProject(connection, token, projectId);
+    if (Number(project.id) !== projectId)
+      throw new Error("GitLab returned a different project than the selected project.");
+    const path = String(project.path_with_namespace || "");
+    if (!path || !matchesProjectFilters(path, connection.projectFilters)) {
+      throw new Error("That GitLab project is outside this connection's configured project scope.");
+    }
+    return { connection, token, project };
+  }
+
+  private assertProjectIssueScopeUnchanged(
+    connectionId: string,
+    original: GitLabManagerConnection,
+    originalToken: string,
+    projectPath: string,
+  ): void {
+    const latest = this.resolveGl(connectionId);
+    if (
+      latest.connection.id !== original.id ||
+      latest.connection.profileId !== original.profileId ||
+      latest.connection.hostUrl !== original.hostUrl ||
+      latest.connection.tokenRef !== original.tokenRef ||
+      latest.token !== originalToken ||
+      JSON.stringify(latest.connection.projectFilters || []) !== JSON.stringify(original.projectFilters || []) ||
+      !matchesProjectFilters(projectPath, latest.connection.projectFilters)
+    ) {
+      throw new Error("This GitLab connection changed while the issue action was being prepared; retry it.");
+    }
+  }
+
+  private gitLabIssue(raw: Raw, connectionId: string, project: Raw): GitLabIssue {
+    if (
+      Number(raw.project_id) !== Number(project.id) ||
+      !Number.isSafeInteger(Number(raw.iid)) ||
+      !Number.isSafeInteger(Number(raw.id)) ||
+      !["opened", "closed"].includes(String(raw.state))
+    ) {
+      throw new Error("GitLab returned an issue outside the selected project.");
+    }
+    const access = Math.max(
+      Number(project.permissions?.project_access?.access_level || 0),
+      Number(project.permissions?.group_access?.access_level || 0),
+    );
+    const userPermissions = raw.user_permissions || {};
+    const storedConnection = this.findConnection(connectionId);
+    const projectPath = String(project.path_with_namespace || "");
+    if (
+      !storedConnection?.hostUrl ||
+      parseGitLabIssueReference(String(raw.web_url || ""), String(storedConnection.hostUrl), projectPath) !==
+        Number(raw.iid)
+    ) {
+      throw new Error("GitLab returned an issue URL outside the selected project.");
+    }
+    const authored = String(raw.author?.id || "") === String(storedConnection?.currentUserId || "");
+    const tokenScopes = (storedConnection as Raw | null)?.token?.scopes;
+    const hasWriteScope = !Array.isArray(tokenScopes) || tokenScopes.includes("api");
+    const guest = access >= 10;
+    const planner = access >= 15;
+    const reporter = access >= 20;
+    const activeProject = project.archived !== true;
+    return {
+      provider: "gitlab",
+      connectionId,
+      projectId: Number(project.id),
+      project: String(project.path_with_namespace || ""),
+      id: Number(raw.id),
+      iid: Number(raw.iid),
+      title: String(raw.title || ""),
+      description: String(raw.description || ""),
+      state: raw.state === "closed" ? "closed" : "opened",
+      webUrl: String(raw.web_url || ""),
+      createdAt: String(raw.created_at || ""),
+      updatedAt: String(raw.updated_at || ""),
+      ...(raw.closed_at ? { closedAt: String(raw.closed_at) } : {}),
+      ...(raw.author?.username ? { author: String(raw.author.username) } : {}),
+      assignees: (Array.isArray(raw.assignees) ? raw.assignees : raw.assignee ? [raw.assignee] : [])
+        .filter((user: Raw) => Number.isSafeInteger(Number(user.id)) && Number(user.id) > 0)
+        .map((user: Raw) => ({
+          id: Number(user.id),
+          username: String(user.username || ""),
+          name: String(user.name || user.username || ""),
+        })),
+      labels: Array.isArray(raw.labels) ? raw.labels.map(String) : [],
+      confidential: raw.confidential === true,
+      permissions: {
+        edit:
+          activeProject &&
+          hasWriteScope &&
+          (typeof userPermissions.update_issue === "boolean"
+            ? userPermissions.update_issue
+            : reporter || (guest && authored)),
+        comment:
+          activeProject &&
+          hasWriteScope &&
+          (typeof userPermissions.create_note === "boolean" ? userPermissions.create_note : guest),
+        internalNote: activeProject && hasWriteScope && planner,
+        assign: activeProject && hasWriteScope && reporter,
+        label: activeProject && hasWriteScope && reporter,
+        close: activeProject && hasWriteScope && reporter,
+        reopen: activeProject && hasWriteScope && reporter,
+      },
+    };
+  }
+
+  private assertCanWriteProjectIssues(project: Raw, connection: GitLabManagerConnection): void {
+    const access = Math.max(
+      Number(project.permissions?.project_access?.access_level || 0),
+      Number(project.permissions?.group_access?.access_level || 0),
+    );
+    const tokenScopes = (connection as Raw).token?.scopes;
+    if (project.archived === true || access < 10 || (Array.isArray(tokenScopes) && !tokenScopes.includes("api"))) {
+      throw new Error("This GitLab account does not have permission to change issues in that project.");
+    }
+  }
+
+  private assertIssueNoteTarget(note: Raw, issue: GitLabIssue): void {
+    if (
+      (note.noteable_type !== undefined && note.noteable_type !== "Issue") ||
+      (note.noteable_id !== undefined && Number(note.noteable_id) !== issue.id) ||
+      (note.issue_iid !== undefined && Number(note.issue_iid) !== issue.iid) ||
+      !Number.isSafeInteger(Number(note.id)) ||
+      Number(note.id) <= 0
+    ) {
+      throw new Error("GitLab returned a note outside the selected issue.");
+    }
+  }
+
+  private async buildGitLabIssueWorkspaceSource(
+    connection: GitLabManagerConnection,
+    token: string,
+    issue: GitLabIssue,
+  ): Promise<GitLabIssueWorkspaceSource> {
+    const hostUrl = new URL(connection.hostUrl);
+    const origin = `${hostUrl.origin}${hostUrl.pathname.replace(/\/+$/u, "")}`;
+    const identity = await this.currentIdentity(connection, token);
+    const accountIdentity = identity.id.trim()
+      ? `id:${identity.id.trim()}`
+      : `login:${identity.login.trim().toLowerCase()}`;
+    return {
+      connectionId: connection.id,
+      projectId: issue.projectId,
+      projectPath: issue.project,
+      iid: issue.iid,
+      origin,
+      accountIdentity,
+      accountFingerprint: createHash("sha256").update(`${origin}|${accountIdentity}`).digest("hex"),
+      webUrl: issue.webUrl,
+      title: issue.title,
+    };
+  }
+
+  async resolveGitLabIssueWorkspaceSource(
+    input: GitLabIssueWorkspaceLinkRequest,
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ): Promise<GitLabIssueWorkspaceSource> {
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    const raw = await this.gl.getProjectIssue(connection, token, input.projectId, input.iid);
+    if (Number(raw.iid) !== input.iid) throw new Error("GitLab returned a different issue than the selected issue.");
+    const issue = this.gitLabIssue(raw, connection.id, project);
+    if (issue.updatedAt !== input.expectedUpdatedAt) {
+      throw new Error("This GitLab issue changed while it was being linked. Reload it before trying again.");
+    }
+    this.assertProjectIssueScopeUnchanged(input.connectionId, connection, token, String(project.path_with_namespace));
+    const source = await this.buildGitLabIssueWorkspaceSource(connection, token, issue);
+    this.assertProjectIssueScopeUnchanged(input.connectionId, connection, token, String(project.path_with_namespace));
+    await opts.assertCurrent?.();
+    return source;
+  }
+
+  private async performGitLabIssueWrite<T>(action: string, send: () => Promise<T>): Promise<T> {
+    try {
+      return await send();
+    } catch (error) {
+      if (isAmbiguousSendError(error)) {
+        throw new Error(`GitLab may have accepted the ${action}. Reload the issue and verify before retrying.`, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  }
+
+  private issueAssigneeWarning(issue: GitLabIssue, requested: number[] | undefined): string | undefined {
+    if (requested === undefined) return undefined;
+    const expected = [...new Set(requested)].sort((a, b) => a - b);
+    const actual = issue.assignees.map((assignee) => assignee.id).sort((a, b) => a - b);
+    if (expected.length !== actual.length || expected.some((id, index) => id !== actual[index])) {
+      return "GitLab saved the issue, but did not apply every selected assignee. Reopen the issue to verify.";
+    }
+    return undefined;
+  }
+
+  async listGitLabIssueProjects(input: GitLabIssueProjects, opts: { callerProfileId?: string } = {}) {
+    this.setAuditContext({ connectionId: input.connectionId, userInitiated: true });
+    const { connection, token } = this.resolveGl(input.connectionId);
+    this.assertCallerProfile(connection, opts.callerProfileId);
+    const page = await this.gl.listProjects(connection, token, {
+      search: input.search?.trim() || undefined,
+      minAccessLevel: 10,
+    });
+    const projects = (page.items as Raw[])
+      .filter((project) => matchesProjectFilters(String(project.path_with_namespace || ""), connection.projectFilters))
+      .map((project): GitLabIssueProject | null => {
+        const path = String(project.path_with_namespace || "");
+        const access = Math.max(
+          Number(project.permissions?.project_access?.access_level || 0),
+          Number(project.permissions?.group_access?.access_level || 0),
+        );
+        if (!Number.isSafeInteger(Number(project.id)) || !path) return null;
+        return {
+          id: Number(project.id),
+          name: String(project.name || project.path || ""),
+          fullName: path,
+          webUrl: String(project.web_url || ""),
+          ...(project.default_branch ? { defaultBranch: String(project.default_branch) } : {}),
+          canWrite:
+            access >= 10 &&
+            project.archived !== true &&
+            (!(connection as Raw).token?.scopes || (connection as Raw).token.scopes.includes("api")),
+        };
+      })
+      .filter((project): project is GitLabIssueProject => Boolean(project));
+    return { projects, partial: page.partial };
+  }
+
+  async listGitLabIssueAssignees(input: GitLabIssueAssignees, opts: { callerProfileId?: string } = {}) {
+    const { connection, token } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    const page = await this.gl.listProjectMembers(connection, token, input.projectId, {
+      search: input.search?.trim() || undefined,
+    });
+    const assignees = (page.items as Raw[])
+      .filter(
+        (member) => Number.isSafeInteger(Number(member.id)) && Number(member.id) > 0 && member.state !== "blocked",
+      )
+      .map((member) => ({
+        id: Number(member.id),
+        username: String(member.username || ""),
+        name: String(member.name || member.username || ""),
+      }));
+    return { assignees, partial: page.partial };
+  }
+
+  async searchGitLabIssues(
+    input: GitLabIssueSearch,
+    opts: { callerProfileId?: string } = {},
+  ): Promise<GitLabIssueSearchResult> {
+    if (input.projectId === undefined) return this.searchGitLabIssuesAcrossProjects(input, opts.callerProfileId);
+    const projectId = input.projectId;
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      projectId,
+      opts.callerProfileId,
+    );
+    const ref = input.ref?.trim();
+    if (ref) {
+      const iid = parseGitLabIssueReference(ref, connection.hostUrl, String(project.path_with_namespace || ""));
+      if (iid !== null && Number.isSafeInteger(iid) && iid > 0) {
+        const raw = await this.gl.getProjectIssue(connection, token, projectId, iid);
+        if (Number(raw.iid) !== iid) throw new Error("GitLab returned a different issue than the requested reference.");
+        const issue = this.gitLabIssue(raw, connection.id, project);
+        if (input.state && input.state !== "all" && issue.state !== input.state) return { issues: [], partial: false };
+        if (input.confidential !== undefined && issue.confidential !== input.confidential)
+          return { issues: [], partial: false };
+        if (input.labels?.some((label) => !issue.labels.includes(label))) return { issues: [], partial: false };
+        if (input.assigneeId && !issue.assignees.some((assignee) => assignee.id === input.assigneeId))
+          return { issues: [], partial: false };
+        return { issues: [issue], partial: false };
+      }
+      if (/^(?:#?\d+|.+#\d+|https?:\/\/)/iu.test(ref)) return { issues: [], partial: false };
+    }
+    const pageNumber = input.page ?? 1;
+    const page = await this.gl.listProjectIssues(connection, token, projectId, {
+      search: input.search?.trim() || input.ref?.trim() || undefined,
+      state: input.state,
+      labels: input.labels,
+      assigneeId: input.assigneeId,
+      confidential: input.confidential,
+      page: pageNumber,
+      maxPages: 1,
+    });
+    const issues = (page.items as Raw[]).map((raw) => this.gitLabIssue(raw, connection.id, project));
+    return { issues, partial: page.partial, ...(page.nextPage ? { nextPage: page.nextPage } : {}) };
+  }
+
+  private async searchGitLabIssuesAcrossProjects(
+    input: GitLabIssueSearch,
+    callerProfileId?: string,
+  ): Promise<GitLabIssueSearchResult> {
+    const { connection, token } = this.resolveGl(input.connectionId);
+    this.assertCallerProfile(connection, callerProfileId);
+    this.setAuditContext({ connectionId: connection.id, userInitiated: true });
+    if (input.ref) {
+      if (/^#?\d+$/u.test(input.ref)) throw new Error("Choose a GitLab project to look up an issue by number.");
+      const target = parseGitLabIssueTarget(input.ref, connection.hostUrl);
+      if (!target || !matchesProjectFilters(target.projectPath, connection.projectFilters)) {
+        return { issues: [], partial: false };
+      }
+      const project = await this.gl.getProject(connection, token, target.projectPath);
+      if (String(project.path_with_namespace).toLowerCase() !== target.projectPath.toLowerCase()) {
+        throw new Error("GitLab returned a different project than the issue reference.");
+      }
+      return this.searchGitLabIssues({ ...input, projectId: Number(project.id) }, { callerProfileId });
+    }
+
+    const search = input.search?.trim();
+    if (!search || search.length < 2) throw new Error("Enter at least two characters to search for GitLab issues.");
+    const filters = {
+      search,
+      state: input.state,
+      labels: input.labels,
+      assigneeId: input.assigneeId,
+      confidential: input.confidential,
+      maxPages: 1,
+    };
+    try {
+      const page = await this.gl.listProjectIssues(connection, token, undefined, { ...filters, page: input.page ?? 1 });
+      const issues = page.items.flatMap((raw: Raw) => {
+        const target = parseGitLabIssueTarget(String(raw.web_url || ""), connection.hostUrl);
+        if (
+          !target ||
+          Number(raw.iid) !== target.iid ||
+          !Number.isSafeInteger(Number(raw.project_id)) ||
+          Number(raw.project_id) < 1 ||
+          !matchesProjectFilters(target.projectPath, connection.projectFilters)
+        )
+          return [];
+        return [this.gitLabIssue(raw, connection.id, { id: raw.project_id, path_with_namespace: target.projectPath })];
+      });
+      return { issues, partial: page.partial, ...(page.nextPage ? { nextPage: page.nextPage } : {}) };
+    } catch (error) {
+      if (
+        !isGitLabRequestError(error) ||
+        error.status !== 400 ||
+        new URL(connection.hostUrl).hostname !== "gitlab.com"
+      ) {
+        throw error;
+      }
+      // GitLab.com can disable instance-wide searching. Search a bounded set of projects in the connection's scope.
+      const page = await this.gl.listProjects(connection, token, { minAccessLevel: 10, maxPages: 2 });
+      const projects = page.items.filter(
+        (project: Raw) =>
+          Number.isSafeInteger(Number(project.id)) &&
+          Number(project.id) > 0 &&
+          Boolean(project.path_with_namespace) &&
+          matchesProjectFilters(String(project.path_with_namespace), connection.projectFilters),
+      );
+      const limit = 10;
+      const results = await Promise.all(
+        projects.slice(0, limit).map(async (project: Raw) => {
+          try {
+            const result = await this.gl.listProjectIssues(connection, token, Number(project.id), filters);
+            return {
+              issues: result.items.map((row: Raw) => this.gitLabIssue(row, connection.id, project)),
+              partial: result.partial,
+            };
+          } catch (cause) {
+            if (!isGitLabRequestError(cause) || !["forbidden", "not-found"].includes(cause.kind)) throw cause;
+            return { issues: [], partial: true };
+          }
+        }),
+      );
+      const issues = results.flatMap((result) => result.issues).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return {
+        issues: issues.slice(0, 100),
+        partial:
+          page.partial || projects.length > limit || results.some((result) => result.partial) || issues.length > 100,
+      };
+    }
+  }
+
+  async getGitLabIssueDetail(
+    input: GitLabIssueRef,
+    opts: { callerProfileId?: string } = {},
+  ): Promise<GitLabIssueDetail> {
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    const raw = await this.gl.getProjectIssue(connection, token, input.projectId, input.iid);
+    if (Number(raw.iid) !== input.iid) throw new Error("GitLab returned a different issue than the selected issue.");
+    const issue = this.gitLabIssue(raw, connection.id, project);
+    const notes = await this.gl.listIssueNotes(connection, token, input.projectId, input.iid, { maxPages: 5 });
+    const mapped: GitLabIssueNote[] = (notes.items as Raw[])
+      .map((note) => {
+        this.assertIssueNoteTarget(note, issue);
+        return note;
+      })
+      .filter((note) => note.system !== true)
+      .map((note) => ({
+        id: Number(note.id),
+        author: String(note.author?.username || "Unknown"),
+        body: String(note.body || ""),
+        createdAt: String(note.created_at || ""),
+        ...(note.updated_at ? { updatedAt: String(note.updated_at) } : {}),
+        system: note.system === true,
+        internal: note.internal === true,
+      }));
+    return { issue, notes: mapped, notesPartial: notes.partial };
+  }
+
+  async createGitLabIssue(
+    input: GitLabIssueCreate,
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectIssues(project, connection);
+    this.assertProjectIssueScopeUnchanged(input.connectionId, connection, token, String(project.path_with_namespace));
+    await opts.assertCurrent?.();
+    const raw = await this.performGitLabIssueWrite("issue creation", () =>
+      this.gl.createProjectIssue(connection, token, input.projectId, input),
+    );
+    const issue = this.gitLabIssue(raw, connection.id, project);
+    const warning = this.issueAssigneeWarning(issue, input.assigneeIds);
+    return { issue, ...(warning ? { warning } : {}) };
+  }
+
+  async updateGitLabIssue(
+    input: GitLabIssueUpdate,
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectIssues(project, connection);
+    const current = await this.gl.getProjectIssue(connection, token, input.projectId, input.iid);
+    if (Number(current.iid) !== input.iid)
+      throw new Error("GitLab returned a different issue than the selected issue.");
+    const issue = this.gitLabIssue(current, connection.id, project);
+    if (issue.updatedAt !== input.expectedUpdatedAt)
+      throw new Error("This GitLab issue changed after you opened it. Reload it before saving.");
+    if (input.title !== undefined && !issue.permissions.edit)
+      throw new Error("This GitLab account cannot edit this issue title.");
+    if (input.description !== undefined && !issue.permissions.edit)
+      throw new Error("This GitLab account cannot edit this issue description.");
+    if (input.labels !== undefined && !issue.permissions.label)
+      throw new Error("This GitLab account cannot change issue labels.");
+    if (input.assigneeIds !== undefined && !issue.permissions.assign)
+      throw new Error("This GitLab account cannot change issue assignees.");
+    if (input.confidential !== undefined && !issue.permissions.edit)
+      throw new Error("This GitLab account cannot change issue confidentiality.");
+    this.assertProjectIssueScopeUnchanged(input.connectionId, connection, token, String(project.path_with_namespace));
+    await opts.assertCurrent?.();
+    const {
+      connectionId: _connectionId,
+      projectId: _projectId,
+      iid: _iid,
+      expectedUpdatedAt: _expectedUpdatedAt,
+      ...changes
+    } = input;
+    const raw = await this.performGitLabIssueWrite("issue update", () =>
+      this.gl.updateProjectIssue(connection, token, input.projectId, input.iid, {
+        ...changes,
+        ...(current.lock_version !== undefined &&
+        current.lock_version !== null &&
+        Number.isSafeInteger(Number(current.lock_version)) &&
+        Number(current.lock_version) >= 0
+          ? { lockVersion: Number(current.lock_version) }
+          : {}),
+      }),
+    );
+    if (Number(raw.iid) !== input.iid || Number(raw.id) !== issue.id || Number(raw.project_id) !== input.projectId) {
+      throw new Error("GitLab returned a different issue than the one updated.");
+    }
+    const updated = this.gitLabIssue(raw, connection.id, project);
+    const warning = this.issueAssigneeWarning(updated, input.assigneeIds);
+    return { issue: updated, ...(warning ? { warning } : {}) };
+  }
+
+  async commentGitLabIssue(
+    input: GitLabIssueComment,
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectIssues(project, connection);
+    const current = await this.gl.getProjectIssue(connection, token, input.projectId, input.iid);
+    if (Number(current.iid) !== input.iid)
+      throw new Error("GitLab returned a different issue than the selected issue.");
+    const issue = this.gitLabIssue(current, connection.id, project);
+    if (!issue.permissions.comment) throw new Error("This GitLab account cannot comment on this issue.");
+    if (input.internal && !issue.permissions.internalNote)
+      throw new Error("This GitLab account cannot post an internal issue note.");
+    this.assertProjectIssueScopeUnchanged(input.connectionId, connection, token, String(project.path_with_namespace));
+    await opts.assertCurrent?.();
+    const note = await this.performGitLabIssueWrite("issue comment", () =>
+      this.gl.createIssueNote(connection, token, input.projectId, input.iid, input),
+    );
+    try {
+      this.assertIssueNoteTarget(note, issue);
+    } catch (error) {
+      throw new Error(
+        "GitLab may have accepted the note, but did not confirm which issue it belongs to. Verify the issue before retrying.",
+        {
+          cause: error,
+        },
+      );
+    }
+    return {
+      issue,
+      note: {
+        id: Number(note.id),
+        author: String(note.author?.username || "Unknown"),
+        body: String(note.body || ""),
+        createdAt: String(note.created_at || ""),
+        system: note.system === true,
+        internal: note.internal === true,
+      },
+    };
+  }
+
+  async uploadGitLabIssueAttachment(
+    input: GitLabIssueAttachmentUpload,
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ): Promise<GitLabIssueAttachmentUploadResult> {
+    if (/[\\/\u0000-\u001f\u007f]/u.test(input.fileName) || input.fileName === "." || input.fileName === "..") {
+      throw new Error("Choose an attachment file name without path separators or control characters.");
+    }
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectIssues(project, connection);
+    const currentRawIssue = await this.gl.getProjectIssue(connection, token, input.projectId, input.iid);
+    if (Number(currentRawIssue.iid) !== input.iid || Number(currentRawIssue.project_id) !== input.projectId) {
+      throw new Error("GitLab returned a different issue than the selected attachment target.");
+    }
+    const issue = this.gitLabIssue(currentRawIssue, connection.id, project);
+    if (issue.updatedAt !== input.expectedUpdatedAt) {
+      throw new Error("This GitLab issue changed after you opened it. Reload it before uploading an attachment.");
+    }
+    if (!issue.permissions.comment) throw new Error("This GitLab account cannot add attachments to this issue.");
+
+    const bytes = Buffer.from(input.dataBase64, "base64");
+    if (
+      !bytes.byteLength ||
+      bytes.byteLength > gitLabIssueAttachmentMaxBytes ||
+      bytes.toString("base64") !== input.dataBase64
+    ) {
+      throw new Error("Choose an attachment between 1 byte and 10 MiB.");
+    }
+    const mimeType =
+      input.mediaType && /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,63}$/iu.test(input.mediaType)
+        ? input.mediaType
+        : "application/octet-stream";
+    const projectPath = String(project.path_with_namespace || "");
+    this.assertProjectIssueScopeUnchanged(input.connectionId, connection, token, projectPath);
+    await opts.assertCurrent?.();
+    const raw = await this.performGitLabIssueWrite("attachment upload", () =>
+      this.gl.uploadProjectMarkdownFile(connection, token, input.projectId, input.fileName, mimeType, bytes),
+    );
+    try {
+      const configuredHost = new URL(connection.hostUrl);
+      const prefix = configuredHost.pathname.replace(/\/+$/u, "");
+      const decodedPrefix = decodeURIComponent(prefix);
+      const responseUrl = new URL(String(raw.url || ""), configuredHost.origin);
+      if (
+        responseUrl.origin !== configuredHost.origin ||
+        responseUrl.username ||
+        responseUrl.password ||
+        responseUrl.search ||
+        responseUrl.hash
+      ) {
+        throw new Error("GitLab returned an attachment URL outside the configured instance.");
+      }
+      const decodedUploadPath = decodeURIComponent(responseUrl.pathname);
+      const uploadPath =
+        decodedPrefix && decodedUploadPath.startsWith(`${decodedPrefix}/`)
+          ? decodedUploadPath.slice(decodedPrefix.length)
+          : decodedUploadPath;
+      const uploadMatch = uploadPath.match(/^\/uploads\/([a-f0-9]{32})\/([^/]+)$/iu);
+      if (!uploadMatch) throw new Error("GitLab returned a non-canonical project attachment URL.");
+      const secret = uploadMatch[1]!.toLowerCase();
+      const savedFileName = uploadMatch[2]!;
+      if (savedFileName === "." || savedFileName === ".." || /[\\/\u0000-\u001f\u007f]/u.test(savedFileName)) {
+        throw new Error("GitLab returned an unsafe attachment file name.");
+      }
+      const encodedFileName = encodeURIComponent(savedFileName).replace(
+        /[!'()*]/gu,
+        (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+      );
+      const uploadSuffix = `/uploads/${secret}/${savedFileName}`;
+      let projectRoute = `/-/project/${input.projectId}`;
+      if (raw.full_path !== undefined) {
+        const fullPath = decodeURIComponent(String(raw.full_path));
+        const matchesProjectRoute = (route: string) =>
+          fullPath === `${route}${uploadSuffix}` || fullPath === `${decodedPrefix}${route}${uploadSuffix}`;
+        // GitLab 17.0 returns the full project path, while newer servers return the numeric project route.
+        if (matchesProjectRoute(`/${projectPath}`)) {
+          projectRoute = `/${projectPath.split("/").map(encodeURIComponent).join("/")}`;
+        } else if (!matchesProjectRoute(projectRoute)) {
+          throw new Error("GitLab returned an attachment path for a different project.");
+        }
+      }
+      const canonicalPath = `${prefix}${projectRoute}/uploads/${secret}/${encodedFileName}`;
+      const canonicalUrl = `${configuredHost.origin}${canonicalPath}`;
+      const finalUrl = new URL(canonicalUrl);
+      if (finalUrl.origin !== configuredHost.origin || finalUrl.pathname !== canonicalPath) {
+        throw new Error("GitLab returned an attachment path outside the selected project.");
+      }
+      const safeAlt = input.fileName
+        .replaceAll("\\", "\\\\")
+        .replaceAll("[", "\\[")
+        .replaceAll("]", "\\]")
+        .replaceAll("(", "\\(")
+        .replaceAll(")", "\\)");
+      const markdown = ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mimeType.toLowerCase())
+        ? `![${safeAlt}](${canonicalUrl})`
+        : `[${safeAlt}](${canonicalUrl})`;
+      return { markdown, url: canonicalUrl, fileName: savedFileName };
+    } catch (error) {
+      throw new Error(
+        "GitLab may have accepted the attachment upload but did not confirm a canonical project file. Check the project before retrying.",
+        { cause: error },
+      );
+    }
+  }
+
+  async setGitLabIssueStatus(
+    input: GitLabIssueStatus,
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectIssueScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectIssues(project, connection);
+    const current = await this.gl.getProjectIssue(connection, token, input.projectId, input.iid);
+    if (Number(current.iid) !== input.iid)
+      throw new Error("GitLab returned a different issue than the selected issue.");
+    const issue = this.gitLabIssue(current, connection.id, project);
+    if (issue.updatedAt !== input.expectedUpdatedAt)
+      throw new Error("This GitLab issue changed after you opened it. Reload it before changing its status.");
+    if (input.action === "close" ? !issue.permissions.close : !issue.permissions.reopen)
+      throw new Error("This GitLab account cannot change this issue's status.");
+    this.assertProjectIssueScopeUnchanged(input.connectionId, connection, token, String(project.path_with_namespace));
+    await opts.assertCurrent?.();
+    const raw = await this.performGitLabIssueWrite("issue status change", () =>
+      this.gl.updateProjectIssue(connection, token, input.projectId, input.iid, {
+        stateEvent: input.action === "close" ? "close" : "reopen",
+        ...(current.lock_version !== undefined &&
+        current.lock_version !== null &&
+        Number.isSafeInteger(Number(current.lock_version)) &&
+        Number(current.lock_version) >= 0
+          ? { lockVersion: Number(current.lock_version) }
+          : {}),
+      }),
+    );
+    if (Number(raw.iid) !== input.iid || Number(raw.id) !== issue.id || Number(raw.project_id) !== input.projectId) {
+      throw new Error("GitLab returned a different issue than the one updated.");
+    }
+    if (raw.state !== (input.action === "close" ? "closed" : "opened")) {
+      throw new Error("GitLab did not confirm the requested issue status. Reload the issue before retrying.");
+    }
+    return { issue: this.gitLabIssue(raw, connection.id, project) };
+  }
+
+  async listProjectPipelineProjects(
+    input: { connectionId: string; search?: string },
+    opts: { callerProfileId?: string } = {},
+  ) {
+    this.setAuditContext({ connectionId: input.connectionId, userInitiated: true });
+    const { connection, token } = this.resolveGl(input.connectionId);
+    this.assertCallerProfile(connection, opts.callerProfileId);
+    const page = await this.gl.listProjects(connection, token, { search: input.search?.trim() || undefined });
+    const projects = (page.items as Raw[])
+      .filter((project) => project.archived !== true)
+      .filter((project) => matchesProjectFilters(String(project.path_with_namespace || ""), connection.projectFilters))
+      .map((project) => {
+        const permissions = project.permissions || {};
+        const access = Math.max(
+          Number(permissions.project_access?.access_level || 0),
+          Number(permissions.group_access?.access_level || 0),
+        );
+        return {
+          id: Number(project.id),
+          name: String(project.name || project.path || ""),
+          fullName: String(project.path_with_namespace || ""),
+          webUrl: String(project.web_url || ""),
+          defaultBranch: String(project.default_branch || ""),
+          canWrite: access >= 30,
+        };
+      })
+      .filter((project) => Number.isSafeInteger(project.id) && project.id > 0 && project.fullName);
+    return { projects, partial: page.partial };
+  }
+
+  async listProjectPipelines(
+    input: {
+      connectionId: string;
+      projectId: number;
+      ref?: string;
+      status?: string;
+      updatedAfter?: string;
+      updatedBefore?: string;
+    },
+    opts: { callerProfileId?: string } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectPipelineScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    const page = await this.gl.listProjectPipelines(connection, token, input.projectId, {
+      ref: input.ref,
+      status: input.status,
+      updatedAfter: input.updatedAfter,
+      updatedBefore: input.updatedBefore,
+    });
+    return { project: { id: input.projectId, path: String(project.path_with_namespace || "") }, ...page };
+  }
+
+  async getProjectPipeline(
+    input: { connectionId: string; projectId: number; pipelineId: number },
+    opts: { callerProfileId?: string } = {},
+  ) {
+    const { connection, token } = await this.resolveProjectPipelineScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    const [pipeline, jobs] = await Promise.all([
+      this.gl.getPipeline(connection, token, input.projectId, input.pipelineId),
+      this.gl.listPipelineJobs(connection, token, input.projectId, input.pipelineId, { maxPages: 2 }),
+    ]);
+    if (Number(pipeline.project_id) !== input.projectId || Number(pipeline.id) !== input.pipelineId) {
+      throw new Error("GitLab returned a different pipeline than the selected pipeline.");
+    }
+    return { pipeline, jobs };
+  }
+
+  async listProjectPipelineRefs(
+    input: { connectionId: string; projectId: number },
+    opts: { callerProfileId?: string } = {},
+  ) {
+    const { connection, token } = await this.resolveProjectPipelineScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    const [branches, tags] = await Promise.all([
+      this.gl.listBranches(connection, token, input.projectId, { maxPages: 2 }),
+      this.gl.listTags(connection, token, input.projectId, { maxPages: 2 }),
+    ]);
+    return {
+      refs: [
+        ...branches.items.map((row: Raw) => ({
+          kind: "branch",
+          name: String(row.name || ""),
+          sha: String(row.commit?.id || ""),
+        })),
+        ...tags.items.map((row: Raw) => ({
+          kind: "tag",
+          name: String(row.name || ""),
+          sha: String(row.commit?.id || ""),
+        })),
+      ].filter((ref) => ref.name && ref.sha),
+      partial: branches.partial || tags.partial,
+    };
+  }
+
+  async readProjectJobLog(
+    input: { connectionId: string; projectId: number; pipelineId: number; jobId: number; maxBytes?: number },
+    opts: { callerProfileId?: string; signal?: AbortSignal } = {},
+  ): Promise<GitLabProjectJobLogResult> {
+    const { connection, token } = await this.resolveProjectPipelineScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    const [pipeline, job] = await Promise.all([
+      this.gl.getPipeline(connection, token, input.projectId, input.pipelineId),
+      this.gl.getJob(connection, token, input.projectId, input.jobId),
+    ]);
+    if (
+      Number(pipeline.project_id) !== input.projectId ||
+      Number(pipeline.id) !== input.pipelineId ||
+      Number(job.pipeline?.id) !== input.pipelineId
+    ) {
+      throw new Error("That job does not belong to the selected GitLab project pipeline.");
+    }
+    const trace = await this.gl.readJobTrace(connection, token, input.projectId, input.jobId, {
+      maxBytes: input.maxBytes ?? GITLAB_JOB_LOG_DEFAULT_MAX_BYTES,
+      signal: opts.signal,
+      timeoutMs: JOB_LOG_DEADLINE_MS,
+      partialOnTimeout: true,
+    });
+    return {
+      text: trace.text,
+      truncated: trace.truncated,
+      totalBytes: trace.totalBytes,
+      jobId: input.jobId,
+      projectId: input.projectId,
+      pipelineId: input.pipelineId,
+      timedOut: trace.timedOut,
+    };
+  }
+
+  async runProjectPipeline(
+    input: { connectionId: string; projectId: number; ref: string; refKind: "branch" | "tag"; expectedSha: string },
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectPipelineScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectPipelines(project);
+    const ref =
+      input.refKind === "branch"
+        ? await this.gl.getBranch(connection, token, input.projectId, input.ref)
+        : await this.gl.getTag(connection, token, input.projectId, input.ref);
+    if (String(ref.commit?.id || "").toLowerCase() !== input.expectedSha.toLowerCase())
+      throw new Error("The selected branch or tag moved; refresh before starting a pipeline.");
+    let opposite: Raw | null = null;
+    try {
+      opposite =
+        input.refKind === "branch"
+          ? await this.gl.getTag(connection, token, input.projectId, input.ref)
+          : await this.gl.getBranch(connection, token, input.projectId, input.ref);
+    } catch (error) {
+      if (!isGitLabRequestError(error) || error.status !== 404) throw error;
+    }
+    if (opposite && String(opposite.commit?.id || "").toLowerCase() !== input.expectedSha.toLowerCase()) {
+      throw new Error(
+        "A branch and tag share this ref name but point to different commits; GitLab cannot select between them safely.",
+      );
+    }
+    this.assertProjectPipelineScopeUnchanged(
+      input.connectionId,
+      connection,
+      token,
+      String(project.path_with_namespace || ""),
+    );
+    if (opts.assertCurrent) await opts.assertCurrent();
+    let pipeline: Raw;
+    try {
+      pipeline = await this.gl.createProjectPipeline(connection, token, input.projectId, input.ref);
+    } catch (error) {
+      if (isGitLabRequestError(error) && ["server", "network"].includes(error.kind)) {
+        throw new Error(
+          "GitLab did not confirm this pipeline start. Inspect the project's pipelines before trying again.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    return { pipeline, confirmedSha: String(pipeline.sha || "").toLowerCase() === input.expectedSha.toLowerCase() };
+  }
+
+  async retryProjectPipeline(
+    input: { connectionId: string; projectId: number; pipelineId: number; expectedRef: string; expectedSha: string },
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectPipelineScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectPipelines(project);
+    const current = await this.gl.getPipeline(connection, token, input.projectId, input.pipelineId);
+    if (Number(current.project_id) !== input.projectId || Number(current.id) !== input.pipelineId) {
+      throw new Error("GitLab returned a different pipeline than the selected pipeline.");
+    }
+    if (String(current.ref || "") !== input.expectedRef)
+      throw new Error("The pipeline ref changed; refresh before retrying.");
+    if (String(current.sha || "").toLowerCase() !== input.expectedSha.toLowerCase())
+      throw new Error("The pipeline commit changed; refresh before retrying.");
+    if (!["failed", "canceled"].includes(String(current.status)))
+      throw new Error("Only failed or canceled pipelines can be retried.");
+    this.assertProjectPipelineScopeUnchanged(
+      input.connectionId,
+      connection,
+      token,
+      String(project.path_with_namespace || ""),
+    );
+    if (opts.assertCurrent) await opts.assertCurrent();
+    let result: Raw;
+    try {
+      result = await this.gl.retryPipeline(connection, token, input.projectId, input.pipelineId);
+    } catch (error) {
+      if (isGitLabRequestError(error) && ["server", "network"].includes(error.kind)) {
+        throw new Error(
+          "GitLab did not confirm this pipeline retry. Inspect the project's pipelines before trying again.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    return { pipeline: result };
+  }
+
+  async cancelProjectPipeline(
+    input: { connectionId: string; projectId: number; pipelineId: number; expectedRef: string; expectedSha: string },
+    opts: { callerProfileId?: string; assertCurrent?: () => void | Promise<void> } = {},
+  ) {
+    const { connection, token, project } = await this.resolveProjectPipelineScope(
+      input.connectionId,
+      input.projectId,
+      opts.callerProfileId,
+    );
+    this.assertCanWriteProjectPipelines(project);
+    const current = await this.gl.getPipeline(connection, token, input.projectId, input.pipelineId);
+    if (Number(current.project_id) !== input.projectId || Number(current.id) !== input.pipelineId) {
+      throw new Error("GitLab returned a different pipeline than the selected pipeline.");
+    }
+    if (String(current.ref || "") !== input.expectedRef)
+      throw new Error("The pipeline ref changed; refresh before canceling.");
+    if (String(current.sha || "").toLowerCase() !== input.expectedSha.toLowerCase())
+      throw new Error("The pipeline commit changed; refresh before canceling.");
+    if (
+      !["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled"].includes(
+        String(current.status),
+      )
+    ) {
+      throw new Error("That GitLab pipeline is no longer running.");
+    }
+    this.assertProjectPipelineScopeUnchanged(
+      input.connectionId,
+      connection,
+      token,
+      String(project.path_with_namespace || ""),
+    );
+    if (opts.assertCurrent) await opts.assertCurrent();
+    let result: Raw;
+    try {
+      result = await this.gl.cancelPipeline(connection, token, input.projectId, input.pipelineId);
+    } catch (error) {
+      if (isGitLabRequestError(error) && ["server", "network"].includes(error.kind)) {
+        throw new Error(
+          "GitLab did not confirm this pipeline cancellation. Inspect the project's pipelines before trying again.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    return { pipeline: result };
   }
 
   /**
@@ -2545,6 +4024,8 @@ export class GitLabManager extends BaseProviderManager {
     newBranchName,
     callerProfileId = "",
     initialCommit = false,
+    gitLabIssueRef,
+    assertIssueCurrent,
   }: OpenQuickFixWorkspaceOptions): Promise<{
     workspace: Record<string, unknown>;
     parentWorkspaceId: string;
@@ -2560,12 +4041,49 @@ export class GitLabManager extends BaseProviderManager {
     this.assertCloneUrlInScope(remoteUrl, connection);
     const numericId = Number(project.id);
     const fullName = String(project.path_with_namespace || "");
+    let issueSource: GitLabIssueWorkspaceSource | undefined;
+    if (gitLabIssueRef) {
+      if (gitLabIssueRef.connectionId !== connectionId || Number(gitLabIssueRef.projectId) !== numericId) {
+        throw new Error("The GitLab issue reference must match the selected connection and project.");
+      }
+      if (!matchesProjectFilters(fullName, connection.projectFilters)) {
+        throw new Error("That GitLab project is outside this connection's configured project scope.");
+      }
+      const rawIssue = await this.gl.getProjectIssue(connection, token, numericId, gitLabIssueRef.iid);
+      const linkedIssue = this.gitLabIssue(rawIssue, connectionId, project);
+      if (linkedIssue.iid !== gitLabIssueRef.iid || linkedIssue.updatedAt !== gitLabIssueRef.expectedUpdatedAt) {
+        throw new Error(
+          "This GitLab issue changed after you selected it. Reload the issue before starting development.",
+        );
+      }
+      if (parseGitLabIssueReference(linkedIssue.webUrl, connection.hostUrl, fullName) !== gitLabIssueRef.iid) {
+        throw new Error("GitLab returned an issue URL outside the selected project.");
+      }
+      issueSource = await this.buildGitLabIssueWorkspaceSource(connection, token, linkedIssue);
+      this.assertProjectIssueScopeUnchanged(connectionId, connection, token, fullName);
+      await assertIssueCurrent?.();
+    }
     const owner = fullName.includes("/") ? fullName.slice(0, fullName.lastIndexOf("/")) : "";
     const result = await this.openQuickFixWorkspaceCore(
       { state: state as any, connectionId, baseBranch, newBranchName, callerProfileId },
       {
-        prepareQuickFixCheckout: ({ connection: conn, token: tok, reviewRoot }) =>
-          this.prepareQuickFixCheckout({
+        prepareQuickFixCheckout: async ({ connection: conn, token: tok, reviewRoot }) => {
+          if (gitLabIssueRef) {
+            const latestRawIssue = await this.gl.getProjectIssue(conn, tok, numericId, gitLabIssueRef.iid);
+            const latestIssue = this.gitLabIssue(latestRawIssue, connectionId, project);
+            if (
+              latestIssue.iid !== gitLabIssueRef.iid ||
+              latestIssue.updatedAt !== gitLabIssueRef.expectedUpdatedAt ||
+              latestIssue.webUrl !== issueSource?.webUrl
+            ) {
+              throw new Error(
+                "This GitLab issue changed while development was being prepared. Reload it before continuing.",
+              );
+            }
+            this.assertProjectIssueScopeUnchanged(connectionId, connection, token, fullName);
+            await assertIssueCurrent?.();
+          }
+          return this.prepareQuickFixCheckout({
             connection: conn,
             token: tok,
             reviewRoot,
@@ -2583,7 +4101,8 @@ export class GitLabManager extends BaseProviderManager {
                 remoteUrl,
                 reviewRoot,
               }),
-          }),
+          });
+        },
         buildQuickFixMetadata: ({ checkout, parentWorkspaceId }) => ({
           review: {
             provider: "gitlab",
@@ -2613,6 +4132,7 @@ export class GitLabManager extends BaseProviderManager {
             parentWorkspaceId,
             branchName: newBranchName,
             ...(initialCommit && { initialCommit: true }),
+            ...(issueSource ? { gitlabIssueSource: issueSource } : {}),
           },
         }),
       },
@@ -2703,7 +4223,14 @@ export class GitLabManager extends BaseProviderManager {
   async resolveMergeRequestByReference(
     scope: { connectionId?: string; profileId?: string; connections?: Raw[] },
     reference: string,
-  ): Promise<{ prKey: string; connectionId: string; projectId: number; iid: number; webUrl: string }> {
+  ): Promise<{
+    prKey: string;
+    connectionId: string;
+    projectId: number;
+    iid: number;
+    webUrl: string;
+    followed: boolean;
+  }> {
     const text = String(reference || "").trim();
     let candidates: GitLabManagerConnection[];
     if (scope.connectionId) {
@@ -2791,7 +4318,177 @@ export class GitLabManager extends BaseProviderManager {
       projectId: Number(project.id),
       iid,
       webUrl: String(mr.web_url || ""),
+      followed: Boolean(identity && this.isMergeRequestFollowed(connection, summary.prKey, identity)),
     };
+  }
+
+  /** Search the caller's connected GitLab host, honoring its project filters before returning rows. */
+  async searchMergeRequests(
+    connectionId: string,
+    query: string,
+    state: "all" | "opened" | "closed" | "merged" = "all",
+    callerProfileId = "default",
+    page = 1,
+    filters: Pick<GitLabMergeRequestSearchRequest, "draft" | "author" | "label" | "head" | "base"> = {},
+  ) {
+    const { connection, token } = this.resolveGl(connectionId);
+    this.assertCallerProfile(connection, callerProfileId);
+    this.setAuditContext({ connectionId, userInitiated: true });
+    const result = await this.gl.listMergeRequests(connection, token, {
+      scope: "all",
+      state,
+      search: query,
+      in: "title",
+      ...(filters.author && { authorUsername: filters.author }),
+      ...(filters.label && { labels: filters.label }),
+      ...(filters.head && { sourceBranch: filters.head }),
+      ...(filters.base && { targetBranch: filters.base }),
+      ...(filters.draft !== undefined && { wip: filters.draft ? "yes" : "no" }),
+      maxPages: 1,
+      page,
+      perPage: 30,
+    });
+    const items = (result.items as Raw[]).flatMap((mr) => {
+      const projectId = Number(mr.project_id);
+      const iid = Number(mr.iid);
+      const projectPath = projectPathOf(mr);
+      const mappedState = mrStateToPrState(mr.state);
+      if (
+        !Number.isSafeInteger(projectId) ||
+        projectId < 1 ||
+        !Number.isSafeInteger(iid) ||
+        iid < 1 ||
+        !projectPath ||
+        !matchesProjectFilters(projectPath, connection.projectFilters) ||
+        !mappedState
+      ) {
+        return [];
+      }
+      const webUrl = String(mr.web_url || "");
+      if (!webUrl) return [];
+      return [
+        {
+          prKey: createPullRequestKey(connection.id, projectId, iid),
+          projectId,
+          projectPath,
+          iid,
+          title: String(mr.title || `MR !${iid}`),
+          state: mappedState,
+          draft: mr.draft === true || mr.work_in_progress === true,
+          webUrl,
+          ...(typeof mr.sha === "string" && { headSha: mr.sha }),
+          ...(typeof mr.updated_at === "string" && { updatedAt: mr.updated_at }),
+        },
+      ];
+    });
+    return { items, partial: result.partial, ...(result.nextPage && { nextPage: result.nextPage }) };
+  }
+
+  private isMergeRequestFollowed(
+    connection: GitLabManagerConnection,
+    prKey: string,
+    identity: { id: string; login: string },
+  ): boolean {
+    const parsed = parseGitLabPrKey(prKey);
+    const tracked = this.reviewStore.getTrackedPullRequest(prKey);
+    const followed = tracked?.gitlabFollow as FollowedGitLabMergeRequest | undefined;
+    return Boolean(
+      parsed &&
+      parsed.connectionId === connection.id &&
+      tracked?.connectionId === connection.id &&
+      followed?.projectId === parsed.projectId &&
+      followed?.iid === parsed.iid &&
+      matchesFollowedGitLabScope(followed, connection, identity),
+    );
+  }
+
+  async setMergeRequestFollow(
+    prKey: string,
+    follow: boolean,
+    opts: { callerProfileId: string; assertCurrent?: () => void },
+  ): Promise<{ followed: boolean }> {
+    if (!follow) {
+      opts.assertCurrent?.();
+      assertPrKeyBelongsToProvider("gitlab", prKey);
+      const parsed = parseGitLabPrKey(prKey);
+      if (!parsed) throw new Error(`"${prKey}" is not a GitLab merge request key.`);
+      const found = this.findConnection(parsed.connectionId);
+      if (!found) throw new Error(this.connectionNotFoundMessage);
+      const connection = this.apiConnection(found);
+      this.assertCallerProfile(connection, opts.callerProfileId);
+      const host = parseGitLabHostUrl(connection.hostUrl || GITLAB_DEFAULT_HOST_URL);
+      const followed = this.reviewStore.getTrackedPullRequest(prKey)?.gitlabFollow as
+        FollowedGitLabMergeRequest | undefined;
+      if (!followed) return { followed: false };
+      const configuredUserId = String(found.userId || found.currentUserId || "");
+      if (
+        !host ||
+        followed.host !== host.hostUrl ||
+        followed.profileId !== (connection.profileId || "default") ||
+        followed.projectId !== parsed.projectId ||
+        followed.iid !== parsed.iid ||
+        !configuredUserId ||
+        followed.userId !== configuredUserId ||
+        !matchesProjectFilters(followed.projectPath, connection.projectFilters)
+      ) {
+        throw new Error("The saved GitLab follow belongs to a different host, profile, account or merge request.");
+      }
+      await this.reviewStore.upsertTrackedPullRequest(
+        prKey,
+        { gitlabFollow: null, gitlabFollowBaseline: null, gitlabFollowState: null },
+        (current) => {
+          opts.assertCurrent?.();
+          if (current?.gitlabFollow !== followed) {
+            throw new Error("The followed GitLab merge request changed. Open the merge request again.");
+          }
+        },
+      );
+      return { followed: false };
+    }
+    const ref = this.resolveMr(prKey, opts);
+    const [mr, identity] = await Promise.all([
+      this.gl.getMergeRequest(ref.connection, ref.token, ref.projectId, ref.iid),
+      this.currentIdentity(ref.connection, ref.token),
+    ]);
+    opts.assertCurrent?.();
+    if (
+      Number(mr.project_id) !== ref.projectId ||
+      Number(mr.iid) !== ref.iid ||
+      !matchesProjectFilters(projectPathOf(mr), ref.connection.projectFilters)
+    ) {
+      throw new Error("The merge request is outside the configured GitLab scope.");
+    }
+    const current = this.reviewStore.getTrackedPullRequest(prKey);
+    const existing = current?.gitlabFollow as FollowedGitLabMergeRequest | undefined;
+    const existingMatches = this.isMergeRequestFollowed(ref.connection, prKey, identity);
+    if (mr.state !== "opened") throw new Error("Only open GitLab merge requests can be followed.");
+    if (existingMatches) return { followed: true };
+    const host = parseGitLabHostUrl(ref.connection.hostUrl || GITLAB_DEFAULT_HOST_URL);
+    if (!host || !identity.id || !identity.login) throw new Error("GitLab did not confirm the account identity.");
+    const next: FollowedGitLabMergeRequest = {
+      host: host.hostUrl,
+      profileId: ref.connection.profileId || "default",
+      userId: String(identity.id),
+      login: String(identity.login).toLowerCase(),
+      projectId: ref.projectId,
+      projectPath: projectPathOf(mr),
+      iid: ref.iid,
+      generation: randomUUID(),
+    };
+    if (!matchesFollowedGitLabScope(next, ref.connection, identity)) {
+      throw new Error("The merge request is outside the configured GitLab account scope.");
+    }
+    await this.reviewStore.upsertTrackedPullRequest(
+      prKey,
+      { connectionId: ref.connection.id, gitlabFollow: next, gitlabFollowBaseline: null, gitlabFollowState: null },
+      (latest) => {
+        opts.assertCurrent?.();
+        if (latest?.gitlabFollow !== existing) {
+          throw new Error("The followed GitLab merge request changed. Open the merge request again.");
+        }
+      },
+    );
+    return { followed: true };
   }
 }
 

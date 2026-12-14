@@ -126,6 +126,56 @@ test("does not turn completed reviews, closed pull requests, or disabled connect
   expect(rows).toEqual([]);
 });
 
+test("projects actionable GitLab reviews within the connection's instance and profile", () => {
+  const mr = {
+    prKey: "gl:31:42",
+    connectionId: "gl",
+    pullRequest: {
+      id: 42,
+      title: "GitLab MR",
+      state: "open",
+      webUrl: "https://example.test/gitlab/acme/sub/widgets/-/merge_requests/42",
+    },
+    repository: { id: "31", fullName: "acme/sub/widgets" },
+    role: "reviewer",
+    reviewerSummary: { myIsRequested: true },
+  };
+  const draft = { ...mr, pullRequest: { ...mr.pullRequest, id: 43, draft: true } };
+  const merged = { ...mr, pullRequest: { ...mr.pullRequest, id: 44, state: "merged" } };
+  const otherProfile = { ...mr, pullRequest: { ...mr.pullRequest, id: 45 }, connectionId: "other-profile" };
+  const author = {
+    ...mr,
+    prKey: "gl:31:46",
+    role: "author",
+    checks: { failedCount: 1 },
+    pullRequest: { ...mr.pullRequest, id: 46, webUrl: "https://example.test/outside/scope" },
+  };
+  const rows = projectReviewAttention(
+    {
+      gitlab: {
+        connections: [
+          { id: "gl", hostUrl: "https://example.test/gitlab", profileId: "work", partial: true },
+          { id: "other-profile", hostUrl: "https://gitlab.com", profileId: "personal" },
+        ],
+        inbox: { recentlyUpdated: [mr, draft, merged, otherProfile], myPullRequests: [author] },
+      },
+    },
+    "work",
+    () => null,
+  );
+  expect(rows).toHaveLength(2);
+  expect(rows.find((row) => row.number === "42")).toMatchObject({
+    provider: "gitlab",
+    repositoryLabel: "acme/sub/widgets",
+    reasons: ["review"],
+    partial: true,
+    webUrl: mr.pullRequest.webUrl,
+  });
+  const authoredRow = rows.find((row) => row.number === "46");
+  expect(authoredRow?.reasons).toEqual(["checks"]);
+  expect(authoredRow?.webUrl).toBeUndefined();
+});
+
 test.each([
   "https://dev.azure.com/acme-other/Team/_git/Widgets/pullrequest/42",
   "https://other.example/acme/Team/_git/Widgets/pullrequest/42",

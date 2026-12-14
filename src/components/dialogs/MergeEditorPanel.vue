@@ -139,7 +139,7 @@
 
   <!-- Dirty-cancel confirm -->
   <Teleport to="body">
-    <div v-if="confirmCancel" class="mep-backdrop" @mousedown.self="confirmCancel = false">
+    <div v-if="confirmCancel" class="mep-backdrop">
       <div class="mep-confirm">
         <p>Discard unsaved changes to the Result?</p>
         <div class="mep-confirm__actions">

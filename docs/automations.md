@@ -51,35 +51,35 @@ Choose **Event**, then GitHub, Azure DevOps, GitLab or Jira as the **Source**. E
 For pull requests, select the event kinds and optionally narrow them with:
 
 - **Connection**: one connection or any connection in this profile for the selected source.
-- **Repositories**: repository names, separated by commas; GitHub uses `owner/repository` and is not case-sensitive, GitLab uses the full project path, such as `group/subgroup/project`. Azure DevOps names must match exactly. Leave blank for all repositories.
-- **Role**: your role on the pull request. **Author or reviewer** (the default, and what triggers saved before this option existed use) covers your own PRs and PRs you review. **Observer** covers GitHub PRs that are assigned to you, in a watched repository or that you follow. **Any role** covers all three. PRs you follow are usually observed, so choose **Observer** or **Any role** for events that come from followed PRs, such as **Checks passed**, **Checks failed** or **Pull request source updated** on PRs you neither wrote nor review.
+- **Repositories**: repository names, separated by commas. Use `owner/repository` for GitHub and the full project path, such as `group/subgroup/project`, for GitLab. Both ignore case. Azure DevOps names must match exactly. Leave blank for all repositories.
+- **Role**: your role on the pull request. **Author or reviewer** is the default. **Observer** includes GitHub PRs you follow or watch and GitLab MRs you follow or are assigned to when you are neither the author nor a reviewer. **Any role** covers all three. For events on followed PRs/MRs you neither authored nor review, select **Observer** or **Any role**.
 - **Target branches**: exact destination branch names, separated by commas, such as `main, release`. A `refs/heads/` prefix is optional. Wildcards are not supported.
 
-For GitHub issues, see [GitHub issue triggers](#github-issue-triggers). One trigger watches either pull request events or issue events, not both.
+Each trigger watches either pull request events or issue events. [GitHub and GitLab issue triggers](#github-and-gitlab-issue-triggers)
 
 Event availability has these limits:
 
-| Event                           | Limit                                                                                                                                                                                                                                                     |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Pull request added**          | Azure DevOps detects reviewer PRs only. GitHub detects PRs where you are a reviewer, that are assigned to you, or are in a watched repository (not authored by you).                                                                                      |
-| **Pull request comment**        | Your own comments are excluded. GitLab system notes are excluded too.                                                                                                                                                                                     |
-| **Pull request source updated** | GitHub detects PRs you review and PRs you follow. GitLab detects merge requests you did not author.                                                                                                                                                       |
-| **Merge status changed**        | Azure DevOps and GitLab only, for authors.                                                                                                                                                                                                                |
-| **Checks failed**               | GitHub, for your own PRs and PRs you follow; GitLab, for authors.                                                                                                                                                                                         |
-| **Checks passed**               | GitHub only, for PRs you follow, when their overall result becomes passing after being pending or failing on the same commit. The first result after a new push is only recorded. It reports the aggregate result; **Check finished** reports each check. |
-| **Check finished**              | Fires when a check is seen finishing, and also for a check seen for the first time already finished (it started and ended between two polls). See below for the first sighting of a PR.                                                                   |
+| Event                           | Limit                                                                                                                                                                                                                                                      |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pull request added**          | Azure DevOps detects review requests. GitHub also detects assignments and watched repositories. GitLab detects review requests and assignments.                                                                                                            |
+| **Pull request comment**        | Your own comments are excluded. GitLab system notes are excluded too.                                                                                                                                                                                      |
+| **Pull request source updated** | GitHub detects PRs you review or follow. GitLab uses the pusher when it is known and skips your own pushes. When GitLab omits the pusher, it only reports changes to MRs authored by someone else.                                                         |
+| **Merge status changed**        | Azure DevOps and GitLab only, for authors.                                                                                                                                                                                                                 |
+| **Checks failed**               | GitHub, for your own PRs and PRs you follow; GitLab, for authors and MRs you follow.                                                                                                                                                                       |
+| **Checks passed**               | Covers GitHub PRs you follow and GitLab MRs the integration observes. The overall result must change from pending or failing to passing on the same commit. The first complete result sets the baseline. **Check finished** reports each check separately. |
+| **Check finished**              | Fires when a check is seen finishing, and also for a check seen for the first time already finished (it started and ended between two polls). See below for the first sighting of a PR.                                                                    |
 
 The first time a pull request is seen after strIDEterm starts, or the first time it appears at all, only records its current checks as a baseline and fires nothing; this stops a restart from replaying results that already exist. Changes to checks while strIDEterm is closed cannot be recovered. Checking a large number of PRs can take multiple polls. Other available PR events include becoming ready, review vote changes, merging and closing. Merged and closed events cover observed PRs as well.
 
 For Jira, choose a **Saved Jira query** or **Any watched query**, then select issues being added to, removed from or changed within the query's results. **Jira issue changed** does not identify which field changed.
 
-**Maximum runs per hour** limits event-triggered starts for this automation. Events exceeding the limit are skipped. **Subject cooldown** is measured from the previous run's start for the same PR, GitHub issue or Jira issue (a Jira issue is identified together with its connection); zero removes this additional cooldown. Events for that subject are still suppressed during its run and for one polling interval afterward. This prevents loops but can also suppress someone else's change during that window.
+**Maximum runs per hour** limits event-triggered starts for this automation. Events exceeding the limit are skipped. **Subject cooldown** is measured from the previous run's start for the same review or issue. GitLab merge requests, GitLab issues and Jira issues are tracked per connection. Zero removes this additional cooldown. Events for that subject are still suppressed during its run and for one polling interval afterward.
 
 Events for the same PR or issue can be grouped while pending. Up to 20 distinct subjects can wait per automation; events for additional subjects are skipped when the queue is full.
 
-### GitHub issue triggers
+### GitHub and GitLab issue triggers
 
-An issue trigger starts a run when something happens to an issue in a GitHub repository. Choose **GitHub** as the source and select kinds under **Issues**:
+Choose **GitHub** or **GitLab** as the source and select events under **Issues**.
 
 | Event              | Fires when                                                              | Extra fields in `issue` |
 | ------------------ | ----------------------------------------------------------------------- | ----------------------- |
@@ -93,20 +93,20 @@ An issue trigger starts a run when something happens to an issue in a GitHub rep
 Filters:
 
 - **Connection**: optional. Without it, every enabled connection of the automation's profile that is allowed to see the repository is read, and the same activity found through two connections starts one run. Choose a connection to read each repository once.
-- **Repositories**: required, as `owner/repository`, not case-sensitive. Only these repositories are polled, so an issue trigger costs nothing for repositories it does not name. Connection owner and repository filters still apply.
+- **Repositories**: required. Use `owner/repository` for GitHub or the full path, such as `group/subgroup/project`, for GitLab. Both ignore case. Only the listed repositories and projects are polled, subject to the connection's filters.
 - **Labels**: optional, any of. For **Issue labelled** it matches the label that was added. For every other issue event it matches the issue's current labels. Not case-sensitive.
 
 Role and target-branch filters do not apply to issues. Pull request events and issue events cannot share one trigger.
 
 Each issue counts as one subject, so the cooldown and the quiet period after a run apply per issue. Your own actions count like anyone else's: an agent that comments on the issue it was started for does not start another run during its run and shortly after it, but a later comment does. Several events for the same issue, such as an issue opened with labels, arrive in one run.
 
-**How often and how much.** Only the repositories named in enabled issue triggers are checked, at the connection's polling interval, so a trigger costs nothing for other repositories. After a GitHub rate limit or an error, the repository is checked again later, up to every 15 minutes. In an extremely busy repository, some activity between two checks can be missed.
+**How often and how much.** Only the repositories and projects named in enabled triggers are checked, at the connection's polling interval. The next check is delayed after a rate limit or an error, up to 15 minutes. GitLab reads project activity for comments, resource events for labels and state, and issue system notes for assignments. Polling reads a bounded number of pages, so unusually busy projects can have gaps.
 
 **First start and restarts.** When you enable an issue trigger, or a repository is checked for the first time, existing issues fire nothing; strIDEterm only notes where it starts. Activity that happens while strIDEterm is closed is delivered after the next start, within the automation's run limits and queue. If you remove the last trigger for a repository and add one later, it starts afresh.
 
-Issue events keep the time GitHub reports, so an automation ignores activity from before it was enabled, and activity found after downtime keeps its real time.
+Issue events keep the time the provider reports. An automation ignores activity from before it was enabled, and activity found after downtime keeps its original time.
 
-**Event data.** `EVENT.json` carries only metadata: `issue.host`, `repositoryName`, `number`, `title`, `webUrl`, `labels`, `state`, and the `actor`, added `label` or `assignee` when known. The issue text and comments are not included; to let the agent read them, enable **GitHub tools (read and write)** for the automation (see [GitHub tools in automations](#github-tools-in-automations)).
+**Event data.** The `issue` object in `EVENT.json` carries the host, repository or project path, number, title, URL, labels and state, plus the actor, added label or assignee when known. To let the agent read the description and discussion, enable the matching provider's tools. A GitLab agent can use `gitlab_get_issue`, passing the project path as `project` and the issue number as `iid`. GitLab events can include metadata from confidential issues visible to the connection account. Limit such triggers to workspaces and agents allowed to see that metadata. [GitHub tools in automations](#github-tools-in-automations) · [GitLab tools in automations](#gitlab-tools-in-automations)
 
 #### Example: a software factory
 
@@ -122,7 +122,7 @@ Projects decide their own rules (which issues qualify, which repository receives
 Check these in order:
 
 1. **Enabled and not paused.** The automation must be enabled, global pause off and strIDEterm running. The dashboard shows **Paused** or **Disabled** under **Next run**.
-2. **Role.** Pull request triggers default to **Author or reviewer**. **Checks passed**, and events from PRs you only follow, need **Observer** or **Any role**; the dialog shows a hint when the selection cannot fire.
+2. **Role.** Pull request triggers default to **Author or reviewer**. For a PR or MR you only follow, choose **Observer** or **Any role**. For GitLab **Checks passed** events, choose the role you have on the merge request.
 3. **Issue polling.** The dashboard's **Issue polling** section says what is wrong:
    - _No enabled GitHub connection in this profile can read the repository_: the connection's owner or repository filters exclude it, the connection is disabled, or the chosen connection was removed. The dialog warns about this while you edit.
    - _Issue polling is failing_: the connection cannot see the repository (a private repository needs a token with access to it), the token was rejected or is not authorized for the organization's single sign-on, or GitHub's rate limit was reached. The dashboard shows when it will try again.
@@ -134,6 +134,10 @@ Check these in order:
 
 If the parent workspace has **Allow GitHub MCP for agents** on, the automation dialog offers **GitHub tools (read and write)**. It is off for a new automation until you tick it, and only the desktop app can turn it on. The agent can then read and change GitHub without anyone watching, with the account of the profile's GitHub connections; see [GitHub tools for agents](github-pr-review.md#github-tools-for-agents) for what it can do.
 
+### GitLab tools in automations
+
+Enable **Allow GitLab MCP for agents (read and write)** in the parent workspace. In the automation dialog, explicitly select **GitLab tools (read and write)**. Both permissions are enabled on the desktop. For example, an automation triggered by **Checks passed** can read the MR named in `EVENT.json` and post a summary using the workspace profile's GitLab account. The automation agent can write without confirmation. Turning the parent permission off also revokes access for its automations and their Worker and Judge agents. [GitLab tool permissions](gitlab-mr-review.md#gitlab-tools-for-agents)
+
 When such an agent starts development on an issue, the agent in the new workspace runs on its own until it finishes, with the permissions of its tab template. strIDEterm never trusts the new folder for it and never answers prompts on its behalf.
 
 ### Use event data in a prompt
@@ -142,7 +146,7 @@ The **Event data** panel shows an illustrative `EVENT.json` example for the sele
 
 Event-triggered runs receive an `EVENT.json` file containing an array of the events grouped into the run. Its path is supplied with the prompt. **Run now**, **Save & test** and scheduled runs have no incoming event data and do not create this file.
 
-PR events include identifiers, repository, number, title, URL, head commit, role (`author`, `reviewer` or `observer`), draft status and target branch when available. GitHub issue events carry the `issue` object described in [GitHub issue triggers](#github-issue-triggers). Jira events include the issue key, issue ID and saved query ID. **Check finished** includes the check's name and result; **Checks failed** identifies the PR without individual check results. Comment bodies, issue descriptions, diffs and credentials are not included. Ask the agent to retrieve further details using its available tools.
+PR events include identifiers, repository, number, title, URL, head commit, role (`author`, `reviewer` or `observer`), draft status and target branch when available. Jira events include the issue key, issue ID and saved query ID. **Check finished** includes the check's name and result. **Checks failed** identifies the PR. Ask the agent to retrieve comment bodies, issue descriptions or diffs using its available tools. [GitHub and GitLab issue data](#github-and-gitlab-issue-triggers)
 
 Prompts are literal text: `{{pr.title}}`, `$EVENT` and similar tokens are not substituted. For example:
 

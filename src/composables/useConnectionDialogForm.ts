@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { userFacingMessage } from "../lib/error-message.js";
 import { pickPath } from "../lib/pick-path.js";
 
 /**
@@ -39,7 +40,7 @@ export function useConnectionDialogForm<TPayload, TVerification>(options: {
     try {
       verification.value = (await options.verify(options.buildPayload())) ?? null;
     } catch (err) {
-      errorMessage.value = (err as Error)?.message || `${options.providerLabel} connection test failed.`;
+      errorMessage.value = userFacingMessage(err) || `${options.providerLabel} connection test failed.`;
     } finally {
       busy.value = false;
     }
@@ -51,7 +52,7 @@ export function useConnectionDialogForm<TPayload, TVerification>(options: {
     try {
       await options.onSave(options.buildPayload());
     } catch (err) {
-      errorMessage.value = (err as Error)?.message || `Saving ${options.providerLabel} connection failed.`;
+      errorMessage.value = userFacingMessage(err) || `Saving ${options.providerLabel} connection failed.`;
       busy.value = false;
     }
   }

@@ -60,7 +60,7 @@
     </div>
 
     <teleport to="body">
-      <div v-if="confirmRemove" class="dialog-overlay" @click.self="confirmRemove = false">
+      <div v-if="confirmRemove" class="dialog-overlay">
         <ConfirmDialog
           title="Remove volume?"
           :message="`Remove volume ${tab.label}? Volume contents will be permanently deleted. ${usedByCount > 0 ? `Currently in use by ${usedByCount} container(s) — will be force-removed.` : ''}`"

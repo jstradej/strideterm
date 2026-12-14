@@ -83,12 +83,22 @@ import { automationPollIntervalMs } from "./automations/automation-poll-interval
 import {
   GitHubIssueCursorStore,
   GitHubIssuePoller,
-  type GitHubIssuePollHealth,
-  githubIssuePollingProblems,
+  type RepositoryIssuePollHealth,
+  repositoryIssuePollingProblems,
+  IssueCursorStore,
   planGitHubIssuePolling,
+  RepositoryIssuePoller,
 } from "./automations/github-issue-poller.js";
+import {
+  gitLabIssueCursorSchema,
+  gitLabIssuePollFailure,
+  gitLabIssuePollScope,
+  planGitLabIssuePolling,
+  type GitLabIssueCursor,
+  type GitLabIssuePollTarget,
+} from "./automations/gitlab-issue-polling.js";
 import { automationPrTerminalEvent, type AutomationPrReference } from "./automations/automation-pr-closure.js";
-import type { AutomationEvent } from "../shared/automation-events.js";
+import { isRepositoryIssueEventKind, type AutomationEvent } from "../shared/automation-events.js";
 import * as fm from "./file-manager.js";
 import { prepareSystemSshProbe, SessionManager, type SshTestPtySpawn } from "./session-manager.js";
 import { TerminalReplayStore } from "./terminal-replay-buffer.js";
@@ -344,6 +354,7 @@ import {
   type GitHubDevelopmentFinish,
   type GitHubMcpConnection,
 } from "./internal-mcp/github-mcp-api.js";
+import { createGitLabInternalMcpApi } from "./internal-mcp/gitlab-mcp-api.js";
 import { normalizeJiraAgentAttachmentLimits } from "../shared/jira-agent-attachments.js";
 import type { CredentialStore } from "./shared/credential-store.js";
 import { createGitHandlers } from "./runtime-git-handlers.js";
@@ -373,6 +384,7 @@ import {
   INTERNAL_MCP_CAPABILITY_ENV,
   INTERNAL_MCP_JIRA_ENABLED_ENV,
   INTERNAL_MCP_GITHUB_ENABLED_ENV,
+  INTERNAL_MCP_GITLAB_ENABLED_ENV,
   OPERATION_KIND_GITHUB_MCP_DEVELOPMENT,
   INTERNAL_MCP_TASKS_ENABLED_ENV,
   INTERNAL_MCP_URL_ENV,
@@ -1580,7 +1592,8 @@ export async function createRuntime({
         !pendingReview &&
         ((workspace?.internalMcpEnabled === true && internalMcpWorkspaceSupported(workspace)) ||
           (workspace?.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
-          (workspace?.githubMcpEnabled === true && githubMcpWorkspaceSupported(workspace))) &&
+          (workspace?.githubMcpEnabled === true && githubMcpWorkspaceSupported(workspace)) ||
+          (workspace?.gitlabMcpEnabled === true && jiraMcpWorkspaceSupported(workspace))) &&
         !panelState.launch &&
         getInternalMcpEligibility(panelState.command).supported
       ) {
@@ -1594,6 +1607,7 @@ export async function createRuntime({
           tasksEnabled: workspace.internalMcpEnabled === true,
           jiraEnabled: workspace.jiraMcpEnabled === true,
           githubEnabled: workspace.githubMcpEnabled === true,
+          gitlabEnabled: workspace.gitlabMcpEnabled === true,
         });
         internalMcpEnv = {
           [INTERNAL_MCP_URL_ENV]: grant.url,
@@ -1601,6 +1615,7 @@ export async function createRuntime({
           [INTERNAL_MCP_TASKS_ENABLED_ENV]: workspace.internalMcpEnabled === true ? "1" : "0",
           [INTERNAL_MCP_JIRA_ENABLED_ENV]: workspace.jiraMcpEnabled === true ? "1" : "0",
           [INTERNAL_MCP_GITHUB_ENABLED_ENV]: workspace.githubMcpEnabled === true ? "1" : "0",
+          [INTERNAL_MCP_GITLAB_ENABLED_ENV]: workspace.gitlabMcpEnabled === true ? "1" : "0",
         };
       }
       reviewGitBroker?.revokeSession(sessionId);
@@ -1830,7 +1845,12 @@ export async function createRuntime({
       if (workspace.kind !== "automation" || !definition?.enabled || trigger?.type !== "event") return false;
       if (
         trigger.source !== source ||
-        !trigger.kinds.some((kind) => kind === "pr-checks-failed" || kind === "pr-check-finished")
+        !trigger.kinds.some(
+          (kind) =>
+            kind === "pr-checks-failed" ||
+            kind === "pr-check-finished" ||
+            (source === "gitlab" && kind === "pr-checks-passed"),
+        )
       )
         return false;
       if ((workspace.profileId || "default") !== summary.profileId) return false;
@@ -3036,11 +3056,11 @@ export async function createRuntime({
         const workspaces = (appState.workspaces ?? []).filter(
           (workspace) => workspace.kind !== "group" && (workspace.profileId || "default") === profileId,
         );
-        // Rows are shared by every device of the profile, so no device feature can be named here: a GitLab review row
-        // carries no `reviewProvider` on this channel (projection default; the command catalog gates per device).
-        return projectMobileWorkspaces(workspaces, payload as Parameters<typeof projectMobileWorkspaces>[1]) as Array<
-          Record<string, unknown> & { id: string }
-        >;
+        // The system catalog treats reviewProvider as an optional display string. Older phones still
+        // render the row and omit the review label for values they do not recognize.
+        return projectMobileWorkspaces(workspaces, payload as Parameters<typeof projectMobileWorkspaces>[1], {
+          supportsGitLabProvider: true,
+        });
       },
       subscribe: (listener) => systemPayloadSource.subscribe(listener),
     },
@@ -5392,7 +5412,8 @@ export async function createRuntime({
   const sidebarNotesRevisionBase = Date.now();
   let installationNoteRevision = sidebarNotesRevisionBase;
 
-  let githubIssuePollHealth: () => GitHubIssuePollHealth[] = () => [];
+  let githubIssuePollHealth: () => RepositoryIssuePollHealth[] = () => [];
+  let gitlabIssuePollHealth: () => RepositoryIssuePollHealth[] = () => [];
   let jiraWorkspaceViewsSnapshot: () => JiraWorkspaceViewsSnapshot = () => ({});
   let automationsSnapshot: () => import("../shared/types/state.js").AutomationUiState = () => ({
     paused: getState().settings.automations.paused,
@@ -6038,16 +6059,24 @@ export async function createRuntime({
   };
   automationsSnapshot = () => {
     const state = getState();
-    const pollPlan = planGitHubIssuePolling(state);
-    const pollHealth = githubIssuePollHealth();
-    const issuePollingProblems = (workspace: (typeof state.workspaces)[number]) =>
-      githubIssuePollingProblems(workspace, pollPlan, pollHealth);
+    const githubIssuePlan = planGitHubIssuePolling(state);
+    const gitlabIssuePlan = planGitLabIssuePolling(state);
+    const issuePollingProblems = (workspace: (typeof state.workspaces)[number]) => {
+      const trigger = workspace.automation?.trigger;
+      if (trigger?.type !== "event" || !trigger.kinds.some(isRepositoryIssueEventKind)) return [];
+      if (trigger.source === "github")
+        return repositoryIssuePollingProblems(workspace, githubIssuePlan, githubIssuePollHealth());
+      if (trigger.source === "gitlab")
+        return repositoryIssuePollingProblems(workspace, gitlabIssuePlan, gitlabIssuePollHealth());
+      return [];
+    };
     const byWorkspaceId: Record<string, unknown> = {};
     const recentRuns: Array<Record<string, unknown>> = [];
     const cutoff = Date.now() - 24 * 60 * 60_000;
     for (const workspace of state.workspaces) {
       if (workspace.kind !== "automation" || !workspace.automation) continue;
       const journal = automationJournal.peek(workspace.id);
+      const pollingProblems = workspace.automation.enabled ? issuePollingProblems(workspace) : [];
       const runs = journal?.runs || [];
       const currentRun =
         [...runs].reverse().find((run) => ["starting", "running", "awaiting-user"].includes(run.state)) || null;
@@ -6064,9 +6093,7 @@ export async function createRuntime({
             eventCount: item.events.length,
           })) || [],
         lastRun: lastRun ? automationRunSummary(lastRun) : null,
-        ...(workspace.automation.enabled && issuePollingProblems(workspace).length
-          ? { issuePolling: issuePollingProblems(workspace) }
-          : {}),
+        ...(pollingProblems.length ? { issuePolling: pollingProblems } : {}),
       };
       for (const run of runs) {
         if (!run.finishedAt || run.state === "skipped" || Date.parse(run.finishedAt) < cutoff) continue;
@@ -6365,6 +6392,7 @@ export async function createRuntime({
               swapTaskAgent(task, "judge", judge);
               task.jiraMcpEnabled = parent.jiraMcpEnabled === true;
               task.githubMcpEnabled = parent.githubMcpEnabled === true;
+              task.gitlabMcpEnabled = parent.gitlabMcpEnabled === true;
               task.sandboxEnabled = true;
               task.sandboxHostCommands = cloneSandboxHostCommands(parent.sandboxHostCommands);
             });
@@ -6393,6 +6421,7 @@ export async function createRuntime({
             reservedIds,
             jiraMcpEnabled: workspace.jiraMcpEnabled === true,
             githubMcpEnabled: workspace.githubMcpEnabled === true,
+            gitlabMcpEnabled: workspace.gitlabMcpEnabled === true,
             automationParent: {
               id: workspaceId,
               profileId: workspace.profileId || "default",
@@ -6671,6 +6700,56 @@ export async function createRuntime({
     info: (message, meta) => log.info(message, meta),
   });
   githubIssuePollHealth = () => githubIssuePoller.health();
+  const gitlabIssuePoller = new RepositoryIssuePoller<GitLabIssueCursor, GitLabIssuePollTarget>({
+    provider: "GitLab",
+    targets: () => planGitLabIssuePolling(getState()).targets,
+    unreachable: () => planGitLabIssuePolling(getState()).unreachable,
+    onHealthChange: () => broadcastState(),
+    resolve: (target) => {
+      const settings = getState().settings.integrations.gitlab;
+      const lookup = () =>
+        getState().settings.integrations.gitlab.connections.find(
+          (item) =>
+            item.id === target.connectionId &&
+            (item.profileId || "default") === target.profileId &&
+            item.enabled !== false &&
+            gitLabIssuePollScope(item) === target.scope,
+        );
+      const connection = lookup();
+      if (!connection) return null;
+      const token = credentialStore.getSecret(connection.tokenRef || "");
+      if (!token) throw new Error("PAT is missing.");
+      return {
+        intervalMs: computeMinPollSeconds([connection], settings.defaultPollSeconds) * 1000,
+        read: (cursor, now) => gitlab.pollIssueActivity(connection, token, target, cursor, now),
+        isCurrent: () => {
+          const current = lookup();
+          return Boolean(
+            current &&
+            credentialStore.getSecret(current.tokenRef || "") === token &&
+            planGitLabIssuePolling(getState()).targets.some(
+              (item) =>
+                item.profileId === target.profileId &&
+                item.connectionId === target.connectionId &&
+                item.scope === target.scope &&
+                item.repositoryName.toLowerCase() === target.repositoryName.toLowerCase(),
+            ),
+          );
+        },
+      };
+    },
+    cursors: new IssueCursorStore(
+      path.join(userDataPath, "gitlab-issue-cursors.json"),
+      (message) => log.warn(message),
+      gitLabIssueCursorSchema,
+      "GitLab",
+    ),
+    publish: (event) => automationEventBus.publish(event),
+    failure: gitLabIssuePollFailure,
+    warn: (message, meta) => log.warn(message, meta),
+    info: (message, meta) => log.info(message, meta),
+  });
+  gitlabIssuePollHealth = () => gitlabIssuePoller.health();
   deliverAutomationClosure = async (event) => {
     await Promise.all(
       getState()
@@ -9731,6 +9810,11 @@ export async function createRuntime({
       service: taskService,
       jira: jiraMcpApi,
       github: githubMcpApi,
+      gitlab: createGitLabInternalMcpApi({
+        manager: gitlab,
+        connections: () => (getGitLabSettings().enabled ? getGitLabConnections() : []),
+        onWrite: (metadata) => log.info("gitlab mcp write", metadata),
+      }),
       automation: createAutomationMcpApi({
         getState,
         snapshot: () => automationsSnapshot(),
@@ -9757,6 +9841,8 @@ export async function createRuntime({
         },
         create: async (grant, input, assertCurrent) => {
           assertCurrent();
+          if (input.gitlabMcpEnabled === true && !grant.gitlabEnabled)
+            throw new Error("GitLab tools are not enabled for this session.");
           const actor = automationActorForGrant(grant);
           if (input.checkout?.mode === "worktree") {
             return returnObj.createAutomation({ ...input, parentWorkspaceId: grant.workspaceId }, undefined, {
@@ -9788,6 +9874,7 @@ export async function createRuntime({
                 {
                   jiraMcpEnabled: input.jiraMcpEnabled,
                   githubMcpEnabled: input.githubMcpEnabled,
+                  gitlabMcpEnabled: input.gitlabMcpEnabled,
                   sshMcpEnabled: input.sshMcpEnabled,
                 },
                 { workspaceId: reservedId, cwd: parentCwd, parentCwd, profileId: grant.profileId },
@@ -9825,6 +9912,8 @@ export async function createRuntime({
           await automationRunner!.stop(input.workspaceId, input.runId, assertCurrent);
         },
         update: async (grant, input, assertCurrent) => {
+          if (input.gitlabMcpEnabled === true && !grant.gitlabEnabled)
+            throw new Error("GitLab tools are not enabled for this session.");
           await automationDefinitionsFor(undefined, grant.profileId, grant.workspaceId, assertCurrent).update(
             input.workspaceId,
             input.expectedUpdatedAt,
@@ -9835,6 +9924,7 @@ export async function createRuntime({
               isolated: input.isolated,
               jiraMcpEnabled: input.jiraMcpEnabled,
               githubMcpEnabled: input.githubMcpEnabled,
+              gitlabMcpEnabled: input.gitlabMcpEnabled,
               sshMcpEnabled: input.sshMcpEnabled,
             },
           );
@@ -9892,10 +9982,14 @@ export async function createRuntime({
             (grant.jiraEnabled === true && workspace.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
             (grant.githubEnabled === true &&
               workspace.githubMcpEnabled === true &&
-              githubMcpWorkspaceSupported(workspace))) &&
+              githubMcpWorkspaceSupported(workspace)) ||
+            (grant.gitlabEnabled === true &&
+              workspace.gitlabMcpEnabled === true &&
+              jiraMcpWorkspaceSupported(workspace))) &&
           grant.tasksEnabled === (workspace.internalMcpEnabled === true) &&
           grant.jiraEnabled === (workspace.jiraMcpEnabled === true) &&
           (grant.githubEnabled === true) === (workspace.githubMcpEnabled === true) &&
+          (grant.gitlabEnabled === true) === (workspace.gitlabMcpEnabled === true) &&
           panel &&
           !panel.launch &&
           panel.command === grant.command &&
@@ -12809,6 +12903,7 @@ export async function createRuntime({
         isolated?: boolean;
         jiraMcpEnabled?: boolean;
         githubMcpEnabled?: boolean;
+        gitlabMcpEnabled?: boolean;
         sshMcpEnabled?: boolean;
         checkout?: { mode: "here" } | { mode: "worktree"; repository?: string; branch: string };
         idempotencyKey?: string;
@@ -12823,6 +12918,7 @@ export async function createRuntime({
       };
       // GitHub write access is switched on only at the desktop (or by an agent that has it itself).
       const githubOptIn = parseRemoteViewerId(windowId) ? false : input.githubMcpEnabled;
+      const gitlabOptIn = parseRemoteViewerId(windowId) ? false : input.gitlabMcpEnabled;
       if (input.checkout?.mode === "worktree") {
         if (internal) {
           internal.assertGrant();
@@ -12857,6 +12953,7 @@ export async function createRuntime({
         assertAutomationEventScope(state, profileId, definition.trigger);
         if (input.jiraMcpEnabled && !parent.jiraMcpEnabled) throw new Error("Parent has not enabled Jira tools");
         if (input.githubMcpEnabled && !parent.githubMcpEnabled) throw new Error("Parent has not enabled GitHub tools");
+        if (input.gitlabMcpEnabled && !parent.gitlabMcpEnabled) throw new Error("Parent has not enabled GitLab tools");
         if (input.sshMcpEnabled && !parent.sshMcpEnabled) throw new Error("Parent has not enabled SSH tools");
         if (
           state.workspaces.filter(
@@ -12926,6 +13023,7 @@ export async function createRuntime({
                   {
                     jiraMcpEnabled: input.jiraMcpEnabled,
                     githubMcpEnabled: githubOptIn,
+                    gitlabMcpEnabled: gitlabOptIn,
                     sshMcpEnabled: input.sshMcpEnabled,
                   },
                   { workspaceId: reservedWorkspaceId, cwd: worktree, parentCwd, profileId },
@@ -12965,6 +13063,7 @@ export async function createRuntime({
         {
           jiraMcpEnabled: input.jiraMcpEnabled,
           githubMcpEnabled: githubOptIn,
+          gitlabMcpEnabled: gitlabOptIn,
           sshMcpEnabled: input.sshMcpEnabled,
         },
       );
@@ -12979,6 +13078,7 @@ export async function createRuntime({
         definition: unknown;
         jiraMcpEnabled?: boolean;
         githubMcpEnabled?: boolean;
+        gitlabMcpEnabled?: boolean;
         sshMcpEnabled?: boolean;
       },
       windowId?: string,
@@ -12998,6 +13098,11 @@ export async function createRuntime({
               ? false
               : undefined
             : input.githubMcpEnabled,
+          gitlabMcpEnabled: parseRemoteViewerId(windowId)
+            ? input.gitlabMcpEnabled === false
+              ? false
+              : undefined
+            : input.gitlabMcpEnabled,
           sshMcpEnabled: input.sshMcpEnabled,
           name: input.name,
           isolated: input.isolated,
@@ -15400,6 +15505,10 @@ export async function createRuntime({
         // development actions: they drive resuming a workspace, the issue agent and the "Fixes #N" picker.
         delete normalized.githubWorkItems;
         if (storedWorkspace?.githubWorkItems) normalized.githubWorkItems = storedWorkspace.githubWorkItems;
+        // Only the verified GitLab issue start-development action may set this identity. Preserve it
+        // when a renderer saves the workspace or a quickfix is promoted into a review workspace.
+        delete normalized.gitlabIssueSource;
+        if (storedWorkspace?.gitlabIssueSource) normalized.gitlabIssueSource = storedWorkspace.gitlabIssueSource;
         if (normalized.quickfix) {
           const storedQuickfix = storedWorkspace?.quickfix;
           delete normalized.quickfix.hasGitHubIssueContext;
@@ -15408,6 +15517,7 @@ export async function createRuntime({
           if (storedQuickfix?.initialCommit) normalized.quickfix.initialCommit = true;
           normalized.quickfix.githubPullRequestSource = storedQuickfix?.githubPullRequestSource;
           normalized.quickfix.githubProjectDraftSource = storedQuickfix?.githubProjectDraftSource;
+          normalized.quickfix.gitlabIssueSource = storedQuickfix?.gitlabIssueSource;
         }
         if (storedKind && (storedKind === "group") !== (normalized.kind === "group")) {
           throw new Error("A workspace cannot be turned into a group or the other way round.");
@@ -15427,6 +15537,7 @@ export async function createRuntime({
             throw new Error("Automation changed while creating its task");
           normalized.jiraMcpEnabled = normalized.jiraMcpEnabled === true && parent.jiraMcpEnabled === true;
           normalized.githubMcpEnabled = normalized.githubMcpEnabled === true && parent.githubMcpEnabled === true;
+          normalized.gitlabMcpEnabled = normalized.gitlabMcpEnabled === true && parent.gitlabMcpEnabled === true;
           if (parent.sandboxEnabled && !normalized.sandboxEnabled) {
             normalized.sandboxEnabled = true;
             normalized.sandboxAllowedDomains = [...(parent.sandboxAllowedDomains || [])];
@@ -15448,6 +15559,7 @@ export async function createRuntime({
             normalized.cwd = storedAutomation.cwd;
             normalized.jiraMcpEnabled = storedAutomation.jiraMcpEnabled;
             normalized.githubMcpEnabled = storedAutomation.githubMcpEnabled;
+            normalized.gitlabMcpEnabled = storedAutomation.gitlabMcpEnabled;
             normalized.sshMcpEnabled = storedAutomation.sshMcpEnabled;
             normalized.internalMcpEnabled = false;
           } else {
@@ -15465,6 +15577,9 @@ export async function createRuntime({
           normalized.githubMcpEnabled =
             priorWorkspace?.githubMcpEnabled === true &&
             (workspace as { githubMcpEnabled?: unknown }).githubMcpEnabled !== false;
+          normalized.gitlabMcpEnabled =
+            priorWorkspace?.gitlabMcpEnabled === true &&
+            (workspace as { gitlabMcpEnabled?: unknown }).gitlabMcpEnabled !== false;
           // Isolation is turned on, and its allowlist widened, only at the machine that runs the agents.
           normalized.sandboxEnabled = priorWorkspace?.sandboxEnabled === true;
           normalized.sandboxAllowedDomains = [...(priorWorkspace?.sandboxAllowedDomains ?? [])];
@@ -15633,7 +15748,8 @@ export async function createRuntime({
           normalized.kind !== "automation" &&
           (normalized.jiraMcpEnabled !== true ||
             normalized.sshMcpEnabled !== true ||
-            normalized.githubMcpEnabled !== true)
+            normalized.githubMcpEnabled !== true ||
+            normalized.gitlabMcpEnabled !== true)
         ) {
           for (const child of draft.workspaces) {
             if (child.kind !== "automation" || child.automation?.parentWorkspaceId !== normalized.id) continue;
@@ -15641,6 +15757,12 @@ export async function createRuntime({
               child.githubMcpEnabled = false;
               for (const task of draft.workspaces) {
                 if (task.kind === "task" && task.task?.parentWorkspaceId === child.id) task.githubMcpEnabled = false;
+              }
+            }
+            if (normalized.gitlabMcpEnabled !== true) {
+              child.gitlabMcpEnabled = false;
+              for (const task of draft.workspaces) {
+                if (task.kind === "task" && task.task?.parentWorkspaceId === child.id) task.gitlabMcpEnabled = false;
               }
             }
             if (normalized.jiraMcpEnabled !== true) child.jiraMcpEnabled = false;
@@ -18177,6 +18299,7 @@ export async function createRuntime({
       unsubscribeSystemResume?.();
       automationScheduler.stop();
       githubIssuePoller.stop();
+      gitlabIssuePoller.stop();
       automationRunner?.dispose();
       reviewTrust.dispose();
       ++mobileReconfigureGeneration;
@@ -18477,5 +18600,6 @@ export async function createRuntime({
   }
   await automationScheduler.refresh(true).catch((error) => reportAutomationError("scheduler", error));
   githubIssuePoller.start();
+  gitlabIssuePoller.start();
   return returnObj;
 }

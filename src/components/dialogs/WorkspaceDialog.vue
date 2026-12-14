@@ -215,19 +215,26 @@
             >
           </span>
         </label>
-        <label v-if="showGithubMcpOption" class="internal-mcp-option" :title="GITHUB_MCP_TITLE">
-          <input
-            v-model="draft.githubMcpEnabled"
-            type="checkbox"
-            data-testid="github-mcp-checkbox"
-            :disabled="githubMcpLocked"
-          />
-          Allow GitHub MCP for agents (read and write)
-          <span class="internal-mcp-hint">
-            {{ GITHUB_MCP_HINT }}
-            {{ internalMcpLocked ? GITHUB_MCP_REMOTE_HINT : GITHUB_MCP_APPLY_HINT }}
-          </span>
-        </label>
+        <template v-if="showRepositoryMcpOptions">
+          <label
+            v-for="option in repositoryMcpOptions"
+            :key="option.flag"
+            class="internal-mcp-option"
+            :title="option.title"
+          >
+            <input
+              v-model="draft[option.flag]"
+              type="checkbox"
+              :data-testid="option.testId"
+              :disabled="internalMcpLocked && draft[option.flag] !== true"
+            />
+            {{ option.label }}
+            <span class="internal-mcp-hint">
+              {{ option.hint }}
+              {{ internalMcpLocked ? REPOSITORY_MCP_REMOTE_HINT : REPOSITORY_MCP_APPLY_HINT }}
+            </span>
+          </label>
+        </template>
 
         <WorkspaceSandboxSection
           v-if="isCreatingTask"
@@ -341,19 +348,26 @@
             <template v-else>Applies to agent sessions started after saving.</template>
           </span>
         </label>
-        <label v-if="showGithubMcpOption" class="internal-mcp-option" :title="GITHUB_MCP_TITLE">
-          <input
-            v-model="draft.githubMcpEnabled"
-            type="checkbox"
-            data-testid="github-mcp-checkbox"
-            :disabled="githubMcpLocked"
-          />
-          Allow GitHub MCP for agents (read and write)
-          <span class="internal-mcp-hint">
-            {{ GITHUB_MCP_HINT }}
-            {{ internalMcpLocked ? GITHUB_MCP_REMOTE_HINT : GITHUB_MCP_APPLY_HINT }}
-          </span>
-        </label>
+        <template v-if="showRepositoryMcpOptions">
+          <label
+            v-for="option in repositoryMcpOptions"
+            :key="option.flag"
+            class="internal-mcp-option"
+            :title="option.title"
+          >
+            <input
+              v-model="draft[option.flag]"
+              type="checkbox"
+              :data-testid="option.testId"
+              :disabled="internalMcpLocked && draft[option.flag] !== true"
+            />
+            {{ option.label }}
+            <span class="internal-mcp-hint">
+              {{ option.hint }}
+              {{ internalMcpLocked ? REPOSITORY_MCP_REMOTE_HINT : REPOSITORY_MCP_APPLY_HINT }}
+            </span>
+          </label>
+        </template>
         <WorkspaceSandboxSection
           v-if="showSandboxOption"
           v-model:enabled="draft.sandboxEnabled"
@@ -803,6 +817,7 @@ interface WorkspaceDraft {
   jiraMcpEnabled?: boolean;
   // GitHub read and write access for agents is another one.
   githubMcpEnabled?: boolean;
+  gitlabMcpEnabled?: boolean;
   // Agent isolation (workspace level, desktop-only to change). Its destination rules are not part of the draft:
   // they change through their own handlers, and a saved copy never writes them.
   sandboxEnabled?: boolean;
@@ -886,9 +901,11 @@ if (rawDraft.kind === "task") {
 if (rawDraft.kind === "docker" || isProviderInboxKind(rawDraft.kind)) {
   delete rawDraft.jiraMcpEnabled;
   delete rawDraft.githubMcpEnabled;
+  delete rawDraft.gitlabMcpEnabled;
 } else {
   rawDraft.jiraMcpEnabled = rawDraft.jiraMcpEnabled === true;
   rawDraft.githubMcpEnabled = rawDraft.githubMcpEnabled === true;
+  rawDraft.gitlabMcpEnabled = rawDraft.gitlabMcpEnabled === true;
 }
 delete rawDraft.sandboxAllowedDomains;
 delete rawDraft.sandboxBlockedDomains;
@@ -1007,20 +1024,29 @@ const isTask = computed(() => draft.kind === "task");
 const isCreatingTask = computed(() => isTask.value && props.creating);
 const showInternalMcpOption = computed(() => !isTask.value && !isDocker.value);
 const showSandboxOption = computed(() => !isTask.value && !isDocker.value);
-const GITHUB_MCP_TITLE =
-  "Agents in this workspace can read AND write GitHub through the strIDEterm MCP, with the account of this profile's GitHub connections, without asking you.";
-const GITHUB_MCP_HINT =
-  "Lets supported agents search and read issues, pull requests and workflow runs, and also create and edit issues, comment, open and merge pull requests, run workflows and start development in any repository the connection can reach, using the connection's account and without asking you first. Enable it only for work you trust the agent with.";
-const GITHUB_MCP_APPLY_HINT =
+const repositoryMcpOptions = [
+  {
+    flag: "githubMcpEnabled",
+    testId: "github-mcp-checkbox",
+    label: "Allow GitHub MCP for agents (read and write)",
+    title:
+      "Agents in this workspace can read AND write GitHub through the strIDEterm MCP, with the account of this profile's GitHub connections, without asking you.",
+    hint: "Lets supported agents search and read issues, pull requests and workflow runs, and also create and edit issues, comment, open and merge pull requests, run workflows and start development in any repository the connection can reach, using the connection's account and without asking you first. Enable it only for work you trust the agent with.",
+  },
+  {
+    flag: "gitlabMcpEnabled",
+    testId: "gitlab-mcp-checkbox",
+    label: "Allow GitLab MCP for agents (read and write)",
+    title: "Agents in this workspace can read and write GitLab with this profile's connections without asking you.",
+    hint: "Lets supported agents read merge requests, pipelines and job logs, create or merge requests, and retry or cancel jobs using this profile’s GitLab connections, without asking you first.",
+  },
+] as const;
+const REPOSITORY_MCP_APPLY_HINT =
   "Turning it on applies to agent tabs started after saving. Changing it disconnects strIDEterm tools in open agent tabs until they are restarted.";
-const GITHUB_MCP_REMOTE_HINT = "On a remote device you can turn this off, but only the desktop app can turn it on.";
+const REPOSITORY_MCP_REMOTE_HINT = "On a remote device you can turn this off, but only the desktop app can turn it on.";
 const showJiraMcpOption = computed(() => !isDocker.value && !isProviderInbox.value && !draft.quickfix);
-// Quick-fix workspaces are where github_start_development leaves the flag on, so they must show the way to turn it off.
-const showGithubMcpOption = computed(() => !isDocker.value && !isProviderInbox.value);
+const showRepositoryMcpOptions = computed(() => !isDocker.value && !isProviderInbox.value);
 const internalMcpLocked = computed(() => store.isRemoteTransport);
-// A remote client can only narrow access: it may switch GitHub MCP off while it is on, never on (the backend keeps
-// the stored value otherwise).
-const githubMcpLocked = computed(() => store.isRemoteTransport && draft.githubMcpEnabled !== true);
 const taskDescriptionLength = computed(() => (draft.task?.description || "").length);
 
 const submitting = ref(false);

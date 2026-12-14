@@ -1,4 +1,5 @@
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
+import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
 import {
   gitHubActionsCatalogSchema,
   gitHubActionsJobLogSchema,
@@ -258,9 +259,30 @@ import {
   gitlabReviewDecisionSchema,
   gitlabJobLogSchema,
   gitlabOpenByReferenceSchema,
+  gitlabMergeRequestFollowSchema,
+  gitlabMergeRequestLookupSchema,
+  gitlabMergeRequestSearchSchema,
   gitlabAuditLogQuerySchema,
   gitlabAuditLogStatsSchema,
   gitlabQuickFixListReposSchema,
+  gitLabProjectPipelinesListSchema,
+  gitLabProjectPipelineProjectsSchema,
+  gitLabProjectPipelineSchema,
+  gitLabProjectPipelineRefsSchema,
+  gitLabProjectJobLogSchema,
+  gitLabRunProjectPipelineSchema,
+  gitLabProjectPipelineActionSchema,
+  gitLabIssueProjectsSchema,
+  gitLabIssueAssigneesSchema,
+  gitLabIssueSearchSchema,
+  gitLabIssueRefSchema,
+  gitLabIssueCreateSchema,
+  gitLabIssueUpdateSchema,
+  gitLabIssueCommentSchema,
+  gitLabIssueStatusSchema,
+  gitLabIssueAttachmentUploadSchema,
+  gitLabIssueWorkspaceLinkSchema,
+  gitLabIssueWorkspaceUnlinkSchema,
   gitlabQuickFixListBranchesSchema,
   gitlabQuickFixCreateSchema,
   gitlabIdSchema,
@@ -1723,11 +1745,15 @@ export function registerIpc(
       });
     }),
   );
-  handle("azure:verify-connection", async (_event, connection) =>
-    withOperationPromise({ opId: "azure:verify-connection" }, () =>
-      runtime.verifyAzureConnection(validateIpc(azureConnectionSchema, connection, "azure:verify-connection")),
-    ),
-  );
+  handle("azure:verify-connection", async (event, connection) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "azure:verify-connection" }, () =>
+      runtime.verifyAzureConnection(
+        validateIpc(azureConnectionSchema, connection, "azure:verify-connection"),
+        windowId,
+      ),
+    );
+  });
   handle("azure:save-connection", async (event, connection) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ opId: "azure:save-connection" }, () =>
@@ -2216,11 +2242,15 @@ export function registerIpc(
   });
 
   // --- GitHub ---
-  handle("github:verify-connection", async (_event, connection) =>
-    withOperationPromise({ opId: "github:verify-connection" }, () =>
-      runtime.verifyGitHubConnection(validateIpc(githubConnectionSchema, connection, "github:verify-connection")),
-    ),
-  );
+  handle("github:verify-connection", async (event, connection) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "github:verify-connection" }, () =>
+      runtime.verifyGitHubConnection(
+        validateIpc(githubConnectionSchema, connection, "github:verify-connection"),
+        windowId,
+      ),
+    );
+  });
   handle("github:save-connection", async (event, connection) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ opId: "github:save-connection" }, () =>
@@ -2450,6 +2480,11 @@ export function registerIpc(
       runtime.getGitHubReviewHistory(input, windowId, signal),
     );
   });
+  handle("gitlab:review-history", async (event, payload) => {
+    const input = validateIpc(gitLabReviewHistorySchema, payload, "gitlab:review-history");
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    return runtime.getGitLabReviewHistory(input, windowId);
+  });
   handle("github:check-detail", async (event, payload) => {
     const input = validateIpc(githubCheckDetailSchema, payload, "github:check-detail");
     const windowId = getWindowIdByWebContentsId?.(event.sender.id);
@@ -2557,11 +2592,15 @@ export function registerIpc(
   });
 
   // --- GitLab ---
-  handle("gitlab:verify-connection", async (_event, connection) =>
-    withOperationPromise({ opId: "gitlab:verify-connection" }, () =>
-      runtime.verifyGitLabConnection(validateIpc(gitlabConnectionSchema, connection, "gitlab:verify-connection")),
-    ),
-  );
+  handle("gitlab:verify-connection", async (event, connection) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:verify-connection" }, () =>
+      runtime.verifyGitLabConnection(
+        validateIpc(gitlabConnectionSchema, connection, "gitlab:verify-connection"),
+        windowId,
+      ),
+    );
+  });
   handle("gitlab:save-connection", async (event, connection) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ opId: "gitlab:save-connection" }, () =>
@@ -2610,6 +2649,24 @@ export function registerIpc(
       ),
     );
   });
+  handle("gitlab:pull-request:follow", async (event, payload) =>
+    runtime.setGitLabMergeRequestFollow(
+      validateIpc(gitlabMergeRequestFollowSchema, payload, "gitlab:pull-request:follow"),
+      getWindowIdByWebContentsId?.(event.sender.id),
+    ),
+  );
+  handle("gitlab:pull-request:search", async (event, payload) =>
+    runtime.searchGitLabMergeRequests(
+      validateIpc(gitlabMergeRequestSearchSchema, payload, "gitlab:pull-request:search"),
+      getWindowIdByWebContentsId?.(event.sender.id),
+    ),
+  );
+  handle("gitlab:pull-request:lookup", async (event, payload) =>
+    runtime.lookupGitLabMergeRequest(
+      validateIpc(gitlabMergeRequestLookupSchema, payload, "gitlab:pull-request:lookup"),
+      getWindowIdByWebContentsId?.(event.sender.id),
+    ),
+  );
   handle("gitlab:pull-request:comment", async (event, payload) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ opId: "gitlab:pull-request:comment" }, () =>
@@ -2655,6 +2712,143 @@ export function registerIpc(
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ opId: "gitlab:job-log" }, () =>
       runtime.readGitLabJobLog(validateIpc(gitlabJobLogSchema, payload, "gitlab:job-log"), windowId),
+    );
+  });
+  handle("gitlab:project-pipelines:list", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:list" }, () =>
+      runtime.listGitLabProjectPipelines(
+        validateIpc(gitLabProjectPipelinesListSchema, payload, "gitlab:project-pipelines:list"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:project-pipelines:projects", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:projects" }, () =>
+      runtime.listGitLabProjectPipelineProjects(
+        validateIpc(gitLabProjectPipelineProjectsSchema, payload, "gitlab:project-pipelines:projects"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:project-pipelines:detail", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:detail" }, () =>
+      runtime.getGitLabProjectPipeline(
+        validateIpc(gitLabProjectPipelineSchema, payload, "gitlab:project-pipelines:detail"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:project-pipelines:refs", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:refs" }, () =>
+      runtime.listGitLabProjectPipelineRefs(
+        validateIpc(gitLabProjectPipelineRefsSchema, payload, "gitlab:project-pipelines:refs"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:project-pipelines:job-log", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:job-log" }, () =>
+      runtime.readGitLabProjectJobLog(
+        validateIpc(gitLabProjectJobLogSchema, payload, "gitlab:project-pipelines:job-log"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:project-pipelines:run", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:run" }, () =>
+      runtime.runGitLabProjectPipeline(
+        validateIpc(gitLabRunProjectPipelineSchema, payload, "gitlab:project-pipelines:run"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:project-pipelines:retry", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:retry" }, () =>
+      runtime.retryGitLabProjectPipeline(
+        validateIpc(gitLabProjectPipelineActionSchema, payload, "gitlab:project-pipelines:retry"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:project-pipelines:cancel", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: "gitlab:project-pipelines:cancel" }, () =>
+      runtime.cancelGitLabProjectPipeline(
+        validateIpc(gitLabProjectPipelineActionSchema, payload, "gitlab:project-pipelines:cancel"),
+        windowId,
+      ),
+    );
+  });
+  handle("gitlab:list-issue-projects", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.listGitLabIssueProjects(
+      validateIpc(gitLabIssueProjectsSchema, payload, "gitlab:list-issue-projects"),
+      windowId,
+    );
+  });
+  handle("gitlab:list-issue-assignees", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.listGitLabIssueAssignees(
+      validateIpc(gitLabIssueAssigneesSchema, payload, "gitlab:list-issue-assignees"),
+      windowId,
+    );
+  });
+  handle("gitlab:search-issues", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.searchGitLabIssues(validateIpc(gitLabIssueSearchSchema, payload, "gitlab:search-issues"), windowId);
+  });
+  handle("gitlab:get-issue-detail", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.getGitLabIssueDetail(
+      validateIpc(gitLabIssueRefSchema, payload, "gitlab:get-issue-detail"),
+      windowId,
+    );
+  });
+  handle("gitlab:create-issue", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.createGitLabIssue(validateIpc(gitLabIssueCreateSchema, payload, "gitlab:create-issue"), windowId);
+  });
+  handle("gitlab:update-issue", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.updateGitLabIssue(validateIpc(gitLabIssueUpdateSchema, payload, "gitlab:update-issue"), windowId);
+  });
+  handle("gitlab:comment-issue", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.commentGitLabIssue(validateIpc(gitLabIssueCommentSchema, payload, "gitlab:comment-issue"), windowId);
+  });
+  handle("gitlab:upload-issue-attachment", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.uploadGitLabIssueAttachment(
+      validateIpc(gitLabIssueAttachmentUploadSchema, payload, "gitlab:upload-issue-attachment"),
+      windowId,
+    );
+  });
+  handle("gitlab:set-issue-status", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.setGitLabIssueStatus(
+      validateIpc(gitLabIssueStatusSchema, payload, "gitlab:set-issue-status"),
+      windowId,
+    );
+  });
+  handle("gitlab:issue-link-workspace", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.linkGitLabIssueToWorkspace(
+      validateIpc(gitLabIssueWorkspaceLinkSchema, payload, "gitlab:issue-link-workspace"),
+      windowId,
+    );
+  });
+  handle("gitlab:issue-unlink-workspace", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return runtime.unlinkGitLabIssueFromWorkspace(
+      validateIpc(gitLabIssueWorkspaceUnlinkSchema, payload, "gitlab:issue-unlink-workspace"),
+      windowId,
     );
   });
   handle("gitlab:list-remote-branches", async (event, payload) => {
@@ -4314,6 +4508,7 @@ export function registerIpc(
         revisionRef: p.revisionRef || "",
         baseRef: p.baseRef || "",
         targetRef: p.targetRef || "",
+        basePath: p.basePath,
       });
     }),
   );

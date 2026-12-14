@@ -3,13 +3,23 @@
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ providerLabel }}</p>
-        <h2>{{ gitHubIssue || gitHubPullRequest || gitHubProjectDraft ? "Start development" : "New Branch" }}</h2>
+        <h2>
+          {{
+            gitHubIssue || gitLabIssue || gitHubPullRequest || gitHubProjectDraft ? "Start development" : "New Branch"
+          }}
+        </h2>
         <template v-if="gitHubIssue">
           <p class="qf-source">
             <strong>{{ gitHubIssue.summary }}</strong>
             <span
               >Issue {{ gitHubIssue.ref.repository }}#{{ gitHubIssue.ref.number }} · {{ gitHubIssue.ref.origin }}</span
             >
+          </p>
+        </template>
+        <template v-else-if="gitLabIssue">
+          <p class="qf-source">
+            <strong>{{ gitLabIssue.title }}</strong>
+            <span>GitLab issue {{ gitLabIssue.project }}#{{ gitLabIssue.iid }} · {{ gitLabIssue.webUrl }}</span>
           </p>
         </template>
         <template v-else-if="gitHubPullRequest">
@@ -43,7 +53,7 @@
       <div v-if="linkedWorkspaces.length" class="form" style="margin-bottom: 12px">
         <p class="eyebrow">
           {{
-            gitHubIssue
+            gitHubIssue || gitLabIssue
               ? "Workspaces linked to this issue"
               : gitHubProjectDraft
                 ? "Workspaces started from this draft"
@@ -340,6 +350,7 @@
 <script setup lang="ts">
 import type { GitHubProjectDraftIdentity } from "../../../electron/shared/github-project.js";
 import type { GitHubPullRequestLookup } from "../../../electron/shared/github-pr-lookup.js";
+import type { GitLabIssue } from "../../../electron/shared/gitlab-issues.js";
 import { ref, computed, inject, onMounted, onBeforeUnmount, nextTick, useAttrs } from "vue";
 import { parseAgentCommand } from "../../../electron/shared/agent-ssh.js";
 import { gitHubIssueDevelopmentPrompt } from "../../../electron/shared/github-issue.js";
@@ -383,11 +394,21 @@ interface RepositoryEntry {
   defaultBranch?: string;
 }
 
+interface WizardSource {
+  connectionId: string;
+  origin: string;
+  label: "issue" | "pr" | "draft";
+  title: string;
+  repository: string;
+  number?: number;
+}
+
 interface Props {
   connections?: Connection[];
   /** Workspace kind of the provider; required, so an omitted value is an error and never Azure DevOps. */
   provider: "azure" | "github" | "gitlab";
   gitHubIssue?: GitHubWorkItem;
+  gitLabIssue?: GitLabIssue;
   agentTemplates?: Array<{ command?: string; title?: string; launch?: unknown; sshMcpEnabled?: boolean }>;
   gitHubPullRequest?: GitHubPullRequestLookup & { connectionId: string };
   gitHubProjectDraft?: GitHubProjectDraftIdentity & { viewId?: string; title: string };
@@ -504,15 +525,25 @@ const branchesLoadFailed = ref(false);
 const initialBranch = ref("");
 
 const branchPrefix = ref(loadPrefixPreference());
-const source = computed(() => {
+const source = computed<WizardSource | undefined>(() => {
   if (props.gitHubIssue) {
     return { ...props.gitHubIssue.ref, label: "issue", title: props.gitHubIssue.summary };
+  }
+  if (props.gitLabIssue) {
+    return {
+      connectionId: props.gitLabIssue.connectionId,
+      origin: gitHubWorkItemOrigin(props.gitLabIssue.webUrl) || "",
+      label: "issue",
+      title: props.gitLabIssue.title,
+      repository: props.gitLabIssue.project,
+      number: props.gitLabIssue.iid,
+    };
   }
   if (props.gitHubProjectDraft) {
     return { ...props.gitHubProjectDraft, label: "draft", repository: "", number: undefined };
   }
   const pr = props.gitHubPullRequest;
-  return pr ? { ...pr, origin: gitHubWorkItemOrigin(pr.webUrl), label: "pr" } : undefined;
+  return pr ? { ...pr, origin: gitHubWorkItemOrigin(pr.webUrl) || "", label: "pr" } : undefined;
 });
 const branchSuffix = ref(
   source.value
@@ -922,6 +953,14 @@ async function handleCreate() {
           baseBranch: baseForCreate.value,
           newBranchName: branchToCreate.value,
           ...(emptyRepository.value && { initialCommit: true as const }),
+          ...(props.gitLabIssue && {
+            gitLabIssueRef: {
+              connectionId: props.gitLabIssue.connectionId,
+              projectId: props.gitLabIssue.projectId,
+              iid: props.gitLabIssue.iid,
+              expectedUpdatedAt: props.gitLabIssue.updatedAt,
+            },
+          }),
         });
         break;
       case "github":

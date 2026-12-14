@@ -7,6 +7,7 @@ import {
   isValidModelId,
 } from "./agent-provider-catalog.js";
 import { parseAgentCommand, type AgentCliProvider } from "./agent-ssh.js";
+import { gitlabMcpRequestSchemas } from "./internal-mcp-gitlab.js";
 import {
   automationRunNowSchema,
   automationRunRefSchema,
@@ -21,6 +22,7 @@ export const INTERNAL_MCP_CAPABILITY_ENV = "STRIDETERM_INTERNAL_MCP_CAPABILITY";
 export const INTERNAL_MCP_TASKS_ENABLED_ENV = "STRIDETERM_INTERNAL_MCP_TASKS_ENABLED";
 export const INTERNAL_MCP_JIRA_ENABLED_ENV = "STRIDETERM_INTERNAL_MCP_JIRA_ENABLED";
 export const INTERNAL_MCP_GITHUB_ENABLED_ENV = "STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED";
+export const INTERNAL_MCP_GITLAB_ENABLED_ENV = "STRIDETERM_INTERNAL_MCP_GITLAB_ENABLED";
 export const INTERNAL_MCP_ENV_PREFIX = "STRIDETERM_INTERNAL_MCP_";
 export const INTERNAL_MCP_SERVER_NAME = "strideterm";
 export const INTERNAL_MCP_ROUTE = "/internal-mcp";
@@ -49,6 +51,8 @@ export const INTERNAL_MCP_ERROR_CODES = [
   "jira_draft_not_saved",
   "github_unavailable",
   "github_unconfirmed",
+  "gitlab_unavailable",
+  "gitlab_unconfirmed",
   "operation_not_found",
   "task_not_found",
   "automation_not_found",
@@ -158,6 +162,7 @@ export const internalMcpAutomationCreateInputSchema = z
     isolated: z.boolean().optional(),
     jiraMcpEnabled: z.boolean().optional(),
     githubMcpEnabled: z.boolean().optional(),
+    gitlabMcpEnabled: z.boolean().optional(),
     sshMcpEnabled: z.boolean().optional(),
     checkout: checkoutSchema.optional(),
     idempotencyKey: z.string().regex(/^[A-Za-z0-9._:-]{8,200}$/u),
@@ -559,6 +564,7 @@ export const OPERATION_KIND_GITHUB_MCP_DEVELOPMENT = "github-mcp-development";
 
 /** The one request envelope the stdio bridge sends to the broker. */
 export const internalMcpRequestSchema = z.discriminatedUnion("operation", [
+  ...gitlabMcpRequestSchemas,
   z.object({ operation: z.literal("prepare"), input: internalMcpPrepareInputSchema }).strict(),
   z.object({ operation: z.literal("start"), input: internalMcpStartInputSchema }).strict(),
   z.object({ operation: z.literal("operation_get"), input: internalMcpOperationGetInputSchema }).strict(),

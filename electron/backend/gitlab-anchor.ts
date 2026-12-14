@@ -5,9 +5,8 @@
  * is anchored to.
  *
  * Rules (docs.gitlab.com/api/discussions): an added line is `new_line` only, a removed line `old_line` only, an
- * unchanged line both. Multi-line `line_range` is NOT sent while `GITLAB_ANCHOR_SUPPORTS_RANGE` is false (the
- * `line_code` convention is undocumented): the comment goes on the last line of the range with the range quoted
- * in the body ({@link buildRangeFallbackBody}).
+ * unchanged line both. On older servers a range is quoted in a comment on its last line
+ * ({@link buildRangeFallbackBody}).
  */
 import { createHash } from "node:crypto";
 import type {
@@ -16,10 +15,8 @@ import type {
   GitLabDiffRefs,
   GitLabDraftAnchor,
 } from "../shared/gitlab-types.js";
-import { GITLAB_ANCHOR_SUPPORTS_RANGE, GITLAB_ANCHOR_VERSION } from "../shared/review-draft-anchor.js";
+import { GITLAB_ANCHOR_VERSION } from "../shared/review-draft-anchor.js";
 import type { GitLabPosition } from "./gitlab-api.js";
-
-export { GITLAB_ANCHOR_SUPPORTS_RANGE };
 
 /** One file of `GET …/merge_requests/:iid/diffs` (or of a version's `diffs`). */
 export interface GitLabApiDiffFile {
@@ -29,6 +26,8 @@ export interface GitLabApiDiffFile {
   renamed_file?: boolean;
   deleted_file?: boolean;
   diff?: string;
+  old_mode?: string;
+  new_mode?: string;
   collapsed?: boolean;
   too_large?: boolean;
   generated_file?: boolean;
@@ -43,7 +42,7 @@ export interface ParsedDiffLine {
   newLine: number | null;
   /** Content without the leading marker and without a trailing `\r`. */
   text: string;
-  /** Line number the NEXT line on the other side would get; used for the (unverified) `line_code`. */
+  /** Line number the next line on the other side would get, for `line_code`. */
   oldCursor: number;
   newCursor: number;
 }
@@ -241,11 +240,9 @@ export function resolveInlineAnchor(params: {
   input: InlineAnchorInput;
   diffRefs: GitLabDiffRefs | null | undefined;
   files: GitLabApiDiffFile[];
-  /** Test seam; production uses the constant. */
   supportsRange?: boolean;
 }): ResolvedAnchor {
-  const { input, diffRefs, files } = params;
-  const supportsRange = params.supportsRange ?? GITLAB_ANCHOR_SUPPORTS_RANGE;
+  const { input, diffRefs, files, supportsRange = false } = params;
   if (!hasDiffRefs(diffRefs)) return fail("diff-refs-pending");
   const file = findDiffFile(files, { oldPath: input.oldPath, newPath: input.newPath });
   if (!file) return fail("file-not-found");
@@ -268,7 +265,6 @@ export function resolveInlineAnchor(params: {
   const lines = parseUnifiedDiff(file.diff);
   const target = lineOnSide(lines, side, anchorLine);
   if (!target) return fail("not-in-diff");
-  if (range && !lineOnSide(lines, side, range.startLine)) return fail("not-in-diff");
 
   // The client may send the other side's number too (it does for an unchanged line): it has to agree.
   const other = side === "left" ? input.newLine : input.oldLine;
@@ -291,15 +287,14 @@ export function resolveInlineAnchor(params: {
     ...(target.newLine !== null ? { newLine: target.newLine } : {}),
   };
   if (!range || range.startLine === range.endLine) return { ok: true, anchor };
+  const selected = lines.filter((line) => {
+    const number = side === "left" ? line.oldLine : line.newLine;
+    return number !== null && number >= range.startLine && number <= range.endLine;
+  });
+  if (selected.length !== range.endLine - range.startLine + 1) return fail("not-in-diff");
   if (supportsRange) {
     return { ok: true, anchor: { ...anchor, lineRange: { startLine: range.startLine, endLine: range.endLine } } };
   }
-  const quote = lines
-    .filter((l) => {
-      const n = side === "left" ? l.oldLine : l.newLine;
-      return n !== null && n >= range.startLine && n <= range.endLine;
-    })
-    .map((l) => l.text);
   return {
     ok: true,
     anchor,
@@ -308,7 +303,7 @@ export function resolveInlineAnchor(params: {
       side,
       startLine: range.startLine,
       endLine: range.endLine,
-      quote,
+      quote: selected.map((line) => line.text),
     },
   };
 }
@@ -318,8 +313,7 @@ export function resolveInlineAnchor(params: {
 // ---------------------------------------------------------------------------
 
 /**
- * GitLab's `line_code`: `<sha1(path)>_<old>_<new>`. A known convention that the API docs do not specify
- * (UNVERIFIED, plan §14) — used only when ranges are enabled.
+ * GitLab's `line_code`: `<sha1(path)>_<old>_<new>`.
  */
 export function computeLineCode(path: string, oldLine: number, newLine: number): string {
   return `${createHash("sha1").update(path).digest("hex")}_${oldLine}_${newLine}`;
@@ -355,12 +349,22 @@ export function buildGitLabPosition(
     ...(anchor.newLine !== undefined ? { new_line: anchor.newLine } : {}),
   };
   const range = anchor.lineRange;
-  if ((opts.supportsRange ?? GITLAB_ANCHOR_SUPPORTS_RANGE) && range && opts.diffLines) {
+  if (opts.supportsRange && range && opts.diffLines) {
     const start = lineOnSide(opts.diffLines, anchor.side, range.startLine);
     const end = lineOnSide(opts.diffLines, anchor.side, range.endLine);
     const path = anchor.side === "left" ? anchor.oldPath : anchor.newPath;
     if (start && end) position.line_range = { start: rangeEnd(path, start), end: rangeEnd(path, end) };
   }
+  return position;
+}
+
+/** Rebuild a stored range from its pinned diff. A missing range must not become a single-line write. */
+export function positionForGitLabAnchor(anchor: GitLabDraftAnchor, files: GitLabApiDiffFile[] = []): GitLabPosition {
+  if (!anchor.lineRange) return buildGitLabPosition(anchor);
+  const file = files.find((file) => file.old_path === anchor.oldPath && file.new_path === anchor.newPath);
+  if (!file || inlineBlockedReason(file)) throw new Error("GitLab no longer shows the diff for the selected range.");
+  const position = buildGitLabPosition(anchor, { supportsRange: true, diffLines: parseUnifiedDiff(file.diff) });
+  if (!position.line_range) throw new Error("GitLab no longer shows all lines in the selected range.");
   return position;
 }
 

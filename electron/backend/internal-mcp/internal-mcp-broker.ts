@@ -10,6 +10,7 @@ import {
   type InternalMcpAutomationCreateInput,
 } from "../../shared/internal-mcp.js";
 import { InternalMcpError } from "./errors.js";
+import { isGitLabMcpRequest, type GitLabMcpRequest } from "../../shared/internal-mcp-gitlab.js";
 import { jiraMcpCallSucceeded, jiraUnavailableError } from "./jira-mcp-errors.js";
 import type { InternalMcpScope, TaskService } from "./task-service.js";
 import type { AutomationSetEnabledInput, AutomationUpdateInput } from "../../shared/automation-api.js";
@@ -27,6 +28,7 @@ export interface InternalMcpGrantContext extends InternalMcpScope {
   tasksEnabled?: boolean;
   jiraEnabled?: boolean;
   githubEnabled?: boolean;
+  gitlabEnabled?: boolean;
 }
 
 export interface InternalMcpBrokerOptions {
@@ -44,6 +46,7 @@ export interface InternalMcpBrokerOptions {
   >;
   jira?: JiraInternalMcpApi;
   github?: GitHubInternalMcpApi;
+  gitlab?: GitLabInternalMcpApi;
   automation?: AutomationInternalMcpApi;
   isGrantLive: (_grant: Readonly<InternalMcpGrantContext>) => boolean | Promise<boolean>;
   onError?: (message: string, details: Record<string, unknown>) => void;
@@ -86,6 +89,14 @@ export interface GitHubInternalMcpApi {
   ): Promise<unknown>;
   /** The view of a GitHub operation of the grant's profile, or null when the operation is not a GitHub one. */
   operationGet(scope: InternalMcpScope, operationId: string): Record<string, unknown> | null;
+}
+
+export interface GitLabInternalMcpApi {
+  execute(
+    grant: Readonly<InternalMcpGrantContext>,
+    request: GitLabMcpRequest,
+    options: { assertGrant: () => Promise<void>; signal: AbortSignal },
+  ): Promise<unknown>;
 }
 
 export interface JiraInternalMcpApi {
@@ -151,6 +162,8 @@ const STATUS_BY_CODE: Record<InternalMcpErrorCode, number> = {
   jira_draft_not_saved: 500,
   github_unavailable: 422,
   github_unconfirmed: 409,
+  gitlab_unavailable: 422,
+  gitlab_unconfirmed: 409,
   busy: 429,
   internal_error: 500,
 };
@@ -173,6 +186,7 @@ export function createInternalMcpBroker({
   service,
   jira: jiraApi,
   github: githubApi,
+  gitlab: gitlabApi,
   automation,
   isGrantLive,
   onError,
@@ -202,7 +216,7 @@ export function createInternalMcpBroker({
     if (!response.destroyed && !response.headersSent) sendJson(response, 403, GRANT_EXPIRED);
   }
 
-  async function dispatch(grant: GrantRecord, raw: unknown): Promise<unknown> {
+  async function dispatch(grant: GrantRecord, raw: unknown, capability: string, signal: AbortSignal): Promise<unknown> {
     const parsed = internalMcpRequestSchema.safeParse(raw);
     if (!parsed.success) {
       const request = raw as { operation?: unknown; input?: { definition?: { trigger?: { type?: unknown } } } } | null;
@@ -247,6 +261,20 @@ export function createInternalMcpBroker({
         throw jiraUnavailableError(error, jiraCall);
       }
     };
+    if (isGitLabMcpRequest(request)) {
+      if (!grant.context.gitlabEnabled) {
+        throw new InternalMcpError("scope_denied", "GitLab tools are not enabled for this workspace.");
+      }
+      if (!gitlabApi) throw new InternalMcpError("internal_error", "GitLab tools are unavailable.");
+      return gitlabApi.execute(grant.context, request, {
+        signal,
+        assertGrant: async () => {
+          if (signal.aborted || !(await isLive(grant)) || grants.get(capability) !== grant || signal.aborted) {
+            throw new InternalMcpError("scope_denied", "The GitLab grant has expired.");
+          }
+        },
+      });
+    }
     if (isInternalMcpGithubOperation(request.operation)) {
       if (!grant.context.githubEnabled)
         throw new InternalMcpError("scope_denied", "GitHub tools are not enabled for this workspace.");
@@ -449,7 +477,7 @@ export function createInternalMcpBroker({
         sendJson(response, 401, GRANT_UNAVAILABLE);
         return;
       }
-      const result = await dispatch(grant, raw);
+      const result = await dispatch(grant, raw, capability, controller.signal);
       if (controller.signal.aborted) answerAborted(response);
       else sendJson(response, 200, { result });
     } catch (error) {

@@ -1,0 +1,105 @@
+/* Shared catalogue controls for GitHub Actions and GitLab CI/CD. */
+.pipeline-catalogue__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pipeline-catalogue__toolbar input,
+.pipeline-catalogue__toolbar .custom-select__button,
+.pipeline-catalogue__toolbar > .button {
+  box-sizing: border-box;
+  height: 28px;
+  font-size: 12px;
+}
+.pipeline-catalogue__toolbar input,
+.pipeline-catalogue__toolbar .custom-select__button {
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel);
+}
+.pipeline-catalogue__toolbar > .button {
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.pipeline-catalogue__toolbar input {
+  width: auto;
+  max-width: 100%;
+}
+.pipeline-catalogue__toolbar .custom-select {
+  --cs-width: 180px;
+}
+.pipeline-catalogue__filter {
+  width: 130px;
+}
+.pipeline-catalogue__tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pipeline-catalogue__tool input {
+  width: 136px;
+  color: var(--text);
+}
+.pipeline-catalogue__confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.pipeline-catalogue__confirm p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px), (max-height: 500px) {
+  .pipeline-catalogue__toolbar input,
+  .pipeline-catalogue__toolbar .custom-select__button,
+  .pipeline-catalogue__toolbar > .button {
+    height: 36px;
+  }
+  .pipeline-catalogue__toolbar > * {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .pipeline-catalogue__tool input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+@media (max-width: 560px) {
+  .pipeline-catalogue__toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pipeline-catalogue__toolbar > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .pipeline-catalogue__toolbar input,
+  .pipeline-catalogue__toolbar .custom-select {
+    width: 100%;
+    --cs-width: 100%;
+  }
+  .pipeline-catalogue__toolbar .pipeline-catalogue__filter,
+  .pipeline-catalogue__toolbar .pipeline-catalogue__tool,
+  .pipeline-catalogue__toolbar > .button--ghost {
+    grid-column: auto;
+  }
+  .pipeline-catalogue__tool {
+    display: grid;
+    gap: 4px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .pipeline-catalogue__tool input {
+    width: 100%;
+    font-size: 12px;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+}

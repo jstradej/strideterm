@@ -40,6 +40,23 @@ describe("DialogOverlay", { timeout: 30_000 }, () => {
     expect(secondBlur).toHaveBeenCalledTimes(1);
   });
 
+  test("clicking the backdrop keeps a modal open and Escape still cancels it", async () => {
+    const store = useAppStore();
+    const onCancel = vi.fn();
+    store.openDialog("ConfirmDialog", { title: "Delete?", message: "Remove this item?", onCancel });
+    const wrapper = mount(DialogOverlay, { attachTo: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".overlay .dialog")).not.toBeNull());
+
+    document.querySelector<HTMLElement>(".overlay")!.click();
+    await flushPromises();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(store.overlay).toBe("ConfirmDialog");
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
   test("Escape does not dismiss the busy overlay", async () => {
     const store = useAppStore();
     store.overlay = "BusyOverlay";

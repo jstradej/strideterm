@@ -1,7 +1,7 @@
 <template>
   <section class="github-actions-pane" aria-label="GitHub Actions">
     <div class="github-actions-pane__bar">
-      <form class="github-actions-pane__toolbar" @submit.prevent="loadWorkflows(1)">
+      <form class="github-actions-pane__toolbar pipeline-catalogue__toolbar" @submit.prevent="loadWorkflows(1)">
         <CustomSelect
           v-model="connectionId"
           class="github-actions-pane__account"
@@ -39,7 +39,7 @@
         </button>
       </form>
 
-      <div v-if="workflows" class="github-actions-pane__toolbar">
+      <div v-if="workflows" class="github-actions-pane__toolbar pipeline-catalogue__toolbar">
         <CustomSelect
           v-model="workflowId"
           class="github-actions-pane__workflow"
@@ -79,19 +79,19 @@
 
       <form
         v-if="workflows"
-        class="github-actions-pane__toolbar github-actions-pane__filters"
+        class="github-actions-pane__toolbar pipeline-catalogue__toolbar github-actions-pane__filters"
         @submit.prevent="loadRuns(1)"
       >
         <input
           v-model.trim="branch"
-          class="github-actions-pane__filter"
+          class="github-actions-pane__filter pipeline-catalogue__filter"
           aria-label="Workflow branch"
           placeholder="Branch"
           :disabled="controlsLocked"
         />
         <input
           v-model.trim="event"
-          class="github-actions-pane__filter"
+          class="github-actions-pane__filter pipeline-catalogue__filter"
           aria-label="Workflow event"
           placeholder="Event"
           :disabled="controlsLocked"
@@ -103,10 +103,10 @@
           :options="statusOptions"
           :disabled="controlsLocked"
         />
-        <label class="github-actions-pane__tool"
+        <label class="github-actions-pane__tool pipeline-catalogue__tool"
           >From <input v-model="from" type="date" :max="to || undefined" :disabled="controlsLocked"
         /></label>
-        <label class="github-actions-pane__tool"
+        <label class="github-actions-pane__tool pipeline-catalogue__tool"
           >To <input v-model="to" type="date" :min="from || undefined" :disabled="controlsLocked"
         /></label>
         <button
@@ -299,7 +299,11 @@
               </button>
             </div>
           </div>
-          <section v-if="rerunPreview" class="github-actions-pane__confirm" aria-label="Confirm GitHub Actions command">
+          <section
+            v-if="rerunPreview"
+            class="github-actions-pane__confirm pipeline-catalogue__confirm"
+            aria-label="Confirm GitHub Actions command"
+          >
             <p class="github-actions-pane__question">
               {{ commandLabels[rerunPreview.target.action] }} for attempt {{ rerunPreview.target.attempt }}?
             </p>
@@ -457,6 +461,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import "./pipeline-catalogue.css";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
 import { isPeerWindow } from "../../window-backend.js";
 import { useAppStore } from "../../stores/app.js";
@@ -929,37 +934,6 @@ async function loadJobLog(attempt: NonNullable<typeof detail.value>, job: { id: 
 .github-actions-pane__body > p {
   margin: 0;
 }
-.github-actions-pane__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-/* One control height for selects, inputs and buttons in a toolbar row. */
-.github-actions-pane__toolbar input,
-.github-actions-pane__toolbar :deep(.custom-select__button),
-.github-actions-pane__toolbar > .button,
-.github-actions-pane__toolbar :deep(.github-actions-dispatch__open) {
-  box-sizing: border-box;
-  height: 28px;
-  font-size: 12px;
-}
-/* Field look of the inbox toolbars (.github-pr-lookup__form). */
-.github-actions-pane__toolbar input,
-.github-actions-pane__toolbar :deep(.custom-select__button) {
-  padding: 0 8px;
-  border-radius: 6px;
-  background: var(--panel);
-}
-.github-actions-pane__toolbar > .button {
-  padding: 0 12px;
-  white-space: nowrap;
-}
-/* Undo the global full-width field rules inside a toolbar row. */
-.github-actions-pane__toolbar input {
-  width: auto;
-  max-width: 100%;
-}
 .github-actions-pane__account {
   --cs-width: 180px;
 }
@@ -985,20 +959,6 @@ input.github-actions-pane__repository {
 }
 .github-actions-pane__status {
   --cs-width: 150px;
-}
-input.github-actions-pane__filter {
-  width: 130px;
-}
-.github-actions-pane__tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.github-actions-pane__tool input {
-  width: 136px;
-  color: var(--text);
 }
 
 /* Run rows reuse the Azure pipeline list (.pipelines-list / .pipeline-item). */
@@ -1219,25 +1179,11 @@ input.github-actions-pane__filter {
   .github-actions-pane__body {
     padding: 10px 12px 16px;
   }
-  .github-actions-pane__toolbar input,
-  .github-actions-pane__toolbar :deep(.custom-select__button),
-  .github-actions-pane__toolbar > .button,
-  .github-actions-pane__toolbar :deep(.github-actions-dispatch__open) {
-    height: 36px;
-  }
   .github-actions-pane__toolbar .github-actions-pane__repository-input {
     --combobox-height: 36px;
   }
-  /* Controls fill each wrapped row instead of leaving a ragged right edge. */
-  .github-actions-pane__toolbar > :not(.github-actions-dispatch--open) {
-    flex: 1 1 auto;
-  }
   .github-actions-pane__toolbar :deep(.github-actions-dispatch__open) {
     width: 100%;
-  }
-  .github-actions-pane__tool input {
-    flex: 1 1 auto;
-    min-width: 0;
   }
   /* Landscape: Branch | Event | Status, then From | To | Find runs, so the dates stay together. */
   .github-actions-pane__filters {
@@ -1290,15 +1236,6 @@ input.github-actions-pane__filter {
 
 /* Narrow phones: a two-column grid of full-width fields and paired filters, no half-filled rows. */
 @media (max-width: 560px) {
-  .github-actions-pane__toolbar {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .github-actions-pane__toolbar > * {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-  .github-actions-pane__toolbar input,
   input.github-actions-pane__repository,
   .github-actions-pane__toolbar .github-actions-pane__repository-input,
   input.github-actions-pane__filter {
@@ -1318,20 +1255,6 @@ input.github-actions-pane__filter {
   }
   .github-actions-pane__toolbar > .button--ghost:only-of-type {
     grid-column: 1 / -1;
-  }
-  /* Date fields carry their caption above, like the app's form labels. */
-  .github-actions-pane__tool {
-    display: grid;
-    gap: 4px;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .github-actions-pane__tool input {
-    width: 100%;
-    font-size: 12px;
-    text-transform: none;
-    letter-spacing: normal;
   }
   /* "Attempt 2 of 2" above Previous | Next. */
   .github-actions-pane__attempts {

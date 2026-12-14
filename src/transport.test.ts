@@ -456,6 +456,8 @@ describe("remote transport endpoint routing", () => {
       ["markGitLabPullRequestSeen", ["gl-1:2:3"], "/api/gitlab/pull-request/seen"],
       ["openGitLabPullRequest", [{ prKey: "gl-1:2:3" }], "/api/gitlab/pull-request/open"],
       ["openGitLabPullRequestByReference", [{ reference: "g/p!3" }], "/api/gitlab/pull-request/open-by-reference"],
+      ["searchGitLabMergeRequests", [{ connectionId: "gl-1", query: "merge" }], "/api/gitlab/pull-request-search"],
+      ["lookupGitLabMergeRequest", [{ connectionId: "gl-1", reference: "g/p!3" }], "/api/gitlab/pull-request-lookup"],
       ["commentGitLabPullRequest", [{ kind: "general" }], "/api/gitlab/pull-request/comment"],
       ["updateGitLabThreadStatus", [{}], "/api/gitlab/pull-request/thread-status"],
       ["setGitLabReviewDecision", [{}], "/api/gitlab/pull-request/review-decision"],
@@ -466,6 +468,10 @@ describe("remote transport endpoint routing", () => {
       ["gitlabQuickFixListRepos", [{}], "/api/gitlab/quickfix/list-repos"],
       ["gitlabQuickFixListBranches", [{}], "/api/gitlab/quickfix/list-branches"],
       ["gitlabQuickFixCreate", [{}], "/api/gitlab/quickfix/create"],
+      ["listGitLabIssueProjects", [{ connectionId: "gl-1" }], "/api/gitlab/issues/projects"],
+      ["listGitLabIssueAssignees", [{ connectionId: "gl-1", projectId: 2 }], "/api/gitlab/issues/assignees"],
+      ["searchGitLabIssues", [{ connectionId: "gl-1", projectId: 2 }], "/api/gitlab/issues/search"],
+      ["getGitLabIssueDetail", [{ connectionId: "gl-1", projectId: 2, iid: 3 }], "/api/gitlab/issues/detail"],
       ["gitProviderForRemote", [{ remoteUrl: "https://gitlab.com/g/p.git" }], "/api/git/provider-for-remote"],
     ];
     for (const [method, args, route] of calls) {
@@ -2949,6 +2955,15 @@ describe("remote transport API parity — no method silently missing its remote 
   // Keep in sync with any legitimately desktop-only additions. Each entry
   // documents WHY the remote transport doesn't (or doesn't yet) implement it.
   const KNOWN_DESKTOP_ONLY_METHODS = new Set([
+    // GitLab issue creation and edits affect the remote project account, like GitHub issue writes.
+    "createGitLabIssue",
+    "updateGitLabIssue",
+    "commentGitLabIssue",
+    "setGitLabIssueStatus",
+    // Project Markdown uploads are desktop-only and bind to the local viewer's connection.
+    "uploadGitLabIssueAttachment",
+    "linkGitLabIssueToWorkspace",
+    "unlinkGitLabIssueFromWorkspace",
     // Desktop IPC uses a request ID; remote clients abort their HTTP request directly.
     "cancelGitHubCheckDetail",
     // Native OS integration with no remote-browser equivalent.
@@ -3184,6 +3199,7 @@ describe("remote transport API parity — no method silently missing its remote 
     // Attaching Projects changes the saved GitHub account configuration.
     "manageGitHubProject",
     "setGitHubPullRequestFollow",
+    "setGitLabMergeRequestFollow",
     "cleanupGitHubReviewWorktree",
     "syncGitHubInlineReview",
     "previewGitHubStackBase",
@@ -3193,6 +3209,9 @@ describe("remote transport API parity — no method silently missing its remote 
     "githubUpdatePullRequestAssignees",
     "githubRequestPullRequestReviewer",
     "runGitHubActionsCommand",
+    "runGitLabProjectPipeline",
+    "retryGitLabProjectPipeline",
+    "cancelGitLabProjectPipeline",
     "setGitHubProjectCardField",
     "setGitHubIssueState",
     "updateGitHubIssue",

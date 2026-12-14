@@ -150,7 +150,7 @@ interface Props {
    *  the full info loads, and as the final value if IPC fails. */
   seed?: CommitSeed;
   /** Optional callback so the parent can clean up (closeDialog) when the
-   *  user dismisses via Esc / backdrop. */
+   *  user dismisses via Escape. */
   onClose?: () => void;
 }
 

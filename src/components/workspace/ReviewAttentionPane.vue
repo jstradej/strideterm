@@ -9,16 +9,16 @@
     <p v-if="!profileId" role="status" class="azure-empty">Waiting for the active profile.</p>
     <p v-else-if="waitingForProvider" role="status" class="azure-empty">Loading available provider inboxes…</p>
     <p v-else-if="!visibleRows.length" class="azure-empty">
-      {{ hasFilters ? "No pull requests match these filters." : "Nothing is waiting on you." }}
+      {{ hasFilters ? "No reviews match these filters." : "Nothing is waiting on you." }}
     </p>
     <div v-if="visibleRows.length" class="review-attention__body">
       <ul class="azure-repo-group review-attention__list">
         <li v-for="row in visibleRows" :key="row.key" class="review-attention__row">
           <div class="review-attention__main">
-            <h3>#{{ row.number }} {{ row.title }}</h3>
-            <p>{{ providerLabels[row.provider] }} · {{ row.accountLabel }} · {{ row.repositoryLabel }}</p>
+            <h3>{{ providerInfo(row.provider)?.prIdPrefix }}{{ row.number }} {{ row.title }}</h3>
+            <p>{{ providerInfo(row.provider)?.label }} · {{ row.accountLabel }} · {{ row.repositoryLabel }}</p>
             <p>
-              {{ row.reasons.map((reason) => reasonLabels[reason]).join(" · ") }}
+              {{ row.reasons.map((reason) => reasonLabel(reason, row.provider)).join(" · ") }}
               <template v-if="row.activityAt">
                 · <time :datetime="row.activityAt">{{ formatDate(row.activityAt) }}</time></template
               >
@@ -34,7 +34,7 @@
               target="_blank"
               rel="noopener noreferrer"
             >
-              Open on {{ providerLabels[row.provider] }}
+              Open on {{ providerInfo(row.provider)?.label }}
             </a>
             <button type="button" class="button button--ghost" :disabled="opening" @click="$emit('open-review', row)">
               Open review
@@ -48,11 +48,13 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { reviewProviderInfo, providerFromWorkspaceKind } from "../../../electron/shared/review-providers.js";
 import { useAppStore } from "../../stores/app.js";
 import { useResourceInterest } from "../../composables/useResourceInterest.js";
 import {
   projectReviewAttention,
   reviewAttentionFiltersSchema,
+  reviewAttentionProviders,
   type ReviewAttentionProvider,
   type ReviewAttentionReason,
   type ReviewAttentionRow,
@@ -63,15 +65,21 @@ defineProps<{ opening: boolean }>();
 defineEmits<{ (event: "open-review", item: ReviewAttentionRow): void }>();
 
 const appStore = useAppStore();
-useResourceInterest(() => ["github-inbox", "azure-inbox"]);
+const availableProviders = computed(() =>
+  reviewAttentionProviders.filter(
+    (provider) => provider.knownToLegacyClients || appStore.payload?.[provider.payloadKey],
+  ),
+);
+useResourceInterest(() => availableProviders.value.map((provider) => provider.inboxResourceKey));
 const profileId = computed(() => appStore.myActiveProfileId || "");
 const draftContexts = computed(
   () => (appStore.payload?.reviewBridge as { pullRequests?: Record<string, unknown> } | undefined)?.pullRequests,
 );
-const providers = computed(() => ({
-  github: appStore.providerState("github"),
-  azure: appStore.providerState("azure"),
-}));
+const providers = computed(() =>
+  Object.fromEntries(
+    availableProviders.value.map((provider) => [provider.workspaceKind, appStore.providerState(provider.id)]),
+  ),
+);
 const waitingForProvider = computed(
   () =>
     appStore.isRemoteTransport &&
@@ -89,13 +97,19 @@ const rows = computed(() =>
   projectReviewAttention(providers.value, profileId.value, (prKey) => draftContexts.value?.[prKey]),
 );
 
-const providerLabels: Record<ReviewAttentionProvider, string> = { github: "GitHub", azure: "Azure DevOps" };
+function providerInfo(kind: ReviewAttentionProvider) {
+  return reviewProviderInfo(providerFromWorkspaceKind(kind));
+}
 const reasonLabels: Record<ReviewAttentionReason, string> = {
   review: "Review requested",
-  checks: "My PR has failed checks",
+  checks: "Failed checks on my changes",
   discussion: "Unread discussion",
   draft: "Draft to publish",
 };
+function reasonLabel(reason: ReviewAttentionReason, provider: ReviewAttentionProvider) {
+  if (reason !== "checks") return reasonLabels[reason];
+  return `My ${providerInfo(provider)?.prNounShort} has failed checks`;
+}
 const preferences = ref(reviewAttentionFiltersSchema.parse({}));
 const preferenceKey = computed(() => profileId.value && `strideterm-review-attention-v1:${profileId.value}`);
 watch(
@@ -123,10 +137,10 @@ watch(
   { deep: true, flush: "sync" },
 );
 
-const providerOptions = [
+const providerOptions = computed(() => [
   { value: "", label: "All providers" },
-  ...Object.entries(providerLabels).map(([value, label]) => ({ value, label })),
-];
+  ...availableProviders.value.map(({ workspaceKind: value, label }) => ({ value, label })),
+]);
 const reasonOptions = [
   { value: "", label: "All reasons" },
   ...Object.entries(reasonLabels).map(([value, label]) => ({ value, label })),
@@ -151,7 +165,7 @@ const accountOptions = computed(() =>
     "accountLabel",
     "All connections",
     preferences.value.account,
-    "Saved connection (no pull requests now)",
+    "Saved connection (no reviews now)",
   ),
 );
 const repositoryOptions = computed(() =>
@@ -160,7 +174,7 @@ const repositoryOptions = computed(() =>
     "repositoryLabel",
     "All repositories",
     preferences.value.repository,
-    "Saved repository (no pull requests now)",
+    "Saved repository (no reviews now)",
   ),
 );
 const hasFilters = computed(() => Object.values(preferences.value).some(Boolean));

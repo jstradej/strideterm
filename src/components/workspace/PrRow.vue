@@ -91,6 +91,19 @@
       </div>
       <div class="azure-pr-row__actions">
         <button
+          v-if="canFollow && isGitLab && (item.pullRequest?.state === 'open' || item.followed)"
+          type="button"
+          class="azure-pr-row__btn"
+          :disabled="followBusy"
+          :aria-pressed="Boolean(item.followed)"
+          :title="
+            item.followed ? 'Stop notifications about this merge request.' : 'Follow this merge request for updates.'
+          "
+          @click="emit('follow', item)"
+        >
+          {{ followBusy ? "Updating…" : item.followed ? "Unfollow" : "Follow" }}
+        </button>
+        <button
           v-if="attachWorkspaceId"
           type="button"
           class="azure-pr-row__btn"
@@ -335,6 +348,8 @@ const props = withDefaults(
     provider?: ReviewWorkspaceKind;
     /** Attention reasons the section heading already states ("Waiting for your review"), so no chip repeats them. */
     impliedReasonCodes?: string[];
+    canFollow?: boolean;
+    followBusy?: boolean;
   }>(),
   {
     opening: false,
@@ -343,6 +358,8 @@ const props = withDefaults(
     currentUserLogin: "",
     provider: "azure",
     impliedReasonCodes: () => [],
+    canFollow: false,
+    followBusy: false,
   },
 );
 
@@ -359,6 +376,7 @@ const emit = defineEmits<{
   ): void;
   (e: "browser", url: string): void;
   (e: "seen", prKey: string): void;
+  (e: "follow", item: Record<string, unknown>): void;
 }>();
 
 const icons = PR_ICONS;
@@ -492,6 +510,7 @@ const shape = computed(() => {
   return id ? ROW_SHAPES[id] : UNKNOWN_SHAPE;
 });
 const isGitHub = computed(() => providerFromWorkspaceKind(props.provider) === "github");
+const isGitLab = computed(() => providerFromWorkspaceKind(props.provider) === "gitlab");
 const prNoun = computed(() => registryInfo.value?.prNoun ?? "change request");
 const prNounShort = computed(() => registryInfo.value?.prNounShort ?? "change");
 const idPrefix = computed(() => registryInfo.value?.prIdPrefix ?? "#");

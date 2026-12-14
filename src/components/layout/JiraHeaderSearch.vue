@@ -1,6 +1,6 @@
 <template>
   <div
-    v-if="githubPane || routes.length || githubConnections.length"
+    v-if="githubPane || issueSourceOptions.length"
     ref="rootRef"
     class="jira-header-search"
     :class="{ 'jira-header-search--mobile': isMobile, 'jira-header-search--standalone': githubPane }"
@@ -24,7 +24,7 @@
         ref="inputRef"
         v-model="text"
         :disabled="Boolean(issueCreation)"
-        :readonly="savingIssueState"
+        :readonly="savingIssueState || gitlabIssuePane?.busy"
         type="search"
         class="jira-header-search__input"
         :placeholder="`${searchLabel}…`"
@@ -60,11 +60,11 @@
         ref="listRef"
         class="jira-header-search__panel"
         :class="{
-          'jira-header-search__panel--tall': issueCreation || selectedGitHubIssue,
-          'jira-header-search__panel--list': !issueCreation && !selectedGitHubIssue,
+          'jira-header-search__panel--tall': issueCreation || selectedGitHubIssue || issueProvider === 'gitlab',
+          'jira-header-search__panel--list': !issueCreation && !selectedGitHubIssue && issueProvider !== 'gitlab',
         }"
         :style="panelStyle"
-        :role="githubPane ? 'region' : isMobile || issueProvider === 'github' ? 'dialog' : 'listbox'"
+        :role="githubPane ? 'region' : isMobile || issueProvider !== 'jira' ? 'dialog' : 'listbox'"
         :aria-label="isMobile ? providerLabel : showMine ? listTitle : `${providerLabel} search results`"
         @keydown.esc.stop="dismissSearch"
       >
@@ -74,7 +74,9 @@
         <!-- Quick search hides its filters while an issue is open: the detail is a preview with a way back. -->
         <div
           v-if="
-            (githubConnections.length || (!githubPane && issueProvider === 'github')) &&
+            (githubConnections.length ||
+              issueSourceOptions.length > 1 ||
+              (!githubPane && issueProvider === 'github')) &&
             !((selectedGitHubIssue || issueCreation) && !githubPane)
           "
           class="jira-header-search__sources"
@@ -101,14 +103,12 @@
               @keydown="onKeydown"
             />
             <CustomSelect
-              v-if="routes.length && githubConnections.length"
+              v-if="!githubPane && issueSourceOptions.length > 1"
               :model-value="issueProvider"
               aria-label="Issue source"
-              :options="[
-                { value: 'jira', label: 'Jira' },
-                { value: 'github', label: 'GitHub' },
-              ]"
-              @update:model-value="issueProvider = $event === 'github' ? 'github' : 'jira'"
+              :options="issueSourceOptions"
+              :disabled="gitlabIssuePane?.busy"
+              @update:model-value="selectIssueSource"
             />
             <div v-if="issueProvider === 'github'" class="jira-header-search__filter-actions">
               <button
@@ -349,7 +349,7 @@
             ref="inputRef"
             v-model="text"
             :disabled="Boolean(issueCreation)"
-            :readonly="savingIssueState"
+            :readonly="savingIssueState || gitlabIssuePane?.busy"
             type="search"
             class="jira-header-search__input jira-header-search__input--panel"
             :placeholder="`${searchLabel}…`"
@@ -386,8 +386,14 @@
             </button>
           </div>
         </div>
+        <GitLabIssuesPane
+          v-if="issueProvider === 'gitlab'"
+          ref="gitlabIssuePane"
+          :connections="gitlabConnections"
+          :header-query="text"
+        />
         <article
-          v-if="issueCreation"
+          v-else-if="issueCreation"
           class="jira-header-search__github-issue jira-header-search__github-card"
           @keydown.esc.stop="closeGitHubIssueCreation"
         >
@@ -1582,6 +1588,8 @@ import {
   sameGitHubIssueRef,
 } from "../../../electron/shared/github-work-item.js";
 import CustomSelect from "../common/CustomSelect.vue";
+import GitLabIssuesPane from "../workspace/GitLabIssuesPane.vue";
+import type { GitLabConnection } from "../../../electron/shared/types/state.js";
 import GitHubRepositoryCombobox from "../common/GitHubRepositoryCombobox.vue";
 import Combobox from "../common/Combobox.vue";
 import type { ComboboxOption } from "../common/combobox-options.js";
@@ -1672,8 +1680,33 @@ const githubConnections = computed(() => {
     (account) => account.enabled !== false && (account.profileId || "default") === profileId.value,
   );
 });
-const issueProvider = ref<"jira" | "github">(githubPane ? "github" : "jira");
-const ISSUE_PROVIDER_LABELS: Record<typeof issueProvider.value, string> = { jira: "Jira", github: "GitHub" };
+const gitlabConnections = computed(() => {
+  const snapshot = store.payload?.gitlab as
+    { connections?: Array<GitLabConnection & { accessDenied?: boolean }> } | undefined;
+  return (snapshot?.connections ?? []).filter(
+    (account) =>
+      account.enabled !== false && !account.accessDenied && (account.profileId || "default") === profileId.value,
+  );
+});
+const issueProvider = ref<"jira" | "github" | "gitlab">(githubPane ? "github" : "jira");
+const ISSUE_PROVIDER_LABELS: Record<typeof issueProvider.value, string> = {
+  jira: "Jira",
+  github: "GitHub",
+  gitlab: "GitLab",
+};
+const issueSourceOptions = computed(() => {
+  const sources: (typeof issueProvider.value)[] = [];
+  if (routes.value.length) sources.push("jira");
+  if (githubConnections.value.length) sources.push("github");
+  if (gitlabConnections.value.length && store.getApi()?.searchGitLabIssues) sources.push("gitlab");
+  return sources.map((value) => ({ value, label: ISSUE_PROVIDER_LABELS[value] }));
+});
+const gitlabIssuePane = ref<InstanceType<typeof GitLabIssuesPane>>();
+function selectIssueSource(value: string | number) {
+  if (gitlabIssuePane.value?.busy) return;
+  const option = issueSourceOptions.value.find((source) => source.value === value);
+  if (option) issueProvider.value = option.value;
+}
 const providerLabel = computed(() => ISSUE_PROVIDER_LABELS[issueProvider.value]);
 const searchLabel = computed(() => `Search ${providerLabel.value}`);
 const githubAccountId = ref("");
@@ -2681,6 +2714,7 @@ function openPanel(): void {
 }
 
 function closePanel(): void {
+  if (gitlabIssuePane.value?.busy) return;
   if (debounceTimer) clearTimeout(debounceTimer);
   searchPending.value = false;
   if (githubSearchRead) {
@@ -2704,6 +2738,7 @@ function refreshMineInBackground(load: () => Promise<unknown>): void {
 }
 
 function toggleList(category: JiraMyIssueCategory): void {
+  if (gitlabIssuePane.value?.busy) return;
   issueProvider.value = "jira";
   if (open.value && listMode.value === category) {
     closePanel();
@@ -2766,14 +2801,18 @@ async function openInboxIssues(): Promise<void> {
 }
 
 // A dialog the panel opened (e.g. the text-file confirm) is teleported outside it; a press there is not a dismiss.
-useDismissable(() => !githubPane && open.value && !savingIssueState.value && !store.overlay, [rootRef, listRef], {
-  onDismiss: closePanel,
-  eventName: "mousedown",
-});
+useDismissable(
+  () => !githubPane && open.value && !savingIssueState.value && !gitlabIssuePane.value?.busy && !store.overlay,
+  [rootRef, listRef],
+  {
+    onDismiss: closePanel,
+    eventName: "mousedown",
+  },
+);
 
 function onFocus(): void {
   if (isMobile.value) return;
-  if (issueProvider.value === "github" || githubConnections.value.length) openPanel();
+  if (issueProvider.value !== "jira" || issueSourceOptions.value.length > 1) openPanel();
   if (issueProvider.value !== "jira") return;
   // Warms the connection and my issues while the user is still deciding what to type.
   nudgeJiraPolling(store.getApi());
@@ -2783,6 +2822,10 @@ function onFocus(): void {
 
 function onInput(): void {
   if (issueCreation.value) return;
+  if (issueProvider.value === "gitlab") {
+    openPanel();
+    return;
+  }
   searchPending.value = false;
   if (issueProvider.value === "github") {
     // The list stays until the new search answers, so it does not flicker while the user types.
@@ -4117,7 +4160,7 @@ function closeSearchFromButton(): void {
 }
 
 function dismissSearch(): void {
-  if (savingIssueState.value) return;
+  if (savingIssueState.value || gitlabIssuePane.value?.busy) return;
   generation++;
   busy.value = false;
   issueCreation.value = null;
@@ -4135,8 +4178,17 @@ function onKeydown(event: KeyboardEvent): void {
   const optionCount = visibleRows.value.length + footer;
   if (event.key === "Escape") {
     event.stopPropagation();
+    if (issueProvider.value === "gitlab") event.preventDefault();
     if (open.value) dismissSearch();
     else inputRef.value?.blur();
+    return;
+  }
+  if (issueProvider.value === "gitlab") {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      openPanel();
+      void nextTick(() => gitlabIssuePane.value?.searchFromHeader());
+    }
     return;
   }
   // The result list is hidden behind an open issue detail; selecting from it would replace the issue and its drafts.
@@ -4179,14 +4231,25 @@ function onWindowFocus(): void {
   refreshMineInBackground(() => myIssues.refreshIfOld());
 }
 watch(
-  [profileId, () => routes.value.length > 0, () => githubConnections.value.length > 0],
+  [profileId, () => issueSourceOptions.value.map((option) => option.value).join(",")],
   () => {
     if (githubPane) return;
     const saved = window.localStorage.getItem(sourcePreference());
     issueProvider.value =
-      githubConnections.value.length && (!routes.value.length || saved === "github") ? "github" : "jira";
+      issueSourceOptions.value.find((option) => option.value === saved)?.value ||
+      issueSourceOptions.value[0]?.value ||
+      "jira";
   },
   { immediate: true },
+);
+watch(
+  profileId,
+  () => {
+    if (issueProvider.value !== "gitlab") return;
+    text.value = "";
+    closePanel();
+  },
+  { flush: "sync" },
 );
 watch(
   githubConnections,
@@ -4258,8 +4321,7 @@ watch(
     selectedGitHubIssue.value = null;
     issueCreation.value = null;
     listMode.value = null;
-    if (routes.value.length && githubConnections.value.length)
-      window.localStorage.setItem(sourcePreference(), issueProvider.value);
+    if (issueSourceOptions.value.length > 1) window.localStorage.setItem(sourcePreference(), issueProvider.value);
     if (open.value && text.value.trim().length >= 2) onInput();
     // In the Issues tab a changed filter applies at once, as typing does; the quick-search popover keeps its filters
     // a preview until Search. Only the user's own filters do this, not a profile or connection-scope change.

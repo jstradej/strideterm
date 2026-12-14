@@ -75,27 +75,24 @@ describe("automation definitions", () => {
     expect(x.scope).toHaveBeenCalledWith("parent");
     expect(x.changed).toHaveBeenCalledOnce();
   });
-  it("GitHub tools are off unless asked for, need the parent's opt-in, and can only be narrowed by an update", async () => {
+  it.each([
+    ["GitHub", "githubMcpEnabled"],
+    ["GitLab", "gitlabMcpEnabled"],
+  ] as const)("%s tools are an explicit opt-in limited by the parent", async (provider, flag) => {
     const x = setup();
     const plain = await x.definitions.create("parent", "Plain", x.input, { kind: "agent", sessionId: "s" });
-    expect(x.state.workspaces.find((item) => item.id === plain)?.githubMcpEnabled).toBeFalsy();
+    expect(x.state.workspaces.find((item) => item.id === plain)?.[flag]).toBeFalsy();
     await expect(
-      x.definitions.create("parent", "Denied", x.input, { kind: "desktop" }, false, { githubMcpEnabled: true }),
-    ).rejects.toThrow("Parent has not enabled GitHub tools");
-    x.state.workspaces.find((item) => item.id === "parent")!.githubMcpEnabled = true;
-    const id = await x.definitions.create("parent", "Gh", x.input, { kind: "desktop" }, false, {
-      githubMcpEnabled: true,
+      x.definitions.create("parent", "Denied", x.input, { kind: "desktop" }, false, { [flag]: true }),
+    ).rejects.toThrow(`Parent has not enabled ${provider} tools`);
+    x.state.workspaces.find((item) => item.id === "parent")![flag] = true;
+    const id = await x.definitions.create("parent", provider, x.input, { kind: "desktop" }, false, {
+      [flag]: true,
     });
     const workspace = x.state.workspaces.find((item) => item.id === id)!;
-    expect(workspace.githubMcpEnabled).toBe(true);
-    await x.definitions.update(
-      id,
-      workspace.automation!.updatedAt,
-      x.input,
-      { kind: "remote" },
-      { githubMcpEnabled: false },
-    );
-    expect(workspace.githubMcpEnabled).toBe(false);
+    expect(workspace[flag]).toBe(true);
+    await x.definitions.update(id, workspace.automation!.updatedAt, x.input, { kind: "remote" }, { [flag]: false });
+    expect(workspace[flag]).toBe(false);
   });
   it("rejects stale edits and prevents tools from exceeding the parent", async () => {
     const x = setup();

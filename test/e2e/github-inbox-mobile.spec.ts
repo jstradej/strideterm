@@ -113,7 +113,9 @@ test.describe("GitHub Inbox — mocked", () => {
     assertNoErrors(page);
   });
 
-  test("finds a failed Actions run and keeps its job log usable across viewports and themes", async ({ page }) => {
+  test("finds a failed Actions run and keeps its job log usable across viewports and themes", async ({
+    page,
+  }, testInfo) => {
     const logText = "<log> Unit tests failed\n" + "long-unbroken-log-token".repeat(40);
     const run = {
       id: 51,
@@ -238,7 +240,8 @@ test.describe("GitHub Inbox — mocked", () => {
         document.documentElement.dataset.theme = value;
       }, theme);
       for (const width of [320, 390, 768, 1280]) {
-        await page.setViewportSize({ width, height: 844 });
+        const height = width === 320 ? 568 : 844;
+        await page.setViewportSize({ width, height });
         const close = log.getByRole("button", { name: "Close job log" });
         await expect(close).toBeVisible();
         await expect
@@ -251,6 +254,12 @@ test.describe("GitHub Inbox — mocked", () => {
             { message: `Job log fits the ${width}px viewport in ${theme} theme` },
           )
           .toBe(true);
+        if (theme === "dark" && width <= 390) {
+          await page.screenshot({
+            path: testInfo.outputPath(`github-actions-${width}x${height}.png`),
+            animations: "disabled",
+          });
+        }
       }
     }
     await page.setViewportSize({ width: 390, height: 844 });

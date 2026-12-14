@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadGitLabFixture } from "../../test/helpers/provider-fetch-stub.js";
-import { GITLAB_ANCHOR_SUPPORTS_RANGE, isGitLabDraftAnchor } from "../shared/review-draft-anchor.js";
+import { isGitLabDraftAnchor } from "../shared/review-draft-anchor.js";
+import { gitlabSupportsInlineRanges } from "./gitlab-utils.js";
 import {
   anchorMatchesDiffRefs,
   buildGitLabPosition,
@@ -33,9 +34,12 @@ const resolve = (
     supportsRange: opts.supportsRange,
   });
 
-describe("range support constant", () => {
-  it("the first implementation does not send multi-line ranges", () => {
-    expect(GITLAB_ANCHOR_SUPPORTS_RANGE).toBe(false);
+describe("range support by version", () => {
+  it("uses native ranges on the verified version and later", () => {
+    expect(gitlabSupportsInlineRanges("18.11.15")).toBe(true);
+    expect(gitlabSupportsInlineRanges("19.0.0-ee")).toBe(true);
+    expect(gitlabSupportsInlineRanges("18.11.14")).toBe(false);
+    expect(gitlabSupportsInlineRanges(undefined)).toBe(false);
   });
 });
 

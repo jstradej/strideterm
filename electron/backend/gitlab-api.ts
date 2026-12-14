@@ -172,6 +172,7 @@ export interface RequestJsonOptions {
   method?: string;
   query?: Record<string, QueryValue>;
   body?: unknown;
+  bodyType?: "json" | "form-data";
 }
 
 type QueryValue = string | number | boolean | null | undefined | Array<string | number>;
@@ -181,6 +182,7 @@ export interface PagedResult<T = any> {
   /** The page cap (or a foreign `Link`) stopped the walk before the last page. */
   partial: boolean;
   pages: number;
+  nextPage?: number;
 }
 
 export interface GitLabPosition {
@@ -401,9 +403,9 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     }
   };
   const client = createEtagJsonClient<RequestOptions>(guardedFetch, {
-    buildJsonHeaders: ({ token, headers = {} }) => ({
+    buildJsonHeaders: ({ token, headers = {}, bodyType }) => ({
       Accept: "application/json",
-      "Content-Type": "application/json",
+      ...(bodyType !== "form-data" ? { "Content-Type": "application/json" } : {}),
       "PRIVATE-TOKEN": String(token || ""),
       ...headers,
     }),
@@ -485,7 +487,7 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     if (/^https?:\/\//i.test(path) && !isUnderApiBase(path, apiBase(connection))) {
       throw new Error("Refusing to send the GitLab token to a URL outside the connection's API.");
     }
-    const requestOptions: RequestOptions = { token, method, body: opts.body, scopeKey: key };
+    const requestOptions: RequestOptions = { token, method, body: opts.body, bodyType: opts.bodyType, scopeKey: key };
     for (let attempt = 0; ; attempt++) {
       await pace(key);
       try {
@@ -524,25 +526,35 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     let url = `${base}${path}${buildQuery({ per_page: DEFAULT_PER_PAGE, ...opts.query })}`;
     let pages = 0;
     let partial = false;
+    let nextPageNumber: number | undefined;
     while (true) {
-      if (seen.has(url)) break;
+      if (seen.has(url)) {
+        partial = true;
+        break;
+      }
       seen.add(url);
       const { data, headers } = await requestJson(connection, token, url);
       pages++;
-      if (Array.isArray(data)) items.push(...(data as T[]));
-      if (!Array.isArray(data) || data.length === 0) break;
+      if (!Array.isArray(data)) {
+        partial = true;
+        break;
+      }
+      items.push(...(data as T[]));
 
       let next: string | null = null;
       const nextPage = headers.get("x-next-page");
-      if (nextPage && /^\d+$/.test(nextPage)) {
+      if (nextPage && /^[1-9]\d*$/u.test(nextPage)) {
         const nextUrl = new URL(url);
         nextUrl.searchParams.set("page", nextPage);
         next = nextUrl.toString();
-      } else if (!nextPage) {
+      } else if (nextPage && nextPage !== "0") {
+        partial = true;
+        break;
+      } else {
         const link = parseNextLink(headers.get("link"));
         if (link) {
-          const absolute = new URL(link, url).toString();
-          if (!isUnderApiBase(absolute, base)) {
+          const absolute = URL.parse(link, url)?.href;
+          if (!absolute || !isUnderApiBase(absolute, base)) {
             partial = true;
             break;
           }
@@ -552,11 +564,14 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
       if (!next) break;
       if (pages >= maxPages) {
         partial = true;
+        const currentPage = Number(new URL(url).searchParams.get("page") || 1);
+        const candidate = Number(new URL(next).searchParams.get("page"));
+        if (Number.isSafeInteger(candidate) && candidate > currentPage) nextPageNumber = candidate;
         break;
       }
       url = next;
     }
-    return { items, partial, pages };
+    return { items, partial, pages, ...(nextPageNumber && { nextPage: nextPageNumber }) };
   }
 
   const data = async (
@@ -635,22 +650,40 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     c: GitLabApiConnection,
     t: string,
     filter: {
-      scope?: "created_by_me" | "assigned_to_me";
+      scope?: "created_by_me" | "assigned_to_me" | "all";
+      projectId?: number;
       reviewerId?: number;
       state?: "opened" | "closed" | "merged" | "all";
       updatedAfter?: string;
       search?: string;
+      in?: "title" | "description" | "title,description";
+      authorUsername?: string;
+      labels?: string;
+      sourceBranch?: string;
+      targetBranch?: string;
+      wip?: "yes" | "no";
       maxPages?: number;
+      page?: number;
+      perPage?: number;
     } = {},
   ): Promise<PagedResult> {
-    return requestAllPages(c, t, "/merge_requests", {
+    const path = filter.projectId === undefined ? "/merge_requests" : `${projectPath(filter.projectId)}/merge_requests`;
+    return requestAllPages(c, t, path, {
       maxPages: filter.maxPages,
       query: {
+        ...(filter.page && { page: positiveInt(filter.page, "page") }),
+        ...(filter.perPage && { per_page: Math.min(100, positiveInt(filter.perPage, "page size")) }),
         scope: filter.reviewerId ? "all" : filter.scope,
         reviewer_id: filter.reviewerId ? positiveInt(filter.reviewerId, "reviewer id") : undefined,
         state: filter.state ?? "opened",
         updated_after: filter.updatedAfter,
         search: filter.search,
+        in: filter.in,
+        author_username: filter.authorUsername,
+        labels: filter.labels,
+        source_branch: filter.sourceBranch,
+        target_branch: filter.targetBranch,
+        wip: filter.wip,
         order_by: "updated_at",
         sort: "desc",
       },
@@ -719,6 +752,14 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     iid: number,
     versionId: number,
   ): Promise<any> => data(c, t, `${mrPath(projectId, iid)}/versions/${positiveInt(versionId, "version id")}`);
+
+  /** Resolve the common ancestor of two commit SHAs in one repository. */
+  const getRepositoryMergeBase = async (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    refs: [string, string],
+  ): Promise<any> => data(c, t, `${projectPath(projectId)}/repository/merge_base`, { query: { refs } });
 
   /** Per-file diffs (`collapsed`, `too_large`, `generated_file` flags on 18.4+). */
   const listDiffs = async (
@@ -934,6 +975,7 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     fields: {
       stateEvent?: "close" | "reopen";
       title?: string;
+      description?: string;
       reviewerIds?: number[];
       assigneeIds?: number[];
       labels?: string[];
@@ -944,8 +986,9 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
       body: {
         state_event: fields.stateEvent,
         title: fields.title,
-        reviewer_ids: fields.reviewerIds?.length ? fields.reviewerIds : undefined,
-        assignee_ids: fields.assigneeIds?.length ? fields.assigneeIds : undefined,
+        description: fields.description,
+        reviewer_ids: fields.reviewerIds?.length === 0 ? [0] : fields.reviewerIds,
+        assignee_ids: fields.assigneeIds?.length === 0 ? [0] : fields.assigneeIds,
         labels: fields.labels?.length ? fields.labels.join(",") : undefined,
       },
     });
@@ -972,6 +1015,30 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     projectId: number,
     iid: number,
   ): Promise<PagedResult> => requestAllPages(c, t, `${mrPath(projectId, iid)}/pipelines`, { maxPages: 2 });
+
+  const listProjectPipelines = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    opts: { ref?: string; status?: string; updatedAfter?: string; updatedBefore?: string } = {},
+  ): Promise<PagedResult> =>
+    requestAllPages(c, t, `${projectPath(projectId)}/pipelines`, {
+      maxPages: 2,
+      query: {
+        ref: opts.ref,
+        status: opts.status,
+        updated_after: opts.updatedAfter,
+        updated_before: opts.updatedBefore,
+      },
+    });
+
+  const createProjectPipeline = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    ref: string,
+    inputs?: Record<string, string | boolean | number>,
+  ): Promise<any> => data(c, t, `${projectPath(projectId)}/pipeline`, { method: "POST", body: { ref, inputs } });
 
   /** `projectId` is the PIPELINE's project (a fork MR's pipeline runs in the fork). */
   const getPipeline = async (c: GitLabApiConnection, t: string, projectId: number, pipelineId: number): Promise<any> =>
@@ -1256,6 +1323,159 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
       query: { search: opts.search },
     });
 
+  const listTags = async (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    opts: { search?: string; maxPages?: number } = {},
+  ): Promise<PagedResult> =>
+    requestAllPages(c, t, `${projectPath(projectId)}/repository/tags`, {
+      maxPages: opts.maxPages ?? 2,
+      query: { search: opts.search },
+    });
+
+  const listProjectIssues = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number | undefined,
+    opts: {
+      search?: string;
+      state?: "opened" | "closed" | "all";
+      labels?: string[];
+      assigneeId?: number;
+      confidential?: boolean;
+      updatedAfter?: string;
+      page?: number;
+      maxPages?: number;
+    } = {},
+  ): Promise<PagedResult> =>
+    requestAllPages(c, t, projectId === undefined ? "/issues" : `${projectPath(projectId)}/issues`, {
+      maxPages: opts.maxPages ?? 5,
+      query: {
+        order_by: "updated_at",
+        sort: "desc",
+        per_page: projectId === undefined ? 30 : 100,
+        scope: projectId === undefined ? "all" : undefined,
+        page: opts.page,
+        search: opts.search,
+        state: opts.state === "all" ? "all" : opts.state,
+        labels: opts.labels?.length ? opts.labels.join(",") : undefined,
+        assignee_id: opts.assigneeId,
+        confidential: opts.confidential,
+        updated_after: opts.updatedAfter,
+      },
+    });
+
+  const listProjectMembers = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    opts: { search?: string; maxPages?: number } = {},
+  ): Promise<PagedResult> =>
+    requestAllPages(c, t, `${projectPath(projectId)}/members/all`, {
+      maxPages: opts.maxPages ?? 3,
+      query: { query: opts.search, per_page: 100 },
+    });
+
+  const getProjectIssue = (c: GitLabApiConnection, t: string, projectId: number, iid: number): Promise<any> =>
+    data(c, t, `${projectPath(projectId)}/issues/${positiveInt(iid, "issue iid")}`);
+
+  const createProjectIssue = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    input: { title: string; description?: string; labels?: string[]; assigneeIds?: number[]; confidential?: boolean },
+  ): Promise<any> =>
+    data(c, t, `${projectPath(projectId)}/issues`, {
+      method: "POST",
+      body: {
+        title: input.title,
+        description: input.description,
+        labels: input.labels?.length ? input.labels.join(",") : undefined,
+        assignee_ids: input.assigneeIds?.length ? input.assigneeIds : undefined,
+        confidential: input.confidential,
+      },
+    });
+
+  const uploadProjectMarkdownFile = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    fileName: string,
+    mediaType: string,
+    bytes: Uint8Array,
+  ): Promise<any> => {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1)
+      throw new Error("GitLab issue attachment must contain file data.");
+    const form = new FormData();
+    const buffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buffer).set(bytes);
+    form.append("file", new Blob([buffer], { type: mediaType }), fileName);
+    return data(c, t, `${projectPath(projectId)}/uploads`, {
+      method: "POST",
+      body: form,
+      bodyType: "form-data",
+    });
+  };
+
+  const updateProjectIssue = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    iid: number,
+    input: {
+      title?: string;
+      description?: string;
+      labels?: string[];
+      assigneeIds?: number[];
+      confidential?: boolean;
+      stateEvent?: "close" | "reopen";
+      lockVersion?: number;
+    },
+  ): Promise<any> =>
+    data(c, t, `${projectPath(projectId)}/issues/${positiveInt(iid, "issue iid")}`, {
+      method: "PUT",
+      body: {
+        title: input.title,
+        description: input.description,
+        labels: input.labels?.join(","),
+        assignee_ids: input.assigneeIds,
+        confidential: input.confidential,
+        state_event: input.stateEvent,
+        lock_version: input.lockVersion,
+      },
+    });
+
+  const listIssueNotes = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    iid: number,
+    opts: { maxPages?: number; sort?: "asc" | "desc" } = {},
+  ): Promise<PagedResult> =>
+    requestAllPages(c, t, `${projectPath(projectId)}/issues/${positiveInt(iid, "issue iid")}/notes`, {
+      maxPages: opts.maxPages ?? 5,
+      query: { order_by: "created_at", sort: opts.sort ?? "asc" },
+    });
+
+  const createIssueNote = (
+    c: GitLabApiConnection,
+    t: string,
+    projectId: number,
+    iid: number,
+    input: { body: string; internal?: boolean },
+  ): Promise<any> =>
+    data(c, t, `${projectPath(projectId)}/issues/${positiveInt(iid, "issue iid")}/notes`, {
+      method: "POST",
+      body: { body: input.body, internal: input.internal },
+    });
+
+  const getBranch = async (c: GitLabApiConnection, t: string, projectId: number, ref: string): Promise<any> =>
+    data(c, t, `${projectPath(projectId)}/repository/branches/${segment(ref, "branch ref")}`);
+
+  const getTag = async (c: GitLabApiConnection, t: string, projectId: number, ref: string): Promise<any> =>
+    data(c, t, `${projectPath(projectId)}/repository/tags/${segment(ref, "tag ref")}`);
+
   const createMergeRequest = async (
     c: GitLabApiConnection,
     t: string,
@@ -1310,6 +1530,7 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     listCommits,
     listVersions,
     getVersion,
+    getRepositoryMergeBase,
     listDiffs,
     listDiscussions,
     createDiscussion,
@@ -1328,6 +1549,8 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     updateMergeRequest,
     rebaseMergeRequest,
     listMergeRequestPipelines,
+    listProjectPipelines,
+    createProjectPipeline,
     getPipeline,
     listPipelineJobs,
     getJob,
@@ -1340,6 +1563,17 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     listProjects,
     getProject,
     listBranches,
+    listTags,
+    listProjectIssues,
+    listProjectMembers,
+    getProjectIssue,
+    createProjectIssue,
+    uploadProjectMarkdownFile,
+    updateProjectIssue,
+    listIssueNotes,
+    createIssueNote,
+    getBranch,
+    getTag,
     createMergeRequest,
   };
 }

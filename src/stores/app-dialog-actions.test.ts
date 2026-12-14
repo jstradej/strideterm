@@ -5,6 +5,7 @@ import { createDialogActions, makeOpenConnectionDialog, makeOpenQuickFixWizard }
 import { resolveViewerProfileId } from "./app.js";
 import { useNotificationStore } from "./notifications.js";
 import type { GitHubIssue } from "../../electron/shared/github-issue.js";
+import type { GitLabIssue } from "../../electron/shared/gitlab-issues.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApi = any;
@@ -131,6 +132,96 @@ describe("createDialogActions.openGitHubIssueDevelopment", () => {
     ctx.payload.value = payload;
     await prOptions.openLinkedWorkspace("ws-a");
     expect(ctx.activateWorkspace).toHaveBeenCalledTimes(2);
+    expect(ctx.overlay.value).toBeNull();
+  });
+});
+
+describe("createDialogActions.openGitLabIssueDevelopment", () => {
+  it("pins the issue connection and revalidates the persisted project/iid link before activation", async () => {
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "win-a" } };
+    const connection = {
+      id: "gl-1",
+      enabled: true,
+      profileId: "profile-a",
+      hostUrl: "https://gitlab.example/prefix",
+      currentUserId: "27",
+    };
+    const issue: GitLabIssue = {
+      provider: "gitlab",
+      connectionId: connection.id,
+      projectId: 42,
+      project: "acme/payments",
+      id: 7001,
+      iid: 7,
+      title: "Retry failed payments",
+      description: "",
+      state: "opened",
+      webUrl: "https://gitlab.example/prefix/acme/payments/-/issues/7",
+      createdAt: "2026-03-17T10:00:00Z",
+      updatedAt: "2026-03-17T10:05:00Z",
+      assignees: [],
+      labels: [],
+      confidential: false,
+      permissions: {
+        edit: true,
+        comment: true,
+        internalNote: true,
+        assign: true,
+        label: true,
+        close: true,
+        reopen: true,
+      },
+    };
+    const linked = {
+      id: "ws-a",
+      name: "Issue workspace",
+      profileId: "profile-a",
+      quickfix: null,
+      gitlabIssueSource: {
+        connectionId: connection.id,
+        projectId: issue.projectId,
+        projectPath: issue.project,
+        iid: issue.iid,
+        origin: "https://gitlab.example/prefix",
+        accountFingerprint: "a".repeat(64),
+        accountIdentity: "id:27",
+        webUrl: issue.webUrl,
+        title: issue.title,
+      },
+    };
+    const payload = {
+      gitlab: { connections: [connection] },
+      appState: {
+        windowSlots: [{ id: "win-a", profileId: "profile-a", activeWorkspaceId: "ws-a" }],
+        workspaces: [linked, { ...linked, id: "ws-other", profileId: "profile-b" }],
+      },
+    };
+    const ctx = makeCtx(payload);
+    ctx.activateWorkspace = vi.fn().mockResolvedValue(undefined);
+    const actions = createDialogActions(ctx);
+    actions.openGitLabIssueDevelopment(issue);
+
+    expect(ctx.overlay.value).toBe("QuickFixWizardDialog");
+    expect(ctx.overlayProps.value.provider).toBe("gitlab");
+    expect(ctx.overlayProps.value.connections).toEqual([connection]);
+    expect(ctx.overlayProps.value.gitLabIssue).toMatchObject({ connectionId: connection.id, projectId: 42, iid: 7 });
+    const getLinkedWorkspaces = ctx.overlayProps.value.getLinkedWorkspaces as () => Array<{ id: string }>;
+    const openLinkedWorkspace = ctx.overlayProps.value.openLinkedWorkspace as (id: string) => Promise<void>;
+    expect(getLinkedWorkspaces().map(({ id }) => id)).toEqual(["ws-a"]);
+    await expect(openLinkedWorkspace("ws-other")).rejects.toThrow("no longer linked");
+
+    ctx.payload.value = { ...payload, gitlab: { connections: [{ ...connection, hostUrl: "https://other.example" }] } };
+    expect(getLinkedWorkspaces()).toEqual([]);
+    await expect(openLinkedWorkspace("ws-a")).rejects.toThrow("no longer linked");
+    expect(ctx.activateWorkspace).not.toHaveBeenCalled();
+
+    ctx.payload.value = { ...payload, gitlab: { connections: [{ ...connection, currentUserId: "28" }] } };
+    expect(getLinkedWorkspaces()).toEqual([]);
+    await expect(openLinkedWorkspace("ws-a")).rejects.toThrow("no longer linked");
+
+    ctx.payload.value = payload;
+    await openLinkedWorkspace("ws-a");
+    expect(ctx.activateWorkspace).toHaveBeenCalledExactlyOnceWith("ws-a");
     expect(ctx.overlay.value).toBeNull();
   });
 });

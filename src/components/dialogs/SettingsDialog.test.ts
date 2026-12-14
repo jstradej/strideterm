@@ -344,6 +344,9 @@ describe("SettingsDialog — section navigation", () => {
         "Tab templates",
         "Git",
         "Jira",
+        "GitHub",
+        "GitLab",
+        "Azure DevOps",
         "SSH",
         "Telegram",
         "Remote access",
@@ -358,6 +361,39 @@ describe("SettingsDialog — section navigation", () => {
     expect(wrapper.get('[aria-current="page"]').text()).toBe("Settings");
     expect(tabs.find((tab) => tab.text().trim() === "Appearance")?.attributes("aria-current")).toBeUndefined();
   });
+});
+
+test.each([
+  ["github", "GitHub", "openGitHubConnectionDialog", "deleteGitHubConnection"],
+  ["gitlab", "GitLab", "openGitLabConnectionDialog", "deleteGitLabConnection"],
+  ["azure", "Azure DevOps", "openAzureConnectionDialog", "deleteAzureConnection"],
+] as const)("manages %s connections only for the current profile", async (kind, label, openMethod, deleteMethod) => {
+  const app = useAppStore();
+  const open = vi.spyOn(app, openMethod).mockImplementation(() => undefined);
+  const remove = vi.spyOn(app, deleteMethod).mockResolvedValue(undefined);
+  const state = vi.spyOn(app, "providerState").mockReturnValue({
+    connections: [
+      { id: "local", label: "My account" },
+      { id: "other", label: "Other account", profileId: "other" },
+    ],
+  });
+  const wrapper = await mountDialog();
+  await wrapper
+    .findAll(".settings-tab-btn")
+    .find((button) => button.text() === label)!
+    .trigger("click");
+  await flushPromises();
+  expect(state).toHaveBeenCalledWith(kind);
+  const panel = wrapper.get(".provider-connections");
+  expect(panel.text()).toContain("My account");
+  expect(panel.text()).not.toContain("Other account");
+  for (const button of panel.findAll("button")) {
+    await button.trigger("click");
+    await flushPromises();
+  }
+  expect(open.mock.calls).toEqual([[""], ["local"]]);
+  expect(remove).toHaveBeenCalledWith("local");
+  wrapper.unmount();
 });
 
 describe("SettingsDialog — Jira connections", () => {

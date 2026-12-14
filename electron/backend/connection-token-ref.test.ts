@@ -87,6 +87,37 @@ const githubConn = {
 };
 
 describe("connection secret refs are never taken from a request", () => {
+  test("Test connection reuses the saved GitHub PAT without a profile or API URL in the draft", async () => {
+    const { handlers, verifyConnection } = makeGitHub([githubConn]);
+    const draft = { id: githubConn.id, hostUrl: githubConn.hostUrl, pat: "" };
+    await expect(handlers.verifyGitHubConnection(draft, "viewer")).rejects.toBe(VERIFIED);
+    expect(verifyConnection).toHaveBeenCalledWith(expect.objectContaining({ pat: "stored-pat" }));
+  });
+
+  test("testing GitHub refuses a different API URL, foreign profile or missing viewer before reading credentials", async () => {
+    for (const profile of ["profile-a", "profile-b", ""]) {
+      const { handlers, credentialStore, verifyConnection } = makeGitHub([githubConn], profile);
+      const draft = {
+        id: githubConn.id,
+        hostUrl: githubConn.hostUrl,
+        apiBaseUrl: profile === "profile-a" ? "https://other.example" : githubConn.apiBaseUrl,
+      };
+      await expect(handlers.verifyGitHubConnection(draft, "viewer")).rejects.toThrow(/profile|PAT/);
+      expect(credentialStore.getSecret).not.toHaveBeenCalled();
+      expect(verifyConnection).not.toHaveBeenCalled();
+    }
+  });
+
+  test("Test connection reuses the Azure PAT only for the saved organization", async () => {
+    const { handlers, verifyConnection } = makeAzure([azureConn]);
+    await expect(
+      handlers.verifyAzureConnection({ ...azureConn, orgUrl: "https://dev.azure.com/other" }, "viewer"),
+    ).rejects.toThrow(/PAT/);
+    expect(verifyConnection).not.toHaveBeenCalled();
+    await expect(handlers.verifyAzureConnection({ ...azureConn, pat: "" }, "viewer")).rejects.toBe(VERIFIED);
+    expect(verifyConnection).toHaveBeenCalledWith(expect.objectContaining({ pat: "stored-pat" }));
+  });
+
   test("azure: a hostile tokenRef with a foreign host reads nothing and sends nothing", async () => {
     const { handlers, credentialStore, verifyConnection } = makeAzure([]);
     await expect(

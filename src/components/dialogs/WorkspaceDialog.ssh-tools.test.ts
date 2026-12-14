@@ -43,12 +43,17 @@ describe("WorkspaceDialog SSH tools option", () => {
       "ssh-tools-checkbox",
       "jira-mcp-checkbox",
       "github-mcp-checkbox",
+      "gitlab-mcp-checkbox",
     ]);
     expect((wrapper.get(checkbox).element as HTMLInputElement).checked).toBe(false);
     await wrapper.get("input").setValue("Name");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ sshMcpEnabled: false, internalMcpEnabled: false });
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      sshMcpEnabled: false,
+      internalMcpEnabled: false,
+      gitlabMcpEnabled: false,
+    });
   });
 
   test("create: ticking it sends sshMcpEnabled true and leaves the internal MCP option alone", async () => {

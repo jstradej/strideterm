@@ -81,9 +81,72 @@ import {
   usageHistoryQuerySchema,
   githubIssueSearchSchema,
   githubIssueStatusChangeSchema,
+  gitlabMergeRequestFollowSchema,
+  gitlabMergeRequestSearchSchema,
+  gitlabMergeRequestLookupSchema,
 } from "./ipc-schemas.js";
 
 describe("ipc-schemas", () => {
+  test("GitLab MR follow accepts a resolved key and validates a bounded address", () => {
+    expect(
+      gitlabMergeRequestFollowSchema.safeParse({
+        connectionId: "gl-1",
+        reference: "https://gitlab.example/group/project/-/merge_requests/12",
+        prKey: "gl-1:42:12",
+        follow: false,
+        expectedProjectId: 42,
+        expectedIid: 12,
+      }).success,
+    ).toBe(true);
+    expect(
+      gitlabMergeRequestFollowSchema.safeParse({
+        connectionId: "gl-1",
+        reference: "group/project!12",
+        follow: true,
+        token: "secret",
+      }).success,
+    ).toBe(false);
+  });
+
+  test("GitLab MR discovery bounds title searches and accepts optional preview identity pins", () => {
+    expect(gitlabMergeRequestSearchSchema.safeParse({ connectionId: "gl-1", query: "release", page: 2 }).success).toBe(
+      true,
+    );
+    expect(
+      gitlabMergeRequestSearchSchema.safeParse({ connectionId: "gl-1", query: "Rename, delete C++ (v2)" }).success,
+    ).toBe(true);
+    expect(
+      gitlabMergeRequestSearchSchema.safeParse({
+        connectionId: "gl-1",
+        query: "",
+        draft: false,
+        author: "jdoe",
+        label: "needs review",
+        head: "feature/export",
+        base: "main",
+      }).success,
+    ).toBe(true);
+    expect(
+      gitlabMergeRequestSearchSchema.safeParse({ connectionId: "gl-1", query: "", author: "jane.doe" }).success,
+    ).toBe(true);
+    expect(
+      gitlabMergeRequestSearchSchema.safeParse({ connectionId: "gl-1", query: "", author: "bad name" }).success,
+    ).toBe(false);
+    expect(gitlabMergeRequestSearchSchema.safeParse({ connectionId: "gl-1", query: "x" }).success).toBe(false);
+    expect(
+      gitlabMergeRequestLookupSchema.safeParse({
+        connectionId: "gl-1",
+        reference: "group/project!12",
+        expectedProjectId: 42,
+        expectedIid: 12,
+        expectedHeadSha: "a".repeat(40),
+      }).success,
+    ).toBe(true);
+    expect(
+      gitlabMergeRequestLookupSchema.safeParse({ connectionId: "gl-1", reference: "g/p!12", token: "secret" }).success,
+    ).toBe(false);
+  });
+
   test("GitHub issue search accepts only the page sizes 10 and 50", () => {
     for (const pageSize of [10, 50]) {
       expect(githubIssueSearchSchema.parse({ connectionId: "gh", query: "", pageSize }).pageSize).toBe(pageSize);

@@ -23485,6 +23485,28 @@ describe("internal MCP: creating and watching task agents", () => {
     };
   }
 
+  test("launches GitLab-only internal MCP and revokes its capability when the workspace opts out", async () => {
+    const repo = await createRepo();
+    const fixture = await createMcpFixture({
+      workspaces: [parentWorkspace(repo, { internalMcpEnabled: false, gitlabMcpEnabled: true })],
+    });
+    const { launch } = launchAgent(fixture);
+    expect(launch.env).toMatchObject({
+      STRIDETERM_INTERNAL_MCP_TASKS_ENABLED: "0",
+      STRIDETERM_INTERNAL_MCP_JIRA_ENABLED: "0",
+      STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED: "0",
+      STRIDETERM_INTERNAL_MCP_GITLAB_ENABLED: "1",
+    });
+    const call = brokerClient(launch);
+    expect(await call("gitlab_list_connections", {})).toMatchObject({ status: 200, result: { connections: [] } });
+    expect(await call("github_list_connections", {})).toMatchObject({ status: 403, error: { code: "scope_denied" } });
+
+    const workspace = fixture.store.getState().workspaces.find((item: { id: string }) => item.id === "parent")!;
+    await fixture.runtime.saveWorkspace({ ...workspace, gitlabMcpEnabled: false });
+    expect([401, 403]).toContain((await call("gitlab_list_connections", {})).status);
+    expect(launchAgent(fixture).launch?.env?.STRIDETERM_INTERNAL_MCP_URL).toBeUndefined();
+  });
+
   const readyInput = (overrides: Record<string, unknown> = {}) => ({
     assignment: "Add a greeting to README.md",
     worker: { providerId: "claude", model: "sonnet" },
@@ -25034,20 +25056,20 @@ describe("internal MCP: creating and watching task agents", () => {
     expect(byId("plain").jiraMcpEnabled).toBe(false);
   });
 
-  test("the GitHub tools option is turned on only at the desktop; a remote viewer can only turn it off", async () => {
+  test.each(["githubMcpEnabled", "gitlabMcpEnabled"] as const)("%s is desktop-only to turn on", async (flag) => {
     const repo = await createRepo();
     const fixture = await createMcpFixture({
       workspaces: [
-        parentWorkspace(repo, { githubMcpEnabled: true }),
-        parentWorkspace(repo, { id: "plain", name: "Plain", githubMcpEnabled: false }),
+        parentWorkspace(repo, { [flag]: true }),
+        parentWorkspace(repo, { id: "plain", name: "Plain", [flag]: false }),
       ],
     });
     const byId = (id: string) => fixture.store.getState().workspaces.find((w: any) => w.id === id)!;
-    expect(byId("plain").githubMcpEnabled).toBe(false);
+    expect(byId("plain")[flag]).toBe(false);
 
     // a remote viewer cannot switch it on, for a stored workspace or a new one
-    await fixture.runtime.saveWorkspace({ ...byId("plain"), githubMcpEnabled: true }, "remote:sess-1");
-    expect(byId("plain").githubMcpEnabled).toBe(false);
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), [flag]: true }, "remote:sess-1");
+    expect(byId("plain")[flag]).toBe(false);
     await fixture.runtime.saveWorkspace(
       {
         id: "fresh",
@@ -25055,25 +25077,25 @@ describe("internal MCP: creating and watching task agents", () => {
         kind: "terminal",
         cwd: repo,
         profileId: "default",
-        githubMcpEnabled: true,
+        [flag]: true,
         panels: [{ id: "p", title: "Shell", command: "" }],
       },
       "remote:sess-1",
     );
-    expect(byId("fresh").githubMcpEnabled).toBe(false);
+    expect(byId("fresh")[flag]).toBe(false);
 
     // an edit that does not mention the field keeps what is stored: only an explicit false narrows
-    const { githubMcpEnabled: _omitted, ...withoutField } = byId("parent");
+    const { [flag]: _omitted, ...withoutField } = byId("parent");
     await fixture.runtime.saveWorkspace({ ...withoutField, name: "Renamed" }, "remote:sess-1");
-    expect(byId("parent").githubMcpEnabled).toBe(true);
-    await fixture.runtime.saveWorkspace({ ...byId("parent"), githubMcpEnabled: false }, "remote:sess-1");
-    expect(byId("parent").githubMcpEnabled).toBe(false);
+    expect(byId("parent")[flag]).toBe(true);
+    await fixture.runtime.saveWorkspace({ ...byId("parent"), [flag]: false }, "remote:sess-1");
+    expect(byId("parent")[flag]).toBe(false);
 
     // the desktop switches it on and off
-    await fixture.runtime.saveWorkspace({ ...byId("plain"), githubMcpEnabled: true });
-    expect(byId("plain").githubMcpEnabled).toBe(true);
-    await fixture.runtime.saveWorkspace({ ...byId("plain"), githubMcpEnabled: false });
-    expect(byId("plain").githubMcpEnabled).toBe(false);
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), [flag]: true });
+    expect(byId("plain")[flag]).toBe(true);
+    await fixture.runtime.saveWorkspace({ ...byId("plain"), [flag]: false });
+    expect(byId("plain")[flag]).toBe(false);
   });
 
   test("only the desktop turns isolation on and widens its allowlist; a remote viewer keeps what is stored", async () => {

@@ -32,6 +32,15 @@ function setup(opts: { maxRateLimitWaitMs?: number; defaultMaxPages?: number } =
 const pageOf = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i }));
 
 describe("gitlab-api transport", () => {
+  it("asks GitLab for a merge base in the source project using repeated refs", async () => {
+    const { stub, api } = setup();
+    stub.on({ match: /repository\/merge_base/, respond: { json: { id: "a".repeat(40) } } });
+    const result = await api.getRepositoryMergeBase(conn, TOKEN, 55, ["b".repeat(40), "c".repeat(40)]);
+    expect(result.id).toBe("a".repeat(40));
+    expect(stub.calls[0].url).toContain("/projects/55/repository/merge_base?");
+    expect(new URL(stub.calls[0].url).searchParams.getAll("refs[]")).toEqual(["b".repeat(40), "c".repeat(40)]);
+  });
+
   it("authenticates with PRIVATE-TOKEN only and builds the URL from the derived API base", async () => {
     const { stub, api } = setup();
     stub.on({ match: /\/user$/, respond: { json: loadGitLabFixture("user") } });
@@ -92,6 +101,96 @@ describe("gitlab-api transport", () => {
     expect(resolve.method).toBe("PUT");
     expect(resolve.body).toEqual({ resolved: true });
   });
+
+  it("searches merge requests with an explicit state and page size", async () => {
+    const { stub, api } = setup();
+    stub.on({ match: /merge_requests\?/, respond: { json: [], headers: { "x-next-page": "4" } } });
+    const result = await api.listMergeRequests(conn, TOKEN, {
+      scope: "all",
+      state: "merged",
+      search: "release candidate",
+      in: "title",
+      page: 3,
+      perPage: 30,
+      maxPages: 1,
+    });
+    const query = new URL(stub.calls[0].url).searchParams;
+    expect(query.get("scope")).toBe("all");
+    expect(query.get("state")).toBe("merged");
+    expect(query.get("search")).toBe("release candidate");
+    expect(query.get("in")).toBe("title");
+    expect(query.get("page")).toBe("3");
+    expect(query.get("per_page")).toBe("30");
+    expect(result).toMatchObject({ partial: true, nextPage: 4 });
+  });
+
+  it("maps supported global MR search facets to GitLab's query parameters", async () => {
+    const { stub, api } = setup();
+    stub.on({ match: /merge_requests\?/, respond: { json: [] } });
+    await api.listMergeRequests(conn, TOKEN, {
+      scope: "all",
+      state: "opened",
+      search: "release",
+      in: "title",
+      authorUsername: "jdoe",
+      labels: "needs review",
+      sourceBranch: "feature/export",
+      targetBranch: "main",
+      wip: "no",
+      maxPages: 1,
+    });
+    const query = new URL(stub.calls[0].url).searchParams;
+    expect(query.get("author_username")).toBe("jdoe");
+    expect(query.get("labels")).toBe("needs review");
+    expect(query.get("source_branch")).toBe("feature/export");
+    expect(query.get("target_branch")).toBe("main");
+    expect(query.get("wip")).toBe("no");
+  });
+
+  it("uploads a Markdown file as multipart without overriding the generated content type", async () => {
+    const { stub, api } = setup();
+    stub.on({
+      method: "POST",
+      match: /\/projects\/55\/uploads$/,
+      respond: { json: { url: "/uploads/secret/file.png" } },
+    });
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    await api.uploadProjectMarkdownFile(conn, TOKEN, 55, "screen #1.png", "image/png", bytes);
+    expect(stub.calls[0]).toMatchObject({
+      url: `${API}/projects/55/uploads`,
+      method: "POST",
+      headers: { "private-token": TOKEN },
+    });
+    expect(stub.calls[0]!.headers["content-type"]).toBeUndefined();
+  });
+
+  it("scopes issue reads and writes to a numeric project, encodes filters, and orders bounded notes", async () => {
+    const { stub, api } = setup();
+    stub.on({ match: /projects\/55\/issues\/12\/notes/, respond: { json: { id: 8, body: "note" } } });
+    stub.on({ match: /projects\/55\/issues\/12$/, respond: { json: { id: 901, iid: 12, project_id: 55 } } });
+    stub.on({ match: /projects\/55\/issues\?/, respond: { json: [] } });
+    stub.on({ match: /projects\/55\/members\/all/, respond: { json: [] } });
+    await api.listProjectIssues(conn, TOKEN, 55, {
+      search: "login",
+      labels: ["bug", "needs review"],
+      updatedAfter: "2026-01-01T00:00:00Z",
+      maxPages: 1,
+    });
+    await api.getProjectIssue(conn, TOKEN, 55, 12);
+    await api.listIssueNotes(conn, TOKEN, 55, 12, { sort: "desc", maxPages: 1 });
+    await api.createIssueNote(conn, TOKEN, 55, 12, { body: "note", internal: true });
+    await api.listProjectMembers(conn, TOKEN, 55, { search: "jane", maxPages: 1 });
+    const query = new URL(stub.calls[0].url).searchParams;
+    expect(stub.calls[0].url).toContain("/projects/55/issues?");
+    expect(query.get("labels")).toBe("bug,needs review");
+    expect(query.get("labels[]")).toBeNull();
+    expect(query.get("updated_after")).toBe("2026-01-01T00:00:00Z");
+    expect(stub.calls[1].url).toBe(`${API}/projects/55/issues/12`);
+    expect(new URL(stub.calls[2].url).searchParams.get("sort")).toBe("desc");
+    expect(stub.calls[3].method).toBe("POST");
+    expect(stub.calls[3].body).toEqual({ body: "note", internal: true });
+    expect(stub.calls[4].url).toContain("/projects/55/members/all?");
+  });
 });
 
 describe("gitlab-api pagination", () => {
@@ -106,6 +205,7 @@ describe("gitlab-api pagination", () => {
     const result = await api.requestAllPages(conn, TOKEN, "/merge_requests");
     expect(result.items).toHaveLength(205);
     expect(result).toMatchObject({ partial: false, pages: 3 });
+    expect(result.nextPage).toBeUndefined();
   });
 
   it("falls back to Link rel=next on the same origin and prefix", async () => {
@@ -119,6 +219,10 @@ describe("gitlab-api pagination", () => {
     const result = await api.requestAllPages(conn, TOKEN, "/merge_requests");
     expect(result.items).toHaveLength(3);
     expect(stub.calls[1].url).toBe(next);
+    expect(result.nextPage).toBeUndefined();
+
+    const firstPage = await api.requestAllPages(conn, TOKEN, "/merge_requests", { maxPages: 1 });
+    expect(firstPage).toMatchObject({ partial: true, pages: 1, nextPage: 2 });
   });
 
   it("stops at a Link to another origin or outside the API prefix and never requests it", async () => {
@@ -149,11 +253,11 @@ describe("gitlab-api pagination", () => {
     expect(result.items).toHaveLength(6);
   });
 
-  it("stops on an empty page and on a repeated URL", async () => {
+  it("flags a repeated next page even when the response is empty", async () => {
     const { stub, api } = setup();
-    stub.on({ match: /.*/, respond: { json: pageOf(1), headers: { "x-next-page": "1" } } });
+    stub.on({ match: /.*/, respond: { json: [], headers: { "x-next-page": "1" } } });
     const result = await api.requestAllPages(conn, TOKEN, "/merge_requests", { query: { page: 1 } });
-    expect(result.pages).toBe(1);
+    expect(result).toEqual({ items: [], pages: 1, partial: true });
   });
 });
 

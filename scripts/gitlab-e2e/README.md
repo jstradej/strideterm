@@ -1,8 +1,6 @@
 # GitLab live suite
 
-An opt-in check of the GitLab integration against a real GitLab. Nothing here runs in CI or ships with the app. The
-suite and these files were written without a GitLab to run them against: **they have not been executed yet**. The first
-run is how the behaviours that are still unverified get their evidence (see "What it records").
+Run the suite against a disposable GitLab project. It creates and updates merge requests, checks out worktrees and pushes to a fork.
 
 ## Local GitLab CE (Docker)
 
@@ -10,42 +8,45 @@ Plan for about 4 GB of RAM for Docker and several minutes for the first start.
 
 ```sh
 docker compose -f scripts/gitlab-e2e/docker-compose.yml up -d
-npx tsx scripts/gitlab-e2e/seed.mts            # add --runner to also try to register a project runner (unverified)
-set -a; . scripts/gitlab-e2e/.env.gitlab-e2e; set +a
-STRIDETERM_GITLAB_E2E=1 npx vitest run --config vitest.backend.config.ts electron/backend/gitlab.live.e2e.test.ts
+npx tsx scripts/gitlab-e2e/seed.mts --runner
+set -a
+. scripts/gitlab-e2e/.env.gitlab-e2e
+set +a
+npx vitest run --config vitest.backend.config.ts --disableConsoleIntercept electron/backend/gitlab.live.e2e.test.ts
 ```
 
 Clean up when done. `-v` also removes the data volumes:
 
 ```sh
-docker compose -f scripts/gitlab-e2e/docker-compose.yml down -v
+docker compose -f scripts/gitlab-e2e/docker-compose.yml --profile runner down -v
 ```
 
 - The image tag is pinned (`gitlab/gitlab-ce:18.11.15-ce.0`, which has amd64 and arm64 builds). `external_url` must match
   the published port, because review checkouts clone from the URL GitLab derives from it.
 - The ports are bound to `127.0.0.1` only. The instance has a known throwaway setup; never expose it.
-- `seed.mts` waits for GitLab, creates two users, the group `e2e/sub`, the project `e2e/sub/app` with a seeded
-  repository, a fork owned by the reviewer, and one merge request per destructive case. It differs from plan §12.4 on
-  purpose: the plan creates users and tokens with `gitlab-rails runner`; here users, groups, projects and the fork go
-  through the documented admin REST API (the Ruby needed to create a user is version dependent and could not be tried
-  here), and only the four personal access tokens (root, author, reviewer, and a `read_repository`-only token for the
-  `/metadata` scope probe) go through `gitlab-rails runner`. The token is passed through the environment, never in argv
-  or in the Ruby snippet. After creating them the seed polls `/metadata` with each token until GitLab accepts it.
+- `seed.mts` creates two users, the project `e2e/sub/app`, a reviewer-owned fork and test merge requests on a fresh instance.
+  It creates personal access tokens through `gitlab-rails runner` and passes the token values through the environment.
+  The scope probe uses a separate token with just `read_repository`.
 - The tokens and ids are written to `scripts/gitlab-e2e/.env.gitlab-e2e` (mode 0600, git-ignored) and never printed.
   The suite reads only `process.env`.
 
 ## Premium / Ultimate paths
 
 CE has no approval rules, `reviewer_state` requests or other paid features. To exercise them, run the same version as
-`gitlab/gitlab-ee:18.11.15-ee.0` and start a trial of the license from the instance's admin area. Which results change
-between CE and EE is not verified; the suite records them instead of asserting them.
+`gitlab/gitlab-ee:18.11.15-ee.0` and start a trial of the license from the instance's admin area. Compare the reviewer states and approval rules in the suite output.
 
-## Pipelines (optional, unverified)
+## Pipelines
 
-Pipelines need a runner. `--runner` asks the seed to register a project runner with `POST /user/runners` (needs the
-`create_runner` scope) and the compose file has a `runner` profile that mounts the Docker socket, which is root on the
-host: use it on a throwaway machine only. The registration, the runner token format and the executor settings are not
-verified. Without a runner the pipeline case records what it found and asserts nothing when the MR has no pipeline.
+With `--runner`, the seed registers a project runner whose shell executor runs inside the runner container. The suite
+then checks that job output is readable and that jobs can be retried and canceled. Omit `--runner` to exercise API reads
+without running CI jobs.
+
+## Search and issues
+
+The live suite covers MR title search, revision-pinned hosted diffs, development checkout from an issue, the issue
+lifecycle through the internal MCP broker, and issue automation events. It checks that comments trigger automation even
+when the issue's update timestamp stays the same. The Playwright specs under `test/e2e/gitlab-*` exercise the inbox,
+hosted previews and issue search at desktop and mobile widths using mock responses.
 
 ## gitlab.com
 
@@ -55,17 +56,17 @@ token that only has access to it. It creates and changes real merge requests.
 
 ## What it records
 
-For behaviours the plan lists as unverified, the suite logs what the server did (`[gitlab-e2e] ...` lines) and asserts
-only invariants. Read those lines after the first run and update the code or the docs from them: multi-line inline
-ranges, `reviewer_state` after `bulk_publish`, draft toggling through the title, `simple=true` on `/projects`, the
-`head_pipeline` of an MR, the auto-merge parameter names by server version.
+The `[gitlab-e2e]` lines show server-specific behavior such as scope errors, reviewer states, project metadata,
+pipeline identity and auto-merge readiness.
 
 ## Manual UI checklist
 
-Not covered by the suite. Run it once against the seeded instance with `npm run dev` started by you.
+Start the app with `npm run dev` and use the seeded instance.
 
-1. Add a GitLab connection with `http://127.0.0.1:8929` and the reviewer token. The dialog shows the login, version,
-   scopes and expiry. Check that a token without `api` shows the warning.
+1. In **Settings → Integrations → GitLab**, add a connection with `http://127.0.0.1:8929` and the reviewer token. The dialog shows the login, version,
+   scopes and expiry. Check that a token without `api` shows the warning. Save the account and select **Edit**.
+   Leave **PAT** empty and select **Test connection**. Check the login, click outside the dialog and confirm
+   the form stays open. Use **Cancel** to return to the account list.
 2. Inbox: both roles are listed, filters work, a card expands with checks and reviewers.
 3. Open a review: Summary, Files, Comments, Conflicts and Pipelines tabs load; the diff of a renamed file is right.
 4. Add an inline comment on an added, a removed and an unchanged line; publish with each of the three publish modes.
@@ -77,5 +78,6 @@ Not covered by the suite. Run it once against the seeded instance with `npm run 
    squash option; a refusal (conflicts, unresolved discussions, failing pipeline) shows GitLab's reason.
 9. Pipelines: open a job log (ANSI colours, a cut-off or erased log), **Retry** a failed job, **Cancel** a running one,
    **Retry** the pipeline. Needs a runner (`--runner`).
-10. Phone through the relay and a paired peer desktop: inbox, review and the connection dialog (read only on a remote
-    client) behave as on the desktop.
+10. Open the inbox and an MR from a paired phone and a peer desktop. Check that the phone cannot change connections.
+11. Issues: find an issue by its title and URL, open its notes, then use **Start development** on desktop to create
+    or reopen its local workspace.

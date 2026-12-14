@@ -904,7 +904,7 @@ describe("internal MCP launch composition", () => {
       internalMcp,
     })!;
     expect(codex.args).toContain(
-      'mcp_servers.strideterm.env_vars=["STRIDETERM_INTERNAL_MCP_URL","STRIDETERM_INTERNAL_MCP_CAPABILITY","STRIDETERM_INTERNAL_MCP_TASKS_ENABLED","STRIDETERM_INTERNAL_MCP_JIRA_ENABLED","STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED"]',
+      'mcp_servers.strideterm.env_vars=["STRIDETERM_INTERNAL_MCP_URL","STRIDETERM_INTERNAL_MCP_CAPABILITY","STRIDETERM_INTERNAL_MCP_TASKS_ENABLED","STRIDETERM_INTERNAL_MCP_JIRA_ENABLED","STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED","STRIDETERM_INTERNAL_MCP_GITLAB_ENABLED"]',
     );
     expect(codex.args).toContain(
       'mcp_servers.strideterm_ssh.env_vars=["STRIDETERM_SSH_MCP_URL","STRIDETERM_SSH_MCP_CAPABILITY"]',
@@ -928,6 +928,7 @@ describe("internal MCP launch composition", () => {
       STRIDETERM_INTERNAL_MCP_CAPABILITY: "capability-value-xyz",
       STRIDETERM_INTERNAL_MCP_TASKS_ENABLED: "0",
       STRIDETERM_INTERNAL_MCP_JIRA_ENABLED: "1",
+      STRIDETERM_INTERNAL_MCP_GITLAB_ENABLED: "1",
     };
     const electronInternalMcp = { ...internalMcp, env: { ELECTRON_RUN_AS_NODE: "1" } };
 
@@ -954,6 +955,7 @@ describe("internal MCP launch composition", () => {
           STRIDETERM_INTERNAL_MCP_TASKS_ENABLED: "${STRIDETERM_INTERNAL_MCP_TASKS_ENABLED}",
           STRIDETERM_INTERNAL_MCP_JIRA_ENABLED: "${STRIDETERM_INTERNAL_MCP_JIRA_ENABLED}",
           STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED: "${STRIDETERM_INTERNAL_MCP_GITHUB_ENABLED}",
+          STRIDETERM_INTERNAL_MCP_GITLAB_ENABLED: "${STRIDETERM_INTERNAL_MCP_GITLAB_ENABLED}",
         },
       });
       expect(launch.args.join(" ")).not.toContain("capability-value-xyz");

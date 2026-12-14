@@ -4,7 +4,7 @@ strIDEterm brings GitHub pull requests into local review workspaces. Browse your
 
 ## Connect GitHub
 
-Open the GitHub workspace and select **Add GitHub connection** for your first account. For another account, select **Add connection**. To update an existing account, open **Connections → Edit**. Enter `https://github.com` or your GitHub Enterprise Server address, a personal access token with access to the repositories you want to review, and a local folder for review workspaces. You can filter the inbox by owner or repository. Keep the token private; strIDEterm stores it with your saved credentials.
+Open **Settings → Integrations → GitHub** and select **Add connection** or **Edit**. You can also manage connections in the GitHub workspace. Enter `https://github.com` or your GitHub Enterprise Server address, a personal access token with access to the repositories you want to review, and a local folder for review workspaces. You can filter the inbox by owner or repository. Keep the token private; strIDEterm stores it with your saved credentials.
 
 **Refresh every (seconds)** sets how often the inbox refreshes for this connection, from 15 seconds to an hour. Shorter is fresher but uses more of your GitHub rate limit. Clear **Use this connection** to pause it without deleting it: strIDEterm keeps its settings and token but stops using it, including the inbox refresh, issue search, **New Branch** and agent tools, until you turn it back on.
 
@@ -52,7 +52,7 @@ Paste a GitHub URL or `owner/repo#42` into **Find pull request** and select **Fo
 
 ## See what is waiting on you
 
-The **Waiting on me** tab lists pull requests from GitHub and Azure DevOps that need you: **Review requested**, **My PR has failed checks**, **Unread discussion**, and **Draft to publish**. Filter by provider, account, repository, or reason; the filters are remembered per profile. Select **Open review** to open the review workspace or **Open on GitHub** to open the original. Rows marked **Last available sync** or **Sync incomplete** come from an inbox that could not fully refresh.
+The **Waiting on me** tab lists reviews from GitHub, Azure DevOps and GitLab that need you. It covers requested reviews, failed checks on your own changes, unread discussion and drafts to publish. Filter by provider, account, repository or reason. Filters are remembered per profile. Select **Open review** to open the review workspace or use the provider link to open the original. Rows indicate when the last sync failed or results are incomplete.
 
 ## Work with issues
 

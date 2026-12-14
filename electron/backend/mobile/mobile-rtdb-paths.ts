@@ -22,6 +22,17 @@ export const PRIVATE_PUSH_TOKENS_ROOT = "v2/privatePushTokens";
 export const PAIRING_INVITATIONS_ROOT = "v2/pairingInvitations";
 export const CLEANUP_CHECKPOINT_PATH = "v2/_internal/cleanupCheckpoint";
 
+/** Operator push-limit settings, mirrored for the contract check. */
+export const PUSH_LIMIT_OVERRIDES_ROOT = "v2/limitOverrides/push";
+
+export function pushLimitsConfigPath(): string {
+  return "v2/config/pushLimits";
+}
+
+export function pushLimitOverridePath(accountId: string): string {
+  return `${PUSH_LIMIT_OVERRIDES_ROOT}/${accountId}`;
+}
+
 /**
  * Diagnostics reports a phone's user chose to send. Admin-SDK-only in both directions — mirrored here
  * because the drift check compares the whole path contract, not because the desktop touches it.
@@ -699,6 +710,10 @@ export function admissionDiagnosticsDayPath(principalId: string, utcDay: string)
 
 export function admissionDiagnosticsDaysPath(principalId: string): string {
   return `v2/admission/${principalId}/diagnosticsDays`;
+}
+
+export function admissionDiagnosticsSupportLimitPath(principalId: string): string {
+  return `v2/admission/${principalId}/diagnosticsSupportLimit`;
 }
 
 export function admissionIdempotencyPath(principalId: string, idempotencyKey: string): string {

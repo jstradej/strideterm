@@ -25,7 +25,7 @@
     </div>
 
     <teleport to="body">
-      <div v-if="confirmRemove" class="dialog-overlay" @click.self="confirmRemove = false">
+      <div v-if="confirmRemove" class="dialog-overlay">
         <ConfirmDialog
           title="Remove network?"
           :message="`Remove network ${tab.label}? Containers connected to it will lose this network.`"

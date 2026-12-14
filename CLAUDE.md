@@ -142,46 +142,20 @@ These are the reasons behind behaviour that may look like a bug.
 ## Known limitations and verification status
 
 - Task creation is still synchronous. A first-time worktree on a large repository can exceed the 30 s relay limit.
-- Starting the first commit of an empty repository (New Branch → **First branch**) needs Git 2.42+ (`worktree add --orphan`). It is verified only with real git against a local bare remote, not against a live GitHub, GitLab or Azure DevOps; GitLab and Azure DevOps may answer an empty repository's branch list with an error instead of an empty list, and then the option does not appear. A crash between reserving and recording such a checkout is not recovered (recovery needs a full head SHA), and an abandoned unpublished attempt leaves its branch in the cache clone, so the next attempt with the same name is refused.
+- Starting the first commit of an empty repository (New Branch → **First branch**) needs Git 2.42+ (`worktree add --orphan`). If a provider returns an error when listing branches, the option is unavailable. A crash between reserving and recording such a checkout is not recovered (recovery needs a full head SHA), and an abandoned unpublished attempt leaves its branch in the cache clone, so the next attempt with the same name is refused.
 - `~/.strideterm/paste` on the SSH host, where screenshot paste writes, is never cleaned up.
 - An attachment download is assembled in memory as one `Blob`, up to 1 GiB.
 - The sandbox was verified end-to-end in two places:
   - On Windows 11 with WSL2: `sandbox-wsl.e2e.test.ts`, run with `STRIDETERM_SANDBOX_E2E=1`.
   - On macOS: `sandbox-native.e2e.test.ts`. Inside Seatbelt, curl cannot verify example.com's certificate chain; the cause is unknown.
-- GitLab integration: verified only against mocked responses, recorded fixtures and the unit, UI and Playwright
-  suites. The live suite (`electron/backend/gitlab.live.e2e.test.ts`, local GitLab CE in `scripts/gitlab-e2e`) and the
-  gitlab.com run were NOT performed. Not verified on a real GitLab: multi-line inline ranges (comments are posted on
-  the last line, `GITLAB_ANCHOR_SUPPORTS_RANGE`), `reviewer_state` after `bulk_publish`, request changes and approval
-  rules on Premium/Ultimate, draft toggling through the title, `simple=true` on `/projects`, the auto-merge parameter
-  names by server version, pipelines with a runner, fork pushes, fine-grained token permissions, and the Jira
-  **Start development** and phone/peer paths for GitLab.
-  Also unverified against a real GitLab (the code takes the safe path and the UI shows a fallback): the token scope
-  `/metadata` needs; whether `/reviewers` returns a `state` for every reviewer (the state is derived from approvals and
-  notes when it is missing); whether overview discussions are resolvable; how `head_pipeline` relates to merged-results
-  pipelines; `Range` on a job trace (assumed unsupported, the tail is read from the whole trace); `refs/merge-requests/<iid>/head`
-  over HTTPS with a PAT for a fork without access; an install under a relative-URL prefix (API below the prefix; the
-  redirect guard stays within the prefix); whether a missing scope shows as 403 `insufficient_scope`; the request-id header
-  name; whether `bulk_publish` sends one notification; which events move an MR's `updated_at` (an MR with a workspace or an
-  opened detail has its head pipeline re-read every cycle as the fallback); the PAT settings path per version;
-  version gates (`auto_merge` ≥17.11, `cancel_auto_merge` ≥19.5, and `ids` on `draft_notes/bulk_publish` ≥19.7, which
-  "Send as review" needs to publish its draft notes while the user has other pending draft notes in the GitLab web UI:
-  an older or unknown server refuses that case and tells the user to publish or delete them there first; an unknown
-  version takes the older path, the supported minimum is 17.0; the `too_large` / `collapsed` diff flags are read when
-  present and need no gate); merge trains (405) and the other Premium/Ultimate paths
-  (request changes, `approval_state`, required approvals), implemented from docs and unit-tested on docs-derived fixtures
-  only; fine-grained token enforcement (self-managed 19.2+, groups 19.6+) blocking a legacy PAT (shown as a 401/403 with
-  an explanation, never an empty inbox); and gitlab.com rate limits (the docs contradict each other, so pacing follows the
-  response headers, not constants).
-  Not wired on purpose: a server-side rebase (`PUT …/rebase`). GitHub and Azure DevOps have no counterpart, the code is
-  the reference, and the existing "rebase" in the review UI is the local git one. `rebaseMergeRequest` exists in the
-  API client only for the live suite.
-  A remote settings update drops the `connections` of GitHub, Azure DevOps and GitLab (`sanitizeSettingsFromRemote`;
-  `updateSettings` then keeps the stored ones), so a remote viewer cannot repoint a stored token to another host; the
-  dedicated save-connection handlers are the only remote way to change a connection. The live suites have not been run.
-- GitLab mobile: the `strideterm-mobile` side (protocol schemas, codegen, Dart app, ADR) and `check:mobile-schema-drift` are
-  deliberately not done. The desktop gates on `review-provider-gitlab-v1` mean a phone that has not announced it gets no GitLab
-  notification, no `review.start`, and no `reviewProvider: "gitlab"` in the workspace catalog. The profile-shared system
-  channel never carries that value.
+- GitLab connections belong to a profile. Testing and saving an edit share the same ownership and host checks
+  before the runtime reads the saved PAT. Keep both paths viewer-aware in IPC and remote routes.
+- GitLab MCP access requires a desktop opt-in for the workspace and a separate grant for each automation.
+  Isolated reviews use draft-only tools. See the [GitLab guide](docs/gitlab-mr-review.md) and
+  [GitLab integration suite setup](scripts/gitlab-e2e/README.md).
+- The mobile protocol and native app support GitLab. GitLab push notifications and review launch require the phone to
+  announce `review-provider-gitlab-v1`. The workspace feed uses an optional display string for the provider. Older
+  phones render the workspace with their generic branch summary.
 - Not verified:
   - a native Linux host
   - WSL NAT vs mirrored networking beyond the probe

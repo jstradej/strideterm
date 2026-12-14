@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { fileURLToPath } from "node:url";
+import { parseGitLabIssueReference } from "../electron/shared/gitlab-issues.js";
 import {
   buildRemoteCore,
   buildResourceDetail,
@@ -153,7 +154,26 @@ export interface MockServerHandle {
   terminalSubmits: Array<{ sessionId: string; text: string }>;
   /** Every `POST /api/review-git/start` body (refresh, push-and-publish, submit-review, ...), in arrival order. */
   reviewGitStarts: Array<Record<string, unknown>>;
+  /** Project-wide GitLab pipeline reads issued by the CI/CD catalogue. */
+  gitlabProjectPipelineRequests: Array<{ route: string; body: Record<string, unknown> }>;
+  /** GitLab issue reads and writes made by the Issues pane. */
+  gitlabIssueRequests: Array<{ route: string; body: Record<string, unknown> }>;
+  /** GitLab merge-request discovery requests made by the inbox search/preview. */
+  gitlabMergeRequestRequests: Array<{ route: string; body: Record<string, unknown> }>;
   close(): Promise<void>;
+}
+
+interface MockGitLabIssue {
+  [key: string]: unknown;
+  projectId: number;
+  iid: number;
+  title?: string;
+  description?: string;
+  state?: string;
+  labels?: string[];
+  assignees?: Array<{ id: number }>;
+  confidential?: boolean;
+  updatedAt?: string;
 }
 
 export async function startMockServer({
@@ -212,6 +232,9 @@ export async function startMockServer({
   const terminalInputs: Array<{ sessionId: string; data: string; pointerArrival?: string }> = [];
   const terminalSubmits: Array<{ sessionId: string; text: string }> = [];
   const reviewGitStarts: Array<Record<string, unknown>> = [];
+  const gitlabProjectPipelineRequests: Array<{ route: string; body: Record<string, unknown> }> = [];
+  const gitlabIssueRequests: Array<{ route: string; body: Record<string, unknown> }> = [];
+  const gitlabMergeRequestRequests: Array<{ route: string; body: Record<string, unknown> }> = [];
   // Per-socket detail interests (resource keys the client's mounted panes render)
   // so state broadcasts can push resource:invalidate the same way remote-server
   // does. Keyed by the WebSocket instance.
@@ -354,6 +377,30 @@ export async function startMockServer({
       return;
     }
 
+    if (url.pathname === "/api/gitlab/review-history" && req.method === "POST") {
+      let raw = "";
+      req.on("data", (chunk: Buffer) => {
+        raw += chunk;
+      });
+      req.on("end", () => {
+        let body: Record<string, unknown> = {};
+        try {
+          body = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          // Return an unavailable result for malformed mock requests, matching the fail-closed UI path.
+        }
+        const state = body.previousHeadSha === "a".repeat(40) ? "verified" : "rewritten";
+        const gitlabFixture = payload as {
+          gitlab?: { pullRequests?: Record<string, { diffRefs?: { baseSha?: string } }> };
+        };
+        const diffRefs = gitlabFixture.gitlab?.pullRequests?.["gl-1:101:7"]?.diffRefs;
+        const result = state === "verified" ? { state, mergeBaseSha: String(diffRefs?.baseSha || "") } : { state };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result));
+      });
+      return;
+    }
+
     // Slim-core detail resources — on-demand, profile-authorized. Mirrors the
     // DETAIL_ROUTES table in remote-server.ts so a mounted pane's fetch resolves
     // against the real builders instead of falling through to the Vite proxy.
@@ -412,6 +459,243 @@ export async function startMockServer({
       req.on("end", () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: fixture JSON is untyped server state blob
         const body: any = raw ? JSON.parse(raw) : {};
+
+        if (url.pathname === "/api/gitlab/pull-request-search" || url.pathname === "/api/gitlab/pull-request-lookup") {
+          gitlabMergeRequestRequests.push({ route: url.pathname, body });
+          const cfg = payload.__gitlabMergeRequestDiscovery || {};
+          const items = (cfg.items || []) as Array<Record<string, unknown>>;
+          const reference = String(body.reference || "").toLowerCase();
+          let result: unknown;
+          let statusCode = 200;
+          if (url.pathname.endsWith("search")) {
+            const query = String(body.query || "").toLowerCase();
+            const state = String(body.state || "all");
+            const found = items.filter((item) => {
+              const stateMatches =
+                state === "all" || (state === "opened" ? item.state === "open" : item.state === state);
+              return stateMatches && `${item.title || ""} ${item.description || ""}`.toLowerCase().includes(query);
+            });
+            const page = Number(body.page || 1);
+            result = {
+              items: found.slice((page - 1) * 30, page * 30),
+              partial: cfg.partial === true,
+              ...(page * 30 < found.length ? { nextPage: page + 1 } : {}),
+            };
+          } else {
+            const preview = (cfg.previews || []).find(
+              (item: Record<string, unknown>) => String(item.webUrl || "").toLowerCase() === reference,
+            );
+            if (
+              !preview ||
+              (body.expectedProjectId !== undefined && preview.projectId !== body.expectedProjectId) ||
+              (body.expectedIid !== undefined && preview.iid !== body.expectedIid) ||
+              (body.expectedHeadSha &&
+                String(preview.headSha || "").toLowerCase() !== String(body.expectedHeadSha).toLowerCase())
+            ) {
+              statusCode = 409;
+              result = { error: "The merge request identity or revision changed." };
+            } else {
+              result = preview;
+            }
+          }
+          res.writeHead(statusCode, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        }
+
+        if (url.pathname.startsWith("/api/gitlab/issues/")) {
+          gitlabIssueRequests.push({ route: url.pathname, body });
+          const cfg = payload.__gitlabIssues || {};
+          const issues = (cfg.issues || []) as MockGitLabIssue[];
+          const issueByIid = (iid: number) =>
+            issues.find(
+              (item) => item.iid === iid && (body.projectId === undefined || item.projectId === Number(body.projectId)),
+            );
+          let result: unknown = { error: "Unknown mock GitLab issues route" };
+          if (url.pathname.endsWith("/projects")) {
+            const search = String(body.search || "").toLowerCase();
+            const projects = (cfg.projects || []).filter(
+              (item: { fullName: string }) => !search || item.fullName.toLowerCase().includes(search),
+            );
+            result = { projects, partial: cfg.projectsPartial === true };
+          } else if (url.pathname.endsWith("/assignees")) {
+            const search = String(body.search || "").toLowerCase();
+            const assignees = (cfg.assignees || []).filter(
+              (item: { name: string; username: string }) =>
+                !search || `${item.name} ${item.username}`.toLowerCase().includes(search),
+            );
+            result = { assignees, partial: cfg.assigneesPartial === true };
+          } else if (url.pathname.endsWith("/search")) {
+            let found = issues.filter(
+              (item) =>
+                item.connectionId === body.connectionId &&
+                (body.projectId === undefined || item.projectId === Number(body.projectId)),
+            );
+            if (body.state && body.state !== "all") found = found.filter((item) => item.state === body.state);
+            if (body.search) {
+              const query = String(body.search).toLowerCase();
+              found = found.filter((item) =>
+                `${item.title || ""} ${item.description || ""}`.toLowerCase().includes(query),
+              );
+            }
+            if (body.ref) {
+              const connection = payload.gitlab?.connections?.find(
+                (item: { id: string }) => item.id === body.connectionId,
+              );
+              found = found.filter(
+                (item) =>
+                  parseGitLabIssueReference(
+                    String(body.ref),
+                    String(connection?.hostUrl || ""),
+                    String(item.project || ""),
+                  ) === item.iid,
+              );
+            }
+            if (Array.isArray(body.labels) && body.labels.length)
+              found = found.filter((item) => body.labels.every((label: string) => (item.labels || []).includes(label)));
+            if (body.assigneeId)
+              found = found.filter((item) =>
+                (item.assignees || []).some((assignee: { id: number }) => assignee.id === Number(body.assigneeId)),
+              );
+            if (body.confidential !== undefined)
+              found = found.filter((item) => item.confidential === body.confidential);
+            const page = Number(body.page || 1);
+            result = {
+              issues: found.slice((page - 1) * 20, page * 20),
+              partial: cfg.issuesPartial === true,
+              ...(page * 20 < found.length ? { nextPage: page + 1 } : {}),
+            };
+          } else if (url.pathname.endsWith("/detail")) {
+            const issue = issueByIid(Number(body.iid));
+            result = {
+              issue: issue || {},
+              notes: cfg.notes?.[String(body.iid)] || [],
+              notesPartial: cfg.notesPartial === true,
+            };
+          } else if (url.pathname.endsWith("/create")) {
+            const iid = Math.max(0, ...issues.map((item) => Number(item.iid) || 0)) + 1;
+            const project = (cfg.projects || []).find((item: { id: number }) => item.id === Number(body.projectId));
+            const issue = {
+              provider: "gitlab",
+              connectionId: body.connectionId,
+              projectId: Number(body.projectId),
+              project: project?.fullName || "acme/payments",
+              id: 7000 + iid,
+              iid,
+              title: String(body.title || ""),
+              description: String(body.description || ""),
+              state: "opened",
+              webUrl: `${project?.webUrl || "https://gitlab.example.test/acme/payments"}/-/issues/${iid}`,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              author: "Morgan Lee",
+              assignees: (body.assigneeIds || []).map((id: number) => ({
+                id,
+                username: `user${id}`,
+                name: `User ${id}`,
+              })),
+              labels: body.labels || [],
+              confidential: body.confidential === true,
+              permissions: { edit: true, comment: true, assign: true, label: true, close: true, reopen: true },
+            };
+            issues.unshift(issue);
+            result = { issue };
+          } else if (url.pathname.endsWith("/update")) {
+            const issue = issueByIid(Number(body.iid));
+            if (issue) {
+              for (const field of ["title", "description", "labels", "confidential"] as const)
+                if (body[field] !== undefined) issue[field] = body[field];
+              if (body.assigneeIds !== undefined)
+                issue.assignees = body.assigneeIds.map((id: number) => ({
+                  id,
+                  username: `user${id}`,
+                  name: `User ${id}`,
+                }));
+              issue.updatedAt = new Date().toISOString();
+            }
+            result = { issue: issue || {} };
+          } else if (url.pathname.endsWith("/comment")) {
+            const issue = issueByIid(Number(body.iid));
+            const notes = cfg.notes || (cfg.notes = {});
+            const issueNotes = notes[String(body.iid)] || (notes[String(body.iid)] = []);
+            const note = {
+              id: 9000 + issueNotes.length,
+              author: "Morgan Lee",
+              body: String(body.body || ""),
+              createdAt: new Date().toISOString(),
+              system: false,
+              internal: body.internal === true,
+            };
+            issueNotes.push(note);
+            if (issue) issue.updatedAt = new Date().toISOString();
+            result = { issue: issue || {}, note };
+          } else if (url.pathname.endsWith("/status")) {
+            const issue = issueByIid(Number(body.iid));
+            if (issue) {
+              issue.state = body.action === "close" ? "closed" : "opened";
+              issue.updatedAt = new Date().toISOString();
+            }
+            result = { issue: issue || {} };
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        }
+
+        if (url.pathname.startsWith("/api/gitlab/project-pipelines/")) {
+          gitlabProjectPipelineRequests.push({ route: url.pathname, body });
+          const cfg = payload.__gitlabProjectPipelines || {};
+          let result: unknown = { error: "Unknown mock project-pipeline route" };
+          if (url.pathname.endsWith("/projects")) {
+            const search = String(body.search || "").toLowerCase();
+            const projects = (cfg.projects || []).filter(
+              (item: { fullName: string }) => !search || item.fullName.toLowerCase().includes(search),
+            );
+            result = { projects, partial: cfg.projectsPartial === true };
+          } else if (url.pathname.endsWith("/list")) {
+            const projectId = Number(body.projectId);
+            let items = (cfg.pipelines || []).filter(
+              (item: { project_id?: number }) => item.project_id === undefined || item.project_id === projectId,
+            );
+            if (body.ref) items = items.filter((item: { ref: string }) => item.ref === body.ref);
+            if (body.status) items = items.filter((item: { status: string }) => item.status === body.status);
+            result = {
+              project: {
+                id: projectId,
+                path: (cfg.projects || []).find((item: { id: number }) => item.id === projectId)?.fullName || "",
+              },
+              items,
+              partial: cfg.pipelinesPartial === true,
+            };
+          } else if (url.pathname.endsWith("/detail")) {
+            const pipeline = (cfg.pipelines || []).find((item: { id: number }) => item.id === Number(body.pipelineId));
+            result = {
+              pipeline: pipeline || {},
+              jobs: {
+                items: (cfg.jobs || []).filter(
+                  (item: { pipeline_id: number }) => item.pipeline_id === Number(body.pipelineId),
+                ),
+                partial: cfg.jobsPartial === true,
+              },
+            };
+          } else if (url.pathname.endsWith("/refs")) {
+            result = { refs: cfg.refs || [], partial: cfg.refsPartial === true };
+          } else if (url.pathname.endsWith("/job-log")) {
+            const job = (cfg.jobs || []).find((item: { id: number }) => item.id === Number(body.jobId));
+            const text = cfg.jobLogs?.[String(body.jobId)] || `Job ${job?.name || body.jobId} (mock)\nDone.\n`;
+            result = {
+              jobId: Number(body.jobId),
+              projectId: Number(body.projectId),
+              pipelineId: Number(body.pipelineId),
+              text,
+              truncated: false,
+              totalBytes: Buffer.byteLength(text),
+            };
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(result));
+          return;
+        }
 
         // Review Git operations answer at once with an operation id; the outcome travels as a WS event.
         if (url.pathname === "/api/review-git/start") {
@@ -957,6 +1241,9 @@ export async function startMockServer({
     terminalInputs,
     terminalSubmits,
     reviewGitStarts,
+    gitlabProjectPipelineRequests,
+    gitlabIssueRequests,
+    gitlabMergeRequestRequests,
     async close() {
       for (const ws of wss.clients) ws.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));

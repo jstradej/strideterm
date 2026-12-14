@@ -92,6 +92,68 @@ const submit = (h: any, over: Record<string, unknown> = {}) =>
   });
 
 describe("Publish only / Push & publish (per-item receipts)", () => {
+  it("keeps an uncertain review draft blocked across repeated Publish only retries", async () => {
+    const body = "A review draft with an unknown send result";
+    const { h, store } = await setup({
+      routes: [
+        {
+          method: "POST",
+          match: DRAFT_NOTES,
+          respond: () => {
+            throw new Error("connection closed after sending");
+          },
+        },
+        { method: "GET", match: DRAFT_NOTES, respond: { json: [{ id: 8, note: body }] } },
+      ],
+    });
+    await queue(store, body);
+    const first = await submit(h);
+    expect(first.items[0].state).toBe("verify-on-gitlab");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const retry = await publish(h);
+      expect(retry.items[0]).toMatchObject({
+        state: "verify-on-gitlab",
+        message: expect.stringContaining("matching draft note"),
+      });
+    }
+    expect(h.stub.callsTo(DRAFT_NOTES, "POST")).toHaveLength(1);
+    expect(h.stub.callsTo(DISCUSSIONS_POST, "POST")).toHaveLength(0);
+    expect(await queued(store)).toBe(1);
+  });
+
+  it("keeps a claim interrupted after journalling the send when GitLab returns a partial discussion list", async () => {
+    const { h, store } = await setup({
+      routes: [
+        {
+          method: "POST",
+          match: DISCUSSIONS_POST,
+          respond: () => {
+            throw new Error("lost answer");
+          },
+        },
+      ],
+    });
+    await queue(store, "Could have reached GitLab");
+    await publish(h);
+    const record = journal(store)[0];
+    await store.savePublishOperation({
+      ...record,
+      state: "running",
+      items: [{ ...record.items[0], state: "pending" }],
+    });
+    h.stub.prepend({
+      method: "GET",
+      match: new RegExp(`${MR.source}/discussions`),
+      respond: { headers: { "x-next-page": "2" }, json: [] },
+    });
+    const retry = await publish(h);
+    expect(retry.items[0]).toMatchObject({
+      state: "verify-on-gitlab",
+      message: expect.stringContaining("did not return every discussion"),
+    });
+    expect(h.stub.callsTo(DISCUSSIONS_POST, "POST")).toHaveLength(1);
+  });
+
   it("sends every queued draft separately and journals a receipt with the remote ids", async () => {
     const { h, store } = await setup({
       routes: [

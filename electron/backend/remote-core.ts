@@ -511,8 +511,13 @@ function providerPrRevision(entry: AnyRecord | null | undefined, github = false)
   // GitLab-only signals (a pipeline moving, a push, a resolved thread or an approval need not touch
   // `lastActivityAt`). Empty for the other providers so their tokens stay byte-identical.
   const glDetail = (e.detail || e) as AnyRecord;
+  const glDiff = glDetail.diffRefs as AnyRecord | undefined;
   const gitlabSig = [
     pr.headSha ?? e.headSha,
+    glDiff?.baseSha,
+    glDiff?.startSha,
+    glDiff?.headSha,
+    glDetail.inlineRangeSupported,
     pr.detailedMergeStatus ?? e.detailedMergeStatus,
     pr.draft ?? e.draft,
     (e.approvals as AnyRecord)?.approvedBy?.length,

@@ -443,10 +443,20 @@ export function normalizeJobState(status: unknown, allowFailure = false): Normal
  * GitHub and Azure DevOps) needs an id and the `succeeded` / `failed` vocabulary. Mirrors the renderer's
  * `normalizeGitLabChecks`: a retried attempt and a pipeline row whose jobs are listed are skipped so one run counts once.
  */
-export function normalizeGitLabChecksForAutomation<T extends { checks?: unknown }>(summary: T): T {
-  const checks = summary.checks as { items?: Array<Record<string, unknown>> } | undefined;
+export function normalizeGitLabChecksForAutomation<T extends { checks?: unknown }>(summary: T, incomplete = false): T {
+  const checks = summary.checks as { state?: string; items?: Array<Record<string, unknown>> } | undefined;
   const items = checks?.items;
   if (!Array.isArray(items)) return summary;
+  const headPipeline = items.find((item) => item?.kind === "pipeline" && !item.retried);
+  // The job list can already be green while GitLab is still finishing the pipeline itself.
+  const aggregateState =
+    checks?.state === "failure" || headPipeline?.state === "failure"
+      ? "failure"
+      : checks?.state === "pending" || headPipeline?.state === "pending"
+        ? "pending"
+        : headPipeline && headPipeline.state !== "success"
+          ? "unknown"
+          : checks?.state;
   const hasJobs = items.some((item) => item?.kind === "job");
   const normalized = items
     .filter((item) => item && !item.retried && !(hasJobs && item.kind === "pipeline"))
@@ -455,7 +465,15 @@ export function normalizeGitLabChecksForAutomation<T extends { checks?: unknown 
       id: `${item.kind}:${item.projectId ?? ""}:${item.pipelineId ?? ""}:${item.jobId ?? ""}:${item.name}`,
       state: item.state === "success" ? "succeeded" : item.state === "failure" ? "failed" : item.state,
     }));
-  return { ...summary, checks: { ...checks, items: normalized } };
+  return {
+    ...summary,
+    checks: {
+      ...checks,
+      ...(aggregateState ? { state: aggregateState } : {}),
+      items: normalized,
+      ...(incomplete ? { incomplete } : {}),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -556,6 +574,11 @@ export function compareGitLabVersions(a: unknown, b: unknown): number | null {
 export function gitlabVersionAtLeast(version: unknown, minimum: string): boolean {
   const result = compareGitLabVersions(version, minimum);
   return result !== null && result >= 0;
+}
+
+/** The oldest server version verified to preserve native line ranges. */
+export function gitlabSupportsInlineRanges(version: unknown): boolean {
+  return gitlabVersionAtLeast(version, "18.11.15");
 }
 
 export function isSupportedGitLabVersion(version: unknown): boolean {

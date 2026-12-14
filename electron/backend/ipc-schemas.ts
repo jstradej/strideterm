@@ -18,6 +18,14 @@ import {
 } from "../shared/github-pr-lookup.js";
 import { z } from "zod";
 import { githubCommitShaSchema } from "../shared/github-review-history.js";
+import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
+import {
+  gitLabMergeRequestSearchAuthorPattern,
+  gitLabMergeRequestSearchBranchPattern,
+  gitLabMergeRequestSearchLabelPattern,
+  gitLabMergeRequestSearchStates,
+  gitLabMergeRequestSearchTitlePattern,
+} from "../shared/gitlab-merge-request-discovery.js";
 import {
   reviewGitConfirmationSchema,
   reviewGitOperationKindSchema,
@@ -41,6 +49,51 @@ import {
   reviewPrActionOptionsSchema,
 } from "../shared/review-pr-actions.js";
 export { remoteSessionRevokeSchema } from "../shared/remote-access.js";
+export {
+  gitLabProjectPipelinesListSchema,
+  gitLabProjectPipelineProjectsSchema,
+  gitLabProjectPipelineSchema,
+  gitLabProjectPipelineRefsSchema,
+  gitLabProjectJobLogSchema,
+  gitLabRunProjectPipelineSchema,
+  gitLabProjectPipelineActionSchema,
+} from "../shared/gitlab-project-pipelines.js";
+export type {
+  GitLabProjectPipelinesList,
+  GitLabProjectPipelineProjects,
+  GitLabProjectPipelineRef,
+  GitLabProjectPipelineRefs,
+  GitLabProjectJobLog,
+  GitLabRunProjectPipeline,
+  GitLabProjectPipelineAction,
+} from "../shared/gitlab-project-pipelines.js";
+export { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
+export {
+  gitLabIssueProjectsSchema,
+  gitLabIssueAssigneesSchema,
+  gitLabIssueSearchSchema,
+  gitLabIssueRefSchema,
+  gitLabIssueCreateSchema,
+  gitLabIssueUpdateSchema,
+  gitLabIssueCommentSchema,
+  gitLabIssueStatusSchema,
+  gitLabIssueAttachmentUploadSchema,
+  gitLabIssueWorkspaceLinkSchema,
+  gitLabIssueWorkspaceUnlinkSchema,
+} from "../shared/gitlab-issues.js";
+export type {
+  GitLabIssueProjects,
+  GitLabIssueAssignees,
+  GitLabIssueSearch,
+  GitLabIssueRef,
+  GitLabIssueCreate,
+  GitLabIssueUpdate,
+  GitLabIssueComment,
+  GitLabIssueStatus,
+  GitLabIssueAttachmentUpload,
+  GitLabIssueWorkspaceLinkRequest,
+  GitLabIssueWorkspaceUnlinkRequest,
+} from "../shared/gitlab-issues.js";
 
 import type { AccountUiState } from "./account/account-state.js";
 import {
@@ -167,6 +220,7 @@ export const workspaceSchema = z
       .optional(),
     jiraMcpEnabled: z.boolean().optional(),
     githubMcpEnabled: z.boolean().optional(),
+    gitlabMcpEnabled: z.boolean().optional(),
     jiraMcpCommentDrafts: z
       .array(
         z
@@ -1450,6 +1504,10 @@ const newReviewBridgeDraftCommentSchema = z.object({
    * fills the SHAs itself, so only the location fields are read; a client-supplied SHA is ignored.
    */
   anchor: gitLabDraftAnchorSchema.optional(),
+  expectedGitLabDiffRefs: z
+    .object({ baseSha: nonEmptyString.max(100), startSha: nonEmptyString.max(100), headSha: nonEmptyString.max(100) })
+    .strict()
+    .optional(),
   autoQueue: z.boolean().optional(),
   expectedGitHubIdentity: reviewBridgeGitHubDiffIdentitySchema.optional(),
   expectedGitHubMergeBaseSha: githubCommitShaSchema.optional(),
@@ -2423,6 +2481,49 @@ export const gitlabOpenByReferenceSchema = z
   .strict();
 export type GitLabOpenByReference = z.infer<typeof gitlabOpenByReferenceSchema>;
 
+export const gitlabMergeRequestFollowSchema = z
+  .object({
+    connectionId: nonEmptyString.max(200),
+    reference: nonEmptyString.max(2048),
+    prKey: nonEmptyString.max(1000).optional(),
+    follow: z.boolean(),
+    expectedProjectId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    expectedIid: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  })
+  .strict();
+export type GitLabMergeRequestFollow = z.infer<typeof gitlabMergeRequestFollowSchema>;
+
+export const gitlabMergeRequestSearchSchema = z
+  .object({
+    connectionId: nonEmptyString.max(200),
+    query: z.string().trim().max(120).regex(gitLabMergeRequestSearchTitlePattern).or(z.literal("")),
+    state: z.enum(gitLabMergeRequestSearchStates).optional(),
+    draft: z.boolean().optional(),
+    author: z.string().trim().regex(gitLabMergeRequestSearchAuthorPattern).optional(),
+    label: z.string().trim().regex(gitLabMergeRequestSearchLabelPattern).optional(),
+    head: z.string().trim().regex(gitLabMergeRequestSearchBranchPattern).optional(),
+    base: z.string().trim().regex(gitLabMergeRequestSearchBranchPattern).optional(),
+    page: z.number().int().min(1).max(100).optional(),
+  })
+  .strict()
+  .refine(
+    ({ query, head, base, author, label, draft }) =>
+      query.length >= 2 || (query === "" && Boolean(head || base || author || label || draft !== undefined)),
+    "Enter a title keyword of at least two characters or choose an author, label, branch, or draft filter.",
+  );
+export type GitLabMergeRequestSearch = z.infer<typeof gitlabMergeRequestSearchSchema>;
+
+export const gitlabMergeRequestLookupSchema = z
+  .object({
+    connectionId: nonEmptyString.max(200),
+    reference: nonEmptyString.max(2048),
+    expectedProjectId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    expectedIid: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    expectedHeadSha: nonEmptyString.max(128).optional(),
+  })
+  .strict();
+export type GitLabMergeRequestLookup = z.infer<typeof gitlabMergeRequestLookupSchema>;
+
 export const gitlabReviewDecisionSchema = z
   .object({
     prKey: nonEmptyString,
@@ -2493,6 +2594,15 @@ export const gitlabQuickFixCreateSchema = z.object({
   /** An empty repository: the workspace starts its first commit on `newBranchName`, which must equal `baseBranch`. */
   initialCommit: z.literal(true).optional(),
   jiraIssueRef: quickFixJiraIssueRefSchema.optional(),
+  gitLabIssueRef: z
+    .object({
+      connectionId: nonEmptyString,
+      projectId: z.number().int().positive(),
+      iid: z.number().int().positive(),
+      expectedUpdatedAt: z.string().datetime({ offset: true }),
+    })
+    .strict()
+    .optional(),
 });
 export type GitLabQuickFixCreate = z.infer<typeof gitlabQuickFixCreateSchema>;
 
@@ -2519,6 +2629,7 @@ export const taskWorkspaceCreateSchema = z.object({
   cwd: nonEmptyString,
   jiraMcpEnabled: z.boolean().optional().default(false),
   githubMcpEnabled: z.boolean().optional().default(false),
+  gitlabMcpEnabled: z.boolean().optional().default(false),
   isolated: z.boolean().optional().default(false),
   description: z.string().max(TASK_BRIEF_MAX_CHARS).optional().default(""),
   parentWorkspaceId: z.string().optional(),
@@ -3338,6 +3449,7 @@ export const fileGitDiffSchema = z.object({
   revisionRef: z.string().optional(),
   baseRef: z.string().optional(),
   targetRef: z.string().optional(),
+  basePath: z.string().min(1).optional(),
 });
 export type FileGitDiff = z.infer<typeof fileGitDiffSchema>;
 

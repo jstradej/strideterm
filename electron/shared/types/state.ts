@@ -710,6 +710,23 @@ export interface QuickfixInfo {
   initialCommit?: true;
   githubPullRequestSource?: import("../github-workspace-pr.js").GitHubDevelopmentPullRequest;
   githubProjectDraftSource?: import("../github-project.js").GitHubProjectDraftIdentity;
+  gitlabIssueSource?: GitLabIssueWorkspaceSource;
+}
+
+/** Local, credential-free identity for reopening a GitLab issue linked to development. */
+export interface GitLabIssueWorkspaceSource {
+  connectionId: string;
+  projectId: number;
+  projectPath: string;
+  iid: number;
+  /** Normalized configured instance URL, including a self-managed path prefix. */
+  origin: string;
+  /** SHA-256 fingerprint of the host and verified account identity; never a token. */
+  accountFingerprint: string;
+  /** Stable verified account id or normalized login, used to match a connection after reconnect. */
+  accountIdentity: string;
+  webUrl: string;
+  title: string;
 }
 
 export type WorkspaceKind = "docker" | "azure" | "github" | "gitlab" | "task" | "manual" | string;
@@ -753,6 +770,8 @@ export interface WorkspaceState {
   /** Profile-scoped Jira work items linked to this workspace (no auth data). */
   workItems?: Array<{ ref: import("./task.js").JiraIssueRef; summary: string; status: string }>;
   githubWorkItems?: import("../github-work-item.js").GitHubWorkItem[];
+  /** Credential-free identity of the GitLab issue that started this workspace. */
+  gitlabIssueSource?: GitLabIssueWorkspaceSource;
   githubPullRequestLinks?: import("../github-workspace-pr.js").GitHubWorkspacePullRequest[];
   /** Profile-scoped saved Jira board view; only used by `kind: "jira-board"` workspaces. */
   jiraBoard?: JiraBoardWorkspaceInfo;
@@ -772,6 +791,7 @@ export interface WorkspaceState {
    * Off by default, never inherited, desktop-only to turn on (a remote viewer may only turn it off).
    */
   githubMcpEnabled?: boolean;
+  gitlabMcpEnabled?: boolean;
   /** Jira MCP comment suggestions awaiting review; never posted automatically. */
   jiraMcpCommentDrafts?: import("./task.js").JiraCommentDraft[];
   /**

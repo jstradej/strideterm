@@ -42,7 +42,9 @@ describe("useConnectionDialogForm", () => {
       draft: { reviewRoot: "" },
       defaultReviewRoot: () => "",
       buildPayload: () => payload,
-      verify: vi.fn().mockRejectedValue(new Error("bad token")),
+      verify: vi
+        .fn()
+        .mockRejectedValue(new Error("Error invoking remote method 'github:verify-connection': Error: bad token")),
       onSave: vi.fn(),
       providerLabel: "Test Provider",
     });

@@ -345,7 +345,7 @@
     </Teleport>
 
     <!-- Create dialog -->
-    <div v-if="createDialog" class="fm-dialog-backdrop" @mousedown.self="createDialog = null">
+    <div v-if="createDialog" class="fm-dialog-backdrop">
       <div class="fm-dialog">
         <h3>{{ createDialog.type === "file" ? "New File" : "New Folder" }}</h3>
         <input
@@ -367,7 +367,7 @@
     </div>
 
     <!-- Rename dialog -->
-    <div v-if="renameDialog" class="fm-dialog-backdrop" @mousedown.self="renameDialog = null">
+    <div v-if="renameDialog" class="fm-dialog-backdrop">
       <div class="fm-dialog">
         <h3>Rename</h3>
         <input
@@ -388,7 +388,7 @@
     </div>
 
     <!-- Delete confirm -->
-    <div v-if="deleteDialog" class="fm-dialog-backdrop" @mousedown.self="deleteDialog = null">
+    <div v-if="deleteDialog" class="fm-dialog-backdrop">
       <div class="fm-dialog">
         <h3>Delete {{ deleteDialog.entry.kind === "directory" ? "folder" : "file" }}?</h3>
         <p class="fm-dialog__text">

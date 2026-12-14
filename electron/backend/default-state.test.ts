@@ -767,6 +767,30 @@ describe("default state", () => {
     ).toBeUndefined();
   });
 
+  test("normalizeWorkspace preserves the verified GitLab issue identity outside a quickfix", () => {
+    const source = {
+      connectionId: "gl-1",
+      projectId: 101,
+      projectPath: "acme/platform/payments",
+      iid: 5,
+      origin: "https://gitlab.example.test/prefix",
+      accountFingerprint: "a".repeat(64),
+      accountIdentity: "id:27",
+      webUrl: "https://gitlab.example.test/prefix/acme/platform/payments/-/work_items/5",
+      title: "Retry failed payments safely",
+    };
+    const workspace = normalizeWorkspace({
+      id: "gitlab-issue-workspace",
+      kind: "gitlab",
+      quickfix: null,
+      gitlabIssueSource: source,
+    });
+    expect(workspace.gitlabIssueSource).toEqual(source);
+    expect(normalizeWorkspace({ id: "bad-source", gitlabIssueSource: { ...source, projectId: 0 } })).not.toHaveProperty(
+      "gitlabIssueSource",
+    );
+  });
+
   test("normalizeState preserves Azure connection config", () => {
     const state = normalizeState({
       settings: {

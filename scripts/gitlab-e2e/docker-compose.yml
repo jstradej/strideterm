@@ -36,16 +36,14 @@ services:
     shm_size: "256m"
     networks: [gitlab-e2e]
 
-  # Optional, for pipelines (`npx tsx scripts/gitlab-e2e/seed.mts --runner`). NOT verified: see README.md.
-  # The service mounts the Docker socket, which is root on the host: use it on a throwaway machine only.
+  # Optional shell executor. The seeded jobs run inside this container.
   runner:
     profiles: ["runner"]
-    image: gitlab/gitlab-runner:latest
+    image: gitlab/gitlab-runner:v19.6.2
     container_name: strideterm-gitlab-e2e-runner
     restart: "no"
     volumes:
       - gitlab-runner-config:/etc/gitlab-runner
-      - /var/run/docker.sock:/var/run/docker.sock
     networks: [gitlab-e2e]
 
 volumes:

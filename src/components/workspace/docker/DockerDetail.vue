@@ -158,7 +158,7 @@
 
     <!-- Remove confirmation dialog -->
     <teleport to="body">
-      <div v-if="showRemoveDialog" class="dialog-overlay" @click.self="showRemoveDialog = false">
+      <div v-if="showRemoveDialog" class="dialog-overlay">
         <ConfirmDialog
           title="Remove container?"
           :message="`This will force-remove ${activeTab?.label || 'the container'}. The container's filesystem and any unsaved state will be lost.`"

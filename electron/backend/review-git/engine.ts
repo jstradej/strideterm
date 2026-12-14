@@ -110,14 +110,16 @@ function proposalIdOf(
 function onExpectedBranch(subject: ReviewGitSubject, branch: string): boolean {
   const sourceBranch = sourceBranchName(subject.sourceRefName);
   if (subject.prePr) return branch === sourceBranch;
-  return isManagedReviewBranch(branch, subject.prId, subject.sourceRefName) || branch === sourceBranch;
+  return (
+    isManagedReviewBranch(branch, subject.prId, subject.sourceRefName, subject.provider) || branch === sourceBranch
+  );
 }
 
 function expectedBranchHint(subject: ReviewGitSubject): string {
   const sourceBranch = sourceBranchName(subject.sourceRefName);
   return subject.prePr
     ? sourceBranch
-    : `${managedReviewBranchAlias(subject.prId, subject.sourceRefName)} or ${sourceBranch}`;
+    : `${managedReviewBranchAlias(subject.prId, subject.sourceRefName, subject.provider)} or ${sourceBranch}`;
 }
 
 export function createReviewGitEngine(deps: ReviewGitEngineDeps) {
@@ -591,7 +593,7 @@ export function createReviewGitEngine(deps: ReviewGitEngineDeps) {
           const changed = await recheck(subject, facts, { clean: true });
           if (changed) return changed;
           const behind = await listCommits(git, subject.cwd, `${head}..${liveSha}`, 1);
-          await git(subject.cwd, ["merge", "--ff-only", liveSha]);
+          await git(subject.cwd, ["merge", "--ff-only", liveSha], subject.auth);
           const headSha = (await git(subject.cwd, ["rev-parse", "HEAD"])).stdout.trim();
           const warning = await recordBaseline(subject, liveSha);
           return {
@@ -686,7 +688,7 @@ export function createReviewGitEngine(deps: ReviewGitEngineDeps) {
       }
       const discarded = await listCommits(git, subject.cwd, `${liveSha}..${head}`, 1);
       const incoming = await listCommits(git, subject.cwd, `${head}..${liveSha}`, 1);
-      await git(subject.cwd, ["reset", "--hard", liveSha]);
+      await git(subject.cwd, ["reset", "--hard", liveSha], subject.auth);
       const headSha = (await git(subject.cwd, ["rev-parse", "HEAD"])).stdout.trim();
       const warning = await recordBaseline(subject, liveSha);
       log.info("review checkout reset onto rewritten PR branch", {

@@ -45,6 +45,7 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/gitlab/save-connection",
   "/api/gitlab/delete-connection",
   "/api/gitlab/verify-connection",
+  "/api/gitlab/project-pipelines/job-log",
   "/api/session/activate",
   "/api/session/activate-in-window",
   "/api/file/write",

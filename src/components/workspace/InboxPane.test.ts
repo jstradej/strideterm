@@ -2373,6 +2373,252 @@ describe("InboxPane (gitlab)", () => {
     expect((input.element as HTMLInputElement).value).toBe("");
   });
 
+  test("follows a typed GitLab MR without opening a review worktree and only unfollows the resolved target", async () => {
+    const appStore = useAppStore();
+    const follow = vi
+      .fn()
+      .mockResolvedValueOnce({
+        followed: true,
+        prKey: "gl-1:7:99",
+        projectId: 7,
+        iid: 99,
+        webUrl: "https://gitlab.example.com/group/project/-/merge_requests/99",
+      })
+      .mockResolvedValueOnce({ followed: false });
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      setGitLabMergeRequestFollow: follow,
+    } as ReturnType<typeof appStore.getApi>);
+    const open = vi.spyOn(appStore, "gitlabOpenByReference").mockResolvedValue(undefined as never);
+    const wrapper = mountGitLab();
+    await flushPromises();
+    const reference = "group/project!99";
+    await wrapper.get(".azure-inbox__open-ref-input").setValue(reference);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Follow MR")!
+      .trigger("click");
+    await flushPromises();
+    expect(follow).toHaveBeenNthCalledWith(1, { connectionId: "gl-1", reference, follow: true });
+    expect(open).not.toHaveBeenCalled();
+    expect(wrapper.findAll("button").some((button) => button.text() === "Unfollow MR")).toBe(true);
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Unfollow MR")!
+      .trigger("click");
+    await flushPromises();
+    expect(follow).toHaveBeenNthCalledWith(2, {
+      connectionId: "gl-1",
+      reference,
+      prKey: "gl-1:7:99",
+      expectedProjectId: 7,
+      expectedIid: 99,
+      follow: false,
+    });
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  test("searches GitLab by title, previews a pinned hosted diff, and saves an account-scoped reference", async () => {
+    const appStore = useAppStore();
+    const payload = buildGitLabPayload();
+    const searchGitLabMergeRequests = vi.fn().mockResolvedValue({
+      items: [
+        {
+          prKey: "gl-1:42:7",
+          projectId: 42,
+          projectPath: "group/project",
+          iid: 7,
+          title: "A merge request",
+          state: "open",
+          draft: false,
+          webUrl: "https://gitlab.example.com/group/project/-/merge_requests/7",
+          headSha: "head-7",
+        },
+      ],
+      partial: false,
+    });
+    const lookupGitLabMergeRequest = vi.fn().mockResolvedValue({
+      prKey: "gl-1:42:7",
+      connectionId: "gl-1",
+      projectId: 42,
+      projectPath: "group/project",
+      iid: 7,
+      title: "A merge request",
+      body: "Hosted description",
+      state: "open",
+      draft: false,
+      webUrl: "https://gitlab.example.com/group/project/-/merge_requests/7",
+      sourceBranch: "feature",
+      targetBranch: "main",
+      headSha: "head-7",
+      baseSha: "base-7",
+      followed: false,
+      files: [
+        {
+          path: "src/file.ts",
+          status: "modified",
+          patch: "@@ -1 +1 @@\n-old\n+new",
+          additions: 1,
+          deletions: 1,
+          collapsed: false,
+          tooLarge: false,
+          binary: false,
+        },
+      ],
+      partial: false,
+    });
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      searchGitLabMergeRequests,
+      lookupGitLabMergeRequest,
+    } as ReturnType<typeof appStore.getApi>);
+    const wrapper = mountGitLab(payload);
+    await flushPromises();
+    await wrapper
+      .get('button[title="Search GitLab merge requests or preview one by URL or project!iid"]')
+      .trigger("click");
+    await wrapper.get('input[aria-label="Merge request title keywords"]').setValue("merge request");
+    await wrapper.get('input[aria-label="Merge request author"]').setValue("jdoe");
+    await wrapper.get('input[aria-label="Merge request label"]').setValue("needs review");
+    await wrapper.get('input[aria-label="Source branch"]').setValue("feature/export");
+    await wrapper.get('input[aria-label="Target branch"]').setValue("main");
+    await wrapper.get('button[title="Keep these search filters in the saved searches below"]').trigger("click");
+    await wrapper.get("form.github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+    expect(searchGitLabMergeRequests).toHaveBeenCalledWith({
+      connectionId: "gl-1",
+      query: "merge request",
+      author: "jdoe",
+      label: "needs review",
+      head: "feature/export",
+      base: "main",
+    });
+    expect(wrapper.text()).toContain("Saved searches");
+    const savedPayload = appStore.payload!;
+    const withOtherHost = {
+      ...savedPayload,
+      gitlab: {
+        ...savedPayload.gitlab!,
+        connections: savedPayload.gitlab!.connections.map((connection) => ({
+          ...connection,
+          hostUrl: "https://different-gitlab.example.com",
+        })),
+      },
+    };
+    appStore.payload = withOtherHost;
+    await flushPromises();
+    expect(wrapper.find('ul[aria-label="Saved GitLab searches"]').exists()).toBe(false);
+    appStore.payload = savedPayload;
+    await flushPromises();
+    expect(wrapper.find('ul[aria-label="Saved GitLab searches"]').exists()).toBe(true);
+    await wrapper.get('input[aria-label="Merge request title keywords"]').setValue("changed query");
+    await wrapper.get('ul[aria-label="Saved GitLab searches"] .github-pr-lookup__item').trigger("click");
+    await flushPromises();
+    expect(searchGitLabMergeRequests).toHaveBeenCalledTimes(2);
+    expect(searchGitLabMergeRequests).toHaveBeenLastCalledWith({
+      connectionId: "gl-1",
+      query: "merge request",
+      author: "jdoe",
+      label: "needs review",
+      head: "feature/export",
+      base: "main",
+    });
+    await wrapper.get('ul[aria-label="GitLab merge request search results"] .github-pr-lookup__item').trigger("click");
+    await flushPromises();
+    expect(lookupGitLabMergeRequest).toHaveBeenCalledWith({
+      connectionId: "gl-1",
+      reference: "https://gitlab.example.com/group/project/-/merge_requests/7",
+      expectedProjectId: 42,
+      expectedIid: 7,
+      expectedHeadSha: "head-7",
+    });
+    expect(wrapper.text()).toContain("Hosted description");
+    await wrapper.get('button[aria-label="Changed file"]').trigger("click");
+    await flushPromises();
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (item) => item.textContent?.trim() === "src/file.ts",
+    );
+    option?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await flushPromises();
+    expect(wrapper.find('[aria-label="GitLab diff for src/file.ts"]').exists()).toBe(true);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Save MR")!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Saved merge requests");
+    const savedReference = JSON.parse(
+      localStorage.getItem(
+        Object.keys(localStorage).find((key) => key.startsWith("strideterm.gitlab-saved-mrs.")) || "",
+      ) || "[]",
+    )[0];
+    expect(savedReference).toMatchObject({ projectId: 42, iid: 7, headSha: "head-7" });
+  });
+
+  test("previews a typed group/project!iid without opening a worktree and ignores a stale search response", async () => {
+    const appStore = useAppStore();
+    let finishOldSearch: ((value: { items: never[]; partial: false }) => void) | undefined;
+    const oldSearch = new Promise<{ items: never[]; partial: false }>((resolve) => (finishOldSearch = resolve));
+    const searchGitLabMergeRequests = vi
+      .fn()
+      .mockReturnValueOnce(oldSearch)
+      .mockResolvedValueOnce({ items: [], partial: false });
+    const lookupGitLabMergeRequest = vi.fn().mockResolvedValue({
+      prKey: "gl-1:42:7",
+      connectionId: "gl-1",
+      projectId: 42,
+      projectPath: "group/project",
+      iid: 7,
+      title: "A merge request",
+      body: "",
+      state: "open",
+      draft: false,
+      webUrl: "https://gitlab.example.com/group/project/-/merge_requests/7",
+      sourceBranch: "feature",
+      targetBranch: "main",
+      headSha: "head-7",
+      baseSha: "base-7",
+      followed: false,
+      files: [],
+      partial: false,
+    });
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      searchGitLabMergeRequests,
+      lookupGitLabMergeRequest,
+    } as ReturnType<typeof appStore.getApi>);
+    const open = vi.spyOn(appStore, "gitlabOpenByReference").mockResolvedValue(undefined as never);
+    const wrapper = mountGitLab();
+    await flushPromises();
+    await wrapper
+      .get('button[title="Search GitLab merge requests or preview one by URL or project!iid"]')
+      .trigger("click");
+    const search = wrapper.get('input[aria-label="Merge request title keywords"]');
+    await search.setValue("old search");
+    const searchForm = wrapper.get("form.github-pr-lookup__form");
+    await searchForm.trigger("submit");
+    await search.setValue("new search");
+    await flushPromises();
+    expect(
+      wrapper
+        .findAll('button[type="submit"]')
+        .find((button) => button.text() === "Search GitLab")
+        ?.attributes("disabled"),
+    ).toBeUndefined();
+    await searchForm.trigger("submit");
+    await flushPromises();
+    finishOldSearch?.({ items: [], partial: false });
+    await flushPromises();
+    expect(searchGitLabMergeRequests).toHaveBeenNthCalledWith(2, { connectionId: "gl-1", query: "new search" });
+
+    await wrapper.get('input[aria-label="Merge request reference to preview"]').setValue("group/project!7");
+    await wrapper.findAll("form.github-pr-lookup__form")[1].trigger("submit");
+    await flushPromises();
+    expect(lookupGitLabMergeRequest).toHaveBeenCalledWith({ connectionId: "gl-1", reference: "group/project!7" });
+    expect(open).not.toHaveBeenCalled();
+  });
+
   test("a partial poll is announced per connection in the lists and on the connection card", async () => {
     const wrapper = mountGitLab(
       buildGitLabPayload({ partial: true, partialReason: "More merge requests than were read." }),
@@ -2490,6 +2736,7 @@ describe("InboxPane (gitlab)", () => {
     expect(REVIEW_PROVIDERS["azure-devops"].capabilities).toEqual({
       hasAuthorFilter: true,
       hasPipelinesTab: true,
+      hasProjectPipelinesTab: false,
       hasAttentionBuckets: true,
       hasProjectLevel: true,
       hasOpenThreadCount: true,
@@ -2500,6 +2747,7 @@ describe("InboxPane (gitlab)", () => {
     expect(REVIEW_PROVIDERS.github.capabilities).toEqual({
       hasAuthorFilter: false,
       hasPipelinesTab: false,
+      hasProjectPipelinesTab: false,
       hasAttentionBuckets: false,
       hasProjectLevel: false,
       hasOpenThreadCount: false,
@@ -2510,12 +2758,13 @@ describe("InboxPane (gitlab)", () => {
     expect(REVIEW_PROVIDERS.gitlab.capabilities).toEqual({
       hasAuthorFilter: true,
       hasPipelinesTab: false,
+      hasProjectPipelinesTab: true,
       hasAttentionBuckets: true,
       hasProjectLevel: false,
       hasOpenThreadCount: true,
       hasServerRepoSearch: true,
       hasClosedPrCleanup: true,
-      hasWaitingOnMe: false,
+      hasWaitingOnMe: true,
     });
   });
 

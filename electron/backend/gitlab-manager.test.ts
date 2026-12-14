@@ -93,6 +93,49 @@ describe("GitLabManager.verifyConnection", () => {
   });
 });
 
+describe("GitLabManager.searchMergeRequests", () => {
+  it("searches the selected host, applies its project filters, and returns pinned references", async () => {
+    const rows = fixture<any[]>("merge-request-list");
+    rows.push({
+      ...rows[0],
+      iid: 18,
+      project_id: 9,
+      references: { full: "other/project!18" },
+      web_url: "https://gitlab.example.com/other/project/-/merge_requests/18",
+    });
+    const { manager, stub, connection, seedConnection } = createHarness({
+      connection: makeConnection({ projectFilters: ["group"] }),
+      routes: [{ method: "GET", match: /\/merge_requests\?/, respond: { json: rows } }],
+    });
+    seedConnection();
+    const result = await manager.searchMergeRequests(connection.id, "feature", "opened", "p1", 1, {
+      draft: false,
+      author: "jdoe",
+      label: "needs review",
+      head: "feature/export",
+      base: "main",
+    });
+    expect(result.items[0]).toMatchObject({
+      prKey: "c1:3:12",
+      projectPath: expect.stringMatching(/^group\//),
+      iid: 12,
+      state: "open",
+      webUrl: "https://gitlab.example.com/group/sub/project/-/merge_requests/12",
+    });
+    expect(result.items).toHaveLength(2);
+    expect(result.items.every((item) => item.projectPath.startsWith("group/"))).toBe(true);
+    expect(stub.calls[0].url).toContain("scope=all");
+    expect(stub.calls[0].url).toContain("search=feature");
+    expect(stub.calls[0].url).toContain("in=title");
+    expect(stub.calls[0].url).toContain("per_page=30");
+    expect(stub.calls[0].url).toContain("wip=no");
+    expect(stub.calls[0].url).toContain("author_username=jdoe");
+    expect(stub.calls[0].url).toContain("labels=needs+review");
+    expect(stub.calls[0].url).toContain("source_branch=feature%2Fexport");
+    expect(stub.calls[0].url).toContain("target_branch=main");
+  });
+});
+
 describe("GitLabManager.sync", () => {
   it("lists MRs with three full queries, hydrates and builds a GitLab summary", async () => {
     const { manager, stub, store, bridge, sync } = createHarness();
@@ -369,6 +412,7 @@ describe("GitLabManager.ensurePullRequestDetail", () => {
     expect(detail.checks.items.map((i: any) => i.kind)).toEqual(expect.arrayContaining(["pipeline", "job", "status"]));
     expect(detail.capabilities.requestChanges).toBe("yes");
     expect(detail.changedFiles[0]).toMatchObject({ path: "src/a.ts", additions: 2, deletions: 1 });
+    expect(detail.changedFiles[0].reviewFileFingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect(h.manager.getSnapshot().pullRequests[KEY].diffFiles).toHaveLength(detail.diffFiles.length);
     // Cached while head and updated_at stay the same.
     const calls = h.stub.calls.length;
@@ -436,6 +480,44 @@ describe("GitLabManager.ensurePullRequestDetail", () => {
     const h = createHarness();
     await expect(h.manager.ensurePullRequestDetail("c1:3:12")).rejects.toThrow(/connection was not found/);
     await expect(h.manager.ensurePullRequestDetail("garbage")).rejects.toThrow(/not a GitLab merge request key/);
+  });
+});
+
+describe("GitLabManager.getReviewHistory", () => {
+  const request = {
+    prKey: KEY,
+    connectionId: "c1",
+    profileId: "p1",
+    projectId: 3,
+    headSha: HEAD,
+    baseSha: "c".repeat(40),
+    previousHeadSha: "b".repeat(40),
+    previousBaseSha: "c".repeat(40),
+    previousMergeBaseSha: "c".repeat(40),
+  };
+
+  it("verifies a known prior MR version through the source project for a fork fast-forward", async () => {
+    const mr = { ...fixture<any>("merge-request"), source_project_id: 9 };
+    const h = createHarness({
+      routes: [
+        ...mrRoutes({ mr }),
+        { method: "GET", match: /\/projects\/9\/repository\/merge_base/, respond: { json: { id: "b".repeat(40) } } },
+      ],
+    });
+    h.seedConnection();
+    await expect(h.manager.getReviewHistory(request)).resolves.toEqual({
+      state: "verified",
+      mergeBaseSha: "c".repeat(40),
+    });
+    expect(h.stub.callsTo(/\/projects\/9\/repository\/merge_base/)).toHaveLength(1);
+  });
+
+  it("does not ask GitLab to inspect an unlisted prior head", async () => {
+    const h = createHarness();
+    h.seedConnection();
+    const result = await h.manager.getReviewHistory({ ...request, previousHeadSha: "f".repeat(40) });
+    expect(result).toEqual({ state: "unavailable" });
+    expect(h.stub.callsTo(/repository\/merge_base/)).toHaveLength(0);
   });
 });
 
@@ -709,6 +791,54 @@ describe("GitLabManager remotes and references", () => {
     expect(numeric.every((e) => e.projectPath === "group/sub/project")).toBe(true);
   });
 
+  it("keeps background issue reads and user requests in their own audit scopes across awaits", async () => {
+    const entries: any[] = [];
+    const h = createHarness({
+      auditLogStore: { logEntry: (entry) => entries.push(entry) },
+      routes: [
+        {
+          method: "GET",
+          match: /\/projects\/(3|4|5)\/issues\/12$/,
+          respond: { json: {} },
+        },
+      ],
+    });
+    const { api } = h.manager.getPublishDeps();
+    h.manager.setAuditContext({ connectionId: "legacy" });
+    const background = h.manager.withAuditConnection("automation", false, async () => {
+      await Promise.resolve();
+      await api.getProjectIssue({ id: "automation", apiBaseUrl: `${HOST}/api/v4` }, "test-pat", 3, 12);
+    });
+    const view = h.manager.withAuditConnection("desktop", true, async () => {
+      h.manager.setAuditContext({ connectionId: "desktop", userInitiated: true });
+      await api.getProjectIssue({ id: "desktop", apiBaseUrl: `${HOST}/api/v4` }, "test-pat", 4, 12);
+    });
+    await Promise.all([background, view]);
+    await api.getProjectIssue({ id: "legacy", apiBaseUrl: `${HOST}/api/v4` }, "test-pat", 5, 12);
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          connectionId: "automation",
+          projectId: "3",
+          operation: "get-issue",
+          userInitiated: false,
+        }),
+        expect.objectContaining({
+          connectionId: "desktop",
+          projectId: "4",
+          operation: "get-issue",
+          userInitiated: true,
+        }),
+        expect.objectContaining({
+          connectionId: "legacy",
+          projectId: "5",
+          operation: "get-issue",
+          userInitiated: false,
+        }),
+      ]),
+    );
+  });
+
   it("resolves a project to its numeric id through the URL-encoded path", async () => {
     const h = createHarness({
       routes: [{ method: "GET", match: /\/projects\/group%2Fsub%2Fproject$/, respond: { json: fixture("project") } }],
@@ -744,7 +874,7 @@ describe("GitLabManager remotes and references", () => {
       { profileId: "p1" },
       `${HOST}/group/sub/project/-/merge_requests/12/diffs`,
     );
-    expect(byUrl).toMatchObject({ prKey: KEY, projectId: 3, iid: 12, connectionId: "c1" });
+    expect(byUrl).toMatchObject({ prKey: KEY, projectId: 3, iid: 12, connectionId: "c1", followed: false });
     expect(h.manager.getSnapshot().pullRequests[KEY]).toBeTruthy();
     const byRef = await h.manager.resolveMergeRequestByReference({ profileId: "p1" }, "group/sub/project!12");
     expect(byRef.prKey).toBe(KEY);
@@ -760,6 +890,124 @@ describe("GitLabManager remotes and references", () => {
     await expect(h.manager.resolveMergeRequestByReference({ profileId: "p1" }, "not a reference")).rejects.toThrow(
       /merge request URL/,
     );
+  });
+
+  it("follows a pinned MR, polls it outside the inbox, and reports closure once", async () => {
+    let currentMr = fixture<any>("merge-request");
+    let reviewerList: any[] = [];
+    const h = createHarness({
+      routes: [
+        {
+          method: "GET",
+          match: /\/projects\/3\/merge_requests\/12(?:\?|$)/,
+          respond: () => ({ json: currentMr }),
+        },
+        { method: "GET", match: /\/projects\/group%2Fsub%2Fproject$/, respond: { json: fixture("project") } },
+        {
+          method: "GET",
+          match: /\/projects\/3\/merge_requests\/12\/approvals$/,
+          respond: { json: { approved: false, approved_by: [], user_has_approved: false, user_can_approve: true } },
+        },
+        {
+          method: "GET",
+          match: /\/projects\/3\/merge_requests\/12\/reviewers$/,
+          respond: () => ({ json: reviewerList }),
+        },
+        ...mrRoutes({ list: [] }),
+      ],
+    });
+    h.seedConnection();
+    await expect(h.manager.setMergeRequestFollow(KEY, true, { callerProfileId: "p1" })).resolves.toEqual({
+      followed: true,
+    });
+    expect(h.store.getTrackedPullRequest(KEY)?.gitlabFollow).toMatchObject({
+      host: HOST,
+      profileId: "p1",
+      userId: "42",
+      login: "jane.doe",
+      projectId: 3,
+      projectPath: "group/sub/project",
+      iid: 12,
+    });
+    const resolved = await h.manager.resolveMergeRequestByReference({ profileId: "p1" }, "group/sub/project!12");
+    expect(resolved.followed).toBe(true);
+
+    await h.sync();
+    expect(h.manager.snapshot.pullRequests[KEY]?.followed).toBe(true);
+    expect(h.manager.snapshot.pullRequests[KEY]?.role).toBe("observer");
+    expect(h.manager.snapshot.pullRequests[KEY]?.notificationInterest).toBe("followed");
+
+    reviewerList = [
+      { user: { id: 8, username: "alice", name: "Alice" }, state: "unreviewed" },
+      { user: { id: 42, username: "jane.doe", name: "Jane Doe" }, state: "unreviewed" },
+    ];
+    await h.sync();
+    expect(h.stub.callsTo(/\/projects\/3\/merge_requests\/12\/reviewers$/, "GET").length).toBeGreaterThanOrEqual(2);
+    expect((h.manager.snapshot.pullRequests[KEY] as any)?.reviewerSummary.reviewers).toEqual(
+      expect.arrayContaining([expect.objectContaining({ login: "alice", isRequested: true })]),
+    );
+    expect(h.store.getTrackedPullRequest(KEY)?.gitlabFollowReviewerRequests).toEqual(["alice", "jane.doe"]);
+    const reviewerEvents = (h.manager.snapshot.reviewActivity as any[]).filter(
+      (event: any) => event.prKey === KEY && event.kind === "pr-reviewer-requested",
+    );
+    expect(reviewerEvents).toHaveLength(1);
+    expect(reviewerEvents[0].body).toContain("@alice");
+    expect(reviewerEvents[0].body).not.toContain("@jane.doe");
+
+    currentMr = {
+      ...currentMr,
+      state: "closed",
+      closed_at: "2026-12-07T10:01:00.000Z",
+      closed_by: { id: 99, username: "other" },
+    };
+    await h.sync();
+    await h.sync();
+    const events = h.manager.snapshot.reviewActivity.filter(
+      (event: any) => event.prKey === KEY && event.kind === "pr-closed",
+    );
+    expect(events).toHaveLength(1);
+    expect(h.store.getTrackedPullRequest(KEY)).toMatchObject({ gitlabFollowState: "closed" });
+  });
+
+  it("unfollows locally without fetching an MR and refuses a follow from another account", async () => {
+    const h = createHarness();
+    h.seedConnection();
+    await h.store.upsertTrackedPullRequest(KEY, {
+      connectionId: "c1",
+      gitlabFollow: {
+        host: HOST,
+        profileId: "p1",
+        userId: "42",
+        login: "jane.doe",
+        projectId: 3,
+        projectPath: "group/sub/project",
+        iid: 12,
+        generation: "saved-generation",
+      },
+      gitlabFollowBaseline: "saved-generation",
+    });
+    await expect(h.manager.setMergeRequestFollow(KEY, false, { callerProfileId: "p1" })).resolves.toEqual({
+      followed: false,
+    });
+    expect(h.stub.calls).toHaveLength(0);
+    expect(h.store.getTrackedPullRequest(KEY)?.gitlabFollow).toBeNull();
+
+    await h.store.upsertTrackedPullRequest(KEY, {
+      gitlabFollow: {
+        host: HOST,
+        profileId: "p1",
+        userId: "different-account",
+        login: "jane.doe",
+        projectId: 3,
+        projectPath: "group/sub/project",
+        iid: 12,
+        generation: "stale-generation",
+      },
+    });
+    await expect(h.manager.setMergeRequestFollow(KEY, false, { callerProfileId: "p1" })).rejects.toThrow(
+      /different host, profile, account or merge request/,
+    );
+    expect(h.store.getTrackedPullRequest(KEY)?.gitlabFollow).toMatchObject({ generation: "stale-generation" });
   });
 
   it("refuses to pick between several matching connections", async () => {
@@ -829,7 +1077,7 @@ describe("GitLabManager comments, threads and review decisions", () => {
     expect(h.stub.callsTo(/discussions$/, "POST")).toHaveLength(1);
   });
 
-  it("comments on the last line of a range and quotes the range (ranges are unverified)", async () => {
+  it("quotes the range on an older or unknown server", async () => {
     const h = createHarness({ routes: writeRoutes() });
     h.seedConnection();
     await h.manager.addPullRequestComment({
@@ -842,6 +1090,19 @@ describe("GitLabManager comments, threads and review decisions", () => {
     expect(body).toContain("Comment on lines 2-3");
     expect(body).toContain("Both lines");
     expect((h.stub.callsTo(/discussions$/, "POST")[0].body as any).position.line_range).toBeUndefined();
+  });
+
+  it("sends a native range on a server that supports it", async () => {
+    const h = createHarness({ routes: writeRoutes(), connection: makeConnection({ server: { version: "18.11.15" } }) });
+    h.seedConnection();
+    const anchor = { ...pick, newLine: 3, lineRange: { startLine: 2, endLine: 3 } };
+    const resolved = await h.manager.resolveInlineAnchor(KEY, anchor);
+    expect(resolved).toMatchObject({ ok: true, anchor: { lineRange: anchor.lineRange } });
+    await h.manager.addPullRequestComment({ kind: "inline", prKey: KEY, body: "Both lines", anchor });
+    expect(h.stub.callsTo(/discussions$/, "POST")[0].body).toMatchObject({
+      body: "Both lines",
+      position: { line_range: { start: { new_line: 2 }, end: { new_line: 3 } } },
+    });
   });
 
   it("refuses inline comments while diff_refs are pending and on files GitLab collapsed", async () => {
@@ -979,5 +1240,362 @@ describe("GitLabManager comments, threads and review decisions", () => {
     await expect(
       h.manager.updateThreadStatus({ prKey: KEY, discussionId: "d-1", resolved: true, callerProfileId: "other" }),
     ).rejects.toThrow(/Cross-profile refused/);
+  });
+});
+
+describe("GitLabManager project issues", () => {
+  const updatedAt = "2026-12-10T12:00:00.000Z";
+  const issue = (overrides: Record<string, unknown> = {}) => ({
+    id: 901,
+    iid: 12,
+    project_id: 3,
+    title: "Login fails",
+    description: "",
+    state: "opened",
+    web_url: "https://gitlab.example.com/group/sub/project/-/issues/12",
+    created_at: "2026-12-09T12:00:00.000Z",
+    updated_at: updatedAt,
+    author: { id: 42, username: "jane.doe", name: "Jane Doe" },
+    assignees: [],
+    labels: ["bug"],
+    confidential: false,
+    lock_version: 9,
+    user_permissions: { update_issue: true, create_note: true },
+    ...overrides,
+  });
+  const projectRoutes = (project: Record<string, unknown> = fixture("project")) => [
+    { method: "GET" as const, match: /\/projects\/3$/, respond: { json: project } },
+  ];
+
+  it("searches unselected projects on the connection while excluding out-of-scope issue rows", async () => {
+    const h = createHarness({
+      connection: makeConnection({ projectFilters: ["group/sub"] }),
+      routes: [
+        {
+          method: "GET",
+          match: /\/api\/v4\/issues\?/,
+          respond: {
+            json: [
+              issue(),
+              issue({ id: 902, project_id: 4, web_url: `${HOST}/other/project/-/issues/12` }),
+              issue({ id: 903, web_url: "https://different.example/group/sub/project/-/issues/12" }),
+            ],
+          },
+        },
+      ],
+    });
+    h.seedConnection();
+    const result = await h.manager.searchGitLabIssues({ connectionId: "c1", search: "Login", state: "all" });
+    expect(result.issues).toEqual([expect.objectContaining({ id: 901, project: "group/sub/project" })]);
+    const url = new URL(h.stub.calls[0]!.url);
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ scope: "all", search: "Login", state: "all" });
+  });
+
+  it("resolves qualified issue references without a selected project and refuses another host", async () => {
+    const h = createHarness({
+      connection: makeConnection({ projectFilters: ["group/sub"] }),
+      routes: [
+        ...projectRoutes(),
+        { method: "GET", match: /\/projects\/group%2Fsub%2Fproject$/i, respond: { json: fixture("project") } },
+        { method: "GET", match: /\/projects\/3\/issues\/12$/, respond: { json: issue() } },
+      ],
+    });
+    h.seedConnection();
+    for (const ref of ["group/sub/project#12", `${HOST}/group/sub/project/-/work_items/12`]) {
+      await expect(h.manager.searchGitLabIssues({ connectionId: "c1", ref })).resolves.toMatchObject({
+        issues: [expect.objectContaining({ iid: 12, projectId: 3 })],
+      });
+    }
+    const calls = h.stub.calls.length;
+    await expect(
+      h.manager.searchGitLabIssues({ connectionId: "c1", ref: "https://other.example/group/sub/project/-/issues/12" }),
+    ).resolves.toEqual({ issues: [], partial: false });
+    await expect(h.manager.searchGitLabIssues({ connectionId: "c1", ref: "#12" })).rejects.toThrow(
+      /Choose a GitLab project/,
+    );
+    expect(h.stub.calls).toHaveLength(calls);
+  });
+
+  it("falls back to scoped project searches when GitLab.com restricts the global query", async () => {
+    const project = fixture<Record<string, unknown>>("project");
+    const h = createHarness({
+      connection: makeConnection({ hostUrl: "https://gitlab.com", projectFilters: ["group/sub"] }),
+      routes: [
+        {
+          method: "GET",
+          match: /\/api\/v4\/issues\?/,
+          respond: { status: 400, json: { message: "scope not supported" } },
+        },
+        {
+          method: "GET",
+          match: /\/api\/v4\/projects\?/,
+          respond: { json: [project, { ...project, id: 4, path_with_namespace: "other/project" }] },
+        },
+        {
+          method: "GET",
+          match: /\/projects\/3\/issues\?/,
+          respond: { json: [issue({ web_url: "https://gitlab.com/group/sub/project/-/work_items/12" })] },
+        },
+      ],
+    });
+    h.seedConnection();
+    await expect(
+      h.manager.searchGitLabIssues({ connectionId: "c1", search: "Login", labels: ["bug"] }),
+    ).resolves.toMatchObject({ issues: [expect.objectContaining({ iid: 12, projectId: 3 })] });
+    expect(h.stub.calls.map((call) => new URL(call.url).pathname)).toEqual([
+      "/api/v4/issues",
+      "/api/v4/projects",
+      "/api/v4/projects/3/issues",
+    ]);
+  });
+
+  it("refuses stale issue edits before writing and applies lock_version when the server provides it", async () => {
+    const h = createHarness({
+      routes: [
+        ...projectRoutes(),
+        { method: "GET", match: /\/projects\/3\/issues\/12$/, respond: { json: issue() } },
+        { method: "PUT", match: /\/projects\/3\/issues\/12$/, respond: { json: issue({ title: "Updated" }) } },
+      ],
+    });
+    h.seedConnection();
+    await expect(
+      h.manager.updateGitLabIssue({
+        connectionId: "c1",
+        projectId: 3,
+        iid: 12,
+        expectedUpdatedAt: "2026-12-10T11:00:00.000Z",
+        title: "Updated",
+      }),
+    ).rejects.toThrow(/changed after you opened/);
+    expect(h.stub.calls.some((call) => call.method === "PUT")).toBe(false);
+
+    const result = await h.manager.updateGitLabIssue({
+      connectionId: "c1",
+      projectId: 3,
+      iid: 12,
+      expectedUpdatedAt: updatedAt,
+      title: "Updated",
+    });
+    const put = h.stub.calls.find((call) => call.method === "PUT");
+    expect(put?.body).toMatchObject({ title: "Updated", lock_version: 9 });
+    expect(result.issue).toMatchObject({ provider: "gitlab", projectId: 3, iid: 12, title: "Updated" });
+  });
+
+  it("keeps exact issue references in the selected project and refuses project-filter escapes", async () => {
+    const h = createHarness({
+      connection: makeConnection({ projectFilters: ["group/sub/project"] }),
+      routes: [...projectRoutes(), { method: "GET", match: /\/projects\/3\/issues\/12$/, respond: { json: issue() } }],
+    });
+    h.seedConnection();
+    const result = await h.manager.searchGitLabIssues({
+      connectionId: "c1",
+      projectId: 3,
+      ref: "group/sub/project#12",
+    });
+    expect(result.issues).toHaveLength(1);
+    expect(h.stub.calls.some((call) => call.url.includes("/issues?"))).toBe(false);
+    await expect(
+      h.manager.searchGitLabIssues({ connectionId: "c1", projectId: 3, ref: "other/project#12" }),
+    ).resolves.toMatchObject({ issues: [], partial: false });
+
+    const outside = createHarness({
+      connection: makeConnection({ projectFilters: ["other"] }),
+      routes: projectRoutes(),
+    });
+    outside.seedConnection();
+    await expect(outside.manager.getGitLabIssueDetail({ connectionId: "c1", projectId: 3, iid: 12 })).rejects.toThrow(
+      /outside this connection's configured project scope/,
+    );
+  });
+
+  it("parses self-managed Work Items URLs with their relative URL prefix", async () => {
+    const h = createHarness({
+      connection: makeConnection({ hostUrl: `${HOST}/gitlab` }),
+      routes: [
+        { method: "GET", match: /\/projects\/3$/, respond: { json: fixture("project") } },
+        {
+          method: "GET",
+          match: /\/projects\/3\/issues\/12$/,
+          respond: { json: issue({ web_url: `${HOST}/gitlab/group/sub/project/-/work_items/12` }) },
+        },
+      ],
+    });
+    h.seedConnection();
+    const found = await h.manager.searchGitLabIssues({
+      connectionId: "c1",
+      projectId: 3,
+      ref: `${HOST}/gitlab/group/sub/project/-/work_items/12`,
+    });
+    expect(found.issues).toHaveLength(1);
+    await expect(
+      h.manager.searchGitLabIssues({
+        connectionId: "c1",
+        projectId: 3,
+        ref: `${HOST}/other/group/sub/project/-/work_items/12`,
+      }),
+    ).resolves.toMatchObject({ issues: [], partial: false });
+  });
+
+  it("allows read-only/Guest project selection and blocks archived writes", async () => {
+    const project = { ...fixture<any>("project"), permissions: { project_access: { access_level: 10 } } };
+    const h = createHarness({
+      routes: [
+        {
+          method: "GET",
+          match: /\/projects\?/,
+          respond: {
+            json: [project, { ...project, id: 4, path_with_namespace: "group/sub/archived", archived: true }],
+          },
+        },
+        { method: "GET", match: /\/projects\/3$/, respond: { json: project } },
+        {
+          method: "GET",
+          match: /\/projects\/4$/,
+          respond: { json: { ...project, id: 4, path_with_namespace: "group/sub/archived", archived: true } },
+        },
+        {
+          method: "POST",
+          match: /\/projects\/3\/issues$/,
+          respond: {
+            json: issue({ iid: 13, id: 902, web_url: "https://gitlab.example.com/group/sub/project/-/issues/13" }),
+          },
+        },
+      ],
+    });
+    h.seedConnection();
+    const projects = await h.manager.listGitLabIssueProjects({ connectionId: "c1" });
+    expect(projects.projects).toHaveLength(2);
+    expect(projects.projects.map((item) => item.canWrite)).toEqual([true, false]);
+    await expect(h.manager.createGitLabIssue({ connectionId: "c1", projectId: 4, title: "New" })).rejects.toThrow(
+      /permission to change issues/,
+    );
+    await expect(
+      h.manager.createGitLabIssue({ connectionId: "c1", projectId: 3, title: "New" }),
+    ).resolves.toMatchObject({ issue: { iid: 13 } });
+  });
+
+  it("validates note ownership and returns a posted note without a second detail request", async () => {
+    const note = {
+      id: 33,
+      noteable_type: "Issue",
+      noteable_id: 901,
+      body: "Thanks",
+      created_at: updatedAt,
+      author: { username: "jane.doe" },
+      system: false,
+      internal: false,
+    };
+    const h = createHarness({
+      routes: [
+        ...projectRoutes(),
+        { method: "GET", match: /\/projects\/3\/issues\/12$/, respond: { json: issue() } },
+        { method: "POST", match: /\/projects\/3\/issues\/12\/notes$/, respond: { json: note } },
+      ],
+    });
+    h.seedConnection();
+    const result = await h.manager.commentGitLabIssue({ connectionId: "c1", projectId: 3, iid: 12, body: "Thanks" });
+    expect(result).toMatchObject({ issue: { iid: 12 }, note: { id: 33, body: "Thanks" } });
+    expect(h.stub.calls.filter((call) => call.method === "GET" && call.url.includes("/issues/12"))).toHaveLength(1);
+
+    const wrongNote = createHarness({
+      routes: [
+        ...projectRoutes(),
+        { method: "GET", match: /\/projects\/3\/issues\/12$/, respond: { json: issue() } },
+        {
+          method: "GET",
+          match: /\/projects\/3\/issues\/12\/notes/,
+          respond: { json: [{ ...note, noteable_id: 902 }] },
+        },
+      ],
+    });
+    wrongNote.seedConnection();
+    await expect(wrongNote.manager.getGitLabIssueDetail({ connectionId: "c1", projectId: 3, iid: 12 })).rejects.toThrow(
+      /outside the selected issue/,
+    );
+  });
+
+  it.each([
+    ["/-/project/3", "/-/project/4"],
+    ["/group/sub/project", "/group/sub/other"],
+  ])("validates and encodes an attachment link for %s", async (projectRoute, otherRoute) => {
+    const secret = "0123456789abcdef0123456789abcdef";
+    const resultPath = `/uploads/${secret}/read%20%231%20%28x%29.txt`;
+    const input = {
+      connectionId: "c1",
+      projectId: 3,
+      iid: 12,
+      expectedUpdatedAt: updatedAt,
+      fileName: "read #1 (x).txt",
+      mediaType: "text/plain",
+      dataBase64: "QUJD",
+    };
+    const h = createHarness({
+      routes: [
+        ...projectRoutes(),
+        { method: "GET", match: /\/projects\/3\/issues\/12$/, respond: { json: issue() } },
+        {
+          method: "POST",
+          match: /\/projects\/3\/uploads$/,
+          respond: {
+            json: {
+              url: resultPath,
+              full_path: `${projectRoute}/uploads/${secret}/read #1 (x).txt`,
+              markdown: "ignored server Markdown",
+            },
+          },
+        },
+      ],
+    });
+    h.seedConnection();
+    const uploaded = await h.manager.uploadGitLabIssueAttachment(input);
+    expect(uploaded.url).toBe(`${HOST}${projectRoute}/uploads/${secret}/read%20%231%20%28x%29.txt`);
+    expect(uploaded.markdown).toBe(`[read #1 \\(x\\).txt](${uploaded.url})`);
+    expect(h.stub.calls.at(-1)?.method).toBe("POST");
+
+    const wrongProject = createHarness({
+      routes: [
+        ...projectRoutes(),
+        { method: "GET", match: /\/projects\/3\/issues\/12$/, respond: { json: issue() } },
+        {
+          method: "POST",
+          match: /\/projects\/3\/uploads$/,
+          respond: {
+            json: {
+              url: resultPath,
+              full_path: `${otherRoute}/uploads/${secret}/read #1 (x).txt`,
+              markdown: "wrong-project",
+            },
+          },
+        },
+      ],
+    });
+    wrongProject.seedConnection();
+    await expect(wrongProject.manager.uploadGitLabIssueAttachment(input)).rejects.toThrow(/may have accepted/);
+  });
+
+  it("revalidates the selected issue before quickfix checkout", async () => {
+    const h = createHarness({
+      routes: [
+        ...projectRoutes(),
+        {
+          method: "GET",
+          match: /\/projects\/3\/issues\/12$/,
+          respond: { json: issue({ updated_at: "2026-12-10T12:01:00.000Z" }) },
+        },
+      ],
+    });
+    h.seedConnection();
+    await expect(
+      h.manager.openQuickFixWorkspace({
+        state: { workspaces: [] },
+        connectionId: "c1",
+        projectId: 3,
+        baseBranch: "main",
+        newBranchName: "issue-12",
+        callerProfileId: "p1",
+        gitLabIssueRef: { connectionId: "c1", projectId: 3, iid: 12, expectedUpdatedAt: updatedAt },
+      }),
+    ).rejects.toThrow(/changed after you selected it/);
+    expect(h.exec).not.toHaveBeenCalled();
   });
 });

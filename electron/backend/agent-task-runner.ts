@@ -804,6 +804,7 @@ export class AgentTaskRunner {
     callerProfileId = "",
     jiraMcpEnabled = false,
     githubMcpEnabled = false,
+    gitlabMcpEnabled = false,
     isolated = false,
     reservedIds,
   }: {
@@ -826,6 +827,7 @@ export class AgentTaskRunner {
     callerProfileId?: string;
     jiraMcpEnabled?: boolean;
     githubMcpEnabled?: boolean;
+    gitlabMcpEnabled?: boolean;
     /** Isolation can only be asked for: the parent workspace's own isolation always applies. */
     isolated?: boolean;
     /** Ids an orchestrator reserved (and persisted) before creating anything, so a restart can
@@ -951,6 +953,7 @@ export class AgentTaskRunner {
       starred: false,
       jiraMcpEnabled: jiraMcpEnabled === true,
       githubMcpEnabled: githubMcpEnabled === true,
+      gitlabMcpEnabled: gitlabMcpEnabled === true,
       // The Worker and Judge run isolated when the workspace the task came from is, or when the creator asked for it.
       sandboxEnabled: parentWorkspace?.sandboxEnabled === true || isolated === true,
       sandboxAllowedDomains: [...(parentWorkspace?.sandboxAllowedDomains ?? [])],

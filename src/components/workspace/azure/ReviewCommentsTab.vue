@@ -117,7 +117,9 @@
           }}
         </button>
         <button
-          v-if="provider === 'github' && (checkpointThreadChanges?.size || showCheckpointThreads)"
+          v-if="
+            (provider === 'github' || provider === 'gitlab') && (checkpointThreadChanges?.size || showCheckpointThreads)
+          "
           type="button"
           class="button button--ghost"
           style="font-size: 11px; padding: 2px 8px"
@@ -723,7 +725,7 @@ const props = defineProps<{
   githubThreadsPartial?: boolean;
   githubIssueCommentsPartial?: boolean;
   githubConversationUrl?: string;
-  checkpointThreadChanges?: ReadonlyMap<number, ReviewCheckpointThreadChange>;
+  checkpointThreadChanges?: ReadonlyMap<number | string, ReviewCheckpointThreadChange>;
   githubActivity?: GitHubIssue["activity"];
   githubActivityTarget?: {
     connectionId: string;
@@ -1109,9 +1111,10 @@ const busyAction = ref<string>("");
 const commentsRoot = ref<HTMLElement | null>(null);
 const showCheckpointThreads = defineModel<boolean>("checkpointOnly", { default: false });
 function checkpointChange(thread: { id?: unknown; filePath?: unknown }) {
-  return props.provider === "github" && thread.filePath
-    ? props.checkpointThreadChanges?.get(Number(thread.id))
-    : undefined;
+  if (!thread.filePath) return undefined;
+  if (props.provider === "gitlab") return props.checkpointThreadChanges?.get(String(thread.id));
+  if (props.provider === "github") return props.checkpointThreadChanges?.get(Number(thread.id));
+  return undefined;
 }
 
 function checkpointLabel(thread: { id?: unknown; filePath?: unknown }) {

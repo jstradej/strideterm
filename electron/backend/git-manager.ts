@@ -294,6 +294,7 @@ interface WorkspaceRef {
   kind?: string;
   gitRoots?: string[];
   review?: {
+    provider?: string;
     role?: string;
     pullRequest?: {
       id?: string | number;
@@ -340,7 +341,14 @@ function managedReviewSourceBranch(workspace: WorkspaceRef, branch: string): str
     .replace(/^refs\/heads\//, "")
     .trim();
   if (!source || source === branch) return "";
-  return isManagedReviewBranch(branch, pullRequest?.id ?? "", source) ? source : "";
+  return isManagedReviewBranch(branch, pullRequest?.id ?? "", source, workspace.review?.provider) ? source : "";
+}
+
+/** GitLab's review checkout can track the target project's MR ref even when the source is a fork. */
+function requiresGitLabReviewPush(workspace: WorkspaceRef, branch: string): boolean {
+  const review = workspace.review;
+  const source = String(review?.pullRequest?.sourceRefName || "").replace(/^refs\/heads\//, "");
+  return review?.provider === "gitlab" && (branch === source || Boolean(managedReviewSourceBranch(workspace, branch)));
 }
 
 /**
@@ -3000,6 +3008,12 @@ export class GitManager extends EventEmitter {
     if (!branch) {
       return createStructuredResult({ ok: false, summary: "Cannot push: no branch is checked out (detached HEAD)." });
     }
+    if (requiresGitLabReviewPush(workspace, branch)) {
+      return createStructuredResult({
+        ok: false,
+        summary: "Push this merge request from its Review tab to verify the source project.",
+      });
+    }
 
     const upstream = String(snapshot.upstream || "");
     // Extract remote name from upstream (e.g. "origin/feature-1" → "origin")
@@ -3060,6 +3074,12 @@ export class GitManager extends EventEmitter {
       return createStructuredResult({
         ok: false,
         summary: "Cannot force-push: no branch is checked out (detached HEAD).",
+      });
+    }
+    if (requiresGitLabReviewPush(workspace, branch)) {
+      return createStructuredResult({
+        ok: false,
+        summary: "Push this merge request from its Review tab to verify the source project.",
       });
     }
     if (!(Number(snapshot.aheadCount) > 0 && Number(snapshot.behindCount) > 0)) {

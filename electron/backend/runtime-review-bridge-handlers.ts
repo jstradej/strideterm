@@ -9,7 +9,7 @@ import type { AppState } from "../shared/types/state.js";
 import { staleAnchorError } from "../shared/review-draft-anchor.js";
 import { requireReviewProvider, reviewProviderInfo, type ReviewProviderId } from "../shared/review-providers.js";
 import { reviewCommentPayload } from "./review-git/comment-payload.js";
-import { buildRangeFallbackBody } from "./gitlab-anchor.js";
+import { anchorMatchesDiffRefs, buildRangeFallbackBody } from "./gitlab-anchor.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyManager = any;
@@ -100,6 +100,9 @@ export function createReviewBridgeHandlers(ctx: ReviewBridgeHandlerCtx) {
     const { oldPath, newPath, side, oldLine, newLine, lineRange } = payload.anchor;
     const resolved = await gitlab.resolveInlineAnchor(prKey, { oldPath, newPath, side, oldLine, newLine, lineRange });
     if (!resolved.ok) throw new Error(resolved.message);
+    if (payload.expectedGitLabDiffRefs && !anchorMatchesDiffRefs(resolved.anchor, payload.expectedGitLabDiffRefs)) {
+      throw new Error("The GitLab diff changed. Refresh the merge request and select the line on the current diff.");
+    }
     return {
       ...payload,
       anchor: resolved.anchor,

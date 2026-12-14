@@ -78,6 +78,7 @@ import type { MobileAuditLogStore } from "./mobile-audit-log-store.js";
 import type { MobileNotificationOriginStore } from "./mobile-notification-origin-store.js";
 import type { MobileIdempotencyStore } from "./mobile-idempotency-store.js";
 import type { Command, CommandResult, CommandTerminalState, MobileDeviceRecord } from "./mobile-schemas.js";
+import { MOBILE_NOTIFICATION_FEATURES } from "./mobile-schemas.js";
 import type { AppState } from "../../shared/types/state.js";
 import type { ReviewProviderId } from "../../shared/review-providers.js";
 import type { MobileCommandType } from "../../shared/types/notifications.js";
@@ -682,7 +683,7 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
             };
           });
         if (!command.payload.includeWorkspaces) {
-          return succeeded({ profiles, notificationFeatures: ["review-comment-target-v1"] });
+          return succeeded({ profiles, notificationFeatures: MOBILE_NOTIFICATION_FEATURES });
         }
 
         const profileId = command.profileId;
@@ -717,7 +718,7 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
         if (!selectedProfile) return failed("profile-not-allowed");
         const resultData: Record<string, unknown> = {
           profiles: resultProfiles,
-          notificationFeatures: ["review-comment-target-v1"],
+          notificationFeatures: MOBILE_NOTIFICATION_FEATURES,
           workspaceCatalogVersion: 1,
           workspaceCatalogProfileId: profileId,
           workspaceCatalogToken: catalogToken,

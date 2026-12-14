@@ -1,4 +1,9 @@
 import type { GitHubReviewHistoryResult } from "../electron/shared/github-review-history.js";
+import type { GitLabReviewHistoryResult } from "../electron/shared/gitlab-review-history.js";
+import type {
+  GitLabMergeRequestPreview,
+  GitLabMergeRequestSearchResult,
+} from "../electron/shared/gitlab-merge-request-discovery.js";
 import type { GitHubActionsCatalogResult, GitHubActionsJobLog } from "../electron/shared/github-actions-catalog.js";
 import {
   prepareReviewPrActionResultSchema,
@@ -3465,6 +3470,8 @@ export function createRemoteTransport(
     setGitHubReviewThreadResolved: (payload) => fetchJson("/api/github/review-thread-resolution", payload),
     getGitHubReviewHistory: (payload, signal) =>
       fetchJson("/api/github/review-history", payload, { signal }) as Promise<GitHubReviewHistoryResult>,
+    getGitLabReviewHistory: (payload, signal) =>
+      fetchJson("/api/gitlab/review-history", payload, { signal }) as Promise<GitLabReviewHistoryResult>,
     getGitHubCheckDetail: (payload, signal) =>
       fetchJson("/api/github/check-detail", payload, { signal }) as Promise<GitHubCheckDetail>,
     rerunGitHubCheck: (prKey, checkItem) => fetchJson("/api/github/rerun-check", { prKey, checkItem }),
@@ -3488,6 +3495,10 @@ export function createRemoteTransport(
     getGitLabAuditStats: (filters) => fetchJson("/api/gitlab/audit-log/stats", filters),
     markGitLabPullRequestSeen: (prKey) => fetchJson("/api/gitlab/pull-request/seen", { prKey }),
     openGitLabPullRequest: (payload) => fetchJson("/api/gitlab/pull-request/open", payload),
+    searchGitLabMergeRequests: (payload) =>
+      fetchJson("/api/gitlab/pull-request-search", payload) as Promise<GitLabMergeRequestSearchResult>,
+    lookupGitLabMergeRequest: (payload) =>
+      fetchJson("/api/gitlab/pull-request-lookup", payload) as Promise<GitLabMergeRequestPreview>,
     openGitLabPullRequestByReference: (payload) => fetchJson("/api/gitlab/pull-request/open-by-reference", payload),
     commentGitLabPullRequest: (payload) => fetchJson("/api/gitlab/pull-request/comment", payload),
     updateGitLabThreadStatus: (payload) => fetchJson("/api/gitlab/pull-request/thread-status", payload),
@@ -3509,6 +3520,16 @@ export function createRemoteTransport(
     gitlabQuickFixListRepos: (payload) => fetchJson("/api/gitlab/quickfix/list-repos", payload),
     gitlabQuickFixListBranches: (payload) => fetchJson("/api/gitlab/quickfix/list-branches", payload),
     gitlabQuickFixCreate: (payload) => fetchJson("/api/gitlab/quickfix/create", payload),
+    listGitLabProjectPipelines: (payload) => fetchJson("/api/gitlab/project-pipelines/list", payload),
+    listGitLabProjectPipelineProjects: (payload) => fetchJson("/api/gitlab/project-pipelines/projects", payload),
+    getGitLabProjectPipeline: (payload) => fetchJson("/api/gitlab/project-pipelines/detail", payload),
+    listGitLabProjectPipelineRefs: (payload) => fetchJson("/api/gitlab/project-pipelines/refs", payload),
+    readGitLabProjectJobLog: (payload, signal) =>
+      fetchJson("/api/gitlab/project-pipelines/job-log", payload, { signal }),
+    listGitLabIssueProjects: (payload) => fetchJson("/api/gitlab/issues/projects", payload),
+    listGitLabIssueAssignees: (payload) => fetchJson("/api/gitlab/issues/assignees", payload),
+    searchGitLabIssues: (payload) => fetchJson("/api/gitlab/issues/search", payload),
+    getGitLabIssueDetail: (payload) => fetchJson("/api/gitlab/issues/detail", payload),
     gitProviderForRemote: (payload) => fetchJson("/api/git/provider-for-remote", payload),
     verifyTelegramConnection: (connection) => fetchJson("/api/telegram/verify-connection", { connection }),
     detectTelegramChats: (connection) => fetchJson("/api/telegram/detect-chats", { connection }),

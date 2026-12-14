@@ -90,6 +90,16 @@
           >
             Find pull request
           </button>
+          <button
+            v-if="provider === 'gitlab' && activeTab !== 'issues'"
+            type="button"
+            class="button button--ghost"
+            :aria-expanded="lookupOpen"
+            title="Search GitLab merge requests or preview one by URL or project!iid"
+            @click="togglePrLookup"
+          >
+            Find merge request
+          </button>
           <button type="button" class="button" :title="ui.quickFixTitle" @click="openQuickFixWizard">New Branch</button>
           <button
             type="button"
@@ -112,7 +122,7 @@
       </div>
 
       <form
-        v-if="ui?.hasOpenByReference"
+        v-if="ui?.hasOpenByReference && activeTab !== 'project-pipelines' && activeTab !== 'issues'"
         class="azure-inbox__open-ref"
         role="search"
         aria-label="Open a merge request by link or reference"
@@ -147,6 +157,31 @@
         >
           {{ openingReference ? "Opening…" : "Open" }}
         </button>
+        <button
+          v-if="provider === 'gitlab' && appStore.getApi()?.setGitLabMergeRequestFollow"
+          type="button"
+          :class="['button', 'button--ghost', followReferenceBusy && 'button--busy']"
+          :disabled="!openReference.trim() || followReferenceBusy || !openTargetConnectionId || openingReference"
+          :aria-pressed="Boolean(openReferenceFollowed)"
+          :title="
+            openReferenceFollowed
+              ? 'Stop notifications about this merge request.'
+              : 'Follow this merge request without opening a worktree.'
+          "
+          @click="toggleOpenReferenceFollow"
+        >
+          {{ followReferenceBusy ? "Updating…" : openReferenceFollowed ? "Unfollow MR" : "Follow MR" }}
+        </button>
+        <a
+          v-if="openReferenceFollowed && followedReference"
+          class="git-card__hint"
+          :href="followedReference.webUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          role="status"
+        >
+          Following !{{ followedReference.iid }}
+        </a>
       </form>
 
       <section v-if="isGitHub && lookupOpen" class="github-pr-lookup" aria-label="Find a GitHub pull request">
@@ -620,6 +655,263 @@
         </article>
       </section>
 
+      <section
+        v-if="provider === 'gitlab' && lookupOpen"
+        class="github-pr-lookup"
+        aria-label="Find a GitLab merge request"
+      >
+        <form class="github-pr-lookup__form" @submit.prevent="searchGitLabByTitle()">
+          <CustomSelect
+            v-model="lookupConnection"
+            aria-label="GitLab connection"
+            :options="
+              connections
+                .filter((item) => item.enabled !== false)
+                .map((item) => ({ value: item.id, label: item.label || item.id }))
+            "
+          />
+          <input
+            v-model.trim="gitlabSearchQuery"
+            aria-label="Merge request title keywords"
+            placeholder="Title keywords"
+            maxlength="120"
+          />
+          <CustomSelect
+            v-model="gitlabSearchState"
+            aria-label="Merge request state"
+            :options="gitlabSearchStateOptions"
+          />
+          <CustomSelect
+            :model-value="gitlabSearchDraft === undefined ? 'all' : String(gitlabSearchDraft)"
+            aria-label="Merge request draft status"
+            :options="gitlabSearchDraftOptions"
+            @update:model-value="gitlabSearchDraft = $event === 'all' ? undefined : $event === 'true'"
+          />
+          <input
+            v-model.trim="gitlabSearchAuthor"
+            aria-label="Merge request author"
+            placeholder="Author username"
+            maxlength="39"
+          />
+          <input
+            v-model.trim="gitlabSearchLabel"
+            aria-label="Merge request label"
+            placeholder="Label name"
+            maxlength="100"
+          />
+          <details class="disclosure github-pr-lookup__branch-filters">
+            <summary>Branch filters</summary>
+            <div class="github-pr-lookup__form">
+              <input
+                v-model.trim="gitlabSearchHead"
+                aria-label="Source branch"
+                placeholder="Source branch"
+                maxlength="120"
+              />
+              <input
+                v-model.trim="gitlabSearchBase"
+                aria-label="Target branch"
+                placeholder="Target branch"
+                maxlength="120"
+              />
+            </div>
+          </details>
+          <div class="github-pr-lookup__submit">
+            <button
+              type="button"
+              class="button button--ghost"
+              :disabled="!canSaveGitLabSearch"
+              title="Keep these search filters in the saved searches below"
+              @click="updateSavedGitLabSearch(currentGitLabSearch, true)"
+            >
+              Save search
+            </button>
+            <button
+              type="submit"
+              class="button"
+              :disabled="!validGitLabSearch || !lookupConnection || gitlabSearchBusy"
+            >
+              {{ gitlabSearchBusy ? "Searching…" : "Search GitLab" }}
+            </button>
+          </div>
+        </form>
+        <p v-if="gitlabSavedSearches.length" class="github-pr-lookup__caption">Saved searches</p>
+        <ul
+          v-if="gitlabSavedSearches.length"
+          class="plain-list github-pr-lookup__list"
+          aria-label="Saved GitLab searches"
+        >
+          <li v-for="search in gitlabSavedSearches" :key="gitlabSearchKeyOf(search)">
+            <button
+              type="button"
+              class="github-pr-lookup__item"
+              title="Run this saved search again"
+              @click="runSavedGitLabSearch(search)"
+            >
+              {{ savedGitLabSearchLabel(search) }}
+            </button>
+            <button
+              type="button"
+              class="github-pr-lookup__remove"
+              :aria-label="`Remove saved search ${savedGitLabSearchLabel(search)}`"
+              title="Remove this saved search"
+              @click="updateSavedGitLabSearch(search, false)"
+            >
+              Remove
+            </button>
+          </li>
+        </ul>
+        <form class="github-pr-lookup__form" @submit.prevent="previewGitLabMergeRequest(gitlabPreviewReference.trim())">
+          <input
+            v-model.trim="gitlabPreviewReference"
+            aria-label="Merge request reference to preview"
+            placeholder="GitLab MR URL or group/project!iid"
+            maxlength="2048"
+          />
+          <button
+            type="submit"
+            class="button button--ghost"
+            :disabled="!gitlabPreviewReference.trim() || gitlabPreviewBusy"
+          >
+            {{ gitlabPreviewBusy ? "Loading…" : "Preview by reference" }}
+          </button>
+        </form>
+        <p v-if="gitlabSearchError" class="git-card__hint git-card__hint--warning" role="alert">
+          {{ gitlabSearchError }}
+        </p>
+        <p v-if="gitlabSearchResult?.partial" class="git-card__hint" role="status">Showing partial search results.</p>
+        <p v-if="gitlabSearchResult && !gitlabSearchResult.items.length" class="git-card__hint">
+          No merge requests found.
+        </p>
+        <ul
+          v-if="gitlabSearchResult?.items.length"
+          class="plain-list github-pr-lookup__list"
+          aria-label="GitLab merge request search results"
+        >
+          <li v-for="item in gitlabSearchResult.items" :key="item.prKey">
+            <button
+              type="button"
+              class="github-pr-lookup__item"
+              title="Preview this merge request"
+              @click="previewGitLabMergeRequest(item.webUrl, item)"
+            >
+              {{ item.projectPath }}!{{ item.iid }} · {{ item.title }}
+            </button>
+            <span class="workspace-chip">{{ item.draft ? "draft" : item.state }}</span>
+          </li>
+        </ul>
+        <button
+          v-if="gitlabSearchResult?.nextPage"
+          type="button"
+          :class="['button', 'button--ghost', gitlabSearchBusy && 'button--busy']"
+          :disabled="gitlabSearchBusy"
+          title="Load more GitLab search results"
+          @click="searchGitLabByTitle(gitlabSearchResult.nextPage)"
+        >
+          {{ gitlabSearchBusy ? "Loading…" : "Load more results" }}
+        </button>
+        <details v-if="gitlabSavedReferences.length" class="disclosure github-pr-lookup__saved" open>
+          <summary>Saved merge requests</summary>
+          <ul class="plain-list github-pr-lookup__list" aria-label="Saved GitLab merge requests">
+            <li v-for="saved in gitlabSavedReferences" :key="saved.reference">
+              <button
+                type="button"
+                class="github-pr-lookup__item"
+                title="Validate and preview the saved merge request"
+                @click="previewGitLabMergeRequest(saved.reference, saved)"
+              >
+                {{ saved.projectPath }}!{{ saved.iid }} · {{ saved.title }}
+              </button>
+              <button
+                type="button"
+                class="github-pr-lookup__remove"
+                :aria-label="`Remove saved merge request ${saved.projectPath}!${saved.iid}`"
+                @click="removeGitLabSavedReference(saved)"
+              >
+                Remove
+              </button>
+            </li>
+          </ul>
+        </details>
+        <p v-if="gitlabPreviewError" class="git-card__hint git-card__hint--warning" role="alert">
+          {{ gitlabPreviewError }}
+        </p>
+        <p v-if="gitlabPreviewBusy" class="git-card__hint" role="status">Loading merge request preview…</p>
+        <article v-if="gitlabPreview" class="git-card github-pr-lookup__result">
+          <div class="section-head">
+            <h3>{{ gitlabPreview.projectPath }}!{{ gitlabPreview.iid }} · {{ gitlabPreview.title }}</h3>
+            <span class="workspace-chip">{{ gitlabPreview.draft ? "draft" : gitlabPreview.state }}</span>
+          </div>
+          <p class="github-pr-lookup__branches">{{ gitlabPreview.sourceBranch }} → {{ gitlabPreview.targetBranch }}</p>
+          <MarkdownContent
+            v-if="gitlabPreview.body"
+            class="github-pr-lookup__body"
+            :text="gitlabPreview.body"
+            autolink-urls
+          />
+          <details class="disclosure github-pr-lookup__files" open>
+            <summary>Files · {{ gitlabPreview.files.length }}</summary>
+            <p v-if="gitlabPreview.partial" class="git-card__hint" role="status">
+              Some diff files are unavailable or truncated by GitLab.
+            </p>
+            <p v-if="!gitlabPreview.files.length" class="git-card__hint">No changed files.</p>
+            <CustomSelect
+              v-if="gitlabPreview.files.length"
+              v-model="gitlabPreviewFile"
+              aria-label="Changed file"
+              placeholder="Choose a changed file"
+              :options="gitlabPreview.files.map((file) => ({ value: file.path, label: file.path }))"
+            />
+            <p
+              v-if="
+                gitlabPreviewSelectedFile &&
+                (gitlabPreviewSelectedFile.binary ||
+                  gitlabPreviewSelectedFile.collapsed ||
+                  gitlabPreviewSelectedFile.tooLarge)
+              "
+              class="git-card__hint"
+            >
+              GitLab did not include a text diff for this file.
+            </p>
+            <GitHubReviewPatch
+              v-else-if="gitlabPreviewSelectedFile?.patch"
+              v-model:split="lookupSplit"
+              v-model:hide-whitespace="lookupHideWhitespace"
+              v-model:wrap="lookupWrap"
+              :file="gitlabPreviewSelectedFile"
+              provider-label="GitLab"
+              read-only
+            />
+          </details>
+          <div class="git-operation-actions github-pr-lookup__actions">
+            <button
+              v-if="gitlabPreview.state === 'open' || gitlabPreview.followed"
+              type="button"
+              class="button button--ghost"
+              :disabled="gitlabFollowBusy || !appStore.getApi()?.setGitLabMergeRequestFollow"
+              @click="toggleGitLabPreviewFollow"
+            >
+              {{ gitlabFollowBusy ? "Updating…" : gitlabPreview.followed ? "Unfollow MR" : "Follow MR" }}
+            </button>
+            <button
+              v-if="!gitlabSavedReferences.some((saved) => saved.reference === gitlabPreview?.webUrl)"
+              type="button"
+              class="button button--ghost"
+              @click="saveGitLabPreview"
+            >
+              Save MR
+            </button>
+            <a
+              class="button button--ghost github-pr-lookup__link"
+              :href="gitlabPreview.webUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Open on GitLab</a
+            >
+          </div>
+        </article>
+      </section>
+
       <div
         v-if="openError"
         style="
@@ -812,7 +1104,8 @@
             <AuditLog :provider="provider" />
           </template>
           <template v-else-if="tab.id === 'issues' && activeTab === 'issues'">
-            <JiraHeaderSearch :ref="setIssuesSearch" github-pane />
+            <GitLabIssuesPane v-if="providerId === 'gitlab'" :connections="connections" />
+            <JiraHeaderSearch v-else :ref="setIssuesSearch" github-pane />
           </template>
           <ReviewAttentionPane
             v-else-if="tab.id === 'waiting' && activeTab === 'waiting'"
@@ -820,6 +1113,10 @@
             @open-review="(row) => onOpenPr({ ...row, targetProvider: row.provider })"
           />
           <GitHubActionsPane v-else-if="tab.id === 'actions' && activeTab === 'actions'" :connections="connections" />
+          <GitLabProjectPipelinesPane
+            v-else-if="tab.id === 'project-pipelines' && activeTab === 'project-pipelines'"
+            :connections="connections"
+          />
           <template v-else-if="tab.id === 'projects' && activeTab === 'projects'">
             <GitHubProjectsPane
               :connections="connections"
@@ -1178,9 +1475,12 @@
                       :implied-reason-codes="group.impliedReasonCodes"
                       :current-user-login="connectionLogin(row.item.connectionId)"
                       :opening="row.item.prKey === openingPrKey"
+                      :can-follow="provider === 'gitlab' && Boolean(appStore.getApi()?.setGitLabMergeRequestFollow)"
+                      :follow-busy="row.item.prKey === followUpdatingKey"
                       @open="onOpenPr"
                       @browser="onOpenBrowser"
                       @seen="onMarkSeen"
+                      @follow="onToggleGitLabFollow"
                     />
                   </template>
                 </div>
@@ -1234,9 +1534,19 @@ import {
   type GitHubPullRequestSearchResult,
   type GitHubPullRequestSearchState,
 } from "../../../electron/shared/github-pr-lookup.js";
+import {
+  gitLabMergeRequestSearchAuthorPattern,
+  gitLabMergeRequestSearchBranchPattern,
+  gitLabMergeRequestSearchLabelPattern,
+  gitLabMergeRequestSearchStates,
+  gitLabMergeRequestSearchTitlePattern,
+  type GitLabMergeRequestSearchState,
+} from "../../../electron/shared/gitlab-merge-request-discovery.js";
 import { gitHubWorkItemOrigin } from "../../../electron/shared/github-work-item.js";
 import ReviewAttentionPane from "./ReviewAttentionPane.vue";
 import GitHubActionsPane from "./GitHubActionsPane.vue";
+import GitLabProjectPipelinesPane from "./GitLabProjectPipelinesPane.vue";
+import GitLabIssuesPane from "./GitLabIssuesPane.vue";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { readableGitHubFailure } from "../../lib/github-failure.js";
@@ -1251,6 +1561,11 @@ import {
   type ReviewWorkspaceKind,
 } from "../../../electron/shared/review-providers.js";
 import { GITLAB_MIN_SUPPORTED_VERSION } from "../../../electron/shared/gitlab-types.js";
+import type {
+  GitLabMergeRequestPreview,
+  GitLabMergeRequestSearchItem,
+  GitLabMergeRequestSearchResult,
+} from "../../../electron/shared/gitlab-merge-request-discovery.js";
 
 const props = withDefaults(
   defineProps<{ workspaceId: string; showHeader?: boolean; provider?: ReviewWorkspaceKind }>(),
@@ -1340,13 +1655,15 @@ const ui = computed(() => {
   if (!id) return null;
   // eslint-disable-next-line security/detect-object-injection -- keyed by a registry workspace kind
   const info = REVIEW_PROVIDERS[id];
-  const { hasAuthorFilter, hasPipelinesTab, hasAttentionBuckets, hasWaitingOnMe } = info.capabilities;
+  const { hasAuthorFilter, hasPipelinesTab, hasProjectPipelinesTab, hasAttentionBuckets, hasWaitingOnMe } =
+    info.capabilities;
   return {
     ...INBOX_UI[info.workspaceKind],
     hasAuthorFilter,
     hasAttentionBuckets,
     hasWaitingOnMe,
     hasInboxPipelinesTab: hasPipelinesTab,
+    hasProjectPipelinesTab,
     defaultTab: hasAttentionBuckets ? ("attention" as const) : ("all" as const),
     label: info.label,
     prNoun: info.prNoun,
@@ -1376,6 +1693,7 @@ const busyAction = ref<string>("");
 // button so a slow clone/checkout can't be double-clicked. Single-flight:
 // while one PR is opening, other Review buttons are ignored too.
 const openingPrKey = ref<string>("");
+const followUpdatingKey = ref<string>("");
 // Azure DevOps and GitLab default to "Needs attention" so the most actionable items surface first (they sub-bucket
 // it by role); GitHub has no equivalent tab content, so it defaults to the generic All tab.
 const activeTab = ref<string>(ui.value?.defaultTab ?? "all");
@@ -1636,6 +1954,450 @@ async function loadLookupDiff(filePath?: string, fileListPage?: number) {
 let lookupGeneration = 0;
 let lookupRead: AbortController | undefined;
 const lookupAccount = computed(() => connections.value.find((item) => item.id === lookupConnection.value));
+const gitlabSearchConnectionScope = computed(() => {
+  const account = lookupAccount.value;
+  return account?.enabled !== false && account?.id && account.hostUrl
+    ? JSON.stringify([
+        account.id,
+        account.currentUserId || account.userId || "",
+        account.currentUserLogin || account.login || "",
+        account.hostUrl,
+        account.apiBaseUrl,
+        account.tokenRef,
+        account.connectionScopeRevision,
+        account.projectFilters,
+      ])
+    : "";
+});
+const gitlabSavedSearchKey = computed(() =>
+  gitlabSearchConnectionScope.value
+    ? `strideterm.gitlab-title-searches.${encodeURIComponent(
+        JSON.stringify([appStore.myActiveProfileId || "default", gitlabSearchConnectionScope.value]),
+      )}`
+    : "",
+);
+const gitlabSearchQuery = ref("");
+const gitlabPreviewReference = ref("");
+const gitlabSearchState = ref<GitLabMergeRequestSearchState>("all");
+const gitlabSearchStateOptions = [
+  { value: "all", label: "Any state" },
+  { value: "opened", label: "Open" },
+  { value: "closed", label: "Closed" },
+  { value: "merged", label: "Merged" },
+];
+const gitlabSearchDraft = ref<boolean>();
+const gitlabSearchDraftOptions = [
+  { value: "all", label: "Any draft status" },
+  { value: "true", label: "Draft" },
+  { value: "false", label: "Ready for review" },
+];
+const gitlabSearchAuthor = ref("");
+const gitlabSearchLabel = ref("");
+const gitlabSearchHead = ref("");
+const gitlabSearchBase = ref("");
+const gitlabSearchResult = ref<GitLabMergeRequestSearchResult | null>(null);
+const gitlabSearchBusy = ref(false);
+const gitlabSearchError = ref("");
+type SavedGitLabSearch = {
+  query: string;
+  state: GitLabMergeRequestSearchState;
+  draft?: boolean;
+  author?: string;
+  label?: string;
+  head?: string;
+  base?: string;
+};
+const gitlabSearchStateLabels: Record<GitLabMergeRequestSearchState, string> = {
+  all: "Any state",
+  opened: "Open",
+  closed: "Closed",
+  merged: "Merged",
+};
+const currentGitLabSearch = computed<SavedGitLabSearch>(() => ({
+  query: gitlabSearchQuery.value,
+  state: gitlabSearchState.value,
+  ...(gitlabSearchDraft.value !== undefined && { draft: gitlabSearchDraft.value }),
+  ...(gitlabSearchAuthor.value && { author: gitlabSearchAuthor.value.toLowerCase() }),
+  ...(gitlabSearchLabel.value && { label: gitlabSearchLabel.value }),
+  ...(gitlabSearchHead.value && { head: gitlabSearchHead.value }),
+  ...(gitlabSearchBase.value && { base: gitlabSearchBase.value }),
+}));
+const gitlabSavedSearchLimit = 20;
+const gitlabSavedSearches = ref<SavedGitLabSearch[]>([]);
+function gitlabSearchKeyOf(search: SavedGitLabSearch): string {
+  return JSON.stringify([
+    search.query,
+    search.state,
+    search.draft,
+    search.author?.toLowerCase(),
+    search.label?.toLowerCase(),
+    search.head,
+    search.base,
+  ]);
+}
+function savedGitLabSearchLabel(search: SavedGitLabSearch): string {
+  return [
+    search.query,
+    ...(search.state !== "all" ? [gitlabSearchStateLabels[search.state]] : []),
+    ...(search.draft === undefined ? [] : [search.draft ? "Draft" : "Ready for review"]),
+    ...(search.author ? [`@${search.author}`] : []),
+    ...(search.label ? [search.label] : []),
+    ...(search.head ? [`From ${search.head}`] : []),
+    ...(search.base ? [`Into ${search.base}`] : []),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function isValidGitLabSearch(value: unknown): value is SavedGitLabSearch {
+  if (!value || typeof value !== "object") return false;
+  const { query, state, author, head, base, label, draft } = value as Partial<SavedGitLabSearch>;
+  const validBranch = (branch: unknown) =>
+    branch === undefined || (typeof branch === "string" && gitLabMergeRequestSearchBranchPattern.test(branch));
+  return (
+    typeof query === "string" &&
+    query.length <= 120 &&
+    query === query.trim() &&
+    ((query.length >= 2 && gitLabMergeRequestSearchTitlePattern.test(query)) ||
+      (query === "" && Boolean(head || base || author || label || draft !== undefined))) &&
+    state !== undefined &&
+    gitLabMergeRequestSearchStates.includes(state) &&
+    (draft === undefined || typeof draft === "boolean") &&
+    (author === undefined || (typeof author === "string" && gitLabMergeRequestSearchAuthorPattern.test(author))) &&
+    (label === undefined ||
+      (typeof label === "string" && label === label.trim() && gitLabMergeRequestSearchLabelPattern.test(label))) &&
+    validBranch(head) &&
+    validBranch(base)
+  );
+}
+const validGitLabSearch = computed(() => isValidGitLabSearch(currentGitLabSearch.value));
+function readGitLabSavedSearches(key: string): SavedGitLabSearch[] {
+  if (!key) return [];
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
+    if (!Array.isArray(stored)) return [];
+    const searches = new Map<string, SavedGitLabSearch>();
+    for (const search of stored.slice(0, gitlabSavedSearchLimit)) {
+      if (!isValidGitLabSearch(search)) continue;
+      const normalized: SavedGitLabSearch = {
+        query: search.query,
+        state: search.state,
+        ...(search.draft !== undefined && { draft: search.draft }),
+        ...(search.author && { author: search.author.toLowerCase() }),
+        ...(search.label && { label: search.label }),
+        ...(search.head && { head: search.head }),
+        ...(search.base && { base: search.base }),
+      };
+      searches.set(gitlabSearchKeyOf(normalized), normalized);
+    }
+    return [...searches.values()];
+  } catch {
+    return [];
+  }
+}
+watch(
+  gitlabSavedSearchKey,
+  (key) => {
+    gitlabSearchQuery.value = "";
+    gitlabSearchState.value = "all";
+    gitlabSearchDraft.value = undefined;
+    gitlabSearchAuthor.value = "";
+    gitlabSearchLabel.value = "";
+    gitlabSearchHead.value = "";
+    gitlabSearchBase.value = "";
+    gitlabSavedSearches.value = readGitLabSavedSearches(key);
+  },
+  { immediate: true },
+);
+const canSaveGitLabSearch = computed(
+  () =>
+    Boolean(gitlabSavedSearchKey.value) &&
+    validGitLabSearch.value &&
+    gitlabSavedSearches.value.length < gitlabSavedSearchLimit &&
+    !gitlabSavedSearches.value.some(
+      (search) => gitlabSearchKeyOf(search) === gitlabSearchKeyOf(currentGitLabSearch.value),
+    ),
+);
+function updateSavedGitLabSearch(search: SavedGitLabSearch, save: boolean) {
+  const key = gitlabSavedSearchKey.value;
+  if (!key || !isValidGitLabSearch(search)) return;
+  const stored = readGitLabSavedSearches(key);
+  const remaining = stored.filter((entry) => gitlabSearchKeyOf(entry) !== gitlabSearchKeyOf(search));
+  const next = save ? [search, ...remaining] : remaining;
+  if (next.length > gitlabSavedSearchLimit) return;
+  try {
+    if (next.length) localStorage.setItem(key, JSON.stringify(next));
+    else localStorage.removeItem(key);
+    gitlabSavedSearches.value = next;
+  } catch (error) {
+    notifications.showError("Could not update saved GitLab searches", error);
+  }
+}
+async function runSavedGitLabSearch(search: SavedGitLabSearch) {
+  const key = gitlabSavedSearchKey.value;
+  gitlabSearchQuery.value = search.query;
+  gitlabSearchState.value = search.state;
+  gitlabSearchDraft.value = search.draft;
+  gitlabSearchAuthor.value = search.author || "";
+  gitlabSearchLabel.value = search.label || "";
+  gitlabSearchHead.value = search.head || "";
+  gitlabSearchBase.value = search.base || "";
+  await nextTick();
+  if (
+    key === gitlabSavedSearchKey.value &&
+    gitlabSearchKeyOf(currentGitLabSearch.value) === gitlabSearchKeyOf(search)
+  ) {
+    await searchGitLabByTitle();
+  }
+}
+const gitlabPreview = ref<GitLabMergeRequestPreview | null>(null);
+const gitlabPreviewBusy = ref(false);
+const gitlabPreviewError = ref("");
+const gitlabPreviewFile = ref("");
+const gitlabPreviewSelectedFile = computed(() =>
+  gitlabPreview.value?.files.find((file) => file.path === gitlabPreviewFile.value),
+);
+const gitlabFollowBusy = ref(false);
+type SavedGitLabMergeRequest = {
+  reference: string;
+  projectPath: string;
+  projectId: number;
+  iid: number;
+  title: string;
+  headSha?: string;
+};
+const gitlabSavedKey = computed(() => {
+  const account = lookupAccount.value;
+  return account?.enabled !== false && account?.id && account.hostUrl
+    ? `strideterm.gitlab-saved-mrs.${encodeURIComponent(
+        JSON.stringify([
+          appStore.myActiveProfileId || "default",
+          account.id,
+          account.currentUserId || account.userId || "",
+          account.currentUserLogin || account.login || "",
+          account.hostUrl,
+        ]),
+      )}`
+    : "";
+});
+const gitlabSavedReferences = ref<SavedGitLabMergeRequest[]>([]);
+function isGitLabSavedReference(value: unknown): value is SavedGitLabMergeRequest {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Partial<SavedGitLabMergeRequest>;
+  if (
+    typeof entry.reference !== "string" ||
+    entry.reference.length > 2048 ||
+    !Number.isSafeInteger(entry.projectId) ||
+    !Number.isSafeInteger(entry.iid) ||
+    Number(entry.projectId) < 1 ||
+    Number(entry.iid) < 1 ||
+    typeof entry.projectPath !== "string" ||
+    !entry.projectPath ||
+    typeof entry.title !== "string"
+  )
+    return false;
+  try {
+    const url = new URL(entry.reference);
+    const hostUrl = new URL(String(lookupAccount.value?.hostUrl || ""));
+    const prefix = hostUrl.pathname.replace(/\/+$/, "");
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      url.origin === hostUrl.origin &&
+      (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) &&
+      url.pathname.endsWith(`/-/merge_requests/${entry.iid}`)
+    );
+  } catch {
+    return false;
+  }
+}
+function readGitLabSavedReferences(key: string): SavedGitLabMergeRequest[] {
+  if (!key) return [];
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
+    if (!Array.isArray(stored)) return [];
+    const rows = new Map<string, SavedGitLabMergeRequest>();
+    for (const item of stored) {
+      if (isGitLabSavedReference(item) && !rows.has(item.reference.toLowerCase()))
+        rows.set(item.reference.toLowerCase(), item);
+      if (rows.size >= 20) break;
+    }
+    return [...rows.values()];
+  } catch {
+    return [];
+  }
+}
+watch(gitlabSavedKey, (key) => (gitlabSavedReferences.value = readGitLabSavedReferences(key)), { immediate: true });
+watch(
+  [
+    gitlabSearchConnectionScope,
+    gitlabSearchQuery,
+    gitlabSearchState,
+    gitlabSearchDraft,
+    gitlabSearchAuthor,
+    gitlabSearchLabel,
+    gitlabSearchHead,
+    gitlabSearchBase,
+    () => appStore.myActiveProfileId,
+  ],
+  () => {
+    gitlabSearchGeneration++;
+    gitlabSearchResult.value = null;
+    gitlabSearchError.value = "";
+    gitlabSearchBusy.value = false;
+  },
+);
+watch(gitlabPreview, () => (gitlabPreviewFile.value = ""));
+let gitlabSearchGeneration = 0;
+let gitlabPreviewGeneration = 0;
+async function searchGitLabByTitle(page?: number) {
+  const api = appStore.getApi();
+  const connectionId = lookupConnection.value;
+  const query = gitlabSearchQuery.value;
+  const connectionScope = gitlabSearchConnectionScope.value;
+  if (
+    !api?.searchGitLabMergeRequests ||
+    !connectionId ||
+    !connectionScope ||
+    lookupAccount.value?.enabled === false ||
+    !validGitLabSearch.value ||
+    gitlabSearchBusy.value
+  )
+    return;
+  const previous = page ? gitlabSearchResult.value : null;
+  if (page && previous?.nextPage !== page) return;
+  const generation = ++gitlabSearchGeneration;
+  const profile = appStore.myActiveProfileId;
+  gitlabSearchBusy.value = true;
+  gitlabSearchError.value = "";
+  if (!previous) gitlabSearchResult.value = null;
+  try {
+    const result = await api.searchGitLabMergeRequests({
+      connectionId,
+      query,
+      ...(gitlabSearchState.value !== "all" && { state: gitlabSearchState.value }),
+      ...(gitlabSearchDraft.value !== undefined && { draft: gitlabSearchDraft.value }),
+      ...(currentGitLabSearch.value.author && { author: currentGitLabSearch.value.author }),
+      ...(gitlabSearchLabel.value && { label: gitlabSearchLabel.value }),
+      ...(gitlabSearchHead.value && { head: gitlabSearchHead.value }),
+      ...(gitlabSearchBase.value && { base: gitlabSearchBase.value }),
+      ...(page && { page }),
+    });
+    if (
+      generation !== gitlabSearchGeneration ||
+      profile !== appStore.myActiveProfileId ||
+      connectionId !== lookupConnection.value ||
+      connectionScope !== gitlabSearchConnectionScope.value
+    )
+      return;
+    if (!previous) gitlabSearchResult.value = result;
+    else {
+      const items = new Map(previous.items.map((item) => [item.prKey, item]));
+      for (const item of result.items) if (!items.has(item.prKey)) items.set(item.prKey, item);
+      gitlabSearchResult.value = { ...result, items: [...items.values()], partial: previous.partial || result.partial };
+    }
+  } catch (error) {
+    if (generation === gitlabSearchGeneration)
+      gitlabSearchError.value = userFacingMessage(error, "GitLab merge request search failed.");
+  } finally {
+    if (generation === gitlabSearchGeneration) gitlabSearchBusy.value = false;
+  }
+}
+async function previewGitLabMergeRequest(
+  reference: string,
+  pin?: Partial<GitLabMergeRequestSearchItem> | SavedGitLabMergeRequest,
+) {
+  const api = appStore.getApi();
+  const connectionId = lookupConnection.value;
+  if (!api?.lookupGitLabMergeRequest || !connectionId || gitlabPreviewBusy.value) return;
+  const generation = ++gitlabPreviewGeneration;
+  const profile = appStore.myActiveProfileId;
+  gitlabPreviewBusy.value = true;
+  gitlabPreviewError.value = "";
+  gitlabPreview.value = null;
+  try {
+    const result = await api.lookupGitLabMergeRequest({
+      connectionId,
+      reference,
+      ...(pin?.projectId !== undefined && { expectedProjectId: pin.projectId }),
+      ...(pin?.iid !== undefined && { expectedIid: pin.iid }),
+      ...(pin?.headSha && { expectedHeadSha: pin.headSha }),
+    });
+    if (
+      generation !== gitlabPreviewGeneration ||
+      profile !== appStore.myActiveProfileId ||
+      connectionId !== lookupConnection.value
+    )
+      return;
+    if (
+      result.connectionId !== connectionId ||
+      (pin && /^https?:\/\//i.test(reference) && result.webUrl.toLowerCase() !== reference.toLowerCase()) ||
+      (pin?.projectId !== undefined && result.projectId !== pin.projectId) ||
+      (pin?.iid !== undefined && result.iid !== pin.iid) ||
+      (pin?.headSha && result.headSha.toLowerCase() !== pin.headSha.toLowerCase())
+    )
+      throw new Error("GitLab returned a different merge request or revision. Search again to refresh it.");
+    gitlabPreview.value = result;
+  } catch (error) {
+    if (generation === gitlabPreviewGeneration)
+      gitlabPreviewError.value = userFacingMessage(error, "Could not load the GitLab merge request preview.");
+  } finally {
+    if (generation === gitlabPreviewGeneration) gitlabPreviewBusy.value = false;
+  }
+}
+function saveGitLabPreview() {
+  const preview = gitlabPreview.value;
+  const key = gitlabSavedKey.value;
+  if (!preview || !key || gitlabSavedReferences.value.some((entry) => entry.reference === preview.webUrl)) return;
+  const saved = [
+    {
+      reference: preview.webUrl,
+      projectPath: preview.projectPath,
+      projectId: preview.projectId,
+      iid: preview.iid,
+      title: preview.title,
+      ...(preview.headSha && { headSha: preview.headSha }),
+    },
+    ...gitlabSavedReferences.value,
+  ].slice(0, 20);
+  try {
+    localStorage.setItem(key, JSON.stringify(saved));
+    gitlabSavedReferences.value = saved;
+  } catch (error) {
+    notifications.showError("Could not save merge request", error);
+  }
+}
+function removeGitLabSavedReference(saved: SavedGitLabMergeRequest) {
+  const key = gitlabSavedKey.value;
+  if (!key) return;
+  const next = gitlabSavedReferences.value.filter((entry) => entry.reference !== saved.reference);
+  try {
+    if (next.length) localStorage.setItem(key, JSON.stringify(next));
+    else localStorage.removeItem(key);
+    gitlabSavedReferences.value = next;
+  } catch (error) {
+    notifications.showError("Could not remove saved merge request", error);
+  }
+}
+async function toggleGitLabPreviewFollow() {
+  const preview = gitlabPreview.value;
+  const api = appStore.getApi();
+  if (!preview || !api?.setGitLabMergeRequestFollow || gitlabFollowBusy.value) return;
+  gitlabFollowBusy.value = true;
+  try {
+    const result = await api.setGitLabMergeRequestFollow({
+      connectionId: preview.connectionId,
+      reference: preview.webUrl,
+      prKey: preview.prKey,
+      expectedProjectId: preview.projectId,
+      expectedIid: preview.iid,
+      follow: !preview.followed,
+    });
+    if (gitlabPreview.value === preview) gitlabPreview.value = { ...preview, followed: result.followed };
+  } catch (error) {
+    if (gitlabPreview.value === preview) notifications.showError("Could not update merge request following", error);
+  } finally {
+    gitlabFollowBusy.value = false;
+  }
+}
 const lookupAccountScope = computed(() => {
   const account = lookupAccount.value;
   return JSON.stringify([
@@ -2378,7 +3140,6 @@ const inboxTabs = computed(() => {
       emptyMessage: `You have no active ${ui.value?.prNoun ?? "pull request"}s.`,
     },
   ];
-  // "Waiting on me" spans Azure DevOps and GitHub reviews; GitLab's inbox does not have it.
   if (ui.value?.hasWaitingOnMe) {
     tabs.push({ id: "waiting", label: "Waiting on me", count: null, alert: false, emptyMessage: "" });
   }
@@ -2391,6 +3152,12 @@ const inboxTabs = computed(() => {
     }
     tabs.push({ id: "issues", label: "Issues", count: null, alert: false, emptyMessage: "" });
     tabs.push({ id: "projects", label: "Projects", count: null, alert: false, emptyMessage: "" });
+  } else if (
+    providerId.value === "gitlab" &&
+    appStore.getApi()?.listGitLabIssueProjects &&
+    appStore.getApi()?.searchGitLabIssues
+  ) {
+    tabs.push({ id: "issues", label: "Issues", count: null, alert: false, emptyMessage: "" });
   } else if (ui.value?.hasInboxPipelinesTab) {
     tabs.push({
       id: "pipelines",
@@ -2398,6 +3165,13 @@ const inboxTabs = computed(() => {
       count: failingPipelineCount.value || null,
       alert: false,
     } as (typeof tabs)[number]);
+  }
+  if (
+    ui.value?.hasProjectPipelinesTab &&
+    appStore.getApi()?.listGitLabProjectPipelines &&
+    appStore.getApi()?.listGitLabProjectPipelineProjects
+  ) {
+    tabs.push({ id: "project-pipelines", label: "CI/CD", count: null, alert: false } as (typeof tabs)[number]);
   }
   tabs.push(
     {
@@ -3433,7 +4207,7 @@ const headerActions = computed(() => [
 
 // The provider's own store actions, one entry per workspace kind. An unknown provider has no entry and fails loudly
 // (the pane shows its error state long before any of these can be reached).
-function providerActions() {
+function providerActions(kind = props.provider) {
   const actions = {
     azure: {
       openConnectionDialog: (id: string) => appStore.openAzureConnectionDialog(id),
@@ -3449,8 +4223,11 @@ function providerActions() {
       openQuickFixWizard: () => appStore.openGitHubQuickFixWizard(),
       refresh: () => appStore.refreshGitHub(),
       deleteConnection: (id: string) => appStore.deleteGitHubConnection(id),
-      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
-        appStore.openGitHubPullRequest(key, ws, o),
+      openPullRequest: (
+        key: string,
+        ws: string,
+        o: { forceReview: boolean; expectedNodeId?: string; expectedRestId?: number },
+      ) => appStore.openGitHubPullRequest(key, ws, o),
       markSeen: (key: string) => appStore.markGitHubPrSeen(key),
     },
     gitlab: {
@@ -3464,8 +4241,8 @@ function providerActions() {
     },
   } satisfies Record<ReviewWorkspaceKind, unknown>;
 
-  const entry = actions[props.provider];
-  if (!entry) throw new Error(`Unsupported review provider: ${String(props.provider)}`);
+  const entry = actions[kind];
+  if (!entry) throw new Error(`Unsupported review provider: ${String(kind)}`);
   return entry;
 }
 
@@ -3588,7 +4365,16 @@ function connectionWarnings(conn: Record<string, any>): string[] {
 
 // --- Open a merge request by link or group/project!iid (GitLab) ---
 const openReference = ref("");
+const followedReference = ref<{
+  reference: string;
+  connectionId: string;
+  prKey: string;
+  projectId: number;
+  iid: number;
+  webUrl: string;
+} | null>(null);
 const openingReference = ref(false);
+const followReferenceBusy = ref(false);
 // With one connection the open request names it; with several the user picks, because the backend refuses to guess
 // ("Several GitLab connections match").
 const openConnectionId = ref("");
@@ -3629,6 +4415,53 @@ const openTargetConnectionId = computed(() => {
   const candidates = byLink.length ? byLink : connections.value.map((c) => String(c.id));
   return candidates.includes(openConnectionId.value) ? openConnectionId.value : "";
 });
+const openReferenceFollowed = computed(
+  () =>
+    followedReference.value?.reference === openReference.value.trim() &&
+    followedReference.value?.connectionId === openTargetConnectionId.value,
+);
+watch([openReference, openTargetConnectionId], () => {
+  followedReference.value = null;
+});
+
+async function toggleOpenReferenceFollow(): Promise<void> {
+  const api = appStore.getApi();
+  const reference = openReference.value.trim();
+  const connectionId = openTargetConnectionId.value;
+  const linked = openReferenceFollowed.value ? followedReference.value : null;
+  if (!api?.setGitLabMergeRequestFollow || !reference || !connectionId || followReferenceBusy.value) return;
+  followReferenceBusy.value = true;
+  try {
+    const result = await api.setGitLabMergeRequestFollow({
+      connectionId,
+      reference,
+      ...(linked && { prKey: linked.prKey, expectedProjectId: linked.projectId, expectedIid: linked.iid }),
+      follow: !linked,
+    });
+    if (
+      result.followed &&
+      result.prKey &&
+      Number.isSafeInteger(result.projectId) &&
+      Number.isSafeInteger(result.iid) &&
+      result.webUrl
+    ) {
+      followedReference.value = {
+        reference,
+        connectionId,
+        prKey: result.prKey,
+        projectId: result.projectId!,
+        iid: result.iid!,
+        webUrl: result.webUrl,
+      };
+    } else {
+      followedReference.value = null;
+    }
+  } catch (error) {
+    notifications.showError("Could not update merge request following", error);
+  } finally {
+    followReferenceBusy.value = false;
+  }
+}
 
 async function handleOpenByReference() {
   const reference = openReference.value.trim();
@@ -3666,17 +4499,11 @@ async function onOpenPr({
   openError.value = "";
   openingPrKey.value = prKey;
   try {
-    if (targetProvider === "github") {
-      await appStore.openGitHubPullRequest(prKey, workspaceId, {
-        forceReview,
-        ...(expectedNodeId && { expectedNodeId }),
-        ...(expectedRestId !== undefined && { expectedRestId }),
-      });
-    } else if (targetProvider === "azure") {
-      await appStore.openAzurePullRequest(prKey, workspaceId, { forceReview });
-    } else {
-      await providerActions().openPullRequest(prKey, workspaceId, { forceReview });
-    }
+    await providerActions(targetProvider).openPullRequest(prKey, workspaceId, {
+      forceReview,
+      ...(expectedNodeId && { expectedNodeId }),
+      ...(expectedRestId !== undefined && { expectedRestId }),
+    });
   } catch (err) {
     openError.value = readableGitHubFailure(userFacingMessage(err, "Failed to open review workspace."));
   } finally {
@@ -3690,6 +4517,41 @@ function onOpenBrowser(url: string) {
 
 function onMarkSeen(prKey: string) {
   providerActions().markSeen(prKey);
+}
+
+async function onToggleGitLabFollow(item: Record<string, unknown>): Promise<void> {
+  const api = appStore.getApi();
+  const prKey = typeof item.prKey === "string" ? item.prKey : "";
+  const connectionId = typeof item.connectionId === "string" ? item.connectionId : "";
+  const reference = typeof item.webUrl === "string" ? item.webUrl : typeof item.url === "string" ? item.url : "";
+  const projectId = typeof item.projectId === "number" ? item.projectId : undefined;
+  const iid = typeof item.iid === "number" ? item.iid : undefined;
+  if (
+    provider.value !== "gitlab" ||
+    !api?.setGitLabMergeRequestFollow ||
+    !prKey ||
+    !connectionId ||
+    !reference ||
+    followUpdatingKey.value
+  ) {
+    return;
+  }
+  followUpdatingKey.value = prKey;
+  try {
+    const updated = await api.setGitLabMergeRequestFollow({
+      connectionId,
+      reference,
+      prKey,
+      follow: item.followed !== true,
+      ...(Number.isSafeInteger(projectId) && { expectedProjectId: projectId }),
+      ...(Number.isSafeInteger(iid) && { expectedIid: iid }),
+    });
+    item.followed = updated.followed;
+  } catch (error) {
+    notifications.showError("Could not update merge request following", error);
+  } finally {
+    followUpdatingKey.value = "";
+  }
 }
 </script>
 

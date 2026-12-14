@@ -1,6 +1,10 @@
 import { z } from "zod";
+import { REVIEW_PROVIDERS, REVIEW_WORKSPACE_KINDS } from "../../electron/shared/review-providers.js";
 
-export const reviewAttentionProvider = z.enum(["github", "azure"]);
+export const reviewAttentionProviders = Object.values(REVIEW_PROVIDERS).filter(
+  (provider) => provider.capabilities.hasWaitingOnMe,
+);
+const reviewAttentionProvider = z.enum(REVIEW_WORKSPACE_KINDS);
 export type ReviewAttentionProvider = z.infer<typeof reviewAttentionProvider>;
 export const reviewAttentionReason = z.enum(["review", "checks", "discussion", "draft"]);
 export type ReviewAttentionReason = z.infer<typeof reviewAttentionReason>;
@@ -25,6 +29,7 @@ const connectionSchema = z.object({
   status: z.string().optional(),
   inboxDeferred: z.number().optional(),
   inboxSearchPartial: z.boolean().optional(),
+  partial: z.boolean().optional(),
 });
 const entrySchema = z.object({
   prKey: z.string().min(1),
@@ -38,6 +43,7 @@ const entrySchema = z.object({
     state: z.string().optional(),
     status: z.string().optional(),
     webUrl: z.string().optional(),
+    draft: z.boolean().optional(),
   }),
   repository: z.object({ id: z.string().optional(), fullName: z.string().optional(), name: z.string().optional() }),
   project: z.object({ name: z.string() }).optional(),
@@ -119,6 +125,14 @@ const ATTENTION_ADAPTERS: Record<ReviewAttentionProvider, AttentionAdapter> = {
     login: (connection) => connection.login,
     pinsRevision: false,
   },
+  gitlab: {
+    scopeUrl: (connection) => connection.hostUrl ?? "https://gitlab.com",
+    repositoryLabel: (pr) => pr.repository.fullName,
+    state: (pr) => pr.pullRequest.state,
+    reviewRequested: (pr) => !pr.pullRequest.draft && pr.reviewerSummary?.myIsRequested === true,
+    login: (connection) => connection.currentUserLogin,
+    pinsRevision: false,
+  },
 };
 
 function repositoryScope(provider: ReviewAttentionProvider, connection: AttentionConnection): URL | undefined {
@@ -156,14 +170,14 @@ function time(value?: string): number {
 }
 
 export function projectReviewAttention(
-  providers: Record<ReviewAttentionProvider, unknown>,
+  providers: Partial<Record<ReviewAttentionProvider, unknown>>,
   profileId: string,
   draftSummary: (prKey: string) => unknown,
 ): ReviewAttentionRow[] {
   if (!profileId) return [];
   const rows: ReviewAttentionRow[] = [];
   const seen = new Set<string>();
-  for (const provider of reviewAttentionProvider.options) {
+  for (const { workspaceKind: provider } of reviewAttentionProviders) {
     const parsed = providerSchema.safeParse(providers[provider]);
     if (!parsed.success || !parsed.data.inbox) continue;
     const { inbox } = parsed.data;
@@ -240,7 +254,8 @@ export function projectReviewAttention(
         activityAt,
         webUrl: reviewWebUrl(scopeUrl, pr.pullRequest.webUrl),
         stale: connection.status === "error",
-        partial: connection.inboxSearchPartial === true || (connection.inboxDeferred ?? 0) > 0,
+        partial:
+          connection.partial === true || connection.inboxSearchPartial === true || (connection.inboxDeferred ?? 0) > 0,
         reasons,
       });
     }

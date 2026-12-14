@@ -5,6 +5,7 @@ import {
   carryOverSourceBaseline,
   fullSourceRef,
   isFullSha,
+  isIsolatedReviewCheckoutPath,
   isManagedReviewBranch,
   managedReviewBranchAlias,
   normalizeRemoteIdentity,
@@ -62,6 +63,17 @@ describe("refs and shas", () => {
     const alias = managedReviewBranchAlias(7, ref);
     expect(isManagedReviewBranch(alias, 7, ref)).toBe(true);
     expect(isManagedReviewBranch(`${alias}-review-${randomUUID()}`, 7, ref)).toBe(true);
+  });
+
+  test("GitLab recognizes its existing and isolated MR checkouts", () => {
+    const ref = "feature/login";
+    const gitlabBranch = "mr-7-feature-login";
+    const uuid = randomUUID();
+    expect(managedReviewBranchAlias(7, ref, "gitlab")).toBe(gitlabBranch);
+    expect(isManagedReviewBranch(gitlabBranch, 7, ref, "gitlab")).toBe(true);
+    expect(isManagedReviewBranch(`${gitlabBranch}-review-${uuid}`, 7, ref, "gitlab")).toBe(true);
+    expect(isManagedReviewBranch(gitlabBranch, 7, ref, "github")).toBe(false);
+    expect(isIsolatedReviewCheckoutPath(`/repos/gitlab/reviews/mr-42-7-review-${uuid}`)).toBe(true);
   });
 
   test("anything else is not the PR's managed branch", () => {

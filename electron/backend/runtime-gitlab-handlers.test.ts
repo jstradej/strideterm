@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import type { WorkspaceState } from "../shared/types/state.js";
 import { createGitLabHandlers } from "./runtime-gitlab-handlers.js";
 import { connectionSecretRef } from "./shared/connection-secret.js";
 
@@ -29,8 +30,7 @@ describe("GitLab per-MR mutations — cross-profile viewer guard", () => {
       getPayload: () => ({ gitlab: { pullRequests: { [KEY]: { prKey: KEY, profileId: "p1" } } } }),
       getViewerProfileId: () => callerProfileId,
       getViewerActiveWorkspaceId: () => "",
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
     return { handlers, gitlab, recordWorkspaceWork };
   }
 
@@ -87,6 +87,418 @@ describe("GitLab per-MR mutations — cross-profile viewer guard", () => {
     const { handlers, gitlab } = makeHandlers(null);
     await handlers.markGitLabPullRequestSeen(KEY);
     expect(gitlab.markPullRequestSeen).toHaveBeenCalledWith(KEY);
+  });
+});
+
+describe("GitLab issue handlers", () => {
+  const connection = { id: "gl-issue", profileId: "p1", enabled: true, tokenRef: "gitlab:issue" };
+  const issueRef = { connectionId: connection.id, projectId: 42, iid: 7 };
+
+  test("discards a hosted issue response if the same token reference changes accounts while reading", async () => {
+    let token = "first-test-pat";
+    const getGitLabIssueDetail = vi.fn(async () => {
+      token = "second-test-pat";
+      return { title: "First account issue" };
+    });
+    const withAuditConnection = vi.fn((_id: string, _userInitiated: boolean, read: () => unknown) => read());
+    const handlers = createGitLabHandlers({
+      gitlab: { getGitLabIssueDetail, withAuditConnection },
+      getGitLabSettings: () => ({ connections: [connection] }),
+      getGitLabConnections: () => [connection],
+      getViewerProfileId: () => "p1",
+      credentialStore: { getSecret: () => token },
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    await expect(handlers.getGitLabIssueDetail(issueRef, "remote:p1")).rejects.toThrow(/connection changed/);
+    expect(withAuditConnection).toHaveBeenCalledWith(connection.id, true, expect.any(Function));
+  });
+
+  test("blocks browser and peer issue writes before accessing the connection", async () => {
+    const handlers = createGitLabHandlers({} as Parameters<typeof createGitLabHandlers>[0]);
+    for (const windowId of ["remote:p1", "peer:p1"]) {
+      await expect(handlers.createGitLabIssue({ ...issueRef, title: "Fix test" }, windowId)).rejects.toThrow(/desktop/);
+      await expect(handlers.commentGitLabIssue({ ...issueRef, body: "Test" }, windowId)).rejects.toThrow(/desktop/);
+    }
+  });
+
+  test("links and unlinks an issue only on an eligible workspace in the caller profile", async () => {
+    const linkedSource = {
+      connectionId: connection.id,
+      projectId: 42,
+      projectPath: "acme/payments",
+      iid: 7,
+      origin: "https://gitlab.example/prefix",
+      accountIdentity: "id:12",
+      accountFingerprint: "a".repeat(64),
+      webUrl: "https://gitlab.example/prefix/acme/payments/-/issues/7",
+      title: "Fix payments",
+    };
+    const state: {
+      workspaces: Pick<
+        WorkspaceState,
+        "id" | "name" | "kind" | "profileId" | "gitRoots" | "quickfix" | "review" | "gitlabIssueSource"
+      >[];
+    } = {
+      workspaces: [
+        {
+          id: "ws-git",
+          name: "Payments",
+          kind: "terminal",
+          profileId: "p1",
+          gitRoots: ["/repo"],
+          quickfix: null,
+          review: null,
+        },
+        {
+          id: "ws-other",
+          name: "Other profile",
+          kind: "terminal",
+          profileId: "p2",
+          gitRoots: ["/other"],
+          quickfix: null,
+          review: null,
+        },
+      ],
+    };
+    const gitlab = {
+      withAuditConnection: vi.fn(async (_id: string, _userInitiated: boolean, action: () => unknown) => action()),
+      resolveGitLabIssueWorkspaceSource: vi.fn(async (_request: unknown, options: { assertCurrent: () => void }) => {
+        options.assertCurrent();
+        return linkedSource;
+      }),
+    };
+    const handlers = createGitLabHandlers({
+      gitlab,
+      getState: () => state,
+      store: { mutate: async (action: (draft: typeof state) => void) => action(state) },
+      getGitLabSettings: () => ({ connections: [connection] }),
+      getGitLabConnections: () => [connection],
+      getViewerProfileId: (windowId: string) => (windowId === "win-p1" ? "p1" : "p2"),
+      credentialStore: { getSecret: () => "test-token" },
+      broadcastState: vi.fn(),
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    const request = {
+      workspaceId: "ws-git",
+      connectionId: connection.id,
+      projectId: 42,
+      iid: 7,
+      expectedUpdatedAt: "2026-03-17T10:05:00Z",
+    };
+    await expect(handlers.linkGitLabIssueToWorkspace(request, "win-p1")).resolves.toEqual({ ok: true });
+    expect(state.workspaces[0]!.gitlabIssueSource).toEqual(linkedSource);
+    expect(gitlab.resolveGitLabIssueWorkspaceSource).toHaveBeenCalledWith(
+      request,
+      expect.objectContaining({ callerProfileId: "p1", assertCurrent: expect.any(Function) }),
+    );
+    await expect(handlers.linkGitLabIssueToWorkspace(request, "win-p2")).rejects.toThrow(/existing Git workspace/i);
+    await expect(
+      handlers.unlinkGitLabIssueFromWorkspace(
+        {
+          workspaceId: request.workspaceId,
+          connectionId: request.connectionId,
+          projectId: request.projectId,
+          iid: request.iid,
+          expectedSource: {
+            origin: "https://different.example",
+            projectPath: linkedSource.projectPath,
+            accountIdentity: linkedSource.accountIdentity,
+            accountFingerprint: linkedSource.accountFingerprint,
+          },
+        },
+        "win-p1",
+      ),
+    ).rejects.toThrow(/saved GitLab issue link changed/i);
+    expect(state.workspaces[0]!.gitlabIssueSource).toEqual(linkedSource);
+    await handlers.unlinkGitLabIssueFromWorkspace(
+      {
+        workspaceId: request.workspaceId,
+        connectionId: request.connectionId,
+        projectId: request.projectId,
+        iid: request.iid,
+        expectedSource: {
+          origin: linkedSource.origin,
+          projectPath: linkedSource.projectPath,
+          accountIdentity: linkedSource.accountIdentity,
+          accountFingerprint: linkedSource.accountFingerprint,
+        },
+      },
+      "win-p1",
+    );
+    expect(state.workspaces[0]!.gitlabIssueSource).toBeUndefined();
+  });
+
+  test("refuses remote issue workspace linking before reading GitLab", async () => {
+    const gitlab = { resolveGitLabIssueWorkspaceSource: vi.fn() };
+    const handlers = createGitLabHandlers({ gitlab } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    await expect(
+      handlers.linkGitLabIssueToWorkspace(
+        {
+          workspaceId: "ws",
+          connectionId: connection.id,
+          projectId: 42,
+          iid: 7,
+          expectedUpdatedAt: "2026-03-17T10:05:00Z",
+        },
+        "remote:p1",
+      ),
+    ).rejects.toThrow(/desktop/);
+    expect(gitlab.resolveGitLabIssueWorkspaceSource).not.toHaveBeenCalled();
+  });
+});
+
+describe("GitLab merge-request follow handler", () => {
+  const connection: { id: string; profileId: string; hostUrl: string; enabled: boolean } = {
+    id: "gl-1",
+    profileId: "p1",
+    hostUrl: "https://gitlab.example.com",
+    enabled: true,
+  };
+  const resolved = {
+    prKey: "gl-1:42:7",
+    connectionId: "gl-1",
+    projectId: 42,
+    iid: 7,
+    webUrl: "https://gitlab.example.com/group/project/-/merge_requests/7",
+    followed: false,
+  };
+
+  function makeHandlers(callerProfileId: string | null, onResolve?: () => void) {
+    const gitlab = {
+      resolveMergeRequestByReference: vi.fn(async () => {
+        onResolve?.();
+        return resolved;
+      }),
+      setMergeRequestFollow: vi.fn(async (_prKey: string, follow: boolean, opts: { assertCurrent?: () => void }) => {
+        opts.assertCurrent?.();
+        return { followed: follow };
+      }),
+    };
+    const handlers = createGitLabHandlers({
+      gitlab,
+      getState: () => ({}),
+      getGitLabConnections: () => [connection],
+      getGitLabSettings: () => ({ connections: [connection] }),
+      getViewerProfileId: () => callerProfileId,
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    return { handlers, gitlab };
+  }
+
+  test("resolves and pins a typed MR before saving the follow", async () => {
+    const { handlers, gitlab } = makeHandlers("p1");
+    await expect(
+      handlers.setGitLabMergeRequestFollow(
+        { connectionId: "gl-1", reference: "group/project!7", follow: true },
+        "window:desktop",
+      ),
+    ).resolves.toMatchObject({ followed: true, prKey: resolved.prKey, projectId: 42, iid: 7 });
+    expect(gitlab.resolveMergeRequestByReference).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: "gl-1", profileId: "p1" }),
+      "group/project!7",
+    );
+    expect(gitlab.setMergeRequestFollow).toHaveBeenCalledWith(
+      resolved.prKey,
+      true,
+      expect.objectContaining({ callerProfileId: "p1", assertCurrent: expect.any(Function) }),
+    );
+  });
+
+  test("a connection change during lookup refuses the write", async () => {
+    const { handlers, gitlab } = makeHandlers("p1", () => {
+      connection.hostUrl = "https://changed.example.com";
+    });
+    await expect(
+      handlers.setGitLabMergeRequestFollow(
+        { connectionId: "gl-1", reference: resolved.webUrl, follow: true },
+        "window:desktop",
+      ),
+    ).rejects.toThrow(/connection changed/);
+    expect(gitlab.setMergeRequestFollow).not.toHaveBeenCalled();
+    connection.hostUrl = "https://gitlab.example.com";
+  });
+
+  test("unfollow with a pinned key does not resolve or fetch the merge request", async () => {
+    const { handlers, gitlab } = makeHandlers("p1");
+    await expect(
+      handlers.setGitLabMergeRequestFollow(
+        { connectionId: "gl-1", reference: resolved.webUrl, prKey: resolved.prKey, follow: false },
+        "window:desktop",
+      ),
+    ).resolves.toEqual({ followed: false });
+    expect(gitlab.resolveMergeRequestByReference).not.toHaveBeenCalled();
+    expect(gitlab.setMergeRequestFollow).toHaveBeenCalledWith(
+      resolved.prKey,
+      false,
+      expect.objectContaining({ callerProfileId: "p1", assertCurrent: expect.any(Function) }),
+    );
+  });
+});
+
+describe("GitLab merge-request discovery handler", () => {
+  const connection = {
+    id: "gl-1",
+    profileId: "p1",
+    hostUrl: "https://gitlab.example.com",
+    apiBaseUrl: "https://gitlab.example.com/api/v4",
+    tokenRef: "cred:gl-1",
+    currentUserId: "42",
+    enabled: true,
+    projectFilters: [],
+  };
+  const resolved = {
+    prKey: "gl-1:42:7",
+    connectionId: "gl-1",
+    projectId: 42,
+    iid: 7,
+    webUrl: "https://gitlab.example.com/group/project/-/merge_requests/7",
+    followed: true,
+  };
+  const detail = {
+    prKey: resolved.prKey,
+    connectionId: "gl-1",
+    repository: { projectId: 42, fullName: "group/project" },
+    pullRequest: {
+      iid: 7,
+      title: "A merge request",
+      body: "Description",
+      state: "open",
+      draft: false,
+      url: resolved.webUrl,
+      sourceRefName: "feature",
+      targetRefName: "main",
+      headSha: "head-7",
+      targetCommitId: "base-7",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    },
+    changedFiles: [
+      { path: "src/file.ts", changeType: "modified", patch: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1 },
+      { path: "assets/image.bin", changeType: "modified", patch: "", additions: 0, deletions: 0 },
+    ],
+    diffRefs: { baseSha: "base-7", headSha: "head-7" },
+    diffFiles: [
+      { newPath: "src/file.ts", oldPath: "src/file.ts", newFile: false, deletedFile: false, renamedFile: false },
+      { newPath: "assets/image.bin", oldPath: "assets/image.bin", binary: true },
+    ],
+    diffPartial: false,
+  };
+  function makeHandlers(onResolve?: () => void) {
+    const gitlab = {
+      withAuditConnection: vi.fn(async (_connectionId: string, _userInitiated: boolean, operation: () => unknown) =>
+        operation(),
+      ),
+      searchMergeRequests: vi.fn(async () => ({ items: [{ prKey: resolved.prKey }], partial: false })),
+      resolveMergeRequestByReference: vi.fn(async () => {
+        onResolve?.();
+        return resolved;
+      }),
+      ensurePullRequestDetail: vi.fn(async () => detail),
+    };
+    const handlers = createGitLabHandlers({
+      gitlab,
+      getState: () => ({ workspaces: [{ id: "ws-a", profileId: "p1" }] }),
+      getGitLabConnections: () => [connection],
+      credentialStore: { getSecret: () => "test-token" },
+      getViewerProfileId: () => "p1",
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    return { handlers, gitlab };
+  }
+
+  test("searches the selected connection and returns a hosted diff preview with identity pins", async () => {
+    const { handlers, gitlab } = makeHandlers();
+    await expect(
+      handlers.searchGitLabMergeRequests(
+        {
+          connectionId: "gl-1",
+          query: "feature",
+          state: "opened",
+          draft: false,
+          author: "jdoe",
+          label: "needs review",
+          head: "feature/export",
+          base: "main",
+        },
+        "remote:p1",
+      ),
+    ).resolves.toMatchObject({ items: [{ prKey: resolved.prKey }], partial: false });
+    expect(gitlab.withAuditConnection).toHaveBeenNthCalledWith(1, "gl-1", true, expect.any(Function));
+    expect(gitlab.searchMergeRequests).toHaveBeenCalledWith("gl-1", "feature", "opened", "p1", 1, {
+      draft: false,
+      author: "jdoe",
+      label: "needs review",
+      head: "feature/export",
+      base: "main",
+    });
+    const pinnedPreview = await handlers.lookupGitLabMergeRequest(
+      {
+        connectionId: "gl-1",
+        reference: resolved.webUrl,
+        expectedProjectId: 42,
+        expectedIid: 7,
+        expectedHeadSha: "head-7",
+      },
+      "remote:p1",
+    );
+    expect(pinnedPreview).toMatchObject({
+      prKey: resolved.prKey,
+      projectPath: "group/project",
+      headSha: "head-7",
+    });
+    expect(pinnedPreview.files).toContainEqual(
+      expect.objectContaining({ path: "src/file.ts", patch: expect.stringContaining("+new") }),
+    );
+    expect(gitlab.ensurePullRequestDetail).toHaveBeenCalledWith(resolved.prKey, {
+      workspaces: [{ id: "ws-a", profileId: "p1" }],
+      force: true,
+    });
+    const preview = await handlers.lookupGitLabMergeRequest(
+      { connectionId: "gl-1", reference: resolved.webUrl },
+      "remote:p1",
+    );
+    expect(preview.files).toContainEqual(expect.objectContaining({ path: "assets/image.bin", binary: true }));
+  });
+
+  test("refuses a saved preview pin after the selected connection changes", async () => {
+    const { handlers } = makeHandlers(() => {
+      connection.hostUrl = "https://moved.example.com";
+    });
+    await expect(
+      handlers.lookupGitLabMergeRequest({ connectionId: "gl-1", reference: resolved.webUrl }, "remote:p1"),
+    ).rejects.toThrow(/connection or account changed/);
+    connection.hostUrl = "https://gitlab.example.com";
+  });
+
+  test("refuses a preview if the stored PAT changes during lookup", async () => {
+    let token = "initial-token";
+    const gitlab = {
+      withAuditConnection: vi.fn(async (_connectionId: string, _userInitiated: boolean, operation: () => unknown) =>
+        operation(),
+      ),
+      resolveMergeRequestByReference: vi.fn(async () => {
+        token = "rotated-token";
+        return resolved;
+      }),
+      ensurePullRequestDetail: vi.fn(async () => detail),
+    };
+    const handlers = createGitLabHandlers({
+      gitlab,
+      getState: () => ({ workspaces: [] }),
+      getGitLabConnections: () => [connection],
+      credentialStore: { getSecret: () => token },
+      getViewerProfileId: () => "p1",
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    await expect(
+      handlers.lookupGitLabMergeRequest({ connectionId: "gl-1", reference: resolved.webUrl }, "remote:p1"),
+    ).rejects.toThrow(/connection or account changed/);
+    expect(gitlab.ensurePullRequestDetail).not.toHaveBeenCalled();
+    token = "initial-token";
+  });
+
+  test("refuses a stale saved revision", async () => {
+    const { handlers } = makeHandlers();
+    await expect(
+      handlers.lookupGitLabMergeRequest(
+        { connectionId: "gl-1", reference: resolved.webUrl, expectedHeadSha: "old-head" },
+        "remote:p1",
+      ),
+    ).rejects.toThrow(/revision changed/);
   });
 });
 
@@ -163,6 +575,18 @@ describe("saveGitLabConnection / deleteGitLabConnection — profile and secret h
     expect(saved.tokenRef).toBe(connectionSecretRef("gl-1"));
     expect(credentialStore.setSecret).toHaveBeenCalledWith("cred:gl-1", "new-pat");
     expect(credentialStore.getSecret).not.toHaveBeenCalledWith("mobile:desktop-device-private-key");
+  });
+
+  test("Test connection uses the saved PAT without saving changes", async () => {
+    const { handlers, credentialStore, verifyConnection } = makeHandlers({ existing: [{ ...stored }] });
+    const draft = { id: "gl-1", hostUrl: "https://gitlab.example.com", pat: "" };
+    await handlers.verifyGitLabConnection(draft, "win-1");
+    expect(verifyConnection).toHaveBeenCalledWith(expect.objectContaining({ pat: OLD_TOKEN }));
+    await expect(
+      handlers.verifyGitLabConnection({ ...draft, hostUrl: "https://other.example" }, "win-1"),
+    ).rejects.toThrow(/PAT/);
+    expect(verifyConnection).toHaveBeenCalledTimes(1);
+    expect(credentialStore.setSecret).not.toHaveBeenCalled();
   });
 
   test("the stored token is reused only while the host is unchanged", async () => {
@@ -268,6 +692,14 @@ describe("GitLab handlers — profile guards on reads, listings and audit", () =
       markPullRequestSeen: vi.fn(async () => {}),
       listQuickFixRepositoryPage: vi.fn(async () => ({ repositories: [{ projectId: 1 }], partial: true })),
       listQuickFixBranches: vi.fn(async () => ["main"]),
+      listProjectPipelines: vi.fn(async () => ({ items: [], partial: false })),
+      listProjectPipelineProjects: vi.fn(async () => ({ projects: [], partial: false })),
+      getProjectPipeline: vi.fn(async () => ({ pipeline: {}, jobs: { items: [], partial: false } })),
+      listProjectPipelineRefs: vi.fn(async () => ({ refs: [], partial: false })),
+      readProjectJobLog: vi.fn(async () => ({ text: "log" })),
+      runProjectPipeline: vi.fn(async () => ({ pipeline: {} })),
+      retryProjectPipeline: vi.fn(async () => ({ pipeline: {} })),
+      cancelProjectPipeline: vi.fn(async () => ({ pipeline: {} })),
       listRemoteBranches: vi.fn(async () => ["main"]),
       resolveProject: vi.fn(async () => ({ projectId: 1, projectPath: "g/p" })),
       createPullRequestForWorkspace: vi.fn(async () => ({})),
@@ -337,6 +769,34 @@ describe("GitLab handlers — profile guards on reads, listings and audit", () =
       // A cut project list is reported, never silently shortened.
       partial: true,
     });
+  });
+
+  test("project pipeline reads are profile scoped and direct remote writes fail closed", async () => {
+    const { handlers, gitlab } = makeHandlers("profile-a");
+    await expect(
+      handlers.listGitLabProjectPipelines({ connectionId: "gl-b", projectId: 7 }, "remote:a"),
+    ).rejects.toThrow(/Cross-profile/);
+    expect(gitlab.listProjectPipelines).not.toHaveBeenCalled();
+    const run = {
+      connectionId: "gl-a",
+      projectId: 7,
+      ref: "main",
+      refKind: "branch" as const,
+      expectedSha: "a".repeat(40),
+    };
+    const target = {
+      connectionId: "gl-a",
+      projectId: 7,
+      pipelineId: 50,
+      expectedRef: "main",
+      expectedSha: "a".repeat(40),
+    };
+    await expect(handlers.runGitLabProjectPipeline(run, "remote:a")).rejects.toThrow(/desktop/);
+    await expect(handlers.retryGitLabProjectPipeline(target, "remote:a")).rejects.toThrow(/desktop/);
+    await expect(handlers.cancelGitLabProjectPipeline(target, "remote:a")).rejects.toThrow(/desktop/);
+    expect(gitlab.runProjectPipeline).not.toHaveBeenCalled();
+    expect(gitlab.retryProjectPipeline).not.toHaveBeenCalled();
+    expect(gitlab.cancelProjectPipeline).not.toHaveBeenCalled();
   });
 
   test("list-remote-branches and create-pull-request refuse a workspace on another profile's connection", async () => {
@@ -437,13 +897,24 @@ describe("saveGitLabConnection — a caller-chosen id may not land on another pr
 });
 
 describe("gitlabCreatePullRequest — quick-fix promotion of a fork MR", () => {
+  const issueSource = {
+    connectionId: "gl-1",
+    projectId: 101,
+    projectPath: "acme/payments",
+    iid: 5,
+    origin: "https://gitlab.example.com/group",
+    accountFingerprint: "a".repeat(64),
+    accountIdentity: "id:27",
+    webUrl: "https://gitlab.example.com/group/acme/payments/-/issues/5",
+    title: "Retry payments",
+  };
   async function promote(result: Record<string, unknown>) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ws: Record<string, any> = {
       id: "qf",
       profileId: "p1",
       cwd: "/w",
-      quickfix: { connectionId: "gl-1", parentWorkspaceId: "parent" },
+      quickfix: { connectionId: "gl-1", parentWorkspaceId: "parent", gitlabIssueSource: issueSource },
       review: null,
     };
     const state = {
@@ -506,6 +977,8 @@ describe("gitlabCreatePullRequest — quick-fix promotion of a fork MR", () => {
     });
     expect(ws.review.sourceRepository).toMatchObject({ id: "9", fullName: "me/fork", sameAsTarget: false });
     expect(ws.name).toBe("group/upstream MR !5");
+    expect(ws.quickfix).toBeNull();
+    expect(ws.gitlabIssueSource).toEqual(issueSource);
   });
 
   test("a same-project MR keeps its own repository and has no source repository", async () => {

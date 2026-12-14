@@ -772,7 +772,11 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
           sourceRef: review.pullRequest?.sourceRefName,
           targetRef: liveSubject.targetRefName,
           expectedLocalBranches: [
-            managedReviewBranchAlias(review.pullRequest?.id ?? "", review.pullRequest?.sourceRefName || ""),
+            managedReviewBranchAlias(
+              review.pullRequest?.id ?? "",
+              review.pullRequest?.sourceRefName || "",
+              review.provider,
+            ),
             sourceBranch,
           ],
           sourceBaselineSha: review.sourceBaselineSha || null,
@@ -789,6 +793,7 @@ export function createReviewGitService(ctx: ReviewGitServiceCtx) {
               facts.branch,
               review.pullRequest?.id ?? "",
               review.pullRequest?.sourceRefName || "",
+              review.provider,
             ) ||
               facts.branch === sourceBranch);
         return {

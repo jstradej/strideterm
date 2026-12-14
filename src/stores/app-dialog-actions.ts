@@ -8,6 +8,7 @@ import {
 } from "../../electron/shared/github-work-item.js";
 import type { GitHubPullRequestLookup } from "../../electron/shared/github-pr-lookup.js";
 import type { GitHubIssue } from "../../electron/shared/github-issue.js";
+import { parseGitLabIssueReference, type GitLabIssue } from "../../electron/shared/gitlab-issues.js";
 import {
   gitHubDevelopmentPullRequestSchema,
   sameGitHubDevelopmentPullRequest,
@@ -1106,6 +1107,104 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openGitHubQuickFixWizard(item, workspaceOptions);
   }
 
+  function openGitLabIssueDevelopment(issue: GitLabIssue): void {
+    if (
+      ctx.getApi().isRemote ||
+      issue.provider !== "gitlab" ||
+      !Number.isSafeInteger(issue.projectId) ||
+      !issue.projectId ||
+      !Number.isSafeInteger(issue.iid) ||
+      !issue.iid
+    )
+      return;
+    const profileId = currentProfileId();
+    const currentConnection = () => {
+      const connections = ctx.payload.value?.gitlab?.connections as
+        | Array<{
+            id: string;
+            profileId?: string;
+            enabled?: boolean;
+            accessDenied?: boolean;
+            hostUrl?: string;
+            currentUserId?: string;
+            currentUserLogin?: string;
+          }>
+        | undefined;
+      const connection = connections?.find(
+        (item) =>
+          item.id === issue.connectionId &&
+          item.enabled !== false &&
+          item.accessDenied !== true &&
+          (item.profileId || "default") === profileId,
+      );
+      if (!connection?.hostUrl) return undefined;
+      if (parseGitLabIssueReference(issue.webUrl, connection.hostUrl, issue.project) !== issue.iid) return undefined;
+      return connection;
+    };
+    const connection = currentConnection();
+    if (!connection) return;
+    const linked = () => {
+      if (currentProfileId() !== profileId) return [];
+      const activeConnection = currentConnection();
+      if (!activeConnection) return [];
+      let origin: string;
+      try {
+        const base = new URL(activeConnection.hostUrl || "");
+        origin = `${base.origin}${base.pathname.replace(/\/+$/u, "")}`;
+      } catch {
+        return [];
+      }
+      const currentUserId = String(activeConnection.currentUserId || "").trim();
+      const currentUserLogin = String(activeConnection.currentUserLogin || "")
+        .trim()
+        .toLowerCase();
+      const accountIdentity = currentUserId
+        ? `id:${currentUserId}`
+        : currentUserLogin
+          ? `login:${currentUserLogin}`
+          : "";
+      if (!accountIdentity) return [];
+      return (ctx.payload.value?.appState?.workspaces || [])
+        .filter((workspace) => {
+          const source = workspace.gitlabIssueSource || workspace.quickfix?.gitlabIssueSource;
+          if (!source) return false;
+          return (
+            (workspace.profileId || "default") === profileId &&
+            source?.connectionId === issue.connectionId &&
+            source.projectId === issue.projectId &&
+            source.iid === issue.iid &&
+            source.projectPath === issue.project &&
+            source.origin === origin &&
+            source.accountIdentity === accountIdentity
+          );
+        })
+        .map(({ id, name }) => ({ id, name }));
+    };
+    const openLinkedWorkspace = async (workspaceId: string): Promise<void> => {
+      if (!linked().some(({ id }) => id === workspaceId))
+        throw new Error("This workspace is no longer linked to the issue.");
+      await ctx.activateWorkspace(workspaceId);
+      if (ctx.overlayProps.value.openLinkedWorkspace === openLinkedWorkspace) closeDialog();
+    };
+    const sourceIssue = JSON.parse(JSON.stringify(issue)) as GitLabIssue;
+    openDialog("QuickFixWizardDialog", {
+      provider: "gitlab",
+      connections: [connection],
+      gitLabIssue: sourceIssue,
+      getLinkedWorkspaces: linked,
+      openLinkedWorkspace,
+      onCancel: closeDialog,
+      onCreate: (result: unknown) => {
+        closeDialog();
+        if (result) {
+          ctx.adoptPayload(result as StatePayload);
+          ctx.activeViewId.value = null;
+          ctx.splitGroup.value = null;
+        }
+      },
+    });
+  }
+
   // --- Quick Fix wizard ---------------------------------------------------
 
   const openQuickFixWizard = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
@@ -1249,6 +1348,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       worktreeBranch: "",
       jiraMcpEnabled: false,
       githubMcpEnabled: false,
+      gitlabMcpEnabled: false,
     };
 
     openDialog("WorkspaceDialog", {
@@ -1267,6 +1367,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
             notes: draft.notes || "",
             jiraMcpEnabled: draft.jiraMcpEnabled === true,
             githubMcpEnabled: draft.githubMcpEnabled === true,
+            gitlabMcpEnabled: draft.gitlabMcpEnabled === true,
             isolated: draft.sandboxEnabled === true,
           };
 
@@ -1590,6 +1691,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openGitLabConnectionDialog,
     openGitLabQuickFixWizard,
     openGitHubIssueDevelopment,
+    openGitLabIssueDevelopment,
     openGitHubPullRequestDevelopment,
     openGitHubProjectDraftDevelopment,
     openQuickFixWizard,

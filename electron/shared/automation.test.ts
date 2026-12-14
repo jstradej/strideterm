@@ -129,8 +129,11 @@ describe("automation definition", () => {
       for (const role of ["author", "reviewer", "observer", "any"]) expect(parse(role)).toBe(true);
       expect(parse("owner")).toBe(false);
     });
-    it("catalogues pr-checks-passed for GitHub only", () => {
-      expect(AUTOMATION_EVENT_CATALOG.find((event) => event.kind === "pr-checks-passed")?.sources).toEqual(["github"]);
+    it("catalogues pr-checks-passed for GitHub and GitLab", () => {
+      expect(AUTOMATION_EVENT_CATALOG.find((event) => event.kind === "pr-checks-passed")?.sources).toEqual([
+        "github",
+        "gitlab",
+      ]);
     });
   });
 });

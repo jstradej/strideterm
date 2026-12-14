@@ -118,7 +118,7 @@ export function gitlabMergeLabel(detail: Loose | null | undefined): {
 export function gitlabFileFlags(detail: Loose | null | undefined, path: string): GitLabDiffFileFlags | null {
   const files = (detail?.diffFiles || []) as GitLabDiffFileFlags[];
   const normalized = String(path || "").replace(/^\/+/, "");
-  return files.find((f) => f.newPath === normalized || f.oldPath === normalized) || null;
+  return files.find((f) => f.newPath === normalized) || files.find((f) => f.oldPath === normalized) || null;
 }
 
 /** Why an inline comment cannot be started on this file; empty when it can. */

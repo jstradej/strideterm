@@ -10,7 +10,7 @@ export function writeReviewCheckpoint(key: string, value: ReviewCheckpoint): voi
 export function reviewCheckpointThreadStamp(thread: {
   status?: string;
   lineIsStale?: boolean;
-  comments?: Array<{ id?: number }>;
+  comments?: Array<{ id?: number | string }>;
 }): string {
   return JSON.stringify([thread.status, thread.lineIsStale, thread.comments?.map((comment) => comment.id)]);
 }
@@ -18,16 +18,16 @@ export function reviewCheckpointThreadStamp(thread: {
 const storedThreadStamp = z.tuple([
   z.string().nullable(),
   z.boolean().nullable(),
-  z.array(z.number().nullable()).nullable(),
+  z.array(z.union([z.number(), z.string()]).nullable()).nullable(),
 ]);
 
 export interface ReviewCheckpointThread {
-  id: number;
+  id: number | string;
   filePath?: string;
   status?: string;
   lineIsStale?: boolean;
   publishedDate?: string | null;
-  comments?: Array<{ id?: number; publishedDate?: string | null }>;
+  comments?: Array<{ id?: number | string; publishedDate?: string | null }>;
 }
 
 export interface ReviewCheckpointThreadChange {
@@ -38,9 +38,9 @@ export interface ReviewCheckpointThreadChange {
 export function compareReviewCheckpointThreads(
   checkpoint: ReviewCheckpoint,
   threads: ReviewCheckpointThread[],
-): Map<number, ReviewCheckpointThreadChange> {
+): Map<number | string, ReviewCheckpointThreadChange> {
   const prior = new Map(checkpoint.threads.map((thread) => [thread.id, thread.stamp]));
-  const changes = new Map<number, ReviewCheckpointThreadChange>();
+  const changes = new Map<number | string, ReviewCheckpointThreadChange>();
   // A file marked on its own keeps the time it was marked; marking another file later must not move it.
   const fileSavedAt = new Map<string, number>();
   for (const file of checkpoint.files) {
@@ -72,9 +72,10 @@ export function compareReviewCheckpointThreads(
     const newReplyIds = new Set<number>();
     let repliesChanged = false;
     for (const comment of thread.comments ?? []) {
-      if (comment.id === undefined || comment.id === thread.id || oldIds.has(comment.id)) continue;
+      if (comment.id === undefined || String(comment.id) === String(thread.id) || oldIds.has(comment.id)) continue;
       repliesChanged = true;
-      if (isLater(comment.publishedDate)) newReplyIds.add(comment.id);
+      const replyId = typeof comment.id === "number" ? comment.id : Number(comment.id);
+      if (Number.isSafeInteger(replyId) && replyId > 0 && isLater(comment.publishedDate)) newReplyIds.add(replyId);
     }
     const kind =
       status === "active" && thread.status === "resolved"
@@ -120,7 +121,9 @@ export const reviewCheckpointSchema = z.object({
       }),
     )
     .max(500),
-  threads: z.array(z.object({ id: z.number(), stamp: z.string().max(4096) })).max(1000),
+  threads: z
+    .array(z.object({ id: z.union([z.number(), z.string().min(1).max(500)]), stamp: z.string().max(4096) }))
+    .max(1000),
 });
 export type ReviewCheckpoint = z.infer<typeof reviewCheckpointSchema>;
 
@@ -162,7 +165,7 @@ export function readReviewCheckpoint(storage: Storage, key: string, legacyKey?: 
 }
 
 export function makeReviewCheckpoint(
-  revision: { headSha: string; baseSha: string },
+  revision: { headSha: string; baseSha: string; mergeBaseSha?: string },
   files: ReviewCheckpointFile[],
   threads: ReviewCheckpoint["threads"],
 ) {
@@ -174,7 +177,7 @@ export function markReviewCheckpointFile(
   previous: ReviewCheckpoint | undefined,
   current: ReviewCheckpoint,
   path: string,
-  threadIds: ReadonlySet<number>,
+  threadIds: ReadonlySet<number | string>,
   historyVerified = false,
   now = Date.now(),
 ): ReviewCheckpoint | undefined {

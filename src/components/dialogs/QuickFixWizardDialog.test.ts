@@ -73,6 +73,62 @@ describe("QuickFixWizardDialog — GitLab", () => {
     expect(onCreate).toHaveBeenCalledWith({ ok: true });
   });
 
+  test("issue start pins its connection and project, derives the branch name, and carries the issue identity", async () => {
+    const api = gitlabApi();
+    const issue = {
+      provider: "gitlab",
+      connectionId: "gl-1",
+      projectId: 4242,
+      project: "acme/platform/web",
+      id: 7007,
+      iid: 7,
+      title: "Retry failed payments safely",
+      description: "",
+      state: "opened",
+      webUrl: "https://gitlab.example.com/acme/platform/web/-/issues/7",
+      createdAt: "2026-03-17T10:00:00Z",
+      updatedAt: "2026-03-17T10:05:00Z",
+      assignees: [],
+      labels: [],
+      confidential: false,
+      permissions: {
+        edit: true,
+        comment: true,
+        internalNote: true,
+        assign: true,
+        label: true,
+        close: true,
+        reopen: true,
+      },
+    };
+    const onCreate = vi.fn();
+    const wrapper = mountWizard({ provider: "gitlab", connections: [connection], gitLabIssue: issue, onCreate }, api);
+    await flushPromises();
+
+    expect(api.gitlabQuickFixListRepos).toHaveBeenCalledWith({ connectionId: "gl-1" });
+    expect(api.gitlabQuickFixListBranches).toHaveBeenCalledWith({ connectionId: "gl-1", projectId: "4242" });
+    expect(wrapper.text()).toContain("GitLab issue acme/platform/web#7");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Create workspace")!
+      .trigger("click");
+    await flushPromises();
+    expect(api.gitlabQuickFixCreate).toHaveBeenCalledWith({
+      connectionId: "gl-1",
+      projectId: "4242",
+      projectPath: "acme/platform/web",
+      remoteUrl: "https://gitlab.example.com/acme/platform/web.git",
+      baseBranch: "develop",
+      newBranchName: "fix/issue-7-retry-failed-payments-safely",
+      gitLabIssueRef: {
+        connectionId: "gl-1",
+        projectId: 4242,
+        iid: 7,
+        expectedUpdatedAt: "2026-03-17T10:05:00Z",
+      },
+    });
+  });
+
   test("an empty project starts its first commit on the default branch, with no base to pick", async () => {
     const api = { ...gitlabApi(), gitlabQuickFixListBranches: vi.fn().mockResolvedValue({ branches: [] }) };
     const wrapper = mountWizard({ provider: "gitlab", connections: [connection] }, api);

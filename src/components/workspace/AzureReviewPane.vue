@@ -488,7 +488,7 @@
                       v-if="currentCheckpoint"
                       type="button"
                       class="button button--ghost button--small"
-                      title="Saved only in this app; GitHub's Viewed state is not changed."
+                      :title="`Saved only in this app; ${providerLabel} review state is not changed.`"
                       @click="saveReviewCheckpoint"
                     >
                       Mark revision reviewed locally
@@ -497,7 +497,7 @@
                       v-if="selectedCheckpointFile"
                       type="button"
                       class="button button--ghost button--small"
-                      title="Saved only in this app; GitHub's Viewed state is not changed."
+                      :title="`Saved only in this app; ${providerLabel} review state is not changed.`"
                       @click="saveSelectedCheckpointFile"
                     >
                       Mark selected file reviewed locally
@@ -528,7 +528,7 @@
                       </template>
                     </p>
                     <p v-else-if="savedCheckpoint && !currentCheckpoint" class="git-card__hint">
-                      The current GitHub file list could not be verified against the revision you marked reviewed.
+                      {{ checkpointUnavailableMessage }}
                     </p>
                     <p
                       v-if="checkpointComparison && showCheckpointChanges && checkpointHistoryHint"
@@ -538,10 +538,14 @@
                       {{ checkpointHistoryHint }}
                     </p>
                     <p
-                      v-if="checkpointComparison && showCheckpointChanges && detail?.githubThreadsPartial"
+                      v-if="
+                        checkpointComparison &&
+                        showCheckpointChanges &&
+                        (detail?.githubThreadsPartial || detail?.threadsPartial)
+                      "
                       class="git-card__hint"
                     >
-                      The thread list is incomplete. All files are visible.
+                      The discussion list is incomplete. All files are visible.
                     </p>
                   </section>
                   <p v-if="isGitHub && detail?.githubFileListPartial" class="git-card__hint" role="status">
@@ -951,13 +955,21 @@ import {
   type ReviewCheckpointThread,
 } from "../../lib/github-review-checkpoint.js";
 import {
+  gitLabCheckpointFiles,
+  gitLabReviewCheckpointStorageKey,
+  gitLabReviewFileFingerprint,
+} from "../../lib/gitlab-review-checkpoint.js";
+import {
   gitHubReviewHistorySchema,
   type GitHubReviewHistoryResult,
 } from "../../../electron/shared/github-review-history.js";
+import {
+  gitLabReviewHistorySchema,
+  type GitLabReviewHistoryResult,
+} from "../../../electron/shared/gitlab-review-history.js";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
 import GitLabPublishPanel from "./azure/GitLabPublishPanel.vue";
 import { gitlabRecoverableReview, type GitLabPublishOperationView } from "./azure/gitlabReview.js";
-import { GITLAB_ANCHOR_SUPPORTS_RANGE } from "../../../electron/shared/review-draft-anchor.js";
 import { reviewProviderInfo, type ReviewProviderId } from "../../../electron/shared/review-providers.js";
 import {
   gitlabFileBadges,
@@ -1009,6 +1021,7 @@ const prNounShort = computed(() => providerInfo.value?.prNounShort ?? "change");
 const prIdPrefix = computed(() => providerInfo.value?.prIdPrefix ?? "#");
 
 const isGitHub = computed(() => reviewProvider.value === "github");
+const isGitLab = computed(() => reviewProvider.value === "gitlab");
 const githubReviewAccount = computed(() => {
   if (!isGitHub.value) return undefined;
   const connectionId = workspace.value?.review?.connectionId;
@@ -1027,6 +1040,23 @@ const githubReviewAccount = computed(() => {
       }>
     | undefined;
   return accounts?.find(({ id }) => id === connectionId);
+});
+const gitlabReviewConnection = computed(() => {
+  if (!isGitLab.value) return undefined;
+  const connectionId = workspace.value?.review?.connectionId;
+  const connections = appStore.payload?.gitlab?.connections as
+    | Array<{
+        id: string;
+        profileId?: string;
+        hostUrl?: string;
+        apiBaseUrl?: string;
+        currentUserId?: string;
+      }>
+    | undefined;
+  return connections?.find(
+    ({ id, profileId }) =>
+      id === connectionId && (profileId || "default") === (workspace.value?.profileId || "default"),
+  );
 });
 const githubReviewScope = computed(() => {
   if (!isGitHub.value) return "";
@@ -1656,13 +1686,23 @@ type ReviewThread = {
 };
 
 const checkpointKey = computed(() => {
-  if (!isGitHub.value) return undefined;
-  return reviewCheckpointStorageKey(
-    prKey.value,
-    String(detail.value?.connectionId || ""),
-    String(workspace.value?.profileId || "default"),
-    detail.value?.githubDiffRevision,
-  );
+  const connectionId = String(detail.value?.connectionId || workspace.value?.review?.connectionId || "");
+  const profileId = String(workspace.value?.profileId || "default");
+  if (isGitHub.value) {
+    return reviewCheckpointStorageKey(prKey.value, connectionId, profileId, detail.value?.githubDiffRevision);
+  }
+  if (isGitLab.value) {
+    const connection = gitlabReviewConnection.value;
+    return gitLabReviewCheckpointStorageKey(
+      prKey.value,
+      connectionId,
+      profileId,
+      connection?.apiBaseUrl || connection?.hostUrl || "",
+      String(connection?.currentUserId || ""),
+      detail.value?.projectId,
+    );
+  }
+  return undefined;
 });
 const legacyCheckpointKey = computed(() =>
   reviewCheckpointStorageKey(
@@ -1706,19 +1746,100 @@ const checkpointThreads = computed(() =>
   (allThreads.value as ReviewThread[])
     .filter((thread) => thread.filePath)
     .map((thread) => ({
-      id: thread.id,
+      id: checkpointThreadId(thread.id),
       path: normalizeReviewPath(thread.filePath),
       active: thread.status !== "resolved" || Boolean(draftsByThread(thread)?.length),
       stamp: reviewCheckpointThreadStamp(thread),
     })),
 );
+function checkpointThreadId(id: number | string): number | string {
+  if (isGitLab.value) return String(id);
+  return Number(id);
+}
+
+const gitlabFingerprintInput = computed(() => {
+  if (!isGitLab.value || !checkpointKey.value) return "";
+  return JSON.stringify([
+    detail.value?.diffRefs,
+    detail.value?.diffPartial,
+    gitlabReviewConnection.value?.apiBaseUrl || gitlabReviewConnection.value?.hostUrl,
+    gitlabReviewConnection.value?.currentUserId,
+    (detail.value?.changedFiles || []).map((file: Record<string, unknown>) => [
+      file.path,
+      file.oldPath,
+      file.changeType,
+      file.additions,
+      file.deletions,
+      file.oldMode,
+      file.newMode,
+      file.patch,
+      file.reviewFileFingerprint,
+      file.collapsed,
+      file.tooLarge,
+      file.binary,
+    ]),
+  ]);
+});
+const gitlabFingerprints = ref<{ key: string; values: Map<string, string> }>();
+watch(
+  gitlabFingerprintInput,
+  async (input, _previous, onCleanup) => {
+    if (!input) return;
+    let active = true;
+    onCleanup(() => (active = false));
+    try {
+      const files = (detail.value?.changedFiles || []) as Array<Record<string, unknown>>;
+      const entries = await Promise.all(
+        files.map(async (file) => {
+          const path = normalizeReviewPath(String(file.path || ""));
+          const fingerprint = await gitLabReviewFileFingerprint(file);
+          return fingerprint ? ([path, fingerprint] as const) : undefined;
+        }),
+      );
+      if (active) {
+        gitlabFingerprints.value = {
+          key: input,
+          values: new Map(entries.filter((entry): entry is readonly [string, string] => !!entry)),
+        };
+      }
+    } catch {
+      if (active) gitlabFingerprints.value = { key: input, values: new Map() };
+    }
+  },
+  { immediate: true },
+);
 
 const currentCheckpoint = computed(() => {
-  if (!checkpointKey.value || detail.value?.githubCheckpointComplete !== true) return undefined;
+  if (!checkpointKey.value) return undefined;
+  if (isGitHub.value) {
+    if (detail.value?.githubCheckpointComplete !== true) return undefined;
+    return makeReviewCheckpoint(
+      detail.value.githubDiffRevision,
+      detail.value.changedFiles as ReviewCheckpointFile[],
+      checkpointThreads.value.map(({ id, stamp }) => ({ id, stamp })),
+    );
+  }
+  const refs = detail.value?.diffRefs;
+  if (
+    !isGitLab.value ||
+    detail.value?.diffPartial === true ||
+    !refs?.headSha ||
+    !refs.startSha ||
+    !/^[a-f0-9]{40}$/i.test(refs.headSha) ||
+    !/^[a-f0-9]{40}$/i.test(refs.startSha) ||
+    gitlabFingerprints.value?.key !== gitlabFingerprintInput.value
+  ) {
+    return undefined;
+  }
+  const files = (detail.value?.changedFiles || []) as Array<Record<string, unknown>>;
+  const checkpointFiles = gitLabCheckpointFiles(files, gitlabFingerprints.value.values);
+  if (!checkpointFiles.length || checkpointFiles.some((file) => !file.path)) return undefined;
   return makeReviewCheckpoint(
-    detail.value.githubDiffRevision,
-    detail.value.changedFiles as ReviewCheckpointFile[],
-    checkpointThreads.value.map(({ id, stamp }) => ({ id, stamp })),
+    { headSha: refs.headSha, baseSha: refs.startSha, mergeBaseSha: refs.baseSha },
+    checkpointFiles,
+    checkpointThreads.value
+      .filter(({ id }) => (typeof id === "string" ? !!id : Number.isSafeInteger(id) && id > 0))
+      .map(({ id, stamp }) => ({ id, stamp })),
   );
 });
 
@@ -1755,6 +1876,21 @@ const checkpointHistoryRequest = computed(() => {
   const saved = savedCheckpoint.value;
   const current = currentCheckpoint.value;
   if (!saved || !current || saved.headSha === current.headSha || saved.baseSha !== current.baseSha) return undefined;
+  if (isGitLab.value) {
+    const connection = gitlabReviewConnection.value;
+    const request = gitLabReviewHistorySchema.safeParse({
+      prKey: prKey.value,
+      connectionId: workspace.value?.review?.connectionId,
+      profileId: workspace.value?.profileId || "default",
+      projectId: detail.value?.projectId,
+      headSha: current.headSha,
+      baseSha: current.baseSha,
+      previousHeadSha: saved.headSha,
+      previousBaseSha: saved.baseSha,
+      previousMergeBaseSha: saved.mergeBaseSha,
+    });
+    return connection && request.success ? request.data : undefined;
+  }
   const revision = detail.value?.githubDiffRevision;
   const parsed = gitHubReviewHistorySchema.safeParse({
     prKey: prKey.value,
@@ -1770,26 +1906,37 @@ const checkpointHistoryKey = computed(() => {
   const request = checkpointHistoryRequest.value;
   return request && JSON.stringify([checkpointKey.value, request]);
 });
-const checkpointHistory = ref<{ key: string } & (GitHubReviewHistoryResult | { state: "checking" })>();
+const checkpointHistory = ref<
+  { key: string } & (GitHubReviewHistoryResult | GitLabReviewHistoryResult | { state: "checking" })
+>();
 watch([checkpointHistoryKey, showCheckpointChanges], async ([key, show], _previous, onCleanup) => {
   const api = appStore.getApi();
   const request = checkpointHistoryRequest.value;
   if (!key || !show || !request) return;
   if (checkpointHistory.value?.key === key && !["checking", "unavailable"].includes(checkpointHistory.value.state))
     return;
-  if (!api?.getGitHubReviewHistory) {
+  if (!api || (isGitLab.value && !api.getGitLabReviewHistory) || (!isGitLab.value && !api.getGitHubReviewHistory)) {
     checkpointHistory.value = { key, state: "unavailable" };
     return;
   }
   const controller = new AbortController();
-  const requestId = api.cancelGitHubCheckDetail ? crypto.randomUUID() : undefined;
+  let requestId: string | undefined;
+  if (!isGitLab.value && api.cancelGitHubCheckDetail) requestId = crypto.randomUUID();
   onCleanup(() => {
     controller.abort();
     if (requestId) void api.cancelGitHubCheckDetail?.(requestId).catch(() => undefined);
   });
   checkpointHistory.value = { key, state: "checking" };
   try {
-    const result = await api.getGitHubReviewHistory({ ...request, ...(requestId && { requestId }) }, controller.signal);
+    let result: GitHubReviewHistoryResult | GitLabReviewHistoryResult;
+    if (isGitLab.value) {
+      result = await api.getGitLabReviewHistory!(gitLabReviewHistorySchema.parse(request), controller.signal);
+    } else {
+      result = await api.getGitHubReviewHistory!(
+        { ...gitHubReviewHistorySchema.parse(request), ...(requestId && { requestId }) },
+        controller.signal,
+      );
+    }
     if (!controller.signal.aborted) checkpointHistory.value = { key, ...result };
   } catch {
     if (!controller.signal.aborted) checkpointHistory.value = { key, state: "unavailable" };
@@ -1799,6 +1946,18 @@ const checkpointHistoryState = computed(() => {
   const saved = savedCheckpoint.value;
   const current = currentCheckpoint.value;
   if (!saved || !current) return "unavailable";
+  if (isGitLab.value) {
+    if (saved.baseSha !== current.baseSha) return "base-changed";
+    if (saved.headSha === current.headSha) {
+      return !saved.mergeBaseSha || saved.mergeBaseSha === current.mergeBaseSha ? "verified" : "merge-base-changed";
+    }
+    const history = checkpointHistory.value;
+    if (!history || history.key !== checkpointHistoryKey.value) return "unavailable";
+    if (history.state === "verified" && saved.mergeBaseSha && history.mergeBaseSha !== saved.mergeBaseSha) {
+      return "merge-base-changed";
+    }
+    return history.state;
+  }
   if (saved.baseSha !== current.baseSha) return "base-changed";
   if (saved.mergeBaseSha && current.mergeBaseSha && saved.mergeBaseSha !== current.mergeBaseSha) {
     return "merge-base-changed";
@@ -1814,14 +1973,24 @@ const checkpointHistoryState = computed(() => {
 const checkpointHistoryHint = computed(
   () =>
     ({
-      checking: "Verifying GitHub revision history…",
+      checking: checkpointHistoryCheckingText(),
       rewritten: "The current revision does not build on the one you marked reviewed. All files are visible.",
       "merge-base-changed": "The merge base changed since my review. All files are visible.",
       "base-changed": "The base revision changed since my review. All files are visible.",
-      unavailable: "GitHub revision history could not be verified. All files are visible.",
+      unavailable: checkpointHistoryUnavailableText(),
       verified: "",
     })[checkpointHistoryState.value],
 );
+
+function checkpointHistoryCheckingText(): string {
+  if (isGitLab.value) return "Verifying GitLab revision history…";
+  return "Verifying GitHub revision history…";
+}
+
+function checkpointHistoryUnavailableText(): string {
+  if (isGitLab.value) return "GitLab revision continuity could not be verified. All files are visible.";
+  return "GitHub revision history could not be verified. All files are visible.";
+}
 
 const checkpointThreadChanges = computed(() => {
   if (!savedCheckpoint.value || !checkpointKey.value) return undefined;
@@ -1851,7 +2020,7 @@ const checkpointComparison = computed(() => {
   for (const file of (detail.value?.changedFiles ?? []) as ReviewCheckpointFile[]) {
     if (file.previousPath && attention.has(file.previousPath)) attention.add(file.path);
   }
-  if (detail.value?.githubThreadsPartial === true) {
+  if (detail.value?.githubThreadsPartial === true || (isGitLab.value && detail.value?.threadsPartial === true)) {
     for (const file of currentCheckpoint.value.files) attention.add(file.path);
   }
   return compareReviewCheckpoint(
@@ -1860,6 +2029,17 @@ const checkpointComparison = computed(() => {
     attention,
     checkpointHistoryState.value === "verified",
   );
+});
+
+const checkpointUnavailableMessage = computed(() => {
+  if (!isGitLab.value) {
+    return "The current GitHub file list could not be verified against the revision you marked reviewed.";
+  }
+  if (detail.value?.diffPartial === true) return "GitLab returned an incomplete diff. All files remain visible.";
+  if (!detail.value?.diffRefs?.headSha || !detail.value?.diffRefs?.startSha) {
+    return "GitLab has not prepared revision refs for this merge request. All files remain visible.";
+  }
+  return "GitLab did not return a complete file diff for this revision. All files remain visible.";
 });
 
 const visibleReviewTreeFiles = computed(() => {
@@ -2088,10 +2268,15 @@ function editReviewDraft(commentKey: string, draft: ReviewBridgeDraft | null, ti
 
 // Inline comments: Azure anchors on either side; GitHub has no native inline drafts here; GitLab needs the diff refs
 // of the newest version and a file GitLab actually shows (not too large / collapsed).
-const gitlabRangeSupported = GITLAB_ANCHOR_SUPPORTS_RANGE;
+const gitlabRangeSupported = computed(() => detail.value?.inlineRangeSupported === true);
+const gitlabDiffRefs = computed(() => (gitlabTools.value ? detail.value?.diffRefs : null));
 const selectedReviewPath = computed(() => normalizeReviewPath(reviewUi.value?.reviewSelectedFile));
 const selectedInlineBlockReason = computed(() =>
-  gitlabTools.value ? gitlabInlineBlockReason(detail.value, selectedReviewPath.value) : "",
+  gitlabTools.value
+    ? reviewCommitFilter.value
+      ? "Switch to the full merge request diff to add an inline comment."
+      : gitlabInlineBlockReason(detail.value, selectedReviewPath.value)
+    : "",
 );
 const selectedFileBadges = computed(() =>
   gitlabTools.value ? gitlabFileBadges(gitlabFileFlags(detail.value, selectedReviewPath.value)) : [],
@@ -2128,13 +2313,9 @@ function createInlineReviewDraft(location: { line: number; side: "old" | "new"; 
     return;
   }
   const targetPrKey = prKey.value;
-  // Only GitHub drafts are anchored to a pinned diff revision.
   let revision = null as NonNullable<typeof detail.value>["githubDiffRevision"] | null;
   if (isGitHub.value) revision = detail.value?.githubDiffRevision;
   let filePath = normalizeReviewPath(reviewUi.value?.reviewSelectedFile);
-  let quoted = "";
-  let rangeStart = 0;
-  let rangeNote = "";
   if (isGitHub.value) {
     if (draftToReanchor.value && !revision) {
       // Move mode must never stay armed while clicks do nothing.
@@ -2155,26 +2336,14 @@ function createInlineReviewDraft(location: { line: number; side: "old" | "new"; 
       return;
     const content = location.side === "old" ? payload.leftContent : payload.rightContent;
     if (typeof content !== "string" || location.line > content.split(/\r?\n/).length) return;
-    // GitLab cannot take a line range yet (GITLAB_ANCHOR_SUPPORTS_RANGE): a selection is posted on its last line and the
-    // range is quoted in the text, and the dialog says so before the user writes it.
-    rangeStart =
-      gitlabTools.value &&
-      !gitlabRangeSupported &&
-      Number.isInteger(location.startLine) &&
-      location.startLine! < location.line
-        ? location.startLine!
-        : 0;
-    quoted = rangeStart
-      ? content
-          .split(/\r?\n/)
-          .slice(rangeStart - 1, location.line)
-          .map((text: string) => `> ${text}`)
-          .join("\n")
-      : "";
-    rangeNote = rangeStart
-      ? ` GitLab posts this on line ${location.line} and quotes lines ${rangeStart}–${location.line} in the text.`
-      : "";
   }
+  const expectedGitLabDiffRefs = gitlabDiffRefs.value;
+  const gitlabFile = expectedGitLabDiffRefs ? gitlabFileFlags(detail.value, filePath) : null;
+  const multiLine = location.startLine != null && location.startLine < location.line;
+  const useRangeFallback = Boolean(expectedGitLabDiffRefs && multiLine && !gitlabRangeSupported.value);
+  const rangeNote = useRangeFallback
+    ? ` GitLab posts this on line ${location.line} and quotes lines ${location.startLine}–${location.line} in the text.`
+    : "";
   if (revision && draftToReanchor.value) {
     void moveGitHubDraftAnchor(filePath, location, revision);
     return;
@@ -2189,12 +2358,23 @@ function createInlineReviewDraft(location: { line: number; side: "old" | "new"; 
       const result = await notifications.runWithToast("Create draft failed", () =>
         appStore.createReviewBridgeDraftComment({
           prKey: targetPrKey,
-          body: quoted ? `${quoted}\n\n${body}` : body,
+          body,
           filePath,
           lineNumber: location.line,
           lineSide: location.side,
           authorAgent: "human",
           autoQueue: !revision,
+          ...(expectedGitLabDiffRefs && {
+            expectedGitLabDiffRefs,
+            anchor: {
+              oldPath: gitlabFile?.oldPath || filePath,
+              newPath: gitlabFile?.newPath || filePath,
+              ...(location.side === "old"
+                ? { side: "left" as const, oldLine: location.line }
+                : { side: "right" as const, newLine: location.line }),
+              ...(multiLine && { lineRange: { startLine: location.startLine!, endLine: location.line } }),
+            },
+          }),
           ...(revision && {
             expectedGitHubRevision: { headSha: revision.headSha, baseSha: revision.baseSha },
             ...(identity && { expectedGitHubIdentity: identity }),
@@ -2210,7 +2390,7 @@ function createInlineReviewDraft(location: { line: number; side: "old" | "new"; 
   };
   const canSuggest = !!revision && location.side === "new";
   const lineText =
-    location.startLine && !rangeStart ? `lines ${location.startLine}–${location.line}` : `line ${location.line}`;
+    multiLine && !useRangeFallback ? `lines ${location.startLine}–${location.line}` : `line ${location.line}`;
   appStore.openDialog("TextAreaDialog", {
     eyebrow: "Review Bridge",
     title: "Add draft comment",
@@ -2798,9 +2978,17 @@ const diffLoader = useMonacoDiffLoader((filePath: string) => {
   if (reviewDiffMode.value === "commit") {
     return api.fileCommitDiff({ rootPath, relativePath: filePath, hash: reviewCommitFilter.value });
   }
-  const baseRef = String(pullRequest.value.targetCommitId || "");
-  const targetRef = String(pullRequest.value.sourceCommitId || "");
-  return api.fileGitDiff({ rootPath, relativePath: filePath, source: "range", baseRef, targetRef });
+  const baseRef = String(gitlabDiffRefs.value?.baseSha || pullRequest.value.targetCommitId || "");
+  const targetRef = String(gitlabDiffRefs.value?.headSha || pullRequest.value.sourceCommitId || "");
+  const file = gitlabTools.value ? gitlabFileFlags(detail.value, filePath) : null;
+  return api.fileGitDiff({
+    rootPath,
+    relativePath: file?.newPath || filePath,
+    source: "range",
+    baseRef,
+    targetRef,
+    ...(file?.oldPath && file.oldPath !== file.newPath && { basePath: file.oldPath }),
+  });
 });
 const monacoDiffPayload = diffLoader.payload;
 const monacoDiffLoading = diffLoader.loading;
@@ -2886,6 +3074,17 @@ function loadMonacoReviewDiff(filePath: string) {
   }
   void diffLoader.load(filePath);
 }
+
+watch(
+  () => [gitlabDiffRefs.value?.baseSha, gitlabDiffRefs.value?.startSha, gitlabDiffRefs.value?.headSha].join(":"),
+  () => {
+    if (gitlabTools.value && !reviewCommitFilter.value && selectedReviewPath.value) {
+      reviewCommentTarget.value = null;
+      loadMonacoReviewDiff(selectedReviewPath.value);
+    }
+  },
+  { flush: "sync" },
+);
 
 const gitHubDiffPreferencesKey = "strideterm-github-review-diff-v1";
 function loadGitHubDiffPreferences() {

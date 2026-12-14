@@ -43,7 +43,7 @@ test.describe("Desktop settings", () => {
     const groups = {
       Preferences: ["Appearance", "Terminal", "Git", "Tab templates", "Notifications"],
       Agents: ["Isolation", "Agent hooks", "Automations"],
-      Integrations: ["Jira", "Telegram"],
+      Integrations: ["Jira", "GitHub", "GitLab", "Azure DevOps", "Telegram"],
       "Access & security": ["SSH", "Remote access", "Credentials"],
       Application: ["Diagnostics", "About"],
     };
@@ -90,6 +90,24 @@ test.describe("Desktop settings", () => {
     }
     await page.keyboard.press("Escape");
     await expect(page.getByRole("region", { name: "Settings" })).toHaveCount(0);
+    assertNoRendererErrors(launched!);
+  });
+
+  test("opens provider connections and returns to the selected settings page", async () => {
+    const { page } = launched!;
+    await openSettings(page);
+    for (const name of ["GitHub", "GitLab", "Azure DevOps"]) {
+      await openSection(page, name);
+      const add = page.getByRole("main").getByRole("button", { name: "Add connection" });
+      await add.click();
+      const dialog = page.locator(".dialog").filter({ hasText: "Use this connection" });
+      await expect(dialog.locator(".eyebrow")).toContainText(name);
+      await page.locator(".overlay:visible").click({ position: { x: 4, y: 4 } });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(add).toBeVisible();
+      await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
+    }
     assertNoRendererErrors(launched!);
   });
 

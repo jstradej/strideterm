@@ -3528,6 +3528,20 @@ describe("GitManager", () => {
         review: { pullRequest: { id: 12, sourceRefName: "refs/heads/feature/foo" } },
       };
 
+      test.each(["mr-12-feature-foo", "feature/foo"])(
+        "the generic push routes leave a GitLab MR's branch %s to the review engine",
+        async (branch) => {
+          const { mgr, calls } = makeReviewMgr({ branch, upstream: "origin/merge-requests/12/head" });
+          const workspace = { ...reviewWorkspace, review: { ...reviewWorkspace.review, provider: "gitlab" } };
+          expect(await mgr.push(workspace)).toMatchObject({
+            ok: false,
+            summary: expect.stringContaining("Review tab"),
+          });
+          expect(await mgr.forcePushWithLease(workspace)).toMatchObject({ ok: false });
+          expect(calls).toEqual([]);
+        },
+      );
+
       test("push maps the pr-N local branch to the PR source branch via refspec", async () => {
         const { mgr, calls } = makeReviewMgr({ branch: "pr-12-feature-foo", upstream: "origin/feature/foo" });
         const result = await mgr.push(reviewWorkspace);

@@ -506,6 +506,76 @@ function normalizeGitHubWorkItems(value: unknown): WorkspaceState["githubWorkIte
   return items.size ? [...items.values()] : undefined;
 }
 
+function normalizeGitLabIssueSource(value: unknown): WorkspaceState["gitlabIssueSource"] {
+  if (!value || typeof value !== "object") return undefined;
+  const source = value as Record<string, unknown>;
+  const connectionId = typeof source.connectionId === "string" ? source.connectionId.trim() : "";
+  const projectPath = typeof source.projectPath === "string" ? source.projectPath.trim() : "";
+  const projectPathParts = projectPath.split("/");
+  const origin = typeof source.origin === "string" ? source.origin.trim().replace(/\/+$/u, "") : "";
+  const webUrl = typeof source.webUrl === "string" ? source.webUrl.trim() : "";
+  const title = typeof source.title === "string" ? source.title.trim() : "";
+  const projectId = source.projectId;
+  const iid = source.iid;
+  const accountFingerprint = typeof source.accountFingerprint === "string" ? source.accountFingerprint.trim() : "";
+  const accountIdentity = typeof source.accountIdentity === "string" ? source.accountIdentity.trim() : "";
+  if (
+    !connectionId ||
+    connectionId.length > 200 ||
+    !Number.isSafeInteger(projectId) ||
+    Number(projectId) < 1 ||
+    projectPathParts.length > 50 ||
+    projectPathParts.some((part) => !/^[\w.-]{1,200}$/u.test(part)) ||
+    projectPath.length > 500 ||
+    !Number.isSafeInteger(iid) ||
+    Number(iid) < 1 ||
+    !/^[a-f0-9]{64}$/iu.test(accountFingerprint) ||
+    !/^(?:id:[^\s:]{1,200}|login:[^\s:]{1,200})$/iu.test(accountIdentity) ||
+    !title ||
+    title.length > 1000
+  )
+    return undefined;
+  try {
+    const instance = new URL(origin);
+    const issue = new URL(webUrl);
+    const prefix = instance.pathname.replace(/\/+$/u, "");
+    if (
+      !["http:", "https:"].includes(instance.protocol) ||
+      instance.username ||
+      instance.password ||
+      instance.search ||
+      instance.hash ||
+      !["http:", "https:"].includes(issue.protocol) ||
+      issue.origin !== instance.origin ||
+      issue.username ||
+      issue.password ||
+      issue.search ||
+      issue.hash ||
+      (prefix && !issue.pathname.startsWith(`${prefix}/`)) ||
+      ![
+        `${prefix}/${projectPath}/-/issues/${iid}`,
+        `${prefix}/${projectPath}/-/issues/${iid}/`,
+        `${prefix}/${projectPath}/-/work_items/${iid}`,
+        `${prefix}/${projectPath}/-/work_items/${iid}/`,
+      ].includes(decodeURIComponent(issue.pathname))
+    )
+      return undefined;
+  } catch {
+    return undefined;
+  }
+  return {
+    connectionId,
+    projectId: Number(projectId),
+    projectPath,
+    iid: Number(iid),
+    origin,
+    accountFingerprint,
+    accountIdentity,
+    webUrl,
+    title,
+  };
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
   const isDockerWorkspace = (workspace.id || "") === "docker" || workspace.kind === "docker";
@@ -582,6 +652,9 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
 
   const workItems = normalizeWorkItems(workspace.workItems);
   const githubWorkItems = normalizeGitHubWorkItems(workspace.githubWorkItems);
+  const gitlabIssueSource = normalizeGitLabIssueSource(
+    workspace.gitlabIssueSource || workspace.quickfix?.gitlabIssueSource,
+  );
   const githubPullRequestLinks = new Map<string, NonNullable<WorkspaceState["githubPullRequestLinks"]>[number]>();
   for (const entry of Array.isArray(workspace.githubPullRequestLinks) ? workspace.githubPullRequestLinks : []) {
     const parsed = gitHubWorkspacePullRequestSchema.safeParse(entry);
@@ -697,6 +770,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
             : null,
         }
       : null,
+    ...(gitlabIssueSource ? { gitlabIssueSource } : {}),
     quickfix: workspace.quickfix
       ? {
           connectionId: workspace.quickfix.connectionId || "",
@@ -716,6 +790,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
           githubPullRequestSource: gitHubDevelopmentPullRequestSchema.safeParse(
             workspace.quickfix.githubPullRequestSource,
           ).data,
+          gitlabIssueSource: normalizeGitLabIssueSource(workspace.quickfix.gitlabIssueSource),
         }
       : null,
     starred: Boolean(workspace.starred),
@@ -745,6 +820,7 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
           ),
     jiraMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.jiraMcpEnabled === true,
     githubMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.githubMcpEnabled === true,
+    gitlabMcpEnabled: !isJiraBoardWorkspace && !isGroupWorkspace && workspace.gitlabMcpEnabled === true,
     jiraMcpCommentDrafts:
       !isJiraBoardWorkspace && !isGroupWorkspace && Array.isArray(workspace.jiraMcpCommentDrafts)
         ? workspace.jiraMcpCommentDrafts.slice(-100)

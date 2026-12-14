@@ -527,6 +527,26 @@ describe("file-manager git integration", () => {
     expect(refs.commits[0].subject).toMatch(/initial/);
   });
 
+  test("a renamed path can read a different original path from the base revision", async () => {
+    const diff = await computeFileDiff(repo, "code.js", {
+      source: "range",
+      basePath: "src/index.js",
+      baseRef: initialCommit,
+      targetRef: initialCommit,
+    });
+    expect(diff).toMatchObject({
+      ok: true,
+      leftContent: "export const a = 1;\n",
+      rightContent: "const x = 1;\n",
+    });
+    const missingRevision = await computeFileDiff(repo, "code.js", {
+      source: "range",
+      baseRef: "missing-commit",
+      targetRef: initialCommit,
+    });
+    expect(missingRevision).toMatchObject({ ok: false, leftMissing: false });
+  });
+
   test("getGitFileStatus(includeIgnored:true) surfaces .gitignore'd entries", async () => {
     // Drop a .gitignore + an ignored file, then check both flag values.
     await fs.writeFile(path.join(repo, ".gitignore"), "ignored.log\n");

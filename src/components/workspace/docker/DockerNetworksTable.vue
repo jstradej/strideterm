@@ -89,7 +89,7 @@
     </DockerResourceTable>
 
     <teleport to="body">
-      <div v-if="pendingConfirm" class="dialog-overlay" @click.self="pendingConfirm = null">
+      <div v-if="pendingConfirm" class="dialog-overlay">
         <ConfirmDialog
           :title="pendingConfirm.title"
           :message="pendingConfirm.message"

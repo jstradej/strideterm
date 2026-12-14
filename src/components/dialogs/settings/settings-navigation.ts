@@ -1,3 +1,4 @@
+import { REVIEW_PROVIDERS } from "../../../../electron/shared/review-providers.js";
 import type { Transport } from "../../../transport.js";
 
 interface Page {
@@ -123,6 +124,13 @@ export function settingsGroups(api: Transport | undefined, mobileSession: boolea
       label: "Integrations",
       tabs: [
         jira,
+        ...[REVIEW_PROVIDERS.github, REVIEW_PROVIDERS.gitlab, REVIEW_PROVIDERS["azure-devops"]].map(
+          ({ id, label }) => ({
+            id,
+            label,
+            title: `Manage ${label} connections for the current profile.`,
+          }),
+        ),
         { id: "telegram", label: "Telegram", title: "Receive alerts and respond to tasks through a Telegram bot." },
       ],
     },

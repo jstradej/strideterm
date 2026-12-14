@@ -1,4 +1,5 @@
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
+import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
 import { gitHubActionsCatalogSchema, gitHubActionsJobLogSchema } from "../shared/github-actions-catalog.js";
 import {
   REVIEW_PR_MERGE_METHODS_CAPABILITY,
@@ -127,7 +128,18 @@ import {
   gitlabThreadStatusSchema,
   gitlabReviewDecisionSchema,
   gitlabOpenByReferenceSchema,
+  gitlabMergeRequestLookupSchema,
+  gitlabMergeRequestSearchSchema,
   gitlabJobLogSchema,
+  gitLabProjectPipelinesListSchema,
+  gitLabProjectPipelineProjectsSchema,
+  gitLabProjectPipelineSchema,
+  gitLabProjectPipelineRefsSchema,
+  gitLabProjectJobLogSchema,
+  gitLabIssueProjectsSchema,
+  gitLabIssueAssigneesSchema,
+  gitLabIssueSearchSchema,
+  gitLabIssueRefSchema,
   gitlabIdSchema,
   telegramPreferencesSchema,
   gitlabAuditLogQuerySchema,
@@ -2148,7 +2160,6 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
       validateIpc(jiraUserSearchSchema, body, "/api/jira/users/search"),
       caller?.profileId || "",
     ),
-  "/api/azure/verify-connection": (runtime, body) => runtime.verifyAzureConnection(body.connection || {}),
   "/api/azure/refresh": (runtime) => runtime.refreshAzureState(),
   "/api/azure/audit-log/query": (runtime, body) => runtime.queryAzureAuditLog(body),
   "/api/azure/audit-log/stats": (runtime, body) => runtime.getAzureAuditStats(body),
@@ -2186,7 +2197,6 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   "/api/azure/pipelines/run-detail": (runtime, body) => runtime.getAzurePipelineRunDetail(body),
 
   // --- GitHub ---
-  "/api/github/verify-connection": (runtime, body) => runtime.verifyGitHubConnection(body.connection || {}),
   "/api/github/refresh": (runtime) => runtime.refreshGitHubState(),
   "/api/github/audit-log/query": (runtime, body) => runtime.queryGitHubAuditLog(body),
   "/api/github/audit-log/stats": (runtime, body) => runtime.getGitHubAuditStats(body),
@@ -2203,10 +2213,6 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   // Same shape as GitHub's: connection save/delete, PR mutations, rerun/cancel, open-by-reference and
   // quickfix/create are slot-aware (outer dispatch); job-log is a GET detail route (DETAIL_ROUTES).
   // The connection payload is strict (no `apiBaseUrl` / `tokenRef` from a client), on this path too.
-  "/api/gitlab/verify-connection": (runtime, body) =>
-    runtime.verifyGitLabConnection(
-      validateIpc(gitlabConnectionSchema, body.connection || {}, "POST /api/gitlab/verify-connection"),
-    ),
   "/api/gitlab/refresh": (runtime) => runtime.refreshGitLabState(),
   // audit-log/query|stats, list-remote-branches, create-pull-request and quickfix/list-repos|list-branches are
   // handled in the outer dispatch (slotAwareRoute): they read a connection's token / audit rows, so the runtime
@@ -4216,6 +4222,16 @@ export async function startRemoteServer({
         windowId,
       ),
     "/api/github/pull-request-search": (body, windowId) => runtime.searchGitHubPullRequests(body, windowId),
+    "/api/gitlab/pull-request-search": (body, windowId) =>
+      runtime.searchGitLabMergeRequests(
+        validateIpc(gitlabMergeRequestSearchSchema, body, "POST /api/gitlab/pull-request-search"),
+        windowId,
+      ),
+    "/api/gitlab/pull-request-lookup": (body, windowId) =>
+      runtime.lookupGitLabMergeRequest(
+        validateIpc(gitlabMergeRequestLookupSchema, body, "POST /api/gitlab/pull-request-lookup"),
+        windowId,
+      ),
     "/api/github/closed-pull-requests": (body, windowId) => runtime.listGitHubClosedPullRequests(body, windowId),
     "/api/github/project-board": (body, windowId, signal) => runtime.getGitHubProjectBoard(body, windowId, signal),
     "/api/github/issue-search": (body, windowId, signal) => runtime.searchGitHubIssues(body, windowId, signal),
@@ -4233,6 +4249,11 @@ export async function startRemoteServer({
         windowId,
         signal,
       ),
+    "/api/gitlab/review-history": (body, windowId) =>
+      runtime.getGitLabReviewHistory(
+        validateIpc(gitLabReviewHistorySchema, body, "POST /api/gitlab/review-history"),
+        windowId,
+      ),
     "/api/github/check-detail": (body: GitHubCheckDetailRequest, windowId, signal) =>
       runtime.getGitHubCheckDetail(body, windowId, signal),
     "/api/github/rerun-check": (body, windowId) => runtime.rerunGitHubCheck(body.prKey, body.checkItem, windowId),
@@ -4244,6 +4265,49 @@ export async function startRemoteServer({
       const v = validateIpc(rerunCheckSchema, body, "POST /api/gitlab/cancel-check");
       return runtime.cancelGitLabCheck(v.prKey, v.checkItem, windowId);
     },
+    "/api/gitlab/project-pipelines/list": (body, windowId) =>
+      runtime.listGitLabProjectPipelines(
+        validateIpc(gitLabProjectPipelinesListSchema, body, "POST /api/gitlab/project-pipelines/list"),
+        windowId,
+      ),
+    "/api/gitlab/project-pipelines/projects": (body, windowId) =>
+      runtime.listGitLabProjectPipelineProjects(
+        validateIpc(gitLabProjectPipelineProjectsSchema, body, "POST /api/gitlab/project-pipelines/projects"),
+        windowId,
+      ),
+    "/api/gitlab/project-pipelines/detail": (body, windowId) =>
+      runtime.getGitLabProjectPipeline(
+        validateIpc(gitLabProjectPipelineSchema, body, "POST /api/gitlab/project-pipelines/detail"),
+        windowId,
+      ),
+    "/api/gitlab/project-pipelines/refs": (body, windowId) =>
+      runtime.listGitLabProjectPipelineRefs(
+        validateIpc(gitLabProjectPipelineRefsSchema, body, "POST /api/gitlab/project-pipelines/refs"),
+        windowId,
+      ),
+    "/api/gitlab/project-pipelines/job-log": (body, windowId, signal) =>
+      runtime.readGitLabProjectJobLog(
+        validateIpc(gitLabProjectJobLogSchema, body, "POST /api/gitlab/project-pipelines/job-log"),
+        windowId,
+        signal,
+      ),
+    "/api/gitlab/issues/projects": (body, windowId) =>
+      runtime.listGitLabIssueProjects(
+        validateIpc(gitLabIssueProjectsSchema, body, "POST /api/gitlab/issues/projects"),
+        windowId,
+      ),
+    "/api/gitlab/issues/assignees": (body, windowId) =>
+      runtime.listGitLabIssueAssignees(
+        validateIpc(gitLabIssueAssigneesSchema, body, "POST /api/gitlab/issues/assignees"),
+        windowId,
+      ),
+    "/api/gitlab/issues/search": (body, windowId) =>
+      runtime.searchGitLabIssues(
+        validateIpc(gitLabIssueSearchSchema, body, "POST /api/gitlab/issues/search"),
+        windowId,
+      ),
+    "/api/gitlab/issues/detail": (body, windowId) =>
+      runtime.getGitLabIssueDetail(validateIpc(gitLabIssueRefSchema, body, "POST /api/gitlab/issues/detail"), windowId),
     "/api/gitlab/audit-log/query": (body, windowId) =>
       Promise.resolve(
         runtime.queryGitLabAuditLog(
@@ -4439,6 +4503,7 @@ export async function startRemoteServer({
         revisionRef: (body.revisionRef as string) || "",
         baseRef: (body.baseRef as string) || "",
         targetRef: (body.targetRef as string) || "",
+        basePath: (body.basePath as string) || undefined,
       }),
     ),
     "/api/file/commit-files": fileRoute("commit-files", (body) =>
@@ -4611,6 +4676,7 @@ export async function startRemoteServer({
     // window's profile; without slot-aware routing a remote on profile
     // B that omits profileId silently lands the connection in
     // windowSlots[0]'s profile (typically "default").
+    "/api/azure/verify-connection": (body, windowId) => runtime.verifyAzureConnection(body.connection || {}, windowId),
     "/api/azure/save-connection": (body, windowId) => runtime.saveAzureConnection(body.connection || body, windowId),
     "/api/azure/delete-connection": (body, windowId) =>
       runtime.deleteAzureConnection(body.connectionId || body.id || "", windowId),
@@ -4647,10 +4713,17 @@ export async function startRemoteServer({
       const result = await runtime.saveTelegramConnection(body.connection || {}, windowId);
       return result.payload;
     },
+    "/api/github/verify-connection": (body, windowId) =>
+      runtime.verifyGitHubConnection(body.connection || {}, windowId),
     "/api/github/save-connection": (body, windowId) => runtime.saveGitHubConnection(body.connection || body, windowId),
     "/api/github/delete-connection": (body, windowId) =>
       runtime.deleteGitHubConnection(body.connectionId || body.id || "", windowId),
     // Same profile pinning as GitHub: save/delete refuse a foreign profile and derive tokenRef from the id.
+    "/api/gitlab/verify-connection": (body, windowId) =>
+      runtime.verifyGitLabConnection(
+        validateIpc(gitlabConnectionSchema, body.connection || {}, "POST /api/gitlab/verify-connection"),
+        windowId,
+      ),
     "/api/gitlab/save-connection": (body, windowId) =>
       runtime.saveGitLabConnection(
         validateIpc(gitlabConnectionSchema, body.connection || {}, "POST /api/gitlab/save-connection"),

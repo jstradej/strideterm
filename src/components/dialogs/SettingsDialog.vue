@@ -123,6 +123,13 @@
           </div>
           <div v-else-if="activeTab === 'git'" class="settings-tab-content"><SettingsGitTab /></div>
           <div v-else-if="activeTab === 'templates'" class="form settings-tab-content"><SettingsTemplatesTab /></div>
+          <SettingsProviderConnections
+            v-else-if="selectedProvider"
+            :key="selectedProvider.id"
+            class="settings-tab-content"
+            :provider="selectedProvider"
+            @edit="openProviderConnection"
+          />
           <section
             v-else-if="activePage === 'jira'"
             class="settings-tab-content settings-tab-content--jira"
@@ -223,6 +230,7 @@ import {
 import { isPeerWindow } from "../../window-backend.js";
 import type { Transport } from "../../transport.js";
 import SettingsAboutTab from "./settings/SettingsAboutTab.vue";
+import SettingsProviderConnections from "./settings/SettingsProviderConnections.vue";
 import SettingsSectionIcon from "./settings/SettingsSectionIcon.vue";
 import SettingsAppearanceTab from "./settings/SettingsAppearanceTab.vue";
 import SettingsTerminalTab from "./settings/SettingsTerminalTab.vue";
@@ -248,7 +256,12 @@ import JiraInboxPane from "../workspace/JiraInboxPane.vue";
 import SettingsJiraCommentAttribution from "./settings/SettingsJiraCommentAttribution.vue";
 import SettingsJiraAgentAttachments from "./settings/SettingsJiraAgentAttachments.vue";
 import { useAgentHookSettings } from "./settings/useAgentHookSettings.js";
-import { assertNever, providerFromCredentialSystem } from "../../../electron/shared/review-providers.js";
+import {
+  assertNever,
+  providerFromCredentialSystem,
+  reviewProviderInfo,
+  type ReviewProviderId,
+} from "../../../electron/shared/review-providers.js";
 
 import { settingsGroups } from "./settings/settings-navigation.js";
 
@@ -341,6 +354,7 @@ const initialPage = mobileSession && props.initialTab === "agents" ? "automation
 const activePage = ref(pages.value.some((page) => page.id === initialPage) ? initialPage : "general");
 const activeSection = computed(() => pages.value.find((page) => page.id === activePage.value)!);
 const activeTab = computed(() => activeSection.value.section);
+const selectedProvider = computed(() => reviewProviderInfo(activePage.value));
 const collapsed = ref(false);
 const sidebarNav = ref<HTMLElement | null>(null);
 const pageBody = ref<HTMLElement | null>(null);
@@ -465,6 +479,7 @@ const saveLabel = computed(() => {
     case "idle":
       if (
         mixed ||
+        selectedProvider.value ||
         ["jira", "ssh-hosts", "ssh-keys", "credentials", "remote-access", "registry", "about"].includes(
           activePage.value,
         )
@@ -541,17 +556,20 @@ async function changeCredential(row: CredentialRow) {
     return;
   }
   const provider = providerFromCredentialSystem(row.system);
-  if (!provider) return;
-  await navigate(() => {
+  if (provider) await openProviderConnection(provider, row.ownerId);
+}
+
+function openProviderConnection(provider: ReviewProviderId, id: string) {
+  return navigate(() => {
     switch (provider) {
       case "azure-devops":
-        app.openAzureConnectionDialog(row.ownerId);
+        app.openAzureConnectionDialog(id);
         break;
       case "github":
-        app.openGitHubConnectionDialog(row.ownerId);
+        app.openGitHubConnectionDialog(id);
         break;
       case "gitlab":
-        app.openGitLabConnectionDialog(row.ownerId);
+        app.openGitLabConnectionDialog(id);
         break;
       default:
         assertNever(provider, "Unhandled connection provider");

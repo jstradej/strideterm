@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AutomationState } from "../../shared/automation.js";
-import { isGitHubIssueEventKind, type AutomationEvent } from "../../shared/automation-events.js";
+import { isRepositoryIssueEventKind, type AutomationEvent } from "../../shared/automation-events.js";
+import { reviewProviderInfo } from "../../shared/review-providers.js";
 import type { AutomationJournal } from "./automation-journal.js";
 
 export interface EventAutomation {
@@ -10,9 +11,18 @@ export interface EventAutomation {
 }
 
 export function automationEventSubject(event: AutomationEvent): string | null {
+  if (event.source === "gitlab" && event.pr) {
+    return `pr:gitlab:${encodeURIComponent(event.connectionId)}:${event.pr.repositoryName.toLowerCase()}:${event.pr.pullRequestNumber}`;
+  }
   if (event.pr) return `pr:${event.source}:${event.pr.repositoryName.toLowerCase()}:${event.pr.pullRequestNumber}`;
-  if (event.issue)
-    return `issue:github:${event.issue.host.toLowerCase()}/${event.issue.repositoryName.toLowerCase()}:${event.issue.number}`;
+  if (event.issue) {
+    const repository = event.issue.repositoryName.toLowerCase();
+    if (event.source === "gitlab")
+      return `issue:gitlab:${encodeURIComponent(event.connectionId)}:${repository}:${event.issue.number}`;
+    if (event.source === "github")
+      return `issue:github:${event.issue.host.toLowerCase()}/${repository}:${event.issue.number}`;
+    return null;
+  }
   if (event.jira) return `jira:${event.connectionId}:${event.jira.issueId}`;
   return null;
 }
@@ -20,21 +30,30 @@ export function automationEventSubject(event: AutomationEvent): string | null {
 /** A subject for people: "owner/repo #42" for pull requests and issues, the issue key for Jira. */
 export function automationSubjectLabel(subject: string, events: readonly unknown[]): string {
   const event = events[0] as Partial<AutomationEvent> | undefined;
-  if (event?.pr) return `${event.pr.repositoryName} #${event.pr.pullRequestNumber}`;
+  if (event?.pr) {
+    const prefix = reviewProviderInfo(event.source)?.prIdPrefix ?? "#";
+    return `${event.pr.repositoryName} ${prefix}${event.pr.pullRequestNumber}`;
+  }
   if (event?.issue) return `${event.issue.repositoryName} #${event.issue.number}`;
   if (event?.jira?.issueKey) return event.jira.issueKey;
-  const pr = /^pr:[^:]+:(.+):(\d+)$/u.exec(subject);
-  if (pr) return `${pr[1]} #${pr[2]}`;
-  const issue = /^issue:github:[^/]+\/(.+):(\d+)$/u.exec(subject);
+  const pr = /^pr:([^:]+):(.+):(\d+)$/u.exec(subject);
+  if (pr) {
+    const [, provider, scope, number] = pr;
+    const prefix = reviewProviderInfo(provider)?.prIdPrefix ?? "#";
+    let repository = scope;
+    if (provider === "gitlab") repository = scope.slice(scope.indexOf(":") + 1);
+    return `${repository} ${prefix}${number}`;
+  }
+  const issue = /^issue:(?:github:[^/]+\/|gitlab:[^:]+:)(.+):(\d+)$/u.exec(subject);
   if (issue) return `${issue[1]} #${issue[2]}`;
   return subject.startsWith("jira:") ? "Jira issue" : subject;
 }
 
-/**
- * Jira subjects used to omit the connection id, and journals persist subjects. The old form is still recognised
- * so that a run recorded before the change keeps suppressing and cooling down the same issue.
- */
+/** Preserve persisted cooldowns for events written before Jira and GitLab subjects included their connection. */
 function legacyAutomationEventSubject(event: AutomationEvent): string | null {
+  if (event.source === "gitlab" && event.pr) {
+    return `pr:gitlab:${event.pr.repositoryName.toLowerCase()}:${event.pr.pullRequestNumber}`;
+  }
   return event.jira ? `jira:${event.jira.issueId}` : null;
 }
 
@@ -49,13 +68,13 @@ export function matchesAutomationRole(
   return triggerRole === role;
 }
 
-/** GitHub owner and repository names are case-insensitive; Azure DevOps names keep their exact comparison. */
+/** GitHub and GitLab use case-insensitive paths; Azure DevOps keeps exact names. */
 export function matchesAutomationRepository(
   source: AutomationEvent["source"],
   repositories: readonly string[],
   repositoryName: string,
 ): boolean {
-  if (source !== "github") return repositories.includes(repositoryName);
+  if (reviewProviderInfo(source)?.repoPathCaseSensitive !== false) return repositories.includes(repositoryName);
   const wanted = repositoryName.toLowerCase();
   return repositories.some((repository) => repository.toLowerCase() === wanted);
 }
@@ -85,7 +104,7 @@ export function matchesAutomationEvent(rule: EventAutomation, event: AutomationE
   )
     return false;
   // Issue kinds need an issue payload and an explicit repository (this bounds polling); PR kinds never carry one.
-  const issueEvent = isGitHubIssueEventKind(event.kind);
+  const issueEvent = isRepositoryIssueEventKind(event.kind);
   if (issueEvent !== Boolean(event.issue)) return false;
   if (issueEvent && !trigger.repositories?.length) return false;
   if (issueEvent && !matchesIssueLabels(trigger, event)) return false;

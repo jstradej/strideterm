@@ -2,6 +2,26 @@ import type { GitHubWorkspacePullRequestChange } from "./github-workspace-pr.js"
 import type { GitHubForkTarget } from "./github-repository-remote.js";
 import type { GitHubReactionRequest } from "./github-reaction.js";
 import type { GitHubReviewHistoryRequest, GitHubReviewHistoryResult } from "./github-review-history.js";
+import type { GitLabReviewHistoryRequest, GitLabReviewHistoryResult } from "./gitlab-review-history.js";
+import type {
+  GitLabIssueProjects,
+  GitLabIssueAssignees,
+  GitLabIssueSearch,
+  GitLabIssueRef,
+  GitLabIssueCreate,
+  GitLabIssueUpdate,
+  GitLabIssueComment,
+  GitLabIssueStatus,
+  GitLabIssueAttachmentUpload,
+  GitLabIssueWorkspaceLinkRequest,
+  GitLabIssueWorkspaceUnlinkRequest,
+} from "./gitlab-issues.js";
+import type {
+  GitLabMergeRequestLookup,
+  GitLabMergeRequestPreview,
+  GitLabMergeRequestSearch,
+  GitLabMergeRequestSearchResult,
+} from "./gitlab-merge-request-discovery.js";
 import type {
   GitHubActionsCatalogRequest,
   GitHubActionsCatalogResult,
@@ -162,11 +182,19 @@ import type {
   GitLabReviewDecisionPayload,
   GitLabJobLogPayload,
   GitLabOpenByReference,
+  GitLabMergeRequestFollow,
   GitLabAuditLogQuery,
   GitLabAuditLogStats,
   GitLabQuickFixListRepos,
   GitLabQuickFixListBranches,
   GitLabQuickFixCreate,
+  GitLabProjectPipelinesList,
+  GitLabProjectPipelineProjects,
+  GitLabProjectPipelineRef,
+  GitLabProjectPipelineRefs,
+  GitLabProjectJobLog,
+  GitLabRunProjectPipeline,
+  GitLabProjectPipelineAction,
   GitProviderForRemote,
   TaskWorkspaceCreate,
   TaskWorkspaceAction,
@@ -902,17 +930,50 @@ export interface StridetermAPI {
   markGitLabPullRequestSeen: (prKey: string) => Promise<unknown>;
   openGitLabPullRequest: (payload: OpenPr) => Promise<unknown>;
   openGitLabPullRequestByReference: (payload: GitLabOpenByReference) => Promise<unknown>;
+  searchGitLabMergeRequests: (payload: GitLabMergeRequestSearch) => Promise<GitLabMergeRequestSearchResult>;
+  lookupGitLabMergeRequest: (payload: GitLabMergeRequestLookup) => Promise<GitLabMergeRequestPreview>;
+  setGitLabMergeRequestFollow?: (payload: GitLabMergeRequestFollow) => Promise<{
+    followed: boolean;
+    prKey?: string;
+    projectId?: number;
+    iid?: number;
+    webUrl?: string;
+  }>;
   commentGitLabPullRequest: (payload: GitLabComment) => Promise<unknown>;
   updateGitLabThreadStatus: (payload: GitLabThreadStatus) => Promise<unknown>;
   setGitLabReviewDecision: (payload: GitLabReviewDecisionPayload) => Promise<unknown>;
   rerunGitLabCheck: (prKey: string, checkItem: RerunCheck["checkItem"]) => Promise<unknown>;
   cancelGitLabCheck: (prKey: string, checkItem: RerunCheck["checkItem"]) => Promise<unknown>;
   readGitLabJobLog: (payload: GitLabJobLogPayload) => Promise<unknown>;
+  getGitLabReviewHistory?: (
+    payload: GitLabReviewHistoryRequest,
+    signal?: AbortSignal,
+  ) => Promise<GitLabReviewHistoryResult>;
   gitlabListRemoteBranches: (payload: Record<string, unknown>) => Promise<unknown>;
   gitlabCreatePullRequest: (payload: Record<string, unknown>) => Promise<unknown>;
   gitlabQuickFixListRepos: (payload: GitLabQuickFixListRepos) => Promise<unknown>;
   gitlabQuickFixListBranches: (payload: GitLabQuickFixListBranches) => Promise<unknown>;
   gitlabQuickFixCreate: (payload: GitLabQuickFixCreate) => Promise<unknown>;
+  listGitLabProjectPipelines: (payload: GitLabProjectPipelinesList) => Promise<unknown>;
+  listGitLabProjectPipelineProjects: (payload: GitLabProjectPipelineProjects) => Promise<unknown>;
+  getGitLabProjectPipeline: (payload: GitLabProjectPipelineRef) => Promise<unknown>;
+  listGitLabProjectPipelineRefs: (payload: GitLabProjectPipelineRefs) => Promise<unknown>;
+  readGitLabProjectJobLog: (payload: GitLabProjectJobLog, signal?: AbortSignal) => Promise<unknown>;
+  runGitLabProjectPipeline?: (payload: GitLabRunProjectPipeline) => Promise<unknown>;
+  retryGitLabProjectPipeline?: (payload: GitLabProjectPipelineAction) => Promise<unknown>;
+  cancelGitLabProjectPipeline?: (payload: GitLabProjectPipelineAction) => Promise<unknown>;
+  listGitLabIssueProjects: (payload: GitLabIssueProjects) => Promise<unknown>;
+  listGitLabIssueAssignees: (payload: GitLabIssueAssignees) => Promise<unknown>;
+  searchGitLabIssues: (payload: GitLabIssueSearch) => Promise<unknown>;
+  getGitLabIssueDetail: (payload: GitLabIssueRef) => Promise<unknown>;
+  createGitLabIssue: (payload: GitLabIssueCreate) => Promise<unknown>;
+  updateGitLabIssue: (payload: GitLabIssueUpdate) => Promise<unknown>;
+  commentGitLabIssue: (payload: GitLabIssueComment) => Promise<unknown>;
+  /** Desktop-only project Markdown upload. Remote transports intentionally omit this write. */
+  uploadGitLabIssueAttachment?: (payload: GitLabIssueAttachmentUpload) => Promise<unknown>;
+  setGitLabIssueStatus: (payload: GitLabIssueStatus) => Promise<unknown>;
+  linkGitLabIssueToWorkspace?: (payload: GitLabIssueWorkspaceLinkRequest) => Promise<{ ok: true }>;
+  unlinkGitLabIssueFromWorkspace?: (payload: GitLabIssueWorkspaceUnlinkRequest) => Promise<{ ok: true }>;
   /** Provider-neutral: which review provider + connection owns this git remote (profile-filtered); `null` when none. */
   gitProviderForRemote: (payload: GitProviderForRemote) => Promise<unknown>;
 

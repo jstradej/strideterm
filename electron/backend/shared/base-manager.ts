@@ -1061,6 +1061,7 @@ export class BaseProviderManager extends EventEmitter {
     reviewRoot,
     token,
     login,
+    filterBlobs = true,
   }: {
     connectionId: string;
     repoIdentifier: string;
@@ -1069,6 +1070,8 @@ export class BaseProviderManager extends EventEmitter {
     reviewRoot: string;
     token: string;
     login?: string;
+    /** Disable partial clones when local readers need historical blobs without a credential. */
+    filterBlobs?: boolean;
   }): Promise<string> {
     const repositoryRoot = path.join(
       reviewRoot,
@@ -1081,6 +1084,7 @@ export class BaseProviderManager extends EventEmitter {
     if (existingInitialization) return existingInitialization;
 
     const initialization = (async () => {
+      const auth = { login, token, authUrl: remoteUrl };
       const repositoryExists = await exists(path.join(repositoryRoot, ".git"));
       await mkdir(path.dirname(repositoryRoot), { recursive: true });
       if (repositoryExists) {
@@ -1093,12 +1097,29 @@ export class BaseProviderManager extends EventEmitter {
           this.log.warn("cache repository origin differs from the provider's; restoring it", { repository: repoLabel });
           await this.runGit(repositoryRoot, ["remote", "set-url", "origin", remoteUrl]);
         }
+        if (!filterBlobs) {
+          const filter = await this.runGit(repositoryRoot, [
+            "config",
+            "--get",
+            "remote.origin.partialclonefilter",
+          ]).then(
+            (result) => result.stdout.trim(),
+            () => "",
+          );
+          if (filter) {
+            // Refill the existing object store. Review branches and linked worktrees share it.
+            await this.runGit(repositoryRoot, ["fetch", "--refetch", "--no-filter", "origin"], auth);
+            await this.runGit(repositoryRoot, ["config", "--unset-all", "remote.origin.partialclonefilter"]);
+          }
+        }
+      } else if (!filterBlobs) {
+        await this.runGit(process.cwd(), ["clone", "--no-checkout", remoteUrl, repositoryRoot], auth);
       } else {
         try {
           await this.runGit(
             process.cwd(),
             ["clone", "--no-checkout", "--filter=blob:none", remoteUrl, repositoryRoot],
-            { login, token, authUrl: remoteUrl },
+            auth,
           );
         } catch (error) {
           this.log.warn("partial clone failed, retrying with full clone", {
@@ -1106,11 +1127,7 @@ export class BaseProviderManager extends EventEmitter {
             err: (error as Error)?.message || String(error),
           });
           await rm(repositoryRoot, { recursive: true, force: true }).catch(() => {});
-          await this.runGit(process.cwd(), ["clone", "--no-checkout", remoteUrl, repositoryRoot], {
-            login,
-            token,
-            authUrl: remoteUrl,
-          });
+          await this.runGit(process.cwd(), ["clone", "--no-checkout", remoteUrl, repositoryRoot], auth);
         }
       }
       return repositoryRoot;
@@ -1172,11 +1189,8 @@ export class BaseProviderManager extends EventEmitter {
     // The cache repo is a regular clone, so its common dir is `<cache>/.git` —
     // the same canonical key the review Git engine locks on from a worktree.
     await this.reviewGitLocks.withCommon(path.join(cacheRepoPath, ".git"), async () => {
-      await this.runGit(cacheRepoPath, ["fetch", "origin", ...fetchRefspecs], {
-        login,
-        token,
-        authUrl: remoteUrl,
-      });
+      const auth = { login, token, authUrl: remoteUrl };
+      await this.runGit(cacheRepoPath, ["fetch", "origin", ...fetchRefspecs], auth);
       const remoteRef = sourceRef || `refs/remotes/origin/${sourceBranch}`;
       if (expectedSourceSha) {
         const fetched = (
@@ -1194,33 +1208,42 @@ export class BaseProviderManager extends EventEmitter {
       await mkdir(path.dirname(worktreePath), { recursive: true });
       await this.runGit(cacheRepoPath, ["worktree", "prune"]).catch(() => {});
       const worktreeExists = await exists(path.join(worktreePath, ".git"));
+      const branchExists = await this.runGit(cacheRepoPath, [
+        "show-ref",
+        "--verify",
+        "--quiet",
+        `refs/heads/${localBranch}`,
+      ]).then(
+        () => true,
+        () => false,
+      );
 
+      // A partial clone may fetch missing blobs while materializing a checkout.
       if (!worktreeExists) {
-        const branchExists = await this.runGit(cacheRepoPath, [
-          "show-ref",
-          "--verify",
-          "--quiet",
-          `refs/heads/${localBranch}`,
-        ])
-          .then(() => true)
-          .catch(() => false);
-
         if (branchExists) {
-          await this.runGit(cacheRepoPath, ["worktree", "add", "--force", worktreePath, localBranch]);
-          await this.fastForwardReusedBranch(worktreePath, remoteRef, localBranch);
+          await this.runGit(cacheRepoPath, ["worktree", "add", "--force", worktreePath, localBranch], auth);
         } else {
-          await this.runGit(cacheRepoPath, ["worktree", "add", "--force", "-b", localBranch, worktreePath, remoteRef]);
+          await this.runGit(
+            cacheRepoPath,
+            ["worktree", "add", "--force", "-b", localBranch, worktreePath, remoteRef],
+            auth,
+          );
         }
+      } else if (branchExists) {
+        await this.runGit(worktreePath, ["checkout", localBranch], auth);
       } else {
-        await this.runGit(worktreePath, ["checkout", localBranch]).catch(async () => {
-          await this.runGit(worktreePath, ["checkout", "-B", localBranch, remoteRef]);
-        });
-        await this.fastForwardReusedBranch(worktreePath, remoteRef, localBranch);
+        await this.runGit(worktreePath, ["checkout", "-b", localBranch, remoteRef], auth);
       }
+      if (branchExists) await this.fastForwardReusedBranch(worktreePath, remoteRef, localBranch, auth);
     });
   }
 
-  private async fastForwardReusedBranch(worktreePath: string, remoteRef: string, localBranch: string): Promise<void> {
+  private async fastForwardReusedBranch(
+    worktreePath: string,
+    remoteRef: string,
+    localBranch: string,
+    auth: RunGitOptions,
+  ): Promise<void> {
     const status = await this.runGit(worktreePath, ["status", "--porcelain"]);
     // Edits in progress are never something to move HEAD under.
     if (status.stdout.trim()) return;
@@ -1233,7 +1256,7 @@ export class BaseProviderManager extends EventEmitter {
       remote,
     );
     if (relation === "behind") {
-      await this.runGit(worktreePath, ["merge", "--ff-only", remote]);
+      await this.runGit(worktreePath, ["merge", "--ff-only", remote], auth);
     } else if (relation === "ahead" || relation === "diverged") {
       this.log.info("reused review branch has local commits; leaving it for Refresh to ask about", {
         localBranch,
@@ -1840,14 +1863,11 @@ export class BaseProviderManager extends EventEmitter {
       throw new Error("The first commit of an empty repository goes on the branch it creates.");
     }
     const cacheRepoPath = await ensureCacheRepo();
+    const auth = { login, token, authUrl: remoteUrl };
 
     if (initialCommit) {
       // The dialog's empty branch list is only a hint (a scoped token sees no branches either): ask the remote.
-      const { stdout } = await this.runGit(cacheRepoPath, ["ls-remote", "--heads", "origin"], {
-        login,
-        token,
-        authUrl: remoteUrl,
-      });
+      const { stdout } = await this.runGit(cacheRepoPath, ["ls-remote", "--heads", "origin"], auth);
       if (stdout.trim()) {
         throw new Error("The repository is no longer empty. Reload its branches and choose one to start from.");
       }
@@ -1855,7 +1875,7 @@ export class BaseProviderManager extends EventEmitter {
       await this.runGit(
         cacheRepoPath,
         ["fetch", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
-        { login, token, authUrl: remoteUrl },
+        auth,
       );
     }
 
@@ -1908,7 +1928,11 @@ export class BaseProviderManager extends EventEmitter {
         await reserveCheckout({ rootPath: worktreePath, cacheRepoPath, expectedHeadSha: startPoint });
       }
       try {
-        await this.runGit(cacheRepoPath, ["worktree", "add", "--force", "-b", newBranchName, worktreePath, startPoint]);
+        await this.runGit(
+          cacheRepoPath,
+          ["worktree", "add", "--force", "-b", newBranchName, worktreePath, startPoint],
+          auth,
+        );
       } catch (err) {
         const e = err as { stderr?: string; message?: string };
         const msg = String(e?.stderr || e?.message || err);

@@ -1,5 +1,6 @@
 import type { ReviewSourceRepository } from "./types/state.js";
 import { parseGitLabHostUrl } from "./gitlab-host.js";
+import { REVIEW_PROVIDERS, reviewProviderInfo } from "./review-providers.js";
 
 const SHA1_LENGTH = 40;
 const SHA256_LENGTH = 64;
@@ -37,23 +38,29 @@ export function sanitizePathSegment(value: unknown, fallback = "unknown"): strin
   return normalized || fallback;
 }
 
-/** The local branch name a managed review checkout uses for a PR: `pr-<id>-<sanitized source branch>`. */
-export function managedReviewBranchAlias(prId: string | number, sourceRefName: string): string {
-  return `pr-${prId}-${sanitizePathSegment(sourceBranchName(sourceRefName))}`;
+/** The local branch name a managed review checkout uses for a pull or merge request. */
+export function managedReviewBranchAlias(prId: string | number, sourceRefName: string, provider?: string): string {
+  const prefix = reviewProviderInfo(provider)?.prNounShort.toLowerCase() ?? "pr";
+  return `${prefix}-${prId}-${sanitizePathSegment(sourceBranchName(sourceRefName))}`;
 }
 
 const ISOLATED_REVIEW_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 /** The managed alias, or the isolated one-shot review checkout's `<alias>-review-<uuid>` (lowercase `randomUUID()`). */
-export function isManagedReviewBranch(branch: string, prId: string | number, sourceRefName: string): boolean {
-  const alias = managedReviewBranchAlias(prId, sourceRefName);
+export function isManagedReviewBranch(
+  branch: string,
+  prId: string | number,
+  sourceRefName: string,
+  provider?: string,
+): boolean {
+  const alias = managedReviewBranchAlias(prId, sourceRefName, provider);
   if (branch === alias) return true;
   const prefix = `${alias}-review-`;
   return branch.startsWith(prefix) && ISOLATED_REVIEW_UUID.test(branch.slice(prefix.length));
 }
 
 /**
- * The isolated one-shot review checkout (`pr-<id>-review-<uuid>`, made by the providers' managed review checkout).
+ * An isolated one-shot review checkout, made by the providers' managed review checkout.
  * Its content is the pull request's: an agent started there must never load the checkout's own settings, at any
  * launch — the folder may have been trusted from the review's notification.
  */
@@ -63,7 +70,12 @@ export function isIsolatedReviewCheckoutPath(cwd: unknown): boolean {
     .split(/[\\/]/u)
     .pop();
   const marker = base?.lastIndexOf("-review-") ?? -1;
-  return !!base && base.startsWith("pr-") && marker > 3 && ISOLATED_REVIEW_UUID.test(base.slice(marker + 8));
+  return (
+    !!base &&
+    Object.values(REVIEW_PROVIDERS).some(({ prNounShort }) => base.startsWith(`${prNounShort.toLowerCase()}-`)) &&
+    marker > 3 &&
+    ISOLATED_REVIEW_UUID.test(base.slice(marker + 8))
+  );
 }
 
 function trimSlashes(value: string): string {

@@ -1,4 +1,9 @@
-import { exactGitHubRestId, gitHubPullRequestLockKeys } from "./github-utils.js";
+import {
+  deriveApiBaseUrl,
+  exactGitHubRestId,
+  gitHubPullRequestLockKeys,
+  normalizeConnectionInput as normalizeGH,
+} from "./github-utils.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { GitHubReactionRequest } from "../shared/github-reaction.js";
@@ -1174,44 +1179,73 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
 
   const gitHubDevelopmentCheckoutFlights = new Set<string>();
 
+  // Testing and saving must use the same profile and destination checks before reading a saved PAT.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async function checkConnection(connection: any, callerWindowProfileId: string) {
+    const normalizedInput = normalizeGH(connection);
+    const connectionId = String(normalizedInput.id || `gh-${randomUUID()}`);
+    // The secret ref is derived from the id, never taken from the request
+    // (shared/connection-secret.ts). An edit that sends no PAT may reuse the
+    // stored one only while both hosts it is sent to are unchanged.
+    const resolvedProfileId = connection.profileId || callerWindowProfileId || "default";
+    if (callerWindowProfileId && resolvedProfileId !== callerWindowProfileId) {
+      throw new Error("Cross-profile refused: the GitHub connection belongs to another profile.");
+    }
+    const existingConnection = getGitHubSettings().connections?.find(
+      (item: ReturnType<typeof getViewerGitHubConnection>["connection"]) => item.id === connectionId,
+    );
+    if (existingConnection && (existingConnection.profileId || "default") !== resolvedProfileId) {
+      throw new Error("Cross-profile refused: the GitHub connection belongs to another profile.");
+    }
+    const tokenRef = connectionSecretRef(connectionId);
+    const sameHosts = (saved: { hostUrl?: string; apiBaseUrl?: string } | undefined) =>
+      Boolean(saved) &&
+      trimTrailingSlash(String(saved?.hostUrl || "https://github.com")) ===
+        trimTrailingSlash(String(normalizedInput.hostUrl || "https://github.com")) &&
+      trimTrailingSlash(String(saved?.apiBaseUrl || deriveApiBaseUrl(saved?.hostUrl))) ===
+        trimTrailingSlash(String(normalizedInput.apiBaseUrl || deriveApiBaseUrl(normalizedInput.hostUrl)));
+    const pat =
+      String(connection.pat || "").trim() || (sameHosts(existingConnection) ? credentialStore.getSecret(tokenRef) : "");
+    if (!pat) {
+      throw new ClientRequestError(
+        "A PAT is required: the stored one is reused only while the hosts are unchanged, so enter the PAT again.",
+      );
+    }
+    const verification = await github.verifyConnection({ ...normalizedInput, pat });
+    return {
+      normalizedInput,
+      connectionId,
+      callerWindowProfileId,
+      tokenRef,
+      pat,
+      verification,
+      resolvedProfileId,
+      sameHosts,
+    };
+  }
+
   const handlers = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async verifyGitHubConnection(connection: any) {
-      return github.verifyConnection(connection);
+    async verifyGitHubConnection(connection: any, windowId?: string) {
+      const profileId = getViewerProfileId(windowId) || "";
+      if (!String(connection.pat || "").trim() && !profileId) {
+        throw new ClientRequestError("Select a profile before testing a saved connection.");
+      }
+      const { verification } = await checkConnection(connection, profileId);
+      return verification;
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async saveGitHubConnection(connection: any, windowId?: string) {
-      const { normalizeConnectionInput: normalizeGH, deriveApiBaseUrl } = await import("./github-utils.js");
-      const normalizedInput = normalizeGH(connection);
-      const connectionId = String(normalizedInput.id || `gh-${randomUUID()}`);
-      // The secret ref is derived from the id, never taken from the request
-      // (shared/connection-secret.ts). An edit that sends no PAT may reuse the
-      // stored one only while both hosts it is sent to are unchanged.
-      const callerWindowProfileId = getViewerProfileId(windowId) || "";
-      const resolvedProfileId = connection.profileId || callerWindowProfileId || "default";
-      if (callerWindowProfileId && resolvedProfileId !== callerWindowProfileId) {
-        throw new Error("Cross-profile refused: the GitHub connection belongs to another profile.");
-      }
-      const existingConnection = getGitHubSettings().connections?.find(
-        (item: ReturnType<typeof getViewerGitHubConnection>["connection"]) => item.id === connectionId,
-      );
-      if (existingConnection && (existingConnection.profileId || "default") !== resolvedProfileId) {
-        throw new Error("Cross-profile refused: the GitHub connection belongs to another profile.");
-      }
-      const tokenRef = connectionSecretRef(connectionId);
-      const sameHosts = (saved: { hostUrl?: string; apiBaseUrl?: string } | undefined) =>
-        Boolean(saved) &&
-        trimTrailingSlash(String(saved?.hostUrl || "https://github.com")) ===
-          trimTrailingSlash(String(normalizedInput.hostUrl || "https://github.com")) &&
-        trimTrailingSlash(String(saved?.apiBaseUrl || deriveApiBaseUrl(saved?.hostUrl))) ===
-          trimTrailingSlash(String(normalizedInput.apiBaseUrl || deriveApiBaseUrl(normalizedInput.hostUrl)));
-      const pat = connection.pat || (sameHosts(existingConnection) ? credentialStore.getSecret(tokenRef) : "");
-      if (!pat) {
-        throw new ClientRequestError(
-          "A PAT is required: the stored one is reused only while the hosts are unchanged, so enter the PAT again.",
-        );
-      }
-      const verification = await github.verifyConnection({ ...normalizedInput, pat });
+      const {
+        normalizedInput,
+        connectionId,
+        callerWindowProfileId,
+        tokenRef,
+        pat,
+        verification,
+        resolvedProfileId,
+        sameHosts,
+      } = await checkConnection(connection, getViewerProfileId(windowId) || "");
       log.debug("saveGitHubConnection: profile resolution", {
         connectionId,
         incomingProfileId: connection.profileId || null,

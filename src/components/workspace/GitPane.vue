@@ -472,7 +472,7 @@
         defined as a *scoped* style inside the Docker components, so here it had
         no CSS at all — the confirm mounted unstyled at the end of <body> and was
         invisible ("press button, nothing happens"). -->
-      <div v-if="pendingAction" class="overlay" @click.self="gitUiStore.clearPendingGitAction(workspaceId)">
+      <div v-if="pendingAction" class="overlay">
         <ConfirmDialog
           eyebrow="Confirm action"
           :title="pendingConfirmTitle"
@@ -955,7 +955,9 @@ const pullRequestPushTarget = computed(() => {
   const branch = String(snapshot.value?.branch || "");
   if (!link?.sourceBranch || !branch || branch === link.sourceBranch) return "";
   const sourceRef = workspace.value?.review?.pullRequest?.sourceRefName || "";
-  return isManagedReviewBranch(branch, link.pullRequestId, sourceRef) ? link.sourceBranch : "";
+  return isManagedReviewBranch(branch, link.pullRequestId, sourceRef, workspace.value?.review?.provider)
+    ? link.sourceBranch
+    : "";
 });
 const pushTargetBranch = computed(() => pullRequestPushTarget.value || String(snapshot.value?.branch || ""));
 const pushLabel = computed(() => {

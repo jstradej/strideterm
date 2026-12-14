@@ -14,6 +14,9 @@ export function reviewActivityToAutomationEvent(
   if (!isReviewProviderId(activity.provider)) return null;
   if (!AUTOMATION_EVENT_KINDS.includes(activity.kind as AutomationEventKind) || !activity.kind.startsWith("pr-"))
     return null;
+  // GitLab's aggregate pass trigger comes from its complete, current-head check tracker. Forwarding the parallel
+  // follow notification here would enqueue the same automation twice.
+  if (activity.provider === "gitlab" && activity.kind === "pr-checks-passed") return null;
   if (!activity.profileId || !activity.connectionId || !activity.repositoryName || !activity.pullRequestNumber)
     return null;
   if (activity.role !== "author" && activity.role !== "reviewer" && activity.role !== "observer") return null;
@@ -66,6 +69,7 @@ export class AutomationEventBus {
 export class AutomationCheckTracker {
   private readonly states = new Map<string, string>();
   private readonly knownPullRequests = new Set<string>();
+  private readonly gitlabAggregate = new Map<string, { headSha: string; state: string }>();
 
   constructor(
     private readonly publish: (event: AutomationEvent) => void,
@@ -88,7 +92,8 @@ export class AutomationCheckTracker {
         }
       | undefined;
     const checks = value.checks as
-      { items?: Array<{ id?: string; name?: string; state?: string }>; incomplete?: boolean } | undefined;
+      | { items?: Array<{ id?: string; name?: string; state?: string }>; state?: string; incomplete?: boolean }
+      | undefined;
     const profileId = String(value.profileId || "");
     const connectionId = String(value.connectionId || "");
     const prKey = String(value.prKey || "");
@@ -110,6 +115,41 @@ export class AutomationCheckTracker {
     )
       return;
     const pullRequestKey = JSON.stringify([source, profileId, connectionId, prKey]);
+    const prContext = {
+      prKey,
+      repositoryName,
+      pullRequestNumber,
+      title: pr.title || "",
+      webUrl: pr.webUrl || "",
+      headSha,
+      role,
+      ...(pr.targetRefName ? { targetBranch: pr.targetRefName.replace(/^refs\/heads\//u, "") } : {}),
+      draft: pr.draft === true || pr.isDraft === true,
+    } as const;
+    const warmingUp = Date.parse(detectedAt) - this.startedAt < 10_000;
+    const previousAggregate = this.gitlabAggregate.get(pullRequestKey);
+    if (previousAggregate && previousAggregate.headSha !== headSha) this.gitlabAggregate.delete(pullRequestKey);
+    if (source === "gitlab" && !checks?.incomplete && checks?.state && checks.state !== "unknown") {
+      this.gitlabAggregate.delete(pullRequestKey);
+      this.gitlabAggregate.set(pullRequestKey, { headSha, state: checks.state });
+      while (this.gitlabAggregate.size > 2000) this.gitlabAggregate.delete(this.gitlabAggregate.keys().next().value!);
+      if (
+        !warmingUp &&
+        checks.state === "success" &&
+        previousAggregate?.headSha === headSha &&
+        (previousAggregate.state === "pending" || previousAggregate.state === "failure")
+      ) {
+        this.publish({
+          id: `checks-passed:${pullRequestKey}:${headSha}:${detectedAt}`,
+          detectedAt,
+          source,
+          kind: "pr-checks-passed",
+          profileId,
+          connectionId,
+          pr: prContext,
+        });
+      }
+    }
     const baseline = !this.knownPullRequests.has(pullRequestKey);
     this.knownPullRequests.delete(pullRequestKey);
     this.knownPullRequests.add(pullRequestKey);
@@ -132,7 +172,7 @@ export class AutomationCheckTracker {
       }
       // A partial check list (a failed or paged read) can reveal long-finished checks for the first time.
       if (baseline || (checks?.incomplete === true && previous === undefined)) continue;
-      if (Date.parse(detectedAt) - this.startedAt < 10_000) continue;
+      if (warmingUp) continue;
       if ((previous !== undefined && previous !== "pending") || (state !== "succeeded" && state !== "failed")) continue;
       this.publish({
         id: `check:${key}:${state}`,
@@ -141,17 +181,7 @@ export class AutomationCheckTracker {
         kind: "pr-check-finished",
         profileId,
         connectionId,
-        pr: {
-          prKey,
-          repositoryName,
-          pullRequestNumber,
-          title: pr.title || "",
-          webUrl: pr.webUrl || "",
-          headSha,
-          role,
-          ...(pr.targetRefName ? { targetBranch: pr.targetRefName.replace(/^refs\/heads\//u, "") } : {}),
-          draft: pr.draft === true || pr.isDraft === true,
-        },
+        pr: prContext,
         check: { checkId: String(check.id), name: String(check.name || "Check"), result: state },
       });
     }

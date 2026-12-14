@@ -6,6 +6,7 @@ import { parseAgentCommand, SSH_MCP_CAPABILITY_ENV, SSH_MCP_URL_ENV } from "../s
 import {
   INTERNAL_MCP_CAPABILITY_ENV,
   INTERNAL_MCP_GITHUB_ENABLED_ENV,
+  INTERNAL_MCP_GITLAB_ENABLED_ENV,
   INTERNAL_MCP_JIRA_ENABLED_ENV,
   INTERNAL_MCP_SERVER_NAME,
   INTERNAL_MCP_TASKS_ENABLED_ENV,
@@ -66,6 +67,7 @@ function grantMcpInstalls({ sshMcp, internalMcp }: GrantMcpServers): AgentMcpIns
               INTERNAL_MCP_TASKS_ENABLED_ENV,
               INTERNAL_MCP_JIRA_ENABLED_ENV,
               INTERNAL_MCP_GITHUB_ENABLED_ENV,
+              INTERNAL_MCP_GITLAB_ENABLED_ENV,
               ...(internalMcp.forwardEnv || []),
             ],
           },

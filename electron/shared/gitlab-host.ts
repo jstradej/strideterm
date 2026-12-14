@@ -7,6 +7,20 @@
 
 export const GITLAB_DEFAULT_HOST_URL = "https://gitlab.com";
 
+/** GitLab connection filters accept whole project or group paths. */
+export function matchesGitLabProjectFilters(projectPath: string, filters: readonly string[] | undefined): boolean {
+  if (!filters?.length) return true;
+  if (!projectPath) return false;
+  const project = projectPath.toLowerCase();
+  return filters.some((filter) => {
+    const path = filter
+      .trim()
+      .replace(/^\/+|\/+$/gu, "")
+      .toLowerCase();
+    return Boolean(path) && (project === path || project.startsWith(`${path}/`));
+  });
+}
+
 export interface GitLabHostParts {
   /** Normalised instance root: scheme + host (+ port) + relative-URL prefix, no trailing slash. */
   hostUrl: string;

@@ -124,7 +124,12 @@ export class AutomationDefinitions {
     definitionInput: unknown,
     actor: AutomationActor,
     isolated = false,
-    optIns: { jiraMcpEnabled?: boolean; githubMcpEnabled?: boolean; sshMcpEnabled?: boolean } = {},
+    optIns: {
+      jiraMcpEnabled?: boolean;
+      githubMcpEnabled?: boolean;
+      gitlabMcpEnabled?: boolean;
+      sshMcpEnabled?: boolean;
+    } = {},
     checkout?: { workspaceId: string; cwd: string; parentCwd: string; profileId: string },
   ): Promise<string> {
     this.options.assertScope(parentWorkspaceId);
@@ -143,6 +148,8 @@ export class AutomationDefinitions {
         throw new Error("Parent has not enabled Jira tools");
       if (optIns.githubMcpEnabled === true && !parent.githubMcpEnabled)
         throw new Error("Parent has not enabled GitHub tools");
+      if (optIns.gitlabMcpEnabled === true && !parent.gitlabMcpEnabled)
+        throw new Error("Parent has not enabled GitLab tools");
       if (optIns.sshMcpEnabled === true && !parent.sshMcpEnabled) throw new Error("Parent has not enabled SSH tools");
       if (
         state.workspaces.filter(
@@ -182,6 +189,7 @@ export class AutomationDefinitions {
         jiraMcpEnabled: parent.jiraMcpEnabled === true && optIns.jiraMcpEnabled !== false,
         // Write access to GitHub is an explicit opt-in: a parent that has it does not hand it on by default.
         githubMcpEnabled: parent.githubMcpEnabled === true && optIns.githubMcpEnabled === true,
+        gitlabMcpEnabled: parent.gitlabMcpEnabled === true && optIns.gitlabMcpEnabled === true,
         sshMcpEnabled: parent.sshMcpEnabled === true && optIns.sshMcpEnabled !== false,
         internalMcpEnabled: false,
         sandboxEnabled: parent.sandboxEnabled === true || isolated,
@@ -204,6 +212,7 @@ export class AutomationDefinitions {
     optIns: {
       jiraMcpEnabled?: boolean;
       githubMcpEnabled?: boolean;
+      gitlabMcpEnabled?: boolean;
       sshMcpEnabled?: boolean;
       name?: string;
       isolated?: boolean;
@@ -224,6 +233,8 @@ export class AutomationDefinitions {
         throw new Error("Parent has not enabled Jira tools");
       if (optIns.githubMcpEnabled === true && !parent.githubMcpEnabled)
         throw new Error("Parent has not enabled GitHub tools");
+      if (optIns.gitlabMcpEnabled === true && !parent.gitlabMcpEnabled)
+        throw new Error("Parent has not enabled GitLab tools");
       if (optIns.sshMcpEnabled === true && !parent.sshMcpEnabled) throw new Error("Parent has not enabled SSH tools");
       const input = definitionInput && typeof definitionInput === "object" ? definitionInput : {};
       const at = updatedAt(prior.updatedAt, this.now());
@@ -281,11 +292,18 @@ export class AutomationDefinitions {
         parent.jiraMcpEnabled === true && (optIns.jiraMcpEnabled ?? workspace.jiraMcpEnabled) === true;
       workspace.githubMcpEnabled =
         parent.githubMcpEnabled === true && (optIns.githubMcpEnabled ?? workspace.githubMcpEnabled) === true;
+      workspace.gitlabMcpEnabled =
+        parent.gitlabMcpEnabled === true && (optIns.gitlabMcpEnabled ?? workspace.gitlabMcpEnabled) === true;
       workspace.sshMcpEnabled =
         parent.sshMcpEnabled === true && (optIns.sshMcpEnabled ?? workspace.sshMcpEnabled) === true;
       if (!workspace.githubMcpEnabled) {
         for (const child of state.workspaces) {
           if (child.kind === "task" && child.task?.parentWorkspaceId === workspace.id) child.githubMcpEnabled = false;
+        }
+      }
+      if (!workspace.gitlabMcpEnabled) {
+        for (const child of state.workspaces) {
+          if (child.kind === "task" && child.task?.parentWorkspaceId === workspace.id) child.gitlabMcpEnabled = false;
         }
       }
       if (!workspace.jiraMcpEnabled) {

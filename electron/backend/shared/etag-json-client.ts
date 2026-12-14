@@ -74,6 +74,8 @@ export interface EtagJsonRequestOptions {
   successResponseError?: (response: Response, data: unknown) => Error | undefined;
   method?: string;
   body?: unknown;
+  /** Send a multipart body without JSON encoding or a caller-supplied Content-Type boundary. */
+  bodyType?: "json" | "form-data";
   headers?: Record<string, string>;
   cacheScope?: string;
   signal?: AbortSignal;
@@ -242,7 +244,12 @@ export function createEtagJsonClient<TOptions extends EtagJsonRequestOptions>(
       const response = await fetchImpl(url, {
         method,
         headers: requestHeaders,
-        body: options.body == null ? undefined : JSON.stringify(options.body),
+        body:
+          options.body == null
+            ? undefined
+            : options.bodyType === "form-data"
+              ? (options.body as RequestInit["body"])
+              : JSON.stringify(options.body),
         ...(options.signal && { signal: options.signal }),
         ...(redirect && { redirect }),
       });

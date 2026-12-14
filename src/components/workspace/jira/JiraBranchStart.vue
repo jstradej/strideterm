@@ -3,7 +3,6 @@
     <div
       v-if="branchDialogOpen && selected.ref"
       class="overlay jira-branch-overlay"
-      @click.self="closeBranchStart"
       @keydown.esc.stop="closeBranchStart"
     >
       <JiraStartDevelopmentDialog />

@@ -4168,29 +4168,42 @@ describe("/prs command", () => {
     expect(text).not.toContain("Default PR");
   });
 
-  test("PR action menu preserves profileId for Open Review and Auto-review callbacks", async () => {
-    const cred = makeCredentialStore({ "cred:tg-1": "token123" });
-    const manager = new TelegramManager({ credentialStore: cred });
-    const pr: TelegramPrInfo = {
-      prKey: "gh:77",
-      provider: "github",
-      connectionId: "gh-work",
-      profileId: "work",
-      workspaceId: "github-work",
-      title: "Route me in Work",
-      hasAttention: true,
-    };
+  test.each(["github", "gitlab"] as const)(
+    "%s action menu preserves profile and renders check status",
+    async (provider) => {
+      const cred = makeCredentialStore({ "cred:tg-1": "token123" });
+      const manager = new TelegramManager({ credentialStore: cred });
+      const pr: TelegramPrInfo = {
+        prKey: `${provider}-work:42:77`,
+        provider,
+        connectionId: `${provider}-work`,
+        profileId: "work",
+        workspaceId: `${provider}-work`,
+        title: "Route me in Work",
+        hasAttention: true,
+        checksFailedCount: 1,
+      };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (manager as any)._apiCall = async () => ({ ok: true, result: { message_id: 721 } });
+      const sent = vi.fn(async () => ({ ok: true, result: { message_id: 721 } }));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (manager as any)._apiCall = sent;
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (manager as any)._presentPrActionsMenu("token123", "12345", pr);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (manager as any)._presentPrActionsMenu("token123", "12345", pr);
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const entry = (manager as any).contextByMessageId.get(721);
-    expect(entry?.context?.profileId).toBe("work");
-  });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const entry = (manager as any).contextByMessageId.get(721);
+      expect(entry?.context).toMatchObject({ profileId: "work", provider, prKey: pr.prKey });
+      expect(sent).toHaveBeenCalledWith(
+        "token123",
+        "sendMessage",
+        expect.objectContaining({
+          parse_mode: "MarkdownV2",
+          text: expect.stringContaining("❌ 1 check\\(s\\) failed"),
+        }),
+      );
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

@@ -62,7 +62,7 @@
     ref="patchRoot"
     class="github-review-patch"
     :class="{ 'github-review-patch--wrap': wrapLines }"
-    :aria-label="`GitHub diff for ${file.path}`"
+    :aria-label="`${providerLabel} diff for ${file.path}`"
   >
     <div
       v-for="(row, index) in parsed.lines"
@@ -105,7 +105,7 @@
     ref="patchRoot"
     class="github-review-patch github-review-patch--split"
     :class="{ 'github-review-patch--wrap': wrapLines }"
-    :aria-label="`Split GitHub diff for ${file.path}`"
+    :aria-label="`Split ${providerLabel} diff for ${file.path}`"
   >
     <template v-for="(row, index) in splitRows" :key="index">
       <code v-if="row.header !== undefined" class="github-review-patch__hunk">{{ row.header }}</code>
@@ -153,12 +153,14 @@ import DiffViewer from "../DiffViewer.vue";
 
 const props = defineProps<{
   file: { path: string; patch?: string; additions?: number; deletions?: number };
+  providerLabel?: string;
   readOnly?: boolean;
   target?: { line: number | null; side: "old" | "new"; stale: boolean } | null;
   /** A draft's anchor is being moved: a line click places the draft instead of starting a comment. */
   moveMode?: boolean;
 }>();
 const lineTitle = computed(() => (props.moveMode ? "Move the draft here" : "Comment on this line"));
+const providerLabel = computed(() => props.providerLabel || "GitHub");
 const emit = defineEmits<{
   "request-comment": [location: { line: number; side: "old" | "new"; startLine?: number }];
 }>();

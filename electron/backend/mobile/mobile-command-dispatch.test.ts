@@ -357,7 +357,9 @@ describe("notification feature negotiation", () => {
     const device = makeDevice({ profileAllowlist: ["default"] });
 
     const catalog = await dispatcher.dispatch(makeCommand({ type: "profile.catalog.get", payload: {} }), device);
-    expect(catalog.data).toMatchObject({ notificationFeatures: ["review-comment-target-v1"] });
+    expect(catalog.data).toMatchObject({
+      notificationFeatures: ["review-comment-target-v1", "review-provider-gitlab-v1"],
+    });
 
     const result = await dispatcher.dispatch(
       makeCommand({
@@ -429,7 +431,7 @@ describe("profile catalog", () => {
 
     expect(result).toMatchObject({ status: "succeeded", errorCode: null });
     expect(result.data).toEqual({
-      notificationFeatures: ["review-comment-target-v1"],
+      notificationFeatures: ["review-comment-target-v1", "review-provider-gitlab-v1"],
       profiles: [
         { id: "default", name: "Default 2", workspaceCount: 1, workspaceNames: ["Fix the parser #3"] },
         { id: "other", name: "asdf", workspaceCount: 1, workspaceNames: [] },
@@ -446,7 +448,7 @@ describe("profile catalog", () => {
       makeDevice({ capabilities: ["status.read"] }),
     );
     expect(result.data).toEqual({
-      notificationFeatures: ["review-comment-target-v1"],
+      notificationFeatures: ["review-comment-target-v1", "review-provider-gitlab-v1"],
       profiles: [{ id: "default", name: "Default", workspaceCount: 1, workspaceNames: ["Fix the parser #3"] }],
     });
   });

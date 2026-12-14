@@ -24,13 +24,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- GitLab responses are open-ended JSON */
 import { randomUUID } from "node:crypto";
 import { createRecoveryQueue } from "./shared/recovery-queue.js";
-import { isGitLabRequestError, type GitLabApi } from "./gitlab-api.js";
+import { isGitLabRequestError, type GitLabApi, type GitLabPosition } from "./gitlab-api.js";
 import {
-  GITLAB_ANCHOR_SUPPORTS_RANGE,
   anchorMatchesDiffRefs,
-  buildGitLabPosition,
   diffRefsFromVersion,
   hasDiffRefs,
+  positionForGitLabAnchor,
+  type GitLabApiDiffFile,
 } from "./gitlab-anchor.js";
 import { gitlabVersionFeatures, parseGitLabPrKey } from "./gitlab-utils.js";
 import { isGitLabDraftAnchor, staleAnchorError } from "../shared/review-draft-anchor.js";
@@ -61,6 +61,8 @@ export interface GitLabPublishItem {
   inReplyToDiscussionId?: string;
   /** When the request left (ISO). A lost answer is looked for after this time. */
   sentAt?: string;
+  /** The original request when this operation was stopped by an unresolved earlier send. */
+  earlierSend?: { asDraft: boolean; body: string };
   /** A link a person can open to check the outcome. */
   url?: string;
   message?: string;
@@ -269,12 +271,15 @@ function checkAnchor(
   return { anchor: comment.anchor };
 }
 
-/** The newest journalled item for a comment key across this MR's operations (newest operation first). */
-function previousItem(store: GitLabPublishStore, prKey: string, commentKey: string): GitLabPublishItem | null {
+/** A pre-send failure must not hide an earlier write whose result is still unknown. */
+function previousUncertainItem(store: GitLabPublishStore, prKey: string, commentKey: string) {
   for (const op of store.listPublishOperations(prKey)) {
-    const items = (op as Partial<GitLabPublishOperationRecord>).items;
+    const { items, kind } = op as Partial<GitLabPublishOperationRecord>;
     const found = items?.find((candidate) => candidate.commentKey === commentKey);
-    if (found) return found;
+    if (found?.sentAt && (found.state === "verify-on-gitlab" || found.state === "pending")) {
+      return { item: found, kind };
+    }
+    if (found?.sentAt || found?.state === "published" || found?.state === "draft-created") return null;
   }
   return null;
 }
@@ -289,18 +294,62 @@ async function findOwnNote(
     r.api.getCurrentUser(r.connection, r.token),
     r.api.listDiscussions(r.connection, r.token, r.projectId, r.iid),
   ]);
+  if (!me?.id) throw new Error("GitLab did not identify this connection's account.");
   const since = Date.parse(item.sentAt || "") - SENT_AT_TOLERANCE_MS;
   const wanted = item.body.trim();
   for (const discussion of discussions.items) {
     for (const note of (discussion?.notes || []) as Array<Record<string, any>>) {
       if (note.system === true) continue;
-      if (String(note.author?.id ?? "") !== String(me?.id ?? "x")) continue;
+      if (String(note.author?.id ?? "") !== String(me.id)) continue;
       if (String(note.body ?? "").trim() !== wanted) continue;
       if (Number.isFinite(since) && Date.parse(String(note.created_at || "")) < since) continue;
       const noteId = String(note.id ?? "");
       return { discussionId: String(discussion.id ?? ""), noteId, url: noteUrl(webUrl, noteId) };
     }
   }
+  if (discussions.partial) throw new Error("GitLab did not return every discussion.");
+  return null;
+}
+
+/** Check the original text and both destinations when a previous review draft may have reached GitLab. */
+async function earlierSendProblem(r: Resolved, store: GitLabPublishStore, item: GitLabPublishItem, webUrl: string) {
+  const previous = previousUncertainItem(store, r.prKey, item.commentKey);
+  if (!previous) return null;
+  item.sentAt = previous.item.sentAt;
+  const original = previous.item.earlierSend ?? {
+    asDraft: previous.kind === "send-as-review",
+    body: previous.item.body,
+  };
+  item.earlierSend = original;
+  try {
+    const found = await findOwnNote(r, { ...previous.item, body: original.body }, webUrl);
+    if (found) {
+      item.candidate = found;
+      return {
+        url: found.url,
+        message:
+          "A note of yours with the same text already exists on the merge request. Check it there; if it is this comment, delete this draft, otherwise delete the note on GitLab and publish again.",
+      };
+    }
+    if (original.asDraft) {
+      const drafts = await r.api.listDraftNotes(r.connection, r.token, r.projectId, r.iid);
+      if (drafts.items.some((draft) => String(draft.note || "").trim() === original.body.trim())) {
+        return {
+          url: webUrl,
+          message:
+            "A matching draft note already exists on GitLab. Check pending draft notes on the merge request before sending again.",
+        };
+      }
+      if (drafts.partial) throw new Error("GitLab did not return every draft note.");
+    }
+  } catch (error) {
+    return {
+      url: previous.item.url || webUrl,
+      message: `Could not check GitLab for the earlier attempt (${errorText(error, "request failed")}); nothing was sent again.`,
+    };
+  }
+  delete item.sentAt;
+  delete item.earlierSend;
   return null;
 }
 
@@ -310,12 +359,21 @@ async function readFresh(r: Resolved): Promise<{
   /** The newest version's head is not the MR's head yet (GitLab is still computing the new version). */
   versionBehind: boolean;
   webUrl: string;
+  getPosition: (_anchor: GitLabDraftAnchor) => Promise<GitLabPosition>;
 }> {
   const mr = await r.api.getMergeRequest(r.connection, r.token, r.projectId, r.iid);
   const versions = await r.api.listVersions(r.connection, r.token, r.projectId, r.iid);
   const refs = diffRefsFromVersion(versions[0]);
   const versionBehind = Boolean(mr?.sha) && hasDiffRefs(refs) && refs.headSha !== String(mr.sha);
-  return { mr, refs, versionBehind, webUrl: String(mr?.web_url || "") };
+  let versionFiles: Promise<GitLabApiDiffFile[]> | undefined;
+  const getPosition = async (anchor: GitLabDraftAnchor) => {
+    if (!anchor.lineRange) return positionForGitLabAnchor(anchor);
+    versionFiles ??= r.api
+      .getVersion(r.connection, r.token, r.projectId, r.iid, versions[0].id)
+      .then((version) => version?.diffs || []);
+    return positionForGitLabAnchor(anchor, await versionFiles);
+  };
+  return { mr, refs, versionBehind, webUrl: String(mr?.web_url || ""), getPosition };
 }
 
 function newRecord(
@@ -377,7 +435,7 @@ export async function publishQueuedDrafts(
   const r = resolve(deps, input.prKey, input.callerProfileId);
   return queue.run(queueKey(r.connection.id, r.prKey), async () => {
     // Fresh read BEFORE anything is claimed or sent: an unreadable MR leaves every draft queued.
-    const { refs, versionBehind, webUrl } = await readFresh(r);
+    const { refs, versionBehind, webUrl, getPosition } = await readFresh(r);
     const record = newRecord("publish", r.prKey, webUrl, r.now());
     activeOperations.add(record.operationId);
     try {
@@ -394,35 +452,16 @@ export async function publishQueuedDrafts(
           throw new GitLabPublishItemError(state, message, url);
         };
 
+        const earlier = await earlierSendProblem(r, store, item, webUrl);
+        if (earlier) return fail("verify-on-gitlab", earlier.message, earlier.url);
+
         const checked = checkAnchor(item, entry, refs, versionBehind);
         if (checked && "state" in checked) return fail(checked.state, checked.message);
-        const anchor = checked?.anchor;
-
-        // A previous attempt whose answer was lost: look for it before sending anything again.
-        const before = previousItem(store, r.prKey, item.commentKey);
-        if (before?.state === "verify-on-gitlab" && before.sentAt) {
-          item.sentAt = before.sentAt;
-          const lookup = await findOwnNote(r, { ...item, sentAt: before.sentAt }, webUrl).then(
-            (note) => ({ note }),
-            (error: unknown) => ({ error }),
-          );
-          if ("error" in lookup) {
-            return fail(
-              "verify-on-gitlab",
-              `Could not check GitLab for the earlier attempt (${errorText(lookup.error, "request failed")}); nothing was sent again.`,
-              before.url || webUrl,
-            );
-          }
-          const found = lookup.note;
-          if (found) {
-            item.candidate = found;
-            return fail(
-              "verify-on-gitlab",
-              "A note of yours with the same text already exists on the merge request. Check it there; if it is this comment, delete this draft, otherwise delete the note on GitLab and publish again.",
-              found.url,
-            );
-          }
-        }
+        const position = checked
+          ? await getPosition(checked.anchor).catch((error: unknown) =>
+              fail("failed", errorText(error, "Could not read the GitLab diff for this comment.")),
+            )
+          : undefined;
 
         item.sentAt = new Date(r.now()).toISOString();
         item.state = "pending";
@@ -440,12 +479,10 @@ export async function publishQueuedDrafts(
             );
             item.discussionId = item.inReplyToDiscussionId;
             item.noteId = String(result?.id ?? "");
-          } else if (item.kind === "inline") {
+          } else if (position) {
             result = await r.api.createDiscussion(r.connection, r.token, r.projectId, r.iid, {
               body: item.body,
-              position: buildGitLabPosition(anchor as GitLabDraftAnchor, {
-                supportsRange: GITLAB_ANCHOR_SUPPORTS_RANGE,
-              }),
+              position,
             });
             item.discussionId = String(result?.id ?? "");
             item.noteId = String(result?.notes?.[0]?.id ?? "");
@@ -545,7 +582,7 @@ export async function submitReview(
         "An earlier review of this merge request was not finished and still has draft notes on GitLab. Finish or discard it first.",
       );
     }
-    const { mr, refs, versionBehind, webUrl } = await readFresh(r);
+    const { mr, refs, versionBehind, webUrl, getPosition } = await readFresh(r);
     if (input.decision !== "none" && String(mr?.sha || "") !== input.expectedSha) {
       throw new Error("The merge request changed since you reviewed it (new commits). Refresh and try again.");
     }
@@ -560,27 +597,28 @@ export async function submitReview(
       await store.syncPendingDrafts(r.prKey, async (entry) => {
         const item = itemFromEntry(entry);
         record.items.push(item);
-        const fail = async (state: GitLabPublishItemState, message: string): Promise<never> => {
+        const fail = async (state: GitLabPublishItemState, message: string, url?: string): Promise<never> => {
           item.state = state;
           item.message = message;
+          if (url) item.url = url;
           await persist(store, record, r.now());
-          throw new GitLabPublishItemError(state, message);
+          throw new GitLabPublishItemError(state, message, url);
         };
+        const earlier = await earlierSendProblem(r, store, item, webUrl);
+        if (earlier) return fail("verify-on-gitlab", earlier.message, earlier.url);
         const checked = checkAnchor(item, entry, refs, versionBehind);
         if (checked && "state" in checked) return fail(checked.state, checked.message);
+        const position = checked
+          ? await getPosition(checked.anchor).catch((error: unknown) =>
+              fail("failed", errorText(error, "Could not read the GitLab diff for this comment.")),
+            )
+          : undefined;
         item.sentAt = new Date(r.now()).toISOString();
         await persist(store, record, r.now());
         try {
           const created = await r.api.createDraftNote(r.connection, r.token, r.projectId, r.iid, {
             note: item.body,
-            ...(item.kind === "inline"
-              ? {
-                  position: buildGitLabPosition(checked!.anchor as GitLabDraftAnchor, {
-                    supportsRange: GITLAB_ANCHOR_SUPPORTS_RANGE,
-                  }),
-                  commitId: (checked!.anchor as GitLabDraftAnchor).headSha,
-                }
-              : {}),
+            ...(checked && { position, commitId: checked.anchor.headSha }),
             ...(item.kind === "reply" ? { inReplyToDiscussionId: item.inReplyToDiscussionId } : {}),
           });
           const id = Number(created?.id);

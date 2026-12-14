@@ -1065,8 +1065,8 @@ export async function readFileAtRevision(
   } catch (err) {
     const error = err as { stderr?: string };
     const stderr = (error?.stderr || "").trim();
-    const missing = /exists on disk, but not in|does not exist|fatal: path|fatal: bad object/i.test(stderr);
-    return { ok: !missing, content: "", missing, error: stderr || "git show failed", revision };
+    const missing = /fatal: path .* (?:exists on disk, but not in|does not exist in)/i.test(stderr);
+    return { ok: missing, content: "", missing, ...(missing ? {} : { error: stderr || "git show failed" }), revision };
   }
 }
 
@@ -1174,7 +1174,8 @@ export async function computeFileDiff(
     revisionRef = "",
     baseRef = "",
     targetRef = "",
-  }: { source?: string; revisionRef?: string; baseRef?: string; targetRef?: string } = {},
+    basePath = relativePath,
+  }: { source?: string; revisionRef?: string; baseRef?: string; targetRef?: string; basePath?: string } = {},
 ): Promise<DiffResult> {
   const language = guessLanguageFromPath(relativePath);
 
@@ -1183,7 +1184,7 @@ export async function computeFileDiff(
       return errorDiff("Both safe base and target revisions are required", source);
     }
     const [left, right] = await Promise.all([
-      readFileAtRevision(rootPath, relativePath, baseRef),
+      readFileAtRevision(rootPath, basePath, baseRef),
       readFileAtRevision(rootPath, relativePath, targetRef),
     ]);
     return {

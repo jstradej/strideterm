@@ -4,7 +4,7 @@ Review Azure DevOps pull requests in strIDEterm workspaces. Browse an inbox, ins
 
 ## Connect Azure DevOps
 
-Open the Azure DevOps workspace and select **Add Azure connection** for your first account. For another account, select **Add connection**. To update an existing account, open **Connections → Edit**. Enter your organization URL (for example, `https://dev.azure.com/myorg`), your sign-in name or email, a personal access token, and a local folder for review workspaces. The token needs **Code: Read** to browse pull requests; add **Code: Read & Write** for actions such as publishing comments or votes and pushing changes. You can limit the inbox to selected projects or repositories. Keep the token private; strIDEterm stores it with your saved credentials.
+Open **Settings → Integrations → Azure DevOps** and select **Add connection** or **Edit**. You can also manage connections in the Azure DevOps workspace. Enter your organization URL (for example, `https://dev.azure.com/myorg`), your sign-in name or email, a personal access token, and a local folder for review workspaces. The token needs **Code: Read** to browse pull requests; add **Code: Read & Write** for actions such as publishing comments or votes and pushing changes. You can limit the inbox to selected projects or repositories. Keep the token private; strIDEterm stores it with your saved credentials.
 
 ## Find and open a pull request
 

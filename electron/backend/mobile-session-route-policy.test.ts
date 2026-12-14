@@ -334,6 +334,8 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/gitlab/pull-request/comment": "guarded",
   "/api/gitlab/pull-request/open": "guarded",
   "/api/gitlab/pull-request/open-by-reference": "guarded",
+  "/api/gitlab/pull-request-search": "guarded",
+  "/api/gitlab/pull-request-lookup": "guarded",
   "/api/gitlab/pull-request/review-decision": "guarded",
   "/api/gitlab/pull-request/seen": "guarded",
   "/api/gitlab/pull-request/thread-status": "guarded",
@@ -342,6 +344,15 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/gitlab/quickfix/list-repos": "guarded",
   "/api/gitlab/refresh": "guarded",
   "/api/gitlab/rerun-check": "guarded",
+  "/api/gitlab/project-pipelines/projects": "guarded",
+  "/api/gitlab/project-pipelines/list": "guarded",
+  "/api/gitlab/project-pipelines/detail": "guarded",
+  "/api/gitlab/project-pipelines/refs": "guarded",
+  "/api/gitlab/project-pipelines/job-log": "deny",
+  "/api/gitlab/issues/projects": "guarded",
+  "/api/gitlab/issues/assignees": "guarded",
+  "/api/gitlab/issues/search": "guarded",
+  "/api/gitlab/issues/detail": "guarded",
   "/api/github/file-viewed": "guarded",
   "/api/github/comment-reaction": "guarded",
   "/api/github/review-thread-resolution": "guarded",
@@ -357,6 +368,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/github/pull-request-search": "guarded",
   "/api/github/actions-catalog": "guarded",
   "/api/github/review-history": "guarded",
+  "/api/gitlab/review-history": "guarded",
   "/api/github/closed-pull-requests": "guarded",
   "/api/project/activate": "guarded",
   "/api/project/delete": "guarded",
@@ -915,6 +927,21 @@ describe("GitLab routes for a mobile session", () => {
       reason: "target-outside-profile",
     });
     expect(decide("/api/github/quickfix/list-repos", { connectionId: "gh-unknown" })).toEqual({ allow: true });
+  });
+
+  test("MR search and preview are read-only paired-client routes and remain connection-scoped", () => {
+    for (const route of ["/api/gitlab/pull-request-search", "/api/gitlab/pull-request-lookup"]) {
+      expect(classifyMobileRoute(route)).toBe("guarded");
+      expect(decide(route, { connectionId: "gl-work" })).toMatchObject({
+        allow: false,
+        reason: "target-outside-profile",
+      });
+      expect(decide(route, { connectionId: "gl-home" })).toEqual({ allow: true });
+      expect(decide(route, { connectionId: "gl-unknown" })).toMatchObject({
+        allow: false,
+        reason: "target-outside-profile",
+      });
+    }
   });
 
   test("the connection named inside a prKey is checked too", () => {

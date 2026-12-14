@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import JiraHeaderSearch from "./JiraHeaderSearch.vue";
+import CustomSelect from "../common/CustomSelect.vue";
 import QuickFixWizardDialog from "../dialogs/QuickFixWizardDialog.vue";
 import { apiKey } from "../../types/keys.js";
 import { useGitHubIssuesNavigation } from "../../stores/github-issues-navigation.js";
@@ -130,6 +131,45 @@ describe("JiraHeaderSearch", () => {
     document.body.innerHTML = "";
     // The Issues tab saves its filters per connection; they must not leak into the next test.
     localStorage.clear();
+  });
+
+  it("uses the shared issue source selector to search GitLab alongside GitHub", async () => {
+    const searchGitLabIssues = vi.fn().mockResolvedValue({ issues: [], partial: false });
+    const { store, wrapper } = setup(
+      {
+        listJiraConnections: vi.fn().mockResolvedValue([]),
+        listGitLabIssueProjects: vi.fn().mockResolvedValue({ projects: [], partial: false }),
+        searchGitLabIssues,
+      },
+      [],
+    );
+    store.payload = {
+      ...store.payload,
+      github: { connections: [{ id: "gh-1", enabled: true, profileId: "default" }] },
+      gitlab: {
+        connections: [
+          {
+            id: "gl-1",
+            enabled: true,
+            profileId: "default",
+            hostUrl: "https://gitlab.example",
+            currentUserId: "42",
+          },
+        ],
+      },
+    } as AnyApi;
+    await flushPromises();
+    expect(wrapper.get("input").attributes("aria-label")).toBe("Search GitHub");
+    await wrapper.get("input").trigger("focus");
+    wrapper.findComponent(CustomSelect).vm.$emit("update:modelValue", "gitlab");
+    await flushPromises();
+    expect(wrapper.get("input").attributes("aria-label")).toBe("Search GitLab");
+    await type(wrapper, "payments");
+    expect(searchGitLabIssues).toHaveBeenLastCalledWith({
+      connectionId: "gl-1",
+      search: "payments",
+      state: "all",
+    });
   });
 
   it("keeps the result screen with Start development when an attachment of the new issue failed", async () => {

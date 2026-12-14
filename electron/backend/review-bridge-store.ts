@@ -686,10 +686,10 @@ export async function createReviewBridgeStore(rootPath: string) {
         state != 'done'
         OR operation_id IN (
           SELECT operation_id FROM publish_operations
-          WHERE pr_key = ?1 AND state = 'done' ORDER BY created_at DESC, operation_id DESC LIMIT 20
+          WHERE pr_key = ?1 AND state = 'done' ORDER BY created_at DESC, rowid DESC LIMIT 20
         )
       )
-      ORDER BY created_at DESC, operation_id DESC
+      ORDER BY created_at DESC, rowid DESC
     `),
     deletePublishOperation: db.prepare(`DELETE FROM publish_operations WHERE operation_id = ?`),
     prunePublishOperations: db.prepare(`

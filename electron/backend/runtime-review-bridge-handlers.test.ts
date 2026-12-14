@@ -692,6 +692,22 @@ describe("createReviewBridgeDraftComment — GitLab anchor", () => {
     expect(createDraftComment).not.toHaveBeenCalled();
   });
 
+  test("does not anchor a click made on a diff that changed during the request", async () => {
+    const { handlers, createDraftComment } = setup("gitlab", {
+      ok: true,
+      anchor: { ...resolvedAnchor, baseSha: "base", startSha: "target" },
+    });
+    await expect(
+      handlers.createReviewBridgeDraftComment({
+        prKey: "gl:1:2",
+        body: "x",
+        anchor: pick,
+        expectedGitLabDiffRefs: { baseSha: "base", startSha: "target", headSha: "older-head" },
+      }),
+    ).rejects.toThrow("The GitLab diff changed");
+    expect(createDraftComment).not.toHaveBeenCalled();
+  });
+
   test("an anchor on a non-GitLab pull request is refused", async () => {
     const { handlers, createDraftComment } = setup("github", { ok: true, anchor: resolvedAnchor });
     await expect(handlers.createReviewBridgeDraftComment({ prKey: "gh:1", body: "x", anchor: pick })).rejects.toThrow(

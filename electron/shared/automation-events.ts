@@ -20,9 +20,9 @@ export interface AutomationEvent {
     targetBranch?: string;
     draft: boolean;
   };
-  /** Metadata only. The issue body is never carried; the agent reads it with `github_get_issue`. */
+  /** Metadata only. The agent reads the issue body with the provider's issue tool. */
   issue?: {
-    /** Lowercase host of the GitHub connection, for example `github.com`. */
+    /** Host of the connection, for example `github.com`. */
     host: string;
     repositoryName: string;
     number: number;
@@ -31,7 +31,7 @@ export interface AutomationEvent {
     /** Current label names when the event was observed. */
     labels: string[];
     state: "open" | "closed";
-    /** Login of the user who caused the event, when GitHub reports one. */
+    /** Login of the user who caused the event, when the provider reports one. */
     actor?: string;
     /** `issue-labeled`: the label that was added. */
     label?: string;
@@ -78,23 +78,23 @@ const EVENT_CATALOG = [
   {
     kind: "pr-checks-passed",
     label: "Checks passed",
-    sources: ["github"],
-    restrictions: "Followed PRs only",
+    sources: ["github", "gitlab"],
+    restrictions: "GitHub: followed PRs; GitLab: same-commit result change",
   },
   { kind: "pr-check-finished", label: "Check finished", sources: ["azure-devops", "github", "gitlab"] },
   { kind: "pr-merged", label: "Pull request merged", sources: ["azure-devops", "github", "gitlab"] },
   { kind: "pr-closed", label: "Pull request closed", sources: ["azure-devops", "github", "gitlab"] },
-  { kind: "issue-new", label: "Issue opened", sources: ["github"] },
+  { kind: "issue-new", label: "Issue opened", sources: ["github", "gitlab"] },
   {
     kind: "issue-labeled",
     label: "Issue labelled",
-    sources: ["github"],
+    sources: ["github", "gitlab"],
     restrictions: "Labels filter matches the added label",
   },
-  { kind: "issue-assigned", label: "Issue assigned", sources: ["github"] },
-  { kind: "issue-new-comment", label: "Issue comment", sources: ["github"] },
-  { kind: "issue-closed", label: "Issue closed", sources: ["github"] },
-  { kind: "issue-reopened", label: "Issue reopened", sources: ["github"] },
+  { kind: "issue-assigned", label: "Issue assigned", sources: ["github", "gitlab"] },
+  { kind: "issue-new-comment", label: "Issue comment", sources: ["github", "gitlab"] },
+  { kind: "issue-closed", label: "Issue closed", sources: ["github", "gitlab"] },
+  { kind: "issue-reopened", label: "Issue reopened", sources: ["github", "gitlab"] },
   { kind: "jira-issue-added", label: "Jira issue added", sources: ["jira"] },
   { kind: "jira-issue-removed", label: "Jira issue removed", sources: ["jira"] },
   { kind: "jira-issue-changed", label: "Jira issue changed", sources: ["jira"] },
@@ -117,8 +117,21 @@ export const AUTOMATION_EVENT_KINDS = EVENT_CATALOG.map((event) => event.kind) a
   ...AutomationEventKind[],
 ];
 
-export function isGitHubIssueEventKind(kind: AutomationEventKind): boolean {
+export function isRepositoryIssueEventKind(kind: AutomationEventKind): boolean {
   return kind.startsWith("issue-");
+}
+
+export function isIssueRepositoryForSource(source: AutomationEventSource, repository: string): boolean {
+  const parts = repository.split("/");
+  if (!parts.every((part) => /^[A-Za-z0-9_.-]+$/u.test(part) && part !== "." && part !== "..")) return false;
+  switch (source) {
+    case "github":
+      return parts.length === 2;
+    case "gitlab":
+      return parts.length >= 2;
+    default:
+      return false;
+  }
 }
 
 /** Whether a GitHub connection's owner and repository filters allow it to read `owner/repository` (case-insensitive). */

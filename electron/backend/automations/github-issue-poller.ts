@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { AutomationEvent } from "../../shared/automation-events.js";
-import { githubConnectionAllowsRepository, isGitHubIssueEventKind } from "../../shared/automation-events.js";
+import { githubConnectionAllowsRepository, isRepositoryIssueEventKind } from "../../shared/automation-events.js";
 import type { AppState } from "../../shared/types/state.js";
 import { GitHubHttpError } from "../github-http-error.js";
 import { writeFileAtomic } from "../shared/fs-durable.js";
@@ -11,18 +11,22 @@ import { pollGitHubIssueActivity, type GitHubIssueCursor, type GitHubIssueFeed }
 const MAX_BACKOFF_MS = 15 * 60_000;
 const REPOSITORY_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
-export interface GitHubIssuePollTarget {
+export interface RepositoryIssuePollTarget {
   profileId: string;
   connectionId: string;
   /** As written in the trigger; compared and keyed case-insensitively. */
   repositoryName: string;
+  /** GitLab distinguishes the account and relative URL of a self-managed installation. */
+  scope?: string;
 }
 
-function targetKey(target: GitHubIssuePollTarget): string {
-  return JSON.stringify([target.profileId, target.connectionId, target.repositoryName.toLowerCase()]);
+function targetKey(target: RepositoryIssuePollTarget): string {
+  const identity = [target.profileId, target.connectionId, target.repositoryName.toLowerCase()];
+  if (target.scope) identity.push(target.scope);
+  return JSON.stringify(identity);
 }
 
-export interface GitHubIssueUnreachableRepository {
+export interface UnreachableIssueRepository {
   workspaceId: string;
   profileId: string;
   repositoryName: string;
@@ -30,10 +34,10 @@ export interface GitHubIssueUnreachableRepository {
   message: string;
 }
 
-export interface GitHubIssuePollPlan {
-  targets: GitHubIssuePollTarget[];
+export interface RepositoryIssuePollPlan<Target extends RepositoryIssuePollTarget = RepositoryIssuePollTarget> {
+  targets: Target[];
   /** Repositories an enabled automation names but no enabled connection of its profile may read. */
-  unreachable: GitHubIssueUnreachableRepository[];
+  unreachable: UnreachableIssueRepository[];
 }
 
 /**
@@ -41,9 +45,9 @@ export interface GitHubIssuePollPlan {
  * profile that are allowed to see it. Nothing is polled for a repository no enabled automation names; one that no
  * connection may read is reported in `unreachable` instead of being dropped without a trace.
  */
-export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "settings">): GitHubIssuePollPlan {
-  const targets = new Map<string, GitHubIssuePollTarget>();
-  const unreachable: GitHubIssueUnreachableRepository[] = [];
+export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "settings">): RepositoryIssuePollPlan {
+  const targets = new Map<string, RepositoryIssuePollTarget>();
+  const unreachable: UnreachableIssueRepository[] = [];
   const connections = state.settings.integrations.github.connections;
   for (const workspace of state.workspaces) {
     const trigger = workspace.kind === "automation" ? workspace.automation?.trigger : undefined;
@@ -51,7 +55,7 @@ export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "set
       !workspace.automation?.enabled ||
       trigger?.type !== "event" ||
       trigger.source !== "github" ||
-      !trigger.kinds.some(isGitHubIssueEventKind)
+      !trigger.kinds.some(isRepositoryIssueEventKind)
     )
       continue;
     const profileId = workspace.profileId || "default";
@@ -85,19 +89,19 @@ export function planGitHubIssuePolling(state: Pick<AppState, "workspaces" | "set
   return { targets: [...targets.values()], unreachable };
 }
 
-export function githubIssuePollTargets(state: Pick<AppState, "workspaces" | "settings">): GitHubIssuePollTarget[] {
+export function githubIssuePollTargets(state: Pick<AppState, "workspaces" | "settings">): RepositoryIssuePollTarget[] {
   return planGitHubIssuePolling(state).targets;
 }
 
 /** The current state of a repository whose polling is failing. Times are epoch milliseconds. */
-export interface GitHubIssuePollHealth extends GitHubIssuePollTarget {
+export interface RepositoryIssuePollHealth extends RepositoryIssuePollTarget {
   /** User-readable cause, without status codes or timestamps. */
   message: string;
   failingSince: number;
   nextRetryAt: number;
 }
 
-export interface GitHubIssuePollingProblem {
+export interface RepositoryIssuePollingProblem {
   repository: string;
   message: string;
   /** ISO time of the next attempt; absent when nothing will be retried (the repository is unreachable). */
@@ -108,19 +112,27 @@ export interface GitHubIssuePollingProblem {
  * What keeps one automation's issue triggers from firing: repositories no connection can read, and repositories
  * whose polling fails through every connection that could read them.
  */
-export function githubIssuePollingProblems(
-  workspace: { id: string; profileId?: string; automation?: { trigger?: { type: string; repositories?: string[] } } },
-  plan: GitHubIssuePollPlan,
-  health: readonly GitHubIssuePollHealth[],
-): GitHubIssuePollingProblem[] {
+export function repositoryIssuePollingProblems(
+  workspace: {
+    id: string;
+    profileId?: string;
+    automation?: { trigger?: { type: string; repositories?: string[]; connectionId?: string } };
+  },
+  plan: RepositoryIssuePollPlan,
+  health: readonly RepositoryIssuePollHealth[],
+): RepositoryIssuePollingProblem[] {
   const profileId = workspace.profileId || "default";
-  const problems: GitHubIssuePollingProblem[] = [];
+  const connectionId = workspace.automation?.trigger?.connectionId;
+  const problems: RepositoryIssuePollingProblem[] = [];
   for (const item of plan.unreachable)
     if (item.workspaceId === workspace.id) problems.push({ repository: item.repositoryName, message: item.message });
   for (const repository of workspace.automation?.trigger?.repositories ?? []) {
     const lower = repository.toLowerCase();
     const targets = plan.targets.filter(
-      (item) => item.profileId === profileId && item.repositoryName.toLowerCase() === lower,
+      (item) =>
+        item.profileId === profileId &&
+        item.repositoryName.toLowerCase() === lower &&
+        (!connectionId || item.connectionId === connectionId),
     );
     if (!targets.length) continue;
     const failing = targets.map((target) => health.find((item) => targetKey(item) === targetKey(target)));
@@ -159,26 +171,29 @@ const cursorSchema = z
     issueNumber: z.number().int().nonnegative(),
   })
   .strict();
-const cursorFileSchema = z.object({ v: z.literal(1), cursors: z.record(z.string(), cursorSchema) }).strict();
-
 /** Durable cursors, so a restart resumes where polling stopped instead of replaying or losing events. */
-export class GitHubIssueCursorStore {
-  private cursors: Map<string, GitHubIssueCursor> | undefined;
+export class IssueCursorStore<Cursor> {
+  private cursors: Map<string, Cursor> | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly file: string,
     private readonly warn: (message: string) => void,
+    private readonly schema: z.ZodType<Cursor>,
+    private readonly provider: string,
   ) {}
 
-  private async load(): Promise<Map<string, GitHubIssueCursor>> {
+  private async load(): Promise<Map<string, Cursor>> {
     if (this.cursors) return this.cursors;
-    let parsed: z.infer<typeof cursorFileSchema> | undefined;
+    let parsed: { cursors: Record<string, Cursor> } | undefined;
     try {
-      parsed = cursorFileSchema.parse(JSON.parse(await readFile(this.file, "utf8")));
+      parsed = z
+        .object({ v: z.literal(1), cursors: z.record(z.string(), this.schema) })
+        .strict()
+        .parse(JSON.parse(await readFile(this.file, "utf8")));
     } catch (error) {
       // A missing file is the normal first start. A damaged one only costs a fresh, silent baseline.
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-        this.warn("GitHub issue cursors were unreadable; starting from a new baseline");
+        this.warn(`${this.provider} issue cursors were unreadable; starting from a new baseline`);
     }
     this.cursors = new Map(Object.entries(parsed?.cursors ?? {}));
     return this.cursors;
@@ -190,20 +205,21 @@ export class GitHubIssueCursorStore {
     return current;
   }
 
-  private async save(cursors: Map<string, GitHubIssueCursor>): Promise<void> {
+  private async save(cursors: Map<string, Cursor>): Promise<void> {
     await mkdir(path.dirname(this.file), { recursive: true });
     await writeFileAtomic(this.file, `${JSON.stringify({ v: 1, cursors: Object.fromEntries(cursors) })}\n`);
   }
 
-  get(key: string): Promise<GitHubIssueCursor | undefined> {
+  get(key: string): Promise<Cursor | undefined> {
     return this.enqueue(async () => (await this.load()).get(key));
   }
 
-  set(key: string, cursor: GitHubIssueCursor): Promise<void> {
+  set(key: string, cursor: Cursor): Promise<void> {
     return this.enqueue(async () => {
       const cursors = await this.load();
-      cursors.set(key, cursor);
-      await this.save(cursors);
+      const next = new Map(cursors).set(key, cursor);
+      await this.save(next);
+      this.cursors = next;
     });
   }
 
@@ -213,43 +229,69 @@ export class GitHubIssueCursorStore {
       const cursors = await this.load();
       const stale = [...cursors.keys()].filter((key) => !keys.has(key));
       if (!stale.length) return;
-      for (const key of stale) cursors.delete(key);
-      await this.save(cursors);
+      const next = new Map(cursors);
+      for (const key of stale) next.delete(key);
+      await this.save(next);
+      this.cursors = next;
     });
   }
 }
 
-export interface GitHubIssuePollerOptions {
-  targets: () => GitHubIssuePollTarget[];
-  /** Null when the connection is gone or disabled; throws when it cannot be used (for example, no token). */
-  resolve: (target: GitHubIssuePollTarget) => { feed: GitHubIssueFeed; host: string; intervalMs: number } | null;
-  cursors: GitHubIssueCursorStore;
+export class GitHubIssueCursorStore extends IssueCursorStore<GitHubIssueCursor> {
+  constructor(file: string, warn: (message: string) => void) {
+    super(file, warn, cursorSchema, "GitHub");
+  }
+}
+
+interface IssuePollerOptions<Target extends RepositoryIssuePollTarget, Cursor> {
+  targets: () => Target[];
+  cursors: IssueCursorStore<Cursor>;
   publish: (event: AutomationEvent) => void;
   warn: (message: string, meta: Record<string, unknown>) => void;
   info?: (message: string, meta: Record<string, unknown>) => void;
   /** Repositories no enabled connection can read; warned about once each. */
-  unreachable?: () => GitHubIssueUnreachableRepository[];
+  unreachable?: () => UnreachableIssueRepository[];
   /** Called when a repository starts or stops failing, so the dashboard can be refreshed. */
   onHealthChange?: () => void;
   now?: () => number;
   tickMs?: number;
 }
 
+export interface GitHubIssuePollerOptions extends IssuePollerOptions<RepositoryIssuePollTarget, GitHubIssueCursor> {
+  /** Null when the connection is gone or disabled; throws when it cannot be used (for example, no token). */
+  resolve: (target: RepositoryIssuePollTarget) => { feed: GitHubIssueFeed; host: string; intervalMs: number } | null;
+}
+
+export interface RepositoryIssuePollerOptions<
+  Cursor,
+  Target extends RepositoryIssuePollTarget = RepositoryIssuePollTarget,
+> extends IssuePollerOptions<Target, Cursor> {
+  provider: string;
+  resolve: (target: Target) => {
+    intervalMs: number;
+    read: (
+      cursor: Cursor | undefined,
+      now: Date,
+    ) => Promise<{ cursor: Cursor; events: AutomationEvent[]; truncated?: string[]; skippedComments?: number }>;
+    isCurrent?: () => boolean;
+  } | null;
+  failure: (error: unknown, repository: string, now: number) => { message: string; cooldown?: number; status?: number };
+}
+
 /**
  * Polls issue activity for the repositories automations refer to. It follows each connection's own poll interval,
- * waits out GitHub rate limits using the cooldown the API client already reports, and backs off after failures.
- * Only metadata is logged; issue and comment bodies are never read.
+ * honors the provider's rate-limit cooldown, and backs off after failures. Published events contain issue metadata.
  */
-export class GitHubIssuePoller {
+export class RepositoryIssuePoller<Cursor, Target extends RepositoryIssuePollTarget = RepositoryIssuePollTarget> {
   private timer: ReturnType<typeof setInterval> | undefined;
   private startup: ReturnType<typeof setTimeout> | undefined;
   private running = false;
   private readonly nextDueAt = new Map<string, number>();
-  private readonly failures = new Map<string, { count: number; message: string; health: GitHubIssuePollHealth }>();
+  private readonly failures = new Map<string, { count: number; message: string; health: RepositoryIssuePollHealth }>();
   private readonly warnedUnreachable = new Set<string>();
   private readonly now: () => number;
 
-  constructor(private readonly options: GitHubIssuePollerOptions) {
+  constructor(private readonly options: RepositoryIssuePollerOptions<Cursor, Target>) {
     this.now = options.now ?? Date.now;
   }
 
@@ -269,7 +311,7 @@ export class GitHubIssuePoller {
   }
 
   /** Repositories that are failing now, with the next attempt. */
-  health(): GitHubIssuePollHealth[] {
+  health(): RepositoryIssuePollHealth[] {
     return [...this.failures.values()].map((item) => item.health);
   }
 
@@ -295,7 +337,7 @@ export class GitHubIssuePoller {
   /** Timer entry point: a failure here must not become an unhandled rejection that stops nothing and says nothing. */
   private pollInBackground(): void {
     this.pollDue().catch((error: unknown) => {
-      this.options.warn("GitHub issue polling tick failed", {
+      this.options.warn(`${this.options.provider} issue polling tick failed`, {
         err: error instanceof Error ? error.message : String(error),
       });
     });
@@ -320,7 +362,7 @@ export class GitHubIssuePoller {
       await this.options.cursors
         .retain(active)
         .catch((error: unknown) =>
-          this.options.warn("GitHub issue cursor cleanup failed", { err: (error as Error).message }),
+          this.options.warn(`${this.options.provider} issue cursor cleanup failed`, { err: (error as Error).message }),
         );
       for (const target of targets) {
         const key = targetKey(target);
@@ -332,8 +374,7 @@ export class GitHubIssuePoller {
     }
   }
 
-  private async pollTarget(target: GitHubIssuePollTarget, key: string): Promise<void> {
-    const [owner, repo] = target.repositoryName.split("/");
+  private async pollTarget(target: Target, key: string): Promise<void> {
     let intervalMs = 60_000;
     try {
       const resolved = this.options.resolve(target);
@@ -343,30 +384,21 @@ export class GitHubIssuePoller {
       }
       intervalMs = resolved.intervalMs;
       const cursor = await this.options.cursors.get(key);
-      const result = await pollGitHubIssueActivity(
-        resolved.feed,
-        cursor,
-        {
-          host: resolved.host,
-          profileId: target.profileId,
-          connectionId: target.connectionId,
-          repositoryName: `${owner}/${repo}`,
-        },
-        new Date(this.now()),
-      );
+      const result = await resolved.read(cursor, new Date(this.now()));
+      if (resolved.isCurrent?.() === false) return;
       for (const event of result.events) this.options.publish(event);
       await this.options.cursors.set(key, result.cursor);
       if (this.failures.delete(key)) {
-        this.options.info?.("GitHub issue polling recovered", {
+        this.options.info?.(`${this.options.provider} issue polling recovered`, {
           repository: target.repositoryName,
           connectionId: target.connectionId,
           profileId: target.profileId,
         });
         this.options.onHealthChange?.();
       }
-      const truncated = [...(resolved.feed.truncated ?? []), ...(result.skippedComments ? ["comment-lookups"] : [])];
+      const truncated = result.truncated ?? [];
       if (truncated.length)
-        this.options.info?.("GitHub issue polling dropped part of a busy window", {
+        this.options.info?.(`${this.options.provider} issue polling dropped part of a busy window`, {
           repository: target.repositoryName,
           connectionId: target.connectionId,
           profileId: target.profileId,
@@ -374,38 +406,73 @@ export class GitHubIssuePoller {
           skippedComments: result.skippedComments,
         });
       if (!cursor)
-        this.options.info?.("GitHub issue polling baseline established", { repository: target.repositoryName });
+        this.options.info?.(`${this.options.provider} issue polling baseline established`, {
+          repository: target.repositoryName,
+        });
       this.nextDueAt.set(key, this.now() + intervalMs);
     } catch (error) {
       const previous = this.failures.get(key);
       const count = (previous?.count ?? 0) + 1;
       const message = error instanceof Error ? error.message : String(error);
-      const cooldown = error instanceof GitHubHttpError && error.cooldown ? error.retryAt - this.now() : 0;
+      const failure = this.options.failure(error, target.repositoryName, this.now());
       const nextRetryAt =
-        this.now() + Math.max(cooldown, Math.min(intervalMs * 2 ** Math.min(count, 6), MAX_BACKOFF_MS));
-      const userMessage = describePollFailure(error, target.repositoryName);
+        this.now() + Math.max(failure.cooldown ?? 0, Math.min(intervalMs * 2 ** Math.min(count, 6), MAX_BACKOFF_MS));
       this.failures.set(key, {
         count,
         message,
         health: {
           ...target,
-          message: userMessage,
+          message: failure.message,
           failingSince: previous?.health.failingSince ?? this.now(),
           nextRetryAt,
         },
       });
       // Log the first failure and any change of cause, not every retry.
       if (!previous || previous.message !== message)
-        this.options.warn("GitHub issue polling failed", {
+        this.options.warn(`${this.options.provider} issue polling failed`, {
           repository: target.repositoryName,
           connectionId: target.connectionId,
           profileId: target.profileId,
-          ...(error instanceof GitHubHttpError ? { status: error.status } : {}),
+          ...(failure.status === undefined ? {} : { status: failure.status }),
           err: message,
           count,
         });
       this.nextDueAt.set(key, nextRetryAt);
       this.options.onHealthChange?.();
     }
+  }
+}
+
+export class GitHubIssuePoller extends RepositoryIssuePoller<GitHubIssueCursor> {
+  constructor(options: GitHubIssuePollerOptions) {
+    super({
+      ...options,
+      provider: "GitHub",
+      resolve: (target) => {
+        const resolved = options.resolve(target);
+        if (!resolved) return null;
+        return {
+          intervalMs: resolved.intervalMs,
+          read: async (cursor, now) => {
+            const result = await pollGitHubIssueActivity(
+              resolved.feed,
+              cursor,
+              { ...target, host: resolved.host },
+              now,
+            );
+            return {
+              ...result,
+              truncated: [...(resolved.feed.truncated ?? []), ...(result.skippedComments ? ["comment-lookups"] : [])],
+            };
+          },
+        };
+      },
+      failure: (error, repository, now) => ({
+        message: describePollFailure(error, repository),
+        ...(error instanceof GitHubHttpError
+          ? { status: error.status, cooldown: error.cooldown ? error.retryAt - now : 0 }
+          : {}),
+      }),
+    });
   }
 }

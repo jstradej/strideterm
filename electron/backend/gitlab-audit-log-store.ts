@@ -42,6 +42,8 @@ export function classifyGitLabRequest(
   const m = method?.toUpperCase() || "GET";
   const p = apiPath(url);
   const mr = "/projects/[^/]+/merge_requests/\\d+";
+  const issues = "/projects/[^/]+/issues";
+  const issue = `${issues}/\\d+`;
   const is = (pattern: string) => new RegExp(`^${pattern}$`).test(p);
 
   if (m !== "GET") {
@@ -62,12 +64,17 @@ export function classifyGitLabRequest(
     if (is("/projects/[^/]+/merge_requests") && m === "POST") return write("create-mr", "mergeRequest");
     if (is("/projects/[^/]+/jobs/\\d+/retry")) return write("retry-job", "job");
     if (is("/projects/[^/]+/jobs/\\d+/cancel")) return write("cancel-job", "job");
+    if (is("/projects/[^/]+/pipeline") && m === "POST") return write("create-pipeline", "pipeline");
     if (is("/projects/[^/]+/pipelines/\\d+/retry")) return write("retry-pipeline", "pipeline");
     if (is("/projects/[^/]+/pipelines/\\d+/cancel")) return write("cancel-pipeline", "pipeline");
+    if (m === "POST" && is(issues)) return write("create-issue", "issue");
+    if (m === "POST" && is("/projects/[^/]+/uploads")) return write("upload-attachment", "attachment");
+    if (m === "PUT" && is(issue)) return write("update-issue", "issue");
+    if (m === "POST" && is(`${issue}/notes`)) return write("comment-issue", "note");
     return write(`${m.toLowerCase()}-request`, "");
   }
 
-  if (is("/merge_requests")) return read("list-mrs", "mergeRequest");
+  if (is("/(projects/[^/]+/)?merge_requests")) return read("list-mrs", "mergeRequest");
   if (is(mr)) return read("get-mr", "mergeRequest");
   if (is(`${mr}/discussions`)) return read("discussions", "discussion");
   if (is(`${mr}/draft_notes`)) return read("draft-notes", "draftNote");
@@ -77,12 +84,18 @@ export function classifyGitLabRequest(
   if (is(`${mr}/versions(/\\d+)?`)) return read("versions", "version");
   if (is(`${mr}/diffs`)) return read("diffs", "file");
   if (is(`${mr}/pipelines`)) return read("pipelines", "pipeline");
-  if (is("/projects/[^/]+/pipelines/\\d+")) return read("pipelines", "pipeline");
+  if (is("/projects/[^/]+/pipelines(/\\d+)?")) return read("pipelines", "pipeline");
   if (is("/projects/[^/]+/pipelines/\\d+/jobs")) return read("pipeline-jobs", "job");
   if (is("/projects/[^/]+/jobs/\\d+/trace")) return read("job-log", "log");
   if (is("/projects/[^/]+/jobs/\\d+")) return read("get-job", "job");
   if (is("/projects/[^/]+/repository/commits/[^/]+/statuses")) return read("commit-statuses", "status");
   if (is("/projects/[^/]+/repository/branches")) return read("list-branches", "branch");
+  if (is(issues) || is("/issues")) return read("list-issues", "issue");
+  if (is(issue)) return read("get-issue", "issue");
+  if (is(`${issue}/notes`)) return read("issue-notes", "note");
+  if (is(`${issue}/resource_(label|state)_events`)) return read("issue-events", "issue");
+  if (is("/projects/[^/]+/events")) return read("project-events", "project");
+  if (is("/projects/[^/]+/members/all")) return read("project-members", "user");
   if (is("/projects")) return read("list-projects", "project");
   if (is("/projects/[^/]+")) return read("get-project", "project");
   if (is("/user")) return read("get-user", "user");

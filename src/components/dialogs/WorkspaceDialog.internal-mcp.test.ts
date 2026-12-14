@@ -160,23 +160,30 @@ describe("WorkspaceDialog internal MCP option", () => {
     }
   });
 
-  test("remote transport: GitHub MCP can be turned off while it is on, and cannot be turned on", async () => {
+  test.each([
+    ["github", "githubMcpEnabled"],
+    ["gitlab", "gitlabMcpEnabled"],
+  ] as const)("remote transport can only turn %s MCP off", async (provider, flag) => {
     useAppStore().isRemoteTransport = true;
-    const on = mountDialog({ workspace: { ...existing, githubMcpEnabled: true } });
-    const box = on.wrapper.get('[data-testid="github-mcp-checkbox"]');
+    const on = mountDialog({ workspace: { ...existing, [flag]: true } });
+    const box = on.wrapper.get(`[data-testid="${provider}-mcp-checkbox"]`);
     expect((box.element as HTMLInputElement).disabled).toBe(false);
     expect(box.element.closest("label")!.textContent).toContain("only the desktop app can turn it on");
     await box.setValue(false);
     await on.wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(on.onSubmit.mock.calls[0]?.[0]).toMatchObject({ githubMcpEnabled: false });
-    expect((on.wrapper.get('[data-testid="github-mcp-checkbox"]').element as HTMLInputElement).disabled).toBe(true);
+    expect(on.onSubmit.mock.calls[0]?.[0]).toMatchObject({ [flag]: false });
+    expect((on.wrapper.get(`[data-testid="${provider}-mcp-checkbox"]`).element as HTMLInputElement).disabled).toBe(
+      true,
+    );
 
-    const off = mountDialog({ workspace: { ...existing, githubMcpEnabled: false } });
-    expect((off.wrapper.get('[data-testid="github-mcp-checkbox"]').element as HTMLInputElement).disabled).toBe(true);
+    const off = mountDialog({ workspace: { ...existing, [flag]: false } });
+    expect((off.wrapper.get(`[data-testid="${provider}-mcp-checkbox"]`).element as HTMLInputElement).disabled).toBe(
+      true,
+    );
     await off.wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(off.onSubmit.mock.calls[0]?.[0]).toMatchObject({ githubMcpEnabled: false });
+    expect(off.onSubmit.mock.calls[0]?.[0]).toMatchObject({ [flag]: false });
   });
 
   test("the GitHub MCP hint says when a change takes effect", () => {

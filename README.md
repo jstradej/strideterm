@@ -18,7 +18,7 @@
 - **Multi-repo Workspaces** - group sibling repositories (e.g. microservices) under one workspace via `gitRoots`; Git pane shows a repo switcher above the tabs, and a dedicated Bulk sub-tab runs Fetch all / Pull all (ff-only) across every repo with per-row status. Single-repo behavior is unchanged when `gitRoots` is empty or has a single entry.
 - **Azure DevOps PR Review** - browse pull requests, review changes with AI agents, and publish updates — see the [Azure DevOps review guide](docs/azure-devops-review.md)
 - **GitHub PR Review** - browse pull requests, review changes with AI agents, and publish updates — see the [GitHub review guide](docs/github-pr-review.md)
-- **GitLab MR Review** - browse merge requests on GitLab.com or self-managed GitLab, review changes, discussions and pipelines with AI agents, and publish updates — see the [GitLab review guide](docs/gitlab-mr-review.md)
+- **GitLab** - search, follow and review merge requests on GitLab.com or self-managed GitLab, track changes since your last review, work with issues, inspect project pipelines, and give agents or automations GitLab tools. [GitLab guide](docs/gitlab-mr-review.md)
 - **Jira** - search issues and boards in Jira Cloud or Data Center, comment and change status, and start development on an issue in a new branch workspace with an AI agent — see the [Jira guide](docs/jira.md)
 - **Working in isolation** - run a workspace's AI agents in a sandbox that cannot read your home folder or reach the network except through strIDEterm — see the [isolation guide](docs/agent-isolation.md)
 - **Agent Task Runner** - supervise coding tasks with Worker and Judge agents from supported AI coding tools — see the [Agent Task Runner guide](docs/agent-task-runner.md)
@@ -185,13 +185,13 @@ Open **Settings** with the gear in the sidebar. Select **Terminal**, **Isolation
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Preferences       | **Appearance**, **Terminal** (Font size, File links, Image paste), **Git**, **Tab templates**, **Notifications**                                                                                                      |
 | Agents            | [Isolation](docs/agent-isolation.md) (Settings, [Registries](docs/agent-isolation.md#private-package-registries)), [Agent hooks](#agent-notification-hooks), [Automations](docs/automations.md#pause-all-automations) |
-| Integrations      | [Jira](docs/jira.md) (Connections, Comments, Attachments), [Telegram](docs/telegram.md)                                                                                                                               |
+| Integrations      | [Jira](docs/jira.md) (Connections, Comments, Attachments), [GitHub](docs/github-pr-review.md), [GitLab](docs/gitlab-mr-review.md), [Azure DevOps](docs/azure-devops-review.md), [Telegram](docs/telegram.md)          |
 | Access & security | [SSH](docs/ssh.md) (Settings, Hosts, Keys), [Remote access](#remote-access), [Credentials](docs/ssh.md#protect-saved-credentials)                                                                                     |
 | Application       | **Diagnostics** for logs and notification metrics, [About](docs/updating.md) for version details, updates and project links                                                                                           |
 
 Preferences save as you edit. **Saved** appears briefly after a successful change. Switching pages or returning to the workspace waits for pending changes. If a write fails, your edit stays on the page and you can choose **Retry**. For a new [SSH host](docs/ssh.md), open **Settings → SSH → Hosts**, choose **+ Add host**, enter the connection details and select **Save host** at the bottom of the form.
 
-To add a [GitHub](docs/github-pr-review.md#connect-github), [GitLab](docs/gitlab-mr-review.md#connect-gitlab) or [Azure DevOps](docs/azure-devops-review.md#connect-azure-devops) connection, open that provider's workspace. To change a stored token, open **Settings → Credentials** and choose **Change** on the matching entry.
+To add a [GitHub](docs/github-pr-review.md#connect-github), [GitLab](docs/gitlab-mr-review.md#connect-gitlab) or [Azure DevOps](docs/azure-devops-review.md#connect-azure-devops) connection, choose the provider under **Settings → Integrations** and select **Add connection**. You can also manage connections in the provider's workspace. To change a stored token, open **Settings → Credentials** and choose **Change** on the matching entry.
 
 On a paired phone, the section picker includes Appearance, Terminal, About, and Automations when supported by the host. Appearance applies to that WebView. Browsers and phones connected to the same desktop share its remote terminal font size.
 
@@ -319,7 +319,7 @@ Built-in plugins (under `plugins/`):
 
 - **Azure DevOps** — workspace template for the Azure DevOps PR inbox
 - **GitHub** — workspace template for the GitHub PR inbox
-- **GitLab** — workspace template for the GitLab merge request inbox
+- **GitLab** — workspace template for merge requests, issues and project pipelines
 - **Docker Ops** — container management workspace
 - **System Monitor** — system dashboard
 

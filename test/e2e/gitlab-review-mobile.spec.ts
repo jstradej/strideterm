@@ -17,6 +17,7 @@ const INLINE_RESOLVED = "bb22" + "0".repeat(36);
 const viewports = [
   { name: "desktop", width: 1280, height: 720 },
   { name: "phone", width: 390, height: 844 },
+  { name: "small-phone", width: 320, height: 568 },
 ];
 
 async function openTab(page: Page, label: RegExp, narrow: boolean): Promise<void> {
@@ -72,6 +73,54 @@ test.describe("GitLab Review pane — mocked", () => {
           await expect(page.getByText("4 queued drafts")).toBeVisible();
           await expect(page.getByText("1 failed checks")).toBeVisible();
         }
+        assertNoErrors(page);
+      });
+
+      test("saves local progress and keeps every file visible when GitLab revision continuity is unknown", async ({
+        page,
+      }, testInfo) => {
+        test.skip(!narrow, "Responsive checkpoint coverage runs at phone widths.");
+        await openApp(page, mock);
+        await expect(page.getByText(TITLE).first()).toBeVisible({ timeout: 10_000 });
+        await openTab(page, /^Files/, true);
+        const files = page.getByRole("region", { name: "Local review progress" });
+        await expect(files.getByRole("button", { name: "Mark revision reviewed locally" })).toBeVisible();
+        await files.getByRole("button", { name: "Mark revision reviewed locally" }).click();
+        await expect(files.getByRole("status")).toContainText("Local review checkpoint saved.");
+        await page.screenshot({ path: testInfo.outputPath(`gitlab-checkpoint-${viewport.width}.png`), fullPage: true });
+
+        await page.evaluate(() => {
+          const key = Object.keys(localStorage).find((candidate) =>
+            candidate.startsWith("strideterm-gitlab-review-checkpoint-v1:"),
+          );
+          if (!key) throw new Error("GitLab checkpoint was not saved to local storage");
+          const checkpoint = JSON.parse(localStorage.getItem(key)!);
+          checkpoint.headSha = "a".repeat(40);
+          localStorage.setItem(key, JSON.stringify(checkpoint));
+        });
+        await page.reload();
+        await expect(page.getByText(TITLE).first()).toBeVisible({ timeout: 10_000 });
+        await openTab(page, /^Files/, true);
+        const progress = page.getByRole("region", { name: "Local review progress" });
+        await progress.getByRole("button", { name: "Changes since my review" }).click();
+        await expect(progress).toContainText("Verifying GitLab revision history");
+        await expect(page.locator(".review-file-tree .gct-node__name", { hasText: "README.md" })).toHaveCount(0);
+
+        await page.evaluate(() => {
+          const key = Object.keys(localStorage).find((candidate) =>
+            candidate.startsWith("strideterm-gitlab-review-checkpoint-v1:"),
+          );
+          const checkpoint = JSON.parse(localStorage.getItem(key!)!);
+          checkpoint.headSha = "f".repeat(40);
+          localStorage.setItem(key!, JSON.stringify(checkpoint));
+        });
+        await page.reload();
+        await expect(page.getByText(TITLE).first()).toBeVisible({ timeout: 10_000 });
+        await openTab(page, /^Files/, true);
+        const afterRewrite = page.getByRole("region", { name: "Local review progress" });
+        await afterRewrite.getByRole("button", { name: "Changes since my review" }).click();
+        await expect(afterRewrite).toContainText("The current revision does not build on the one you marked reviewed");
+        await expect(page.locator(".review-files-split__left h3")).toHaveText("6 files");
         assertNoErrors(page);
       });
 
@@ -183,13 +232,32 @@ test.describe("GitLab Review pane — mocked", () => {
       await expect(page.getByTestId("gitlab-range-note")).toBeVisible();
       // Monaco folds a narrow diff into the unified view; the original editor exists only side by side.
       await page.getByRole("button", { name: "Side-by-side" }).click();
+      if (viewport.width <= 390) {
+        const fullscreen = page.getByRole("button", { name: "⛶ Full screen" });
+        await expect(fullscreen).toBeVisible();
+        await fullscreen.click();
+        const fullDiff = page.locator(".review-diff-monaco.mdp--fullscreen");
+        await expect(fullDiff).toBeVisible();
+        for (const selector of [".original-in-monaco-diff-editor", ".modified-in-monaco-diff-editor"]) {
+          const pane = fullDiff.locator(selector);
+          await expect(pane).toBeVisible();
+          await expect.poll(async () => (await pane.boundingBox())?.height || 0).toBeGreaterThan(40);
+        }
+      }
+      // Wait for Monaco to calculate and reveal the first hunk before opening its context menu.
+      await expect(page.locator(".review-diff-monaco .mdp__nav-counter")).toHaveText(/\d+ \/ \d+/u);
 
       for (const [side, label, selector] of [
         ["left", "original", ".original-in-monaco-diff-editor"],
         ["right", "modified", ".modified-in-monaco-diff-editor"],
       ] as const) {
         const editor = page.locator(`.review-diff-monaco ${selector}`);
-        await editor.locator(".view-line").nth(1).click({ button: "right" });
+        const returnLine = editor
+          .locator(".view-line")
+          .filter({ hasText: side === "left" ? "return send(id)" : "return retry(() => send(id))" })
+          .first();
+        await expect(returnLine).toBeVisible();
+        await returnLine.locator("span").filter({ hasText: "return" }).last().click({ button: "right" });
         // Monaco's own menu does not react to a synthetic click; the action is first, so ArrowDown + Enter runs it.
         await expect(page.getByRole("menuitem", { name: "Add draft comment" })).toBeVisible();
         await page.keyboard.press("ArrowDown");
@@ -206,6 +274,17 @@ test.describe("GitLab Review pane — mocked", () => {
           prKey: PR_KEY,
           filePath: "src/billing/invoice.ts",
           lineSide: side === "left" ? "old" : "new",
+          anchor: {
+            oldPath: "src/billing/invoice.ts",
+            newPath: "src/billing/invoice.ts",
+            side,
+            ...(side === "left" ? { oldLine: expect.any(Number) } : { newLine: expect.any(Number) }),
+          },
+          expectedGitLabDiffRefs: {
+            baseSha: expect.any(String),
+            startSha: expect.any(String),
+            headSha: expect.any(String),
+          },
         });
       }
       assertNoErrors(page);

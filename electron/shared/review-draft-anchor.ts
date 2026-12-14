@@ -19,13 +19,6 @@ export function staleAnchorError(
 /** Version of the GitLab inline-draft anchor (`GitLabDraftAnchor.v`). A binary that does not know it must not send the draft. */
 export const GITLAB_ANCHOR_VERSION = 2;
 
-/**
- * The first GitLab implementation never sends a multi-line `line_range` to the server: `line_code` is a
- * convention that docs.gitlab.com does not specify (plan §5.9, §14). A range is posted as a comment on its
- * last line with the quoted range in the body. Flip only after the live suite (§12.4) has proven ranges.
- */
-export const GITLAB_ANCHOR_SUPPORTS_RANGE = false;
-
 const isPositiveInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const isFilled = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 

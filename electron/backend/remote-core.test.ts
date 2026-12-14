@@ -1392,6 +1392,8 @@ describe("GitLab remote core", () => {
     expect(mutate((e) => (e.checks[0].state = "success"))).not.toBe(base);
     expect(mutate((e) => (e.checks[0].rawStatus = "manual"))).not.toBe(base);
     expect(mutate((e) => (e.pullRequest.headSha = "bbb"))).not.toBe(base);
+    expect(mutate((e) => (e.diffRefs = { baseSha: "base", startSha: "start", headSha: "aaa" }))).not.toBe(base);
+    expect(mutate((e) => (e.inlineRangeSupported = true))).not.toBe(base);
     expect(mutate((e) => (e.pullRequest.detailedMergeStatus = "conflict"))).not.toBe(base);
     expect(mutate((e) => e.approvals.approvedBy.push({ username: "u" }))).not.toBe(base);
     expect(mutate((e) => (e.threads[0].status = "resolved"))).not.toBe(base);

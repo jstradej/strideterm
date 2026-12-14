@@ -491,7 +491,7 @@ export function buildPullRequestSummary(
   const reviewerList = [...reviewerRows.values()];
   const reviewerSummary = {
     myState: (myReviewer ? reviewerRows.get(myReviewer.username)?.state : undefined) || (iApproved ? "approved" : ""),
-    myIsRequested: Boolean(myReviewer && reviewStateLabel(myReviewer.reviewState) === "pending"),
+    myIsRequested: Boolean(myReviewer && reviewerRows.get(myReviewer.username)?.isRequested),
     approvedCount: reviewerList.filter((r) => r.state === "approved").length,
     changesRequestedCount: reviewerList.filter((r) => r.state === "changes_requested").length,
     pendingCount: reviewerList.filter((r) => r.state === "pending").length,
@@ -727,6 +727,9 @@ export function buildPullRequestSummary(
     reviewerMap: new Map(reviewerList.map((r) => [r.login, r])),
     myLogin: connection.currentUserLogin || "",
     checksFailedCount: checks.failedCount,
+    checksPassedCount: checks.passedCount,
+    checksPendingCount: checks.pendingCount,
+    checksItemCount: checks.items.length,
     detailedMergeStatus,
     headPipelineStatus,
     unresolvedDiscussions,

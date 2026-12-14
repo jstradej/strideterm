@@ -21,17 +21,17 @@ An **agent waiting** alert means the agent finished a turn and is idle; replying
 
 Start with `/menu` to see available actions. The leading slash is optional for commands such as `status`.
 
-| Command             | Action                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------- |
-| `/status`           | Show task agents and their status; select a task for available controls.                          |
-| `/workspaces`       | List workspaces in the active profile.                                                            |
-| `/task`             | Start a task agent by choosing a workspace, worktree option, branch, and description.             |
-| `/prs`              | Browse pull requests from connected GitHub or Azure DevOps accounts and start a review workspace. |
-| `/screenshot`       | Request a screenshot of the app or a workspace.                                                   |
-| `/tunnel`           | Show the remote-access links available from the desktop.                                          |
-| `/tunnel reconnect` | Restart a dropped temporary tunnel and issue a fresh link.                                        |
-| `/profile`          | See or choose the profile that a global chat targets.                                             |
-| `/help`             | Show the command list.                                                                            |
+| Command             | Action                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `/status`           | Show task agents and their status; select a task for available controls.                           |
+| `/workspaces`       | List workspaces in the active profile.                                                             |
+| `/task`             | Start a task agent by choosing a workspace, worktree option, branch, and description.              |
+| `/prs`              | Browse pull requests and merge requests from GitHub, Azure DevOps and GitLab, then start a review. |
+| `/screenshot`       | Request a screenshot of the app or a workspace.                                                    |
+| `/tunnel`           | Show the remote-access links available from the desktop.                                           |
+| `/tunnel reconnect` | Restart a dropped temporary tunnel and issue a fresh link.                                         |
+| `/profile`          | See or choose the profile that a global chat targets.                                              |
+| `/help`             | Show the command list.                                                                             |
 
 Task buttons depend on the task's state. You can pause or resume work, edit the task description, or retrieve a task file. Stop and reset are more disruptive and ask you to confirm. A reply to a completed-task notification starts a new task on the same parent workspace using your reply as its description. A reply to a pull-request notification opens its review workspace.
 

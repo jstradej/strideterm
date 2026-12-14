@@ -555,7 +555,7 @@
 
     <!-- Delete confirm -->
     <Teleport to="body">
-      <div v-if="deleteDialog" class="fm-dialog-backdrop" @mousedown.self="deleteDialog = null">
+      <div v-if="deleteDialog" class="fm-dialog-backdrop">
         <div class="fm-dialog">
           <h3>{{ deleteDialogTitle }}</h3>
           <p v-if="deleteDialog.paths.length > 1" class="fm-dialog__text">

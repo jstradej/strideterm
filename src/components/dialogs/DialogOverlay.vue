@@ -15,7 +15,6 @@
       @pointerdown.capture="
         index === layers.length - 1 && releaseTerminalKeyboardCapture(testTerminalAt($event.target))
       "
-      @click.self="index === layers.length - 1 && handleBackdropClick()"
     >
       <component
         :is="dialogFor(layer.name)"
@@ -227,11 +226,6 @@ function requestActiveClose(back = false) {
   if (cb) cb();
   else if (back) store.backDialog();
   else store.closeDialog();
-}
-
-function handleBackdropClick() {
-  if (store.overlay === "BusyOverlay") return; // busy overlay cannot be dismissed
-  requestActiveClose();
 }
 
 // Esc must close the dialog regardless of where focus is. Vue's `.window`

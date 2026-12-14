@@ -5,6 +5,7 @@ import {
   gitlabCheckBucket,
   gitlabCheckPayload,
   gitlabFileBadges,
+  gitlabFileFlags,
   gitlabInlineBlockReason,
   gitlabMergeLabel,
   gitlabNoteKind,
@@ -70,6 +71,12 @@ describe("gitlabReview — threads and merge request", () => {
 });
 
 describe("gitlabReview — inline comment gating", () => {
+  it("uses the current path when a new file reuses a renamed file's previous path", () => {
+    const renamed = { oldPath: "a.ts", newPath: "b.ts", renamedFile: true };
+    const added = { oldPath: "a.ts", newPath: "a.ts", newFile: true };
+    expect(gitlabFileFlags({ diffFiles: [renamed, added] }, "a.ts")).toBe(added);
+    expect(gitlabFileFlags({ diffFiles: [renamed, added] }, "b.ts")).toBe(renamed);
+  });
   it("blocks inline comments while diff refs are missing, with the preparing notice", () => {
     expect(gitlabInlineBlockReason({ diffRefs: null }, "a.ts")).toContain("still preparing the diff");
   });

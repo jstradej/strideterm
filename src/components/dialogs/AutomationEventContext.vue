@@ -38,7 +38,7 @@ import {
   type AutomationEvent,
   type AutomationEventKind,
   type AutomationEventSource,
-  isGitHubIssueEventKind,
+  isRepositoryIssueEventKind,
 } from "../../../electron/shared/automation-events.js";
 import { reviewProviderInfo } from "../../../electron/shared/review-providers.js";
 import CustomSelect from "../common/CustomSelect.vue";
@@ -72,6 +72,26 @@ const PR_SAMPLES: Record<Exclude<AutomationEventSource, "jira">, { repositoryNam
 const samplePr = computed(() =>
   props.source === "jira" ? { repositoryName: "", webUrl: "" } : PR_SAMPLES[props.source],
 );
+const sampleIssue = computed(() => {
+  if (props.source === "gitlab") {
+    return {
+      host: "gitlab.com",
+      repositoryName: "example-group/subgroup/ideas",
+      webUrl: "https://gitlab.com/example-group/subgroup/ideas/-/issues/17",
+      actor: "reviewer",
+    };
+  }
+  return {
+    host: "github.com",
+    repositoryName: "example/ideas",
+    webUrl: "https://github.com/example/ideas/issues/17",
+    actor: "octocat",
+  };
+});
+const issueTool = computed(() => {
+  if (props.source === "gitlab") return "gitlab_get_issue";
+  return "github_get_issue";
+});
 const example = computed<AutomationEvent[]>(() => {
   if (!selectedKind.value) return [];
   const event: AutomationEvent = {
@@ -87,19 +107,16 @@ const example = computed<AutomationEvent[]>(() => {
                 check: { name: "Unit tests", result: "succeeded", checkId: "example-check" },
               }
             : {}),
-          ...(isGitHubIssueEventKind(selectedKind.value)
+          ...(isRepositoryIssueEventKind(selectedKind.value)
             ? {
                 issue: {
-                  host: "github.com",
-                  repositoryName: "example/ideas",
+                  ...sampleIssue.value,
                   number: 17,
                   title: "Export reports as CSV",
-                  webUrl: "https://github.com/example/ideas/issues/17",
                   labels: ["ready"],
                   state: selectedKind.value === "issue-closed" ? "closed" : "open",
-                  actor: "octocat",
                   ...(selectedKind.value === "issue-labeled" ? { label: "ready" } : {}),
-                  ...(selectedKind.value === "issue-assigned" ? { assignee: "octocat" } : {}),
+                  ...(selectedKind.value === "issue-assigned" ? { assignee: sampleIssue.value.actor } : {}),
                 },
               }
             : {
@@ -134,8 +151,8 @@ const note = computed(() => {
     return "Use jira.issueKey to identify the issue. Descriptions and changed fields are not included.";
   if (selectedKind.value === "pr-check-finished")
     return `Use check.name and check.result for this check, and pr for its ${prNoun.value}. Check logs are not included.`;
-  if (selectedKind.value && isGitHubIssueEventKind(selectedKind.value))
-    return "Use issue.repositoryName and issue.number to identify the issue. The issue body is not included: read it with the GitHub tool github_get_issue.";
+  if (selectedKind.value && isRepositoryIssueEventKind(selectedKind.value))
+    return `Use issue.repositoryName and issue.number to identify the issue. Read the issue description with ${issueTool.value}.`;
   if (selectedKind.value === "pr-checks-failed")
     return "This event identifies the PR. Individual check results must be retrieved with the available tools.";
   return "Use pr.title, pr.webUrl, and pr.pullRequestNumber in your instructions. Comment text and diffs are not included.";
@@ -144,8 +161,8 @@ const reference = computed(() => {
   const fields =
     props.source === "jira"
       ? "jira.issueKey and jira.issueId to identify the issue"
-      : selectedKind.value && isGitHubIssueEventKind(selectedKind.value)
-        ? "issue.repositoryName, issue.number, issue.title, and issue.webUrl to identify the issue, and read its body with the github_get_issue tool"
+      : selectedKind.value && isRepositoryIssueEventKind(selectedKind.value)
+        ? `issue.repositoryName, issue.number, issue.title, and issue.webUrl to identify the issue, and read its body with the ${issueTool.value} tool`
         : selectedKind.value === "pr-check-finished"
           ? `check.name and check.result for the check, and pr.webUrl to identify its ${prNoun.value}`
           : `pr.title, pr.pullRequestNumber, pr.repositoryName, and pr.webUrl to identify the ${prNoun.value}`;

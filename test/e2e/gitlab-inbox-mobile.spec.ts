@@ -118,6 +118,21 @@ test.describe("GitLab Inbox — mocked", () => {
         assertNoErrors(page);
       });
 
+      test("keeps following desktop-only while the responsive Open by reference form stays usable", async ({
+        page,
+      }) => {
+        await openApp(page, hostsMock);
+        const reference = page.getByLabel("Merge request link or group/project!iid");
+        await reference.fill("https://gitlab.com/acme/platform/payments/-/merge_requests/7");
+        await expect(page.getByRole("button", { name: "Follow MR" })).toBeHidden();
+        await expect(page.getByRole("button", { name: "Open", exact: true })).toBeEnabled();
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(overflow).toBeLessThanOrEqual(1);
+        assertNoErrors(page);
+      });
+
       test("All tab shows draft, conflict and long-path rows without breaking the layout", async ({ page }) => {
         await openApp(page, mock);
         await expect(page.getByText(REVIEW_TITLE)).toBeVisible({ timeout: 10_000 });
@@ -171,6 +186,26 @@ test.describe("GitLab Inbox — mocked", () => {
           (r) => r.method() === "POST" && r.url().includes("/api/gitlab/pull-request/open"),
         );
         await row.getByRole("button", { name: "Review", exact: true }).click();
+        expect((await request).postDataJSON()).toMatchObject({ prKey: "gl-1:101:7" });
+        assertNoErrors(page);
+      });
+
+      test("Waiting on me opens a GitLab review with the merge request reference", async ({ page }) => {
+        await openApp(page, mock);
+        await expect(page.getByText(REVIEW_TITLE)).toBeVisible();
+        if (viewport.width <= 768) await page.locator(".azure-inbox__tabs-trigger").click();
+        await page.getByRole("button", { name: "Waiting on me", exact: true }).click();
+        const waiting = page.getByRole("region", { name: "Waiting on me" });
+        const row = waiting.getByRole("listitem").filter({ hasText: `!7 ${REVIEW_TITLE}` });
+        await expect(row).toContainText("Review requested");
+        await expect(row.getByRole("link", { name: "Open on GitLab" })).toHaveAttribute(
+          "href",
+          "https://gitlab.example.test/acme/platform/backend/payments-service/-/merge_requests/7",
+        );
+        const request = page.waitForRequest(
+          (r) => r.method() === "POST" && r.url().includes("/api/gitlab/pull-request/open"),
+        );
+        await row.getByRole("button", { name: "Open review" }).click();
         expect((await request).postDataJSON()).toMatchObject({ prKey: "gl-1:101:7" });
         assertNoErrors(page);
       });

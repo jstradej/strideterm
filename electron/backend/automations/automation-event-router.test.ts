@@ -62,6 +62,31 @@ async function setup() {
   return { journal, ready, router: new AutomationEventRouter(journal, ready) };
 }
 describe("automation event router", () => {
+  it("keeps GitLab events with the same project path and IID separate across connections", async () => {
+    const { journal, router } = await setup();
+    const rule = structuredClone(definition);
+    rule.automation.trigger = {
+      type: "event",
+      source: "gitlab",
+      kinds: ["pr-checks-passed"],
+      repositories: ["Org/Sub/Repo"],
+    };
+    const first = {
+      ...event,
+      source: "gitlab" as const,
+      kind: "pr-checks-passed" as const,
+      pr: { ...event.pr!, prKey: "a:7:1", repositoryName: "org/sub/repo" },
+    };
+    await router.route(rule, first, 60_000);
+    await router.route(rule, { ...first, id: "e2", connectionId: "b", pr: { ...first.pr, prKey: "b:7:1" } }, 60_000);
+    const { pendingEvents } = await journal.read("auto");
+    expect(pendingEvents.map((item) => item.subject)).toEqual([
+      "pr:gitlab:a:org/sub/repo:1",
+      "pr:gitlab:b:org/sub/repo:1",
+    ]);
+    expect(automationSubjectLabel(pendingEvents[0]!.subject, [])).toBe("org/sub/repo !1");
+    expect(automationSubjectLabel("pr:gitlab:org/sub/repo:1", [])).toBe("org/sub/repo !1");
+  });
   it("enforces profile and enable-time boundaries", () => {
     expect(matchesAutomationEvent(definition, event)).toBe(true);
     expect(matchesAutomationEvent(definition, { ...event, profileId: "p2" })).toBe(false);

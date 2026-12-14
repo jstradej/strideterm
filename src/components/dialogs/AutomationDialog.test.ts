@@ -52,44 +52,55 @@ describe("AutomationDialog", () => {
     expect(input.sshMcpEnabled).toBe(false);
     expect(input.testRun).toBeUndefined();
   });
-  it("offers GitHub tools only when the parent has them, and sends the grant", async () => {
-    const off = setup(vi.fn().mockResolvedValue(undefined));
-    const box = off.find('input[type="checkbox"]:disabled');
-    expect(box.exists()).toBe(true);
-    expect(off.text()).toContain("GitHub tools (read and write)");
-    const onSubmit = vi.fn().mockResolvedValue(undefined);
-    const wrapper = setup(onSubmit, { githubMcpEnabled: true } as never);
-    await wrapper.find("input[maxlength='200']").setValue("Gh job");
-    await wrapper.find("textarea").setValue("prompt");
-    // The parent's grant is not inherited: GitHub tools are an explicit opt-in for each automation.
-    expect((wrapper.get('[data-testid="automation-github-tools"]').element as HTMLInputElement).checked).toBe(false);
-    await wrapper.get('[data-testid="automation-github-tools"]').setValue(true);
-    await wrapper.find("form").trigger("submit");
-    await flushPromises();
-    expect(onSubmit.mock.calls[0]![0].githubMcpEnabled).toBe(true);
-    const none = vi.fn().mockResolvedValue(undefined);
-    const plain = setup(none);
-    await plain.find("input[maxlength='200']").setValue("Gh job");
-    await plain.find("textarea").setValue("prompt");
-    await plain.find("form").trigger("submit");
-    await flushPromises();
-    expect(none.mock.calls[0]![0].githubMcpEnabled).toBe(false);
-  });
-  it("only lets a remote client turn GitHub tools off", async () => {
+  it.each([
+    ["github", "GitHub", "githubMcpEnabled"],
+    ["gitlab", "GitLab", "gitlabMcpEnabled"],
+  ] as const)(
+    "offers %s tools only when the parent has them, and sends the grant",
+    async (provider, providerName, flag) => {
+      const off = setup(vi.fn().mockResolvedValue(undefined));
+      const box = off.find('input[type="checkbox"]:disabled');
+      expect(box.exists()).toBe(true);
+      expect(off.text()).toContain(`${providerName} tools (read and write)`);
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      const wrapper = setup(onSubmit, { [flag]: true } as never);
+      await wrapper.find("input[maxlength='200']").setValue("Gh job");
+      await wrapper.find("textarea").setValue("prompt");
+      // The parent's grant is not inherited: those tools are an explicit opt-in for each automation.
+      expect((wrapper.get(`[data-testid="automation-${provider}-tools"]`).element as HTMLInputElement).checked).toBe(
+        false,
+      );
+      await wrapper.get(`[data-testid="automation-${provider}-tools"]`).setValue(true);
+      await wrapper.find("form").trigger("submit");
+      await flushPromises();
+      expect(onSubmit.mock.calls[0]![0][flag]).toBe(true);
+      const none = vi.fn().mockResolvedValue(undefined);
+      const plain = setup(none);
+      await plain.find("input[maxlength='200']").setValue("Gh job");
+      await plain.find("textarea").setValue("prompt");
+      await plain.find("form").trigger("submit");
+      await flushPromises();
+      expect(none.mock.calls[0]![0][flag]).toBe(false);
+    },
+  );
+  it.each([
+    ["github", "githubMcpEnabled"],
+    ["gitlab", "gitlabMcpEnabled"],
+  ] as const)("only lets a remote client turn %s tools off", async (provider, flag) => {
     useAppStore().isRemoteTransport = true;
-    const create = setup(vi.fn(), { githubMcpEnabled: true } as never);
-    const box = create.get('[data-testid="automation-github-tools"]');
+    const create = setup(vi.fn(), { [flag]: true } as never);
+    const box = create.get(`[data-testid="automation-${provider}-tools"]`);
     expect((box.element as HTMLInputElement).disabled).toBe(true);
     expect(create.text()).toContain("Desktop only — change it in the desktop app.");
     const edit = mount(AutomationDialog, {
       props: {
-        parent: { ...parent, githubMcpEnabled: true } as never,
+        parent: { ...parent, [flag]: true } as never,
         workspace: {
           id: "a",
           name: "A",
           cwd: "/repo",
           kind: "automation",
-          githubMcpEnabled: true,
+          [flag]: true,
           automation: {
             parentWorkspaceId: "project",
             enabled: true,
@@ -105,7 +116,7 @@ describe("AutomationDialog", () => {
       },
       global: { stubs: { WorkspaceSandboxSection: true } },
     });
-    expect((edit.get('[data-testid="automation-github-tools"]').element as HTMLInputElement).disabled).toBe(false);
+    expect((edit.get(`[data-testid="automation-${provider}-tools"]`).element as HTMLInputElement).disabled).toBe(false);
     expect(edit.text()).toContain("On a remote device you can turn this off, but only the desktop app can turn it on.");
   });
   it("warns when Checks passed cannot fire with the selected role", async () => {
@@ -117,14 +128,21 @@ describe("AutomationDialog", () => {
     );
     await selectWith(wrapper, "observer").setValue("any");
     expect(wrapper.find('[data-testid="automation-role-hint"]').exists()).toBe(false);
+    await selectWith(wrapper, "gitlab").setValue("gitlab");
+    await selectWith(wrapper, "any").setValue("");
+    await wrapper.find('input[value="pr-checks-passed"]').setValue(false);
+    await wrapper.find('input[value="pr-checks-failed"]').setValue(true);
+    expect(wrapper.get('[data-testid="automation-role-hint"]').text()).toContain("GitLab merge requests you follow");
   });
-  it("labels the Observer role only for GitHub", async () => {
+  it("labels the Observer role for followed GitHub and GitLab pull requests", async () => {
     const wrapper = setup(vi.fn());
     await selectWith(wrapper, "event").setValue("event");
     const label = () => selectProps(selectWith(wrapper, "observer")).options.find((o) => o.value === "observer")!.label;
     expect(label()).toBe("Observer (assigned, watched, followed)");
     await selectWith(wrapper, "azure-devops").setValue("azure-devops");
     expect(label()).toBe("Observer");
+    await selectWith(wrapper, "gitlab").setValue("gitlab");
+    expect(label()).toBe("Observer (followed)");
   });
   it("names the invalid repository and the label limits instead of showing a schema error", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);

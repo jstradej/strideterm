@@ -33,7 +33,7 @@
     </div>
 
     <teleport to="body">
-      <div v-if="confirmRemove" class="dialog-overlay" @click.self="confirmRemove = false">
+      <div v-if="confirmRemove" class="dialog-overlay">
         <ConfirmDialog
           title="Remove image?"
           :message="`Remove image ${tab.label}? This cannot be undone. Use 'Force' if other containers still reference it.`"

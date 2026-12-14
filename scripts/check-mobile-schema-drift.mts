@@ -79,6 +79,8 @@ const LOCAL_ONLY_EXPORTS = new Set([
   "MobileNotificationFilterSchema",
   "MobileDeviceRecordSchema",
   "MobileIntegrationSettingsSchema",
+  // The generated package carries these values inside NotificationFeaturesPayloadSchema.
+  "MOBILE_NOTIFICATION_FEATURES",
   // The relay flag is a desktop SETTING, not a wire type: the protocol package has nothing to
   // compare it against, because no phone and no Cloud Function ever reads it.
   "MobileRelaySettingsSchema",

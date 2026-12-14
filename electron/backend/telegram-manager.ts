@@ -3002,7 +3002,7 @@ export class TelegramManager extends EventEmitter {
     const lines = [
       `🔍 *${escapeMarkdown(pr.title)}*`,
       `_${escapeMarkdown(providerLabel)}_`,
-      checksLine,
+      escapeMarkdown(checksLine),
       "",
       "*What would you like to do?*",
     ];

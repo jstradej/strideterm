@@ -10,10 +10,14 @@ import { createInternalMcpStdioHandlers, readInternalMcpStdioConfig } from "./in
 import {
   INTERNAL_MCP_CAPABILITY_ENV,
   INTERNAL_MCP_GITHUB_ENABLED_ENV,
+  INTERNAL_MCP_GITLAB_ENABLED_ENV,
   INTERNAL_MCP_JIRA_ENABLED_ENV,
   INTERNAL_MCP_TASKS_ENABLED_ENV,
   INTERNAL_MCP_URL_ENV,
 } from "../shared/internal-mcp.js";
+import { gitlabMcpTools } from "../shared/internal-mcp-gitlab.js";
+import { createGitLabInternalMcpApi } from "./internal-mcp/gitlab-mcp-api.js";
+import { createHarness, fixture, makeConnection, mrRoutes, TOKEN } from "../../test/helpers/gitlab-manager-harness.js";
 
 const stdioEntry = fileURLToPath(new URL("./internal-mcp-stdio-entry.ts", import.meta.url));
 const cleanups: Array<() => Promise<void>> = [];
@@ -83,6 +87,162 @@ async function connect(env: Record<string, string>) {
 }
 
 describe("internal MCP stdio end-to-end", () => {
+  test("lists only GitLab tools for a GitLab grant and carries a write through to the GitLab API", async () => {
+    const connection = makeConnection({ profileId: context.profileId, projectFilters: ["acme/sub"] });
+    const project = { ...fixture("project"), path_with_namespace: "acme/sub/widgets" };
+    const auditLog = vi.fn();
+    let live = true;
+    let revokeOnProjectRead = false;
+    const { manager, seedConnection, stub } = createHarness({
+      connection,
+      auditLogStore: { logEntry: auditLog },
+      routes: [
+        {
+          method: "GET",
+          match: /\/projects\/(?:3|acme%2Fsub%2Fwidgets)$/u,
+          respond: () => {
+            if (revokeOnProjectRead) live = false;
+            return { json: project };
+          },
+        },
+        {
+          method: "POST",
+          match: /\/projects\/3\/merge_requests\/12\/discussions$/u,
+          respond: { json: { id: "discussion-1", notes: [{ id: 501 }] } },
+        },
+        {
+          method: "PUT",
+          match: /\/projects\/3\/merge_requests\/12$/u,
+          respond: { json: { iid: 12, project_id: 3, title: "Draft: Updated title", draft: true } },
+        },
+        ...mrRoutes({ mr: { ...fixture("merge-request"), draft: true } }),
+      ],
+    });
+    seedConnection();
+    const gitlab = createGitLabInternalMcpApi({
+      manager,
+      connections: () => [connection, makeConnection({ id: "other", profileId: "profile-b" })],
+    });
+    const broker = createInternalMcpBroker({
+      service: createService() as never,
+      isGrantLive: async () => live,
+      gitlab,
+    });
+    await broker.start();
+    cleanups.push(() => broker.close());
+    const grant = broker.mintGrant({ ...context, tasksEnabled: false, jiraEnabled: false, gitlabEnabled: true });
+    const client = await connect({
+      [INTERNAL_MCP_URL_ENV]: grant.url,
+      [INTERNAL_MCP_CAPABILITY_ENV]: grant.capability,
+      [INTERNAL_MCP_TASKS_ENABLED_ENV]: "0",
+      [INTERNAL_MCP_JIRA_ENABLED_ENV]: "0",
+      [INTERNAL_MCP_GITLAB_ENABLED_ENV]: "1",
+    });
+    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(
+      Object.keys(gitlabMcpTools).sort(),
+    );
+    const list = toolText(await client.callTool({ name: "gitlab_list_connections", arguments: {} }));
+    expect(list.isError).toBe(false);
+    expect(list.text).toContain("Work GitLab");
+    expect(list.text).not.toContain("profile-b");
+    expect(list.text).not.toContain("cred:c1");
+
+    const denied = toolText(
+      await client.callTool({
+        name: "gitlab_comment_merge_request",
+        arguments: {
+          project: "acme/not-allowed",
+          iid: 12,
+          body: "This must not reach GitLab",
+        },
+      }),
+    );
+    expect(denied.isError).toBe(true);
+    expect(denied.text).toContain("scope_denied");
+    const invalidRequest = {
+      operation: "gitlab_get_merge_request" as const,
+      input: { project: "acme/sub/../widgets", iid: 12 },
+    };
+    const invalid = toolText(
+      await client.callTool({
+        name: invalidRequest.operation,
+        arguments: invalidRequest.input,
+      }),
+    );
+    expect(invalid.isError).toBe(true);
+    expect(invalid.text).toContain("Use a full GitLab project path.");
+    const bypass = await fetch(grant.url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${grant.capability}`, "content-type": "application/json" },
+      body: JSON.stringify(invalidRequest),
+    });
+    expect(bypass.status).toBe(400);
+    expect(await bypass.json()).toMatchObject({ error: { code: "invalid_request" } });
+    expect(stub.calls).toEqual([]);
+
+    const posted = toolText(
+      await client.callTool({
+        name: "gitlab_comment_merge_request",
+        arguments: {
+          project: "acme/sub/widgets",
+          iid: 12,
+          body: "Verified in the checkout",
+        },
+      }),
+    );
+    expect(posted.isError).toBe(false);
+    expect(JSON.parse(posted.text)).toEqual({ discussionId: "discussion-1", noteId: "501" });
+    expect(stub.calls.at(-1)).toMatchObject({
+      method: "POST",
+      headers: { "private-token": TOKEN },
+      body: { body: "Verified in the checkout" },
+    });
+    expect(auditLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        connectionId: "c1",
+        method: "POST",
+        userInitiated: true,
+        details: JSON.stringify({ origin: "agent", sessionId: context.sessionId }),
+      }),
+    );
+    expect(JSON.stringify(auditLog.mock.calls)).not.toContain("Verified in the checkout");
+
+    const updated = toolText(
+      await client.callTool({
+        name: "gitlab_update_merge_request",
+        arguments: {
+          project: "acme/sub/widgets",
+          iid: 12,
+          title: "Updated title",
+          reviewerIds: [],
+        },
+      }),
+    );
+    expect(updated.isError).toBe(false);
+    expect(stub.calls.at(-1)).toMatchObject({
+      method: "PUT",
+      body: { title: "Draft: Updated title", reviewer_ids: [0] },
+    });
+
+    revokeOnProjectRead = true;
+    const cancelled = toolText(
+      await client.callTool({
+        name: "gitlab_comment_merge_request",
+        arguments: {
+          project: "acme/sub/widgets",
+          iid: 12,
+          body: "Revoked after the project identity read",
+        },
+      }),
+    );
+    expect(cancelled.text).toContain("scope_denied");
+    expect(stub.calls.filter((call) => call.method === "POST")).toHaveLength(1);
+
+    broker.revokeSession(context.sessionId);
+    const expired = toolText(await client.callTool({ name: "gitlab_list_connections", arguments: {} }));
+    expect(expired.isError).toBe(true);
+  });
+
   test("exposes task, companion and Jira tools and carries calls to the broker", async () => {
     const { service, grant } = await startBroker();
     const client = await connect({

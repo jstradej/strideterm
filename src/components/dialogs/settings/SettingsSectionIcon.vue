@@ -132,6 +132,17 @@
     />
     <circle cx="16.5" cy="7.5" r=".5" style="fill: currentColor" />
   </svg>
+  <svg v-else-if="section === 'github'" class="settings-tab-btn__icon" viewBox="0 0 20 20" aria-hidden="true">
+    <path
+      d="M7 18v-2c-3 1-3-1-4-2m10 4v-3c0-1-.3-1.6-1-2 3-.4 5-1.8 5-5a5 5 0 0 0-1.4-3.5L15.5 2 12 3.3a10 10 0 0 0-4 0L4.5 2l-.1 2.5A5 5 0 0 0 3 8c0 3.2 2 4.6 5 5-.7.4-1 1-1 2v1"
+    />
+  </svg>
+  <svg v-else-if="section === 'gitlab'" class="settings-tab-btn__icon" viewBox="0 0 20 20" aria-hidden="true">
+    <path d="m2 11 2.5-9 2 6h7l2-6 2.5 9-8 7zM2 11l4.5-3L10 18l3.5-10 4.5 3" />
+  </svg>
+  <svg v-else-if="section === 'azure-devops'" class="settings-tab-btn__icon" viewBox="0 0 20 20" aria-hidden="true">
+    <path d="m2 7 9-5v3l7 2v9l-7 2-5-4h7V7L6 9v5l-4-2z" />
+  </svg>
   <svg
     v-else-if="section === 'telegram'"
     class="settings-tab-btn__icon"

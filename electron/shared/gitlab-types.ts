@@ -185,6 +185,17 @@ export interface GitLabJobLogResult {
   timedOut?: boolean;
 }
 
+/** Project catalogue job log. Same bounded tail, with project/pipeline identity instead of an MR key. */
+export interface GitLabProjectJobLogResult {
+  jobId: number;
+  projectId: number;
+  pipelineId: number;
+  text: string;
+  truncated: boolean;
+  totalBytes: number | null;
+  timedOut?: boolean;
+}
+
 export const GITLAB_JOB_LOG_DEFAULT_MAX_BYTES = 512 * 1024;
 
 /** Comment payload sent from the renderer; the backend adds `baseSha/startSha/headSha` to anchors itself. */

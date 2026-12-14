@@ -11,9 +11,9 @@ import {
   GitHubIssuePoller,
   type GitHubIssuePollerOptions,
   githubIssuePollTargets,
-  githubIssuePollingProblems,
+  repositoryIssuePollingProblems,
   planGitHubIssuePolling,
-  type GitHubIssuePollTarget,
+  type RepositoryIssuePollTarget,
 } from "./github-issue-poller.js";
 
 const dirs: string[] = [];
@@ -158,8 +158,8 @@ describe("GitHubIssueCursorStore", () => {
 });
 
 describe("GitHubIssuePoller", () => {
-  const target: GitHubIssuePollTarget = { profileId: "p1", connectionId: "c1", repositoryName: "Org/Ideas" };
-  function setup(options: { targets?: GitHubIssuePollTarget[]; feed?: Partial<GitHubIssueFeed> } = {}) {
+  const target: RepositoryIssuePollTarget = { profileId: "p1", connectionId: "c1", repositoryName: "Org/Ideas" };
+  function setup(options: { targets?: RepositoryIssuePollTarget[]; feed?: Partial<GitHubIssueFeed> } = {}) {
     let time = Date.parse("2026-01-01T12:00:00Z");
     const published: AutomationEvent[] = [];
     const warn = vi.fn();
@@ -382,7 +382,7 @@ describe("issue polling problems", () => {
       ),
     );
     expect(plan.targets).toEqual([]);
-    expect(githubIssuePollingProblems(workspace, plan, [])).toEqual([
+    expect(repositoryIssuePollingProblems(workspace, plan, [])).toEqual([
       {
         repository: "me/ideas",
         message:
@@ -408,8 +408,16 @@ describe("issue polling problems", () => {
       failingSince: 1,
       nextRetryAt: 2000,
     });
-    expect(githubIssuePollingProblems(workspace, plan, [failing("a")])).toEqual([]);
-    expect(githubIssuePollingProblems(workspace, plan, [failing("a"), failing("b")])).toEqual([
+    expect(repositoryIssuePollingProblems(workspace, plan, [failing("a")])).toEqual([]);
+    const pinned = { ...workspace, automation: { trigger: { ...workspace.automation.trigger, connectionId: "a" } } };
+    expect(repositoryIssuePollingProblems(pinned, plan, [failing("a")])).toEqual([
+      {
+        repository: "me/ideas",
+        message: "Issue polling for me/ideas is failing: x",
+        nextRetryAt: new Date(2000).toISOString(),
+      },
+    ]);
+    expect(repositoryIssuePollingProblems(workspace, plan, [failing("a"), failing("b")])).toEqual([
       {
         repository: "me/ideas",
         message: "Issue polling for me/ideas is failing: x",

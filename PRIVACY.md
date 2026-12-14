@@ -130,7 +130,9 @@ handled through service cleanup and the backup handling described below.
 These connect to third parties under **their** privacy policies. We do not receive this data.
 
 - **GitHub, Azure DevOps and GitLab**: the app calls the GitHub, Azure DevOps or GitLab server you configure
-  with the access token you provide, to show and work with pull requests, pipelines and repositories.
+  with the access token you provide to work with repositories, pull and merge requests, issues and pipelines.
+  Files you upload to a GitLab issue go to the selected GitLab project when you upload them, before you post
+  the comment. If you enable GitLab tools for an agent, it can read and write through your account.
 - **Telegram**: if you connect a Telegram bot, the app sends it the alerts you choose, and when you
   ask for them, window screenshots and task files. Telegram messages are **not end-to-end encrypted**
   and are processed by Telegram (`api.telegram.org`).
@@ -223,10 +225,10 @@ who has them can try to connect. To report a security problem, see [SECURITY.md]
 - **Use the app without an account.** Hosted features stay off until you sign in.
 - **Turn features off** in **Settings → Remote access** for phone access, the managed relay, browser
   sharing and the Cloudflare tunnel. Use **Settings → Telegram** for bots and **Settings → Agent hooks**
-  for AI agent notifications. Manage GitHub, Azure DevOps and GitLab connections in the corresponding
-  workspace under **Connections**. Turning a feature off stops future transfers initiated by that
-  feature. Data already sent remains subject to
-  the retention periods above.
+  for AI agent notifications. Manage GitHub, Azure DevOps and GitLab connections under
+  **Settings → Integrations** or in the corresponding workspace under **Connections**. Turning a feature
+  off stops future transfers initiated by that feature. Data already sent remains subject to the retention
+  periods above.
 - **Unpair a phone** in Remote Access → Mobile to revoke its pairing and remove its registered push token.
 - **Request account deletion** in **Remote Access → Mobile → Account → Delete account**, or write to
   support@strideterm.com. The hosted service processes the deletion request and may need additional

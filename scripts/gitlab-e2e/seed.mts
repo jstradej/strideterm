@@ -7,7 +7,7 @@
  * (mode 0600, git-ignored). Tokens are generated here, handed to `gitlab-rails runner` through the environment (never as
  * a literal in the Ruby snippet or in argv) and are never printed.
  *
- * Not run in CI and NOT run during the implementation of the GitLab integration: it needs Docker and several minutes.
+ * The local fixture uses Docker and takes several minutes to initialize.
  * Deviation from the plan, on purpose: the two users and the group/project tree are created through the documented
  * admin REST API; only the four personal access tokens go through `gitlab-rails runner`, whose snippet is documented.
  */
@@ -124,6 +124,11 @@ const ANSI_LOG_JOB = `ansi-log:
   stage: test
   script:
     - printf '\\033[31mred\\033[0m plain\\n'
+cancel-me:
+  stage: test
+  when: manual
+  allow_failure: true
+  script: [sleep 60]
 `;
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
@@ -197,7 +202,7 @@ async function main(): Promise<void> {
   log("seeding the repository…");
   await commit(authorToken, project.id, "main", "Seed base files", [
     file("create", "src/a.ts", "line1\nold2\nline3\n"),
-    file("create", "README.md", "a\r\nb\r\n"),
+    file("update", "README.md", "a\r\nb\r\n"),
     file("create", "old/name.ts", "x\n"),
     file("create", "gone.ts", "a\nb\n"),
     file("create", "logo.png", PNG.toString("base64"), { encoding: "base64" }),
@@ -295,6 +300,7 @@ async function main(): Promise<void> {
   };
   const lines = [
     `STRIDETERM_GITLAB_E2E=1`,
+    `STRIDETERM_GITLAB_E2E_RUNNER=${WITH_RUNNER ? 1 : 0}`,
     `STRIDETERM_GITLAB_E2E_URL=${BASE}`,
     `STRIDETERM_GITLAB_E2E_AUTHOR_TOKEN=${authorToken}`,
     `STRIDETERM_GITLAB_E2E_REVIEWER_TOKEN=${reviewerToken}`,
@@ -305,11 +311,12 @@ async function main(): Promise<void> {
   ];
 
   if (WITH_RUNNER) {
-    log("registering a project runner (best effort, not verified)…");
+    log("registering a project runner…");
     const created = await call(admin, "POST", "/user/runners", {
       runner_type: "project_type",
       project_id: project.id,
       description: "strideterm-e2e",
+      run_untagged: true,
     });
     await exec("docker", [
       "compose",
@@ -330,10 +337,23 @@ async function main(): Promise<void> {
         "strideterm-gitlab-e2e-runner",
         "sh",
         "-c",
-        'gitlab-runner register --non-interactive --url http://strideterm-gitlab-e2e:8929 --clone-url http://strideterm-gitlab-e2e:8929 --token "$RUNNER_TOKEN" --executor docker --docker-image alpine:3 --docker-network-mode strideterm-gitlab-e2e',
+        'gitlab-runner register --non-interactive --url http://strideterm-gitlab-e2e:8929 --clone-url http://strideterm-gitlab-e2e:8929 --token "$RUNNER_TOKEN" --executor shell',
       ],
       { env: { ...process.env, RUNNER_TOKEN: String(created.token) } },
     );
+    // Fixture pushes and merge requests also enqueue pipelines. Let the disposable runner
+    // process several jobs so runner-backed assertions do not wait behind the entire seed.
+    await exec("docker", [
+      "exec",
+      "strideterm-gitlab-e2e-runner",
+      "sed",
+      "-i",
+      "-e",
+      "s/^concurrent = 1$/concurrent = 4/",
+      "-e",
+      "s/^check_interval = 0$/check_interval = 1/",
+      "/etc/gitlab-runner/config.toml",
+    ]);
   }
 
   writeFileSync(ENV_FILE, lines.join("\n"), { mode: 0o600 });

@@ -7,8 +7,45 @@ import {
   reviewActivityToAutomationEvent,
 } from "./automation-event-bus.js";
 import { normalizeGitLabChecksForAutomation } from "../gitlab-utils.js";
+import { createHarness, fixture, mrRoutes } from "../../../test/helpers/gitlab-manager-harness.js";
 
 describe("automation event bus", () => {
+  it("fires GitLab Checks passed only after a complete same-head transition", () => {
+    const publish = vi.fn();
+    const tracker = new AutomationCheckTracker(publish, Date.parse("2026-01-01T00:00:00Z"));
+    const observe = (headSha: string, state: string, second: number, incomplete = false) => {
+      tracker.observe(
+        "gitlab",
+        {
+          prKey: "gl:3:7",
+          profileId: "p",
+          connectionId: "gl",
+          role: "reviewer",
+          repository: { fullName: "group/sub/project" },
+          pullRequest: { number: 7, headSha, targetRefName: "refs/heads/main" },
+          checks: { state, incomplete },
+        },
+        `2026-01-01T00:00:${second}Z`,
+      );
+    };
+    observe("sha-1", "success", 11);
+    observe("sha-2", "success", 12);
+    observe("sha-2", "failure", 13);
+    observe("sha-2", "success", 14, true);
+    expect(publish).not.toHaveBeenCalled();
+    observe("sha-2", "success", 15);
+    observe("sha-2", "success", 16);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        source: "gitlab",
+        kind: "pr-checks-passed",
+        profileId: "p",
+        connectionId: "gl",
+        pr: expect.objectContaining({ headSha: "sha-2", targetBranch: "main", repositoryName: "group/sub/project" }),
+      }),
+    );
+  });
+
   it("emits a finished check after a pending state and for a new finished check on a known PR", () => {
     const publish = vi.fn();
     const tracker = new AutomationCheckTracker(publish, Date.parse("2025-12-31T23:59:00Z"));
@@ -232,6 +269,24 @@ describe("automation event bus", () => {
     const unknownRole = buildReviewActivityEvent({ ...base, kind: "pr-new" });
     expect(reviewActivityToAutomationEvent({ ...unknownRole, role: "someone" }, base.at)).toBeNull();
   });
+  it("keeps GitLab aggregate passed automations on the complete-check tracker", () => {
+    const activity = buildReviewActivityEvent({
+      provider: "gitlab",
+      summary: {
+        prKey: "connection:3:12",
+        connectionId: "connection",
+        profileId: "p",
+        role: "observer",
+        repository: { fullName: "group/project" },
+        pullRequest: { number: 12, title: "Example", headSha: "abc" },
+      },
+      kind: "pr-checks-passed",
+      at: "2026-01-01T00:00:00Z",
+      title: "Checks passed",
+      body: "Example",
+    });
+    expect(reviewActivityToAutomationEvent(activity, "2026-01-01T00:00:00Z")).toBeNull();
+  });
   it("does not forward connection failures and supports unsubscribe", () => {
     const error = buildConnectionErrorEvent({
       provider: "github",
@@ -294,6 +349,54 @@ describe("automation event bus", () => {
 });
 
 describe("GitLab automation events", () => {
+  it("publishes GitLab Checks passed after a full poll confirms the head pipeline finished", async () => {
+    let status = "running";
+    let jobsIncomplete = false;
+    const now = Date.parse("2026-12-07T10:00:00Z");
+    const publish = vi.fn();
+    const tracker = new AutomationCheckTracker(publish, now - 60_000);
+    const h = createHarness({
+      now: () => now,
+      wantsAutomationChecks: () => true,
+      onAutomationChecks: (summary, at) => tracker.observe("gitlab", summary, at),
+      routes: [
+        {
+          method: "GET",
+          match: /\/projects\/3\/pipelines\/77$/u,
+          respond: () => ({ json: { ...fixture<Record<string, unknown>>("pipeline"), status } }),
+        },
+        {
+          method: "GET",
+          match: /\/projects\/3\/pipelines\/77\/jobs/u,
+          respond: () => ({
+            json: jobsIncomplete
+              ? { error: "partial response" }
+              : [{ ...fixture<Record<string, unknown>>("job"), status: "success" }],
+          }),
+        },
+        { method: "GET", match: /\/statuses/u, respond: { json: [] } },
+        ...mrRoutes(),
+      ],
+    });
+    await h.sync();
+    status = "success";
+    jobsIncomplete = true;
+    await h.sync();
+    expect(publish).not.toHaveBeenCalled();
+    jobsIncomplete = false;
+    await h.sync();
+    await h.sync();
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        source: "gitlab",
+        kind: "pr-checks-passed",
+        connectionId: "c1",
+        profileId: "p1",
+        pr: expect.objectContaining({ prKey: "c1:3:12", repositoryName: "group/sub/project" }),
+      }),
+    );
+  });
+
   it("converts GitLab review activity and tracks GitLab check completion", () => {
     const publish = vi.fn();
     const tracker = new AutomationCheckTracker(publish, Date.parse("2025-12-31T23:59:00Z"));

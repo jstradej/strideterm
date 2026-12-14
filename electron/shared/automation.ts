@@ -7,7 +7,12 @@ import {
   isValidModelId,
 } from "./agent-provider-catalog.js";
 import { REVIEW_PROVIDER_IDS } from "./review-providers.js";
-import { AUTOMATION_EVENT_CATALOG, AUTOMATION_EVENT_KINDS, isGitHubIssueEventKind } from "./automation-events.js";
+import {
+  AUTOMATION_EVENT_CATALOG,
+  AUTOMATION_EVENT_KINDS,
+  isIssueRepositoryForSource,
+  isRepositoryIssueEventKind,
+} from "./automation-events.js";
 import { isValidAutomationCron } from "./automation-schedule.js";
 
 export const MAX_AUTOMATIONS_PER_WORKSPACE = 20;
@@ -82,25 +87,25 @@ export const eventTriggerSchema = z
     "Event kind is not available for this source.",
   )
   .refine(
-    (trigger) => trigger.kinds.every(isGitHubIssueEventKind) || !trigger.kinds.some(isGitHubIssueEventKind),
+    (trigger) => trigger.kinds.every(isRepositoryIssueEventKind) || !trigger.kinds.some(isRepositoryIssueEventKind),
     "Issue events cannot be combined with pull request events in one trigger.",
   )
   .refine(
-    (trigger) => !trigger.kinds.some(isGitHubIssueEventKind) || Boolean(trigger.repositories?.length),
-    "Issue triggers require at least one repository (owner/repository).",
+    (trigger) => !trigger.kinds.some(isRepositoryIssueEventKind) || Boolean(trigger.repositories?.length),
+    "Issue triggers require at least one repository or project path.",
   )
   .refine(
     (trigger) =>
-      !trigger.kinds.some(isGitHubIssueEventKind) ||
-      (trigger.repositories ?? []).every((repository) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)),
-    "Issue repositories must be written as owner/repository.",
+      !trigger.kinds.some(isRepositoryIssueEventKind) ||
+      (trigger.repositories ?? []).every((repository) => isIssueRepositoryForSource(trigger.source, repository)),
+    "Use owner/repository for GitHub or the full group/project path for GitLab.",
   )
   .refine(
-    (trigger) => !trigger.kinds.some(isGitHubIssueEventKind) || (!trigger.role && !trigger.targetBranches?.length),
+    (trigger) => !trigger.kinds.some(isRepositoryIssueEventKind) || (!trigger.role && !trigger.targetBranches?.length),
     "Role and target branch filters apply to pull request events only.",
   )
   .refine(
-    (trigger) => !trigger.labels?.length || trigger.kinds.some(isGitHubIssueEventKind),
+    (trigger) => !trigger.labels?.length || trigger.kinds.some(isRepositoryIssueEventKind),
     "The labels filter applies to issue events only.",
   );
 
