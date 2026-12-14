@@ -39,6 +39,13 @@ paths = ['^electron/backend/remote-upgrade-errors\.test\.ts$']
 regexes = ['^dGhlIHNhbXBsZSBub25jZQ==$']
 
 [[allowlists]]
+description = "audited deterministic fixtures: electron/backend/gitlab-manager\\\\.test\\\\.ts (synthetic upload hash)"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^electron/backend/gitlab-manager\.test\.ts$']
+regexes = ['^0123456789abcdef0123456789abcdef$']
+
+[[allowlists]]
 description = "audited deterministic fixtures: electron/backend/mobile/mobile-crypto\\\\.test\\\\.ts"
 condition = "AND"
 regexTarget = "secret"
