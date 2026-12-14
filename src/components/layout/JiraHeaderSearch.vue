@@ -74,9 +74,7 @@
         <!-- Quick search hides its filters while an issue is open: the detail is a preview with a way back. -->
         <div
           v-if="
-            (githubConnections.length ||
-              issueSourceOptions.length > 1 ||
-              (!githubPane && issueProvider !== 'jira')) &&
+            (githubConnections.length || issueSourceOptions.length > 1 || (!githubPane && issueProvider !== 'jira')) &&
             !((selectedGitHubIssue || issueCreation) && !githubPane)
           "
           class="jira-header-search__sources"
