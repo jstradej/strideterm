@@ -87,6 +87,7 @@ export class GiteaManager extends BaseProviderManager {
     onChecks?: (_summary: GiteaPrSummary, _detectedAt: string) => void;
   };
   private generation = 0;
+  private readonly detailWriters = new Map<string, object>();
   /** Aggregate status baselines are process-local so a restart never replays old outcomes. */
   private readonly automationCheckStates = new Map<string, string>();
   private readonly agentGrant = new AsyncLocalStorage<() => void>();
@@ -134,6 +135,9 @@ export class GiteaManager extends BaseProviderManager {
   invalidateConnection(connectionId: string): void {
     this.generation++;
     this.rest.invalidateConnection(connectionId);
+    for (const key of this.detailWriters.keys()) {
+      if (key.startsWith(connectionId + ":")) this.detailWriters.delete(key);
+    }
     this._seededConnections.delete(connectionId);
     const snapshot = this.getSnapshot();
     snapshot.connections = snapshot.connections.filter((connection) => connection.id !== connectionId);
@@ -314,11 +318,14 @@ export class GiteaManager extends BaseProviderManager {
     const { connection, api, assertCurrent } = this.session(connectionId);
     const { items, partial } = await api.searchIssues({ state: "open", type: "pulls" });
     if (partial) this.log.warn("Gitea returned a partial pull request list", { connectionId });
-    const candidates = items.flatMap((item) => {
+    // A PR can move between pages while the inbox is being fetched.
+    const keys = new Set<string>();
+    for (const item of items) {
       const repo = item.repository?.full_name;
-      if (!repo || !giteaRepositoryInScope(repo, connection.repositoryFilters)) return [];
-      return [giteaPullRequestKey(connection.id, repo, item.number)];
-    });
+      if (repo && giteaRepositoryInScope(repo, connection.repositoryFilters))
+        keys.add(giteaPullRequestKey(connection.id, repo, item.number));
+    }
+    const candidates = [...keys];
     const persisted = this.reviewStore.getState().trackedPullRequests ?? {};
     for (let start = 0; start < candidates.length && current(); start += POLL_CONCURRENCY) {
       assertCurrent();
@@ -550,7 +557,10 @@ export class GiteaManager extends BaseProviderManager {
   }
 
   private async pullData(prKey: string, profileId?: string) {
-    const target = this.resolvePull(prKey, profileId);
+    return this.readPull(this.resolvePull(prKey, profileId));
+  }
+
+  private async readPull(target: ReturnType<GiteaManager["resolvePull"]>) {
     const pr = await target.repo.pull(target.number);
     const repository = pr.base?.repo;
     if (
@@ -580,7 +590,24 @@ export class GiteaManager extends BaseProviderManager {
   }
 
   async ensurePullRequestDetail(prKey: string, options: { workspaces?: WorkspaceState[]; profileId?: string } = {}) {
-    const target = await this.pullData(prKey, options.profileId);
+    const request = this.resolvePull(prKey, options.profileId);
+    const key = giteaPullRequestKey(request.connection.id, request.repository, request.number);
+    const owner = {};
+    this.detailWriters.set(key, owner);
+    try {
+      return await this.loadPullRequestDetail(request, options.workspaces, key, owner);
+    } finally {
+      if (this.detailWriters.get(key) === owner) this.detailWriters.delete(key);
+    }
+  }
+
+  private async loadPullRequestDetail(
+    request: ReturnType<GiteaManager["resolvePull"]>,
+    workspaces: WorkspaceState[] | undefined,
+    prKey: string,
+    owner: object,
+  ) {
+    const target = await this.readPull(request);
     const { connection, pr, targetRepository, repo, number } = target;
     const [reviews, comments, files, commits, statuses, followed] = await Promise.all([
       repo.reviews(number),
@@ -596,14 +623,14 @@ export class GiteaManager extends BaseProviderManager {
     }
     const tracked = this.reviewStore.getTrackedPullRequest(prKey);
     const summary = buildGiteaSummary(connection, pr, targetRepository, {
-      workspaces: options.workspaces,
+      workspaces,
       tracked:
         tracked?.pullRequestId === pr.id && tracked.repositoryId === String(targetRepository.id) ? tracked : null,
       reviews: reviews.items,
       checks: giteaChecks(statuses.items, statuses.partial),
       followed,
     });
-    const workspace = options.workspaces?.find((item) => item.id === summary.reviewWorkspaceId);
+    const workspace = workspaces?.find((item) => item.id === summary.reviewWorkspaceId);
     const checkpoint =
       !files.partial && files.items.length <= 500 && isFullSha(pr.base.sha)
         ? await this.reviewFingerprints(workspace, pr.merge_base, pr.head?.sha)
@@ -676,8 +703,10 @@ export class GiteaManager extends BaseProviderManager {
         url: commit.html_url,
       })),
     };
+    if (this.detailWriters.get(prKey) !== owner) return detail;
     if (!detail.threadsPartial && !detail.diffPartial) await this.reviewBridgeStore?.syncPullRequest?.(detail);
     target.assertCurrent();
+    if (this.detailWriters.get(prKey) !== owner) return detail;
     this.snapshot.pullRequests[detail.prKey] = detail;
     this.emitUpdated();
     return detail;
