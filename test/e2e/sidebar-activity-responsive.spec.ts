@@ -248,9 +248,9 @@ test.describe("Sidebar activity surfaces — responsive containment", () => {
   test("the status dot, the grid-slot badge and the attention cue never overlap each other", async ({ page }) => {
     await setSidebarWidth(page, 248);
 
+    await expect(page.locator(".running-agents .activity-row__attention-count")).toHaveText("1");
     const boxes = await page.evaluate(() => {
-      // The fixture pins the running task to a grid slot AND gives it three
-      // attention alerts, so all three cues are on one row at once.
+      // The pinned task has a pending question, so all three cues share one row.
       const row = document.querySelector('.running-agents [data-role="activity-node-row"]') as HTMLElement;
       const pick = (selector: string) => {
         const el = row.querySelector(selector) as HTMLElement | null;

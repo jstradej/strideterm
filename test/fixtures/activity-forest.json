@@ -283,11 +283,19 @@
   "attention": {
     "byWorkspace": {
       "ws-task": {
-        "count": 3,
+        "count": 1,
         "alerts": [
           {
+            "alertId": "judge-question",
+            "projectId": "ws-task",
+            "panelId": "panel-judge",
+            "sessionId": "ws-task:panel-judge",
             "title": "Judge needs input",
-            "kind": "agent",
+            "kind": "question",
+            "tier": 1,
+            "urgency": "normal",
+            "exitCode": null,
+            "detail": "AskUserQuestion",
             "at": "2026-08-30T15:07:00.000Z"
           }
         ],
