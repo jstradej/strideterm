@@ -7,6 +7,7 @@ import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { TerminalSize } from "../shared/ipc-bridge.js";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
 import { Effect, Exit, Scope } from "effect";
@@ -66,6 +67,7 @@ function getShellIntegrationDir(): string {
 type SessionStatus = "running" | "exited" | "idle";
 
 interface SessionBase {
+  cell?: TerminalSize["cell"];
   id: string;
   workspaceId: string;
   panelId: string;
@@ -752,7 +754,7 @@ export class SessionManager extends EventEmitter {
       timer: NodeJS.Timeout | null;
     }
   >();
-  private pendingInitialSizes = new Map<string, { cols: number; rows: number }>();
+  private pendingInitialSizes = new Map<string, TerminalSize>();
   /**
    * The size a renderer last reported for a running terminal. A session that starts before its own view has measured
    * itself (an agent tab started in the background) starts at this size instead of the 120x34 default: a TUI drawn
@@ -1303,10 +1305,16 @@ export class SessionManager extends EventEmitter {
       // Same for the launcher variables this launch's build detection read: a strIDEterm started
       // from the shell would take them for its own.
       for (const name of DISTRIBUTION_LAUNCHER_ENV) delete inheritedEnv[name];
+      // Codex 0.179 detects Kitty graphics by substring in TERM_PROGRAM.
+      // Keep the normal terminfo name for shells and child programs.
+      const codexGraphics =
+        !process.env.STRIDETERM_TERM_NAME &&
+        !process.env.STRIDETERM_TERM_PROGRAM &&
+        parseAgentCommand(panel.command)?.provider === "codex";
       const spawnEnv = {
         ...inheritedEnv,
         ...integrationEnv,
-        TERM_PROGRAM: APP_CONFIG.session.termProgram,
+        TERM_PROGRAM: codexGraphics ? "strideterm-kitty" : APP_CONFIG.session.termProgram,
         FORCE_COLOR: APP_CONFIG.session.forceColor,
         ...(this.getSessionEnv?.(context) || {}),
         ...withoutSessionIdentity(launchOverride?.env),
@@ -1407,7 +1415,9 @@ export class SessionManager extends EventEmitter {
     });
 
     this.sessions.set(key, session);
+    const cell = this.pendingInitialSizes.get(key)?.cell ?? existing?.cell;
     this.pendingInitialSizes.delete(key);
+    if (cell) this.resizeSession(key, initialCols, initialRows, state, cell);
     // A live session now owns this id → it is no longer a failed-spawn orphan
     // (a retry succeeded); syncWithState will clean it up via `sessions`.
     this.failedSpawns.delete(key);
@@ -1901,7 +1911,7 @@ export class SessionManager extends EventEmitter {
     return session;
   }
 
-  resizeSession(sessionId: string, cols: number, rows: number, state?: AppState): void {
+  resizeSession(sessionId: string, cols: number, rows: number, state?: AppState, cell?: TerminalSize["cell"]): void {
     const session = this.sessions.get(sessionId);
     if (!session || session.status !== "running") {
       const descriptor = parseSessionId(sessionId);
@@ -1916,7 +1926,7 @@ export class SessionManager extends EventEmitter {
       }
       const pendingCols = Math.max(cols, APP_CONFIG.session.minCols);
       const pendingRows = Math.max(rows, APP_CONFIG.session.minRows);
-      this.pendingInitialSizes.set(sessionId, { cols: pendingCols, rows: pendingRows });
+      this.pendingInitialSizes.set(sessionId, { cols: pendingCols, rows: pendingRows, cell });
       // A Built-in SSH connect still in progress opens its shell at this size.
       if (panel.launch?.kind === "ssh") this.sshManager?.resize(sessionId, pendingCols, pendingRows);
       return;
@@ -1928,7 +1938,8 @@ export class SessionManager extends EventEmitter {
     if (cols > 0 && rows > 0) this.lastReportedSize = { cols: nextCols, rows: nextRows };
     if (
       Math.max(session.cols, APP_CONFIG.session.minCols) === nextCols &&
-      Math.max(session.rows, APP_CONFIG.session.minRows) === nextRows
+      Math.max(session.rows, APP_CONFIG.session.minRows) === nextRows &&
+      (!cell || (session.cell?.width === cell.width && session.cell.height === cell.height))
     ) {
       return;
     }
@@ -1953,7 +1964,18 @@ export class SessionManager extends EventEmitter {
     if (!ptySession.processHandle) return;
 
     try {
-      ptySession.processHandle.resize(nextCols, nextRows);
+      // TIOCGWINSZ exposes unsigned 16-bit pixel dimensions. Codex divides them
+      // by the grid size and skips Sixel previews if either quotient is zero.
+      const metrics = cell ?? session.cell;
+      if (metrics && process.platform !== "win32") {
+        ptySession.processHandle.resize(nextCols, nextRows, {
+          width: Math.min(65535, nextCols * metrics.width),
+          height: Math.min(65535, nextRows * metrics.height),
+        });
+        session.cell = metrics;
+      } else {
+        ptySession.processHandle.resize(nextCols, nextRows);
+      }
     } catch (error: unknown) {
       log.warn("resize failure", { sessionId, err: (error as Error)?.message || String(error) });
     }
@@ -2104,7 +2126,7 @@ export class SessionManager extends EventEmitter {
       const current = this.sessions.get(sessionId);
       // The pane keeps its size across a restart and will not report it again.
       if (current && !this.pendingInitialSizes.has(sessionId)) {
-        this.pendingInitialSizes.set(sessionId, { cols: current.cols, rows: current.rows });
+        this.pendingInitialSizes.set(sessionId, { cols: current.cols, rows: current.rows, cell: current.cell });
       }
       if (current?.kind === "ssh") {
         await this.stopSshIntentional(sessionId);

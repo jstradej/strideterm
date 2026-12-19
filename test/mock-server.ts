@@ -148,6 +148,7 @@ export interface MockServerHandle {
   url: string;
   wsUrl: string;
   browserUrl: string;
+  sendTerminalData(sessionId: string, data: string): void;
   /** Every `terminal:input` WS message received from clients, in arrival order. */
   terminalInputs: Array<{ sessionId: string; data: string; pointerArrival?: string }>;
   /** Every `terminal:submit` WS message (text + Enter as one operation), in arrival order. */
@@ -1244,6 +1245,9 @@ export async function startMockServer({
     url: `http://127.0.0.1:${actualPort}`,
     wsUrl: `ws://127.0.0.1:${actualPort}/ws?token=${TOKEN}`,
     browserUrl: `http://127.0.0.1:${actualPort}/?token=${TOKEN}`,
+    sendTerminalData(sessionId, data) {
+      for (const ws of sockets) ws.send(JSON.stringify({ type: "terminal:data", payload: { sessionId, data } }));
+    },
     terminalInputs,
     terminalSubmits,
     reviewGitStarts,

@@ -2098,6 +2098,7 @@ export const dockerVolumeBrowseSchema = z.object({
 export type DockerVolumeBrowse = z.infer<typeof dockerVolumeBrowseSchema>;
 
 export const terminalResizeSchema = z.object({
+  cell: z.object({ width: z.number().int().min(1).max(256), height: z.number().int().min(1).max(256) }).optional(),
   cols: z.number().int().positive(),
   rows: z.number().int().positive(),
 });
@@ -3323,11 +3324,9 @@ export const wsTerminalSubmitSchema = z.object({
 });
 export type WsTerminalSubmit = z.infer<typeof wsTerminalSubmitSchema>;
 
-export const wsTerminalResizeSchema = z.object({
+export const wsTerminalResizeSchema = terminalResizeSchema.extend({
   type: z.literal("terminal:resize"),
   sessionId: nonEmptyString,
-  cols: z.number().int().positive(),
-  rows: z.number().int().positive(),
 });
 export type WsTerminalResize = z.infer<typeof wsTerminalResizeSchema>;
 

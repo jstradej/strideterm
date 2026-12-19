@@ -728,7 +728,7 @@ interface Runtime {
     pointerArrival?: string,
   ): unknown;
   submitToSession(sessionId: string, text: string, viewerId?: string, originWorkspaceId?: string): unknown;
-  resizeSession(sessionId: string, size: { cols: number; rows: number }): void;
+  resizeSession(sessionId: string, size: import("../shared/ipc-bridge.js").TerminalSize): void;
   jiraRemoteEnsureWorkspace(profileId: string): Promise<unknown>;
   // getTerminalReplaySnapshot / getTerminalReplay and all other methods are
   // accessed dynamically via the string index signature below.
@@ -762,7 +762,7 @@ function isSshPromptRefused(runtime: Runtime, sessionId: unknown, callerSessionI
  *
  *  - `Content-Security-Policy` — restricts what the browser may load or
  *    execute. `default-src 'none'` blocks everything not explicitly listed.
- *    `script-src 'self'` allows only same-origin JS bundles (Vite output).
+ *    Allow same-origin scripts and WebAssembly for the Sixel decoder.
  *    `style-src 'self' 'unsafe-inline'` allows same-origin CSS plus inline
  *    styles that xterm.js and Monaco inject at runtime.
  *    `connect-src 'self' ws: wss:` allows WebSocket back to the server.
@@ -789,7 +789,7 @@ function isSshPromptRefused(runtime: Runtime, sessionId: unknown, callerSessionI
 const SECURITY_HEADERS: Record<string, string> = {
   "Content-Security-Policy": [
     "default-src 'none'",
-    "script-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
     "connect-src 'self' ws: wss:",
     "worker-src 'self' blob:",
@@ -7151,7 +7151,12 @@ export async function startRemoteServer({
                   parsed.data.rows,
                   remoteViewerId(wsSessionId),
                 );
-              else runtime.resizeSession(parsed.data.sessionId, { cols: parsed.data.cols, rows: parsed.data.rows });
+              else
+                runtime.resizeSession(parsed.data.sessionId, {
+                  cols: parsed.data.cols,
+                  rows: parsed.data.rows,
+                  cell: parsed.data.cell,
+                });
             } else {
               log.warn("WebSocket terminal resize rejected: invalid payload", {
                 sessionRef: remoteSessionRef(wsSessionId),

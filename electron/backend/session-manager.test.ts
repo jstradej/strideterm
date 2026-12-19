@@ -464,6 +464,31 @@ describe("SessionManager", () => {
     expect(handles).toHaveLength(2);
   });
 
+  test.skipIf(process.platform === "win32")(
+    "Codex receives pixel dimensions even when only cell size changes",
+    async () => {
+      const manager = new SessionManager();
+      const state = createState();
+      state.workspaces[0].panels[0].command = "codex";
+      const app = state as Parameters<typeof manager.ensureSession>[0];
+      const id = "workspace-a:shell";
+      manager.resizeSession(id, 120, 40, app, { width: 8, height: 16 });
+      const session = await manager.ensureSession(app, id);
+      if (!process.env.STRIDETERM_TERM_NAME && !process.env.STRIDETERM_TERM_PROGRAM) {
+        expect(spawnCalls[0].options.name).toBe(APP_CONFIG.session.termName);
+        expect(spawnCalls[0].options.env).toHaveProperty("TERM_PROGRAM", "strideterm-kitty");
+      }
+      expect(session).toMatchObject({ cell: { width: 8, height: 16 } });
+      const resize = vi.spyOn(handles[0], "resize");
+      manager.resizeSession(id, 120, 40, app, { width: 9, height: 18 });
+      manager.resizeSession(id, 120, 40, app, { width: 9, height: 18 });
+      expect(resize).toHaveBeenCalledTimes(1);
+      expect(resize).toHaveBeenCalledWith(120, 40, { width: 1080, height: 720 });
+      manager.resizeSession(id, 100, 30, app);
+      expect(resize).toHaveBeenLastCalledWith(100, 30, { width: 900, height: 540 });
+    },
+  );
+
   test("respawned PTY starts at its cached size so a same-size resize is not lost", async () => {
     const manager = new SessionManager();
     const state = createState() as Parameters<typeof manager.ensureSession>[0];

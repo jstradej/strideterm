@@ -1,3 +1,6 @@
+import { attachKittyImages } from "./kitty-images.js";
+import { ImageAddon } from "@xterm/addon-image";
+import type { TerminalSize } from "../../electron/shared/ipc-bridge.js";
 import { Terminal } from "@xterm/xterm";
 import type { ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -25,6 +28,7 @@ import type { TerminalTextSnapshot, TerminalTextSnapshotOptions } from "./termin
 // ---------------------------------------------------------------------------
 
 export interface TerminalView {
+  kitty?: ReturnType<typeof attachKittyImages>;
   mount: HTMLDivElement;
   term: Terminal;
   fitAddon: FitAddon;
@@ -149,7 +153,7 @@ function decodeOsc52Clipboard(data: string): string | null {
 }
 
 interface TerminalControllerApi {
-  resizeTerminal: (sessionId: string, size: { cols: number; rows: number }) => void;
+  resizeTerminal: (sessionId: string, size: TerminalSize) => void;
   writeTerminal: (sessionId: string, data: string, originWorkspaceId?: string) => void;
   /** A click synthesised from a tap: `arrival` (motion) first, then `click`, sequenced by the backend. */
   clickTerminal?: (sessionId: string, click: string, arrival: string) => void;
@@ -697,6 +701,7 @@ export function createTerminalController({
     // via term.dispose() during rapid workspace deletion is what historically
     // tripped a native GPU-driver access violation on Windows.
     if (view.webglAddon) disposeWebglAddon(view, view.webglAddon);
+    view.kitty?.dispose();
     view.term.dispose();
     view.mount.remove();
     views.value.delete(sessionId);
@@ -727,7 +732,14 @@ export function createTerminalController({
       if (diagnosticsEnabled) diag.resizeCallbacks++;
 
       view.fitAddon.fit();
-      const nextSizeKey = `${view.term.cols}x${view.term.rows}`;
+      const { cols, rows } = view.term;
+      const size: TerminalSize = { cols, rows };
+      // The xterm screen excludes padding and the scrollbar. Sixel uses CSS pixels.
+      const screen = view.term.element?.querySelector<HTMLElement>(".xterm-screen");
+      if (screen?.clientWidth && screen.clientHeight) {
+        size.cell = { width: Math.round(screen.clientWidth / cols), height: Math.round(screen.clientHeight / rows) };
+      }
+      const nextSizeKey = `${cols}x${rows}:${size.cell?.width}x${size.cell?.height}`;
       if (!force && nextSizeKey === view.lastSizeKey) {
         return;
       }
@@ -753,7 +765,7 @@ export function createTerminalController({
         visibility: document.visibilityState,
         focused: document.hasFocus(),
       });
-      api.resizeTerminal(sessionId, { cols: view.term.cols, rows: view.term.rows });
+      api.resizeTerminal(sessionId, size);
     });
   }
 
@@ -1999,6 +2011,13 @@ export function createTerminalController({
     paneBody.append(view.mount);
     if (!view.opened) {
       view.term.open(view.mount);
+      view.kitty = attachKittyImages(view.term);
+      // Install before replay, once per terminal. The Sixel decoder uses WebAssembly.
+      try {
+        view.term.loadAddon(new ImageAddon({ iipSupport: false, storageLimit: 32, pixelLimit: 8388608 }));
+      } catch (error) {
+        api.logRenderer?.("warn", "Sixel initialization failed", { error: String(error) });
+      }
       view.opened = true;
       // Size the parser before replaying buffered TUI output. The first
       // animation-frame fit can be delayed while xterm is already parsing a
@@ -2009,12 +2028,12 @@ export function createTerminalController({
       const replayParsed = pendingReplayCallbacks.get(sessionId);
       if (queued || replayParsed) {
         if (replayParsed) {
-          view.term.write(queued || "", () => {
+          writeOutput(view, queued || "", () => {
             if (pendingReplayCallbacks.get(sessionId) !== replayParsed) return;
             pendingReplayCallbacks.delete(sessionId);
             replayParsed();
           });
-        } else view.term.write(queued || "");
+        } else writeOutput(view, queued || "");
         buffers.value.delete(sessionId);
         sessionsWithRendererData.add(sessionId);
       } else if (!api.isRemote && api.getTerminalReplay && !sessionsWithRendererData.has(sessionId)) {
@@ -2029,7 +2048,7 @@ export function createTerminalController({
             if (views.value.get(sessionId) !== expectedView || !expectedView.opened) return;
             const data = replay?.data || "";
             if (!data) return;
-            expectedView.term.write(data);
+            writeOutput(expectedView, data);
             sessionsWithRendererData.add(sessionId);
             outputSessions.add(sessionId);
           })
@@ -2119,6 +2138,7 @@ export function createTerminalController({
 
   function clearTerminalViewport(sessionId: string): void {
     const view = views.value.get(sessionId);
+    view?.kitty?.reset();
     view?.term?.clear();
   }
 
@@ -2196,6 +2216,13 @@ export function createTerminalController({
     );
   }
 
+  // Replays and live PTY frames share one streaming decoder per view.
+  function writeOutput(view: TerminalView, data: string, onParsed?: () => void): void {
+    const encoded = view.kitty?.encode(data) ?? data;
+    if (onParsed) view.term.write(encoded, onParsed);
+    else view.term.write(encoded);
+  }
+
   function handleTerminalData({ sessionId, data, seq }: { sessionId: string; data: string; seq?: number }): void {
     // Defensive duplicate guard: a live frame at or below the last replay's
     // throughSeq is already contained in the replay we wrote, so drop it.
@@ -2220,7 +2247,7 @@ export function createTerminalController({
       appendToSessionBuffer(sessionId, data);
       return;
     }
-    view.term.write(data);
+    writeOutput(view, data);
   }
 
   function handleTerminalReplay({
@@ -2244,15 +2271,16 @@ export function createTerminalController({
     const view = views.value.get(sessionId);
     pendingReplayCallbacks.delete(sessionId);
     if (view?.opened) {
+      view.kitty?.reset();
       view.term.reset();
       if (onParsed) pendingReplayCallbacks.set(sessionId, onParsed);
       if (onParsed) {
-        view.term.write(payload, () => {
+        writeOutput(view, payload, () => {
           if (pendingReplayCallbacks.get(sessionId) !== onParsed) return;
           pendingReplayCallbacks.delete(sessionId);
           onParsed();
         });
-      } else if (payload) view.term.write(payload);
+      } else if (payload) writeOutput(view, payload);
       sessionsWithRendererData.add(sessionId);
     } else {
       // Pane not opened yet — stage the replay as the pending buffer so attach
@@ -2280,7 +2308,11 @@ export function createTerminalController({
     // A full-screen program that ends without undoing its modes (killed, crashed, restarted) leaves mouse reporting
     // on: every mouse move then reaches the next shell as text and corrupts the command typed into it. Only the
     // terminal's own modes are reset; the screen and scrollback stay.
-    if (view?.opened) view.term.write(PROGRAM_MODES_OFF);
+    if (view?.opened) {
+      // Clear any incomplete upload before another process reuses the pane.
+      view.kitty?.reset();
+      view.term.write(PROGRAM_MODES_OFF);
+    }
     if (intentional) {
       return;
     }

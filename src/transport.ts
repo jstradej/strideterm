@@ -1600,6 +1600,7 @@ export function createRemoteTransport(
   }
 
   interface WsMessage {
+    cell?: TerminalSize["cell"];
     type: string;
     sessionId?: string;
     cols?: number;
@@ -3769,7 +3770,7 @@ export function createRemoteTransport(
     sshKnownHostsImport: (payload) => fetchJson("/api/ssh/known-hosts/import", payload),
 
     resizeTerminal: (sessionId: string, size: TerminalSize) =>
-      send({ type: "terminal:resize", sessionId, cols: size.cols, rows: size.rows }),
+      send({ type: "terminal:resize", sessionId, cols: size.cols, rows: size.rows, cell: size.cell }),
     submitTerminal: (sessionId: string, text: string, originWorkspaceId?: string) =>
       send({ type: "terminal:submit", sessionId, text, ...(originWorkspaceId ? { originWorkspaceId } : {}) }),
     writeTerminal: (sessionId: string, data: string, originWorkspaceId?: string, pointerArrival?: string) =>

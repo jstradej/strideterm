@@ -315,6 +315,7 @@ export interface FilePopoutPayload {
 }
 
 export interface TerminalSize {
+  cell?: { width: number; height: number };
   cols: number;
   rows: number;
 }
