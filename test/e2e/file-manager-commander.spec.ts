@@ -124,10 +124,6 @@ test("Commander layout browses two panels, previews a file and fits every size a
     fixture: "workspace-grid",
     patchState: (payload) => {
       payload.appState.workspaceGrid = null;
-      payload.workspace.workspace.activeViewId = "files:panel-files";
-      payload.workspace.workspace.activePanelId = "panel-files";
-      payload.appState.workspaces.find((workspace: { id: string }) => workspace.id === "ws-pr").activeViewId =
-        "files:panel-files";
     },
   });
   try {
@@ -168,6 +164,8 @@ test("Commander layout browses two panels, previews a file and fits every size a
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await openApp(page, mock);
+    const filesTab = page.locator('.tab[data-view-id="files:panel-files"]');
+    await filesTab.click();
     const layoutButton = page.getByRole("button", { name: "Commander layout" });
     await expect(layoutButton).toBeVisible();
     await layoutButton.click();
@@ -253,8 +251,21 @@ test("Commander layout browses two panels, previews a file and fits every size a
     await expect(page.locator(".fcq__markdown").getByRole("heading", { name: "Getting started" })).toBeVisible();
     await page.locator(".fcq__modes").getByRole("button", { name: "Source" }).click();
     await expect(page.locator(".fcq__code .view-lines")).toContainText("Getting started");
-    // Highlighted: Monaco tokenises the markdown, so some tokens get a colour class other than the default mtk1.
-    await expect(page.locator(".fcq__code .view-lines span[class^='mtk']:not(.mtk1)").first()).toBeVisible();
+    // Check Markdown highlighting independently of Monaco's generated token class names.
+    const tokens = page.locator(".fcq__code .view-line span");
+    await expect
+      .poll(() =>
+        tokens.evaluateAll((spans) => {
+          const color = (text: string) => {
+            const token = spans.find((span) => span.childElementCount === 0 && span.textContent?.includes(text));
+            return token && getComputedStyle(token).color;
+          };
+          const heading = color("strideterm");
+          const paragraph = color("multi-workspace");
+          return !!heading && !!paragraph && heading !== paragraph;
+        }),
+      )
+      .toBe(true);
     await expect(page.locator(".fcp")).toHaveCount(1);
     await expectContained(page.locator(".fcq"));
     await settle(page);
@@ -410,7 +421,7 @@ test("Commander layout browses two panels, previews a file and fits every size a
     const cursorBefore = await left.locator(".fcp__row--cursor .fcp__name").textContent();
     await page.locator(".tab", { hasText: "Shell" }).first().click();
     await expect(page.locator(".fc")).toHaveCount(0);
-    await page.locator(".tab", { hasText: "Files" }).first().click();
+    await filesTab.click();
     await expect(panels).toHaveCount(2);
     await expect(page.locator(".fc")).toBeFocused();
     await expect(left).toHaveClass(/fcp--active/);
