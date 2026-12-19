@@ -166,12 +166,14 @@ test("Commander layout browses two panels, previews a file and fits every size a
       });
     });
 
-    await openApp(page, mock);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("button", { name: "Commander layout" }).click();
+    await openApp(page, mock);
+    const layoutButton = page.getByRole("button", { name: "Commander layout" });
+    await expect(layoutButton).toBeVisible();
+    await layoutButton.click();
     const panels = page.locator(".fcp");
     await expect(panels).toHaveCount(2);
-    await expect(page.getByRole("button", { name: "Commander layout" })).toHaveAttribute("aria-pressed", "true");
+    await expect(layoutButton).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Toggle hidden files", exact: true }).click();
 
     const left = panels.nth(0);

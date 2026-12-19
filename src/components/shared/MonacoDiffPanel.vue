@@ -38,7 +38,7 @@
         </div>
       </div>
 
-      <div v-if="!hideToolbar" class="mdp__toolbar">
+      <div v-if="!hideToolbar" class="mdp__toolbar" :class="{ 'mdp__toolbar--file': allowOpenFile }">
         <button
           v-if="allowOpenFile"
           type="button"
@@ -103,8 +103,7 @@
             v-else-if="canFullscreen && !isFullscreen"
             ref="fullscreenButtonRef"
             type="button"
-            class="mdp__btn mdp__btn--popout"
-            :class="{ 'mdp__fullscreen--compact': allowOpenFile }"
+            class="mdp__btn mdp__btn--popout mdp__btn--fullscreen"
             aria-label="⛶ Full screen"
             :title="`Show this diff full screen: ${popoutTitle}`"
             @click="openFullscreen"
@@ -1152,12 +1151,22 @@ defineExpose({ goToChange });
     margin-left: 4px;
   }
 
-  /* Keep the toolbar on one line beside a landscape phone's file list. */
-  .mdp__fullscreen--compact {
+  /* The counter changes width when Monaco finishes computing the diff. */
+  .mdp__toolbar--file,
+  .mdp__toolbar--file .mdp__layout-toggle {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+
+  .mdp__toolbar--file {
+    overflow-x: auto;
+  }
+
+  .mdp__toolbar--file .mdp__btn--fullscreen {
     min-width: 28px;
   }
 
-  .mdp__fullscreen--compact span {
+  .mdp__toolbar--file .mdp__btn--fullscreen span {
     display: none;
   }
 }
