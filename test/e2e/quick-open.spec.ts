@@ -586,3 +586,99 @@ for (const width of [390, 1280]) {
     },
   );
 }
+
+test.describe("Mobile search with the keyboard open", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  for (const { width, height, bottom, native } of [
+    { width: 320, height: 568, bottom: 250, native: true },
+    { width: 844, height: 390, bottom: 224, native: true },
+    { width: 390, height: 844, bottom: 330, native: false },
+  ])
+    test(`keeps results reachable at ${width}x${height}`, async ({ page }, testInfo) => {
+      const mock = await startMockServer({
+        fixture: "workspace-grid",
+        patchState: (payload) => {
+          payload.appState.workspaceGrid = null;
+          payload.github = { connections: [{ id: "gh-1", label: "GitHub", profileId: "default", enabled: true }] };
+        },
+      });
+      try {
+        await page.setViewportSize({ width, height });
+        if (native)
+          await page.addInitScript(() => {
+            window.StridetermViewport = { postMessage: () => {} };
+          });
+        const matches = Array.from({ length: 60 }, (_, i) => ({
+          path: `src/components/deeply/nested/folder/Component${i}.vue`,
+          hits: [],
+        }));
+        await page.route("**/api/file/search", (route) =>
+          route.fulfill({ json: { matches, count: 60, done: true, scanned: 60, partial: false } }),
+        );
+        await page.route("**/api/file/list", (route) => {
+          const folder = route.request().postDataJSON().relativePath;
+          const entries = matches.map(({ path }) => ({
+            kind: "file",
+            name: path.split("/").at(-1),
+            relativePath: path,
+          }));
+          return route.fulfill({
+            json: { path: folder, entries: folder === "src/components/deeply/nested/folder" ? entries : [] },
+          });
+        });
+        for (const endpoint of ["preview", "read"])
+          await page.route("**/api/file/" + endpoint, (r) =>
+            r.fulfill({ json: { kind: "text", content: "hello", mimeType: "text/plain" } }),
+          );
+        await page.route("**/api/file/git-status", (r) =>
+          r.fulfill({ json: { isRepo: false, entries: {}, directories: {} } }),
+        );
+        await openApp(page, mock);
+        await page.getByRole("button", { name: "Search files and issues", exact: true }).tap();
+        const input = page.getByRole("combobox", { name: "Find file" });
+        await input.fill("component");
+        await page.evaluate(
+          ({ width, height, bottom, native }) => {
+            if (native) window.__stridetermViewport!.update({ width, height, bottom });
+            else {
+              Object.defineProperty(window.visualViewport, "height", { value: height - bottom, configurable: true });
+              window.visualViewport!.dispatchEvent(new Event("resize"));
+            }
+          },
+          { width, height, bottom, native },
+        );
+        const dialog = page.getByRole("dialog", { name: "Find file in project" });
+        const list = dialog.getByRole("listbox");
+        await expect(list.getByRole("option")).toHaveCount(60);
+        await page.screenshot({ path: testInfo.outputPath("keyboard.png") });
+        expect(await dialog.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(height - bottom);
+        expect(await list.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(34);
+        await list.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        expect(
+          await list
+            .getByRole("option")
+            .last()
+            .evaluate((el) => el.getBoundingClientRect().bottom),
+        ).toBeLessThanOrEqual(height - bottom);
+        await dialog.getByRole("button", { name: "GitHub", exact: true }).tap();
+        const panel = page.locator(".jira-header-search__panel");
+        await expect(panel.getByRole("searchbox")).toBeFocused();
+        expect(await panel.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(height - bottom);
+        expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        await panel.getByRole("button", { name: "Files", exact: true }).tap();
+        await expect(input).toBeFocused();
+        await input.fill("component");
+        const last = list.getByRole("option").last();
+        await expect(last).toHaveAttribute("title", matches[59].path);
+        await last.tap();
+        await expect(dialog).toBeHidden();
+        await expect(page.locator(".file-manager__editor-tab")).toContainText("Component59.vue");
+        assertNoErrors(page);
+      } finally {
+        await page.close();
+        await mock.close();
+      }
+    });
+});

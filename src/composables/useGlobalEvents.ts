@@ -80,7 +80,9 @@ export function useGlobalEvents() {
     if (nativeViewport) return;
     cancelAnimationFrame(viewportTimer);
     viewportTimer = requestAnimationFrame(() => {
-      document.documentElement.style.height = `${window.visualViewport!.height}px`;
+      const height = `${window.visualViewport!.height}px`;
+      document.documentElement.style.height = height;
+      document.documentElement.style.setProperty("--strideterm-visual-height", height);
       if (termStore.views.size > 0) {
         termStore.scheduleAllVisibleResize();
       }
@@ -195,6 +197,7 @@ export function useGlobalEvents() {
 
   onUnmounted(() => {
     cancelAnimationFrame(viewportTimer);
+    document.documentElement.style.removeProperty("--strideterm-visual-height");
     window.removeEventListener("resize", handleResize);
     window.removeEventListener("focus", reclaimTerminalSize);
     window.removeEventListener("orientationchange", handleOrientationChange);

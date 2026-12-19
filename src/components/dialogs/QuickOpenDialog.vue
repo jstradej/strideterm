@@ -1,5 +1,11 @@
 <template>
-  <dialog ref="dialog" aria-label="Find file in project" @cancel.prevent="close" @click.self="close">
+  <dialog
+    ref="dialog"
+    class="project-search"
+    aria-label="Find file in project"
+    @cancel.prevent="close"
+    @click.self="close"
+  >
     <section>
       <SearchSources
         v-if="issues?.sources.length"
@@ -451,11 +457,11 @@ onBeforeUnmount(() => {
 <style scoped>
 dialog {
   position: fixed;
-  inset: 10vh 0 auto;
+  inset: var(--search-top) 0 auto;
   margin: 0 auto;
   width: min(660px, 94vw);
   max-width: 94vw;
-  max-height: 82dvh;
+  max-height: var(--search-space);
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -469,7 +475,7 @@ dialog::backdrop {
 section {
   display: flex;
   flex-direction: column;
-  max-height: 80dvh;
+  max-height: calc(var(--search-space) - 2px);
 }
 header,
 footer,
@@ -566,6 +572,7 @@ svg {
 [role="listbox"] {
   overflow: auto;
   max-height: 52dvh;
+  min-height: 0;
   padding: 0 6px;
 }
 [role="option"] {
@@ -643,5 +650,28 @@ p {
   padding: 10px 16px;
   color: var(--muted);
   font-size: 14px;
+}
+@media (pointer: coarse), (max-height: 440px) {
+  footer,
+  .selected-path {
+    display: none;
+  }
+  input {
+    font-size: 16px;
+  }
+  [role="listbox"]:has([role="option"]) {
+    min-height: 44px;
+  }
+  [role="option"] {
+    min-height: 44px;
+  }
+}
+@media (max-height: 440px) {
+  header {
+    min-height: 40px;
+  }
+  .summary:has(+ [role="listbox"]:not(:empty)) {
+    display: none;
+  }
 }
 </style>

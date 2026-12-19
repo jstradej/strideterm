@@ -75,6 +75,7 @@
         class="jira-header-search__panel"
         :class="{
           'jira-header-search__panel--unified': unified,
+          'project-search': unified,
           'jira-header-search__panel--tall': issueCreation || selectedGitHubIssue || issueProvider === 'gitlab',
           'jira-header-search__panel--list': !issueCreation && !selectedGitHubIssue && issueProvider !== 'gitlab',
         }"
@@ -5704,11 +5705,11 @@ onBeforeUnmount(() => {
   z-index: 999;
 }
 .jira-header-search__panel--unified {
-  top: 10vh;
+  top: var(--search-top);
   left: 50%;
   transform: translateX(-50%);
   width: min(660px, 94vw);
-  max-height: calc(82dvh - var(--strideterm-keyboard-bottom, 0px));
+  max-height: var(--search-space);
   padding: 0;
   border-radius: 12px;
   overflow-y: auto;

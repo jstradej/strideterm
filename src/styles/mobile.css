@@ -1,3 +1,10 @@
+/* The native client reports keyboard overlap. Mobile browsers resize the visual viewport instead. */
+.project-search {
+  --search-height: calc(min(100dvh, var(--strideterm-visual-height, 100dvh)) - var(--strideterm-keyboard-bottom, 0px));
+  --search-top: clamp(4px, var(--search-height) - 440px, 10dvh);
+  --search-space: min(82dvh, var(--search-height) - var(--search-top) - 4px);
+}
+
 /* ── Mobile: hamburger sidebar + fullscreen terminal ── */
 
 .mobile-hamburger {
