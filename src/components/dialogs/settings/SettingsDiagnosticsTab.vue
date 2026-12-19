@@ -65,7 +65,25 @@
             <span class="metrics-label">Dismissed without interaction</span>
             <span class="metrics-value">{{ hookSettings.metricsSnapshot.dismissedWithoutInteraction }}</span>
           </div>
+          <template v-if="hookSettings.metricsSnapshot.codexRequests">
+            <div class="metrics-cell">
+              <span class="metrics-label">Codex attempts</span>
+              <span class="metrics-value">{{ hookSettings.metricsSnapshot.codexRequests.started }}</span>
+            </div>
+            <div class="metrics-cell">
+              <span class="metrics-label">Completed / Failed / Cancelled</span>
+              <span class="metrics-value">
+                {{ hookSettings.metricsSnapshot.codexRequests.completed }} /
+                {{ hookSettings.metricsSnapshot.codexRequests.failed }} /
+                {{ hookSettings.metricsSnapshot.codexRequests.cancelled }}
+              </span>
+            </div>
+          </template>
         </div>
+        <small v-if="hookSettings.metricsSnapshot.codexRequests" class="help-text">
+          Each Codex model request counts separately, including retries. A failed attempt can still lead to a successful
+          turn.
+        </small>
         <button
           type="button"
           class="button button--ghost button--small"

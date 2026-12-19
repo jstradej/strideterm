@@ -237,9 +237,9 @@ function createFakeRuntime(): MobileCommandRuntime & {
         } as any,
       };
     },
-    clearAlertForSession(sessionId, options) {
-      calls.push(`clearAlertForSession:${sessionId}:dismissed=${Boolean(options?.dismissed)}`);
-      return null;
+    clearAlertForSession(sessionId, { expectedAlertId }) {
+      calls.push(`clearAlertForSession:${sessionId}:expected=${expectedAlertId}`);
+      return true;
     },
   };
 }
@@ -1972,6 +1972,7 @@ describe("notification.acknowledge clears the alert it names", () => {
       profileId: "default",
       workspaceId: "ws-1",
       panelId: "panel-a",
+      alertId: "alert-panel-a",
       sessionId: "ws-1:panel-a",
     });
 
@@ -1979,9 +1980,22 @@ describe("notification.acknowledge clears the alert it names", () => {
 
     expect(result.status).toBe("succeeded");
     expect(result.data).toMatchObject({ eventId: "evt-1", cleared: true });
-    // `dismissed=false` is the point: a dismissal feeds adaptive suppression, and acknowledging an
-    // event the user has read is engagement with it.
-    expect(runtime.calls).toContain("clearAlertForSession:ws-1:panel-a:dismissed=false");
+    expect(runtime.calls).toContain("clearAlertForSession:ws-1:panel-a:expected=alert-panel-a");
+  });
+
+  test("a stale phone acknowledgement reports that the newer alert was left alone", async () => {
+    const { dispatcher, runtime, notificationOrigins } = await createFixture();
+    notificationOrigins.record("evt-old", {
+      profileId: "default",
+      workspaceId: "ws-1",
+      panelId: "panel-a",
+      sessionId: "ws-1:panel-a",
+      alertId: "old",
+    });
+    runtime.clearAlertForSession = vi.fn(() => false);
+    const result = await dispatcher.dispatch(ackCommand("evt-old"), makeDevice());
+    expect(runtime.clearAlertForSession).toHaveBeenCalledWith("ws-1:panel-a", { expectedAlertId: "old" });
+    expect(result.data).toMatchObject({ eventId: "evt-old", cleared: false });
   });
 
   test("an event with no session falls back to the workspace:panel key", async () => {
@@ -1990,12 +2004,13 @@ describe("notification.acknowledge clears the alert it names", () => {
       profileId: "default",
       workspaceId: "ws-1",
       panelId: "panel-b",
+      alertId: "alert-panel-b",
       sessionId: "",
     });
 
     await dispatcher.dispatch(ackCommand("evt-2"), makeDevice());
 
-    expect(runtime.calls).toContain("clearAlertForSession:ws-1:panel-b:dismissed=false");
+    expect(runtime.calls).toContain("clearAlertForSession:ws-1:panel-b:expected=alert-panel-b");
   });
 
   test("an unknown event id succeeds and clears nothing", async () => {
@@ -2019,6 +2034,7 @@ describe("notification.acknowledge clears the alert it names", () => {
       profileId: "default",
       workspaceId: "ws-other-profile",
       panelId: "panel-c",
+      alertId: "alert-panel-c",
       sessionId: "ws-other-profile:panel-c",
     });
 
@@ -2038,6 +2054,7 @@ describe("notification.acknowledge clears the alert it names", () => {
       profileId: "default",
       workspaceId: "ws-1",
       panelId: "panel-d",
+      alertId: "alert-panel-d",
       sessionId: "ws-1:panel-d",
     });
 
@@ -2055,6 +2072,7 @@ describe("notification.acknowledge clears the alert it names", () => {
       profileId: "default",
       workspaceId: "ws-1",
       panelId: "panel-e",
+      alertId: "alert-panel-e",
       sessionId: "ws-1:panel-e",
     });
 

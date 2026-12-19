@@ -13,7 +13,7 @@
  * cannot swallow real keys: arrows are `ESC [ A-D` (uppercase), bracketed
  * paste ends in `~`, and none of the finals below collide with either.
  */
-const PASSIVE_SEQUENCES: RegExp[] = [
+const PASSIVE_INPUT: RegExp[] = [
   // --- Passive input bookkeeping ---
   // SGR mouse: \x1b[<btn;x;yM or m
   /\x1b\[<\d+;\d+;\d+[Mm]/g,
@@ -23,7 +23,9 @@ const PASSIVE_SEQUENCES: RegExp[] = [
   /\x1b\[T[\s\S]{6}/g,
   // Focus in / focus out
   /\x1b\[[IO]/g,
+];
 
+const TERMINAL_REPLIES: RegExp[] = [
   // --- Emulator replies to a program's query ---
   // Device attributes (DA1/DA2/DA3): \x1b[?1;2c, \x1b[>0;276;0c, …
   // Final byte is lowercase `c`; Right-arrow is uppercase `\x1b[C`.
@@ -32,6 +34,17 @@ const PASSIVE_SEQUENCES: RegExp[] = [
   /\x1b\[\??\d+;\d+R/g,
   // Device status report "ready": \x1b[0n
   /\x1b\[\??\d+n/g,
+  // XTSMGRAPHICS (Sixel palette and dimensions), including error replies.
+  /\x1b\[\?\d+;\d+S/g,
+  /\x1b\[\?\d+;\d+;\d+S/g,
+  /\x1b\[\?\d+;\d+;\d+;\d+S/g,
+  // Theme report and Kitty keyboard flags. Private '?' distinguishes these
+  // from real function keys and CSI-u keyboard input.
+  /\x1b\[\?997;[12]n/g,
+  /\x1b\[\?\d+u/g,
+  // Kitty graphics acknowledgement (APC), optionally with a placement id.
+  /\x1b_Gi=\d+;[^\x1b]*\x1b\x5c/g,
+  /\x1b_Gi=\d+,p=\d+;[^\x1b]*\x1b\x5c/g,
   // Mode report (DECRPM): \x1b[?2026;2$y
   /\x1b\[\??\d+;\d+\$y/g,
   // Window/text-area/cell size reports: \x1b[8;40;120t, \x1b[4;h;wt, \x1b[6;h;wt
@@ -43,6 +56,16 @@ const PASSIVE_SEQUENCES: RegExp[] = [
   /\x1b\][\s\S]*?(?:\x1b\x5c|\x07)/g,
 ];
 
+/** Mouse/focus events and keystrokes must still pass through during replay. */
+export function isTerminalReply(data: string): boolean {
+  if (!data.startsWith("\x1b")) return false;
+  for (const pattern of TERMINAL_REPLIES) {
+    data = data.replace(pattern, "");
+    if (!data) return true;
+  }
+  return false;
+}
+
 /**
  * Returns true if the PTY write data represents a real keypress or pasted text
  * from the user. Returns false if the data is purely passive terminal
@@ -50,19 +73,16 @@ const PASSIVE_SEQUENCES: RegExp[] = [
  *
  * Shared because both sides need the same definition of "the user actually
  * typed here": the backend uses it to decide whether a terminal write should
- * pause a running task workspace, and the renderer uses it to decide whether a
- * write acknowledges that session's notification. Without this filter, clicking
- * into a panel to watch it — or merely resizing the window, which makes agent
- * TUIs re-query the terminal — would pause the task / clear the bell without
- * the user having done anything with the result.
+ * delay the next task input, and the renderer uses it to decide whether a
+ * write acknowledges that session's notification.
  */
 export function hasMeaningfulUserInput(data: string | Buffer | null | undefined): boolean {
   if (!data) return false;
   const str = typeof data === "string" ? data : data.toString("binary");
   // Strip all known passive sequences; if anything remains, it's real input.
   let stripped = str;
-  for (const pattern of PASSIVE_SEQUENCES) {
+  for (const pattern of PASSIVE_INPUT) {
     stripped = stripped.replace(pattern, "");
   }
-  return stripped.length > 0;
+  return stripped.length > 0 && !isTerminalReply(stripped);
 }

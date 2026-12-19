@@ -289,7 +289,7 @@ describe("summarizeAttentionForProfile (native attention routing)", () => {
   };
 
   test("counts only alerts in the requested profile's workspaces", () => {
-    expect(summarizeAttentionForProfile(payload, "profile-a")).toEqual({ count: 3, waitingCount: 1 });
+    expect(summarizeAttentionForProfile(payload, "profile-a")).toEqual({ count: 1, waitingCount: 1 });
     // profile-b's single alert is a `question` — the strongest input-blocking
     // state there is, so it belongs in waitingCount and drives the same
     // high-attention badge colour a `waiting` does.
@@ -297,7 +297,26 @@ describe("summarizeAttentionForProfile (native attention routing)", () => {
   });
 
   test("workspaces without profileId count toward the default profile", () => {
-    expect(summarizeAttentionForProfile(payload, "default")).toEqual({ count: 1, waitingCount: 0 });
+    expect(summarizeAttentionForProfile(payload, "default")).toEqual({ count: 0, waitingCount: 0 });
+  });
+
+  test("a closed profile counts a real question but ignores idle and prompt detection", () => {
+    const alerts = [
+      { kind: "waiting", detail: "hook:Notification:idle_prompt" },
+      { kind: "waiting", detail: "osc133-finished" },
+      { kind: "waiting", tier: 3 },
+      { kind: "question", tier: 3 },
+    ];
+    const snapshot = {
+      appState: { workspaces: [{ id: "ws" }] },
+      attention: { byWorkspace: { ws: { alerts } } },
+    };
+    expect(summarizeAttentionForProfile(snapshot, "default")).toEqual({ count: 1, waitingCount: 1 });
+  });
+
+  test("uses the open inbox's scoped count, including reviewed and deferred work", () => {
+    expect(summarizeAttentionForProfile(payload, "profile-a", 0)).toEqual({ count: 0, waitingCount: 0 });
+    expect(summarizeAttentionForProfile(payload, "profile-a", 2)).toEqual({ count: 2, waitingCount: 1 });
   });
 
   test("two window slots showing the same profile receive identical counts", () => {
@@ -309,7 +328,7 @@ describe("summarizeAttentionForProfile (native attention routing)", () => {
       { id: "win-3", profileId: "profile-b" },
     ];
     const perWindow = slots.map((slot) => summarizeAttentionForProfile(payload, slot.profileId));
-    expect(perWindow[0]).toEqual({ count: 3, waitingCount: 1 });
+    expect(perWindow[0]).toEqual({ count: 1, waitingCount: 1 });
     expect(perWindow[1]).toEqual(perWindow[0]);
     expect(perWindow[2]).toEqual({ count: 1, waitingCount: 1 });
   });

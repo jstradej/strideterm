@@ -133,6 +133,110 @@ describe("useReviewNotifications — profile scoping", () => {
     wrapper.unmount();
   });
 
+  test("resolves and does not replay a historical connection error after authoritative recovery", async () => {
+    const appStore = useAppStore();
+    const store = useNotificationStore();
+    store.add({
+      title: "Azure: connection error",
+      body: "offline",
+      kind: "review",
+      category: "review",
+      viewId: "connection:conn-a",
+      meta: { kind: "connection-error", provider: "azure-devops", connectionId: "conn-a", profileId: "p1" },
+    });
+    const prior = store.sessions[0];
+    appStore.payload = buildPayload({
+      azureDevops: {
+        reviewActivity: [
+          {
+            id: "old-connection-error",
+            kind: "connection-error",
+            title: "Azure: connection error",
+            body: "offline",
+            connectionId: "conn-a",
+            profileId: "p1",
+            prKey: "connection:conn-a",
+          },
+        ],
+        connections: [{ id: "conn-a", profileId: "p1", status: "ok" }],
+        pullRequests: {},
+      },
+    });
+    const { wrapper } = mountHarness();
+    await nextTick();
+    await flushPromises();
+    expect(store.sessions.find((session) => session.id === prior?.id)?.state).toBe("resolved");
+    expect(store.sessions).toHaveLength(1);
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+    appStore.payload = buildPayload({
+      azureDevops: {
+        reviewActivity: [
+          {
+            id: "repeated-connection-error",
+            kind: "connection-error",
+            title: "Azure: connection error",
+            body: "offline",
+            connectionId: "conn-a",
+            profileId: "p1",
+            prKey: "connection:conn-a",
+          },
+        ],
+        connections: [{ id: "conn-a", profileId: "p1", status: "ok" }],
+        pullRequests: {},
+      },
+    });
+    await nextTick();
+    expect(store.sessions).toHaveLength(1);
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  test("GitLab recovery without a new activity event resolves only the active profile thread", async () => {
+    const appStore = useAppStore();
+    const store = useNotificationStore();
+    appStore.payload = buildPayload({
+      gitlab: {
+        reviewActivity: [],
+        connections: [
+          { id: "gl-a", profileId: "p1", status: "error" },
+          { id: "gl-b", profileId: "p2", status: "error" },
+        ],
+        pullRequests: {},
+      },
+    });
+    store.add({
+      title: "gl-a error",
+      kind: "review",
+      category: "review",
+      viewId: "connection:gl-a",
+      meta: { kind: "connection-error", provider: "gitlab", connectionId: "gl-a", profileId: "p1" },
+    });
+    store.add({
+      title: "gl-b error",
+      kind: "review",
+      category: "review",
+      viewId: "connection:gl-b",
+      meta: { kind: "connection-error", provider: "gitlab", connectionId: "gl-b", profileId: "p2" },
+    });
+    const activeThread = store.sessions.find((session) => session.meta?.connectionId === "gl-a");
+    const otherThread = store.sessions.find((session) => session.meta?.connectionId === "gl-b");
+    const { wrapper } = mountHarness();
+    appStore.payload = buildPayload({
+      gitlab: {
+        reviewActivity: [],
+        connections: [
+          { id: "gl-a", profileId: "p1", status: "ok" },
+          { id: "gl-b", profileId: "p2", status: "ok" },
+        ],
+        pullRequests: {},
+      },
+    });
+    await nextTick();
+    expect(store.sessions.find((session) => session.id === activeThread?.id)?.state).toBe("resolved");
+    expect(store.sessions.find((session) => session.id === otherThread?.id)?.state).toBe("finished");
+    wrapper.unmount();
+  });
+
   test("drops events whose owning profile differs from the active profile", async () => {
     const appStore = useAppStore();
     appStore.payload = buildPayload();
@@ -219,12 +323,14 @@ describe("useReviewNotifications — profile scoping", () => {
 
   test("the OS popup names the pull request in its body, where a long title still wraps", async () => {
     const appStore = useAppStore();
-    appStore.payload = buildPayload();
+    const initial = buildPayload();
+    initial.appState.settings.notifications = { notifyOnActivity: true };
+    appStore.payload = initial;
     vi.mocked(fireNotificationAlert).mockClear();
     const { wrapper } = mountHarness();
     vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
 
-    appStore.payload = buildPayload({
+    const activityPayload = buildPayload({
       azureDevops: {
         reviewActivity: [
           {
@@ -246,6 +352,8 @@ describe("useReviewNotifications — profile scoping", () => {
         error: "",
       },
     });
+    activityPayload.appState.settings.notifications = { notifyOnActivity: true };
+    appStore.payload = activityPayload;
     await nextTick();
     await flushPromises();
 
@@ -532,6 +640,109 @@ describe("useReviewNotifications — GitLab", () => {
       provider: "gitlab",
       profileId: "p1",
     });
+    wrapper.unmount();
+  });
+
+  test("keeps check failure activity while reserving attention for author aggregates without detailed duplicates", async () => {
+    const appStore = useAppStore();
+    const base = buildPayload();
+    base.appState.settings.integrations.gitlab = { connections: [{ id: "gl-a", profileId: "p1" }] };
+    appStore.payload = base;
+    const store = useNotificationStore();
+    store.add({
+      title: "Build failed",
+      kind: "review",
+      category: "review",
+      viewId: "pipeline:gl-a:repo:1:job:2",
+      meta: {
+        kind: "pipeline",
+        provider: "gitlab",
+        prKey: "gl-a:repo:1",
+        checkId: "job:2",
+        checkState: "failed",
+        connectionId: "gl-a",
+        profileId: "p1",
+      },
+    });
+    const { wrapper } = mountHarness();
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+    const aggregate = {
+      id: "aggregate-1",
+      kind: "pr-checks-failed",
+      role: "author",
+      provider: "gitlab",
+      connectionId: "gl-a",
+      profileId: "p1",
+      prKey: "gl-a:repo:1",
+      title: "Pipeline failing",
+      body: "2 checks failed.",
+    };
+    appStore.payload = { ...base, gitlab: { reviewActivity: [aggregate], connections: [], pullRequests: {} } };
+    await nextTick();
+    expect(store.sessions).toHaveLength(2);
+    expect(
+      store.sessions.find(
+        (session) => session.meta?.prKey === aggregate.prKey && session.meta?.aggregateChecks !== true,
+      )?.meta,
+    ).not.toHaveProperty("checkState");
+
+    appStore.payload = {
+      ...base,
+      gitlab: {
+        reviewActivity: [{ ...aggregate, id: "aggregate-passive", role: "observer", prKey: "gl-a:repo:2" }],
+        connections: [],
+        pullRequests: {},
+      },
+    };
+    await nextTick();
+    expect(store.sessions).toHaveLength(3);
+    expect(store.sessions.find((session) => session.meta?.prKey === "gl-a:repo:2")?.meta).not.toHaveProperty(
+      "checkState",
+    );
+    wrapper.unmount();
+  });
+
+  test("records an author aggregate check failure when there is no detailed thread", async () => {
+    const appStore = useAppStore();
+    const base = buildPayload();
+    base.appState.settings.integrations.gitlab = { connections: [{ id: "gl-a", profileId: "p1" }] };
+    appStore.payload = base;
+    const store = useNotificationStore();
+    const { wrapper } = mountHarness();
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+    const failed = {
+      id: "aggregate-2",
+      kind: "pr-checks-failed",
+      role: "author",
+      provider: "gitlab",
+      connectionId: "gl-a",
+      profileId: "p1",
+      prKey: "gl-a:repo:3",
+      title: "Pipeline failing",
+      body: "2 checks failed.",
+    };
+    function updateActivity(events: (typeof failed)[]) {
+      appStore.payload = { ...base, gitlab: { reviewActivity: events, connections: [], pullRequests: {} } };
+    }
+    updateActivity([failed]);
+    await nextTick();
+    expect(store.sessions).toHaveLength(1);
+    expect(store.sessions[0].viewId).toBe("pr-checks-failed:gl-a:repo:3");
+    expect(store.sessions[0].meta).toMatchObject({
+      kind: "pipeline",
+      checkState: "failed",
+      aggregateChecks: true,
+      profileId: "p1",
+    });
+    const passed = { ...failed, id: "passed", kind: "pr-checks-passed" };
+    const aggregateId = store.sessions[0].id;
+    updateActivity([passed, failed]);
+    await nextTick();
+    expect(store.sessions.find((session) => session.id === aggregateId)?.state).toBe("resolved");
+
+    updateActivity([{ ...failed, id: "failed-again" }, passed, failed]);
+    await nextTick();
+    expect(store.sessions.find((session) => session.id === aggregateId)?.state).toBe("finished");
     wrapper.unmount();
   });
 

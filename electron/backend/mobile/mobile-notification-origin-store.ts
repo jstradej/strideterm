@@ -28,6 +28,8 @@ export interface MobileNotificationOrigin {
   panelId: string;
   /** Canonical `workspace:panel` session id, when the alert had one. */
   sessionId: string;
+  /** Stable identity of the alert instance; required to protect a newer alert from delayed acks. */
+  alertId: string;
 }
 
 export interface MobileNotificationOriginStore {

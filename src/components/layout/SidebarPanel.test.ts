@@ -13,6 +13,15 @@ import { apiKey } from "../../types/keys.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApi = any;
 
+beforeEach(() => window.localStorage.removeItem("strideterm-notifications-v2"));
+
+function addWorkspaceRequests(workspaceId: string, count: number) {
+  const notifications = useNotificationStore();
+  for (let i = 0; i < count; i++) {
+    notifications.add({ workspaceId, viewId: `${workspaceId}:agent-${i}`, kind: "question", title: "Which target?" });
+  }
+}
+
 const BASE_WORKSPACES = [
   { id: "ws-A", name: "Alpha", cwd: "/a", panels: [], icon: "A", color: "#fff", profileId: "default" },
   { id: "ws-B", name: "Beta", cwd: "/b", panels: [], icon: "B", color: "#fff", profileId: "default" },
@@ -1714,6 +1723,7 @@ describe("SidebarPanel — recently worked shortcuts", () => {
       },
     } as AnyApi;
 
+    addWorkspaceRequests("ws-A", 2);
     const wrapper = mount(SidebarPanel);
 
     // Membership and order are still purely lastWorkedAt-driven.
@@ -2545,6 +2555,7 @@ describe("SidebarPanel — interaction lock", () => {
         byWorkspace: { "ws-A": { count: 2, latestAt: new Date(now).toISOString(), alerts: [{}, {}] } },
       },
     } as AnyApi;
+    addWorkspaceRequests("ws-A", 2);
     await nextTick();
 
     expect(recentIds(wrapper)).toEqual(["ws-B", "ws-A"]);
@@ -4064,6 +4075,7 @@ describe("SidebarPanel — clickable parent context", () => {
 
     await wrapper.get('[data-role="workspace-list"]').trigger("pointerenter");
     store.payload = payloadWith(2);
+    addWorkspaceRequests("ws-az", 2);
     await nextTick();
 
     // The badge lit up on the provider context row…
@@ -5077,8 +5089,7 @@ describe("SidebarPanel — workspace groups", () => {
   it("shows the attention of a folded group's members on the group", async () => {
     const store = useAppStore();
     store.payload = makePayload({ workspaces: grouped() });
-    vi.spyOn(store, "getWorkspaceAttentionForId").mockImplementation(((id: string) =>
-      id === "ws-A" ? { count: 2, alerts: [] } : null) as AnyApi);
+    addWorkspaceRequests("ws-A", 2);
     const wrapper = mount(SidebarPanel);
     await wrapper.get("[data-workspace-id='g-1']").trigger("click");
 

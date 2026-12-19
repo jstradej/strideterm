@@ -126,6 +126,24 @@ describe("sandbox requests in the Notification Center", () => {
     );
   });
 
+  test("restores an existing pending network request without replaying its interruption", async () => {
+    const { notifications, store } = await started({ listSandboxRequests: vi.fn(async () => [request()]) });
+    expect(store.records[0]?.outcome).toBe("pending");
+    expect(notifications.sessions[0]?.state).toBe("waiting");
+    expect(notifications.latestToast).toBeNull();
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+  });
+
+  test("an old request is history when it ended while the renderer was closed", async () => {
+    const { handlers } = await started();
+    handlers.denied!(request());
+    setActivePinia(createPinia());
+    const { notifications } = await started();
+    expect(notifications.sessions[0]?.state).toBe("resolved");
+    expect(notifications.sessions[0]?.events[0]?.title).toBe("Network request no longer pending");
+    expect(notifications.latestToast).toBeNull();
+  });
+
   test("a second request for the same host in the same workspace while pending adds no entry", async () => {
     const { handlers, notifications, store } = await started();
     handlers.denied!(request());

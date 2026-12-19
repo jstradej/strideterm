@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import App from "./App.vue";
+import HookUpgradeNotice from "./components/layout/HookUpgradeNotice.vue";
 import SidebarPanel from "./components/layout/SidebarPanel.vue";
 import WorkspaceAttachments from "./components/workspace/WorkspaceAttachments.vue";
 import WorkspaceStage from "./components/workspace/WorkspaceStage.vue";
@@ -59,6 +60,26 @@ describe("App — the sidebar activate chain closes the mobile drawer", () => {
       global: { provide: { [apiKey as unknown as symbol]: stubApi(isRemote) } },
     });
   }
+
+  it.each([false, true])("links hook upgrades to local agent settings only (remote %s)", async (remote) => {
+    const wrapper = mountApp(remote);
+    const store = useAppStore();
+    expect(wrapper.findComponent(HookUpgradeNotice).exists()).toBe(false);
+    store.payload = {
+      ...store.payload!,
+      appState: { ...store.payload!.appState, settings: { notifications: { agentHook: true } } },
+    } as AnyApi;
+    await wrapper.vm.$nextTick();
+    const notice = wrapper.findComponent(HookUpgradeNotice);
+    expect(notice.exists()).toBe(!remote);
+    if (!remote) {
+      notice.vm.$emit("review");
+      await wrapper.vm.$nextTick();
+      expect(store.dialogLayers.at(-1)).toMatchObject({ name: "SettingsDialog", props: { initialTab: "agents" } });
+      expect(wrapper.findComponent(HookUpgradeNotice).exists()).toBe(false);
+    }
+    wrapper.unmount();
+  });
 
   it("an activate emit from the sidebar leaves the drawer closed", async () => {
     const wrapper = mountApp();

@@ -119,4 +119,28 @@ describe("review trust questions", () => {
     expect(store.records[0]?.outcome).toBe("trusted");
     expect(event()?.title).toBe("Folder trusted — the review is running");
   });
+
+  it("restores initial requests quietly and leaves an off-profile question pending", async () => {
+    const app = useAppStore();
+    const store = useReviewTrustStore();
+    const notices = useNotificationStore();
+    app.payload = payload([entry]);
+    store.start();
+    await nextTick();
+    expect(store.records[0].outcome).toBe("pending");
+    expect(notices.latestToast).toBeNull();
+
+    const otherProfile = payload([]);
+    otherProfile.appState.profiles.push({ ...otherProfile.appState.profiles[0], id: "p2", name: "Team" });
+    otherProfile.appState.windowSlots[0].profileId = "p2";
+    app.payload = otherProfile;
+    await nextTick();
+    expect(store.records[0].outcome).toBe("pending");
+    expect(notices.sessions[0].state).toBe("waiting");
+
+    app.payload = payload([entry]);
+    await nextTick();
+    expect(notices.sessions[0].state).toBe("waiting");
+    expect(notices.latestToast).toBeNull();
+  });
 });

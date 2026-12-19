@@ -14,17 +14,18 @@
             d="M4.5 3.25a1.75 1.75 0 1 0-1 1.67v6.16a1.75 1.75 0 1 0 1.5 0V6.25h4.25A2.75 2.75 0 0 0 12 3.5v-.58a1.75 1.75 0 1 0-1.5 0v.58c0 .69-.56 1.25-1.25 1.25H5V4.92c.6-.25 1-.85 1-1.67Zm-.5 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm8.5-1a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM4.25 12.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z"
           />
         </svg>
-        <span v-else>{{ kindIcon }}</span>
+        <component :is="kindIcon" v-else :size="18" :stroke-width="1.7" aria-hidden="true" />
       </div>
       <div class="notification-toast__content">
         <strong class="notification-toast__title" :class="{ 'notification-toast__title--event': pullRequestText }">{{
-          pullRequestText?.event || toast?.title
+          pullRequestText?.event || titleText
         }}</strong>
+        <span v-if="toastContext" class="notification-toast__context">{{ toastContext }}</span>
         <span v-if="isPullRequestToast && toast?.meta?.draftState" class="notification-toast__pr-state">
           {{ toast.meta.draftState === "draft" ? "Draft" : "Ready" }}
         </span>
         <p v-if="pullRequestText" class="notification-toast__pr-title">{{ pullRequestText.prTitle }}</p>
-        <p v-if="bodyText" class="notification-toast__body">{{ bodyText }}</p>
+        <p v-if="bodyText && bodyText !== titleText" class="notification-toast__body">{{ bodyText }}</p>
         <button
           v-if="canStartReview"
           type="button"
@@ -44,6 +45,21 @@
         >
           {{ reviewAction.recordFor(toast?.meta || {})?.error }}
         </p>
+        <button
+          v-if="canOpenTerminal"
+          type="button"
+          class="notification-toast__open notification-toast__open--primary"
+          @click.stop="openTerminalFromToast"
+        >
+          {{
+            toast?.kind === "completed"
+              ? "Open result"
+              : resolvedToastSession?.meta?.companionQuestion
+                ? "Answer"
+                : "Open terminal"
+          }}
+        </button>
+        <button type="button" class="notification-toast__open" @click.stop="openToast">Open in Alerts</button>
       </div>
       <button
         type="button"
@@ -58,14 +74,17 @@
 </template>
 
 <script setup lang="ts">
+import { Bell, CircleAlert, CircleCheck, CircleQuestionMark, Clock3, MessageSquare, Plug } from "@lucide/vue";
 import { ref, watch, computed, onUnmounted, inject } from "vue";
-import { useNotificationStore } from "../../stores/notifications.js";
+import { needsNotificationReview, useNotificationStore } from "../../stores/notifications.js";
 import { useAppStore } from "../../stores/app.js";
+import { useNotificationProfileScope } from "../../composables/useNotificationProfileScope.js";
 import { apiKey } from "../../types/keys.js";
 import type { Transport } from "../../transport.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 import { isStartReviewTarget, usePullRequestReviewAction } from "../../composables/usePullRequestReviewAction.js";
 import { reviewNotificationText } from "../../lib/review-notification-text.js";
+import { questionNotificationBody, questionNotificationTitle } from "../../lib/notification-question-copy.js";
 import { reviewProviderInfo } from "../../../electron/shared/review-providers.js";
 
 interface Toast {
@@ -75,6 +94,7 @@ interface Toast {
   category?: string;
   meta?: {
     kind?: string;
+    exitCode?: number | null;
     reviewActionKind?: string;
     provider?: string;
     draftState?: string;
@@ -84,6 +104,8 @@ interface Toast {
     pullRequestTitle?: string;
     /** Notification Center thread a toast opens when clicked (sandbox requests). */
     threadId?: string;
+    sourceEventId?: string;
+    connectionId?: string;
   } | null;
   title?: string;
   body?: string;
@@ -91,6 +113,9 @@ interface Toast {
   viewId?: string;
   /** Backend identity of the alert this toast was built from, when it had one. */
   sourceAlertId?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  tabName?: string;
 }
 
 const props = withDefaults(
@@ -103,33 +128,37 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  (e: "dismissed"): void;
+  (_e: "dismissed"): void;
 }>();
 const notifStore = useNotificationStore();
 const appStore = useAppStore();
+const { activeProfileId, sessionInActiveProfile } = useNotificationProfileScope();
 const api = inject<Transport>(apiKey) ?? null;
 const reviewAction = usePullRequestReviewAction();
 
 const visible = ref(false);
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
-// A question keeps its own glyph even at urgent urgency: 🚨 is the
-// "something is on fire" marker shared by rate limits and dead pipelines, and
-// "the agent is asking you something" reads better as ❓.
 const isQuestion = computed(() => props.toast?.kind === "question");
+const titleText = computed(() => {
+  const title = props.toast?.title || "";
+  return isQuestion.value ? questionNotificationTitle(title, props.toast?.body) : title;
+});
+
+const commandFailed = computed(() => {
+  const exitCode = props.toast?.meta?.exitCode;
+  return props.toast?.kind === "completed" && typeof exitCode === "number" && exitCode !== 0;
+});
 
 const kindIcon = computed(() => {
-  if (!props.toast) return "";
-  if (isQuestion.value) return "❓";
-  if (props.toast.urgency === "urgent") return "🚨";
-  if (props.toast.kind === "error") return "❌";
-  if (props.toast.kind === "review" && props.toast.meta?.kind === "connection-error") return "🔌";
-  if (props.toast.kind === "review") return "💬";
-  // Agent task finishing its judge loop gets the checkered flag.
-  if (props.toast.category === "task" && props.toast.kind === "completed") return "🏁";
-  if (props.toast.kind === "waiting") return "⏳";
-  if (props.toast.kind === "completed") return "✅";
-  return "🔔";
+  const toast = props.toast;
+  if (isQuestion.value) return CircleQuestionMark;
+  if (toast?.meta?.kind === "connection-error") return Plug;
+  if (commandFailed.value || toast?.kind === "error" || toast?.urgency === "urgent") return CircleAlert;
+  if (toast?.kind === "review") return MessageSquare;
+  if (toast?.kind === "waiting") return Clock3;
+  if (toast?.kind === "completed") return CircleCheck;
+  return Bell;
 });
 
 const isPullRequestToast = computed(() => {
@@ -141,7 +170,11 @@ const pullRequestText = computed(() => {
   const text = reviewNotificationText(props.toast.title, props.toast.body, props.toast.meta?.pullRequestTitle);
   return text.prTitle ? text : null;
 });
-const bodyText = computed(() => (pullRequestText.value ? pullRequestText.value.detail : props.toast?.body || ""));
+const bodyText = computed(() => {
+  if (pullRequestText.value) return pullRequestText.value.detail;
+  const body = props.toast?.body || "";
+  return isQuestion.value ? questionNotificationBody(body) : body;
+});
 const canStartReview = computed(() => isPullRequestToast.value && isStartReviewTarget(props.toast?.meta));
 const reviewActionLabel = computed(() => {
   const record = props.toast?.meta ? reviewAction.recordFor(props.toast.meta) : undefined;
@@ -184,7 +217,7 @@ const providerAriaLabel = computed(() => {
 });
 
 const toastClasses = computed(() => {
-  const kind = props.toast?.kind || "info";
+  const kind = commandFailed.value ? "error" : props.toast?.kind || "info";
   const classes = [`notification-toast--${kind}`];
   if (props.toast?.urgency === "urgent") classes.push("notification-toast--urgent");
   // Review notifications may further carry a provider-specific class when the
@@ -203,21 +236,103 @@ function dismiss() {
   emit("dismissed");
 }
 
-function onClickToast() {
-  const threadId =
-    props.toast?.category === "sandbox" || props.toast?.category === "review-trust" ? props.toast.meta?.threadId : "";
-  // A request that is waiting for an answer has to be in front of the user, not behind a toggle.
-  if (threadId) notifStore.openPanelOnSession(threadId);
-  else notifStore.togglePanel();
+function resolveToastSessionId(): string | undefined {
+  const toast = props.toast;
+  if (!toast) return undefined;
+  const requestedProfileId = toast.meta?.profileId;
+  const matchesProfile = (session: (typeof notifStore.sessions)[number]) =>
+    sessionInActiveProfile(session) &&
+    (!requestedProfileId || requestedProfileId === activeProfileId.value) &&
+    (!requestedProfileId || !session.meta?.profileId || session.meta.profileId === requestedProfileId);
+  const explicitThreadId = toast.meta?.threadId;
+  if (explicitThreadId) {
+    const exact = notifStore.sessions.find((session) => session.id === explicitThreadId && matchesProfile(session));
+    if (exact) return exact.id;
+  }
+
+  const exactEvents = notifStore.sessions.filter(
+    (session) =>
+      matchesProfile(session) &&
+      session.events.some(
+        (event) =>
+          (toast.id && event.id === toast.id) ||
+          (toast.sourceAlertId && event.sourceAlertId === toast.sourceAlertId) ||
+          (toast.meta?.sourceEventId &&
+            (event.id === toast.meta.sourceEventId || session.meta?.sourceEventId === toast.meta.sourceEventId)),
+      ),
+  );
+  if (exactEvents.length === 1) return exactEvents[0].id;
+
+  // Review toast events carry structured PR identity. Use it only if it
+  // identifies one thread; never guess from a bare/reused viewId.
+  const { provider, prKey, connectionId } = toast.meta || {};
+  if (toast.category === "review" && provider && prKey && connectionId) {
+    const candidates = notifStore.sessions.filter(
+      (session) =>
+        matchesProfile(session) &&
+        session.category === "review" &&
+        session.meta?.provider === provider &&
+        session.meta?.prKey === prKey &&
+        session.meta?.connectionId === connectionId,
+    );
+    if (candidates.length === 1) return candidates[0].id;
+  }
+  return undefined;
+}
+
+const resolvedToastSession = computed(() => {
+  const sessionId = resolveToastSessionId();
+  return sessionId ? notifStore.sessions.find((session) => session.id === sessionId) : undefined;
+});
+
+const canOpenTerminal = computed(() => {
+  const toast = props.toast;
+  const session = resolvedToastSession.value;
+  if (!toast || !session || !sessionInActiveProfile(session)) return false;
+  if (toast.kind === "completed") return needsNotificationReview(session) && session.events[0].id === toast.id;
+  return (
+    toast.kind === "question" &&
+    toast.category === "terminal" &&
+    session.category === "terminal" &&
+    session.state === "waiting"
+  );
+});
+
+const toastContext = computed(() => {
+  const session = resolvedToastSession.value;
+  const workspace = session?.workspaceName || props.toast?.workspaceName;
+  const tab = session?.tabName || props.toast?.tabName;
+  return [workspace, tab].filter((part) => typeof part === "string" && part.trim()).join(" · ");
+});
+
+function openToast() {
+  const sessionId = resolveToastSessionId();
+  if (sessionId) notifStore.openPanelOnSession(sessionId);
+  else notifStore.openPanelOnTab("alerts");
   dismiss();
+}
+
+function openTerminalFromToast(): void {
+  const sessionId = canOpenTerminal.value ? resolvedToastSession.value?.id : undefined;
+  if (!sessionId) {
+    openToast();
+    return;
+  }
+  notifStore.requestOpenTerminalForSession(sessionId, props.toast?.id || props.toast?.sourceAlertId || "");
+  dismiss();
+}
+
+function onClickToast() {
+  if (canOpenTerminal.value) openTerminalFromToast();
+  else openToast();
 }
 
 watch(
   () => props.toast,
   (next) => {
-    if (!next) return;
     clearTimeout(hideTimer);
-    visible.value = true;
+    visible.value = Boolean(next);
+    if (!next) return;
     // A question blocks the agent until it is answered, so its toast must not
     // time out from under the user — it goes away on click, on the close
     // button, or when the backend alert clears (see the watch below).
@@ -255,3 +370,61 @@ watch(
 
 onUnmounted(() => clearTimeout(hideTimer));
 </script>
+
+<style scoped>
+.notification-toast__context {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.notification-toast__open {
+  min-height: 28px;
+  margin: 8px 4px 0 0;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notification-toast__open:hover {
+  border-color: var(--border);
+}
+
+.notification-toast__open--primary {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.notification-toast--question .notification-toast__icon {
+  color: var(--accent);
+}
+
+@media (any-pointer: coarse) {
+  .notification-toast__open,
+  .notification-toast__close {
+    min-height: 44px;
+  }
+}
+
+.notification-toast__open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.notification-toast--question .notification-toast__body {
+  display: block;
+  max-block-size: min(9em, 28dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  -webkit-line-clamp: unset;
+}
+</style>

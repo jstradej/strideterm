@@ -5,6 +5,7 @@ import {
   workspaceSchema,
   reviewBridgeQueueSchema,
   gitHubInlineReviewSyncSchema,
+  notificationShowSchema,
   reviewGitStartSchema,
   reviewBridgeDraftCommentSchema,
   rerunCheckSchema,
@@ -1623,4 +1624,11 @@ test("GitHub batch review requires an explicit decision and unique versioned dra
   ]) {
     expect(gitHubInlineReviewSyncSchema.safeParse(invalid).success).toBe(false);
   }
+});
+
+test("system notification activation accepts only a bounded session id", () => {
+  expect(notificationShowSchema.parse({ title: "Question", sessionId: "ws-a:ws-a:shell" }).sessionId).toBe(
+    "ws-a:ws-a:shell",
+  );
+  expect(notificationShowSchema.safeParse({ sessionId: "x".repeat(1001) }).success).toBe(false);
 });

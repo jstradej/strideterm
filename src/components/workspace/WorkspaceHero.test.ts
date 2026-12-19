@@ -301,7 +301,7 @@ describe("WorkspaceHero attention chip", () => {
     (window as any).strideterm = { startupFlags: { windowId: "win-test" } };
   });
 
-  it("is a button that opens the notification center on Alerts", async () => {
+  it("reveals the highest priority request from this workspace", async () => {
     const { useNotificationStore } = await import("../../stores/notifications.js");
     const appStore = useAppStore();
     const payload = buildPayload() as unknown as Record<string, unknown>;
@@ -310,17 +310,22 @@ describe("WorkspaceHero attention chip", () => {
     };
     appStore.payload = payload as unknown as StatePayload;
     const notifications = useNotificationStore();
-    const openSpy = vi.spyOn(notifications, "openPanelOnTab");
+    notifications.add({ title: "Which path?", workspaceId: "ws-a", viewId: "ws-a:one", kind: "question" });
+    const requestId = notifications.sessions[0].id;
+    notifications.add({ title: "Waiting", workspaceId: "ws-a", viewId: "ws-a:two", kind: "waiting" });
+    notifications.add({ title: "Other question", workspaceId: "ws-b", viewId: "ws-b:one", kind: "question" });
+    const openSpy = vi.spyOn(notifications, "openPanelOnSession");
 
     const wrapper = mount(WorkspaceHero, {
       global: { stubs: { WorkspaceLayoutChip: true, NotificationBell: true } },
     });
     const chip = wrapper.get('[data-role="workspace-attention-chip"]');
     expect(chip.element.tagName).toBe("BUTTON");
-    expect(chip.attributes("title")).toContain("Latest: Claude Code");
+    expect(chip.attributes("title")).toContain("Alpha");
+    expect(chip.text()).toContain("2");
 
     await chip.trigger("click");
-    expect(openSpy).toHaveBeenCalledWith("alerts");
+    expect(openSpy).toHaveBeenCalledWith(requestId);
     wrapper.unmount();
   });
 });

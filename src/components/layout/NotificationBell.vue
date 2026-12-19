@@ -1,16 +1,18 @@
 <template>
   <button
-    v-if="!notifStore.pinned"
     type="button"
     class="notification-bell"
-    :class="{ 'notification-bell--has-unread': profileUnreadCount > 0 }"
+    :class="{ 'notification-bell--has-unread': pendingCount > 0 }"
     data-role="notification-bell"
-    title="Open the notification panel — agent alerts, command-finished pings, PR review activity, and the Telegram bot status. The badge shows the unread count for this profile."
-    @click="notifStore.togglePanel()"
+    :title="bellLabel"
+    :aria-label="bellLabel"
+    :aria-expanded="notifStore.pinned ? undefined : notifStore.panelOpen"
+    :aria-controls="notifStore.pinned || notifStore.panelOpen ? 'notification-center' : undefined"
+    @click="notifStore.panelOpen ? notifStore.closePanel() : notifStore.openPanelOnTab('alerts')"
   >
-    <span v-heartbeat="bursting && profileUnreadCount > 0" class="notification-bell__icon">🔔</span>
-    <span class="notification-bell__badge" :class="{ 'notification-bell__badge--visible': profileUnreadCount > 0 }">{{
-      profileUnreadCount > 0 ? (profileUnreadCount > 9 ? "9+" : profileUnreadCount) : ""
+    <span v-heartbeat="bursting && pendingCount > 0" class="notification-bell__icon">🔔</span>
+    <span class="notification-bell__badge" :class="{ 'notification-bell__badge--visible': pendingCount > 0 }">{{
+      pendingCount > 0 ? (pendingCount > 9 ? "9+" : pendingCount) : ""
     }}</span>
   </button>
 </template>
@@ -18,12 +20,24 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useNotificationStore } from "../../stores/notifications.js";
-import { useNotificationProfileScope } from "../../composables/useNotificationProfileScope.js";
+import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
 import { useAttentionBurst } from "../../composables/useAttentionBurst.js";
 import { vHeartbeat } from "../../app/heartbeat-directive.js";
 
 const notifStore = useNotificationStore();
-const { sessionInActiveProfile } = useNotificationProfileScope();
-const profileUnreadCount = computed(() => notifStore.unreadCountFor(sessionInActiveProfile));
-const { bursting } = useAttentionBurst(profileUnreadCount);
+const { attentionSessions, reviewSessions } = useNotificationInbox();
+const attentionCount = computed(() => attentionSessions.value.length);
+const reviewCount = computed(() => reviewSessions.value.length);
+const pendingCount = computed(() => attentionCount.value + reviewCount.value);
+const bellLabel = computed(() => {
+  const action = notifStore.panelOpen ? "Close notifications" : "Open Alerts";
+  const status = attentionCount.value
+    ? `${attentionCount.value} ${attentionCount.value === 1 ? "thread needs" : "threads need"} your attention`
+    : "Nothing needs your attention";
+  const results = reviewCount.value
+    ? ` ${reviewCount.value} ${reviewCount.value === 1 ? "result" : "results"} ready to review.`
+    : "";
+  return `${action}. ${status}.${results}`;
+});
+const { bursting } = useAttentionBurst(pendingCount);
 </script>

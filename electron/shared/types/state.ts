@@ -24,6 +24,10 @@ export type { Alert };
 // ------- Settings -------
 
 export interface NotificationSettings {
+  /** Show the active program detected from OSC 7501 in terminal visual state. */
+  programStatus: boolean;
+  /** Show desktop/browser interruptions for passive background events as well as requests. */
+  notifyOnActivity?: boolean;
   promptQuietMs: number;
   agentQuietMs: number;
   agentQuietFastMs: number;
@@ -1006,6 +1010,10 @@ export interface AppState {
 
 // ------- Runtime-only state pieces broadcast to frontend -------
 
+/** Only stable, non-textual OSC 7501 state leaves the PTY owner. */
+export type TerminalProgramStatus =
+  "idle" | "working" | "blocked" | "permission" | "question" | "auth" | "done" | "error";
+
 export interface AttentionState {
   sessions: Record<
     string,
@@ -1016,6 +1024,7 @@ export interface AttentionState {
       lastActivity: string;
       alertKind: string | null;
       alertedAt: string | null;
+      programStatus?: TerminalProgramStatus;
       activity?: "idle" | "running" | "done" | string;
       /**
        * Epoch ms when the current "running" stretch began; 0 (or absent) when

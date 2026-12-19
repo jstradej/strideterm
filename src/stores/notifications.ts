@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { ref, computed } from "vue";
+import { ref, computed, toRaw, onScopeDispose } from "vue";
+import { isMobileViewport } from "../composables/useIsNarrow.js";
 import type { StatePayload } from "../../electron/shared/types/state.js";
 import { hasMeaningfulUserInput } from "../../electron/shared/terminal-input.js";
 import { rlog } from "../lib/renderer-log.js";
@@ -23,6 +24,13 @@ import { useAppStore } from "./app.js";
 
 const STORAGE_KEY = "strideterm-notifications-v2";
 const LEGACY_KEY = "strideterm-notifications";
+export function isMobileNotificationClient(): boolean {
+  return (
+    isMobileViewport.value ||
+    (typeof window !== "undefined" && typeof window.StridetermHost?.postMessage === "function")
+  );
+}
+
 const PINNED_KEY = "strideterm-notifications-pinned";
 // Cross-window sync channel. Only ack/read state (resolve, snooze, remove,
 // clear) is synchronized between windows of the same app — NEVER arrival:
@@ -90,6 +98,9 @@ interface NotificationEvent {
    * Absent on live events, which arrive in order and need no tiebreak.
    */
   historyRank?: number;
+  /** This result has been offered for review in Alerts. */
+  reviewable?: boolean;
+  reviewed?: boolean;
 }
 
 interface NotificationSession {
@@ -108,6 +119,73 @@ interface NotificationSession {
   latestAt: string;
   events: NotificationEvent[];
   snoozedUntil: number;
+}
+
+export type NotificationInboxSession = NotificationSession;
+
+const WAITING_NOTIFICATION_CATEGORIES = ["terminal", "task", "rate-limit", "sandbox", "review-trust"];
+
+/**
+ * Whether the current thread is an unresolved decision or an explicitly
+ * identified failure. This intentionally describes classification only;
+ * callers apply `isNotificationSnoozed` separately so snoozing never changes
+ * the underlying meaning of a thread.
+ */
+export function needsNotificationAttention(session: NotificationInboxSession): boolean {
+  return notificationAttentionPriority(session) !== null;
+}
+
+/** A completed turn or task result the user has not opened or acknowledged yet. */
+export function needsNotificationReview(session: NotificationInboxSession): boolean {
+  const latest = session.events[0];
+  return latest?.reviewable === true && !latest.reviewed && !needsNotificationAttention(session);
+}
+
+/** True only when the current unresolved event is an explicit user decision. */
+export function isPendingNotificationQuestion(session: NotificationInboxSession): boolean {
+  if (session.state !== "waiting" || !session.viewId || !WAITING_NOTIFICATION_CATEGORIES.includes(session.category)) {
+    return false;
+  }
+  if (["sandbox", "review-trust"].includes(session.category)) return true;
+  const newest = session.events[0];
+  if (newest?.kind === "question") return true;
+  // Some CLI integrations expose AskUserQuestion in the event text rather
+  // than the structured kind. Prefer the body; title is only a fallback when
+  // no body exists, matching the notification headline source.
+  const body = newest?.body?.trim() || "";
+  const source = body || newest?.title?.trim() || "";
+  return /^AskUserQuestion$/i.test(source);
+}
+
+/** Queue bucket for actionable threads: explicit decisions, waits, then review failures. */
+export function notificationAttentionPriority(session: NotificationInboxSession): 0 | 1 | 2 | null {
+  if (
+    session.state === "waiting" &&
+    Boolean(session.viewId) &&
+    WAITING_NOTIFICATION_CATEGORIES.includes(session.category)
+  ) {
+    if (isPendingNotificationQuestion(session)) return 0;
+    return 1;
+  }
+  const meta = session.meta;
+  // Older stores recorded failed runs as waiting because their dashboard has a viewId.
+  if (session.category === "automation")
+    return session.state !== "resolved" && meta?.automationFailure === true ? 2 : null;
+  if (session.state !== "finished") return null;
+  // A failed check is a concrete outstanding failure with its own destination.
+  // Later success is a separate check/thread; resolved state is the user's ack.
+  return (meta?.kind === "pipeline" && meta.checkState === "failed") ||
+    (session.category === "review" && meta?.kind === "connection-error")
+    ? 2
+    : null;
+}
+
+/** Snooze is a time gate over classification, not a lifecycle state. */
+export function isNotificationSnoozed(
+  session: Pick<NotificationInboxSession, "snoozedUntil">,
+  now = Date.now(),
+): boolean {
+  return Number.isFinite(session.snoozedUntil) && session.snoozedUntil > now;
 }
 
 interface AddEventPayload {
@@ -144,10 +222,11 @@ interface AddEventPayload {
   threadKey?: string;
   /** Source order for tie-breaking — see NotificationEvent.historyRank. */
   historyRank?: number;
+  reviewable?: boolean;
 }
 
 /** Payload for the alert-capture entry point, where both fields are required. */
-interface AddAlertEventPayload extends AddEventPayload {
+export interface AddAlertEventPayload extends AddEventPayload {
   sourceAlertId: string;
   occurredAt: string;
 }
@@ -169,12 +248,13 @@ interface HistoryOrder {
  * absent (each window captures and toasts its own arrivals).
  */
 type NotificationSyncMessage =
-  | { type: "set-state"; sessionIds: string[]; state: NotificationState }
-  | { type: "snooze"; sessionId: string; snoozedUntil: number }
+  | { type: "set-state"; sessionIds: string[]; state: NotificationState; sourceAlertId?: string }
+  | { type: "reviewed"; sessionId: string; eventId: string; sourceAlertId?: string }
+  | { type: "snooze"; sessionId: string; snoozedUntil: number; sourceAlertId?: string }
   | { type: "remove"; id: string }
   | { type: "remove-by-view"; workspaceId: string; viewId: string }
   | { type: "remove-by-workspace"; workspaceId: string }
-  | { type: "clear-sessions"; sessionIds: string[] };
+  | { type: "clear-sessions"; sessionIds: string[]; activityOnly?: boolean };
 
 /**
  * A thread is one tab of one workspace. An event that belongs to no tab (an app error, a sign-in alert) names its own
@@ -193,7 +273,7 @@ function loadFromStorage(): NotificationSession[] {
       // History written before the no-tab rule in kindToState would otherwise
       // keep a stale app error counted as "waiting for you" until dismissed.
       for (const s of sessions) if (s.state === "waiting" && !s.viewId) s.state = "finished";
-      return sessions;
+      return separateLegacyApprovalThreads(sessions);
     }
   } catch {
     // fall through
@@ -207,9 +287,79 @@ function loadFromStorage(): NotificationSession[] {
   return [];
 }
 
+/** Move approval events out of legacy mixed tab threads without changing IDs. */
+function separateLegacyApprovalThreads(sessions: NotificationSession[]): NotificationSession[] {
+  const result: NotificationSession[] = [];
+  let migrated = false;
+  for (const session of sessions) {
+    const approvals = session.events.filter((event) => event.sourceAlertId?.startsWith("approval:"));
+    if (!approvals.length || !session.viewId) {
+      result.push(session);
+      continue;
+    }
+    const terminalEvents = session.events.filter((event) => !event.sourceAlertId?.startsWith("approval:"));
+    const approvalId = threadId(session.workspaceId, session.viewId, "approval");
+    if (!terminalEvents.length && session.id === approvalId) {
+      result.push(session);
+      continue;
+    }
+    migrated = true;
+    const profileMeta = session.meta?.profileId ? { profileId: session.meta.profileId } : null;
+    result.push({
+      ...session,
+      id: approvalId,
+      state: terminalEvents.length ? (session.state === "resolved" ? "resolved" : "finished") : session.state,
+      category: "approval",
+      meta: terminalEvents.length ? profileMeta : session.meta,
+      firstAt: approvals.at(-1)?.at || session.firstAt,
+      latestAt: approvals[0]?.at || session.latestAt,
+      events: approvals,
+      snoozedUntil: terminalEvents.length ? 0 : session.snoozedUntil,
+    });
+    if (terminalEvents.length) {
+      const terminalState =
+        session.state === "resolved" || session.snoozedUntil > Date.now()
+          ? session.state
+          : kindToState(terminalEvents[0].kind, session.viewId);
+      result.push({
+        ...session,
+        state: terminalState,
+        category: "terminal",
+        meta: profileMeta,
+        firstAt: terminalEvents.at(-1)?.at || session.firstAt,
+        latestAt: terminalEvents[0]?.at || session.latestAt,
+        events: terminalEvents,
+      });
+    }
+  }
+  if (!migrated) return sessions;
+  return result.sort((left, right) => String(right.latestAt || "").localeCompare(String(left.latestAt || "")));
+}
+
+/** Keep every actionable thread; the size limit applies to quiet history. */
+function capNotificationSessions(sessions: NotificationSession[]): NotificationSession[] {
+  if (sessions.length <= MAX_SESSIONS) return sessions;
+  const attention = new Set(
+    sessions.filter(
+      (session) =>
+        needsNotificationAttention(session) || needsNotificationReview(session) || isNotificationSnoozed(session),
+    ),
+  );
+  let activitySlots = MAX_SESSIONS - attention.size;
+  return sessions.filter((session) => {
+    if (attention.has(session)) return true;
+    if (activitySlots <= 0) return false;
+    activitySlots -= 1;
+    return true;
+  });
+}
+
 function saveToStorage(sessions: NotificationSession[]): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, MAX_SESSIONS)));
+    // Saving a snapshot should not traverse every event through Vue's reactive
+    // getters or subscribe the calling watcher to the entire history.
+    const snapshot = capNotificationSessions(toRaw(sessions)).map((session) => toRaw(session));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch {
     // Ignore storage failures.
   }
@@ -231,12 +381,10 @@ function savePinned(value: boolean): void {
   }
 }
 
-function kindToState(kind: NotificationKind, viewId: string): NotificationState {
-  // Only a terminal tab can be waiting on the user. An entry with no tab — an
-  // app error, a docker/git result, a task warning — has nobody behind it to
-  // answer, so it is news to acknowledge (still on the bell), never one of the
-  // "tabs waiting for you" the welcome-back banner counts.
-  if (!viewId) return "finished";
+function kindToState(kind: NotificationKind, viewId: string, category?: string): NotificationState {
+  // A tabless event has no terminal waiting for input. Its source metadata
+  // determines whether a failure needs attention.
+  if (!viewId || category === "automation") return "finished";
   // Review activity and info/completed events don't block on user input —
   // they land in "Finished" so the user can ack them at their convenience.
   // SubagentStop is treated the same: a sub-agent finishing within a turn
@@ -250,10 +398,32 @@ function kindToState(kind: NotificationKind, viewId: string): NotificationState 
     : "waiting";
 }
 
+function stableBackendAlertId(sourceAlertId: string | undefined): string | undefined {
+  return sourceAlertId && !sourceAlertId.startsWith("legacy:") ? sourceAlertId : undefined;
+}
+
+/** True when an authoritative clear response shows a different alert still on this terminal. */
+function returnedAlertDiffers(payload: StatePayload, sessionId: string, expectedAlertId: string): boolean {
+  if (!payload.attention || (!payload.attention.byWorkspace && !payload.attention.byProject)) return true;
+  const separator = sessionId.indexOf(":");
+  if (separator <= 0 || separator === sessionId.length - 1) return false;
+  const workspaceId = sessionId.slice(0, separator);
+  const panelId = sessionId.slice(separator + 1);
+  const bucket = payload.attention?.byWorkspace?.[workspaceId] || payload.attention?.byProject?.[workspaceId];
+  const alert = bucket?.alerts?.find((candidate) => candidate.panelId === panelId);
+  return Boolean(alert && alert.alertId !== expectedAlertId);
+}
+
 export const useNotificationStore = defineStore("notifications", () => {
   const sessions = ref<NotificationSession[]>(loadFromStorage());
   const panelOpen = ref(false);
-  const pinned = ref(loadPinned());
+  const pinnedPreference = ref(loadPinned());
+  const pinned = computed({
+    get: () => pinnedPreference.value && !isMobileViewport.value,
+    set: (value) => {
+      pinnedPreference.value = value;
+    },
+  });
 
   // --- Cross-window ack sync (BroadcastChannel) ---------------------------
   // Windows of the same profile show the same alerts; acknowledging in one
@@ -290,9 +460,14 @@ export const useNotificationStore = defineStore("notifications", () => {
       case "set-state": {
         let changed = false;
         for (const s of sessions.value) {
-          if (message.sessionIds.includes(s.id) && s.state !== message.state) {
+          const matchesEvent = !message.sourceAlertId || s.events[0]?.sourceAlertId === message.sourceAlertId;
+          if (message.sessionIds.includes(s.id) && matchesEvent && s.state !== message.state) {
             s.state = message.state;
             changed = true;
+            if (message.state === "resolved") {
+              s.snoozedUntil = 0;
+              removeToastForSession(s.id);
+            }
           }
         }
         if (changed) {
@@ -303,11 +478,21 @@ export const useNotificationStore = defineStore("notifications", () => {
       }
       case "snooze": {
         const s = sessions.value.find((x) => x.id === message.sessionId);
-        if (s) {
+        const currentAlertId = s?.events[0]?.sourceAlertId;
+        if (s && s.state !== "resolved" && currentAlertId === message.sourceAlertId) {
           s.snoozedUntil = message.snoozedUntil;
           sessions.value = [...sessions.value];
           saveToStorage(sessions.value);
+          if (message.snoozedUntil > Date.now()) removeToastForSession(s.id);
         }
+        break;
+      }
+      case "reviewed": {
+        const session = sessions.value.find((candidate) => candidate.id === message.sessionId);
+        const event = session?.events.find((candidate) =>
+          message.sourceAlertId ? candidate.sourceAlertId === message.sourceAlertId : candidate.id === message.eventId,
+        );
+        if (session && event?.reviewable && !event.reviewed) applyReviewed(session, event);
         break;
       }
       case "remove": {
@@ -325,8 +510,13 @@ export const useNotificationStore = defineStore("notifications", () => {
         break;
       }
       case "clear-sessions": {
-        sessions.value = sessions.value.filter((s) => !message.sessionIds.includes(s.id));
-        saveToStorage(sessions.value);
+        const ids = new Set(message.sessionIds);
+        applyRemoval(
+          (s) =>
+            ids.has(s.id) &&
+            (!message.activityOnly ||
+              (!needsNotificationAttention(s) && !needsNotificationReview(s) && !isNotificationSnoozed(s))),
+        );
         break;
       }
     }
@@ -344,6 +534,8 @@ export const useNotificationStore = defineStore("notifications", () => {
   const requestedPanelTab = ref("");
   const panelTabRequestSignal = ref(0);
   const requestedPanelSessionId = ref("");
+  const requestedPanelSessionEventId = ref("");
+  const requestedPanelSessionAction = ref<"show" | "open-terminal">("show");
   const panelSessionRequestSignal = ref(0);
   // Transient toast payload. Lives in the store (not in a composable) so any
   // part of the app can trigger a toast via showError/showToast without
@@ -353,6 +545,8 @@ export const useNotificationStore = defineStore("notifications", () => {
   type ToastPayload = NotificationEvent & {
     category: string;
     viewId?: string;
+    /** Exact notification thread for activation in another window/native notice. */
+    sessionId?: string;
     /**
      * The backend `alertId` this toast was built from, when it had one.
      *
@@ -381,6 +575,43 @@ export const useNotificationStore = defineStore("notifications", () => {
    * holds all of them.
    */
   const toastQueue = ref<ToastPayload[]>([]);
+
+  // Native WebViews can stay visible to the DOM while the host is in the
+  // background. Wait for both signals before accepting new overlays.
+  let hostVisible = true;
+  let mobileHidden = false;
+  let mobileResumedAt = 0;
+  if (typeof document !== "undefined" && typeof window !== "undefined") {
+    const updateVisibility = () => {
+      const hidden = !hostVisible || (isMobileNotificationClient() && document.hidden);
+      if (hidden === mobileHidden) return;
+      mobileHidden = hidden;
+      if (hidden) {
+        latestToast.value = null;
+        toastQueue.value = [];
+      } else {
+        mobileResumedAt = Date.now();
+      }
+    };
+    const onHostVisibility = (event: Event) => {
+      const visible = (event as CustomEvent<{ visible?: unknown }>).detail?.visible;
+      if (typeof visible !== "boolean") return;
+      hostVisible = visible;
+      updateVisibility();
+    };
+    updateVisibility();
+    document.addEventListener("visibilitychange", updateVisibility);
+    window.addEventListener("strideterm:host-visibility", onHostVisibility);
+    onScopeDispose(() => {
+      document.removeEventListener("visibilitychange", updateVisibility);
+      window.removeEventListener("strideterm:host-visibility", onHostVisibility);
+    });
+  }
+
+  function predatesMobileResume(occurredAt: number): boolean {
+    return mobileResumedAt > 0 && occurredAt < mobileResumedAt;
+  }
+
   const MAX_QUEUED_TOASTS = 5;
 
   /**
@@ -391,6 +622,9 @@ export const useNotificationStore = defineStore("notifications", () => {
    * cannot be bypassed by writing `latestToast` directly.
    */
   function pushToast(entry: ToastPayload): void {
+    if (mobileHidden) return;
+    if (!toastIsEligible(entry)) return;
+    if (latestToast.value && !toastIsEligible(latestToast.value)) promoteNextToast();
     const current = latestToast.value;
     if (current && current.kind === "question" && current.id !== entry.id) {
       // …except when the newcomer is that panel's NEXT question. The backend
@@ -398,7 +632,9 @@ export const useNotificationStore = defineStore("notifications", () => {
       // no longer being asked; queueing B would keep a dead question on screen
       // and hide the live one behind it.
       const replacesCurrentQuestion =
-        entry.kind === "question" && Boolean(entry.viewId) && entry.viewId === current.viewId;
+        entry.kind === "question" &&
+        Boolean(sessionForToast(entry)) &&
+        sessionForToast(entry)?.id === sessionForToast(current)?.id;
       if (!replacesCurrentQuestion) {
         if (!toastQueue.value.some((queued) => queued.id === entry.id)) {
           toastQueue.value = [...toastQueue.value, entry].slice(-MAX_QUEUED_TOASTS);
@@ -415,9 +651,7 @@ export const useNotificationStore = defineStore("notifications", () => {
    * backend alert clearing under a sticky question.
    */
   function dismissToast(): void {
-    const [next, ...rest] = toastQueue.value;
-    toastQueue.value = rest;
-    latestToast.value = next || null;
+    promoteNextToast();
   }
   /**
    * Backend `alertId`s present in the latest attention payload.
@@ -446,6 +680,141 @@ export const useNotificationStore = defineStore("notifications", () => {
 
   function setNotificationCenterView(view: typeof notificationCenterView.value): void {
     notificationCenterView.value = view;
+    if (!view.visible || !view.alertsActive) return;
+    // A collapsed Activity section cannot stand in for an error popup. Once
+    // the user expands it, remove only popups for rows actually presented.
+    for (const toast of persistentToasts.value) {
+      if (toast.sessionId && toast.profileId === view.profileId && view.sessionIds.includes(toast.sessionId)) {
+        dismissPersistentToast(toast.id);
+      }
+    }
+    if (!latestToast.value) return;
+    const session = sessionForToast(latestToast.value);
+    if (session && isNotificationSessionVisibleInAlerts(session.id, view.profileId)) removeToastForSession(session.id);
+  }
+
+  function isNotificationSessionVisibleInAlerts(sessionId: string, profileId: string): boolean {
+    const view = notificationCenterView.value;
+    return Boolean(
+      sessionId &&
+      profileId &&
+      view.visible &&
+      view.alertsActive &&
+      view.profileId === profileId &&
+      view.sessionIds.includes(sessionId),
+    );
+  }
+
+  function sessionForToast(entry: ToastPayload | null | undefined): NotificationSession | undefined {
+    if (!entry) return undefined;
+    const explicitThreadId = entry.meta?.threadId;
+    if (explicitThreadId) {
+      const byThread = sessions.value.find((session) => session.id === explicitThreadId);
+      if (byThread) return byThread;
+    }
+    const matches = sessions.value.filter((session) =>
+      session.events.some(
+        (event) =>
+          event.id === entry.id ||
+          Boolean(entry.sourceAlertId && event.sourceAlertId === entry.sourceAlertId) ||
+          Boolean(entry.meta?.sourceEventId && event.id === entry.meta.sourceEventId),
+      ),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  function shouldInterruptBackground(
+    eventId: string,
+    options: { actionable?: boolean; explicitOptIn?: boolean } = {},
+  ): boolean {
+    const session = sessions.value.find((candidate) => candidate.events.some((event) => event.id === eventId));
+    if (!session || session.state === "resolved" || isNotificationSnoozed(session)) return false;
+    const app = useAppStore();
+    const activeProfileId = app.myActiveProfileId || app.activeProfile?.id || "default";
+    const workspaceProfileId = app.payload?.appState?.workspaces?.find(
+      (workspace) => workspace.id === session.workspaceId,
+    )?.profileId;
+    const profileId = session.meta?.profileId || workspaceProfileId || "";
+    if (profileId && profileId !== activeProfileId) return false;
+    const notifications = (
+      app.payload?.appState?.settings as { notifications?: { notifyOnActivity?: boolean } } | undefined
+    )?.notifications;
+    if (
+      profileId &&
+      isNotificationSessionVisibleInAlerts(session.id, profileId) &&
+      typeof document !== "undefined" &&
+      document.hasFocus()
+    )
+      return false;
+    const actionable = options.actionable ?? (needsNotificationAttention(session) || needsNotificationReview(session));
+    return Boolean(actionable || options.explicitOptIn || notifications?.notifyOnActivity === true);
+  }
+
+  function notificationSessionIdForEvent(eventId: string): string {
+    return sessions.value.find((candidate) => candidate.events.some((event) => event.id === eventId))?.id || "";
+  }
+
+  function isNotificationSessionSnoozed(sessionId: string): boolean {
+    const session = sessions.value.find((candidate) => candidate.id === sessionId);
+    return Boolean(session && isNotificationSnoozed(session));
+  }
+
+  const THREADED_BACKGROUND_TOAST_CATEGORIES = new Set([
+    "terminal",
+    "task",
+    "rate-limit",
+    "jira",
+    "review",
+    "sandbox",
+    "review-trust",
+    "automation",
+  ]);
+
+  function toastIsEligible(entry: ToastPayload): boolean {
+    if (!THREADED_BACKGROUND_TOAST_CATEGORIES.has(entry.category)) return true;
+    const session = sessionForToast(entry);
+    if (!session) {
+      // Older and direct-feedback callers may still use the shared toast
+      // slot without a notification thread identity. Preserve that path;
+      // source-backed background toasts must resolve to their own thread.
+      return !entry.sourceAlertId && !entry.meta?.threadId && !entry.meta?.profileId;
+    }
+    if (session.state === "resolved" || isNotificationSnoozed(session)) return false;
+    const app = useAppStore();
+    const activeProfileId = app.myActiveProfileId || app.activeProfile?.id || "default";
+    const workspaceProfileId = app.payload?.appState?.workspaces?.find(
+      (workspace) => workspace.id === session.workspaceId,
+    )?.profileId;
+    const profileId = String(session.meta?.profileId || workspaceProfileId || entry.meta?.profileId || "");
+    if (profileId && profileId !== activeProfileId) return false;
+    if (isNotificationSessionVisibleInAlerts(session.id, profileId)) return false;
+    if (entry.kind === "question") {
+      if (session.state !== "waiting") return false;
+      if (entry.sourceAlertId && !liveAlertIds.value.includes(entry.sourceAlertId)) return false;
+    }
+    // Queued notices must still be the current event in their thread when
+    // they reach the toast slot. This drops replaced questions and stale
+    // review/check events without relying on a reused view id.
+    return session.events[0]?.id === entry.id;
+  }
+
+  function promoteNextToast(): void {
+    let next: ToastPayload | undefined;
+    const remaining = [...toastQueue.value];
+    while (remaining.length) {
+      const candidate = remaining.shift()!;
+      if (toastIsEligible(candidate)) {
+        next = candidate;
+        break;
+      }
+    }
+    toastQueue.value = remaining;
+    latestToast.value = next || null;
+  }
+
+  function removeToastForSession(sessionId: string): void {
+    toastQueue.value = toastQueue.value.filter((entry) => sessionForToast(entry)?.id !== sessionId);
+    if (sessionId && sessionForToast(latestToast.value)?.id === sessionId) promoteNextToast();
   }
 
   // Back-compat computed: a flat `items` list still exposed so older
@@ -486,8 +855,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     return flat;
   });
 
-  // Bell badge shows anything the user hasn't acknowledged yet — live waiting
-  // sessions AND finished-but-unacked ones (the "Ack finished" queue).
+  // Legacy unread state is used by history callers. The bell uses the profile inbox.
   const unreadCount = computed(() =>
     sessions.value.reduce((acc, s) => acc + (s.state === "waiting" || s.state === "finished" ? 1 : 0), 0),
   );
@@ -538,26 +906,30 @@ export const useNotificationStore = defineStore("notifications", () => {
    * user can see. A live event is always the newest thing in its thread, so
    * it is always retained.
    */
-  function insertEvent({
-    title,
-    body = "",
-    details,
-    dedupeKey,
-    kind = "info",
-    tier = 1,
-    urgency = "normal",
-    workspaceId = "",
-    workspaceName = "",
-    tabName = "",
-    viewId = "",
-    category = "terminal",
-    meta = null,
-    occurredAt = "",
-    sourceAlertId = "",
-    historical = false,
-    historyRank,
-    threadKey = "",
-  }: AddEventPayload): { event: NotificationEvent; retained: boolean } {
+  function insertEvent(
+    {
+      title,
+      body = "",
+      details,
+      dedupeKey,
+      kind = "info",
+      tier = 1,
+      urgency = "normal",
+      workspaceId = "",
+      workspaceName = "",
+      tabName = "",
+      viewId = "",
+      category = "terminal",
+      meta = null,
+      occurredAt = "",
+      sourceAlertId = "",
+      historical = false,
+      historyRank,
+      threadKey = "",
+      reviewable = false,
+    }: AddEventPayload,
+    persist = () => saveToStorage(sessions.value),
+  ): { event: NotificationEvent; retained: boolean } {
     const id = threadId(workspaceId, viewId, threadKey);
     const eventEntry: NotificationEvent = {
       id: crypto.randomUUID(),
@@ -571,6 +943,7 @@ export const useNotificationStore = defineStore("notifications", () => {
       at: occurredAt || new Date().toISOString(),
       ...(sourceAlertId ? { sourceAlertId } : {}),
       ...(typeof historyRank === "number" ? { historyRank } : {}),
+      ...(reviewable ? { reviewable: true } : {}),
     };
 
     const existing = findSession(workspaceId, viewId, threadKey);
@@ -597,7 +970,7 @@ export const useNotificationStore = defineStore("notifications", () => {
           // NOTHING the user can see — no state, no labels, no category, no
           // meta, no tier/urgency, no reordering. Otherwise a replayed row
           // nobody can point at reopens a thread the user already resolved.
-          if (movedFirstAt) saveToStorage(sessions.value);
+          if (movedFirstAt) persist();
           return { event: eventEntry, retained: false };
         }
         events.splice(index, 0, eventEntry);
@@ -618,14 +991,13 @@ export const useNotificationStore = defineStore("notifications", () => {
         existing.workspaceName = workspaceName || existing.workspaceName;
         existing.tabName = tabName || existing.tabName;
         if (category) existing.category = category;
-        if (meta) existing.meta = { ...(existing.meta || {}), ...meta };
-        // Urgent always takes precedence; waiting > finished when comparing kinds.
-        const nextState = kindToState(kind, viewId);
-        if (existing.state === "resolved" && (nextState === "waiting" || urgency === "urgent")) {
-          existing.state = nextState;
-        } else if (existing.state !== "waiting") {
-          existing.state = nextState;
-        }
+        existing.meta = meta;
+        // The newest live event owns the projected lifecycle. Capture later
+        // reconciles this against all still-pending alerts in the snapshot.
+        const nextState = kindToState(kind, viewId, category);
+        existing.state = nextState;
+        // The snooze belongs to the event the user deferred. A new request in this tab is independent.
+        if (!historical) existing.snoozedUntil = 0;
       }
       // Tier and urgency are aggregates over the whole thread, not a picture
       // of its newest event, so a retained older row still counts in them.
@@ -646,7 +1018,7 @@ export const useNotificationStore = defineStore("notifications", () => {
         workspaceName,
         tabName,
         viewId,
-        state: kindToState(kind, viewId),
+        state: kindToState(kind, viewId, category),
         tier,
         urgency,
         category,
@@ -663,12 +1035,19 @@ export const useNotificationStore = defineStore("notifications", () => {
       const index = historical ? chronologicalIndex(next, sessionOrder, sessionOrder(session)) : 0;
       // ...and one older than ALL of them lands past the end, where the slice
       // below throws it away. The store never held it, so say so.
-      if (index >= MAX_SESSIONS) return { event: eventEntry, retained: false };
+      if (
+        index >= MAX_SESSIONS &&
+        !needsNotificationAttention(session) &&
+        !needsNotificationReview(session) &&
+        !isNotificationSnoozed(session)
+      )
+        return { event: eventEntry, retained: false };
       next.splice(index, 0, session);
-      sessions.value = next.slice(0, MAX_SESSIONS);
+      sessions.value = capNotificationSessions(next);
+      if (!sessions.value.includes(session)) return { event: eventEntry, retained: false };
     }
 
-    saveToStorage(sessions.value);
+    persist();
     return { event: eventEntry, retained: true };
   }
 
@@ -722,6 +1101,26 @@ export const useNotificationStore = defineStore("notifications", () => {
     return { event, inserted: retained };
   }
 
+  /** Index previous approvals once and save the batch once, including any
+   * progress before an interrupted replay is retried. */
+  function addHistoricalAlerts(events: AddAlertEventPayload[]): void {
+    if (!events.length) return;
+    const known = new Set(sessions.value.flatMap((s) => s.events.map((event) => event.sourceAlertId)));
+    let changed = false;
+    const markChanged = () => {
+      changed = true;
+    };
+    try {
+      for (const event of events) {
+        if (known.has(event.sourceAlertId)) continue;
+        known.add(event.sourceAlertId);
+        insertEvent({ ...event, historical: true }, markChanged);
+      }
+    } finally {
+      if (changed) saveToStorage(sessions.value);
+    }
+  }
+
   /**
    * Rewrites what an entry says once its outcome is known (a request that was waiting got an answer). Only the
    * text and kind change: the entry keeps its place in the thread, and the thread's state stays the caller's call.
@@ -741,9 +1140,75 @@ export const useNotificationStore = defineStore("notifications", () => {
     const s = typeof sessionRef === "string" ? sessions.value.find((x) => x.id === sessionRef) : sessionRef;
     if (!s) return;
     s.state = newState;
+    if (newState === "resolved") s.snoozedUntil = 0;
     sessions.value = [...sessions.value];
     saveToStorage(sessions.value);
-    broadcastSync({ type: "set-state", sessionIds: [s.id], state: newState });
+    const sourceAlertId = s.events[0]?.sourceAlertId;
+    broadcastSync({ type: "set-state", sessionIds: [s.id], state: newState, ...(sourceAlertId && { sourceAlertId }) });
+    if (newState === "resolved") removeToastForSession(s.id);
+  }
+
+  function applyReviewed(session: NotificationSession, event: NotificationEvent): void {
+    event.reviewed = true;
+    if (session.events[0] === event) {
+      session.state = "resolved";
+      session.snoozedUntil = 0;
+      removeToastForSession(session.id);
+    }
+    sessions.value = [...sessions.value];
+    saveToStorage(sessions.value);
+  }
+
+  function markNotificationReviewed(sessionId: string, sourceAlertId?: string): void {
+    const session = sessions.value.find((candidate) => candidate.id === sessionId);
+    if (!session) return;
+    const event = session.events[0];
+    if (!needsNotificationReview(session) || (sourceAlertId && event.sourceAlertId !== sourceAlertId)) return;
+    applyReviewed(session, event);
+    broadcastSync({ type: "reviewed", sessionId: session.id, eventId: event.id, sourceAlertId: event.sourceAlertId });
+  }
+
+  function pendingResultId(viewId: string): string | undefined {
+    return sessions.value.find((s) => s.viewId === viewId && needsNotificationReview(s))?.events[0]?.id;
+  }
+
+  // Use only for explicit workspace visits. Startup and intermediate
+  // workspace switches on the way to a different tab must not count.
+  async function visitWorkspace(workspaceId: string, activate: (id: string) => Promise<void>): Promise<void> {
+    const app = useAppStore();
+    const results = sessions.value.filter(needsNotificationReview).map((s) => ({
+      viewId: s.viewId,
+      eventId: s.events[0].id,
+    }));
+    await activate(workspaceId);
+    if (app.myActiveWorkspaceId !== workspaceId || !app.activeSessionId) return;
+    const visited = results.find((result) => result.viewId === app.activeSessionId);
+    if (visited) void reviewResult(visited.viewId, visited.eventId);
+  }
+
+  // Capture the event before navigation. A later result in the same terminal
+  // must survive both a slow tab switch and a slow backend acknowledgement.
+  const reviewing = new Set<string>();
+  async function reviewResult(viewId: string, eventId = pendingResultId(viewId)): Promise<void> {
+    if (!eventId || reviewing.has(eventId)) return;
+    const session = sessions.value.find((s) => s.viewId === viewId && s.events[0]?.id === eventId);
+    if (!session || !needsNotificationReview(session)) return;
+    const sourceAlertId = session.events[0].sourceAlertId;
+    const expectedAlertId = stableBackendAlertId(sourceAlertId);
+    reviewing.add(eventId);
+    try {
+      // Retire this exact source so clearing history and reloading can't
+      // restore it. An old backend without stable ids can only be marked locally.
+      const alertSessionId = session.meta?.alertSessionId || viewId;
+      if (expectedAlertId && !(await clearOnBackend(alertSessionId, { expectedAlertId }))) return;
+      if (sessions.value.find((s) => s.id === session.id)?.events[0]?.id === eventId) {
+        markNotificationReviewed(session.id, sourceAlertId);
+      }
+    } catch (error) {
+      showError("Could not mark result reviewed", error);
+    } finally {
+      reviewing.delete(eventId);
+    }
   }
 
   function snooze(sessionId: string, ms = 600_000): void {
@@ -752,7 +1217,23 @@ export const useNotificationStore = defineStore("notifications", () => {
     s.snoozedUntil = Date.now() + ms;
     sessions.value = [...sessions.value];
     saveToStorage(sessions.value);
-    broadcastSync({ type: "snooze", sessionId: s.id, snoozedUntil: s.snoozedUntil });
+    broadcastSync({
+      type: "snooze",
+      sessionId: s.id,
+      snoozedUntil: s.snoozedUntil,
+      sourceAlertId: s.events[0]?.sourceAlertId,
+    });
+    removeToastForSession(s.id);
+  }
+
+  /** Remove a reminder's time gate without changing the thread's lifecycle. */
+  function unsnooze(sessionId: string): void {
+    const s = sessions.value.find((x) => x.id === sessionId);
+    if (!s || s.snoozedUntil === 0) return;
+    s.snoozedUntil = 0;
+    sessions.value = [...sessions.value];
+    saveToStorage(sessions.value);
+    broadcastSync({ type: "snooze", sessionId: s.id, snoozedUntil: 0, sourceAlertId: s.events[0]?.sourceAlertId });
   }
 
   function markAllRead(filter?: SessionFilter): void {
@@ -791,10 +1272,9 @@ export const useNotificationStore = defineStore("notifications", () => {
   }
 
   /**
-   * Acknowledge a session's notification because the user actually typed into
-   * that terminal. Merely opening the tab is NOT enough — switching tabs is
-   * something the user does while browsing, and it must stay unambiguous that
-   * they did something with the result before the alert goes away.
+   * Ordinary terminal waits can clear on input. Explicit questions and blocked
+   * tasks need a source update or an explicit action in the inbox. Typing in a
+   * menu or composing an answer does not confirm that an agent received it.
    *
    * `data` is the raw PTY write; passive traffic (mouse tracking, focus
    * in/out) is filtered out by the same predicate the backend uses to decide
@@ -806,16 +1286,47 @@ export const useNotificationStore = defineStore("notifications", () => {
   function resolveByEngagement(sessionId: string, data: string): void {
     if (!sessionId) return;
     const targets = sessions.value.filter(
-      (s) => s.viewId === sessionId && (s.state === "waiting" || s.state === "finished"),
+      (s) =>
+        s.viewId === sessionId &&
+        (s.state === "waiting" || s.state === "finished" || needsNotificationReview(s)) &&
+        !isPendingNotificationQuestion(s) &&
+        !(s.category === "task" && s.state === "waiting"),
     );
     if (targets.length === 0) return;
     if (!hasMeaningfulUserInput(data)) return;
+    const result = targets.find(needsNotificationReview);
+    if (result) {
+      void reviewResult(sessionId, result.events[0].id);
+      return;
+    }
+    const expectedAlertId = stableBackendAlertId(targets[0]?.events[0]?.sourceAlertId);
+    const previousStates = expectedAlertId
+      ? targets.map((session) => ({
+          sessionId: session.id,
+          eventId: session.events[0]?.id,
+          state: session.state,
+        }))
+      : [];
     for (const s of targets) setState(s.id, "resolved");
     // Engagement, not a dismissal — same signal the notification center's
     // "Jump" sends, so backend adaptive suppression learns the user acted on
     // this alert. Fire-and-forget: the local state is already resolved and a
     // failed RPC must not resurrect the badge.
-    clearOnBackend(sessionId, { dismissed: false }).catch(() => {});
+    clearOnBackend(sessionId, { dismissed: false, expectedAlertId })
+      .then((cleared) => {
+        if (cleared || !expectedAlertId) return;
+        // The backend returned a different live alert for this terminal. Put
+        // back only the event this keystroke attempted to clear; if capture
+        // already inserted a newer event into its thread, leave that state
+        // alone for the normal reconciliation path.
+        for (const previous of previousStates) {
+          const current = sessions.value.find((session) => session.id === previous.sessionId);
+          if (current?.state === "resolved" && current.events[0]?.id === previous.eventId) {
+            setState(current.id, previous.state);
+          }
+        }
+      })
+      .catch(() => {});
   }
 
   function removeInternal(sessionIdOrEventId: string): void {
@@ -970,12 +1481,32 @@ export const useNotificationStore = defineStore("notifications", () => {
       .catch(() => {});
   }
 
+  /** Clear only quiet history for a profile; outstanding and snoozed work stays intact. */
+  function clearActivity(filter?: SessionFilter): void {
+    const removedIds = sessions.value
+      .filter(
+        (session) =>
+          (!filter || filter(session)) &&
+          !needsNotificationAttention(session) &&
+          !needsNotificationReview(session) &&
+          !isNotificationSnoozed(session),
+      )
+      .map((session) => session.id);
+    if (!removedIds.length) return;
+    const removed = new Set(removedIds);
+    applyRemoval((session) => removed.has(session.id));
+    broadcastSync({ type: "clear-sessions", sessionIds: removedIds, activityOnly: true });
+  }
+
   /**
    * Clear a session's backend alert entry. `dismissed` distinguishes Jump
    * (engagement — dismissed=false) from Dismiss (no engagement — dismissed=true).
    * Backend uses the flag to feed adaptive suppression (plan § 3.2.6).
    */
-  async function clearOnBackend(sessionId: string, { dismissed = false } = {}): Promise<void> {
+  async function clearOnBackend(
+    sessionId: string,
+    { dismissed = false, expectedAlertId }: { dismissed?: boolean; expectedAlertId?: string } = {},
+  ): Promise<boolean> {
     const { useAppStore } = await import("./app.js");
     const appStore = useAppStore();
     const api = appStore.getApi();
@@ -983,12 +1514,18 @@ export const useNotificationStore = defineStore("notifications", () => {
     // genuine no-op — nothing to clear. But a real RPC failure must propagate
     // so the caller's runWithToast can surface it; swallowing it would let the
     // UI mark the notification resolved while the backend alert stays active.
-    if (!api?.clearAlertForSession) return;
-    const next = await (api.clearAlertForSession as (id: string, opts: { dismissed: boolean }) => Promise<unknown>)(
-      sessionId,
-      { dismissed },
-    );
-    if (next) appStore.adoptPayload(next as StatePayload);
+    if (!api?.clearAlertForSession) return true;
+    const next = await (
+      api.clearAlertForSession as (
+        id: string,
+        opts: { dismissed: boolean; expectedAlertId?: string },
+      ) => Promise<unknown>
+    )(sessionId, { dismissed, ...(expectedAlertId ? { expectedAlertId } : {}) });
+    if (!next) return true;
+    const payload = next as StatePayload;
+    const stale = expectedAlertId ? returnedAlertDiffers(payload, sessionId, expectedAlertId) : false;
+    appStore.adoptPayload(payload);
+    return !stale;
   }
 
   function togglePanel(): void {
@@ -1000,6 +1537,7 @@ export const useNotificationStore = defineStore("notifications", () => {
   }
 
   function togglePin(): void {
+    if (isMobileViewport.value) return;
     pinned.value = !pinned.value;
     savePinned(pinned.value);
     // The panel stays visible through `pinned` when pinned, and closes when
@@ -1020,8 +1558,18 @@ export const useNotificationStore = defineStore("notifications", () => {
 
   function openPanelOnSession(sessionId: string): void {
     requestedPanelSessionId.value = sessionId;
+    requestedPanelSessionEventId.value = "";
+    requestedPanelSessionAction.value = "show";
     panelSessionRequestSignal.value += 1;
     if (!pinned.value) panelOpen.value = true;
+  }
+
+  /** Ask the notification center to route through its existing terminal navigation path, without opening it first. */
+  function requestOpenTerminalForSession(sessionId: string, eventId = ""): void {
+    requestedPanelSessionId.value = sessionId;
+    requestedPanelSessionEventId.value = eventId;
+    requestedPanelSessionAction.value = "open-terminal";
+    panelSessionRequestSignal.value += 1;
   }
 
   // Every error toast — showError, pushPersistentToast, pushEphemeralToast —
@@ -1144,7 +1692,9 @@ export const useNotificationStore = defineStore("notifications", () => {
         ...(existingSession.meta || {}),
         ...(toastProfileId ? { profileId: toastProfileId } : {}),
       };
-      sessions.value = [...sessions.value].sort((a, b) => b.latestAt.localeCompare(a.latestAt));
+      sessions.value = [existingSession, ...sessions.value.filter((session) => session !== existingSession)].sort(
+        (a, b) => b.latestAt.localeCompare(a.latestAt),
+      );
       saveToStorage(sessions.value);
     }
     // Mirror to the dock so a quick "X" on the toast doesn't lose the error
@@ -1261,6 +1811,8 @@ export const useNotificationStore = defineStore("notifications", () => {
     requestedPanelTab,
     panelTabRequestSignal,
     requestedPanelSessionId,
+    requestedPanelSessionEventId,
+    requestedPanelSessionAction,
     panelSessionRequestSignal,
     latestToast,
     toastQueue,
@@ -1269,6 +1821,11 @@ export const useNotificationStore = defineStore("notifications", () => {
     liveAlertIds,
     setLiveAlertIds,
     setNotificationCenterView,
+    isNotificationSessionVisibleInAlerts,
+    predatesMobileResume,
+    shouldInterruptBackground,
+    notificationSessionIdForEvent,
+    isNotificationSessionSnoozed,
     persistentToasts,
     // Computed
     unreadCount,
@@ -1279,13 +1836,19 @@ export const useNotificationStore = defineStore("notifications", () => {
     add,
     addEvent,
     addAlertEvent,
+    addHistoricalAlerts,
     findEventBySourceAlertId,
     rewriteEventBySourceAlertId,
     setState,
     snooze,
+    unsnooze,
     markAllRead,
     unreadCountFor,
     markRead,
+    markNotificationReviewed,
+    pendingResultId,
+    visitWorkspace,
+    reviewResult,
     resolveByEngagement,
     remove,
     removeByViewId,
@@ -1293,6 +1856,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     removeGitHubReviewNotifications,
     reconcileWorkspaces,
     clearAll,
+    clearActivity,
     clearOnBackend,
     togglePanel,
     closePanel,
@@ -1300,6 +1864,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     requestFocus,
     openPanelOnTab,
     openPanelOnSession,
+    requestOpenTerminalForSession,
     showError,
     runWithToast,
     pushPersistentToast,

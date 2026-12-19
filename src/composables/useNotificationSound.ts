@@ -126,7 +126,7 @@ export function playQuestionDing() {
 export function showSystemNotification(
   title: string,
   body: string,
-  options: { urgency?: string; dedupeKey?: string; kind?: string } = {},
+  options: { urgency?: string; dedupeKey?: string; kind?: string; sessionId?: string } = {},
 ) {
   // A question needs an answer before the agent moves, so its popup must not
   // auto-dismiss even at "normal" urgency (MCP elicitation, agent_needs_input).
@@ -141,6 +141,7 @@ export function showSystemNotification(
       urgency: urgent ? "urgent" : "normal",
       requireInteraction: sticky,
       dedupeKey: options?.dedupeKey || "",
+      sessionId: options?.sessionId,
     });
     return;
   }
@@ -152,12 +153,28 @@ export function showSystemNotification(
     // `tag` makes the browser replace an identical pending notification
     // instead of stacking duplicates.
     if (options?.dedupeKey) browserOpts.tag = options.dedupeKey;
+    const show = () => {
+      const notification = new Notification(title, browserOpts);
+      notification.onclick = () => {
+        window.focus();
+        if (options?.sessionId) {
+          window.dispatchEvent(
+            new CustomEvent("strideterm:notification-open-session", {
+              detail: { sessionId: options.sessionId, sourceId: options.dedupeKey },
+            }),
+          );
+        }
+        notification.close();
+      };
+    };
+    // Permission belongs to the explicit button in Settings. A background
+    // event cannot reliably request it and should never prompt for it.
     if (Notification.permission === "granted") {
-      new Notification(title, browserOpts);
-    } else if (Notification.permission !== "denied") {
-      Notification.requestPermission().then((perm) => {
-        if (perm === "granted") new Notification(title, browserOpts);
-      });
+      try {
+        show();
+      } catch {
+        // Some mobile browsers expose Notification but do not support its constructor.
+      }
     }
   }
 }
@@ -187,7 +204,14 @@ function recordDing(sessionKey: string): void {
 export function fireNotificationAlert(
   title: string,
   body: string,
-  meta: { tier?: number; urgency?: string; sessionKey?: string; dedupeKey?: string; kind?: string } = {},
+  meta: {
+    tier?: number;
+    urgency?: string;
+    sessionKey?: string;
+    dedupeKey?: string;
+    kind?: string;
+    sessionId?: string;
+  } = {},
 ) {
   const tier = meta?.tier || 1;
   const urgency = meta?.urgency === "urgent" ? "urgent" : "normal";
@@ -221,7 +245,7 @@ export function fireNotificationAlert(
     // System notifications don't auto-play the ding themselves on all OSes,
     // but they're less spammy — fire one regardless unless coalesced.
     if (!coalesced) {
-      showSystemNotification(title, body, { urgency, dedupeKey, kind: meta?.kind });
+      showSystemNotification(title, body, { urgency, dedupeKey, kind: meta?.kind, sessionId: meta?.sessionId });
       recordDing(sessionKey);
     }
   }

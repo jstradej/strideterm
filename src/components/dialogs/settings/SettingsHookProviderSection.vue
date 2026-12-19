@@ -1,44 +1,62 @@
 <template>
   <div>
     <div class="hook-section-title" :class="{ 'hook-section-title--spaced': spaced }">{{ provider.title }}</div>
-    <p v-if="provider.warningStatus && provider.warningStatus === provider.status" class="hook-warn">
-      {{ provider.warningText }}
-    </p>
     <p v-if="provider.infoText" class="hook-info">{{ provider.infoText }}</p>
-    <div class="hook-status-row">
-      <span class="hook-status-badge" :class="'hook-status--' + provider.status">
-        {{ statusLabels[provider.status] || provider.status }}
-      </span>
-      <button
-        v-if="provider.status !== 'configured'"
-        type="button"
-        class="button button--small"
-        :disabled="provider.busy"
-        :title="provider.configureTitle"
-        @click="provider.configure()"
-      >
-        {{ provider.busy ? "Configuring..." : provider.configureLabel }}
-      </button>
-      <button
-        v-else
-        type="button"
-        class="button button--ghost button--small"
-        :disabled="provider.busy"
-        :title="provider.removeTitle"
-        @click="provider.remove()"
-      >
-        Remove hook
-      </button>
-      <button
-        v-if="provider.status === 'configured' || provider.status === 'partial'"
-        type="button"
-        class="button button--small"
-        :disabled="provider.busy || provider.testing"
-        :title="provider.testTitle"
-        @click="provider.test()"
-      >
-        {{ provider.testing ? "Testing..." : "Test hook" }}
-      </button>
+    <div :class="{ 'hook-attention': isPartial || isBroken, 'hook-attention--danger': isBroken }">
+      <p v-if="provider.warningStatus && provider.warningStatus === provider.status" class="hook-attention__text">
+        {{ provider.warningText }}
+      </p>
+      <p v-else-if="provider.status === 'script-missing'" class="hook-attention__text">
+        <strong>The hook script notify.mjs is missing.</strong> Configure again to restore it.
+      </p>
+      <p v-else-if="provider.status === 'error'" class="hook-attention__text">
+        {{ provider.error || "Could not check this agent's hook configuration." }}
+      </p>
+      <p v-if="isPartial" class="hook-attention__text">
+        <template v-if="missingCount">
+          <strong>{{ missingCount }} {{ missingCount === 1 ? "hook is" : "hooks are" }} missing</strong>, so strIDEterm
+          doesn't get those events yet. Configure again to add them.
+        </template>
+        <template v-else> <strong>The installed hook is out of date.</strong> Configure again to update it. </template>
+      </p>
+      <div class="hook-status-row">
+        <span class="hook-status-badge" :class="'hook-status--' + provider.status">
+          {{ statusLabels[provider.status] || provider.status }}
+        </span>
+        <button
+          v-if="provider.status !== 'configured'"
+          type="button"
+          class="button button--small"
+          :disabled="provider.busy"
+          :title="provider.configureTitle"
+          @click="provider.configure()"
+        >
+          {{ provider.busy ? "Configuring..." : provider.configureLabel }}
+        </button>
+        <button
+          v-else
+          type="button"
+          class="button button--ghost button--small"
+          :disabled="provider.busy"
+          :title="provider.removeTitle"
+          @click="provider.remove()"
+        >
+          Remove hook
+        </button>
+        <button
+          v-if="provider.status === 'configured' || provider.status === 'partial'"
+          type="button"
+          :class="isPartial ? 'button button--ghost button--small' : 'button button--small'"
+          :disabled="provider.busy || provider.testing"
+          :title="provider.testTitle"
+          @click="provider.test()"
+        >
+          {{ provider.testing ? "Testing..." : "Test hook" }}
+        </button>
+      </div>
+      <p v-if="isPartial && missingCount" class="hook-attention__list">
+        Missing: {{ provider.missingHooks?.join(", ") }}
+      </p>
     </div>
 
     <p
@@ -55,7 +73,7 @@
     <pre v-if="provider.testResult && !provider.testResult.ok && provider.testResult.logTail" class="hook-log-tail">{{
       provider.testResult.logTail
     }}</pre>
-    <p v-if="provider.error" class="hook-error">{{ provider.error }}</p>
+    <p v-if="provider.error && provider.status !== 'error'" class="hook-error">{{ provider.error }}</p>
 
     <details class="hook-setup-details">
       <summary class="hook-setup-summary">Manual setup (advanced)</summary>
@@ -91,7 +109,9 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
 import type { Transport } from "../../../transport.js";
+import { HOOK_BROKEN_STATUSES } from "./useAgentHookSettings.js";
 
 interface TestResult {
   ok: boolean;
@@ -105,6 +125,7 @@ interface HookProvider {
   id: string;
   title: string;
   status: string;
+  missingHooks?: string[];
   warningStatus?: string;
   warningText?: string;
   infoText?: string;
@@ -134,10 +155,14 @@ interface Props {
   spaced?: boolean;
 }
 
-withDefaults(defineProps<Props>(), {
+const props = withDefaults(defineProps<Props>(), {
   api: null,
   spaced: false,
 });
+
+const isPartial = computed(() => props.provider.status === "partial");
+const isBroken = computed(() => HOOK_BROKEN_STATUSES.has(props.provider.status));
+const missingCount = computed(() => props.provider.missingHooks?.length ?? 0);
 </script>
 
 <style scoped>
@@ -173,6 +198,11 @@ withDefaults(defineProps<Props>(), {
   background: rgba(76, 175, 80, 0.12);
 }
 
+.hook-status--partial {
+  color: var(--warning, #fbbf24);
+  background: color-mix(in srgb, var(--warning, #fbbf24), transparent 85%);
+}
+
 .hook-status--not-configured,
 .hook-status--unknown {
   color: var(--muted);
@@ -187,10 +217,35 @@ withDefaults(defineProps<Props>(), {
   background: rgba(255, 80, 80, 0.12);
 }
 
-.hook-warn {
-  color: var(--warning, #e8a540);
-  font-size: 12px;
+.hook-attention {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 2px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning, #fbbf24), transparent 55%);
+  border-left: 3px solid var(--warning, #fbbf24);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--warning, #fbbf24), transparent 92%);
+}
+
+.hook-attention--danger {
+  border-color: color-mix(in srgb, var(--danger), transparent 55%);
+  border-left-color: var(--danger);
+  background: color-mix(in srgb, var(--danger), transparent 92%);
+}
+
+.hook-attention__text {
   margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.hook-attention__list {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
 .hook-info {

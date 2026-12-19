@@ -689,7 +689,14 @@ describe("PermissionRequest decisions", () => {
     const { handle, secret } = await createServer({ onPermissionOffer });
     const url = buildNotifyUrl(handle.port, "ws:panel", secret);
 
-    for (const hook of ["Notification", "Stop", "SubagentStop", "UserPromptSubmit", "PreToolUse"]) {
+    for (const hook of [
+      "Notification",
+      "Stop",
+      "SubagentStop",
+      "UserPromptSubmit",
+      "PreToolUse",
+      "CodexPermissionRequest",
+    ]) {
       const res = await postJson(url, { hook });
       expect(res.body).toBe("{}");
     }

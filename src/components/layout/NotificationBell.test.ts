@@ -11,38 +11,51 @@ import { ATTENTION_BURST_MS } from "../../composables/useAttentionBurst.js";
  * static carrier of that state — the beat only says "look here".
  */
 
-// The unread count has to be a real Vue ref: the component reads it through a
-// computed, which only re-evaluates when a reactive dependency changes. The
-// ref is created inside the mock factory (which runs before this module body)
-// and handed back out for the tests to drive.
-vi.mock("../../stores/notifications.js", async () => {
-  const { ref } = await import("vue");
-  const unread = ref(0);
+// The inbox array has to be a real Vue ref so badge updates exercise the same
+// reactive path used by the live inbox composable.
+const bellStore = vi.hoisted(() => ({ pinned: false, panelOpen: false, openPanelOnTab: vi.fn(), closePanel: vi.fn() }));
+vi.mock("../../stores/notifications.js", () => {
   return {
-    useNotificationStore: () => ({
-      pinned: false,
-      unreadCountFor: () => unread.value,
-      togglePanel: () => {},
-    }),
-    unreadForTests: unread,
+    useNotificationStore: () => bellStore,
   };
 });
 
-vi.mock("../../composables/useNotificationProfileScope.js", () => ({
-  useNotificationProfileScope: () => ({ sessionInActiveProfile: () => true }),
-}));
+vi.mock("../../composables/useNotificationInbox.js", async () => {
+  const { ref } = await import("vue");
+  const attentionSessions = ref<unknown[]>([]);
+  const reviewSessions = ref<unknown[]>([]);
+  return {
+    useNotificationInbox: () => ({ attentionSessions, reviewSessions, activitySessions: ref([]) }),
+    attentionForTests: attentionSessions,
+    reviewForTests: reviewSessions,
+  };
+});
 
-const unread = (
-  (await import("../../stores/notifications.js")) as unknown as {
-    unreadForTests: Ref<number>;
-  }
-).unreadForTests;
+const inbox = (await import("../../composables/useNotificationInbox.js")) as unknown as {
+  attentionForTests: Ref<unknown[]>;
+  reviewForTests: Ref<unknown[]>;
+};
+const attention = inbox.attentionForTests;
 
 describe("NotificationBell — shared heartbeat target", () => {
   beforeEach(() => {
-    unread.value = 0;
+    attention.value = [];
+    inbox.reviewForTests.value = [];
+    bellStore.pinned = false;
+    bellStore.panelOpen = false;
     resetHeartbeatForTests();
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  });
+
+  test.each([false, true])("opens Alerts or closes the open overlay (open=%s)", async (open) => {
+    bellStore.panelOpen = open;
+    const wrapper = mount(NotificationBell);
+    const bell = wrapper.get("button");
+    expect(bell.attributes("aria-expanded")).toBe(String(open));
+    await bell.trigger("click");
+    if (open) expect(bellStore.closePanel).toHaveBeenCalledOnce();
+    else expect(bellStore.openPanelOnTab).toHaveBeenCalledWith("alerts");
+    wrapper.unmount();
   });
 
   afterEach(() => {
@@ -61,8 +74,24 @@ describe("NotificationBell — shared heartbeat target", () => {
     wrapper.unmount();
   });
 
+  test("counts and pulses for pending results even with the dock pinned", async () => {
+    bellStore.pinned = true;
+    inbox.reviewForTests.value = [{}, {}];
+    const wrapper = mount(NotificationBell);
+    expect(wrapper.get("button").attributes("aria-label")).toContain("2 results ready to review");
+    expect(wrapper.get(".notification-bell__badge").text()).toBe("2");
+    expect(heartbeatTargetCount()).toBe(1);
+    await wrapper.get("button").trigger("click");
+    expect(bellStore.openPanelOnTab).toHaveBeenCalledWith("alerts");
+    attention.value = [{}];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get(".notification-bell__badge").text()).toBe("3");
+    expect(heartbeatTargetCount()).toBe(1);
+    wrapper.unmount();
+  });
+
   test("unread > 0 registers the bell and keeps the badge count visible", () => {
-    unread.value = 3;
+    attention.value = [{}, {}, {}];
     const wrapper = mount(NotificationBell);
 
     expect(heartbeatTargetCount()).toBe(1);
@@ -76,12 +105,12 @@ describe("NotificationBell — shared heartbeat target", () => {
   });
 
   test("unread dropping back to 0 deregisters the same element", async () => {
-    unread.value = 2;
+    attention.value = [{}, {}];
     const wrapper = mount(NotificationBell);
     const el = wrapper.get("button").element;
     expect(heartbeatTargetCount()).toBe(1);
 
-    unread.value = 0;
+    attention.value = [];
     await wrapper.vm.$nextTick();
 
     expect(heartbeatTargetCount()).toBe(0);
@@ -98,7 +127,7 @@ describe("NotificationBell — shared heartbeat target", () => {
     const el = wrapper.get("button").element;
     expect(heartbeatTargetCount()).toBe(0);
 
-    unread.value = 1;
+    attention.value = [{}];
     await wrapper.vm.$nextTick();
 
     expect(heartbeatTargetCount()).toBe(1);
@@ -109,7 +138,7 @@ describe("NotificationBell — shared heartbeat target", () => {
 
   test("the bell stops being a heartbeat target when the attention burst ends, the badge stays", async () => {
     vi.useFakeTimers();
-    unread.value = 3;
+    attention.value = [{}, {}, {}];
     const wrapper = mount(NotificationBell);
     expect(heartbeatTargetCount()).toBe(1);
 
@@ -125,7 +154,7 @@ describe("NotificationBell — shared heartbeat target", () => {
 
   test("unread in an unfocused window is static until the window gains focus", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    unread.value = 2;
+    attention.value = [{}, {}];
     const wrapper = mount(NotificationBell);
     expect(heartbeatTargetCount()).toBe(0);
     expect(wrapper.get(".notification-bell__badge").text()).toBe("2");

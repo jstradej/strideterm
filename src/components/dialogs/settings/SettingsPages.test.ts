@@ -10,9 +10,9 @@ import SettingsDiagnosticsTab from "./SettingsDiagnosticsTab.vue";
 import { createSettingsForm } from "./settings-form.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
 
-function provideForm() {
+function provideForm(agentHook = false) {
   return {
-    provide: { settingsForm: reactive(createSettingsForm({ notifications: { agentHook: false } }, false, false)) },
+    provide: { settingsForm: reactive(createSettingsForm({ notifications: { agentHook } }, false, false)) },
   };
 }
 
@@ -106,6 +106,48 @@ describe("Settings pages — page sections", () => {
     expect(notifications.find('[data-testid="isolate-new-workspaces"]').exists()).toBe(false);
   });
 
+  describe("Notifications agent hooks hint", () => {
+    const providers = [
+      { title: "Claude Code", status: "partial" },
+      { title: "Gemini CLI", status: "configured" },
+      { title: "Codex CLI", status: "script-missing" },
+      { title: "GitHub Copilot", status: "not-configured" },
+    ] as never;
+
+    test("is neutral when hooks are on and nothing needs attention", () => {
+      const hint = mount(SettingsNotificationsTab, { global: provideForm(true) }).get(
+        '[data-testid="notifications-hooks-hint"]',
+      );
+      expect(hint.classes()).not.toContain("notifications-hooks-hint--warn");
+      expect(hint.text()).toContain("Open Agent hooks");
+    });
+
+    test("warns when the agent hook is off", () => {
+      const hint = mount(SettingsNotificationsTab, { global: provideForm(false) }).get(
+        '[data-testid="notifications-hooks-hint"]',
+      );
+      expect(hint.classes()).toContain("notifications-hooks-hint--warn");
+      expect(hint.text()).toContain("Agent hooks are off");
+    });
+
+    test("warns and names only providers that need attention", () => {
+      const hint = mount(SettingsNotificationsTab, {
+        global: provideForm(true),
+        props: { hookSettings: { providers } },
+      }).get('[data-testid="notifications-hooks-hint"]');
+      expect(hint.classes()).toContain("notifications-hooks-hint--warn");
+      expect(hint.text()).toContain("Hooks need attention: Claude Code, Codex CLI.");
+      expect(hint.text()).not.toContain("Gemini CLI");
+      expect(hint.text()).not.toContain("GitHub Copilot");
+    });
+
+    test("the link emits openAgentHooks", async () => {
+      const wrapper = mount(SettingsNotificationsTab, { global: provideForm(true) });
+      await wrapper.get(".notifications-hooks-hint__link").trigger("click");
+      expect(wrapper.emitted("openAgentHooks")).toHaveLength(1);
+    });
+  });
+
   test("converts milliseconds to seconds while typing and hides invalid previews", async () => {
     const wrapper = mount(SettingsNotificationsTab, { global: provideForm() });
     const timer = wrapper.get("#promptQuietMs");
@@ -120,10 +162,22 @@ describe("Settings pages — page sections", () => {
   test("Diagnostics groups application logs and notification debugging", () => {
     const wrapper = mount(SettingsDiagnosticsTab, {
       global: provideForm(),
-      props: { hookSettings: { metricsSnapshot: null, refreshMetrics: vi.fn(), formatMetricsUptime: vi.fn() } },
+      props: {
+        hookSettings: {
+          metricsSnapshot: {
+            alertsByTier: {},
+            alertsByUrgency: {},
+            codexRequests: { started: 10, completed: 6, failed: 3, cancelled: 1 },
+          },
+          refreshMetrics: vi.fn(),
+          formatMetricsUptime: vi.fn(),
+        },
+      },
     });
     expect(wrapper.find('[aria-label="Application log level"]').exists()).toBe(true);
     expect(wrapper.text()).toContain("Debug logging");
+    expect(wrapper.text()).toContain("Codex attempts");
+    expect(wrapper.text()).toContain("6 / 3 / 1");
     expect(wrapper.find('[aria-label="Color theme"]').exists()).toBe(false);
   });
 });

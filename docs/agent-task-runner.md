@@ -30,6 +30,8 @@ If strIDEterm closes while a task is running, the next start can show an interru
 
 ## Choose agent permissions and notifications
 
+Open **Alerts → Needs you** to see why a task is waiting. Use **Open terminal** for an agent dialog. For a Companion question, **Answer** opens the task dashboard where you can respond under **Your decision**. Your answer clears the reminder automatically. For a failed run, **Open task** takes you to the dashboard. Continuing or resetting the run clears its failure reminder. Opening completed output from **Ready to review** or the terminal tab moves it to **Activity**.
+
 Each role has its own provider, model, and permission setting. You can mix providers, such as Claude Code for the Worker and Codex for the Judge. A custom command is available for advanced setups. Providers that are not installed on the app's computer are unavailable in the picker, and each CLI must already be signed in. The **Skip permission prompts** default depends on the provider. When enabled, the CLI may make changes without asking you at each step; check the selected provider's behavior and choose deliberately. Your task brief should state what actions and checks are expected, and you should review the result before using it.
 
 For faster Worker/Judge handoffs, configure the selected provider's notification hook in **Settings → Agent hooks** when one is available. Without a hook, the task runner still works but may take longer to detect that the agent has finished. If a hook is not configured, the Dashboard may offer a prompt to set it up before the task starts.

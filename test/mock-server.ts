@@ -18,6 +18,11 @@ import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
 import { fileURLToPath } from "node:url";
 import { parseGitLabIssueReference } from "../electron/shared/gitlab-issues.js";
+import type { AttentionAlert } from "../electron/shared/types/state.js";
+import {
+  AUTOMATION_RUN_FINISHED_CHANNEL,
+  type AutomationRunFinished,
+} from "../electron/shared/automation-events-channel.js";
 import {
   buildRemoteCore,
   buildResourceDetail,
@@ -143,6 +148,8 @@ function ensureRemoteClient(payload: any): void {
 }
 
 export interface MockServerHandle {
+  publishAttention(workspaceId: string, alerts: AttentionAlert[]): void;
+  publishAutomationResult(run: AutomationRunFinished): void;
   port: number;
   token: string;
   url: string;
@@ -183,6 +190,7 @@ export async function startMockServer({
   fileContents = {},
   delayApiStateMs = 0,
   terminalOutput = {},
+  terminalReplay = {},
   patchState,
   reviewGitResult,
 }: {
@@ -190,6 +198,7 @@ export async function startMockServer({
   port?: number;
   fileContents?: Record<string, string>;
   terminalOutput?: Record<string, string>;
+  terminalReplay?: Record<string, string>;
   /**
    * Delay the GET /api/state response by N ms. Useful for tests that need
    * the WebSocket `state:updated` broadcast to arrive before the HTTP
@@ -704,6 +713,44 @@ export async function startMockServer({
           return;
         }
 
+        if (url.pathname === "/api/attention/clear-session") {
+          const buckets = Object.values(payload.attention?.byWorkspace || {}) as Array<{
+            alerts: AttentionAlert[];
+            count: number;
+            latestAt: string | null;
+          }>;
+          for (const bucket of buckets) {
+            const remaining = bucket.alerts.filter(
+              (alert) =>
+                alert.sessionId !== body.sessionId || (body.expectedAlertId && alert.alertId !== body.expectedAlertId),
+            );
+            if (remaining.length === bucket.alerts.length) continue;
+            bucket.alerts = remaining;
+            bucket.count = remaining.length;
+            bucket.latestAt = remaining[0]?.at ?? null;
+            broadcastState();
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(adaptForClient(payload, reqProtocol)));
+          return;
+        }
+
+        if (url.pathname === "/api/sidebar-notes/list") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ global: [], workspace: [] }));
+          return;
+        }
+        if (url.pathname === "/api/sidebar-notes/installation/get") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              installationName: "Mock installation",
+              note: { id: "global", text: "", revision: 0, canUndo: false },
+            }),
+          );
+          return;
+        }
+
         // Review Git operations answer at once with an operation id; the outcome travels as a WS event.
         if (url.pathname === "/api/review-git/start") {
           reviewGitStarts.push(body);
@@ -1141,6 +1188,9 @@ export async function startMockServer({
   }
 
   function sendTerminalOutput(ws: WebSocket): void {
+    for (const [sessionId, data] of Object.entries(terminalReplay)) {
+      ws.send(JSON.stringify({ type: "terminal:replay", payload: { sessionId, data, throughSeq: 1 } }));
+    }
     for (const [sessionId, data] of Object.entries(terminalOutput)) {
       ws.send(JSON.stringify({ type: "terminal:data", payload: { sessionId, data } }));
     }
@@ -1254,6 +1304,20 @@ export async function startMockServer({
     gitlabProjectPipelineRequests,
     gitlabIssueRequests,
     gitlabMergeRequestRequests,
+    publishAutomationResult(run) {
+      for (const ws of sockets) {
+        if (ws.readyState === WebSocket.OPEN)
+          ws.send(JSON.stringify({ type: AUTOMATION_RUN_FINISHED_CHANNEL, payload: run }));
+      }
+    },
+    publishAttention(workspaceId, alerts) {
+      payload.attention.byWorkspace[workspaceId] = {
+        count: alerts.length,
+        latestAt: alerts.at(-1)?.at ?? null,
+        alerts,
+      };
+      broadcastState();
+    },
     async close() {
       for (const ws of wss.clients) ws.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));

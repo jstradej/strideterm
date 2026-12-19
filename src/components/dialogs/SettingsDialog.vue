@@ -34,6 +34,7 @@
               :class="{
                 'settings-tab-btn--active': activeTab === tab.id && !expanded(tab.id),
                 'settings-tab-btn--open': expanded(tab.id),
+                'settings-tab-btn--current': activeTab === tab.id && expanded(tab.id),
               }"
               :aria-current="activeTab === tab.id && !expanded(tab.id) ? 'page' : undefined"
               :aria-expanded="tab.children ? expanded(tab.id) : undefined"
@@ -46,7 +47,13 @@
                 <path d="m6 3.5 4.5 4.5L6 12.5" />
               </svg>
             </button>
-            <div v-if="expanded(tab.id)" class="settings-subnav" role="group" :aria-label="tab.label">
+            <div
+              v-if="expanded(tab.id)"
+              class="settings-subnav"
+              role="group"
+              :aria-label="tab.label"
+              :data-section="tab.id"
+            >
               <button
                 v-for="page in tab.children"
                 :key="page.id"
@@ -81,7 +88,11 @@
             :page="activePage"
             :api="api"
           />
-          <SettingsNotificationsTab v-else-if="activeTab === 'notifications'" />
+          <SettingsNotificationsTab
+            v-else-if="activeTab === 'notifications'"
+            :hook-settings="hookSettings"
+            @open-agent-hooks="switchTab('agents')"
+          />
           <SettingsIsolationTab v-else-if="activePage === 'isolation'" />
           <div v-else-if="activePage === 'registry'" class="settings-tab-content">
             <SettingsRegistryTab
@@ -355,25 +366,31 @@ const activePage = ref(pages.value.some((page) => page.id === initialPage) ? ini
 const activeSection = computed(() => pages.value.find((page) => page.id === activePage.value)!);
 const activeTab = computed(() => activeSection.value.section);
 const selectedProvider = computed(() => reviewProviderInfo(activePage.value));
-const collapsed = ref(false);
+// Open sections stay open while the user moves elsewhere; only their own header closes them.
+const openSections = reactive(new Set<string>());
+if (activeSection.value.hasChildren) openSections.add(activeTab.value);
 const sidebarNav = ref<HTMLElement | null>(null);
 const pageBody = ref<HTMLElement | null>(null);
 function expanded(id: string) {
-  return activeTab.value === id && !collapsed.value && activeSection.value.hasChildren;
+  return openSections.has(id);
 }
 function selectSection(id: string) {
   if (activeTab.value === id && activeSection.value.hasChildren) {
     navigationId++;
-    collapsed.value = !collapsed.value;
+    if (openSections.has(id)) openSections.delete(id);
+    else openSections.add(id);
     return;
   }
   void switchTab(id);
 }
 watch(
-  [sidebarNav, activePage, collapsed],
+  [sidebarNav, activePage, () => openSections.has(activeTab.value)],
   () => {
     const nav = sidebarNav.value;
-    const target = nav?.querySelector(".settings-subnav") ?? nav?.querySelector('[aria-current="page"]');
+    const subnav = Array.from(nav?.querySelectorAll<HTMLElement>(".settings-subnav") ?? []).find(
+      (el) => el.dataset.section === activeTab.value,
+    );
+    const target = subnav ?? nav?.querySelector('[aria-current="page"]');
     target?.scrollIntoView?.({ block: "nearest" });
   },
   { flush: "post" },
@@ -533,7 +550,7 @@ async function switchTab(tabId: string, credential?: CredentialRow) {
     preferences.dismissSaved();
     credentialTarget.value = credential;
     activePage.value = tabId;
-    collapsed.value = false;
+    if (activeSection.value.hasChildren) openSections.add(activeTab.value);
     if (pageBody.value) pageBody.value.scrollTop = 0;
   });
 }
@@ -832,7 +849,8 @@ defineExpose({ requestClose });
   color: var(--text);
   font-weight: 600;
 }
-.settings-tab-btn--open {
+/* Several sections can be open; only the one holding the current page is bold. */
+.settings-tab-btn--current {
   font-weight: 600;
 }
 .settings-nav-chevron {

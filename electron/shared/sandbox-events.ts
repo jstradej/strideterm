@@ -16,6 +16,7 @@ export const sandboxDeniedRequestSchema = z
     host: z.string().min(1).max(260),
     port: z.number().int().min(1).max(65535).nullable(),
     at: z.number(),
+    deadlineAt: z.number().optional(),
     state: z.enum(["pending", "allowed", "denied", "expired"]),
   })
   .strict();

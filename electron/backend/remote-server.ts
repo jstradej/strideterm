@@ -728,7 +728,7 @@ interface Runtime {
     pointerArrival?: string,
   ): unknown;
   submitToSession(sessionId: string, text: string, viewerId?: string, originWorkspaceId?: string): unknown;
-  resizeSession(sessionId: string, size: import("../shared/ipc-bridge.js").TerminalSize): void;
+  resizeSession(sessionId: string, size: import("../shared/ipc-bridge.js").TerminalSize, viewerId?: string): void;
   jiraRemoteEnsureWorkspace(profileId: string): Promise<unknown>;
   // getTerminalReplaySnapshot / getTerminalReplay and all other methods are
   // accessed dynamically via the string index signature below.
@@ -4928,11 +4928,13 @@ export async function startRemoteServer({
     "/api/attention/clear-session": (body, windowId) =>
       runtime.clearAlertForSession(String(body?.sessionId || ""), {
         dismissed: body?.dismissed === true,
+        expectedAlertId: typeof body?.expectedAlertId === "string" ? body.expectedAlertId : undefined,
         windowId,
       }),
     // Sync surfaces "user is currently looking at these tabs" and after
-    // ATTENTION_MIN_DISPLAY_MS turns visible sessions into cleared
-    // alerts. Without scoping, profile B could mark profile A's
+    // ATTENTION_MIN_DISPLAY_MS clears visible passive completions. Waiting
+    // questions remain pending until meaningful input/source resolution.
+    // Without scoping, profile B could mark profile A's
     // sessions visible and silently clear their bells.
     "/api/attention/sync": (body, windowId) =>
       runtime.syncAttentionContext({
@@ -7152,11 +7154,15 @@ export async function startRemoteServer({
                   remoteViewerId(wsSessionId),
                 );
               else
-                runtime.resizeSession(parsed.data.sessionId, {
-                  cols: parsed.data.cols,
-                  rows: parsed.data.rows,
-                  cell: parsed.data.cell,
-                });
+                runtime.resizeSession(
+                  parsed.data.sessionId,
+                  {
+                    cols: parsed.data.cols,
+                    rows: parsed.data.rows,
+                    cell: parsed.data.cell,
+                  },
+                  wsSessionId ? remoteViewerId(wsSessionId) : undefined,
+                );
             } else {
               log.warn("WebSocket terminal resize rejected: invalid payload", {
                 sessionRef: remoteSessionRef(wsSessionId),

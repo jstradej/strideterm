@@ -119,7 +119,7 @@ function makeFakeRuntime(): MobileCommandRuntime & { calls: string[] } {
     },
     clearAlertForSession(sessionId) {
       calls.push(`clearAlertForSession:${sessionId}`);
-      return null;
+      return true;
     },
   };
 }
@@ -857,11 +857,12 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     });
 
     manager.start();
-    externalNotificationEvents.emit("event", makeExternalEvent());
+    externalNotificationEvents.emit("event", makeExternalEvent({ alertId: "alert-1" }));
     await flush();
 
     expect(notificationOrigins.get("evt-1")).toEqual({
       profileId: "default",
+      alertId: "alert-1",
       workspaceId: "ws-1",
       panelId: "shell",
       sessionId: "ws-1:shell",
@@ -883,6 +884,9 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     );
     await flush();
 
+    externalNotificationEvents.emit("event", makeExternalEvent({ eventId: "evt-no-id" }));
+    await flush();
+    expect(notificationOrigins.get("evt-no-id")).toBeNull();
     expect(notificationOrigins.get("evt-review")).toBeNull();
     expect(notificationOrigins.size()).toBe(0);
   });
@@ -895,6 +899,7 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     const event = buildExternalNotificationEvent({
       eventId: sourceId,
       profileId: "default",
+      alertId: "review-alert-42",
       workspaceId: "ws-1",
       sessionId: "ws-1:review-panel",
       panelId: "review-panel",
@@ -916,6 +921,7 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     expect(event.eventId).not.toBe(sourceId);
     expect(notificationOrigins.get(event.eventId)).toEqual({
       profileId: "default",
+      alertId: "review-alert-42",
       workspaceId: "ws-1",
       panelId: "review-panel",
       sessionId: "ws-1:review-panel",

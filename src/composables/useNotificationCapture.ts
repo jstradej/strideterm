@@ -1,12 +1,23 @@
+import { hookActivity } from "../../electron/shared/hook-activity.js";
 import { getCurrentScope, onScopeDispose, watch } from "vue";
 import { storeToRefs } from "pinia";
 import type { ApprovalRecorded } from "../../electron/shared/approval-events.js";
 import type { MobileSessionStarted } from "../../electron/shared/mobile-session-events.js";
 import { remoteAuthFailuresSchema, type RemoteAuthFailures } from "../../electron/shared/remote-access.js";
 import type { Transport } from "../transport.js";
+import { tabSessionId } from "../app/selectors.js";
 import { useAppStore } from "../stores/app.js";
-import { useNotificationStore } from "../stores/notifications.js";
+import {
+  type AddAlertEventPayload,
+  isMobileNotificationClient,
+  needsNotificationAttention,
+  needsNotificationReview,
+  threadId,
+  useNotificationStore,
+} from "../stores/notifications.js";
+import { isPassiveTerminalWait } from "../../electron/shared/attention-kinds.js";
 import { fireNotificationAlert } from "./useNotificationSound.js";
+import { questionNotificationBody, questionNotificationTitle } from "../lib/notification-question-copy.js";
 
 interface AttentionAlertEntry {
   /** Stable backend identity — see AttentionAlert.alertId. */
@@ -24,6 +35,17 @@ interface AttentionAlertEntry {
   /** Backend event time; becomes the notification event's `occurredAt`. */
   at?: string;
   jiraIssueRef?: { provider: "jira"; connectionId: string; issueId: string; issueKey: string };
+}
+
+// A failed task that blocks the runner arrives as a wait. Only completed
+// events can enter the review queue, so no event appears in both queues.
+function isReviewableResult(alert: AttentionAlertEntry): boolean {
+  return (
+    alert.kind === "completed" &&
+    (alert.detail === "hook:Stop" ||
+      alert.detail?.startsWith("task-completed") === true ||
+      (typeof alert.exitCode === "number" && Number.isInteger(alert.exitCode) && alert.exitCode !== 0))
+  );
 }
 
 interface AttentionAlertBucket {
@@ -188,9 +210,12 @@ export function useNotificationCapture(
    * cases this in-memory set cannot cover (reload, a second window).
    */
   const seenAlertIds = new Set<string>();
+  const skippedForProfileAlertIds = new Set<string>();
 
-  // Track viewIds that currently have active alerts (for auto-read on disappear).
-  let activeAlertViewIds = new Set<string>();
+  // Authoritative live alert threads last observed for each profile. Profile
+  // switches must reconcile the newly visible profile against its own prior
+  // snapshot, never against the previous profile's threads.
+  const activeAlertThreadsByProfile = new Map<string, Set<string>>();
 
   /**
    * Identity used for deduplication. A backend that predates `alertId`
@@ -200,17 +225,6 @@ export function useNotificationCapture(
    */
   function alertKey(workspaceId: string, alert: AttentionAlertEntry): string {
     return alert.alertId || `legacy:${workspaceId}:${alert.panelId || alert.sessionId}`;
-  }
-
-  // Collect all viewIds that currently have active alerts.
-  function collectActiveViewIds(byWs: AttentionByWs): Set<string> {
-    const ids = new Set<string>();
-    for (const entry of Object.values(byWs)) {
-      for (const alert of entry?.alerts || []) {
-        if (alert.sessionId) ids.add(alert.sessionId);
-      }
-    }
-    return ids;
   }
 
   /**
@@ -227,19 +241,6 @@ export function useNotificationCapture(
       }
     }
     return ids;
-  }
-
-  // Seed seen keys from current payload so startup alerts don't fire notifications.
-  function seedSeen() {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const attention = appStore.payload?.attention as any;
-    const byWs: AttentionByWs = attention?.byWorkspace || attention?.byProject || {};
-    for (const [wsId, entry] of Object.entries(byWs)) {
-      for (const alert of entry?.alerts || []) {
-        seenAlertIds.add(alertKey(wsId, alert));
-      }
-    }
-    activeAlertViewIds = collectActiveViewIds(byWs);
   }
 
   /**
@@ -266,8 +267,6 @@ export function useNotificationCapture(
     }
   }
 
-  seedSeen();
-  markStaleNotificationsRead();
   bindApprovalRecorded();
   bindMobileSessionStarted();
   if (!api?.isRemote) bindRemoteAuthFailures();
@@ -583,6 +582,7 @@ export function useNotificationCapture(
       const batch = await fetchApprovalRows(activeProfileId, checkpoint, resume ? BACKFILL_MAX_RESUME_PAGES : 1);
       // Oldest first, so the newest approval ends up at the top of the thread
       // exactly as it would have if the live events had arrived in order.
+      const history: AddAlertEventPayload[] = [];
       for (const row of [...batch.rows].reverse()) {
         const requestId = String(row.resourceId || "");
         if (!requestId) continue;
@@ -590,7 +590,7 @@ export function useNotificationCapture(
         if (rowProfileId !== activeProfileId) continue;
         const workspaceName = String(row.workspaceName || "") || String(row.workspaceId || "");
         const timestamp = String(row.timestamp || "");
-        notifStore.addAlertEvent({
+        history.push({
           title: APPROVAL_TITLE,
           body: approvalBody(String(row.toolName || ""), workspaceName, String(row.summary || "")),
           kind: "info",
@@ -602,18 +602,14 @@ export function useNotificationCapture(
           viewId: String(row.sessionId || ""),
           category: "approval",
           meta: { profileId: rowProfileId, requestId },
+          threadKey: "approval",
           sourceAlertId: approvalSourceId(requestId),
           occurredAt: timestamp || new Date().toISOString(),
-          // A replay, not an arrival. The store prepends a live event, which
-          // is right until a gap needs more than one batch to close: the walk
-          // pages DOWNWARDS, so the second batch carries rows older than the
-          // first, and prepending them reversed the thread, pulled `latestAt`
-          // backwards and pushed genuinely newer entries out of both caps. The
-          // audit row id is the tiebreak for a burst that shares a millisecond.
-          historical: true,
+          // Break ties when several approvals share a millisecond.
           historyRank: rowCursorId(row),
         });
       }
+      notifStore.addHistoricalAlerts(history);
       // Written only here, with the rows in hand and inserted. Anything that
       // threw above leaves the checkpoint untouched, and the next payload,
       // profile switch or reconnect retries it.
@@ -717,6 +713,7 @@ export function useNotificationCapture(
         viewId: event.viewId,
         category: "approval",
         meta: { profileId: event.profileId, requestId: event.requestId },
+        threadKey: "approval",
         sourceAlertId: approvalSourceId(event.requestId),
         occurredAt: event.at,
       });
@@ -780,10 +777,13 @@ export function useNotificationCapture(
 
   const startupAt = Date.now();
   const STARTUP_GRACE_MS = 15_000;
+  // A delayed snapshot can also arrive on reconnect without a visibility
+  // transition. Only completions age out of popups, never live questions.
+  const MOBILE_COMPLETION_MAX_AGE_MS = 30_000;
 
   watch(
-    () => appStore.payload?.attention,
-    (attention) => {
+    () => [appStore.payload?.attention, appStore.activeProfile?.id] as const,
+    ([attention]) => {
       if (!attention) return;
       const inStartupGrace = Date.now() - startupAt < STARTUP_GRACE_MS;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -802,21 +802,44 @@ export function useNotificationCapture(
       const activeProfileId = appStore.activeProfile?.id || "default";
 
       // --- Phase 1: Detect NEW alerts and create notifications ---
-      for (const [wsId, entry] of Object.entries(byWs) as [string, AttentionAlertBucket][]) {
-        for (const alert of entry?.alerts || []) {
+      for (const [wsId, bucket] of Object.entries(byWs) as [string, AttentionAlertBucket][]) {
+        for (const alert of bucket?.alerts || []) {
           const key = alertKey(wsId, alert);
           if (seenAlertIds.has(key)) continue;
-          seenAlertIds.add(key);
-
-          // During startup grace period, mark as seen but don't notify
-          if (inStartupGrace) continue;
-
           const ws = wsMap.get(wsId);
-          // Skip alerts whose workspace lives in another profile — the user
-          // in this window can't see that workspace, a toast/notification
-          // would just be noise. Unknown-workspace alerts (ws deleted)
-          // still surface as legacy fallback.
-          if (ws && (ws.profileId || "default") !== activeProfileId) continue;
+          const quietTerminalSignal = isPassiveTerminalWait(alert);
+          const quietLifecycleInfo = alert.kind === "info" ? hookActivity(alert.detail) : undefined;
+          const reviewable = isReviewableResult(alert);
+          const awaitsInput = alert.kind === "waiting" || alert.kind === "question";
+          if (ws && (ws.profileId || "default") !== activeProfileId) {
+            // Restore an outstanding decision quietly when its owner becomes visible. A passive
+            // event seen in another profile should never arrive later as a new notification.
+            if (awaitsInput || reviewable) skippedForProfileAlertIds.add(key);
+            else seenAlertIds.add(key);
+            continue;
+          }
+          seenAlertIds.add(key);
+          const observedElsewhere = skippedForProfileAlertIds.delete(key);
+          // A reconnect can deliver events produced while the phone was asleep.
+          // Preserve them in Alerts without announcing them as new arrivals.
+          const occurredAt = Date.parse(alert.at || "");
+          const restoreQuietly =
+            (inStartupGrace && !(occurredAt > startupAt)) ||
+            notifStore.predatesMobileResume(occurredAt) ||
+            (isMobileNotificationClient() &&
+              alert.kind === "completed" &&
+              (occurredAt < startupAt || Date.now() - occurredAt > MOBILE_COMPLETION_MAX_AGE_MS)) ||
+            observedElsewhere ||
+            !activeAlertThreadsByProfile.has(activeProfileId);
+          if (restoreQuietly && !awaitsInput && !reviewable) continue;
+          if (quietTerminalSignal) {
+            // Terminal state is useful context in Activity, but cannot supersede a real request or a result.
+            if (restoreQuietly || !ws) continue;
+            const current = notifStore.sessions.find((session) => session.id === threadId(wsId, alert.sessionId || ""));
+            if (current && (needsNotificationAttention(current) || needsNotificationReview(current))) continue;
+            if (bucket.alerts?.some((other) => other.sessionId === alert.sessionId && !isPassiveTerminalWait(other)))
+              continue;
+          }
           const wsName = ws?.name || wsId;
           const tabName = alert.title || alert.panelId || "";
 
@@ -855,7 +878,12 @@ export function useNotificationCapture(
 
           let title: string;
           let body: string;
-          if (isJiraAlert) {
+          const shellFinished = alert.detail === "osc133-finished";
+          if (quietTerminalSignal) {
+            title = shellFinished ? "Command finished" : "Terminal is idle";
+            if (alert.detail === "prompt-returned") title = "Terminal returned to prompt";
+            body = shellFinished ? `${tabName} in ${wsName} finished.` : "";
+          } else if (isJiraAlert) {
             title = alert.title || `${jiraIssueRef!.issueKey} changed`;
             body = "Jira issue changed in a saved query.";
           } else if (isRateLimitAlert) {
@@ -868,6 +896,9 @@ export function useNotificationCapture(
           } else if (isTaskAlert && (alertDetail as string).startsWith("task-failed")) {
             title = "Task failed";
             body = taskDetail ? `${wsName}: ${taskDetail}` : `${wsName} task failed.`;
+          } else if (alertDetail?.startsWith("task-waiting")) {
+            title = "Task needs input";
+            body = taskDetail;
           } else if (alert.kind === "question") {
             // Claude uses two message templates: "Claude needs your permission
             // to use <Tool>" for a tool approval, and a bare "Claude needs
@@ -879,26 +910,56 @@ export function useNotificationCapture(
             const toolFromMessage = /needs your permission to use (\S+)/.exec(alertMessage)?.[1] || "";
             const toolFromSummary = /^([A-Za-z_][\w-]*)(?::\s|$)/.exec(alertMessage)?.[1] || "";
             const tool = toolFromSummary || toolFromMessage;
-            title = tool ? `Permission needed: ${tool}` : "Agent asks a question";
+            title =
+              alert.detail === "hook:CodexPermissionRequest"
+                ? "Codex needs permission"
+                : alert.detail === "hook:Notification:quota_auto_resume_stale"
+                  ? "Claude is waiting for Enter"
+                  : tool
+                    ? `Permission needed: ${tool}`
+                    : "Agent asks a question";
             body = alertMessage || `${tabName} in ${wsName} needs your answer.`;
           } else if (alert.kind === "waiting") {
             title = "Waiting for input";
             body = `${tabName} in ${wsName} is waiting for input.`;
+          } else if (alert.kind === "error") {
+            title =
+              alert.detail === "hook:Notification:auth_storage_failure"
+                ? "Sign-in could not be saved"
+                : alert.detail === "hook:Notification:quota_auto_resume_disabled"
+                  ? "Claude did not resume"
+                  : "Agent failed";
+            body = alert.message || `${tabName} in ${wsName} encountered an error.`;
+          } else if (alert.kind === "info") {
+            title = quietLifecycleInfo?.title || "Agent activity";
+            body = alert.message || quietLifecycleInfo?.message || `${tabName} in ${wsName} completed.`;
           } else {
-            title = "Task completed";
+            title = typeof alert.exitCode === "number" && alert.exitCode !== 0 ? "Command failed" : "Task completed";
             const exitInfo = Number.isInteger(alert.exitCode) ? ` (exit ${alert.exitCode})` : "";
             body = `${tabName} in ${wsName} finished${exitInfo}.`;
           }
 
           const category = isJiraAlert ? "jira" : isRateLimitAlert ? "rate-limit" : isTaskAlert ? "task" : "terminal";
           const wsProfileId = ws?.profileId || "default";
+          const companionQuestion = alert.detail === "companion:awaiting-user" ? (alert.message || "").trim() : "";
+          const meta = {
+            profileId: wsProfileId,
+            ...(isJiraAlert ? { jiraIssueRef } : {}),
+            ...(Number.isInteger(alert.exitCode) ? { exitCode: alert.exitCode } : {}),
+            ...(companionQuestion ? { companionQuestion } : {}),
+            ...(alertDetail?.startsWith("task-failed") ? { taskFailure: true } : {}),
+            // The task owns its alert even when the Primary runs in a different workspace.
+            ...(isTaskAlert && alert.panelId && !alertViewId.startsWith(`${wsId}:`)
+              ? { alertSessionId: `${wsId}:${alert.panelId}` }
+              : {}),
+          };
           // Exactly-once against the PERSISTED history: this renderer's
           // in-memory `seenAlertIds` cannot see what another window already
           // wrote, nor what this window wrote before a reload.
           const { event: entry, inserted } = notifStore.addAlertEvent({
             title,
             body,
-            kind: alert.kind || "completed",
+            kind: quietTerminalSignal ? "info" : alert.kind || "completed",
             tier: Number.isInteger(alert.tier) ? alert.tier : 1,
             urgency: alert.urgency === "urgent" ? "urgent" : "normal",
             workspaceId: wsId,
@@ -906,24 +967,54 @@ export function useNotificationCapture(
             tabName,
             viewId: alert.sessionId || "",
             category,
-            meta: { profileId: wsProfileId, ...(isJiraAlert ? { jiraIssueRef } : {}) },
+            meta,
+            reviewable,
             sourceAlertId: key,
             occurredAt: alert.at || new Date().toISOString(),
           });
           logAlertCapture({ alertId: key, workspaceId: wsId, panelId: alert.panelId || "", inserted });
           // A duplicate is silent: no toast, no sound, no OS notification.
           if (!inserted) continue;
+          // Startup restoration and profile re-entry are intentionally quiet.
+          if (restoreQuietly || quietLifecycleInfo || (quietTerminalSignal && !shellFinished)) continue;
+
+          // A focused terminal already shows its own prompt. Keep the inbox
+          // entry even when we skip the extra popup and sound in this window.
+          if (
+            alert.kind === "question" &&
+            !companionQuestion &&
+            alert.sessionId &&
+            document.hasFocus() &&
+            appStore.visibleTabs.some((tab) => tab.type === "terminal" && tabSessionId(tab) === alert.sessionId)
+          )
+            continue;
+
+          const panelAlertsForceOn = Boolean(
+            ws?.panels?.some((panel) => panel.id === alert.panelId && panel.alertsForceOn === true),
+          );
+          const subagentCompletionOptIn =
+            alert.kind === "subagent_done" &&
+            appStore.payload?.appState?.settings?.notifications?.subagentCompletion === true;
+          if (
+            !notifStore.shouldInterruptBackground(entry.id, {
+              ...(alert.kind === "error" && alert.urgency === "urgent" ? { actionable: true } : {}),
+              explicitOptIn: panelAlertsForceOn || isJiraAlert || subagentCompletionOptIn,
+            })
+          )
+            continue;
 
           // Attach category on the toast payload so NotificationToast can pick
           // the right icon without reaching into the session store.
-          // Skip toast assignment while the dock is pinned — the dock itself
-          // shows the arrival, and leaving latestToast stale would surface it
-          // as a toast the moment the user unpins.
-          if (!notifStore.pinned) {
-            // Through the store: an unanswered question owns the toast slot
-            // and anything arriving after it queues rather than erasing it.
-            notifStore.pushToast({ ...entry, category, viewId: alertViewId, sourceAlertId: key });
-          }
+          // Through the store: an unanswered question owns the toast slot and
+          // anything arriving after it queues rather than erasing it. It also
+          // suppresses duplicate popups for a row already visible in Alerts.
+          notifStore.pushToast({
+            ...entry,
+            category,
+            viewId: alertViewId,
+            sourceAlertId: key,
+            meta,
+          });
           // Include profile name in system notification body so the OS-level
           // alert identifies which profile the event came from.
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -932,13 +1023,34 @@ export function useNotificationCapture(
             (p: any) => p.id === wsProfileId,
           );
           const profileLabel = wsProfile?.name && wsProfileId !== "default" ? wsProfile.name : null;
-          const systemBody = profileLabel ? `[${profileLabel}] ${entry.body}` : entry.body;
-          fireNotificationAlert(entry.title, systemBody, {
+          const systemTitle =
+            entry.kind === "question" ? questionNotificationTitle(entry.title, entry.body) : entry.title;
+          const nativeQuestionBody = questionNotificationBody(entry.body);
+          const questionOrigin = [tabName, wsName].filter(Boolean).join(" in ");
+          const nativeBody =
+            entry.kind === "question"
+              ? [
+                  nativeQuestionBody === systemTitle
+                    ? ""
+                    : nativeQuestionBody ||
+                      (questionOrigin ? `${questionOrigin} needs your answer.` : "A question needs your answer."),
+                  nativeQuestionBody &&
+                  questionOrigin &&
+                  !nativeQuestionBody.toLowerCase().includes(questionOrigin.toLowerCase())
+                    ? `From ${questionOrigin}`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+              : entry.body;
+          const systemBody = profileLabel ? `[${profileLabel}] ${nativeBody}` : nativeBody;
+          fireNotificationAlert(systemTitle, systemBody, {
             tier: entry.tier,
             urgency: entry.urgency,
             kind: entry.kind,
             // Sound coalescing is per SESSION — one ding per panel per 5 s.
             sessionKey: `${wsId}:${alertViewId}`,
+            sessionId: threadId(wsId, alertViewId),
             // OS-popup dedupe is per ALERT. The two are different questions:
             // "the same alert reached N windows" must show one popup, while
             // "two different questions 4 s apart in one panel" must show two.
@@ -951,43 +1063,56 @@ export function useNotificationCapture(
       }
 
       // --- Phase 2: Detect DISAPPEARED alerts and resolve their sessions ---
-      const nextActiveViewIds = collectActiveViewIds(byWs);
-      for (const viewId of activeAlertViewIds) {
-        if (!nextActiveViewIds.has(viewId)) {
-          // Alert for this viewId disappeared on the backend — the live
-          // waiting state is over. Transition the thread to resolved so
-          // it drops out of "Needs input" but stays in history briefly.
-          for (const s of [...notifStore.sessions]) {
-            if (s.viewId === viewId && s.state === "waiting") {
-              notifStore.setState(s.id, "resolved");
-            }
+      const activeThreads = new Set<string>();
+      const waitingThreads = new Set<string>();
+      const passiveThreads = new Set<string>();
+      for (const [wsId, entry] of Object.entries(byWs) as [string, AttentionAlertBucket][]) {
+        const ws = wsMap.get(wsId);
+        const profileId = ws?.profileId || "default";
+        if (profileId !== activeProfileId) continue;
+        for (const alert of entry?.alerts || []) {
+          if (!alert.sessionId) continue;
+          // An attached task can share its PTY with an independent terminal question.
+          const id = threadId(wsId, alert.sessionId);
+          activeThreads.add(id);
+          if (isPassiveTerminalWait(alert)) {
+            passiveThreads.add(id);
+            continue;
           }
+          if (alert.kind === "waiting" || alert.kind === "question") waitingThreads.add(id);
         }
       }
-      activeAlertViewIds = nextActiveViewIds;
+      const previousActiveThreads = activeAlertThreadsByProfile.get(activeProfileId) || new Set<string>();
+      const isFirstSnapshot = !activeAlertThreadsByProfile.has(activeProfileId);
+      // The current snapshot is authoritative for this profile's terminal,
+      // task and rate-limit threads. One pass handles startup staleness,
+      // disappearance, completion superseding a wait and genuinely pending
+      // requests that share a view.
+      for (const session of [...notifStore.sessions]) {
+        const sessionProfileId = String(
+          session.meta?.profileId || wsMap.get(session.workspaceId)?.profileId || "default",
+        );
+        if (
+          !session.viewId ||
+          !["terminal", "task", "rate-limit"].includes(session.category) ||
+          sessionProfileId !== activeProfileId
+        )
+          continue;
+        if (passiveThreads.has(session.id) && !waitingThreads.has(session.id)) continue;
+        if (activeThreads.has(session.id)) {
+          const nextState = waitingThreads.has(session.id) ? "waiting" : "finished";
+          if (session.state !== nextState && session.state !== "resolved") notifStore.setState(session.id, nextState);
+        } else if ((isFirstSnapshot || previousActiveThreads.has(session.id)) && session.state === "waiting") {
+          notifStore.setState(session.id, "resolved");
+        }
+      }
+      activeAlertThreadsByProfile.set(activeProfileId, activeThreads);
       // NOTE: `seenAlertIds` is deliberately NOT pruned here. Pruning on the
       // absence of an alert is precisely the bug this phase removes — see the
       // comment on the set itself.
     },
+    { immediate: true },
   );
-
-  /**
-   * On startup, remove any notifications whose corresponding attention alert
-   * no longer exists. Notifications mirror live alert state, not history.
-   */
-  function markStaleNotificationsRead() {
-    // On startup, any session still in "waiting" but without a live
-    // backend alert has been resolved while the app was closed.
-    // Demote to "resolved" (keeps history) rather than dropping.
-    let changed = false;
-    for (const s of [...notifStore.sessions]) {
-      if (s.viewId && s.state === "waiting" && !activeAlertViewIds.has(s.viewId)) {
-        notifStore.setState(s.id, "resolved");
-        changed = true;
-      }
-    }
-    return changed;
-  }
 
   return { latestToast };
 }

@@ -8,6 +8,10 @@ strIDEterm is a multi-workspace terminal app: an Electron shell, a headless Node
 - Dev data, logs (`strideterm.log`), credentials and `electron-data/` live in `~/.strideterm-dev`; prod uses `~/.strideterm`. When debugging dev, read the logs in the dev directory. Dev and prod share no state and can run side by side. `--data-dir` / `STRIDETERM_DATA_DIR` override the location.
 - **Never run plain `npm run build` while the dev loop may be running.** That includes the scripts that call it: `start`, `smoke`, `dist*` and `test:e2e:electron`. It wipes the live `dist/` that the remote server serves and renames the chunks, so open remote and mobile pages break. Verify with `npm run typecheck`. If you really need a frontend build, run `VITE_BUILD_WATCH=1 npx vite build`. If you can't tell whether the loop is running, use typecheck or ask.
 
+## Documentation
+
+Keep `docs/` for user-facing guides and their images. Put internal reviews, verification notes and test screenshots in the ignored `docs-private/` directory.
+
 ## Rules for new code
 
 ### Cross-platform and multi-agent

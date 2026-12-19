@@ -39,11 +39,13 @@ vi.mock("../stores/app.js", () => ({
     get activeWorkspace() {
       return internalViewer.workspace;
     },
+    getApi: vi.fn(),
     activateView: internalViewer.activateView,
   }),
 }));
 vi.mock("../stores/file-manager.js", () => ({
   useFileManagerStore: () => ({
+    setApi: vi.fn(),
     init: internalViewer.init,
     openFileAbsPath: internalViewer.openFileAbsPath,
   }),
@@ -1568,7 +1570,7 @@ describe("terminal pane reattach", () => {
     const resizeObserver = installFakeResizeObserver();
     try {
       const getTerminalReplay = vi.fn().mockResolvedValue({ data: "boot prompt\r\n" });
-      const { controller, views } = buildAttachController({ getTerminalReplay, isRemote: false });
+      const { controller, views, api } = buildAttachController({ getTerminalReplay, isRemote: false });
       const sessionId = "workspace-1:shell-1";
       const paneBody = document.createElement("div");
       document.body.append(paneBody);
@@ -1579,7 +1581,13 @@ describe("terminal pane reattach", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const view = (views.value as any).get(sessionId)!;
       expect(getTerminalReplay).toHaveBeenCalledWith(sessionId);
-      expect(view.term.write).toHaveBeenCalledWith("boot prompt\r\n");
+      expect(view.term.write).toHaveBeenCalledWith("boot prompt\r\n", expect.any(Function));
+      const emit = view.term.onData.mock.calls[0][0];
+      emit("\x1b[?2;0;367;675S");
+      expect(api.writeTerminal).not.toHaveBeenCalled();
+      view.term.write.mock.calls[0][1]();
+      emit("\x1b[?2;0;367;675S");
+      expect(api.writeTerminal).toHaveBeenCalledWith(sessionId, "\x1b[?2;0;367;675S");
     } finally {
       resizeObserver.restore();
     }
@@ -1644,13 +1652,53 @@ describe("terminal pane reattach", () => {
 
       controller.handleTerminalReplay({ sessionId, data: "REPLAY", throughSeq: 5 });
       expect(view.term.reset).toHaveBeenCalledTimes(1);
-      expect(view.term.write).toHaveBeenCalledWith("REPLAY");
+      expect(view.term.write).toHaveBeenCalledWith("REPLAY", expect.any(Function));
 
       controller.handleTerminalData({ sessionId, data: "LIVE", seq: 6 });
       expect(view.term.write).toHaveBeenCalledWith("LIVE");
     } finally {
       resizeObserver.restore();
     }
+  });
+
+  test("replay suppresses only terminal replies and only until the newest replay finishes parsing", () => {
+    const { controller, views, api } = buildAttachController();
+    const sessionId = "ws:shell";
+    controller.attachTerminalPane(sessionId, document.createElement("div"));
+    const term = views.value.get(sessionId).term;
+    const emit = term.onData.mock.calls[0][0];
+    const old = vi.fn(),
+      latest = vi.fn();
+    controller.handleTerminalReplay({ sessionId, data: "one", onParsed: old });
+    controller.handleTerminalReplay({ sessionId, data: "two", onParsed: latest });
+    term.write.mock.calls[0][1]();
+    expect(old).not.toHaveBeenCalled();
+    emit("\x1b[?2;0;640;480S");
+    emit("\x1b[24;80R");
+    emit("\x1b[A");
+    expect(api.writeTerminal.mock.calls).toEqual([[sessionId, "\x1b[A"]]);
+    term.write.mock.calls[1][1]();
+    expect(latest).toHaveBeenCalledOnce();
+    emit("\x1b[24;80R");
+    expect(api.writeTerminal).toHaveBeenLastCalledWith(sessionId, "\x1b[24;80R");
+  });
+
+  test("a capped unopened pane keeps the replay boundary ahead of buffered live queries", () => {
+    const { controller, views, api } = buildAttachController({}, { session: { replayMaxChars: 8 } });
+    const sessionId = "ws:shell";
+    const onParsed = vi.fn();
+    controller.handleTerminalReplay({ sessionId, data: "HISTORY", throughSeq: 3, onParsed });
+    controller.handleTerminalData({ sessionId, data: "LIVE", seq: 4 });
+    controller.attachTerminalPane(sessionId, document.createElement("div"));
+    const term = views.value.get(sessionId).term;
+    expect(term.write.mock.calls).toEqual([["TORY", expect.any(Function)], ["LIVE"]]);
+    const emit = term.onData.mock.calls[0][0];
+    emit("\x1b[?1;0;256S");
+    expect(api.writeTerminal).not.toHaveBeenCalled();
+    term.write.mock.calls[0][1]();
+    expect(onParsed).toHaveBeenCalledOnce();
+    emit("\x1b[?1;0;256S");
+    expect(api.writeTerminal).toHaveBeenCalledOnce();
   });
 
   test("remote: readiness callback runs only after xterm parses the current replay", () => {

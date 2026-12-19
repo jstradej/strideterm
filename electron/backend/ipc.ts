@@ -489,6 +489,7 @@ export function registerIpc(
     includeStateGet = true,
     getWindowIdByWebContentsId,
     emitToWindow,
+    reportWindowInbox,
     openJiraIssuePopout,
     getJiraIssuePopoutInit,
     peerWindows,
@@ -496,6 +497,7 @@ export function registerIpc(
     includeStateGet?: boolean;
     getWindowIdByWebContentsId?: (webContentsId: number) => string | undefined;
     emitToWindow?: (windowId: string, channel: string, payload: unknown) => void;
+    reportWindowInbox?: (windowId: string, inbox: { profileId: string; count: number }) => void;
     openJiraIssuePopout?: (target: JiraIssuePopoutTarget) => { focused: boolean };
     getJiraIssuePopoutInit?: (webContentsId: number) => JiraIssuePopoutTarget | null;
     peerWindows?: PeerWindowsAdapter;
@@ -3330,13 +3332,11 @@ export function registerIpc(
   );
   handle("attention:sync", async (event, payload) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
-    return withOperationPromise({ opId: "attention:sync" }, () =>
-      runtime.syncAttentionContext({
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ...(validateIpc(attentionSyncSchema, payload || {}, "attention:sync") as any),
-        windowId: windowId || null,
-      }),
-    );
+    return withOperationPromise({ opId: "attention:sync" }, () => {
+      const { inbox, ...visibility } = validateIpc(attentionSyncSchema, payload || {}, "attention:sync");
+      if (inbox && windowId) reportWindowInbox?.(windowId, inbox);
+      return runtime.syncAttentionContext({ ...visibility, windowId: windowId || null });
+    });
   });
   handle("attention:clear-all", async (event) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
@@ -3350,6 +3350,7 @@ export function registerIpc(
     return withOperationPromise({ opId: "attention:clear-session" }, () =>
       runtime.clearAlertForSession(String(sessionId || ""), {
         dismissed: options?.dismissed === true,
+        expectedAlertId: typeof options?.expectedAlertId === "string" ? options.expectedAlertId : undefined,
         windowId: windowId || null,
       }),
     );
@@ -4193,6 +4194,9 @@ export function registerIpc(
         if (win) {
           if (win.isMinimized()) win.restore();
           win.focus();
+          if (senderWindow && win === senderWindow && validated.sessionId && !win.webContents.isDestroyed()) {
+            win.webContents.send("notification:open-session", validated.sessionId, validated.dedupeKey);
+          }
         }
       });
       notif.show();
@@ -4811,7 +4815,7 @@ export function registerIpc(
         runtime.sshTestResize(String(sessionId), validated.cols, validated.rows, ownerWindowId);
         return;
       }
-      runtime.resizeSession(sessionId, validated);
+      runtime.resizeSession(sessionId, validated, getWindowIdByWebContentsId?.(_event.sender.id) || undefined);
     } catch {
       // Non-critical: silently ignore malformed resize events
     }

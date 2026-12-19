@@ -14,6 +14,7 @@ import { setActivePinia, createPinia } from "pinia";
 import { nextTick } from "vue";
 import NotificationToast from "./NotificationToast.vue";
 import { useNotificationStore } from "../../stores/notifications.js";
+import { useAppStore } from "../../stores/app.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function questionToast(overrides: Record<string, unknown> = {}): any {
@@ -55,6 +56,17 @@ function seedWaitingThread(store: ReturnType<typeof useNotificationStore>, sourc
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function mountWithToast(toast: any) {
+  (window as unknown as { strideterm?: unknown }).strideterm = { startupFlags: { windowId: "toast-window" } };
+  const appStore = useAppStore();
+  if (!appStore.payload) {
+    appStore.payload = {
+      appState: {
+        profiles: [{ id: "p1" }],
+        workspaces: [],
+        windowSlots: [{ id: "toast-window", profileId: "p1", activeWorkspaceId: "" }],
+      },
+    } as never;
+  }
   const wrapper = mount(NotificationToast, { props: { toast: null } });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await wrapper.setProps({ toast } as any);
@@ -105,6 +117,21 @@ describe("NotificationToast — sticky question lifecycle", () => {
     await nextTick();
 
     expect(wrapper.emitted("dismissed")).toHaveLength(1);
+  });
+
+  it("uses failure styling for a reported nonzero exit even when the command completed", async () => {
+    const wrapper = await mountWithToast(
+      questionToast({
+        kind: "completed",
+        title: "Command failed",
+        urgency: "normal",
+        meta: { exitCode: 1 },
+        sourceAlertId: undefined,
+      }),
+    );
+    expect(wrapper.get(".notification-toast").classes()).toContain("notification-toast--error");
+    expect(wrapper.get(".notification-toast").classes()).not.toContain("notification-toast--completed");
+    wrapper.unmount();
   });
 
   it("keeps action errors visible while transient info toasts still expire", async () => {
@@ -158,6 +185,238 @@ describe("NotificationToast — isolated tab waiting", () => {
 
     await wrapper.get(".notification-toast").trigger("click");
     expect(open).toHaveBeenCalledWith("ws-a:sandbox-network:ws-a");
+  });
+});
+
+describe("NotificationToast — opening the scoped alert", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.removeItem("strideterm-notifications-v2");
+    window.localStorage.removeItem("strideterm-notifications-pinned");
+  });
+
+  it("opens the exact ordinary question thread and keeps the command visible", async () => {
+    const store = useNotificationStore();
+    const { event } = store.addAlertEvent({
+      title: "Permission needed: AskUserQuestion",
+      body: "Bash: deploy the release?",
+      kind: "question",
+      workspaceId: "ws-a",
+      workspaceName: "Alpha",
+      tabName: "Claude Code",
+      viewId: "ws-a:shell",
+      category: "terminal",
+      meta: { profileId: "p1" },
+      sourceAlertId: "alert-question-1",
+      occurredAt: new Date().toISOString(),
+    });
+    const sessionId = store.sessions[0].id;
+    store.setLiveAlertIds(["alert-question-1"]);
+    const open = vi.spyOn(store, "openPanelOnSession");
+    const fallback = vi.spyOn(store, "openPanelOnTab");
+    const wrapper = await mountWithToast({
+      id: event.id,
+      sourceAlertId: "alert-question-1",
+      kind: "question",
+      urgency: "urgent",
+      category: "terminal",
+      title: "Permission needed: AskUserQuestion",
+      body: "Bash: deploy the release?",
+      meta: { profileId: "p1" },
+    });
+
+    expect(wrapper.get(".notification-toast__title").text()).toBe("Answer a question");
+    expect(wrapper.get(".notification-toast__body").text()).toBe("Bash: deploy the release?");
+    const openInAlerts = wrapper
+      .findAll(".notification-toast__open")
+      .find((button) => button.text() === "Open in Alerts")!;
+    expect(openInAlerts.element.tagName).toBe("BUTTON");
+    await openInAlerts.trigger("click");
+
+    expect(open).toHaveBeenCalledWith(sessionId);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(store.sessions[0].state).toBe("waiting");
+  });
+
+  it.each([
+    { companionQuestion: undefined, label: "Open terminal" },
+    { companionQuestion: "Should I deploy the release?", label: "Answer" },
+  ])("offers $label without clearing the question", async ({ companionQuestion, label }) => {
+    const store = useNotificationStore();
+    const { event } = store.addAlertEvent({
+      title: "Permission needed: AskUserQuestion",
+      body: companionQuestion || "Bash: deploy the release?",
+      kind: "question",
+      workspaceId: "ws-a",
+      workspaceName: "Alpha",
+      tabName: "Claude Code",
+      viewId: "ws-a:shell",
+      category: "terminal",
+      meta: { profileId: "p1", companionQuestion },
+      sourceAlertId: "alert-question-terminal-action",
+      occurredAt: new Date().toISOString(),
+    });
+    const sessionId = store.sessions[0].id;
+    store.setLiveAlertIds(["alert-question-terminal-action"]);
+    const openTerminal = vi.spyOn(store, "requestOpenTerminalForSession");
+    const openHistory = vi.spyOn(store, "openPanelOnSession");
+    const wrapper = await mountWithToast({
+      ...event,
+      kind: "question",
+      category: "terminal",
+      sourceAlertId: "alert-question-terminal-action",
+      meta: { profileId: "p1", companionQuestion },
+    });
+
+    expect(wrapper.get(".notification-toast__context").text()).toBe("Alpha · Claude Code");
+    expect(wrapper.get(".notification-toast__open").text()).toBe(label);
+    await wrapper.get(".notification-toast__open").trigger("click");
+
+    expect(openTerminal).toHaveBeenCalledWith(sessionId, event.id);
+    expect(openHistory).not.toHaveBeenCalled();
+    expect(store.sessions[0].state).toBe("waiting");
+    expect(store.sessions[0].snoozedUntil).toBe(0);
+  });
+
+  it("opens the exact review thread by its event identity", async () => {
+    const store = useNotificationStore();
+    const entry = store.add({
+      title: "New comment",
+      body: "Please update this.",
+      kind: "review",
+      category: "review",
+      viewId: "github:pr-42",
+      meta: {
+        provider: "github",
+        prKey: "github:pr-42",
+        connectionId: "gh-main",
+        profileId: "p1",
+        sourceEventId: "review-event-42",
+      },
+    });
+    const sessionId = store.sessions[0].id;
+    const open = vi.spyOn(store, "openPanelOnSession");
+    const wrapper = await mountWithToast({
+      ...entry,
+      category: "review",
+      meta: {
+        provider: "github",
+        prKey: "github:pr-42",
+        connectionId: "gh-main",
+        profileId: "p1",
+        sourceEventId: "review-event-42",
+      },
+    });
+
+    await wrapper.get(".notification-toast").trigger("click");
+    expect(open).toHaveBeenCalledWith(sessionId);
+  });
+
+  it("does not open a same-view source thread from a different profile", async () => {
+    setActivePinia(createPinia());
+    (window as unknown as { strideterm?: unknown }).strideterm = { startupFlags: { windowId: "toast-window" } };
+    const appStore = useAppStore();
+    appStore.payload = {
+      appState: {
+        profiles: [{ id: "p1" }, { id: "p2" }],
+        workspaces: [
+          { id: "ws-p1", profileId: "p1" },
+          { id: "ws-p2", profileId: "p2" },
+        ],
+        windowSlots: [{ id: "toast-window", profileId: "p2", activeWorkspaceId: "ws-p2" }],
+      },
+    } as never;
+    const store = useNotificationStore();
+    const p1 = store.addAlertEvent({
+      title: "Question from P1",
+      kind: "question",
+      workspaceId: "ws-p1",
+      viewId: "same-panel",
+      category: "terminal",
+      meta: { profileId: "p1" },
+      sourceAlertId: "alert-p1",
+      occurredAt: new Date().toISOString(),
+    });
+    store.addAlertEvent({
+      title: "Question from P2",
+      kind: "question",
+      workspaceId: "ws-p2",
+      viewId: "same-panel",
+      category: "terminal",
+      meta: { profileId: "p2" },
+      sourceAlertId: "alert-p2",
+      occurredAt: new Date().toISOString(),
+    });
+    store.setLiveAlertIds(["alert-p1", "alert-p2"]);
+    const open = vi.spyOn(store, "openPanelOnSession");
+    const openTab = vi.spyOn(store, "openPanelOnTab");
+    const wrapper = await mountWithToast({
+      id: p1.event.id,
+      sourceAlertId: "alert-p1",
+      kind: "question",
+      category: "terminal",
+      title: "P1 question",
+      meta: { profileId: "p1" },
+      viewId: "same-panel",
+    });
+
+    await wrapper.get(".notification-toast").trigger("click");
+    expect(open).not.toHaveBeenCalled();
+    expect(openTab).toHaveBeenCalledWith("alerts");
+  });
+
+  it("opens Alerts when the toast has no unique scoped thread identity", async () => {
+    const store = useNotificationStore();
+    store.add({ title: "Unrelated", kind: "info", category: "terminal", viewId: "same-view" });
+    const open = vi.spyOn(store, "openPanelOnSession");
+    const openTab = vi.spyOn(store, "openPanelOnTab");
+    const toggle = vi.spyOn(store, "togglePanel");
+    const wrapper = await mountWithToast({
+      id: "unknown-event",
+      kind: "info",
+      category: "terminal",
+      title: "An update",
+      viewId: "same-view",
+    });
+
+    await wrapper.get(".notification-toast").trigger("click");
+    expect(open).not.toHaveBeenCalled();
+    expect(openTab).toHaveBeenCalledWith("alerts");
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it("clicking the question card requests its exact terminal without toggling an already-open dock", async () => {
+    const store = useNotificationStore();
+    const { event } = store.addAlertEvent({
+      title: "Permission needed: Bash",
+      body: "Bash: run tests",
+      kind: "question",
+      workspaceId: "ws-a",
+      viewId: "ws-a:shell",
+      category: "terminal",
+      meta: { profileId: "p1" },
+      sourceAlertId: "alert-question-open",
+      occurredAt: new Date().toISOString(),
+    });
+    const sessionId = store.sessions[0].id;
+    store.setLiveAlertIds(["alert-question-open"]);
+    store.panelOpen = true;
+    const open = vi.spyOn(store, "requestOpenTerminalForSession");
+    const toggle = vi.spyOn(store, "togglePanel");
+    const wrapper = await mountWithToast({
+      id: event.id,
+      sourceAlertId: "alert-question-open",
+      kind: "question",
+      category: "terminal",
+      title: "Permission needed: Bash",
+      body: "Bash: run tests",
+      meta: { profileId: "p1" },
+    });
+
+    await wrapper.get(".notification-toast").trigger("click");
+    expect(open).toHaveBeenCalledWith(sessionId, event.id);
+    expect(toggle).not.toHaveBeenCalled();
+    expect(store.panelOpen).toBe(true);
   });
 });
 

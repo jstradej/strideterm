@@ -1220,6 +1220,14 @@ describe("AgentTaskRunner — attached mode (Companion loop)", () => {
         await waitFor(() => companionWorkspace.task.state === "awaiting-user");
         expect(companionWorkspace.task.currentRound).toBe(1);
         expect(companionWorkspace.task.pendingQuestions).toHaveLength(1);
+        expect(deps.raiseAlert).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            kind: "question",
+            urgency: "urgent",
+            detail: "companion:awaiting-user",
+            message: expect.stringContaining("Which option?"),
+          }),
+        );
 
         const ok = await runner.answerCompanionTask(companionWorkspace.id, ["Q-1"], "Go with option B.");
         expect(ok).toBe(true);
@@ -1898,6 +1906,21 @@ describe("AgentTaskRunner — attached mode (Companion loop)", () => {
           expect(companionWorkspace.task.state).toBe("paused");
           expect(companionWorkspace.task.pausedFromState).toBe("judge-evaluating");
           expect(companionWorkspace.task.judgePolicyViolation).toBe(true);
+        } finally {
+          await cleanup(tmp);
+        }
+      });
+
+      test("CodexPermissionRequest while the Companion evaluates pauses as a policy violation", async () => {
+        const { tmp, deps, runner, companionWorkspace } = await startBaseline();
+        try {
+          const judgeSessionId = sessionIdFor(companionWorkspace, "judge");
+          const writesBefore = deps.written.length;
+          expect(runner.onHookEvent({ sessionId: judgeSessionId, hook: "CodexPermissionRequest" })).toBe(true);
+          expect(companionWorkspace.task.state).toBe("paused");
+          expect(companionWorkspace.task.pausedFromState).toBe("judge-evaluating");
+          expect(companionWorkspace.task.judgePolicyViolation).toBe(true);
+          expect(deps.written.length).toBe(writesBefore);
         } finally {
           await cleanup(tmp);
         }

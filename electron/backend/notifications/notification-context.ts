@@ -37,6 +37,13 @@ export function notificationSummary(kind: string, detail: string, exitCode?: num
   if (key === "hook:subagentstop") return "Subagent finished";
   if (key === "hook:stop") return "Agent finished";
   if (key === "hook:notification:permission_prompt" || key === "permission_prompt") return "Permission needed";
+  if (key === "hook:notification:auth_storage_failure")
+    return "Sign-in succeeded, but Claude Code could not save the credentials. Check credential storage permissions and sign in again.";
+  if (key === "hook:notification:quota_auto_resume_stale")
+    return "Your usage limit reset while this computer was asleep. Press Enter in the terminal to continue.";
+  if (key === "hook:notification:quota_auto_resume_disabled")
+    return "Claude stopped waiting for the usage limit to reset and did not continue. Check the limit or resume the task manually.";
+  if (key === "hook:stopfailure") return "Claude could not finish because of an API error. Try again shortly.";
   if (detail && !/^[a-z]+[:._-][a-z0-9:._-]+$/i.test(key)) return detail;
   if (kind === "error") return exitCode && exitCode !== 0 ? `Command failed (exit ${exitCode})` : "Command failed";
   if (kind === "completed")

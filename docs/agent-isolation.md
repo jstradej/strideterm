@@ -34,7 +34,7 @@ A shell tab in an isolated workspace can run isolated as well: tick **Run this s
 
 ## When the agent wants to reach the network
 
-When an isolated agent tries to connect somewhere new, strIDEterm shows a notification and adds an entry to the **Notification Center**. It says which tab asked and where it wants to go. Choose:
+When an isolated agent tries to connect somewhere new, strIDEterm shows a notification and adds an entry to the **Notification Center**. In **Alerts → Needs you**, check the tab, destination and response deadline. These requests expire automatically and cannot be snoozed. Choose one of the following options.
 
 - **Always allow** – allowed for this workspace now and in the future,
 - **Allow now** – allowed until the tab restarts,

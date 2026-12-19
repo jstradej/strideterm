@@ -1,5 +1,6 @@
 import type {
   StatePayload,
+  TerminalProgramStatus,
   WorkspaceState,
   PanelState,
   WorkspaceGridState,
@@ -38,6 +39,8 @@ interface SessionLike {
   title: string;
   status: string;
   activity?: string;
+  programStatus?: TerminalProgramStatus;
+  alertKind?: string | null;
   lastExitCode?: number | null;
 }
 
@@ -247,6 +250,29 @@ export function summarizeAttention(
 // label the old code showed for every open PTY.
 function terminalStatusDisplay(session: SessionLike): { status: string; tone: string } {
   if (session.status === "exited") return { status: "exited", tone: "error" };
+  // Mobile tabs have no separate alert chip. A redraw or clear must not
+  // hide a question that is still awaiting a matching hook result.
+  if (session.alertKind === "question" && !["permission", "question", "auth"].includes(session.programStatus ?? "")) {
+    return { status: "Question", tone: "warning" };
+  }
+  switch (session.programStatus) {
+    case "idle":
+      return { status: "", tone: "idle" };
+    case "working":
+      return { status: "Working", tone: "running" };
+    case "permission":
+      return { status: "Permission", tone: "warning" };
+    case "question":
+      return { status: "Question", tone: "warning" };
+    case "auth":
+      return { status: "Sign in", tone: "warning" };
+    case "blocked":
+      return { status: "Blocked", tone: "warning" };
+    case "done":
+      return { status: "✓ Done", tone: "running" };
+    case "error":
+      return { status: "Error", tone: "error" };
+  }
   const activity = session.activity || "idle";
   if (activity === "running") return { status: "running", tone: "running" };
   if (activity === "done") {
@@ -421,15 +447,15 @@ function applyCompanionPrimaryProjection(
   const binding = resolveCompanionPrimaryBinding(workspaces, taskRunner, activeWorkspace.id);
   if (!binding) return ordered;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const signal = ((payload?.attention as any)?.sessions || {})[binding.sourceSessionId] as
-    { activity?: string; lastExitCode?: number | null } | undefined;
+  const signal = payload?.attention?.sessions?.[binding.sourceSessionId];
   const display = terminalStatusDisplay({
     sessionId: binding.sourceSessionId,
     panelId: binding.sourcePanelId,
     title: binding.sourcePanelTitle,
     status: "running",
     activity: signal?.activity,
+    programStatus: signal?.programStatus,
+    alertKind: signal?.alertKind,
     lastExitCode: signal?.lastExitCode,
   });
 
@@ -624,7 +650,14 @@ export function getWorkspaceTabs({
       )
       .map((session) => {
         const headlessJudge = getHeadlessJudgeTabMeta(activeWorkspace, payload, session.panelId);
-        const disp = terminalStatusDisplay(session);
+        const signal = payload?.attention?.sessions?.[session.sessionId];
+        const disp = terminalStatusDisplay({
+          ...session,
+          activity: signal?.activity ?? session.activity,
+          lastExitCode: signal ? signal.lastExitCode : session.lastExitCode,
+          programStatus: signal ? signal.programStatus : session.programStatus,
+          alertKind: signal?.alertKind,
+        });
         const launchedIsolated = payload?.attention?.isolation?.[session.sessionId];
         const panel = panelMap.get(session.panelId);
         let isolation: TabIsolation | undefined;

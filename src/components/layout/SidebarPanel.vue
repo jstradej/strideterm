@@ -397,6 +397,7 @@ import { useAppStore } from "../../stores/app.js";
 import { useGitUiStore } from "../../stores/git-ui.js";
 import { useAutomationsStore } from "../../stores/automations.js";
 import { useNotificationStore } from "../../stores/notifications.js";
+import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { useWorkspaceDragDrop } from "../../composables/useDragDrop.js";
 import { useContextMenu } from "../../composables/useContextMenu.js";
@@ -448,14 +449,6 @@ interface AttentionLike {
   count?: number;
   alerts?: Array<{ title?: string; kind?: string; exitCode?: number; at?: string }>;
   latestAt?: string;
-}
-
-interface SessionActivityLike {
-  workspaceId?: string;
-  panelId?: string;
-  activity?: string;
-  agentLike?: boolean;
-  hasUserInput?: boolean;
 }
 
 interface PrEntry {
@@ -514,6 +507,7 @@ const jiraRoutes = useJiraIssueLinkRoutes(
   computed(() => String(store.myActiveProfileId || "default")),
 );
 const notifications = useNotificationStore();
+const { pendingByWorkspace } = useNotificationInbox();
 const listRef = ref<HTMLElement | null>(null);
 const dragDrop = useWorkspaceDragDrop(listRef);
 const activatingWorkspaceId = ref<string | null>(null);
@@ -551,9 +545,22 @@ const workspaceCards = computed((): WorkspaceCardData[] => {
     // (present for every workspace on the remote slim core) rather than the full
     // per-workspace snapshot, which is fetched on demand only for mounted panes.
     getGitSnapshot: (id) => store.getGitSummary(id) as GitSnapshot | null | undefined,
-    getWorkspaceAttention: (id) => store.getWorkspaceAttentionForId(id) as AttentionLike | null | undefined,
+    getWorkspaceAttention: (id) => {
+      const activity = store.getWorkspaceAttentionForId(id) as AttentionLike | null;
+      const requests = pendingByWorkspace.value.get(id) ?? [];
+      const count = requests.length;
+      const source = requests[0]?.tabName;
+      return {
+        count,
+        latestAt: requests[0]?.latestAt,
+        lastActivityAt: activity?.latestAt,
+        tooltip: count
+          ? `${count} ${count === 1 ? "alert needs" : "alerts need"} your attention${source ? ` · ${source}` : ""}`
+          : "",
+      };
+    },
     taskRunnerSnapshot: (payload.taskRunner as Record<string, LiveTask>) || null,
-    sessionActivities: (payload.attention as { sessions?: Record<string, SessionActivityLike> })?.sessions || null,
+    sessionActivities: payload.attention?.sessions ?? null,
     getChecks: (workspace) => {
       const prKey = workspace.review?.prKey;
       if (!prKey) return null;
@@ -1252,6 +1259,7 @@ const workspaceStatusCues = computed((): Map<string, WorkspaceStatusCue> => {
       prStatus: card.prStatus == null ? null : String(card.prStatus),
       agentActivityState: card.agentActivityState == null ? null : String(card.agentActivityState),
       agentActivityLabel: card.agentActivityLabel === undefined ? undefined : String(card.agentActivityLabel),
+      programStatus: card.programStatus == null ? null : String(card.programStatus),
     });
     if (cue) cues.set(card.id, cue);
   }
@@ -1464,8 +1472,9 @@ async function onActivate(workspaceId: string, openChecks = false): Promise<void
     // the server round-trip.
     emit("activate", workspaceId);
     await notifications.runWithToast("Activate workspace failed", async () => {
+      if (!openChecks) return notifications.visitWorkspace(workspaceId, store.activateWorkspace);
       await store.activateWorkspace(workspaceId);
-      if (openChecks && store.myActiveWorkspaceId === workspaceId) {
+      if (store.myActiveWorkspaceId === workspaceId) {
         gitUiStore.reviewSwitchTab(workspaceId, "pipelines");
         await store.activateView(`review:${workspaceId}`);
       }

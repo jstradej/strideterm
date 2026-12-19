@@ -88,7 +88,7 @@ function noopRuntime(): MobileCommandRuntime & { calls: string[] } {
     }),
     clearAlertForSession: (sessionId) => {
       calls.push(`clearAlertForSession:${sessionId}`);
-      return null;
+      return true;
     },
   };
 }

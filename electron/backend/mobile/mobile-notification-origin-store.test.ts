@@ -10,7 +10,7 @@ import { createMobileNotificationOriginStore } from "./mobile-notification-origi
 import { MAX_COMMAND_TTL_MS } from "./mobile-schemas.js";
 
 function origin(workspaceId: string) {
-  return { profileId: "default", workspaceId, panelId: "panel", sessionId: `${workspaceId}:panel` };
+  return { profileId: "default", workspaceId, alertId: "alert-1", panelId: "panel", sessionId: `${workspaceId}:panel` };
 }
 
 describe("mobile notification origin store", () => {

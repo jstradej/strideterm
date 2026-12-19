@@ -171,24 +171,7 @@ export function matchesNestedCommandEntry(entry: unknown, markers: readonly stri
   );
 }
 
-/**
- * Builds the shared nested hook-entry shape used by Claude and Codex. The
- * hook/event name is passed as argv[2] so one notify.mjs script handles every
- * hook type.
- */
-export function buildNestedCommandEntry(notifyScriptPath: string, canonicalName: string) {
-  const normalized = notifyScriptPath.replace(/\\/g, "/");
-  return {
-    matcher: "",
-    hooks: [
-      {
-        type: "command",
-        command: `node "${normalized}" ${canonicalName}`,
-        timeout: 5,
-      },
-    ],
-  };
-}
+export { buildNestedCommandEntry } from "../shared/agent-hook-events.js";
 
 /** Path to the shared notify.mjs script, common to every provider. */
 export function getNotifyScriptPath(userDataPath: string): string {
@@ -206,6 +189,8 @@ export interface EntryShapeDescriptor {
   matchesEntry: EntryMatcher;
   /** Optional custom parser (e.g. Copilot's JSONC config). Defaults to JSON.parse. */
   parseConfig?: (raw: string) => Record<string, unknown>;
+  /** Legacy categories whose strIDEterm command handlers should be removed in this configure write. */
+  removeRegistrationKeys?: readonly string[];
 }
 
 export interface ConfigureResult {
@@ -239,6 +224,24 @@ export async function configureHookEntries(
   const config = readResult.data || {};
   if (!config.hooks || typeof config.hooks !== "object") config.hooks = {};
   const hooksMap = config.hooks as Record<string, unknown[]>;
+
+  // Migrate old registrations within the same atomic read/modify/write. Remove
+  // only our command handlers, keeping user handlers even when they share the
+  // same matcher group with an old strIDEterm handler.
+  for (const key of descriptor.removeRegistrationKeys || []) {
+    const groups = hooksMap[key];
+    if (!Array.isArray(groups)) continue;
+    const keptGroups = groups.flatMap((group) => {
+      const record = group as Record<string, unknown>;
+      if (!Array.isArray(record?.hooks)) return [group];
+      const keptHandlers = record.hooks.filter(
+        (handler) => !descriptor.matchesEntry({ ...record, hooks: [handler] }, descriptor.hookMarkers),
+      );
+      return keptHandlers.length ? [{ ...record, hooks: keptHandlers }] : [];
+    });
+    if (keptGroups.length) hooksMap[key] = keptGroups;
+    else delete hooksMap[key];
+  }
 
   const registered: string[] = [];
   for (const [registrationKey, canonicalName] of Object.entries(eventMap)) {

@@ -22,19 +22,25 @@ const STARTUP_GRACE_MS = 5_000;
 
 /**
  * GitLab check rows carry no `id` and use `success` / `failure` states. Derive a stable identity from the pipeline and
- * job ids and map the state onto the `succeeded` / `failed` vocabulary of the other providers. A superseded (retried)
- * attempt and a pipeline row whose jobs are listed are skipped so one run notifies once.
+ * job ids and map the state onto the `succeeded` / `failed` vocabulary of the other providers. Keep superseded
+ * attempts for reconciliation only. A retry gets a new job ID, so a failed predecessor would otherwise linger.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function normalizeGitLabChecks(items: any[]): any[] {
   const hasJobs = items.some((item) => item?.kind === "job");
   return items
-    .filter((item) => item && !item.retried && !(hasJobs && item.kind === "pipeline"))
+    .filter((item) => item && !(hasJobs && item.kind === "pipeline"))
     .map((item) => ({
       ...item,
       id: `${item.kind}:${item.pipelineId ?? ""}:${item.jobId ?? ""}:${item.name}`,
-      state: item.state === "success" ? "succeeded" : item.state === "failure" ? "failed" : item.state,
+      state: item.retried ? "superseded" : gitLabCheckState(item.state),
     }));
+}
+
+function gitLabCheckState(state: string): string {
+  if (state === "success") return "succeeded";
+  if (state === "failure") return "failed";
+  return state;
 }
 
 /** How each provider's check rows are read; a new provider id fails typecheck until it has an entry. */
@@ -140,7 +146,8 @@ export function usePipelineNotifications() {
       }
     }
 
-    for (const check of extractChecks(prs, provider)) {
+    const checks = extractChecks(prs, provider);
+    for (const check of checks) {
       if (deniedConnections.has(check.connectionId)) continue;
       const key = `${provider}:${check.prKey}:${check.checkId}`;
       const prev = seenStates.get(key)?.state;
@@ -178,8 +185,17 @@ export function usePipelineNotifications() {
       const icon = check.state === "succeeded" ? "✅" : "❌";
       const title = `${icon} ${check.checkName} — ${check.prTitle}`;
       const body = check.state === "succeeded" ? "Pipeline passed" : "Pipeline failed";
-
-      notifStore.add({
+      const meta = {
+        provider,
+        prKey: check.prKey,
+        connectionId: check.connectionId,
+        kind: "pipeline",
+        checkId: check.checkId,
+        checkName: check.checkName,
+        checkState: check.state,
+        profileId: eventProfileId,
+      };
+      const event = notifStore.add({
         title,
         body,
         kind: "review",
@@ -190,23 +206,76 @@ export function usePipelineNotifications() {
         tabName: "Pipelines",
         viewId: `pipeline:${check.prKey}:${check.checkId}`,
         category: "review",
-        meta: {
-          provider,
-          prKey: check.prKey,
-          connectionId: check.connectionId,
-          kind: "pipeline",
-          checkId: check.checkId,
-          checkName: check.checkName,
-          checkState: check.state,
-          profileId: eventProfileId,
-        },
+        meta,
       });
+      const interrupt = notifStore.shouldInterruptBackground(event.id);
+      if (!interrupt) continue;
 
+      notifStore.pushToast({
+        ...event,
+        category: "review",
+        viewId: `pipeline:${check.prKey}:${check.checkId}`,
+        meta,
+      });
       fireNotificationAlert(title, body, {
         tier: 2,
         urgency: check.state === "failed" ? "urgent" : "normal",
         sessionKey: `pipeline:${check.prKey}:${check.checkId}`,
+        sessionId: notifStore.notificationSessionIdForEvent(event.id),
       });
+    }
+
+    // A terminal failure remains actionable only while this same check is
+    // failed. Reconcile persisted threads against the current provider
+    // snapshot too, so reloads do not leave stale failures in Needs you.
+    for (const session of notifStore.sessions) {
+      const meta = session.meta;
+      if (
+        session.state !== "finished" ||
+        meta?.provider !== provider ||
+        meta?.kind !== "pipeline" ||
+        meta?.checkState !== "failed"
+      )
+        continue;
+      const profileId = String(meta.profileId || "");
+      if (profileId !== activeProfileId) continue;
+      if (meta.aggregateChecks === true) {
+        const detailedFailure = notifStore.sessions.some((candidate) => {
+          const candidateMeta = candidate.meta;
+          return (
+            candidate.state === "finished" &&
+            candidate.category === "review" &&
+            candidateMeta?.kind === "pipeline" &&
+            candidateMeta.aggregateChecks !== true &&
+            candidateMeta.checkState === "failed" &&
+            candidateMeta.provider === provider &&
+            candidateMeta.prKey === meta.prKey &&
+            candidateMeta.connectionId === meta.connectionId &&
+            candidateMeta.profileId === profileId
+          );
+        });
+        const currentChecks = checks.filter(
+          (check) =>
+            check.state !== "superseded" &&
+            check.prKey === meta.prKey &&
+            check.connectionId === String(meta.connectionId || "") &&
+            resolveEventProfileId(check, provider, appStore.payload) === profileId,
+        );
+        const recovered =
+          currentChecks.length > 0 &&
+          currentChecks.every((check) => check.state === "pending" || check.state === "succeeded");
+        if (detailedFailure || recovered) notifStore.setState(session.id, "resolved");
+        continue;
+      }
+      const current = checks.find(
+        (check) =>
+          check.prKey === meta.prKey &&
+          check.checkId === meta.checkId &&
+          check.connectionId === String(meta.connectionId || "") &&
+          resolveEventProfileId(check, provider, appStore.payload) === profileId,
+      );
+      if (current && ["pending", "succeeded", "superseded"].includes(current.state))
+        notifStore.setState(session.id, "resolved");
     }
   }
 
@@ -215,7 +284,7 @@ export function usePipelineNotifications() {
       // The connections that can be access-denied are watched too: an access-denied flip must re-run the check pass.
       [() => pullRequestsOf(provider), () => deniableConnectionsOf[provider]()],
       ([prs]) => processChecks(prs as Record<string, unknown>, provider),
-      { deep: false },
+      { deep: false, immediate: true },
     );
   }
 }

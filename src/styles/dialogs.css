@@ -489,6 +489,11 @@ button.workspace-chip--alert:hover {
   color: var(--success-fg);
 }
 
+.tab--warning small,
+.tab-strip-compact-picker__item-status--warning {
+  color: var(--warning, #fbbf24);
+}
+
 .tab--error small {
   color: var(--danger);
 }

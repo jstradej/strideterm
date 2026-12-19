@@ -95,6 +95,82 @@ describe("notification store — toast queue", () => {
     expect(store.toastQueue.at(-1)?.id).toBe("completed-19");
   });
 
+  it("skips a queued thread after a newer event replaces its request", () => {
+    const store = useNotificationStore();
+    const now = new Date().toISOString();
+    const question = store.addAlertEvent({
+      title: "Answer this",
+      kind: "question",
+      workspaceId: "ws-q",
+      viewId: "ws-q:panel",
+      category: "terminal",
+      meta: { profileId: "default" },
+      sourceAlertId: "alert-q",
+      occurredAt: now,
+    });
+    store.setLiveAlertIds(["alert-q"]);
+    store.pushToast({
+      ...question.event,
+      category: "terminal",
+      sourceAlertId: "alert-q",
+      meta: { profileId: "default" },
+    });
+    const queued = store.add({
+      title: "Task finished",
+      kind: "completed",
+      workspaceId: "ws-b",
+      viewId: "ws-b:panel",
+      category: "terminal",
+      meta: { profileId: "default" },
+    });
+    store.pushToast({ ...queued, category: "terminal", meta: { profileId: "default" } });
+    store.add({
+      title: "Waiting for input",
+      kind: "waiting",
+      workspaceId: "ws-b",
+      viewId: "ws-b:panel",
+      category: "terminal",
+      meta: { profileId: "default" },
+    });
+
+    store.dismissToast();
+    expect(store.latestToast).toBeNull();
+  });
+
+  it("removes a snoozed thread from the visible toast and the queue", () => {
+    const store = useNotificationStore();
+    const now = new Date().toISOString();
+    const q1 = store.addAlertEvent({
+      title: "Question one",
+      kind: "question",
+      workspaceId: "ws-1",
+      viewId: "ws-1:panel",
+      category: "terminal",
+      meta: { profileId: "default" },
+      sourceAlertId: "alert-1",
+      occurredAt: now,
+    });
+    const q2 = store.addAlertEvent({
+      title: "Question two",
+      kind: "question",
+      workspaceId: "ws-2",
+      viewId: "ws-2:panel",
+      category: "terminal",
+      meta: { profileId: "default" },
+      sourceAlertId: "alert-2",
+      occurredAt: now,
+    });
+    store.setLiveAlertIds(["alert-1", "alert-2"]);
+    store.pushToast({ ...q1.event, category: "terminal", sourceAlertId: "alert-1", meta: { profileId: "default" } });
+    store.pushToast({ ...q2.event, category: "terminal", sourceAlertId: "alert-2", meta: { profileId: "default" } });
+    const q2Session = store.sessions.find((session) => session.events.some((event) => event.id === q2.event.id))!;
+
+    store.snooze(q2Session.id);
+    expect(store.toastQueue).toHaveLength(0);
+    store.snooze(store.sessions.find((session) => session.events.some((event) => event.id === q1.event.id))!.id);
+    expect(store.latestToast).toBeNull();
+  });
+
   it("showError uses persistent error feedback without displacing a blocked question", () => {
     const store = useNotificationStore();
     store.pushToast(toast("question-a", "question"));

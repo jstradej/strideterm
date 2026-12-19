@@ -79,6 +79,7 @@ export interface WorkspaceStatusSource {
   prStatus?: string | null;
   agentActivityState?: string | null;
   agentActivityLabel?: string;
+  programStatus?: string | null;
 }
 
 /**
@@ -93,7 +94,7 @@ export interface WorkspaceStatusSource {
  */
 export function resolveWorkspaceStatusCue(source: WorkspaceStatusSource | null | undefined): WorkspaceStatusCue | null {
   if (!source) return null;
-  const { kind, taskState, automationState, prStatus, agentActivityState, agentActivityLabel } = source;
+  const { kind, taskState, automationState, prStatus, agentActivityState, agentActivityLabel, programStatus } = source;
   if (kind === "automation") {
     if (automationState === "running" || automationState === "starting")
       return { state: "running", label: "Running", heartbeat: true };
@@ -133,6 +134,24 @@ export function resolveWorkspaceStatusCue(source: WorkspaceStatusSource | null |
       return { state: "completed", label: "Completed", heartbeat: false };
     }
   }
+
+  // OSC program status is authoritative over shell/agent activity, while task
+  // lifecycle above remains authoritative for task workspaces.
+  if (programStatus === "working") return { state: "running", label: "Program is working", heartbeat: true };
+  if (["permission", "question", "auth", "blocked"].includes(programStatus || "")) {
+    const label =
+      programStatus === "permission"
+        ? "Permission needed"
+        : programStatus === "question"
+          ? "Question"
+          : programStatus === "auth"
+            ? "Sign in required"
+            : "Blocked";
+    return { state: "paused", label, heartbeat: false };
+  }
+  if (programStatus === "done" && agentActivityState !== "running")
+    return { state: "completed", label: "Program finished", heartbeat: false };
+  if (programStatus === "error") return { state: "failed", label: "Program error", heartbeat: false };
 
   if (agentActivityState === "running") {
     return { state: "running", label: agentActivityLabel || "Agent is working", heartbeat: true };

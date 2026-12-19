@@ -1,3 +1,7 @@
+export function isCodexApproval(message: string): boolean {
+  return /^(?:Approval requested(?:: | by )|Codex wants to edit ).+/s.test(message);
+}
+
 export class CodexTerminalNotifications {
   private pending = "";
   private lastMessage = "";
@@ -20,9 +24,8 @@ export class CodexTerminalNotifications {
         const message = this.pending.slice(4, -end).trim();
         this.pending = "";
         if (
-          /^(?:Plan mode prompt: .+|Approval requested(?:: | by ).+|Codex wants to edit .+|Question requested|\d+ questions requested)$/s.test(
-            message,
-          ) &&
+          (isCodexApproval(message) ||
+            /^(?:Plan mode prompt: .+|Question requested|\d+ questions requested)$/s.test(message)) &&
           !/[\u0000-\u001f\u007f]/.test(message) &&
           (message !== this.lastMessage || now - this.lastAt >= 3_000)
         ) {

@@ -1,5 +1,6 @@
-import type { AppState, WorkspaceState, PanelState } from "../shared/types/state.js";
+import type { AttentionState, AppState, WorkspaceState, PanelState } from "../shared/types/state.js";
 import type { Logger } from "./logger.js";
+import { isInputBlockingKind, isPassiveTerminalWait } from "../shared/attention-kinds.js";
 import { isProviderInboxKind } from "../shared/review-providers.js";
 
 // Type returned by createSessionSignal in runtime-utils.ts
@@ -43,6 +44,7 @@ interface AttentionContext {
   // Per-viewer visible sets keyed by windowId / remote viewer id. See
   // createAttentionContext for why a single global set was insufficient.
   visibleByViewer: Map<string, Set<string>>;
+  focusedByViewer: Map<string, Set<string>>;
 }
 
 interface SessionsManager {
@@ -140,7 +142,7 @@ export function createRuntimeAttentionManager({
   }
 
   function getAttentionSnapshot() {
-    const sessionsSnapshot: Record<string, unknown> = {};
+    const sessionsSnapshot: AttentionState["sessions"] = {};
     for (const [sessionId, signal] of sessionSignals) {
       const descriptor = parseSessionId(sessionId);
       if (!descriptor) continue;
@@ -159,6 +161,7 @@ export function createRuntimeAttentionManager({
         lastActivity: lastActivityMs ? new Date(lastActivityMs).toISOString() : "",
         alertKind: panelAlert?.kind ?? null,
         alertedAt: panelAlert?.at ?? null,
+        ...(signal.programStatus && { programStatus: signal.programStatus }),
         activity: signal.activity || "idle",
         // Epoch ms, 0 when not running — same numeric shape as
         // lastCommandFinishedAt below. Runtime-only, never persisted.
@@ -207,6 +210,7 @@ export function createRuntimeAttentionManager({
   function deleteSessionSignal(sessionId: string): void {
     const signal = sessionSignals.get(sessionId);
     cancelPromptTimer(signal);
+    signal?.programStatusStream?.dispose();
     sessionSignals.delete(sessionId);
     adaptiveForget(sessionId);
   }
@@ -223,13 +227,27 @@ export function createRuntimeAttentionManager({
     tier = 1,
     urgency = "normal",
     jiraIssueRef,
-  }: AddProjectAlertOptions): void {
+  }: AddProjectAlertOptions): string | null {
     const current = projectAlerts.get(projectId) || {
       count: 0,
       latestAt: null,
       alerts: [],
     };
-    const nextAlerts = [
+    const currentPanelAlert = current.alerts.find((alert) => alert.panelId === panelId);
+    if (
+      isPassiveTerminalWait({ kind, detail, tier }) &&
+      currentPanelAlert &&
+      !isPassiveTerminalWait(currentPanelAlert)
+    ) {
+      log.debug("passive terminal wait did not replace a stronger alert", {
+        projectId,
+        panelId,
+        incomingDetail: detail,
+        currentDetail: currentPanelAlert.detail,
+      });
+      return null;
+    }
+    const updated = [
       {
         alertId: newAlertId(),
         projectId,
@@ -246,7 +264,14 @@ export function createRuntimeAttentionManager({
         at: new Date().toISOString(),
       },
       ...current.alerts.filter((alert) => alert.panelId !== panelId),
-    ].slice(0, APP_CONFIG.runtime.projectAlertLimit);
+    ];
+    // Keep newest-first ordering for the snapshot and latestAt. All pending
+    // decisions survive the cap. Even a full inbox needs a slot for a new result.
+    const blocking = new Set(
+      updated.filter((alert) => isInputBlockingKind(alert.kind) && !isPassiveTerminalWait(alert)),
+    );
+    let historySlots = Math.max(1, APP_CONFIG.runtime.projectAlertLimit - blocking.size);
+    const nextAlerts = updated.filter((alert) => blocking.has(alert) || historySlots-- > 0);
 
     projectAlerts.set(projectId, {
       count: nextAlerts.length,
@@ -265,6 +290,7 @@ export function createRuntimeAttentionManager({
       detail,
       exitCode,
     });
+    return updated[0].alertId;
   }
 
   function clearProjectAlerts(projectId: string, panelId: string | null = null): void {
@@ -289,18 +315,20 @@ export function createRuntimeAttentionManager({
     projectAlerts.set(projectId, {
       ...current,
       count: nextAlerts.length,
+      latestAt: nextAlerts[0].at,
       alerts: nextAlerts,
     });
   }
 
-  function clearAlertSession(sessionId: string): boolean {
+  function clearAlertSession(sessionId: string, expectedAlertId?: string): boolean {
     const descriptor = parseSessionId(sessionId);
     if (!descriptor) {
       return false;
     }
 
     const current = projectAlerts.get(descriptor.workspaceId);
-    if (!current?.alerts?.some((alert) => alert.panelId === descriptor.panelId)) {
+    const alert = current?.alerts?.find((item) => item.panelId === descriptor.panelId);
+    if (!alert || (expectedAlertId !== undefined && alert.alertId !== expectedAlertId)) {
       return false;
     }
 
@@ -342,12 +370,12 @@ export function createRuntimeAttentionManager({
     message = "",
     exitCode = null,
     jiraIssueRef,
-  }: RaiseAlertOptions): boolean {
+  }: RaiseAlertOptions): string | null {
     const signal = sessionSignals.get(sessionId);
 
     if (kind === "waiting" && urgency !== "urgent" && signal?.waitingRaised) {
       log.trace("raiseAlert skipped: waiting already raised", { sessionId, detail });
-      return false;
+      return null;
     }
 
     // Belt-and-suspenders: even if some upstream path forgets to ask the
@@ -377,11 +405,25 @@ export function createRuntimeAttentionManager({
             taskState,
             panelRole: isWorker ? "worker" : "judge",
           });
-          return false;
+          return null;
         }
       }
     }
 
+    const alertId = addProjectAlert({
+      projectId,
+      panelId,
+      sessionId,
+      title,
+      kind,
+      tier,
+      urgency,
+      detail,
+      message,
+      exitCode,
+      jiraIssueRef,
+    });
+    if (!alertId) return null;
     log.info("ALERT raised", { sessionId, projectId, panelId, title, kind, tier, urgency, detail, message, exitCode });
     if (getNotificationConfig().debug) {
       log.info("[notif-debug] alert-raised", {
@@ -398,19 +440,6 @@ export function createRuntimeAttentionManager({
       });
     }
     metricsRecordAlert({ tier, kind, urgency, commandClass: signal?.commandClass || "" });
-    addProjectAlert({
-      projectId,
-      panelId,
-      sessionId,
-      title,
-      kind,
-      tier,
-      urgency,
-      detail,
-      message,
-      exitCode,
-      jiraIssueRef,
-    });
     if (signal) {
       // `question` arms the same dedupe latch as `waiting`: once the agent has
       // asked something, an `idle_prompt` a minute later must not overwrite the
@@ -420,11 +449,14 @@ export function createRuntimeAttentionManager({
       }
       signal.busy = false;
       signal.lastAlertAt = Date.now();
+      signal.decisionSettled = false;
+      signal.permissionPrompt = undefined;
+      signal.elicitation = undefined;
       signal.everAlerted = true;
       signal.outputBursts = 0;
     }
     broadcastState();
-    return true;
+    return alertId;
   }
 
   function raiseWaitingAlert({
@@ -442,7 +474,7 @@ export function createRuntimeAttentionManager({
     detail?: string;
     urgency?: string;
   }): boolean {
-    return raiseAlert({
+    return !!raiseAlert({
       sessionId,
       projectId,
       panelId,
@@ -598,7 +630,11 @@ export function createRuntimeAttentionManager({
   // Record one viewer's currently-visible sessions. The effective visible set
   // is the UNION across all viewers, so a panel visible in ANY viewer counts
   // as visible — two concurrent viewers no longer overwrite each other.
-  function updateVisibleSessions(nextIds: string[], viewerKey: string = DEFAULT_VIEWER_KEY): void {
+  function updateVisibleSessions(
+    nextIds: string[],
+    viewerKey: string = DEFAULT_VIEWER_KEY,
+    viewerFocused = true,
+  ): void {
     const next = new Set(nextIds);
     if (next.size === 0) {
       // Viewer is showing no tracked sessions (e.g. an Azure/GitHub review
@@ -608,12 +644,15 @@ export function createRuntimeAttentionManager({
     } else {
       attentionContext.visibleByViewer.set(viewerKey, next);
     }
+    if (viewerFocused && next.size > 0) attentionContext.focusedByViewer.set(viewerKey, next);
+    else attentionContext.focusedByViewer.delete(viewerKey);
     // An identified viewer reporting its real visibility supersedes the
     // viewer-less activation primer — drop it so a legacy/internal
     // activateWorkspace() with no windowId can't keep its workspace's panels
     // counted visible after a real viewer has reported otherwise.
     if (viewerKey !== DEFAULT_VIEWER_KEY) {
       attentionContext.visibleByViewer.delete(DEFAULT_VIEWER_KEY);
+      attentionContext.focusedByViewer.delete(DEFAULT_VIEWER_KEY);
     }
     log.trace("updateVisibleSessions", {
       viewerKey,
@@ -628,8 +667,9 @@ export function createRuntimeAttentionManager({
   // Remove its contribution so its sessions stop counting as visible — without
   // this a disconnected client would suppress alerts on its panels forever.
   function dropViewerVisibility(viewerKey: string): void {
-    if (!attentionContext.visibleByViewer.has(viewerKey)) return;
+    if (!attentionContext.visibleByViewer.has(viewerKey) && !attentionContext.focusedByViewer.has(viewerKey)) return;
     attentionContext.visibleByViewer.delete(viewerKey);
+    attentionContext.focusedByViewer.delete(viewerKey);
     log.trace("dropViewerVisibility", { viewerKey, viewers: attentionContext.visibleByViewer.size });
     recomputeVisibleUnion();
   }
@@ -641,7 +681,10 @@ export function createRuntimeAttentionManager({
   }
 
   function isSessionCurrentlyVisible(sessionId: string): boolean {
-    return attentionContext.visibleSessionIds.has(sessionId);
+    for (const ids of attentionContext.focusedByViewer.values()) {
+      if (ids.has(sessionId)) return true;
+    }
+    return false;
   }
 
   function markSessionPromptInjected(sessionId: string): void {

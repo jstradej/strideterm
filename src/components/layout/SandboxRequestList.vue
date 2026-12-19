@@ -15,7 +15,10 @@
         }}</small>
       </p>
       <template v-if="record.outcome === 'pending'">
-        <p class="sandbox-request__hint">Waiting for your answer — it is refused if you do not give one.</p>
+        <p v-if="record.deadlines.size" class="sandbox-request__hint">
+          Answer by {{ deadlineLabel(record) }} or the connection will be refused.
+        </p>
+        <p v-else class="sandbox-request__hint">Waiting for your answer — it is refused if you do not give one.</p>
         <div class="notification-item__quick-actions">
           <button
             type="button"
@@ -111,6 +114,10 @@ const rows = computed(() =>
 
 function split(record: SandboxRequestRecord): { prefix: string; domain: string } {
   return splitRegistrableDomain(record.host);
+}
+
+function deadlineLabel(record: SandboxRequestRecord): string {
+  return new Date(Math.min(...record.deadlines.values())).toLocaleTimeString();
 }
 </script>
 

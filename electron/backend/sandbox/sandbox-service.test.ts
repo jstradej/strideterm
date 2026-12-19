@@ -933,6 +933,7 @@ describe("SandboxService", () => {
       ask("r-1", "Example.org");
       service.pollDenials();
       expect(denied).toHaveLength(1);
+      expect(denied[0]?.deadlineAt).toBe(denied[0]!.at + 1000);
       expect(denied[0]).toMatchObject({
         id: "r-1",
         host: "example.org",

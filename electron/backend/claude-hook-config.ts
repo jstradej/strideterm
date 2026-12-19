@@ -14,6 +14,8 @@ import {
   detectHookEntriesStatus,
 } from "./hook-config-engine.js";
 import { SHARD_LEASE_TTL_MS } from "./notify-url-registry.js";
+import { STOP_FAILURE_MESSAGES } from "./notifications/classifier.js";
+import { CLAUDE_HOOK_EVENTS } from "../shared/agent-hook-events.js";
 
 const log = getLogger("claude-hook");
 
@@ -23,14 +25,15 @@ const log = getLogger("claude-hook");
  * Provides configure/remove/detect operations that safely merge with
  * existing user settings without overwriting other hooks or config.
  *
- * Registers six hook types against the same notify.mjs script:
- * - Notification   — idle_prompt / permission_prompt / elicitation / auth
- * - Stop           — end of each assistant turn
- * - SubagentStop   — sub-agent completion
+ * Registers these hook types against the same notify.mjs script:
+ * - SessionStart / Notification — provider session and notification events
+ * - TaskCreated / TaskCompleted / TeammateIdle — quiet team activity
+ * - PermissionDenied / PostToolBatch — correlated tool outcomes
+ * - Stop / StopFailure / Interrupt / SessionEnd — turn and session lifecycle
+ * - ElicitationResult — elicitation lifecycle
+ * - SubagentStart / SubagentStop — sub-agent lifecycle
  * - UserPromptSubmit — user submitted a new prompt (resets idle state)
- * - PreToolUse     — a subagent was launched (matcher-scoped to the Agent/Task
- *                    tool) so the tab/dot can show "running" while background
- *                    agents work after the turn's Stop
+ * - PostToolUse / PostToolUseFailure — retire an answered permission prompt
  * - PermissionRequest — Claude is about to ask for permission. The only hook
  *                    whose RESPONSE matters: strIDEterm may answer `allow`
  *                    (Settings → Agent hooks → Auto-approve permission prompts, off by
@@ -42,21 +45,7 @@ const log = getLogger("claude-hook");
  */
 
 // Hook types to register. Order matters only for log readability.
-export const HOOKS_TO_REGISTER = [
-  "Notification",
-  "Stop",
-  "SubagentStop",
-  "UserPromptSubmit",
-  "PreToolUse",
-  // PermissionRequest fires when Claude is about to ask for permission. The
-  // matcher stays EMPTY on purpose: which tools may be auto-approved is
-  // strIDEterm's decision (settings + never-list + session state), not
-  // something to hard-code into the user's ~/.claude/settings.json where it
-  // would then be invisible and unchangeable from the UI. With auto-approve
-  // off — the default — the hook only supplies the tool name and arguments
-  // that make the "question" alert say what is being approved.
-  "PermissionRequest",
-];
+export const HOOKS_TO_REGISTER = [...CLAUDE_HOOK_EVENTS];
 // Registration key === canonical hook name for Claude (no aliasing needed).
 const CLAUDE_EVENT_MAP: Record<string, string> = Object.fromEntries(HOOKS_TO_REGISTER.map((h) => [h, h]));
 
@@ -306,6 +295,11 @@ function compactToolInput(input) {
   }
   return out;
 }
+function toolFingerprint(toolName, toolInput, commandOnly = false) {
+  const command = toolInput?.command;
+  const input = JSON.stringify(commandOnly ? (typeof command === "string" ? { command } : null) : compactToolInput(toolInput) ?? null);
+  return crypto.createHash("sha256").update(JSON.stringify([toolName, input])).digest("hex").slice(0, 32);
+}
 
 let body = "";
 process.stdin.setEncoding("utf8");
@@ -351,6 +345,86 @@ process.stdin.on("end", () => {
   // our stdout to decide whether to show the permission dialog. Every other
   // hook keeps discarding the body.
   const wantsDecision = parsed.hook === "PermissionRequest";
+  const notificationType = typeof parsed.notification_type === "string" ? parsed.notification_type : "";
+  if (
+    parsed.hook === "Notification" &&
+    notificationType.toLowerCase() !== "agent_needs_input" &&
+    /^(elicitation_(response|complete)|rate_limit|quota|agent|auth)(_|$)/i.test(notificationType)
+  ) {
+    const safeKeys = ["session_id", "turn_id", "prompt_id", "notification_type", "elicitation_id", "agent_id", "request_id"];
+    parsed = Object.assign({ hook: "Notification" }, Object.fromEntries(safeKeys.flatMap((key) =>
+      typeof parsed[key] === "string" ? [[key, parsed[key]]] : [],
+    )));
+  }
+  // Claude's newer lifecycle events carry compact, explicit allowlists. Never
+  // forward transcripts, assistant text, paths, or arbitrary event payloads.
+  if (parsed.hook === "SessionStart") {
+    const sources = new Set(["startup", "resume", "clear", "compact", "fork"]);
+    parsed = {
+      hook: parsed.hook,
+      ...Object.fromEntries(["session_id", "agent_id"].flatMap((key) =>
+        typeof parsed[key] === "string" ? [[key, parsed[key]]] : [],
+      )),
+      ...(sources.has(parsed.source) ? { source: parsed.source } : {}),
+    };
+  }
+  const lifecycleFields = {
+    Interrupt: ["source", "reason"],
+    StopFailure: ["error"],
+    ElicitationResult: ["action", "mode", "elicitation_id", "agent_id"],
+    SessionEnd: ["reason"],
+    SubagentStart: ["agent_id", "agent_type"],
+    SubagentStop: ["agent_id", "agent_type"],
+    TaskCreated: ["task_id", "agent_id"],
+    TaskCompleted: ["task_id", "agent_id"],
+    TeammateIdle: ["agent_id"],
+  };
+  if (Object.prototype.hasOwnProperty.call(lifecycleFields, parsed.hook)) {
+    const keep = ["session_id", "turn_id", "prompt_id", ...lifecycleFields[parsed.hook]];
+    parsed = Object.assign({ hook: parsed.hook }, Object.fromEntries(keep.flatMap((key) =>
+      typeof parsed[key] === "string" ? [[key, parsed[key]]] : [],
+    )));
+  }
+  if (parsed.hook === "StopFailure") {
+    const knownErrors = new Set(${JSON.stringify(Object.keys(STOP_FAILURE_MESSAGES))});
+    if (!knownErrors.has(parsed.error)) parsed.error = "unknown";
+  }
+  if (parsed.hook === "PostToolBatch") {
+    const calls = Array.isArray(parsed.tool_calls) ? parsed.tool_calls.slice(0, 100) : [];
+    parsed = {
+      hook: parsed.hook,
+      ...Object.fromEntries(["session_id", "turn_id", "prompt_id", "agent_id"].flatMap((key) =>
+        typeof parsed[key] === "string" ? [[key, parsed[key]]] : [],
+      )),
+      strideterm_batch_fingerprints: calls.map((call) =>
+        toolFingerprint(typeof call?.tool_name === "string" ? call.tool_name : "", call?.tool_input)),
+    };
+  }
+  if (["PreModelRequest", "PostModelRequest"].includes(parsed.hook)) {
+    const statuses = new Set(["completed", "failed", "cancelled"]);
+    parsed = {
+      hook: parsed.hook,
+      ...Object.fromEntries(["session_id", "turn_id", "agent_id"].flatMap((key) =>
+        typeof parsed[key] === "string" ? [[key, parsed[key]]] : [],
+      )),
+      ...(statuses.has(parsed.status) ? { status: parsed.status } : {}),
+    };
+  }
+  // Approval and post-use share a digest. Codex adds tool_use_id only on
+  // post-use, and can add a description only on approval. Neither is identity.
+  if (["CodexPermissionRequest", "PostToolUse", "PostToolUseFailure", "PermissionDenied"].includes(parsed.hook)) {
+    const toolName = typeof parsed.tool_name === "string" ? parsed.tool_name : "";
+    const codex = parsed.hook === "CodexPermissionRequest" || Boolean(parsed.turn_id);
+    const commandOnly = codex && (toolName === "Bash" || toolName === "apply_patch");
+    parsed = {
+      hook: parsed.hook,
+      tool_name: toolName,
+      strideterm_tool_fingerprint: toolFingerprint(toolName, parsed.tool_input, commandOnly),
+      ...Object.fromEntries(["session_id", "turn_id", "prompt_id", "agent_id"].flatMap((key) =>
+        typeof parsed[key] === "string" ? [[key, parsed[key]]] : [],
+      )),
+    };
+  }
   if (wantsDecision) {
     parsed.tool_input = compactToolInput(parsed.tool_input);
     parsed.strideterm_session_token = ownershipToken;
@@ -540,18 +614,6 @@ function getClaudeSettingsPath(): string {
   return path.join(os.homedir(), ".claude", "settings.json");
 }
 
-// PreToolUse fires on EVERY tool call, so it must be matcher-scoped to the
-// subagent-launching tool — otherwise every Read/Edit/Bash would spawn notify.mjs
-// and POST. The tool is "Agent" in current Claude Code and "Task" in older
-// builds; "Agent|Task" is an exact-match list (Claude treats a matcher of only
-// [A-Za-z0-9_|-] as exact strings, not a regex). Every other hook keeps the
-// shared empty-matcher entry (fires unconditionally).
-function buildClaudeHookEntry(notifyScriptPath: string, canonicalName: string) {
-  const entry = buildNestedCommandEntry(notifyScriptPath, canonicalName) as { matcher: string; hooks: unknown[] };
-  if (canonicalName === "PreToolUse") entry.matcher = "Agent|Task";
-  return entry;
-}
-
 /**
  * Ensures the notify.mjs hook script exists at ~/.strideterm/hooks/notify.mjs.
  * Overwrites on every startup to keep it up to date.
@@ -584,7 +646,7 @@ export function findExistingHook(settings: Record<string, unknown>, hookName = "
 /**
  * Configure the Claude Code notification hooks.
  *
- * Registers four hook types (HOOKS_TO_REGISTER) pointing at the same
+ * Registers the hook types in HOOKS_TO_REGISTER pointing at the same
  * notify.mjs script, each invoked with its hook name as argv[2].
  *
  * - Creates ~/.claude/settings.json if it doesn't exist
@@ -613,8 +675,9 @@ export async function configureClaudeHook(userDataPath: string): Promise<{
   const settingsPath = getClaudeSettingsPath();
   const result = await configureHookEntries(settingsPath, CLAUDE_EVENT_MAP, scriptResult.path, {
     hookMarkers: HOOK_MARKERS,
-    buildEntry: buildClaudeHookEntry,
+    buildEntry: buildNestedCommandEntry,
     matchesEntry: matchesNestedCommandEntry,
+    removeRegistrationKeys: ["PreToolUse"],
     readFailedDetail: "settings-read-failed",
     writeFailedDetail: "settings-write-failed",
   });
@@ -641,7 +704,7 @@ export async function configureClaudeHook(userDataPath: string): Promise<{
  */
 export async function removeClaudeHook() {
   const settingsPath = getClaudeSettingsPath();
-  const result = await removeHookEntries(settingsPath, HOOKS_TO_REGISTER, {
+  const result = await removeHookEntries(settingsPath, [...HOOKS_TO_REGISTER, "PreToolUse"], {
     hookMarkers: HOOK_MARKERS,
     matchesEntry: matchesNestedCommandEntry,
   });

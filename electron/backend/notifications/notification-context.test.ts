@@ -97,6 +97,12 @@ describe("mobile notification content", () => {
     expect(content).toEqual({ lead: "Agent finished" });
   });
 
+  test("quota stale notifications explain Enter is required to resume", () => {
+    expect(
+      buildMobileNotificationContent({ kind: "question", detail: "hook:Notification:quota_auto_resume_stale" }).lead,
+    ).toContain("Press Enter");
+  });
+
   test("a waiting event with a message sends the question as the prompt", () => {
     const content = buildMobileNotificationContent({
       kind: "question",

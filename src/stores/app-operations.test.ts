@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
 import { ref, shallowRef, computed } from "vue";
+import { isMobileViewport } from "../composables/useIsNarrow.js";
 import { createWorkspaceActions } from "./app-workspace-actions.js";
-import { useNotificationStore } from "./notifications.js";
+import { needsNotificationAttention, useNotificationStore } from "./notifications.js";
 import type { OperationFinished } from "../../electron/shared/operation-events.js";
 
 interface AnyApi {
@@ -57,6 +58,22 @@ describe("operation:finished reporting", () => {
     setActivePinia(createPinia());
     window.localStorage.clear();
   });
+  it("restores past operations silently on phones but shows live failures", () => {
+    const previous = isMobileViewport.value;
+    isMobileViewport.value = true;
+    try {
+      const { actions } = makeActions();
+      const notifications = useNotificationStore();
+      actions.reportOperationRuns([started]);
+      expect(notifications.sessions).toHaveLength(1);
+      expect(notifications.latestToast).toBeNull();
+      actions.reportOperationFinished(failed);
+      expect(notifications.latestToast?.kind).toBe("error");
+    } finally {
+      isMobileViewport.value = previous;
+    }
+  });
+
   it("reports automation worktree creation as a navigable operation", () => {
     const { actions } = makeActions();
     actions.reportOperationFinished({
@@ -134,6 +151,43 @@ describe("operation:finished reporting", () => {
     makeActions().actions.reportAutomationRuns([{ ...run, finishedAt: "2026-10-17T10:00:00.000Z" }]);
     expect(useNotificationStore().sessions).toHaveLength(0);
   });
+  it("keeps scheduled completion quiet and lets the newest replayed outcome own attention", () => {
+    const { actions } = makeActions();
+    const olderFailure = {
+      workspaceId: "ws-task",
+      profileId: "profile-a",
+      runId: "79a7cd7a-1e1b-4d80-9572-9dd68cf50ba4",
+      state: "failed" as const,
+      reason: "missing token",
+      finishedAt: "2026-10-17T10:00:00.000Z",
+    };
+    const newerSuccess = {
+      ...olderFailure,
+      runId: "c52ef4b4-62a9-4c62-9e90-d5abc7d300ec",
+      state: "succeeded" as const,
+      reason: undefined,
+      finishedAt: "2026-10-17T11:00:00.000Z",
+    };
+    actions.reportAutomationRuns([newerSuccess, olderFailure]);
+    const notifications = useNotificationStore();
+    const session = notifications.sessions[0];
+    expect(session.meta?.automationFailure).toBe(false);
+    expect(session.events[0].title).toBe("Automation completed");
+    expect(notifications.latestToast).toBeNull();
+  });
+  it("keeps a live scheduled success in history without interrupting", () => {
+    const { actions } = makeActions();
+    actions.reportAutomationRun({
+      workspaceId: "ws-task",
+      profileId: "profile-a",
+      runId: "ac7e38de-45dd-4482-b186-b437708f1ed2",
+      state: "succeeded",
+      resultExcerpt: "Completed the scheduled work.",
+    });
+    const notifications = useNotificationStore();
+    expect(notifications.sessions[0].events[0].title).toBe("Automation completed");
+    expect(notifications.latestToast).toBeNull();
+  });
   it("reports an automatic disable alongside its failed run", () => {
     const { actions } = makeActions();
     const run = {
@@ -146,8 +200,60 @@ describe("operation:finished reporting", () => {
     actions.reportAutomationRun(run);
     actions.reportAutomationRun(run);
     const events = useNotificationStore().sessions.flatMap((session) => session.events);
-    expect(events.map((event) => event.title)).toContain("Automation disabled");
-    expect(events).toHaveLength(2);
+    expect(events.map((event) => event.title)).toContain("Automation disabled after failures");
+    expect(needsNotificationAttention(useNotificationStore().sessions[0])).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(useNotificationStore().sessions[0].meta?.automationFailure).toBe(true);
+  });
+  it("clears the automation reminder when the owner re-enables it", () => {
+    const { actions } = makeActions();
+    actions.reportAutomationAgentChanges([
+      {
+        changeId: "d312a102-e7bb-4898-9c54-9aa9c3e26858",
+        workspaceId: "ws-task",
+        profileId: "profile-a",
+        workspaceName: "Daily",
+        action: "disabled",
+        source: "system",
+        summary: "Disabled after repeated failures",
+        at: "2026-10-17T10:00:00.000Z",
+      },
+    ]);
+    const notifications = useNotificationStore();
+    expect(notifications.sessions[0].meta?.automationFailure).toBe(true);
+    actions.reportAutomationAgentChanges([
+      {
+        changeId: "49f95d88-ad67-4240-8d85-67cdf3f5e1b4",
+        workspaceId: "ws-task",
+        profileId: "profile-a",
+        workspaceName: "Daily",
+        action: "enabled",
+        summary: "Enabled by owner",
+        at: "2026-10-17T11:00:00.000Z",
+      },
+    ]);
+    expect(notifications.sessions[0].meta?.automationFailure).toBe(false);
+  });
+  it("keeps replayed system disablement actionable without interrupting on reconnect", () => {
+    const { actions } = makeActions();
+    actions.reportAutomationAgentChanges(
+      [
+        {
+          changeId: "d312a102-e7bb-4898-9c54-9aa9c3e26858",
+          workspaceId: "ws-task",
+          profileId: "profile-a",
+          workspaceName: "Daily",
+          action: "disabled",
+          source: "system",
+          summary: "Disabled after repeated failures",
+          at: "2026-10-17T10:00:00.000Z",
+        },
+      ],
+      { late: true },
+    );
+    const notifications = useNotificationStore();
+    expect(notifications.sessions[0].meta?.automationFailure).toBe(true);
+    expect(notifications.latestToast).toBeNull();
   });
 
   it("reports a live task.provision success once, naming the trust dialog panels", () => {

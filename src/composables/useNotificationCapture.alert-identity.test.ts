@@ -152,7 +152,7 @@ describe("useNotificationCapture — one backend alert is exactly one event", ()
     expect(notifStore.sessions[0].latestAt).toBe("2026-08-29T19:17:57.907Z");
   });
 
-  it("survives repeated workspace activations without appending a second event", async () => {
+  it("keeps passive completion history quiet across repeated workspace activations", async () => {
     const { appStore, notifStore } = primedCapture();
     const alert = bucket({ alertId: "alert-1" });
 
@@ -168,7 +168,7 @@ describe("useNotificationCapture — one backend alert is exactly one event", ()
 
     expect(notifStore.sessions).toHaveLength(1);
     expect(notifStore.sessions[0].events).toHaveLength(1);
-    expect(vi.mocked(fireNotificationAlert)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fireNotificationAlert)).not.toHaveBeenCalled();
   });
 
   it("an alert that vanishes and returns with the same id is silent", async () => {

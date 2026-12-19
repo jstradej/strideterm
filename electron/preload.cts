@@ -75,6 +75,15 @@ contextBridge.exposeInMainWorld("strideterm", {
   openTerminalPath: (request) => ipcRenderer.invoke("terminal:open-path", request),
   pasteClipboardImageForTerminal: () => ipcRenderer.invoke("clipboard:paste-image"),
   showSystemNotification: (payload) => ipcRenderer.invoke("notification:show-system", payload),
+  onNotificationOpenSession: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, sessionId: unknown, sourceId: unknown) => {
+      if (typeof sessionId === "string" && sessionId.length <= 1000) {
+        handler(sessionId, typeof sourceId === "string" && sourceId.length <= 1000 ? sourceId : undefined);
+      }
+    };
+    ipcRenderer.on("notification:open-session", listener);
+    return () => ipcRenderer.removeListener("notification:open-session", listener);
+  },
   checkForUpdates: () => ipcRenderer.invoke("app:check-for-updates"),
   getAppUpdateStatus: () => ipcRenderer.invoke("app:update-status"),
   downloadAppUpdate: () => ipcRenderer.invoke("app:download-update"),

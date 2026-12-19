@@ -3214,6 +3214,7 @@ export function createRemoteTransport(
       fetchJson("/api/attention/clear-session", {
         sessionId,
         dismissed: options?.dismissed === true,
+        ...(typeof options?.expectedAlertId === "string" ? { expectedAlertId: options.expectedAlertId } : {}),
       }),
     listSidebarNotes: async (scope) => (await fetchJson("/api/sidebar-notes/list", scope)) as SidebarNotes,
     saveSidebarNote: async (note) => (await fetchJson("/api/sidebar-notes/save", note)) as SidebarNote,

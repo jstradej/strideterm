@@ -182,7 +182,15 @@ describe("configureClaudeHook", () => {
         {
           model: "claude-sonnet-4-6",
           hooks: {
-            PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo pre" }] }],
+            PreToolUse: [
+              {
+                matcher: "Agent|Task",
+                hooks: [
+                  { type: "command", command: "echo pre" },
+                  { type: "command", command: 'node "~/.strideterm/hooks/notify.mjs" PreToolUse' },
+                ],
+              },
+            ],
             Notification: [{ matcher: "permission_prompt", hooks: [{ type: "command", command: "echo notify" }] }],
           },
           customSetting: true,
@@ -201,11 +209,11 @@ describe("configureClaudeHook", () => {
     expect(settings.model).toBe("claude-sonnet-4-6");
     expect(settings.customSetting).toBe(true);
 
-    // Existing hooks preserved; strIDEterm's own PreToolUse entry is appended.
-    expect(settings.hooks.PreToolUse).toHaveLength(2); // existing Bash + strIDEterm's Agent/Task
+    // User PreToolUse is preserved; only the old strIDEterm Agent/Task entry is migrated out.
+    expect(settings.hooks.PreToolUse).toHaveLength(1);
     expect(settings.hooks.PreToolUse[0].hooks[0].command).toBe("echo pre");
-    expect(settings.hooks.PreToolUse[1].hooks[0].command).toContain("notify.mjs");
-    expect(settings.hooks.PreToolUse[1].matcher).toBe("Agent|Task");
+    expect(settings.hooks.PreToolUse[0].matcher).toBe("Agent|Task");
+    expect(settings.hooks.PreToolUse[0].hooks).toHaveLength(1);
     expect(settings.hooks.Notification).toHaveLength(2); // existing + new
 
     // Existing notification hook still there
@@ -261,7 +269,7 @@ describe("configureClaudeHook", () => {
     expect(command).toContain("/");
   });
 
-  test("registers all hook types (Notification, Stop, SubagentStop, UserPromptSubmit, PreToolUse)", async () => {
+  test("registers all managed Claude hook types", async () => {
     const userDataPath = path.join(tempDir, "strideterm-data");
     await fs.mkdir(userDataPath, { recursive: true });
 
@@ -277,9 +285,8 @@ describe("configureClaudeHook", () => {
       expect(settings.hooks[hookName][0].hooks[0].command).toContain(hookName);
     }
 
-    // PreToolUse is matcher-scoped to the subagent-launching tool so it does
-    // not fire on every Read/Edit/Bash; all others fire unconditionally.
-    expect(settings.hooks.PreToolUse[0].matcher).toBe("Agent|Task");
+    expect(settings.hooks.PreToolUse).toBeUndefined();
+    expect(settings.hooks.SubagentStart[0].matcher).toBe("");
     expect(settings.hooks.Notification[0].matcher).toBe("");
     expect(settings.hooks.SubagentStop[0].matcher).toBe("");
   });
@@ -632,6 +639,139 @@ describe("notify.mjs retry", () => {
   }, 15_000);
 });
 
+describe("notify.mjs minimal lifecycle transport", () => {
+  async function send(hook: string, payload: Record<string, unknown>) {
+    const { stdout, received } = await runNotifyHook(
+      [{ offer: "must-not-be-used", commit: ALLOW_DOCUMENT }],
+      { session_id: "provider", ...payload },
+      { STRIDETERM_SESSION_TOKEN: "token" },
+      hook,
+    );
+    expect(stdout).toBe("");
+    expect(received[0]).toHaveLength(1);
+    const [body] = received[0];
+    expect(body).toMatchObject({
+      hook,
+      session_id: payload.session_id || "provider",
+      strideterm_session_token: "token",
+    });
+    expect(body).not.toHaveProperty("phase");
+    expect(JSON.stringify(body)).not.toContain("PRIVATE");
+    return body;
+  }
+
+  test.each(["Bash", "apply_patch", "mcp__test__tool"])(
+    "Codex %s approval and result share only a digest",
+    async (tool_name) => {
+      const common = { turn_id: "turn", tool_name };
+      const tool_input = tool_name.startsWith("mcp") ? { path: "PRIVATE" } : { command: "PRIVATE" };
+      const request = await send("CodexPermissionRequest", {
+        ...common,
+        hook_event_name: "PermissionRequest",
+        tool_input: tool_name.startsWith("mcp") ? tool_input : { ...tool_input, description: "PRIVATE" },
+      });
+      const result = await send("PostToolUse", {
+        ...common,
+        tool_use_id: "only-on-post",
+        tool_input,
+        tool_response: "PRIVATE",
+      });
+      expect(request.strideterm_tool_fingerprint).toMatch(/^[a-f0-9]{32}$/);
+      expect(result.strideterm_tool_fingerprint).toBe(request.strideterm_tool_fingerprint);
+    },
+  );
+
+  test("Claude lifecycle hooks discard raw errors, responses and assistant output", async () => {
+    const hidden = {
+      message: "PRIVATE",
+      content: "PRIVATE",
+      error_details: "PRIVATE",
+      last_assistant_message: "PRIVATE",
+    };
+    expect(await send("StopFailure", { ...hidden, error: "rate_limit" })).toMatchObject({ error: "rate_limit" });
+    expect(await send("StopFailure", { ...hidden, error: "PRIVATE" })).toMatchObject({ error: "unknown" });
+    const dialog = { agent_id: "agent", mode: "form", elicitation_id: "elicit" };
+    expect(await send("ElicitationResult", { ...hidden, ...dialog, action: "accept" })).toMatchObject(dialog);
+    expect(
+      await send("Notification", { ...hidden, ...dialog, notification_type: "elicitation_response" }),
+    ).toMatchObject({ notification_type: "elicitation_response", elicitation_id: "elicit" });
+    expect(await send("SubagentStop", { ...hidden, agent_id: "a" })).toMatchObject({ agent_id: "a" });
+    expect(await send("Notification", { notification_type: "agent_needs_input", message: "Question" })).toMatchObject({
+      message: "Question",
+    });
+  });
+
+  test("new Claude events retain only documented IDs and safe enums", async () => {
+    expect(
+      await send("SessionStart", { source: "resume", agent_id: "agent", model: "PRIVATE", session_title: "PRIVATE" }),
+    ).toMatchObject({ source: "resume", agent_id: "agent" });
+    expect(await send("SessionStart", { source: "PRIVATE", agent_id: "agent" })).not.toHaveProperty("source");
+    expect(
+      await send("TaskCreated", {
+        task_id: "task-1",
+        agent_id: "agent",
+        task_subject: "PRIVATE",
+        task_description: "PRIVATE",
+        teammate_name: "PRIVATE",
+      }),
+    ).toMatchObject({ task_id: "task-1", agent_id: "agent" });
+    expect(
+      await send("TaskCompleted", { task_id: "task-1", agent_id: "agent", task_subject: "PRIVATE" }),
+    ).toMatchObject({ task_id: "task-1", agent_id: "agent" });
+    expect(
+      await send("TeammateIdle", { agent_id: "agent", teammate_name: "PRIVATE", team_name: "PRIVATE" }),
+    ).toMatchObject({ agent_id: "agent" });
+    const denied = await send("PermissionDenied", {
+      tool_name: "Bash",
+      tool_input: { command: "PRIVATE" },
+      reason: "PRIVATE",
+      tool_use_id: "tool-use",
+    });
+    expect(denied.tool_name).toBe("Bash");
+    expect(denied.strideterm_tool_fingerprint).toMatch(/^[a-f0-9]{32}$/);
+    expect(denied).not.toHaveProperty("tool_input");
+    expect(denied).not.toHaveProperty("reason");
+  });
+
+  test("Codex model hooks retain IDs and status only", async () => {
+    const pre = await send("PreModelRequest", {
+      session_id: "session",
+      turn_id: "turn",
+      agent_id: "agent",
+      request_id: "request",
+      model: "PRIVATE",
+      prompt: "PRIVATE",
+      provider_url: "PRIVATE",
+      attempt_number: 4,
+    });
+    expect(pre).toMatchObject({ session_id: "session", turn_id: "turn", agent_id: "agent" });
+    expect(pre).not.toHaveProperty("request_id");
+    expect(pre).not.toHaveProperty("model");
+    const post = await send("PostModelRequest", {
+      session_id: "session",
+      turn_id: "turn",
+      agent_id: "agent",
+      status: "failed",
+      error: "PRIVATE",
+      token_usage: { input_tokens: 4 },
+      response_id: "PRIVATE",
+    });
+    expect(post).toMatchObject({ session_id: "session", turn_id: "turn", agent_id: "agent", status: "failed" });
+    expect(post).not.toHaveProperty("error");
+    expect(post).not.toHaveProperty("token_usage");
+    expect(post).not.toHaveProperty("response_id");
+  });
+
+  test("PostToolBatch forwards bounded fingerprints only, matching single-tool digests", async () => {
+    const call = { tool_name: "Read", tool_input: { file_path: "PRIVATE" }, tool_response: "PRIVATE" };
+    const batch = await send("PostToolBatch", { agent_id: "child", tool_calls: Array(101).fill(call) });
+    expect(batch.agent_id).toBe("child");
+    expect(batch).not.toHaveProperty("tool_calls");
+    const single = await send("PostToolUse", call);
+    expect(batch.strideterm_batch_fingerprints).toEqual(Array(100).fill(single.strideterm_tool_fingerprint));
+  });
+});
+
 describe("PermissionRequest registration", () => {
   test("is registered with an EMPTY matcher — strIDEterm decides, not the settings file", async () => {
     const userDataPath = path.join(tempDir, "strideterm-data");
@@ -674,7 +814,7 @@ interface NotifyRun {
  * The stubs implement the two-phase handshake: an `offer` body gets
  * `{offer:{requestId}}`, a `commit` body gets `{hookOutput:…}`.
  */
-async function runNotifyForPermissionRequest(
+async function runNotifyHook(
   instances: StubInstance[],
   payload: Record<string, unknown> = {
     session_id: "abc",
@@ -683,6 +823,7 @@ async function runNotifyForPermissionRequest(
     tool_input: { command: "chmod +x deploy.sh" },
   },
   env: Record<string, string> = {},
+  hook = "PermissionRequest",
 ): Promise<NotifyRun> {
   const userDataPath = path.join(tempDir, "strideterm-data");
   await fs.mkdir(userDataPath, { recursive: true });
@@ -731,7 +872,7 @@ async function runNotifyForPermissionRequest(
     const stdout = await new Promise<string>((resolve, reject) => {
       const child = execFile(
         process.execPath,
-        [scriptResult.path, "PermissionRequest"],
+        [scriptResult.path, hook],
         {
           env: {
             ...process.env,
@@ -766,6 +907,33 @@ const ALLOW_DOCUMENT = {
   hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } },
 };
 
+test.each(["PostToolUse", "PostToolUseFailure"])(
+  "%s forwards only tool identity and session ownership",
+  async (hook) => {
+    expect(HOOKS_TO_REGISTER).toContain(hook);
+    const identity = { session_id: "abc", prompt_id: "p1", agent_id: "agent-1", tool_name: "Bash" };
+    const { received } = await runNotifyHook(
+      [{ offer: "" }],
+      {
+        ...identity,
+        tool_input: { command: "private input" },
+        tool_response: "x".repeat(300_000),
+        error: "private error",
+      },
+      { STRIDETERM_SESSION_TOKEN: "test-token" },
+      hook,
+    );
+    expect(received[0]).toEqual([
+      {
+        ...identity,
+        hook,
+        strideterm_session_token: "test-token",
+        strideterm_tool_fingerprint: expect.stringMatching(/^[0-9a-f]{32}$/),
+      },
+    ]);
+  },
+);
+
 describe("notify.mjs PermissionRequest decisions", () => {
   test("a stale per-panel URL falls back only to the registry entry for its sid", async () => {
     const deadServer = http.createServer(() => {});
@@ -774,7 +942,7 @@ describe("notify.mjs PermissionRequest decisions", () => {
     const deadPort = (deadServer.address() as any).port;
     await new Promise<void>((resolve) => deadServer.close(() => resolve()));
 
-    const { stdout, received } = await runNotifyForPermissionRequest(
+    const { stdout, received } = await runNotifyHook(
       [
         { offer: "req-primary", commit: ALLOW_DOCUMENT, sid: "ws:p" },
         { offer: "req-sibling", commit: ALLOW_DOCUMENT, sid: "ws:sibling" },
@@ -794,19 +962,19 @@ describe("notify.mjs PermissionRequest decisions", () => {
     // exact string, not a parsed object, because what Claude Code reads is the
     // bytes — an assertion on the inner object is how the missing wrapper
     // survived a green test suite.
-    const { stdout } = await runNotifyForPermissionRequest([{ offer: "req-1", commit: ALLOW_DOCUMENT }]);
+    const { stdout } = await runNotifyHook([{ offer: "req-1", commit: ALLOW_DOCUMENT }]);
     expect(stdout).toBe(JSON.stringify(ALLOW_DOCUMENT));
     expect(stdout).toBe('{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}');
   }, 15_000);
 
   test("the commit carries the requestId the single offer named", async () => {
-    const { received } = await runNotifyForPermissionRequest([{ offer: "req-42", commit: ALLOW_DOCUMENT }]);
+    const { received } = await runNotifyHook([{ offer: "req-42", commit: ALLOW_DOCUMENT }]);
     const commit = received[0].find((body) => body.phase === "commit");
     expect(commit).toMatchObject({ phase: "commit", request_id: "req-42" });
   }, 15_000);
 
   test("no instance offering → nothing printed and nothing committed", async () => {
-    const { stdout, received } = await runNotifyForPermissionRequest([{ offer: "" }]);
+    const { stdout, received } = await runNotifyHook([{ offer: "" }]);
     expect(stdout.trim()).toBe("");
     expect(received[0].some((body) => body.phase === "commit")).toBe(false);
   }, 15_000);
@@ -815,7 +983,7 @@ describe("notify.mjs PermissionRequest decisions", () => {
     // Dev + prod strIDEterm over the same repo. There is no way to know whose
     // "allow" the user meant, so nobody's is used — and crucially NEITHER gets
     // a commit, so neither writes an audit row claiming it approved.
-    const { stdout, hookLog, received } = await runNotifyForPermissionRequest([
+    const { stdout, hookLog, received } = await runNotifyHook([
       { offer: "req-a", commit: ALLOW_DOCUMENT },
       { offer: "req-b", commit: ALLOW_DOCUMENT },
     ]);
@@ -826,10 +994,7 @@ describe("notify.mjs PermissionRequest decisions", () => {
   }, 15_000);
 
   test("one offering alongside one abstaining → the single decision still wins", async () => {
-    const { stdout, hookLog } = await runNotifyForPermissionRequest([
-      { offer: "" },
-      { offer: "req-1", commit: ALLOW_DOCUMENT },
-    ]);
+    const { stdout, hookLog } = await runNotifyHook([{ offer: "" }, { offer: "req-1", commit: ALLOW_DOCUMENT }]);
     expect(stdout).toBe(JSON.stringify(ALLOW_DOCUMENT));
     expect(hookLog).not.toContain("conflict");
   }, 15_000);
@@ -837,7 +1002,7 @@ describe("notify.mjs PermissionRequest decisions", () => {
   test("an offer accepted but a commit that returns nothing prints nothing", async () => {
     // The audit write failed, or the offer expired. The prompt is shown, which
     // is the correct fallback.
-    const { stdout } = await runNotifyForPermissionRequest([{ offer: "req-1", commit: null }]);
+    const { stdout } = await runNotifyHook([{ offer: "req-1", commit: null }]);
     expect(stdout.trim()).toBe("");
   }, 15_000);
 
@@ -891,7 +1056,7 @@ describe("notify.mjs PermissionRequest payload shaping", () => {
     // 413 and no decision at all — for exactly the operations a user turning
     // auto-approve on most wants answered.
     const content = "x".repeat(90 * 1024);
-    const { received } = await runNotifyForPermissionRequest([{ offer: "req-1", commit: ALLOW_DOCUMENT }], {
+    const { received } = await runNotifyHook([{ offer: "req-1", commit: ALLOW_DOCUMENT }], {
       session_id: "abc",
       prompt_id: "p1",
       tool_name: "Write",
@@ -905,7 +1070,7 @@ describe("notify.mjs PermissionRequest payload shaping", () => {
   }, 15_000);
 
   test("the ownership token and one delivery id ride along, on both phases", async () => {
-    const { received } = await runNotifyForPermissionRequest(
+    const { received } = await runNotifyHook(
       [{ offer: "req-1", commit: ALLOW_DOCUMENT }],
       { session_id: "claude-sess", prompt_id: "prompt-7", tool_name: "Bash", tool_input: { command: "ls" } },
       { STRIDETERM_SESSION_TOKEN: "tok-abc" },
@@ -929,8 +1094,8 @@ describe("notify.mjs PermissionRequest payload shaping", () => {
     // Identical session_id and prompt_id: this is Bash and then Write inside
     // one user turn, which is exactly the pair the old key merged.
     const payload = { session_id: "s", prompt_id: "p", tool_name: "Bash", tool_input: { command: "ls" } };
-    const first = await runNotifyForPermissionRequest([{ offer: "req-1", commit: ALLOW_DOCUMENT }], payload);
-    const second = await runNotifyForPermissionRequest([{ offer: "req-1", commit: ALLOW_DOCUMENT }], payload);
+    const first = await runNotifyHook([{ offer: "req-1", commit: ALLOW_DOCUMENT }], payload);
+    const second = await runNotifyHook([{ offer: "req-1", commit: ALLOW_DOCUMENT }], payload);
     const idOf = (run: NotifyRun) => run.received[0].find((body) => body.phase === "offer")!.strideterm_delivery_id;
     expect(idOf(first)).not.toBe(idOf(second));
   }, 20_000);

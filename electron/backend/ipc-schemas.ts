@@ -2848,6 +2848,7 @@ export const nativeScratchpadDiscardSchema = nativeWorkspaceProfileSchema.extend
 export const attentionSyncSchema = z.object({
   visibleSessionIds: z.array(z.string()).optional(),
   windowFocused: z.boolean().optional(),
+  inbox: z.object({ profileId: z.string().min(1), count: z.number().int().nonnegative() }).optional(),
 });
 export type AttentionSync = z.infer<typeof attentionSyncSchema>;
 
@@ -2858,6 +2859,8 @@ export const notificationShowSchema = z.object({
   requireInteraction: z.boolean().optional(),
   /** Alert session key — dedupes identical OS popups fired by multiple windows of the same profile. */
   dedupeKey: z.string().optional(),
+  /** Exact Notification Center thread to reveal when the popup is clicked. */
+  sessionId: z.string().max(1000).optional(),
 });
 export type NotificationShow = z.infer<typeof notificationShowSchema>;
 

@@ -78,6 +78,17 @@ function lastSavedNotifications() {
 }
 
 describe("SettingsDialog — notifications.agentsOnly", () => {
+  test.each([undefined, true, false])("OSC 7501 program status defaults on and persists %s", async (initial) => {
+    const wrapper = await mountNotificationSettings({ notifications: { programStatus: initial } });
+    const checkbox = wrapper.get<HTMLInputElement>('input[aria-describedby="program-status-help"]');
+    expect(checkbox.element.checked).toBe(initial !== false);
+    expect(wrapper.text()).toContain("separate from agent hooks");
+    await checkbox.setValue(initial === false);
+    await waitForSave();
+    expect(lastSavedNotifications().programStatus).toBe(initial === false);
+    wrapper.unmount();
+  });
+
   test("invalid timers name the field without offering a pointless retry and cooldown accepts zero", async () => {
     const wrapper = await mountNotificationSettings({});
     const fields = wrapper.findAll('input[type="number"]');
@@ -93,6 +104,37 @@ describe("SettingsDialog — notifications.agentsOnly", () => {
     await flushPromises();
     expect(lastSavedNotifications()).toEqual({ promptQuietMs: 500, alertCooldownMs: 0 });
     expect(wrapper.get(".settings-save-status").text()).toBe("Changes save automatically");
+    wrapper.unmount();
+  });
+
+  test.each(["granted", "denied"] as const)(
+    "requests browser permission only after a click and explains %s",
+    async (result) => {
+      const requestPermission = vi.fn().mockResolvedValue(result);
+      vi.stubGlobal("Notification", { permission: "default", requestPermission });
+      try {
+        const wrapper = await mountNotificationSettings({});
+        const enable = wrapper.findAll("button").find((button) => button.text() === "Enable browser notifications")!;
+        expect(requestPermission).not.toHaveBeenCalled();
+        await enable.trigger("click");
+        await flushPromises();
+        expect(requestPermission).toHaveBeenCalledOnce();
+        expect(wrapper.text()).toContain(
+          result === "granted" ? "This browser can show notifications" : "this site's permissions",
+        );
+        wrapper.unmount();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+  test.each([undefined, true])("saves the background activity preference from %s", async (initial) => {
+    const wrapper = await mountNotificationSettings({ notifications: { notifyOnActivity: initial } });
+    const checkbox = wrapper.get<HTMLInputElement>('input[aria-describedby="notify-activity-help"]');
+    expect(checkbox.element.checked).toBe(initial === true);
+    await checkbox.setValue(initial !== true);
+    await waitForSave();
+    expect(lastSavedNotifications().notifyOnActivity).toBe(initial !== true);
     wrapper.unmount();
   });
 
@@ -361,6 +403,40 @@ describe("SettingsDialog — section navigation", () => {
     expect(tabs.find((tab) => tab.text().trim() === "SSH")?.attributes("aria-expanded")).toBe("true");
     expect(wrapper.get('[aria-current="page"]').text()).toBe("Settings");
     expect(tabs.find((tab) => tab.text().trim() === "Appearance")?.attributes("aria-current")).toBeUndefined();
+  });
+
+  test("keeps an expanded section open while the user moves to another section", async () => {
+    const wrapper = await mountDialog({}, { isRemote: false, listRemoteSessions: vi.fn(async () => []) });
+    const tab = (label: string) =>
+      wrapper.findAll(".settings-tab-btn").find((button) => button.text().trim() === label)!;
+
+    await tab("SSH").trigger("click");
+    await flushPromises();
+    expect(tab("SSH").attributes("aria-expanded")).toBe("true");
+
+    await tab("Git").trigger("click");
+    await flushPromises();
+    expect(tab("SSH").attributes("aria-expanded")).toBe("true");
+    expect(tab("SSH").classes()).not.toContain("settings-tab-btn--current");
+    expect(tab("Git").attributes("aria-current")).toBe("page");
+
+    await tab("SSH").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[aria-current="page"]').text()).toBe("Settings");
+    expect(tab("SSH").attributes("aria-expanded")).toBe("true");
+    expect(tab("SSH").classes()).toContain("settings-tab-btn--current");
+
+    await tab("SSH").trigger("click");
+    await flushPromises();
+    expect(tab("SSH").attributes("aria-expanded")).toBe("false");
+    expect(tab("SSH").attributes("aria-current")).toBe("page");
+  });
+
+  test("the hooks hint on Notifications opens Agent hooks", async () => {
+    const wrapper = await mountDialog({}, {}, { initialTab: "notifications" });
+    await wrapper.get(".notifications-hooks-hint__link").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[aria-current="page"]').text()).toBe("Agent hooks");
   });
 });
 

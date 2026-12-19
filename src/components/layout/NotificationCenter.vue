@@ -2,8 +2,10 @@
   <Transition name="notif-panel">
     <aside
       v-if="notifStore.pinned || notifStore.panelOpen"
+      id="notification-center"
       ref="panelRef"
       class="notification-center"
+      aria-label="Notifications"
       :class="{
         'notification-center--pinned': notifStore.pinned,
         'notification-center--paired-usage': isPairedUsage,
@@ -26,16 +28,16 @@
             type="button"
             class="notification-center__tab"
             :class="{ 'notification-center__tab--active': activeTab === 'alerts' }"
-            title="Alerts — notification history for this profile."
+            title="Alerts — pending requests, results and activity for this profile."
             @click="activeTab = 'alerts'"
           >
             <span class="notification-center__tab-icon" aria-hidden="true">🔔</span>
             <span class="notification-center__tab-label">Alerts</span>
             <span
-              v-if="profileUnreadCount > 0"
+              v-if="decisionQueue.length > 0"
               class="notification-center__title-badge"
-              :title="`${profileUnreadCount} unread in this profile`"
-              >{{ profileUnreadCount > 99 ? "99+" : profileUnreadCount }}</span
+              :title="`Pending requests and results: ${decisionQueue.length}`"
+              >{{ decisionQueue.length > 99 ? "99+" : decisionQueue.length }}</span
             >
           </button>
           <button
@@ -166,10 +168,10 @@
             <span class="notification-center__tabmenu-hamburger" aria-hidden="true">☰</span>
             <span class="notification-center__tabmenu-current">{{ activeTabLabel }}</span>
             <span
-              v-if="activeTab === 'alerts' && profileUnreadCount > 0"
+              v-if="activeTab === 'alerts' && decisionQueue.length > 0"
               class="notification-center__title-badge"
-              :title="`${profileUnreadCount} unread in this profile`"
-              >{{ profileUnreadCount > 99 ? "99+" : profileUnreadCount }}</span
+              :title="`Pending requests and results: ${decisionQueue.length}`"
+              >{{ decisionQueue.length > 99 ? "99+" : decisionQueue.length }}</span
             >
             <span
               v-else-if="activeTab === 'agents' && runningAgents.length > 0"
@@ -217,8 +219,8 @@
                 </span>
                 {{ t.label }}
               </span>
-              <span v-if="t.id === 'alerts' && profileUnreadCount > 0" class="notification-center__title-badge">{{
-                profileUnreadCount > 99 ? "99+" : profileUnreadCount
+              <span v-if="t.id === 'alerts' && decisionQueue.length > 0" class="notification-center__title-badge">{{
+                decisionQueue.length > 99 ? "99+" : decisionQueue.length
               }}</span>
               <span
                 v-else-if="t.id === 'agents' && runningAgents.length > 0"
@@ -262,10 +264,10 @@
             <span aria-hidden="true">←</span>
             <span>{{ tabBeforeNotesLabel }}</span>
             <span
-              v-if="tabBeforeNotes === 'alerts' && profileUnreadCount > 0"
+              v-if="tabBeforeNotes === 'alerts' && decisionQueue.length > 0"
               class="notification-center__title-badge"
-              :title="`${profileUnreadCount} unread in this profile`"
-              >{{ profileUnreadCount > 99 ? "99+" : profileUnreadCount }}</span
+              :title="`Pending requests and results: ${decisionQueue.length}`"
+              >{{ decisionQueue.length > 99 ? "99+" : decisionQueue.length }}</span
             >
           </button>
           <button
@@ -324,21 +326,11 @@
             </svg>
           </button>
           <button
-            v-if="activeTab === 'alerts' && (profileUnreadCount > 0 || hasFinishedInProfile)"
-            type="button"
-            class="notification-center__action"
-            title="Mark every unread / finished notification in this profile as read so the unread badge clears. Notifications stay in the history list — use Clear all to delete them."
-            @click="ackFinishedInProfile"
-          >
-            <span class="notification-center__action-icon" aria-hidden="true">✓</span>
-            <span class="notification-center__action-label">Ack finished</span>
-          </button>
-          <button
-            v-if="activeTab === 'alerts' && hasSessionsInProfile"
+            v-if="activeTab === 'alerts' && activitySessions.length > 0"
             type="button"
             class="notification-center__action notification-center__action--danger"
-            title="Permanently remove every notification in this profile from the history list (read and unread). This cannot be undone."
-            @click="clearAllInProfile"
+            title="Clear activity for this profile. Pending requests, reminders and results to review are kept."
+            @click="clearActivityInProfile"
           >
             <span class="notification-center__action-icon" aria-hidden="true">
               <!-- Lucide "trash-2" (ISC): an outline that follows the button colour, unlike the 🗑 emoji. -->
@@ -356,9 +348,10 @@
                 <path d="M10 11v6M14 11v6" />
               </svg>
             </span>
-            <span class="notification-center__action-label">Clear all</span>
+            <span class="notification-center__action-label">Clear activity</span>
           </button>
           <button
+            v-if="!isMobileViewport"
             type="button"
             class="notification-center__pin"
             :class="{ 'notification-center__pin--active': notifStore.pinned }"
@@ -375,7 +368,7 @@
             v-if="!notifStore.pinned"
             type="button"
             class="notification-center__close"
-            title="Hide the notification panel (Esc). New notifications still arrive in the background and the bell icon will indicate unread alerts."
+            title="Close Alerts (Esc)"
             @click="notifStore.closePanel()"
           >
             &times;
@@ -515,232 +508,431 @@
       </div>
 
       <div v-if="activeTab === 'alerts'" ref="bodyRef" class="notification-center__body" @scroll="onBodyScroll">
-        <!-- "No notifications" must reflect what the user sees, not the
-             process-shared store: if profile A has items but the active
-             profile is B with none, the timeline is empty and we should
-             say so. Using notifStore.sessions.length here would hide the
-             empty-state hint in that case. -->
-        <div v-if="timeline.length === 0" class="notification-center__empty">No notifications yet.</div>
-
-        <!-- Flat chronological timeline with day-band separators.
-             State is conveyed via icon + item modifier class (waiting/finished/
-             resolved/urgent) so the reader can scan the time axis without
-             category grouping. -->
-        <div v-if="timeline.length > 0" class="notification-center__list">
-          <template v-for="row in timeline" :key="row.key">
-            <div v-if="row.kind === 'separator'" class="notif-day-separator">
-              <span class="notif-day-separator__line"></span>
-              <span class="notif-day-separator__label">{{ row.label }}</span>
-              <span class="notif-day-separator__line"></span>
-            </div>
+        <div class="notification-center__list">
+          <section
+            v-for="group in timelineSections"
+            :key="group.id"
+            class="notification-inbox__section"
+            :class="`notification-inbox__section--${group.id}`"
+            :aria-labelledby="`notification-inbox-${group.id}-heading`"
+          >
+            <header class="notification-inbox__heading">
+              <h3 :id="`notification-inbox-${group.id}-heading`">{{ group.label }}</h3>
+              <span v-if="group.id === 'attention'" class="notification-center__title-badge">{{ group.count }}</span>
+              <span v-else-if="group.count" class="notification-inbox__count">{{ group.count }}</span>
+              <button
+                v-if="group.id === 'attention' && decisionQueue.length > 1"
+                type="button"
+                class="notification-inbox__disclosure notification-inbox__queue-controls"
+                data-testid="notification-next"
+                title="Select the next request or result. Shortcut: ↓"
+                :disabled="!nextQueueItem"
+                @click="nextQueueItem && focusNotification(nextQueueItem.id)"
+              >
+                Next <span aria-hidden="true">↓</span>
+              </button>
+              <button
+                v-if="group.id === 'snoozed' && snoozedSessions.length > 0"
+                type="button"
+                class="notification-inbox__disclosure"
+                :aria-expanded="showSnoozed"
+                aria-controls="notification-snoozed-items"
+                @click="showSnoozed = !showSnoozed"
+              >
+                <span>{{ showSnoozed ? "Hide" : "Show" }} snoozed</span>
+                <span aria-hidden="true">{{ showSnoozed ? "⌄" : "›" }}</span>
+              </button>
+              <button
+                v-else-if="group.id === 'activity' && activitySessions.length > 0"
+                type="button"
+                class="notification-inbox__disclosure"
+                :aria-expanded="showActivity"
+                aria-controls="notification-activity-items"
+                @click="showActivity = !showActivity"
+              >
+                <span>{{ showActivity ? "Hide" : "Show" }} activity</span>
+                <span aria-hidden="true">{{ showActivity ? "⌄" : "›" }}</span>
+              </button>
+            </header>
+            <p v-if="group.empty" class="notification-inbox__empty">
+              {{ group.id === "attention" ? "Nothing needs your attention." : "No recent activity." }}
+            </p>
             <div
-              v-else
-              class="notification-item"
-              :data-notification-session="row.session.id"
-              :class="itemClass(row.session)"
-              @click="onClickSession(row.session)"
-              @pointermove="clearFlash(row.session.id)"
+              v-if="group.rows.length > 0"
+              v-show="
+                group.id === 'attention' ||
+                group.id === 'review' ||
+                (group.id === 'snoozed' ? showSnoozed : showActivity)
+              "
+              :id="group.id === 'attention' ? undefined : `notification-${group.id}-items`"
+              :role="group.id === 'attention' ? undefined : 'region'"
+              :aria-label="
+                group.id === 'snoozed'
+                  ? 'Snoozed reminders'
+                  : group.id === 'activity'
+                    ? 'Activity history'
+                    : group.id === 'review'
+                      ? 'Results to review'
+                      : undefined
+              "
             >
-              <div class="notification-item__icon">
-                <svg
-                  v-if="isPullRequestNotification(row.session)"
-                  class="notification-item__pr-icon"
-                  viewBox="0 0 16 16"
-                  role="img"
-                  :aria-label="`${providerLabel(row.session)} ${providerPrNoun(row.session)}`"
+              <template v-for="row in group.rows" :key="row.key">
+                <div v-if="row.kind === 'separator'" class="notif-day-separator">
+                  <span class="notif-day-separator__line"></span>
+                  <span class="notif-day-separator__label">{{ row.label }}</span>
+                  <span class="notif-day-separator__line"></span>
+                </div>
+                <article
+                  v-else-if="row.kind === 'snoozed'"
+                  class="notification-snoozed-item"
+                  :class="{
+                    'notification-item--selected':
+                      keyboardActive && displayedSessions[selectedIndex]?.id === row.session.id,
+                  }"
+                  :data-notification-session="row.session.id"
+                  tabindex="-1"
+                  :aria-label="`${snoozedHeadline(row.session)}. ${snoozedSource(row.session)}. ${snoozedState(row.session)}. Reminder at ${localReminderTime(row.session.snoozedUntil)}.`"
+                  @focusin="selectNotification(row.session.id)"
                 >
-                  <path
-                    fill="currentColor"
-                    d="M4.5 3.25a1.75 1.75 0 1 0-1 1.67v6.16a1.75 1.75 0 1 0 1.5 0V6.25h4.25a2.75 2.75 0 0 0 2.75-2.75v-.58a1.75 1.75 0 1 0-1.5 0v.58c0 .69-.56 1.25-1.25 1.25H5V4.92c.6-.25 1-.85 1-1.67Zm-.5 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm8.5-1a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM4.25 12.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z"
-                  />
-                </svg>
-                <span v-else>{{ sessionIcon(row.session) }}</span>
-              </div>
-              <div class="notification-item__content">
-                <div class="notification-item__head">
-                  <strong
-                    class="notification-item__title"
-                    :class="{ 'notification-item__title--event': pullRequestText(row.session) }"
-                  >
-                    <span v-if="flashingIds.has(row.session.id)" class="notification-item__new-pill">NEW</span>
-                    {{ pullRequestText(row.session)?.event || sessionTitle(row.session) }}
-                  </strong>
-                  <span class="notification-item__meta">
-                    <span
-                      v-if="pullRequestDraftState(row.session)"
-                      class="notification-item__pr-state"
-                      :class="`notification-item__pr-state--${pullRequestDraftState(row.session)}`"
-                      :aria-label="`${pullRequestDraftState(row.session) === 'draft' ? 'Draft' : 'Ready'} ${providerPrNoun(row.session)}`"
-                      >{{ pullRequestDraftState(row.session) === "draft" ? "Draft" : "Ready" }}</span
+                  <div class="notification-snoozed-item__content">
+                    <strong class="notification-snoozed-item__title">{{ snoozedHeadline(row.session) }}</strong>
+                    <span class="notification-snoozed-item__source">{{ snoozedSource(row.session) }}</span>
+                    <span class="notification-snoozed-item__state">{{ snoozedState(row.session) }}</span>
+                    <time
+                      class="notification-snoozed-item__reminder"
+                      :datetime="new Date(row.session.snoozedUntil).toISOString()"
+                      :aria-label="`Reminder at ${localReminderTime(row.session.snoozedUntil)}`"
                     >
-                    <span
-                      v-if="sessionProfileLabel(row.session)"
-                      class="notification-item__profile-label"
-                      :title="`Profile: ${sessionProfileLabel(row.session)}`"
-                      >{{ sessionProfileLabel(row.session) }}</span
-                    >
-                    <span
-                      v-if="row.session.events && row.session.events.length > 1"
-                      class="notification-item__count"
-                      :title="`${row.session.events.length} events on this session`"
-                      >·{{ row.session.events.length }}×</span
-                    >
-                    <time class="notification-item__time" :title="row.session.latestAt">
-                      {{ relativeTime(row.session.latestAt) }}
+                      Reminder {{ localReminderTime(row.session.snoozedUntil) }}
                     </time>
-                  </span>
-                </div>
-                <template v-if="pullRequestText(row.session)">
-                  <p class="notification-item__pr-title" :title="pullRequestText(row.session)?.prTitle">
-                    {{ pullRequestText(row.session)?.prTitle }}
-                  </p>
-                  <p
-                    v-if="pullRequestText(row.session)?.detail"
-                    class="notification-item__body"
-                    :title="pullRequestText(row.session)?.detail"
-                  >
-                    {{ pullRequestText(row.session)?.detail }}
-                  </p>
-                </template>
-                <SandboxRequestList
-                  v-else-if="row.session.category === 'sandbox'"
-                  :workspace-id="row.session.workspaceId"
-                  :fallback="sessionBody(row.session)"
-                />
-                <ReviewTrustActions
-                  v-else-if="row.session.category === 'review-trust'"
-                  :view-id="row.session.viewId"
-                  :fallback="sessionBody(row.session)"
-                  @open="openReviewTrustTerminal(row.session)"
-                />
-                <p v-else class="notification-item__body" :title="sessionBody(row.session)">
-                  {{ sessionBody(row.session) }}
-                </p>
-                <a
-                  v-if="jiraNotificationUrl(row.session)"
-                  class="quick-action notification-item__jira-link"
-                  :href="jiraNotificationUrl(row.session) || undefined"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  @click.stop.prevent="openJiraNotification(row.session)"
-                  >Open {{ row.session.meta?.jiraIssueRef?.issueKey }} in Jira</a
-                >
-                <span v-else-if="row.session.category === 'jira'" class="notification-item__jira-unavailable">
-                  Jira connection unavailable in this profile.
-                </span>
-                <details
-                  v-if="sessionDetails(row.session)"
-                  class="notification-item__details"
-                  @click.stop
-                  @keydown.stop
-                >
-                  <summary>Details</summary>
-                  <p v-if="sessionDetails(row.session)?.workspaceTitle">
-                    Workspace: {{ sessionDetails(row.session)?.workspaceTitle }}
-                  </p>
-                  <p v-if="sessionDetails(row.session)?.rawError" class="notification-item__raw-error">
-                    {{ sessionDetails(row.session)?.rawError }}
-                  </p>
-                  <p v-if="sessionDetails(row.session)?.path" class="notification-item__path">
-                    {{ sessionDetails(row.session)?.path }}
-                  </p>
+                  </div>
                   <button
-                    v-if="sessionDetails(row.session)?.path"
                     type="button"
-                    class="quick-action"
-                    @click="copyNotificationPath(sessionDetails(row.session)?.path || '', row.session.id)"
+                    class="quick-action notification-snoozed-item__restore"
+                    @click="restoreSnoozed(row.session.id)"
                   >
-                    {{ copiedPathId === row.session.id ? "Copied" : "Copy path" }}
+                    Bring back
                   </button>
-                </details>
+                </article>
                 <div
-                  v-if="
-                    row.session.state === 'waiting' &&
-                    row.session.category !== 'sandbox' &&
-                    row.session.category !== 'review-trust'
+                  v-else
+                  class="notification-item"
+                  tabindex="-1"
+                  role="group"
+                  :aria-label="
+                    [pullRequestText(row.session)?.event || sessionHeadline(row.session), sessionContext(row.session)]
+                      .filter(Boolean)
+                      .join(' · ')
                   "
-                  class="notification-item__quick-actions"
+                  :data-notification-session="row.session.id"
+                  :class="itemClass(row.session)"
+                  @focusin="selectNotification(row.session.id)"
+                  @click="onClickSession(row.session)"
+                  @pointermove="clearFlash(row.session.id)"
                 >
-                  <button
-                    class="quick-action"
-                    title="Switch to the workspace and tab that produced this alert and focus its terminal so you can reply to the agent (keyboard shortcut: Enter)."
-                    @click.stop="jump(row.session)"
-                  >
-                    Jump
-                  </button>
-                  <button
-                    class="quick-action"
-                    title="Silence this alert without acting on it. Feeds the adaptive suppression model so you get fewer of the same kind in future. Shortcut: d."
-                    @click.stop="dismiss(row.session)"
-                  >
-                    Dismiss
-                  </button>
-                  <button
-                    class="quick-action"
-                    title="Hide this alert for ten minutes. If the underlying session is still waiting after that it will re-appear at the top of the list. Shortcut: s."
-                    @click.stop="snooze(row.session)"
-                  >
-                    Snooze
-                  </button>
-                </div>
-                <div
-                  v-if="row.session.category === 'peer-attachment' && row.session.meta?.path"
-                  class="notification-item__quick-actions"
-                >
-                  <button
-                    type="button"
-                    class="quick-action"
-                    data-testid="peer-attachment-copy-path"
-                    @click.stop="copyNotificationPath(String(row.session.meta?.path), row.session.id)"
-                  >
-                    {{ copiedPathId === row.session.id ? "Copied" : "Copy path" }}
-                  </button>
-                </div>
-                <div v-if="canDiscardOperation(row.session)" class="notification-item__quick-actions">
-                  <button
-                    class="quick-action"
-                    data-testid="discard-operation"
-                    title="Forget this failed run and free its idempotency key, so the same request can be started again. Nothing on disk is deleted."
-                    @click.stop="discardOperation(row.session)"
-                  >
-                    Discard
-                  </button>
-                </div>
-                <div v-if="isStartReviewAvailable(row.session)" class="notification-item__quick-actions">
-                  <button
-                    type="button"
-                    class="quick-action notification-item__start-review"
-                    :disabled="
-                      reviewAction.isStarting(row.session.meta || {}) ||
-                      Boolean(reviewAction.recordFor(row.session.meta || {})?.operationId)
-                    "
-                    :aria-label="`Start basic review for ${pullRequestText(row.session)?.prTitle || sessionTitle(row.session)}`"
-                    @click.stop="startBasicReview(row.session)"
-                  >
-                    {{ reviewActionLabel(row.session) }}
-                  </button>
-                </div>
-                <p
-                  v-if="isStartReviewAvailable(row.session) && reviewAction.recordFor(row.session.meta || {})?.error"
-                  class="notification-item__review-error"
-                  role="alert"
-                >
-                  {{ reviewAction.recordFor(row.session.meta || {})?.error }}
-                </p>
-              </div>
-              <!-- Hard-delete from history. Hidden on "waiting" items so the
+                  <div class="notification-item__icon">
+                    <svg
+                      v-if="isPullRequestNotification(row.session)"
+                      class="notification-item__pr-icon"
+                      viewBox="0 0 16 16"
+                      role="img"
+                      :aria-label="`${providerLabel(row.session)} ${providerPrNoun(row.session)}`"
+                    >
+                      <path
+                        fill="currentColor"
+                        d="M4.5 3.25a1.75 1.75 0 1 0-1 1.67v6.16a1.75 1.75 0 1 0 1.5 0V6.25h4.25a2.75 2.75 0 0 0 2.75-2.75v-.58a1.75 1.75 0 1 0-1.5 0v.58c0 .69-.56 1.25-1.25 1.25H5V4.92c.6-.25 1-.85 1-1.67Zm-.5 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm8.5-1a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM4.25 12.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z"
+                      />
+                    </svg>
+                    <component
+                      :is="sessionIcon(row.session)"
+                      v-else
+                      :size="16"
+                      :stroke-width="1.7"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div class="notification-item__content">
+                    <div class="notification-item__head">
+                      <strong
+                        class="notification-item__title"
+                        :class="{ 'notification-item__title--event': pullRequestText(row.session) }"
+                      >
+                        <span v-if="flashingIds.has(row.session.id)" class="notification-item__new-pill">NEW</span>
+                        {{ pullRequestText(row.session)?.event || sessionHeadline(row.session) }}
+                      </strong>
+                      <span class="notification-item__meta">
+                        <span
+                          v-if="typeof row.session.meta?.exitCode === 'number' && row.session.meta.exitCode !== 0"
+                          class="notification-item__failure"
+                          >Failed · exit {{ row.session.meta.exitCode }}</span
+                        >
+                        <span
+                          v-if="pullRequestDraftState(row.session)"
+                          class="notification-item__pr-state"
+                          :class="`notification-item__pr-state--${pullRequestDraftState(row.session)}`"
+                          :aria-label="`${pullRequestDraftState(row.session) === 'draft' ? 'Draft' : 'Ready'} ${providerPrNoun(row.session)}`"
+                          >{{ pullRequestDraftState(row.session) === "draft" ? "Draft" : "Ready" }}</span
+                        >
+                        <span
+                          v-if="sessionProfileLabel(row.session)"
+                          class="notification-item__profile-label"
+                          :title="`Profile: ${sessionProfileLabel(row.session)}`"
+                          >{{ sessionProfileLabel(row.session) }}</span
+                        >
+                        <span
+                          v-if="row.session.events && row.session.events.length > 1"
+                          class="notification-item__count"
+                          :title="`${row.session.events.length} events on this session`"
+                          >·{{ row.session.events.length }}×</span
+                        >
+                        <time class="notification-item__time" :title="row.session.latestAt">
+                          {{ relativeTime(row.session.latestAt) }}
+                        </time>
+                      </span>
+                    </div>
+                    <p v-if="sessionContext(row.session)" class="notification-item__context">
+                      {{ sessionContext(row.session) }}
+                    </p>
+                    <template v-if="pullRequestText(row.session)">
+                      <p class="notification-item__pr-title" :title="pullRequestText(row.session)?.prTitle">
+                        {{ pullRequestText(row.session)?.prTitle }}
+                      </p>
+                      <p
+                        v-if="pullRequestText(row.session)?.detail"
+                        class="notification-item__body"
+                        :title="pullRequestText(row.session)?.detail"
+                      >
+                        {{ pullRequestText(row.session)?.detail }}
+                      </p>
+                    </template>
+                    <SandboxRequestList
+                      v-else-if="row.session.category === 'sandbox'"
+                      :workspace-id="row.session.workspaceId"
+                      :fallback="sessionBody(row.session)"
+                    />
+                    <ReviewTrustActions
+                      v-else-if="row.session.category === 'review-trust'"
+                      :view-id="row.session.viewId"
+                      :fallback="sessionBody(row.session)"
+                      @open="openReviewTrustTerminal(row.session)"
+                    />
+                    <div v-else-if="hasLongTerminalPrompt(row.session)" class="notification-item__prompt">
+                      <p class="notification-item__body notification-item__prompt-preview">
+                        {{ sessionBody(row.session) }}
+                      </p>
+                      <details class="notification-item__details" @click.stop>
+                        <summary>Full prompt</summary>
+                        <p>{{ sessionBody(row.session) }}</p>
+                      </details>
+                    </div>
+                    <p
+                      v-else-if="row.session.meta?.companionQuestion && row.session.state === 'waiting'"
+                      class="notification-item__body notification-item__body--request"
+                      data-testid="notification-companion-question"
+                    >
+                      {{ row.session.meta.companionQuestion }}
+                    </p>
+                    <p
+                      v-else-if="sessionBody(row.session) && sessionBody(row.session) !== sessionHeadline(row.session)"
+                      class="notification-item__body"
+                      :class="{ 'notification-item__body--request': isPendingNotificationQuestion(row.session) }"
+                      :title="sessionBody(row.session)"
+                    >
+                      {{ sessionBody(row.session) }}
+                    </p>
+                    <a
+                      v-if="jiraNotificationUrl(row.session)"
+                      class="quick-action notification-item__jira-link"
+                      :href="jiraNotificationUrl(row.session) || undefined"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      @click.stop.prevent="openJiraNotification(row.session)"
+                      >Open {{ row.session.meta?.jiraIssueRef?.issueKey }} in Jira</a
+                    >
+                    <span v-else-if="row.session.category === 'jira'" class="notification-item__jira-unavailable">
+                      Jira connection unavailable in this profile.
+                    </span>
+                    <details
+                      v-if="sessionDetails(row.session)"
+                      class="notification-item__details"
+                      @click.stop
+                      @keydown.stop
+                    >
+                      <summary>Details</summary>
+                      <p v-if="sessionDetails(row.session)?.workspaceTitle">
+                        Workspace: {{ sessionDetails(row.session)?.workspaceTitle }}
+                      </p>
+                      <p v-if="sessionDetails(row.session)?.rawError" class="notification-item__raw-error">
+                        {{ sessionDetails(row.session)?.rawError }}
+                      </p>
+                      <p v-if="sessionDetails(row.session)?.path" class="notification-item__path">
+                        {{ sessionDetails(row.session)?.path }}
+                      </p>
+                      <button
+                        v-if="sessionDetails(row.session)?.path"
+                        type="button"
+                        class="quick-action"
+                        @click="copyNotificationPath(sessionDetails(row.session)?.path || '', row.session.id)"
+                      >
+                        {{ copiedPathId === row.session.id ? "Copied" : "Copy path" }}
+                      </button>
+                    </details>
+                    <div v-if="needsNotificationReview(row.session)" class="notification-item__quick-actions">
+                      <button
+                        type="button"
+                        class="quick-action"
+                        data-testid="notification-open-result"
+                        @click.stop="jump(row.session)"
+                      >
+                        Open result
+                      </button>
+                      <button
+                        type="button"
+                        class="quick-action quick-action--reviewed"
+                        data-testid="notification-mark-reviewed"
+                        aria-label="Mark reviewed"
+                        title="Mark reviewed without opening"
+                        @click.stop="notifStore.reviewResult(row.session.viewId, row.session.events[0].id)"
+                      >
+                        <CircleCheck :size="16" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div v-else-if="needsNotificationAttention(row.session)" class="notification-item__quick-actions">
+                      <template v-if="row.session.meta?.companionQuestion">
+                        <button
+                          type="button"
+                          class="quick-action"
+                          data-testid="notification-answer-companion"
+                          @click.stop="jump(row.session)"
+                        >
+                          Answer
+                        </button>
+                      </template>
+                      <template v-else-if="isActionableTerminalWait(row.session)">
+                        <button
+                          class="quick-action"
+                          title="Open the request. Shortcut: Enter."
+                          @click.stop="jump(row.session)"
+                        >
+                          {{ row.session.meta?.taskFailure ? "Open task" : "Open terminal" }}
+                        </button>
+                        <button
+                          v-if="!isPendingNotificationQuestion(row.session)"
+                          class="quick-action"
+                          title="Dismiss this terminal alert. Shortcut: d."
+                          @click.stop="dismiss(row.session)"
+                        >
+                          Dismiss
+                        </button>
+                      </template>
+                      <template v-else-if="!isSourceOwnedDecision(row.session)">
+                        <button
+                          v-if="canOpenAttentionDestination(row.session)"
+                          class="quick-action"
+                          @click.stop="jump(row.session)"
+                        >
+                          {{ attentionDestinationLabel(row.session) }}
+                        </button>
+                        <button class="quick-action" @click.stop="acknowledge(row.session)">Acknowledge</button>
+                      </template>
+                      <button
+                        v-if="row.session.category !== 'sandbox'"
+                        class="quick-action"
+                        title="Hide this reminder for ten minutes. The request keeps its original deadline. Shortcut: s."
+                        @click.stop="snooze(row.session)"
+                      >
+                        Snooze 10 min
+                      </button>
+                      <button
+                        v-if="
+                          isActionableTerminalWait(row.session) &&
+                          isPendingNotificationQuestion(row.session) &&
+                          !row.session.meta?.companionQuestion
+                        "
+                        type="button"
+                        class="quick-action quick-action--reviewed"
+                        aria-label="Mark handled"
+                        title="Mark handled without sending an answer. Shortcut: d."
+                        @click.stop="dismiss(row.session)"
+                      >
+                        <CircleCheck :size="16" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div
+                      v-if="row.session.category === 'peer-attachment' && row.session.meta?.path"
+                      class="notification-item__quick-actions"
+                    >
+                      <button
+                        type="button"
+                        class="quick-action"
+                        data-testid="peer-attachment-copy-path"
+                        @click.stop="copyNotificationPath(String(row.session.meta?.path), row.session.id)"
+                      >
+                        {{ copiedPathId === row.session.id ? "Copied" : "Copy path" }}
+                      </button>
+                    </div>
+                    <div v-if="canDiscardOperation(row.session)" class="notification-item__quick-actions">
+                      <button
+                        class="quick-action"
+                        data-testid="discard-operation"
+                        title="Forget this failed run and free its idempotency key, so the same request can be started again. Nothing on disk is deleted."
+                        @click.stop="discardOperation(row.session)"
+                      >
+                        Discard
+                      </button>
+                    </div>
+                    <div v-if="isStartReviewAvailable(row.session)" class="notification-item__quick-actions">
+                      <button
+                        type="button"
+                        class="quick-action notification-item__start-review"
+                        :disabled="
+                          reviewAction.isStarting(row.session.meta || {}) ||
+                          Boolean(reviewAction.recordFor(row.session.meta || {})?.operationId)
+                        "
+                        :aria-label="`Start basic review for ${pullRequestText(row.session)?.prTitle || sessionTitle(row.session)}`"
+                        @click.stop="startBasicReview(row.session)"
+                      >
+                        {{ reviewActionLabel(row.session) }}
+                      </button>
+                    </div>
+                    <p
+                      v-if="
+                        isStartReviewAvailable(row.session) && reviewAction.recordFor(row.session.meta || {})?.error
+                      "
+                      class="notification-item__review-error"
+                      role="alert"
+                    >
+                      {{ reviewAction.recordFor(row.session.meta || {})?.error }}
+                    </p>
+                  </div>
+                  <!-- Hard-delete from history. Hidden on "waiting" items so the
                    user is nudged toward Dismiss/Snooze/Jump instead of
                    silently dropping a live alert. -->
-              <button
-                v-if="row.session.state !== 'waiting'"
-                class="notification-item__remove"
-                title="Permanently remove just this notification from the history list. Cannot be undone."
-                @click.stop="notifStore.remove(row.session.id)"
-              >
-                &times;
-              </button>
+                  <button
+                    v-if="!needsNotificationAttention(row.session) && !needsNotificationReview(row.session)"
+                    class="notification-item__remove"
+                    title="Permanently remove just this notification from the history list. Cannot be undone."
+                    @click.stop="notifStore.remove(row.session.id)"
+                  >
+                    &times;
+                  </button>
+                </div>
+              </template>
             </div>
-          </template>
+            <button
+              v-if="
+                group.id === 'activity' &&
+                showActivity &&
+                !showAllActivity &&
+                activitySessions.length > ACTIVITY_PREVIEW_COUNT
+              "
+              type="button"
+              class="notification-inbox__more"
+              @click="showAllActivity = true"
+            >
+              Show all {{ activitySessions.length }} activity items
+            </button>
+          </section>
         </div>
       </div>
       <template v-if="activeTab === 'alerts' && showAlertNotes">
@@ -847,9 +1039,18 @@
 
 <script setup lang="ts">
 import { ref, computed, inject, onMounted, onUnmounted, nextTick, watch, type Component } from "vue";
-import { useNotificationStore } from "../../stores/notifications.js";
+import {
+  isPendingNotificationQuestion,
+  isNotificationSnoozed,
+  needsNotificationAttention,
+  needsNotificationReview,
+  useNotificationStore,
+  type NotificationInboxSession as NotificationSession,
+} from "../../stores/notifications.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationProfileScope } from "../../composables/useNotificationProfileScope.js";
+import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
+import { isMobileViewport } from "../../composables/useIsNarrow.js";
 import { useDismissable } from "../../composables/useDismissable.js";
 import {
   collectSupervisedAgents,
@@ -870,7 +1071,25 @@ import UsageSettings from "./usage/UsageSettings.vue";
 import SidebarNotesPanel from "./SidebarNotesPanel.vue";
 import ApprovalsPanel from "./ApprovalsPanel.vue";
 import AutomationsPanel from "./AutomationsPanel.vue";
-import { Activity, Bot, Cog, Gauge, NotebookPen, Paperclip, ShieldCheck, Smartphone } from "@lucide/vue";
+import {
+  Activity,
+  Bell,
+  Bookmark,
+  Bot,
+  CircleAlert,
+  CircleCheck,
+  CircleQuestionMark,
+  Clock3,
+  Cog,
+  FileText,
+  Gauge,
+  MessageSquare,
+  NotebookPen,
+  Paperclip,
+  Plug,
+  ShieldCheck,
+  Smartphone,
+} from "@lucide/vue";
 import SandboxRequestList from "./SandboxRequestList.vue";
 import ReviewTrustActions from "./ReviewTrustActions.vue";
 import { useSandboxRequestsStore } from "../../stores/sandbox-requests.js";
@@ -883,32 +1102,10 @@ import { apiKey } from "../../types/keys.js";
 import type { Transport } from "../../transport.js";
 import { usePullRequestReviewAction, isStartReviewTarget } from "../../composables/usePullRequestReviewAction.js";
 import { reviewNotificationText, type ReviewNotificationText } from "../../lib/review-notification-text.js";
+import { directQuestion, questionNotificationTitle } from "../../lib/notification-question-copy.js";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
 import { jiraIssueUrl } from "../../lib/jira-issue-links.js";
 import { isTextEntryTarget } from "../../lib/text-entry.js";
-
-interface NotificationSession {
-  id: string;
-  workspaceId: string;
-  workspaceName: string;
-  tabName: string;
-  viewId: string;
-  state: string;
-  tier: number;
-  urgency: string;
-  category: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  meta: Record<string, any> | null;
-  firstAt: string;
-  latestAt: string;
-  events: Array<{
-    title?: string;
-    body?: string;
-    kind?: string;
-    details?: { rawError?: string; workspaceTitle?: string; path?: string };
-  }>;
-  snoozedUntil: number;
-}
 
 const notifStore = useNotificationStore();
 const appStore = useAppStore();
@@ -917,20 +1114,44 @@ const props = defineProps<{ usageStatusBarVisible?: boolean }>();
 const emit = defineEmits<{ "usage-status-bar-visibility": [value: boolean] }>();
 const usageStatusBarVisible = computed(() => props.usageStatusBarVisible ?? false);
 const { sessionInActiveProfile, activeProfileId } = useNotificationProfileScope();
+const inbox = useNotificationInbox();
+const attentionSessions = inbox.attentionSessions;
+const reviewSessions = inbox.reviewSessions;
+const snoozedSessions = inbox.snoozedSessions;
+const activitySessions = inbox.activitySessions;
 const copiedPathId = ref("");
-const profileUnreadCount = computed(() => notifStore.unreadCountFor(sessionInActiveProfile));
-const hasFinishedInProfile = computed(() => notifStore.finishedSessions.some((s) => sessionInActiveProfile(s)));
-const hasSessionsInProfile = computed(() => notifStore.sessions.some((s) => sessionInActiveProfile(s)));
+const showAllActivity = ref(false);
+const showActivity = ref(false);
+const showSnoozed = ref(false);
+const ACTIVITY_PREVIEW_COUNT = 8;
+const visibleActivitySessions = computed(() =>
+  showAllActivity.value ? activitySessions.value : activitySessions.value.slice(0, ACTIVITY_PREVIEW_COUNT),
+);
+const decisionQueue = inbox.pendingSessions;
+const displayedSessions = computed(() => [
+  ...decisionQueue.value,
+  ...(showSnoozed.value ? snoozedSessions.value : []),
+  ...(showActivity.value ? visibleActivitySessions.value : []),
+]);
 
-function ackFinishedInProfile(): void {
-  notifStore.markAllRead(sessionInActiveProfile);
-}
-function clearAllInProfile(): void {
-  notifStore.clearAll(sessionInActiveProfile);
+watch(
+  () => snoozedSessions.value.length,
+  (count) => {
+    if (count === 0) showSnoozed.value = false;
+  },
+);
+
+function clearActivityInProfile(): void {
+  notifStore.clearActivity(sessionInActiveProfile);
 }
 const bodyRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 const selectedIndex = ref(0);
+// The keyboard list starts with all outstanding work. Next skips expanded history.
+const nextQueueItem = computed(() => {
+  const index = selectedIndex.value < decisionQueue.value.length ? selectedIndex.value + 1 : 0;
+  return decisionQueue.value[index];
+});
 type TabId =
   "alerts" | "attachments" | "agents" | "automations" | "telegram" | "approvals" | "performance" | "notes" | "usage";
 const activeTab = ref<TabId>("alerts");
@@ -944,11 +1165,12 @@ const ALERT_NOTES_DEFAULT_HEIGHT = 220;
 const ALERT_NOTES_MIN_HEIGHT = 80;
 const ALERT_NOTES_MAX_HEIGHT = 2000;
 
-function readAlertNotesVisible(): boolean {
+function readAlertNotesPreference(): boolean | null {
   try {
-    return localStorage.getItem(ALERT_NOTES_VISIBLE_KEY) !== "0";
+    const saved = localStorage.getItem(ALERT_NOTES_VISIBLE_KEY);
+    return saved === null ? null : saved === "1";
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -963,11 +1185,12 @@ function readAlertNotesHeight(): number {
   }
 }
 
-const showAlertNotes = ref(readAlertNotesVisible());
+const alertNotesPreference = ref(readAlertNotesPreference());
+const showAlertNotes = computed(() => alertNotesPreference.value ?? !isMobileViewport.value);
 const alertNotesHeight = ref(readAlertNotesHeight());
 
 function toggleAlertNotes(): void {
-  showAlertNotes.value = !showAlertNotes.value;
+  alertNotesPreference.value = !showAlertNotes.value;
   try {
     localStorage.setItem(ALERT_NOTES_VISIBLE_KEY, showAlertNotes.value ? "1" : "0");
   } catch {
@@ -1330,18 +1553,7 @@ function scrollToTopAndClear() {
 
 let tickTimer: ReturnType<typeof setInterval> | undefined;
 const tick = ref(0);
-// Snooze gate — hide sessions whose snoozedUntil hasn't elapsed.
 const now = ref(Date.now());
-
-// Run the 30-second tick only when something is actually visible or snoozed.
-// Avoids idle timers when the panel is closed and no sessions are snoozed.
-function hasSnoozedSession(): boolean {
-  return notifStore.sessions.some((s) => s.snoozedUntil && s.snoozedUntil > Date.now());
-}
-
-function needsTick(): boolean {
-  return notifStore.pinned || notifStore.panelOpen || hasSnoozedSession();
-}
 
 function startTick() {
   if (tickTimer) return;
@@ -1359,7 +1571,7 @@ function stopTick() {
 }
 
 onMounted(() => {
-  if (needsTick()) startTick();
+  if (notifStore.pinned || notifStore.panelOpen) startTick();
   api?.onApprovalRecorded?.(onApprovalRecorded);
 });
 
@@ -1368,9 +1580,9 @@ onUnmounted(() => {
 });
 
 watch(
-  () => [notifStore.pinned, notifStore.panelOpen, hasSnoozedSession()] as const,
-  ([pinned, open, snoozed]) => {
-    if (pinned || open || snoozed) {
+  () => notifStore.pinned || notifStore.panelOpen,
+  (visible) => {
+    if (visible) {
       startTick();
       // Immediately update now so panel opens on fresh data, not stale.
       now.value = Date.now();
@@ -1380,49 +1592,56 @@ watch(
   },
 );
 
-function isSnoozed(s: NotificationSession): boolean {
-  return !!(s.snoozedUntil && s.snoozedUntil > now.value);
-}
-
-// Flat chronological list — all non-snoozed sessions, newest first.
-// Capped so the DOM doesn't grow unbounded for long-running sessions.
-const MAX_TIMELINE = 50;
-const visibleSessions = computed(() => {
-  // Scope to this window's profile: notifStore is process-shared (loaded
-  // from localStorage on every BrowserWindow), so without this filter a
-  // window viewing profile B would also show profile A's notifications.
-  // Sessions whose workspace no longer exists *and* are not stamped with
-  // a profileId are kept (legacy / deleted-workspace history) so the
-  // user doesn't lose record of them.
-  const list = notifStore.sessions.filter((s) => {
-    if (isSnoozed(s)) return false;
-    return sessionInActiveProfile(s);
-  });
-  return [...list]
-    .sort((a, b) => new Date(b.latestAt).getTime() - new Date(a.latestAt).getTime())
-    .slice(0, MAX_TIMELINE);
-});
-
 type TimelineRow =
   | { kind: "separator"; key: string; label: string; session?: undefined }
+  | { kind: "snoozed"; key: string; session: NotificationSession }
   | { kind: "item"; key: string; session: NotificationSession };
 
-// Interleave sessions with day-band separator rows. Re-runs whenever the
-// underlying list changes — cheap for <=50 items.
-const timeline = computed((): TimelineRow[] => {
+type TimelineSection = {
+  id: "attention" | "review" | "snoozed" | "activity";
+  label: string;
+  count: number;
+  empty: boolean;
+  rows: TimelineRow[];
+};
+
+// Keep explicit decisions, unreviewed output, snoozes, and quiet history distinct.
+const timelineSections = computed((): TimelineSection[] => {
   void tick.value;
-  const rows: TimelineRow[] = [];
-  let lastBand = "";
-  for (const s of visibleSessions.value) {
-    const d = new Date(s.latestAt);
-    const band = dayBandKey(d);
-    if (band !== lastBand) {
-      rows.push({ kind: "separator", key: `sep-${band}`, label: dayBandLabel(d) });
-      lastBand = band;
+  const sections = [
+    { id: "attention" as const, label: "Needs you", sessions: attentionSessions.value },
+    ...(reviewSessions.value.length > 0
+      ? [{ id: "review" as const, label: "Ready to review", sessions: reviewSessions.value }]
+      : []),
+    ...(snoozedSessions.value.length > 0
+      ? [{ id: "snoozed" as const, label: "Snoozed", sessions: snoozedSessions.value }]
+      : []),
+    { id: "activity" as const, label: "Activity", sessions: visibleActivitySessions.value },
+  ];
+  return sections.map((section) => {
+    const rows: TimelineRow[] = [];
+    let lastBand = "";
+    for (const s of section.sessions) {
+      const d = new Date(s.latestAt);
+      const band = dayBandKey(d);
+      if (section.id === "activity" && band !== lastBand) {
+        rows.push({ kind: "separator", key: `sep-${section.id}-${band}`, label: dayBandLabel(d) });
+        lastBand = band;
+      }
+      rows.push({
+        kind: section.id === "snoozed" ? "snoozed" : "item",
+        key: s.id,
+        session: s as NotificationSession,
+      });
     }
-    rows.push({ kind: "item", key: s.id, session: s as NotificationSession });
-  }
-  return rows;
+    return {
+      id: section.id,
+      label: section.label,
+      count: section.id === "activity" ? activitySessions.value.length : section.sessions.length,
+      empty: section.sessions.length === 0,
+      rows,
+    };
+  });
 });
 
 watch(
@@ -1430,21 +1649,41 @@ watch(
     visible: notifStore.pinned || notifStore.panelOpen,
     alertsActive: activeTab.value === "alerts",
     profileId: activeProfileId.value,
-    sessionIds: visibleSessions.value.map((session) => session.id),
+    sessionIds: displayedSessions.value.map((session) => session.id),
   }),
   (view) => notifStore.setNotificationCenterView(view),
   { immediate: true, deep: true, flush: "sync" },
 );
 
 // Flat list of sessions for keyboard nav.
-const allVisible = computed(() => visibleSessions.value);
+const allVisible = displayedSessions;
 
-// Reset selection on panel open or list shrink.
+function notificationRow(id: string): HTMLElement | undefined {
+  return Array.from(bodyRef.value?.querySelectorAll<HTMLElement>("[data-notification-session]") || []).find(
+    (row) => row.dataset.notificationSession === id,
+  );
+}
+
+function selectNotification(id: string): void {
+  const index = allVisible.value.findIndex((session) => session.id === id);
+  if (index >= 0) selectedIndex.value = index;
+}
+
+function focusNotification(id: string): void {
+  const row = notificationRow(id);
+  if (!row) return;
+  selectNotification(id);
+  keyboardActive.value = true;
+  row.focus({ preventScroll: true });
+  row.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+let panelOpener: HTMLElement | null = null;
 watch(
   () => notifStore.panelOpen,
   async (isOpen) => {
     if (isOpen) {
-      selectedIndex.value = 0;
+      panelOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       keyboardActive.value = false;
       await nextTick();
       panelRef.value?.focus();
@@ -1506,15 +1745,39 @@ watch(
   async () => {
     const sessionId = notifStore.requestedPanelSessionId;
     if (!sessionId) return;
+    if (notifStore.requestedPanelSessionAction === "open-terminal") {
+      const session = [...attentionSessions.value, ...reviewSessions.value].find(
+        (candidate) => candidate.id === sessionId,
+      );
+      const terminalDecision =
+        session?.state === "waiting" && ["terminal", "task", "rate-limit"].includes(session.category);
+      const requestedEventId = notifStore.requestedPanelSessionEventId;
+      const currentEventId = session?.events?.[0]?.id || session?.meta?.sourceAlertId;
+      const sameEvent = !requestedEventId || requestedEventId === currentEventId;
+      if (session && sameEvent && (terminalDecision || needsNotificationReview(session)) && (await jump(session)))
+        return;
+      if (
+        attentionSessions.value.some((candidate) => candidate.id === sessionId) ||
+        reviewSessions.value.some((candidate) => candidate.id === sessionId) ||
+        activitySessions.value.some((candidate) => candidate.id === sessionId) ||
+        snoozedSessions.value.some((candidate) => candidate.id === sessionId)
+      ) {
+        notifStore.openPanelOnSession(sessionId);
+      }
+      return;
+    }
     activeTab.value = "alerts";
+    if (activitySessions.value.some((session) => session.id === sessionId)) {
+      showActivity.value = true;
+      showAllActivity.value = true;
+    }
+    if (snoozedSessions.value.some((session) => session.id === sessionId)) showSnoozed.value = true;
     await nextTick();
-    const row = [...(bodyRef.value?.querySelectorAll<HTMLElement>("[data-notification-session]") || [])].find(
-      (item) => item.dataset.notificationSession === sessionId,
-    );
+    const row = notificationRow(sessionId);
     if (!row) return;
-    row.scrollIntoView?.({ behavior: "smooth", block: "center" });
     const details = row.querySelector("details");
     if (details) details.open = true;
+    focusNotification(sessionId);
   },
 );
 
@@ -1528,12 +1791,26 @@ watch(
   },
 );
 
-watch(allVisible, (list) => {
-  if (selectedIndex.value >= list.length) selectedIndex.value = Math.max(0, list.length - 1);
-  // Clear the "N new" pill if the list shrank to zero (e.g. Clear all) —
-  // the scroll event doesn't fire on an emptied container, so unseenCount
-  // would otherwise linger as a stale badge over an empty list.
-  if (list.length === 0) unseenCount.value = 0;
+watch([allVisible, () => decisionQueue.value.length], ([list, pending], [previousList, previouslyPending]) => {
+  const index = selectedIndex.value;
+  const retained = list.findIndex((s) => s.id === previousList[index]?.id);
+  const focused = document.activeElement;
+  const focusedId = focused?.closest<HTMLElement>("[data-notification-session]")?.dataset.notificationSession;
+  // Keep the user's place on new arrivals. After handling a request, continue through the remaining decisions.
+  if (index < previouslyPending && pending > 0 && (retained < 0 || retained >= pending)) {
+    selectedIndex.value = Math.min(index, pending - 1);
+  } else {
+    selectedIndex.value = retained >= 0 ? retained : Math.max(0, Math.min(index, list.length - 1));
+  }
+  if (focusedId && focusedId === previousList[index]?.id && focusedId !== list[selectedIndex.value]?.id) {
+    nextTick(() => {
+      if (document.activeElement !== focused && document.activeElement !== document.body) return;
+      const current = allVisible.value[selectedIndex.value];
+      if (current) focusNotification(current.id);
+      else panelRef.value?.focus({ preventScroll: true });
+    });
+  }
+  if (!list.length) unseenCount.value = 0;
 });
 
 // Flash both newly-appeared sessions AND existing sessions whose latestAt
@@ -1589,7 +1866,7 @@ function surfaceNewItem(id: string): void {
 }
 
 watch(
-  () => notifStore.sessions.map((s) => ({ id: s.id, latestAt: s.latestAt })),
+  () => attentionSessions.value.map((s) => ({ id: s.id, latestAt: s.latestAt })),
   (snapshot) => {
     if (!flashSeeded) {
       for (const s of snapshot) seenLatestAt.set(s.id, s.latestAt);
@@ -1635,28 +1912,20 @@ function relativeTime(isoString: string): string {
   return `${days}d ago`;
 }
 
-function sessionIcon(s: NotificationSession): string {
-  // Checked before urgency so a permission prompt keeps the question glyph
-  // instead of the generic 🚨 shared with rate limits / dead pipelines.
-  if (s.events?.[0]?.kind === "question") return "❓";
-  if (s.urgency === "urgent") return "🚨";
-  if (s.category === "error") return "❌";
-  if (s.category === "mobile") return "📱";
-  if (s.category === "jira") return "🔖";
-  // Rate-limit hits surface with the heavy-exclamation glyph so they read as
-  // "stop and look" in the history list (the toast already shows 🚨 for the
-  // matching urgent urgency).
-  if (s.category === "rate-limit") return "❗";
-  // Connection-level failures carry a distinct icon so they aren't mistaken
-  // for a PR comment (both sit in the "review" category).
-  if (s.category === "review" && s.meta?.kind === "connection-error") return "🔌";
-  if (s.category === "review") return "💬";
-  // A successfully finished agent task earns the checkered flag so it visually
-  // stands apart from generic shell completions (which stay as ✅).
-  if (s.category === "task" && s.state === "finished") return "🏁";
-  if (s.state === "waiting") return "⏳";
-  if (s.state === "finished") return "✅";
-  return "🔔";
+function sessionIcon(s: NotificationSession) {
+  if (s.state === "resolved" && isQuestionEvent(s)) return CircleCheck;
+  if (isPendingNotificationQuestion(s)) return CircleQuestionMark;
+  if (typeof s.meta?.exitCode === "number" && s.meta.exitCode !== 0) return CircleAlert;
+  if (s.meta?.taskFailure) return CircleAlert;
+  if (needsNotificationReview(s)) return FileText;
+  if (s.meta?.kind === "connection-error") return Plug;
+  if (s.events[0]?.kind === "error" || s.category === "rate-limit") return CircleAlert;
+  if (s.state === "waiting") return Clock3;
+  if (s.category === "mobile") return Smartphone;
+  if (s.category === "jira") return Bookmark;
+  if (s.category === "review") return MessageSquare;
+  if (s.state === "finished" || s.state === "resolved") return CircleCheck;
+  return Bell;
 }
 
 function jiraNotificationUrl(s: NotificationSession): string | null {
@@ -1761,6 +2030,78 @@ function sessionTitle(s: NotificationSession): string {
   return `${wsName} › ${tab}`;
 }
 
+function sessionHeadline(s: NotificationSession): string {
+  if (s.meta?.companionQuestion && s.state === "waiting") return "Your decision";
+  if (s.category === "review-trust")
+    return s.state === "resolved" ? "Folder trust decision recorded" : "Review folder trust";
+  if (s.category === "automation" && needsNotificationAttention(s)) {
+    return s.events?.[0]?.title || sessionTitle(s);
+  }
+  if (s.category === "sandbox") {
+    if (s.state === "waiting") return "Review network access";
+    return s.events?.[0]?.title || s.events?.[0]?.body || sessionTitle(s);
+  }
+  if (s.state === "resolved" && isQuestionEvent(s)) {
+    return "Question handled";
+  }
+  if (isPendingNotificationQuestion(s)) {
+    const title = s.events[0]?.title || "";
+    return questionNotificationTitle(
+      title.startsWith("Permission needed:") ? title : directQuestion(title),
+      s.events[0]?.body,
+    );
+  }
+  if (s.state === "waiting" && (s.category === "rate-limit" || s.category === "task") && s.events[0]?.title)
+    return s.events[0].title;
+  if (s.state === "waiting") return "Waiting for input";
+  return sessionTitle(s);
+}
+
+function sessionContext(s: NotificationSession): string {
+  const isHistoricalDecision =
+    s.state === "resolved" && (isSourceOwnedDecision(s) || (s.category === "terminal" && isQuestionEvent(s)));
+  if (!needsNotificationAttention(s) && !isHistoricalDecision) return "";
+  const parts = [s.workspaceName, s.tabName].filter((part) => typeof part === "string" && part.trim());
+  return parts.join(" · ");
+}
+
+function snoozedHeadline(s: NotificationSession): string {
+  return sessionHeadline(s);
+}
+
+function snoozedSource(s: NotificationSession): string {
+  const workspace = s.workspaceName || s.workspaceId;
+  const source = [workspace, s.tabName].filter((part) => typeof part === "string" && part.trim());
+  return source.join(" · ") || s.category.replaceAll("-", " ");
+}
+
+function snoozedState(s: NotificationSession): string {
+  if (s.state === "waiting") return "Still waiting";
+  if (s.state === "finished") return "Finished";
+  return "Resolved";
+}
+
+function localReminderTime(timestamp: number): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(timestamp));
+}
+
+async function restoreSnoozed(sessionId: string): Promise<void> {
+  notifStore.unsnooze(sessionId);
+  await nextTick();
+  if (activitySessions.value.some((session) => session.id === sessionId)) {
+    showActivity.value = true;
+    showAllActivity.value = true;
+    await nextTick();
+  }
+  if (notificationRow(sessionId)) {
+    focusNotification(sessionId);
+    return;
+  }
+  const disclosure = bodyRef.value?.querySelector<HTMLButtonElement>('[aria-controls="notification-snoozed-items"]');
+  if (disclosure) disclosure.focus();
+  else panelRef.value?.focus();
+}
+
 /** Resolve the profile name for a notification session, returns "" for unknown. */
 function sessionProfileLabel(s: NotificationSession): string {
   const profileId = s.meta?.profileId || "";
@@ -1787,7 +2128,60 @@ function pullRequestText(s: NotificationSession): ReviewNotificationText | null 
 function sessionBody(s: NotificationSession): string {
   const latest = s.events?.[0];
   if (!latest) return "";
-  return latest.body || latest.title || "";
+  // Terminal results already name their workspace, tab and failure code in the header.
+  if (latest.reviewable && s.category === "terminal" && latest.kind === "completed") return "";
+  const body = latest.body || latest.title || "";
+  if (
+    (s.state === "waiting" &&
+      latest.kind === "waiting" &&
+      body === `${s.tabName} in ${s.workspaceName} is waiting for input.`) ||
+    isBareAskUserQuestion(s) ||
+    /^(?:waiting for input|agent needs input|your agent is waiting for your answer in the terminal)\.?$/iu.test(
+      body.trim(),
+    )
+  ) {
+    return "";
+  }
+  return body;
+}
+
+function hasLongTerminalPrompt(session: NotificationSession): boolean {
+  if (!["terminal", "task"].includes(session.category) || !isPendingNotificationQuestion(session)) return false;
+  const prompt = sessionBody(session);
+  return prompt.length > 180 || prompt.includes("\n");
+}
+
+function isBareAskUserQuestion(s: NotificationSession): boolean {
+  return /^AskUserQuestion\s*$/iu.test(`${s.events?.[0]?.body || s.events?.[0]?.title || ""}`.trim());
+}
+
+function isQuestionEvent(s: NotificationSession): boolean {
+  return s.events?.[0]?.kind === "question" || isBareAskUserQuestion(s);
+}
+
+function isSourceOwnedDecision(s: NotificationSession): boolean {
+  return s.category === "sandbox" || s.category === "review-trust";
+}
+
+function isActionableTerminalWait(s: NotificationSession): boolean {
+  return (
+    needsNotificationAttention(s) &&
+    s.state === "waiting" &&
+    ["terminal", "task", "rate-limit"].includes(s.category) &&
+    !isSourceOwnedDecision(s)
+  );
+}
+
+function canOpenAttentionDestination(s: NotificationSession): boolean {
+  if (!appStore.payload) return false;
+  const target = resolveJumpTarget(s);
+  return Boolean(target.workspaceId);
+}
+
+function attentionDestinationLabel(s: NotificationSession): string {
+  if (s.category === "review") return s.meta?.kind === "connection-error" ? "Open connection" : "Open review";
+  if (s.category === "automation") return "Open automation";
+  return "Open destination";
 }
 
 function sessionDetails(s: NotificationSession): NotificationSession["events"][number]["details"] {
@@ -1808,36 +2202,30 @@ async function copyNotificationPath(path: string, sessionId: string): Promise<vo
 }
 
 function itemClass(s: NotificationSession): Record<string, boolean> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const flatIdx = (visibleSessions.value as any[]).indexOf(s);
+  const attention = needsNotificationAttention(s);
+  const reviewPending = needsNotificationReview(s);
   const provider = s.meta?.provider || "";
   const providerSuffix = reviewProviderInfo(provider)?.workspaceKind || "";
   // Flash (warm pulse + icon shake) is meant to draw the eye to something new.
   // Once the user has acted on the session (resolved: jumped/dismissed/snoozed),
   // the row goes grey and any ongoing flash should stop — otherwise the shake
   // keeps running on an item the user already handled.
-  const shouldFlash = s.state !== "resolved" && flashingIds.value.has(s.id);
+  const shouldFlash = attention && s.state !== "resolved" && flashingIds.value.has(s.id);
   const cls: Record<string, boolean> = {
-    "notification-item--urgent": s.urgency === "urgent",
-    "notification-item--unread": s.state === "waiting",
-    "notification-item--selected": keyboardActive.value && flatIdx === selectedIndex.value,
+    "notification-item--urgent": attention && s.urgency === "urgent",
+    "notification-item--unread": attention && s.state === "waiting",
+    "notification-item--activity": !attention,
+    "notification-item--review-pending": reviewPending,
+    "notification-item--failed": typeof s.meta?.exitCode === "number" && s.meta.exitCode !== 0,
+    "notification-item--selected": keyboardActive.value && displayedSessions.value[selectedIndex.value]?.id === s.id,
     "notification-item--review": s.category === "review",
-    [`notification-item--${s.state}`]: true,
+    [`notification-item--${s.state}`]: !reviewPending,
     "notification-item--flash": shouldFlash,
   };
   if (s.category === "review" && providerSuffix) {
     cls[`notification-item--review-${providerSuffix}`] = true;
   }
   return cls;
-}
-
-// Build the backend sessionId for a notification session row. `viewId` is the
-// full `workspaceId:panelId` key as captured in useNotificationCapture from
-// `alert.sessionId` — use it directly. Prepending `workspaceId` again produced
-// a malformed `workspaceId:workspaceId:panelId`, which parseSessionId
-// split wrong and caused clearProjectAlerts / resetSessionSignal to no-op.
-function backendSessionId(s: NotificationSession): string {
-  return s.viewId || s.id;
 }
 
 type ReviewInboxFocus = {
@@ -1877,6 +2265,14 @@ function resolveJumpTarget(s: NotificationSession): {
   reviewCommentFocus?: ReviewCommentFocus;
 } {
   if (s.category !== "review") {
+    if (s.meta?.companionQuestion || s.meta?.taskFailure) {
+      const workspace = appStore.payload?.appState?.workspaces?.find((item) => item.id === s.workspaceId);
+      const dashboard = workspace?.panels?.find((panel) => panel.command === "__task-dashboard__");
+      return {
+        workspaceId: s.workspaceId || "",
+        viewId: dashboard ? `task-dashboard:${dashboard.id}` : s.viewId || "",
+      };
+    }
     if (s.category === "automation") {
       const workspaceId = s.workspaceId || "";
       const workspace = appStore.payload?.appState?.workspaces?.find((item) => item.id === workspaceId);
@@ -1891,8 +2287,8 @@ function resolveJumpTarget(s: NotificationSession): {
     // mid-companion-loop lives in the task workspace, and jumping to its owner
     // would land on a workspace that no longer shows it. Ownership is
     // unchanged — only the destination of this click is.
-    const workspaceId = s.workspaceId || "";
     const viewId = s.viewId || "";
+    const workspaceId = s.meta?.alertSessionId ? viewId.split(":")[0] : s.workspaceId || "";
     const panelId = viewId.startsWith(`${workspaceId}:`) ? viewId.slice(workspaceId.length + 1) : "";
     const host = panelId ? appStore.getCompanionPrimaryHost(workspaceId, panelId) : null;
     if (host) return { workspaceId: host.taskWorkspaceId, viewId: host.viewId };
@@ -1972,10 +2368,12 @@ function resolveJumpTarget(s: NotificationSession): {
 /**
  * Navigate the app to a workspace/view, asking first when the target lives in
  * another profile. Shared by the Alerts jump and the Agents tab so the two
- * cannot drift; it performs navigation ONLY — no thread is resolved, cleared
- * or acknowledged here.
+ * cannot drift. A result carries its identity across the workspace switch.
  */
-async function navigateToTarget(target: { workspaceId: string; viewId: string }): Promise<boolean> {
+async function navigateToTarget(
+  target: { workspaceId: string; viewId: string },
+  reviewEventId?: string,
+): Promise<boolean> {
   if (!target.workspaceId || !appStore.payload) return false;
 
   // Resolve the target workspace's profile and compare with the active profile.
@@ -2015,7 +2413,11 @@ async function navigateToTarget(target: { workspaceId: string; viewId: string })
     if (!opened) return false;
   }
   if (target.viewId) {
-    const opened = await notifStore.runWithToast("Open tab failed", () => appStore.activateView(target.viewId));
+    const opened = await notifStore.runWithToast("Open tab failed", () =>
+      reviewEventId
+        ? appStore.activateView(target.viewId, { requireConfirmation: true, reviewEventId })
+        : appStore.activateView(target.viewId),
+    );
     if (!opened) return false;
   }
   return true;
@@ -2103,56 +2505,42 @@ watch(
   { immediate: true },
 );
 
-async function jumpToSandboxRequest(s: NotificationSession): Promise<void> {
+async function jumpToSandboxRequest(s: NotificationSession): Promise<boolean> {
   const record = sandboxRequests.records.find((item) => item.workspaceId === s.workspaceId);
-  await navigateToTarget({ workspaceId: s.workspaceId, viewId: record?.sessionId || "" });
+  return navigateToTarget({ workspaceId: s.workspaceId, viewId: record?.sessionId || "" });
 }
 
 /** The review agent's own terminal; the entry stays, it is the question and its button. */
-async function openReviewTrustTerminal(s: NotificationSession): Promise<void> {
-  await navigateToTarget({ workspaceId: s.workspaceId, viewId: s.viewId.replace(/^review-trust:/u, "") });
+async function openReviewTrustTerminal(s: NotificationSession): Promise<boolean> {
+  return navigateToTarget({ workspaceId: s.workspaceId, viewId: s.viewId.replace(/^review-trust:/u, "") });
 }
 
-async function jump(s: NotificationSession): Promise<void> {
+async function jump(s: NotificationSession): Promise<boolean> {
   // The entry is the question itself: opening the tab that asked neither answers nor resolves it, and the dock
   // stays open so the buttons are still in reach.
+  let navigated: boolean;
   if (s.category === "sandbox") {
-    await jumpToSandboxRequest(s);
-    return;
-  }
-  if (s.category === "review-trust") {
-    await openReviewTrustTerminal(s);
-    return;
-  }
-  const target = resolveJumpTarget(s);
-  if (!target.workspaceId || !appStore.payload) {
-    if (!notifStore.pinned) notifStore.closePanel();
-    return;
-  }
-  const navigated = await navigateToTarget(target);
-  if (!navigated) return;
+    navigated = await jumpToSandboxRequest(s);
+  } else if (s.category === "review-trust") {
+    navigated = await openReviewTrustTerminal(s);
+  } else {
+    const target = resolveJumpTarget(s);
+    navigated = await navigateToTarget(target, needsNotificationReview(s) ? s.events[0].id : undefined);
+    if (navigated && target.pullRequestFocus) appStore.requestInboxPullRequestFocus(target.pullRequestFocus);
+    if (navigated && target.reviewCommentFocus) appStore.requestReviewCommentFocus(target.reviewCommentFocus);
 
-  if (target.pullRequestFocus) appStore.requestInboxPullRequestFocus(target.pullRequestFocus);
-  if (target.reviewCommentFocus) appStore.requestReviewCommentFocus(target.reviewCommentFocus);
-
-  // Connection-error notifications have no PR / review workspace to land on —
-  // resolveJumpTarget routed us to the provider inbox above. Ask that inbox to
-  // switch to its Connections tab and highlight the failing connection so the
-  // click leads to the actual problem instead of the default PR list.
-  if (s.meta?.kind === "connection-error" && s.meta?.connectionId) {
-    appStore.requestInboxConnectionFocus(s.meta.provider || "", s.meta.connectionId);
+    // Connection-error notifications have no PR / review workspace to land on —
+    // resolveJumpTarget routed us to the provider inbox above. Ask that inbox to
+    // switch to its Connections tab and highlight the failing connection so the
+    // click leads to the actual problem instead of the default PR list.
+    if (navigated && s.meta?.kind === "connection-error" && s.meta?.connectionId) {
+      appStore.requestInboxConnectionFocus(s.meta.provider || "", s.meta.connectionId);
+    }
   }
-  // Jump = user engaged with this session → dismissed=false (resets adaptive counter).
-  // Clear only after any cross-profile confirmation and navigation succeeds; a
-  // cancelled switch must leave the notification actionable.
-  if (s.category !== "review") {
-    await notifStore.runWithToast("Clear notification failed", () =>
-      notifStore.clearOnBackend(backendSessionId(s), { dismissed: false }),
-    );
-  }
-  notifStore.setState(s.id, "resolved");
-  // Pinned dock stays open — the item greys in place instead of the panel closing.
+  if (!navigated) return false;
+  // A question still needs an answer at its source.
   if (!notifStore.pinned) notifStore.closePanel();
+  return true;
 }
 
 /**
@@ -2186,15 +2574,23 @@ async function discardOperation(s: NotificationSession): Promise<void> {
 }
 
 async function dismiss(s: NotificationSession): Promise<void> {
-  // Dismiss = user silenced the alert WITHOUT engaging → dismissed=true.
-  // Feeds adaptive suppression for terminal alerts; review events don't
-  // use adaptive suppression, so skip the backend call.
-  if (s.category !== "review" && s.category !== "sandbox" && s.category !== "review-trust") {
-    await notifStore.runWithToast("Clear notification failed", () =>
-      notifStore.clearOnBackend(backendSessionId(s), { dismissed: true }),
-    );
+  if (isSourceOwnedDecision(s) || s.meta?.companionQuestion) return;
+  const event = s.events[0];
+  if (!event) return;
+  const expectedAlertId = event.sourceAlertId?.startsWith("legacy:") ? undefined : event.sourceAlertId;
+  if (s.state === "waiting" && ["terminal", "task", "rate-limit"].includes(s.category)) {
+    let matched = false;
+    const cleared = await notifStore.runWithToast("Clear notification failed", async () => {
+      matched = await notifStore.clearOnBackend(s.meta?.alertSessionId || s.viewId || s.id, {
+        dismissed: true,
+        expectedAlertId,
+      });
+    });
+    if (!cleared || !matched) return;
   }
-  notifStore.setState(s.id, "resolved");
+  if (notifStore.sessions.find((session) => session.id === s.id)?.events[0]?.id === event.id) {
+    notifStore.setState(s.id, "resolved");
+  }
 }
 
 function snooze(s: NotificationSession): void {
@@ -2205,55 +2601,73 @@ function onClickSession(s: NotificationSession): void {
   jump(s);
 }
 
+function acknowledge(s: NotificationSession): void {
+  notifStore.setState(s.id, "resolved");
+}
+
 function onKeydown(ev: KeyboardEvent): void {
+  if (ev.defaultPrevented) return;
   if (ev.key === "Escape") {
     // When pinned, Esc is a no-op — user expects the dock to stay put.
     if (notifStore.pinned) return;
     ev.preventDefault();
     notifStore.closePanel();
+    nextTick(() => {
+      const opener = panelOpener?.isConnected && panelOpener !== document.body ? panelOpener : null;
+      const bell = Array.from(document.querySelectorAll<HTMLElement>('[data-role="notification-bell"]')).find(
+        (el) => el.getClientRects().length,
+      );
+      (opener || bell)?.focus({ preventScroll: true });
+    });
     return;
   }
-  if (activeTab.value !== "alerts") return;
+  if (activeTab.value !== "alerts" || ev.altKey || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
   // The notes under the alerts are teleported into this panel, so their typing bubbles here.
   if (isTextEntryTarget(ev.target)) return;
+  const target = ev.target;
+  if (!(target instanceof Element)) return;
+  const row = target.closest<HTMLElement>("[data-notification-session]");
+  if (!row && target !== panelRef.value) return;
+  if ((ev.key === "Enter" || ev.key === " ") && target.closest("button, a, summary, [role='button']")) return;
   const list = allVisible.value;
-  if (list.length === 0) return;
-  const current = list[selectedIndex.value];
+  const index = row ? list.findIndex((s) => s.id === row.dataset.notificationSession) : selectedIndex.value;
+  const current = list[index];
+  if (!current) return;
   switch (ev.key) {
     case "j":
     case "ArrowDown":
-      ev.preventDefault();
-      keyboardActive.value = true;
-      selectedIndex.value = Math.min(list.length - 1, selectedIndex.value + 1);
+      focusNotification(list[Math.min(list.length - 1, index + 1)].id);
       break;
     case "k":
     case "ArrowUp":
-      ev.preventDefault();
-      keyboardActive.value = true;
-      selectedIndex.value = Math.max(0, selectedIndex.value - 1);
+      focusNotification(list[Math.max(0, index - 1)].id);
+      break;
+    case "Home":
+      focusNotification(list[0].id);
+      break;
+    case "End":
+      focusNotification(list[list.length - 1].id);
       break;
     case "Enter":
-      ev.preventDefault();
-      if (current) jump(current);
+      if (isNotificationSnoozed(current)) return;
+      if (!ev.repeat) jump(current);
       break;
     case "d":
-      ev.preventDefault();
-      if (current) dismiss(current);
+      if (isNotificationSnoozed(current) || !needsNotificationAttention(current) || isSourceOwnedDecision(current))
+        return;
+      selectedIndex.value = index;
+      if (!ev.repeat) dismiss(current);
       break;
     case "s":
-      ev.preventDefault();
-      if (current) snooze(current);
+      if (isNotificationSnoozed(current) || !needsNotificationAttention(current) || current.category === "sandbox")
+        return;
+      selectedIndex.value = index;
+      if (!ev.repeat) snooze(current);
       break;
-    case "A":
-      if (ev.shiftKey) {
-        ev.preventDefault();
-        // Keyboard parity with the "Ack finished" button — both must scope
-        // to the active profile so a Shift+A while viewing profile B
-        // doesn't silence profile A's unread badge in other windows.
-        ackFinishedInProfile();
-      }
-      break;
+    default:
+      return;
   }
+  ev.preventDefault();
 }
 
 useDismissable(() => notifStore.panelOpen && !notifStore.pinned, panelRef, {
@@ -2262,7 +2676,8 @@ useDismissable(() => notifStore.panelOpen && !notifStore.pinned, panelRef, {
   // The bell and the running-agent chip are openers living outside the panel:
   // their own click already decides what the panel should do, so the outside-
   // click dismiss must not fire first and close what they are about to open.
-  ignoreSelector: "[data-role='notification-bell'], [data-role='agent-run-chip']",
+  ignoreSelector:
+    "[data-role='notification-bell'], [data-role='agent-run-chip'], .notification-toast, .persistent-toast",
 });
 
 // Close the narrow-panel tab dropdown on any pointer-down outside it. Runs

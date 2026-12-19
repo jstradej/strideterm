@@ -281,14 +281,36 @@ describe("TabStrip", () => {
     expect(tabs[1].classes()).not.toContain("tab--grouped");
   });
 
-  test("shows attention bell for tabs with tabAttention", () => {
+  test("marks only the matching tab until its result is reviewed", async () => {
     const store = useAppStore();
-    const now = new Date().toISOString();
+    store.payload = makePayload([
+      { id: "ws1:shell", title: "Shell" },
+      { id: "ws1:a", title: "Codex" },
+      { id: "ws1:b", title: "Codex" },
+    ]);
+    store.activeViewId = "ws1:shell";
+    const inbox = useNotificationStore();
+    inbox.add({ title: "Done", kind: "completed", reviewable: true, workspaceId: "ws1", viewId: "ws1:b" });
+    const wrapper = mount(TabStrip);
+    expect(wrapper.findAll(".tab__attention")).toHaveLength(1);
+    expect(wrapper.get('[data-view-id="ws1:b"] .tab__attention').attributes("title")).toContain("ready to review");
+    inbox.markNotificationReviewed(inbox.sessions[0].id);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".tab__attention").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  test("shows the terminal's request until the user snoozes it", async () => {
+    const store = useAppStore();
     store.payload = makePayload([{ id: "ws1:shell", title: "Shell" }]);
-    // Override getTabAttentionForView to return attention for ws1:shell
-    store.getTabAttentionForView = () => ({ count: 1, alerts: [{ title: "Build" }], latestAt: now });
+    const inbox = useNotificationStore();
+    inbox.add({ title: "Which test?", kind: "question", workspaceId: "ws1", viewId: "ws1:shell" });
     const wrapper = mount(TabStrip);
     expect(wrapper.find(".tab__attention").exists()).toBe(true);
+    inbox.snooze(inbox.sessions[0].id);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".tab__attention").exists()).toBe(false);
+    wrapper.unmount();
   });
 
   test("shows a role-aware linked badge on the Primary tab when a companion loop is attached to it", () => {

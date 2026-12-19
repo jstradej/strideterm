@@ -764,11 +764,6 @@ export const useAppStore = defineStore("app", () => {
     return (result as AnyApi).visibleTabs;
   });
 
-  // Notifications are deliberately NOT acknowledged by activating a tab:
-  // clicking through tabs is browsing, not acting on a result. Acknowledgement
-  // happens on real typing into the session — notifications.resolveByEngagement,
-  // wired from the terminal store's onUserInput.
-
   // Keep per-workspace split cache in sync with current splitGroup
   watch(splitGroup, (next) => {
     const wsId = myActiveWorkspaceId.value;
@@ -1595,22 +1590,39 @@ export const useAppStore = defineStore("app", () => {
     {
       focus: _focus = true,
       requireConfirmation = false,
+      reviewEventId,
       activationGeneration: requestedGeneration,
       signal,
     }: {
       focus?: boolean;
       requireConfirmation?: boolean;
+      reviewEventId?: string;
       activationGeneration?: number;
       signal?: AbortSignal;
     } = {},
   ): Promise<void> {
     if (!viewId) return;
     const hosted = resolveHostedView(viewId);
+    const requestedViewId = viewId;
     if (hosted) {
       hostedTerminalReveal.value = { panelId: hosted.panelId, nonce: (hostedTerminalReveal.value?.nonce ?? 0) + 1 };
       viewId = hosted.hostViewId;
     }
-    if (viewId === activeViewId.value && !requireConfirmation) return;
+    // Only an explicit visit counts. Payload restoration and a terminal simply
+    // being visible when a result arrives must leave it in Ready to review.
+    const selectedTab = workspaceTabs.value.find((tab) => tab.id === viewId);
+    const terminalId = hosted ? requestedViewId : selectedTab?.type === "terminal" ? tabSessionId(selectedTab) : "";
+    if (reviewEventId && (!selectedTab || !terminalId)) throw new Error("Result terminal is no longer available");
+    const resultId = reviewEventId ?? (terminalId && useNotificationStore().pendingResultId(terminalId));
+    const reviewOpenedResult = () => {
+      if (resultId && activeViewId.value === viewId && !signal?.aborted) {
+        void useNotificationStore().reviewResult(terminalId, resultId);
+      }
+    };
+    if (viewId === activeViewId.value && !requireConfirmation) {
+      if (!pendingViewActivationId.value) reviewOpenedResult();
+      return;
+    }
     const generation = requestedGeneration ?? ++viewActivationGeneration;
     const isCurrent = () => generation === viewActivationGeneration && !signal?.aborted;
     if (!isCurrent()) throw new Error("View activation was superseded");
@@ -1627,6 +1639,7 @@ export const useAppStore = defineStore("app", () => {
       pendingViewActivationId.value = "";
       activeViewId.value = viewId;
       activeSessionId.value = binding.sourceSessionId;
+      reviewOpenedResult();
       if (workspaceId && (_api as CallableTransport)?.setWorkspaceUIState) {
         (_api as CallableTransport).setWorkspaceUIState(workspaceId, { activeViewId: viewId }).catch(() => {});
       }
@@ -1634,7 +1647,6 @@ export const useAppStore = defineStore("app", () => {
     }
 
     activeViewId.value = viewId;
-    const selectedTab = (workspaceTabs.value as AnyApi[]).find((tab: AnyApi) => tab.id === viewId) || null;
     if (
       (selectedTab && (selectedTab as AnyApi).type !== "terminal") ||
       isGitViewId(viewId) ||
@@ -1650,6 +1662,7 @@ export const useAppStore = defineStore("app", () => {
     ) {
       pendingViewActivationId.value = "";
       activeSessionId.value = null;
+      if (hosted) reviewOpenedResult();
       const wsId = myActiveWorkspaceId.value;
       if (isJiraViewId(viewId) && wsId) {
         const jiraViewId = jiraViewIdFromTab(viewId, wsId);
@@ -1719,6 +1732,7 @@ export const useAppStore = defineStore("app", () => {
         pendingViewActivationId.value = "";
       }
       payload.value = maybeApplyMockFromUrl(scopePayloadToWindow(nextPayload) as AnyApi) as StatePayload;
+      if (!pendingViewActivationId.value) reviewOpenedResult();
     } catch (error) {
       if (pendingViewActivationId.value === viewId && generation === viewActivationGeneration) {
         pendingViewActivationId.value = "";
@@ -1939,7 +1953,7 @@ export const useAppStore = defineStore("app", () => {
     return getWorkspaceAttention(payload.value, workspaceId);
   }
 
-  function getTabAttentionForView(workspaceId: string, viewId: string): unknown {
+  function getTabAttentionForView(workspaceId: string, viewId: string) {
     return getTabAttention(payload.value, workspaceId, viewId, { isGitViewId, isDockerViewId });
   }
 
@@ -2180,7 +2194,10 @@ export const useAppStore = defineStore("app", () => {
       const automations = useAutomationsStore();
       api.onAutomationRunFinished?.((event) => {
         automations.acceptRun(event);
-        workspaceActions.reportAutomationRun(event);
+        const summary = (payload.value as AnyApi)?.automations?.byWorkspaceId?.[event.workspaceId]?.lastRun;
+        const fromManualRequest = automations.consumeManualRequest(event.runId);
+        const fromRunSummary = summary?.runId === event.runId && summary?.trigger?.type === "manual";
+        workspaceActions.reportAutomationRun(event, { userRequested: fromManualRequest || fromRunSummary });
       });
       watch(
         () => [(payload.value as AnyApi)?.automations?.recentRuns, myActiveProfileId.value],
@@ -2192,7 +2209,7 @@ export const useAppStore = defineStore("app", () => {
       );
       watch(
         () => [(payload.value as AnyApi)?.automations?.recentAgentChanges, myActiveProfileId.value],
-        ([changes]) => workspaceActions.reportAutomationAgentChanges(changes),
+        ([changes]) => workspaceActions.reportAutomationAgentChanges(changes, { late: true }),
         { immediate: true },
       );
       watch(

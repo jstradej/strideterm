@@ -1,4 +1,4 @@
-import { watch, onScopeDispose } from "vue";
+import { computed, watch, onScopeDispose } from "vue";
 import { useAppStore } from "../stores/app.js";
 import { useTerminalStore } from "../stores/terminal.js";
 import { classifyViewType } from "../app/helpers.js";
@@ -7,6 +7,8 @@ import { isCompanionPrimaryViewId, resolveCompanionPrimaryBinding } from "../../
 import { isMobileViewport } from "./useIsNarrow.js";
 import type { Transport } from "../transport.js";
 import { windowBackend } from "../window-backend.js";
+import { useNotificationInbox } from "./useNotificationInbox.js";
+import { isInputBlockingKind } from "../../electron/shared/attention-kinds.js";
 
 /**
  * Terminal sessions rendered by workspace-grid cells. The grid shows OTHER
@@ -119,7 +121,25 @@ export function useAttentionSync(api: Transport) {
   const appStore = useAppStore();
   const terminal = useTerminalStore();
   const documentTitleBase = document.title || "strIDEterm";
-  let browserBadgeKey = "";
+  const { pendingSessions } = useNotificationInbox();
+  const inboxCount = computed(() => pendingSessions.value.length);
+  watch(
+    [inboxCount, () => appStore.activeProfile, windowBackend],
+    ([count, profile, backend]) => {
+      const profileLabel = profile.id !== "default" ? ` [${profile.name}]` : "";
+      const hostLabel = backend.kind === "peer" ? ` — ${backend.hostLabel}` : "";
+      document.title = `${count ? `(${count}) ` : ""}${documentTitleBase}${hostLabel}${profileLabel}`;
+    },
+    { immediate: true },
+  );
+  watch(
+    inboxCount,
+    (count) => {
+      const action = count ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.();
+      action?.catch?.(() => {});
+    },
+    { immediate: true },
+  );
   let resyncTimer: ReturnType<typeof setTimeout> | undefined;
   let syncDebounce: ReturnType<typeof setTimeout> | undefined;
   let lastSyncKey = "";
@@ -197,14 +217,6 @@ export function useAttentionSync(api: Transport) {
   );
 
   function sync() {
-    const { count, waitingCount } = appStore.attentionSummary;
-    const profile = appStore.activeProfile;
-    const profileLabel = profile.id !== "default" ? ` [${profile.name}]` : "";
-    const backend = windowBackend.value;
-    const hostLabel = backend.kind === "peer" ? ` — ${backend.hostLabel}` : "";
-    const base = documentTitleBase + hostLabel + profileLabel;
-    document.title = count > 0 ? `(${count}) ${base}` : base;
-
     const derived = deriveAttentionSync(
       appStore as any, // eslint-disable-line @typescript-eslint/no-explicit-any
       windowFocused,
@@ -215,23 +227,21 @@ export function useAttentionSync(api: Transport) {
     // without treating them as workspace activity or replacing the tab list.
     const setupIds = [...terminal.retainedTestSessionIds];
     const subscriptionIds = hostVisible ? [...derived.subscriptionIds, ...setupIds] : [];
-    const syncKey = `${derived.syncKey}:${hostVisible}:${setupIds.join(",")}`;
+    const inbox =
+      api.isRemote === false && appStore.payload
+        ? { profileId: appStore.activeProfile.id, count: inboxCount.value }
+        : undefined;
+    const syncKey = `${derived.syncKey}:${hostVisible}:${setupIds.join(",")}:${inbox?.count ?? ""}`;
 
     // Deduplicate: skip API call if nothing changed
     if (syncKey === lastSyncKey) return;
     lastSyncKey = syncKey;
 
-    // Update browser badge
-    const nextBadgeKey = `${count}:${waitingCount}:${profile.id}`;
-    if (browserBadgeKey !== nextBadgeKey) {
-      browserBadgeKey = nextBadgeKey;
-      if (typeof navigator.setAppBadge === "function") {
-        const action = count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge?.();
-        action?.catch?.(() => {});
-      }
-    }
-
-    api.syncAttentionContext?.({ visibleSessionIds, windowFocused: windowFocused && hostVisible });
+    api.syncAttentionContext?.({
+      visibleSessionIds,
+      windowFocused: windowFocused && hostVisible,
+      ...(inbox && { inbox }),
+    });
 
     // Drive the remote terminal-stream subscription off what is actually
     // rendered: the client streams (and replays) only those terminals —
@@ -239,17 +249,18 @@ export function useAttentionSync(api: Transport) {
     // above). No-op on the Electron transport, which streams everything over IPC.
     api.subscribeTerminals?.(subscriptionIds);
 
-    // If any visible tab still has an attention alert, schedule a re-sync
-    // so the backend clears it once ATTENTION_MIN_DISPLAY_MS (3s) elapses.
+    // Visible completion notices expire after the minimum display time. A waiting
+    // terminal stays pending until interaction or a source outcome.
     clearTimeout(resyncTimer);
     const hasVisibleAlert =
       hostVisible &&
-      (appStore.visibleTabs as unknown[]).some((tab) =>
-        appStore.getTabAttentionForView(
+      (appStore.visibleTabs as unknown[]).some((tab) => {
+        const alert = appStore.getTabAttentionForView(
           ((tab as { ownerWorkspaceId?: string }).ownerWorkspaceId as string) || appStore.activeWorkspace?.id || "",
           tabSessionId(tab as { id: string; sessionId?: string }),
-        ),
-      );
+        );
+        return alert && !isInputBlockingKind(alert.kind);
+      });
     if (hasVisibleAlert) {
       resyncTimer = setTimeout(() => {
         lastSyncKey = ""; // Force next sync
@@ -262,6 +273,7 @@ export function useAttentionSync(api: Transport) {
     () =>
       [
         appStore.attentionSummary,
+        inboxCount.value,
         appStore.activeProfile.id,
         appStore.visibleTabs,
         ...terminal.retainedTestSessionIds,
@@ -293,4 +305,5 @@ export function useAttentionSync(api: Transport) {
       window.removeEventListener("strideterm:host-visibility", onHostVisibility);
     }
   });
+  return inboxCount;
 }

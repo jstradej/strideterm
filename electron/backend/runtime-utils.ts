@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import os from "node:os";
-import { isInputBlockingKind } from "../shared/attention-kinds.js";
+import { isInputBlockingKind, isPassiveTerminalWait } from "../shared/attention-kinds.js";
 
 /**
  * Pure utility functions and constants shared across runtime modules.
@@ -407,6 +407,7 @@ export function createAttentionContext(): {
   visibleSessionIds: Set<string>;
   recentlyVisibleUntil: Map<string, number>;
   visibleByViewer: Map<string, Set<string>>;
+  focusedByViewer: Map<string, Set<string>>;
 } {
   return {
     // Effective visible set — the UNION of every viewer's currently-visible
@@ -420,6 +421,9 @@ export function createAttentionContext(): {
     // selection — e.g. a mobile client on a non-terminal Azure "Review" tab
     // reporting [] wiped the desktop's visible terminal, and the two flip-flopped.
     visibleByViewer: new Map(),
+    // Visible is not the same as attended: a selected tab in a blurred
+    // desktop window still needs to record incoming questions.
+    focusedByViewer: new Map(),
   };
 }
 
@@ -505,13 +509,22 @@ export function looksLikeShellPrompt(line: string): boolean {
   return SHELL_DROPOUT_PATTERNS.some((pattern) => pattern.test(line));
 }
 
+/** Hook fields shared by a permission prompt and the result of the corresponding tool. */
+export interface PermissionIdentity {
+  codex?: boolean;
+  claudeSessionId: string;
+  promptId: string;
+  agentId: string;
+  toolName: string;
+  fingerprint: string;
+}
+
 /**
  * One in-flight Claude Code permission request, remembered on the session
  * signal. `requestId` is our own UUID: the `PermissionRequest` hook input
  * carries no `tool_use_id`, so there is nothing from Claude to correlate on.
  */
-export interface PendingPermission {
-  toolName: string;
+export interface PendingPermission extends PermissionIdentity {
   /** `Tool: argument` — what the alert says. */
   summary: string;
   /** The argument alone, without the `Tool: ` prefix. */
@@ -526,16 +539,6 @@ export interface PendingPermission {
    * built from it merges requests that have nothing to do with each other.
    */
   requestKey: string;
-  /** Claude Code's own `session_id`, the field a later hook is matched on. */
-  claudeSessionId: string;
-  /**
-   * Claude's `prompt_id` — the USER PROMPT (turn) this request belongs to.
-   * Too coarse to identify a request, but it does separate the turns of one
-   * session when a later notification has to be matched to the right summary.
-   */
-  promptId: string;
-  /** Claude's `agent_id`, when the request came from a subagent. */
-  agentId: string;
   at: number;
 }
 
@@ -565,6 +568,13 @@ export function createSessionSignal(sessionId: string): {
   lastOutputAt: number;
   lastOutputLine: string;
   lastAlertAt: number;
+  decisionSettled: boolean;
+  permissionPrompt?: PermissionIdentity;
+  hookSessionId?: string;
+  hookTurnId?: string;
+  interruptedTurn?: boolean;
+  elicitation?: { id: string; agentId: string; url: boolean };
+  subagentIds?: Set<string>;
   lastHookAlertAt: number;
   everAlerted: boolean;
   hookCapable: boolean;
@@ -578,6 +588,8 @@ export function createSessionSignal(sessionId: string): {
   inputBuffer: string;
   inputFilterState: TerminalInputFilterState;
   lastAnimationAt: number;
+  programStatusStream?: import("./notifications/terminal-program-status.js").ProgramStatusStream;
+  programStatus?: import("../shared/types/state.js").TerminalProgramStatus;
   activity: string;
   activityStartedAt: number;
   lastExitCode: number | null;
@@ -597,6 +609,7 @@ export function createSessionSignal(sessionId: string): {
     lastOutputAt: 0,
     lastOutputLine: "",
     lastAlertAt: Date.now(),
+    decisionSettled: false,
     lastHookAlertAt: 0,
     // True once a user-facing alert has actually been raised for this
     // session. Distinct from `lastAlertAt` (which starts at signal creation
@@ -706,22 +719,24 @@ export function detectTerminalEnvironment({
 export function summarizeAttentionForProfile(
   payload: {
     appState?: { workspaces?: Array<{ id: string; profileId?: string }> };
-    attention?: { byWorkspace?: Record<string, { alerts?: Array<{ kind?: string }> }> };
+    attention?: { byWorkspace?: Record<string, { alerts?: Array<{ kind?: string; tier?: number; detail?: string }> }> };
   },
   profileId: string,
+  inboxCount?: number,
 ): { count: number; waitingCount: number } {
   const workspaces = payload?.appState?.workspaces || [];
   const byWorkspace = payload?.attention?.byWorkspace || {};
   const profileWsIds = new Set(workspaces.filter((ws) => (ws.profileId || "default") === profileId).map((ws) => ws.id));
-  let count = 0;
   let waitingCount = 0;
   for (const [wsId, bucket] of Object.entries(byWorkspace)) {
     if (!profileWsIds.has(wsId)) continue;
     const alerts = bucket?.alerts || [];
-    count += alerts.length;
-    waitingCount += alerts.filter((a) => isInputBlockingKind(a.kind)).length;
+    waitingCount += alerts.filter((a) => isInputBlockingKind(a.kind) && !isPassiveTerminalWait(a)).length;
   }
-  return { count, waitingCount };
+  // Open renderers also know about review decisions and snoozed reminders. With
+  // no renderer for this profile, the backend can still identify blocked terminals.
+  const count = inboxCount ?? waitingCount;
+  return { count, waitingCount: Math.min(waitingCount, count) };
 }
 
 // --- perf-deletion round 2 helpers -------------------------------------------

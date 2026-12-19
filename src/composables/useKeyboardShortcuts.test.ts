@@ -7,10 +7,11 @@
  * silently mid-keystroke.
  */
 import { describe, expect, test, beforeEach, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, h } from "vue";
 import { useKeyboardShortcuts } from "./useKeyboardShortcuts.js";
+import { useNotificationStore } from "../stores/notifications.js";
 import { useAppStore } from "../stores/app.js";
 import { rlog } from "../lib/renderer-log.js";
 
@@ -41,15 +42,6 @@ function mountHarness(api: AnyApi, onQuickOpen?: () => void) {
 
 function dispatchKeydown(init: KeyboardEventInit): void {
   window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
-}
-
-// Flush the microtask queue enough times for handleKeydown's inner await
-// chain (handleKeydownInner's await -> the rejection -> the outer catch) to
-// settle.
-async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
 }
 
 describe("useKeyboardShortcuts — unhandled rejection guard", () => {
@@ -98,7 +90,7 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
     document.body.append(files);
     try {
       panel.dispatchEvent(new KeyboardEvent("keydown", { key: "r", metaKey: true, bubbles: true }));
-      await flushMicrotasks();
+      await flushPromises();
       expect(api.restartTerminal).not.toHaveBeenCalled();
     } finally {
       files.remove();
@@ -116,7 +108,7 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
       dispatchKeydown({ key: "r", ctrlKey: true });
     }).not.toThrow();
 
-    await flushMicrotasks();
+    await flushPromises();
 
     expect(api.restartTerminal).toHaveBeenCalledWith("workspace-1:panel-1");
     expect(rlog).toHaveBeenCalledWith(
@@ -136,6 +128,14 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
         workspaces: [{ id: "ws-1", name: "WS1", panels: [] }],
       },
     } as AnyApi;
+    const notifications = useNotificationStore();
+    const result = notifications.add({
+      kind: "completed",
+      title: "Finished",
+      reviewable: true,
+      workspaceId: "ws-1",
+      viewId: "ws-1:panel",
+    });
     appStore.activateWorkspaceInGrid = vi.fn().mockRejectedValue(new Error("activate failed"));
     const wrapper = mountHarness(api);
 
@@ -143,9 +143,10 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
       dispatchKeydown({ code: "Digit1", ctrlKey: true });
     }).not.toThrow();
 
-    await flushMicrotasks();
+    await flushPromises();
 
     expect(appStore.activateWorkspaceInGrid).toHaveBeenCalledWith("ws-1");
+    expect(notifications.pendingResultId("ws-1:panel")).toBe(result.id);
     expect(rlog).toHaveBeenCalledWith(
       "error",
       "[keyboard-shortcut] handler failed",

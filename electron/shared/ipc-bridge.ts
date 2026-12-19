@@ -401,6 +401,8 @@ export interface StridetermAPI {
     { ok: true; path: string; source: "clipboard-path" | "saved" } | { ok: false; reason?: string }
   >;
   showSystemNotification: (payload: NotificationShow) => Promise<unknown>;
+  /** Subscribe to an OS notification activation for its originating thread. */
+  onNotificationOpenSession?: (handler: (sessionId: string, sourceId?: string) => void) => () => void;
   checkForUpdates: () => Promise<unknown>;
   getAppUpdateStatus: () => Promise<AppUpdateStatus>;
   downloadAppUpdate: () => Promise<void>;

@@ -382,6 +382,11 @@
     color: var(--danger);
   }
 
+  .mobile-tab-picker__trigger-status--warning,
+  .mobile-tab-picker__status.mobile-tab-picker__status--warning {
+    color: var(--warning, #fbbf24);
+  }
+
   .mobile-tab-picker__chevron {
     flex-shrink: 0;
     width: 12px;

@@ -292,6 +292,7 @@ interface WorkspaceCardData {
   isolated?: boolean;
   agentActivityState?: string | null;
   agentActivityLabel?: string;
+  programStatus?: string | null;
   name: string;
   summary?: string;
   title?: string;

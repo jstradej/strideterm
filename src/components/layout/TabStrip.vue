@@ -121,7 +121,11 @@
             >{{ tab.taskBadge }}</small
           >
           <small v-else-if="tab.taskBadge" class="tab-strip-compact-picker__item-status">{{ tab.taskBadge }}</small>
-          <small v-else class="tab-strip-compact-picker__item-status">{{ tab.status }}</small>
+          <small
+            v-else
+            :class="['tab-strip-compact-picker__item-status', `tab-strip-compact-picker__item-status--${tab.tone}`]"
+            >{{ tab.status }}</small
+          >
           <TabNoteMarker v-if="tab.notes" :notes="tab.notes" picker @edit="store.openTabNotesDialog(tab.id)" />
           <span
             class="tab-strip-compact-picker__item-menu"
@@ -140,7 +144,8 @@ import { PATHS_MIME } from "../../lib/terminal-path-drop.js";
 import { computed, ref, nextTick, watch, onBeforeUnmount } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import { useTerminalStore } from "../../stores/terminal.js";
-import { useNotificationStore } from "../../stores/notifications.js";
+import { needsNotificationReview, useNotificationStore } from "../../stores/notifications.js";
+import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
 import { useGitUiStore } from "../../stores/git-ui.js";
 import { useTabDragDrop } from "../../composables/useDragDrop.js";
 import { isFreshAlert, isGitViewId, tabAttentionTitle } from "../../app/helpers.js";
@@ -173,13 +178,6 @@ const COMPANION_BADGE_LABELS: Record<string, string> = {
   consultant: "Consult",
   critic: "Critique",
 };
-
-interface AttentionAlert {
-  title?: string;
-  kind?: string;
-  exitCode?: number;
-  at?: string;
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApi = any;
@@ -230,6 +228,7 @@ const props = withDefaults(
 const store = useAppStore();
 const termStore = useTerminalStore();
 const notifications = useNotificationStore();
+const { pendingByWorkspace } = useNotificationInbox();
 const gitUiStore = useGitUiStore();
 
 function isGitTabRefreshing(viewId: string): boolean {
@@ -364,8 +363,14 @@ const tabModels = computed<TabStripTabModel[]>(() => {
     // Attention stays owned by the SOURCE session even when the tab is drawn
     // in another workspace — look it up by owner workspace + real session id.
     const sessionId = tabSessionId(tab);
-    const tabAttention = store.getTabAttentionForView(tab.ownerWorkspaceId || workspace?.id || "", sessionId) as
-      AttentionAlert | null | undefined;
+    const ownerId = tab.ownerWorkspaceId || workspace?.id || "";
+    const pending = pendingByWorkspace.value.get(ownerId)?.find((session) => session.viewId === sessionId);
+    const hasResult = pending && needsNotificationReview(pending);
+    const exitCode = pending?.meta?.exitCode;
+    const tabAttention = pending ? { kind: pending.events[0]?.kind, at: pending.latestAt, title: tab.title } : null;
+    const attentionTooltip = hasResult
+      ? `${tab.title} has a result ready to review${Number.isInteger(exitCode) ? ` (exit ${exitCode})` : ""}.`
+      : tabAttentionTitle(tabAttention);
 
     // Task runner badge for worker/judge panels
     let taskBadge = "";
@@ -428,7 +433,7 @@ const tabModels = computed<TabStripTabModel[]>(() => {
     // When the tab has an attention alert, the bell already conveys
     // "agent needs input". Keeping the activity chip visible ("running")
     // contradicts that — suppress the chip so the bell speaks alone.
-    const suppressStatus = !!tabAttention;
+    const suppressStatus = !!tabAttention && !hasResult;
     const jiraViewId = String((tab as AnyApi).jiraViewId || "");
     const panel = (store.getPanelByViewId(tab.id) as { panel?: { notes?: string; launch?: PanelLaunch } } | undefined)
       ?.panel;
@@ -457,7 +462,7 @@ const tabModels = computed<TabStripTabModel[]>(() => {
       borrowed: !!tab.borrowed,
       attention: !!tabAttention,
       attentionFresh: isFreshAlert(tabAttention),
-      attentionTooltip: tabAttentionTitle(tabAttention),
+      attentionTooltip,
       taskBadge,
       taskTooltip,
       companionWorkspaceId,
@@ -469,7 +474,7 @@ const tabModels = computed<TabStripTabModel[]>(() => {
       tmuxLabel,
       titleTooltip:
         taskTooltip ||
-        tabAttentionTitle(tabAttention) ||
+        attentionTooltip ||
         tmuxLabel ||
         tab.tooltip ||
         (tab.persistent || (tab.type === "jira" && workspace?.kind === "jira" && jiraViewId !== "issues")

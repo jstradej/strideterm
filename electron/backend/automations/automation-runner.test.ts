@@ -49,12 +49,33 @@ async function setup() {
   return { cwd, journal, runner, restartAgent, stopSession, sessionOutput, finished, automation, disableForFailures };
 }
 describe("automation agent runner", () => {
+  it.each([
+    ["Interrupt", "stopped", "agent-interrupted"],
+    ["StopFailure", "failed", "agent-stop-failure"],
+    ["SessionEnd", "failed", "agent-session-ended"],
+  ] as const)("handles %s without declaring success", async (hook, state, reason) => {
+    const x = await setup();
+    const id = await x.runner.fire("auto", { type: "manual" });
+    await vi.waitFor(async () => expect((await x.journal.read("auto")).runs[0]?.state).toBe("running"));
+    const run = (await x.journal.read("auto")).runs.find((item) => item.runId === id)!;
+    expect(await x.runner.onHookEvent({ sessionId: run.sessionId, hook })).toBe(true);
+    expect((await x.journal.read("auto")).runs.find((item) => item.runId === id)).toMatchObject({ state, reason });
+  });
+
+  it("does not consume lifecycle hooks for an unrelated session", async () => {
+    const x = await setup();
+    expect(await x.runner.onHookEvent({ sessionId: "elsewhere", hook: "Interrupt" })).toBe(false);
+  });
+
   it("keeps a silent confirmation screen active until a result or completion hook proves completion", async () => {
     const x = await setup();
     const runId = await x.runner.fire("auto", { type: "manual" });
     await vi.waitFor(async () => expect((await x.journal.read("auto")).runs[0]?.state).toBe("running"));
     expect(await x.runner.idle("session", "fallback")).toBe(false);
     expect(x.finished).not.toHaveBeenCalled();
+    const update = vi.spyOn(x.journal, "update");
+    await x.runner.setDialog("session", false);
+    expect(update).not.toHaveBeenCalled();
     await x.runner.setDialog("session", true);
     await writeFile(path.join(x.cwd, ".strideterm", "automations", "auto", "runs", runId, "RESULT.md"), "Finished");
     expect(await x.runner.idle("session", "fallback")).toBe(false);

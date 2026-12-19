@@ -31,3 +31,19 @@ export const ATTENTION_KIND_QUESTION = "question";
 export function isInputBlockingKind(kind: string | undefined | null): boolean {
   return kind === ATTENTION_KIND_WAITING || kind === ATTENTION_KIND_QUESTION;
 }
+
+/** Idle and prompt detection describe terminal state without asking for a decision. */
+export function isPassiveTerminalWait(alert: { kind?: string; detail?: string; tier?: number }): boolean {
+  if (alert.kind !== ATTENTION_KIND_WAITING) return false;
+  const detail = (alert.detail || "").trim().toLowerCase();
+  return (
+    (alert.tier ?? 0) >= 3 ||
+    detail === "idle_prompt" ||
+    detail === "hook:notification" ||
+    detail.endsWith(":idle_prompt") ||
+    detail === "prompt-returned" ||
+    detail === "osc133-finished" ||
+    detail === "osc133" ||
+    detail === "hook:osc133"
+  );
+}

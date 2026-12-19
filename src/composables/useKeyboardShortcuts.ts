@@ -67,7 +67,7 @@ export function useKeyboardShortcuts(
         const workspaces = appStore.filteredWorkspaces.filter((ws: AnyApi) => ws.kind !== "group");
         const index = parseInt(digitMatch[1], 10) - 1;
         if (index < workspaces.length) {
-          await appStore.activateWorkspaceInGrid(workspaces[index].id);
+          await notifStore.visitWorkspace(workspaces[index].id, appStore.activateWorkspaceInGrid);
           termStore.focusActiveTerminal();
         }
         return;
@@ -236,7 +236,7 @@ export function useKeyboardShortcuts(
               ? list[0]
               : list[list.length - 1]
             : list[(currentIdx + direction + list.length) % list.length];
-        await appStore.activateWorkspaceInGrid(target.id);
+        await notifStore.visitWorkspace(target.id, appStore.activateWorkspaceInGrid);
         termStore.focusActiveTerminal();
         return;
       }

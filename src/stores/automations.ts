@@ -35,6 +35,7 @@ export const useAutomationsStore = defineStore("automations", () => {
   const app = useAppStore();
   const finished = new Map<string, AutomationRunFinished>();
   const waiters = new Map<string, Set<(run: AutomationRunFinished) => void>>();
+  const manualRequests = new Set<string>();
 
   function acceptRun(value: unknown): void {
     if (!value || typeof value !== "object") return;
@@ -75,7 +76,12 @@ export const useAutomationsStore = defineStore("automations", () => {
     const result = (await api.runAutomationNow({ workspaceId, idempotencyKey: crypto.randomUUID() })) as {
       runId: string;
     };
+    manualRequests.add(result.runId);
+    while (manualRequests.size > 100) manualRequests.delete(manualRequests.values().next().value!);
     return { runId: result.runId, completion: waitForRun(result.runId) };
+  }
+  function consumeManualRequest(runId: string): boolean {
+    return manualRequests.delete(runId);
   }
   async function setEnabled(workspaceId: string, expectedUpdatedAt: string, enabled: boolean): Promise<unknown> {
     const api = app.getApi();
@@ -225,5 +231,5 @@ export const useAutomationsStore = defineStore("automations", () => {
       onSubmit,
     });
   }
-  return { openEditor, acceptRun, reconcileRuns, waitForRun, runNow, setEnabled, stopRun };
+  return { openEditor, acceptRun, reconcileRuns, waitForRun, runNow, consumeManualRequest, setEnabled, stopRun };
 });

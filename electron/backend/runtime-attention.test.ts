@@ -31,7 +31,12 @@ function makeManager(initial: unknown, recovery: Set<string> = new Set()) {
     APP_CONFIG: { runtime: { projectAlertLimit: 10 }, ui: { defaultPanelStartup: "auto" } },
     AGENT_NAME_RE: /x/,
     ATTENTION_VISIBILITY_GRACE_MS: 0,
-    attentionContext: { visibleSessionIds: new Set(), recentlyVisibleUntil: new Map(), visibleByViewer: new Map() },
+    attentionContext: {
+      visibleSessionIds: new Set(),
+      recentlyVisibleUntil: new Map(),
+      visibleByViewer: new Map(),
+      focusedByViewer: new Map(),
+    },
     broadcastState: vi.fn(),
     isKnownPluginProject: () => false,
     getRecoveryCandidateIds: () => recovery,
@@ -138,5 +143,69 @@ describe("ensureVisibleSession deferred spawning", () => {
     vi.runAllTimers();
     expect(ensureSession.mock.calls.map((c) => c[1])).toEqual(["w:a"]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("pending questions survive project history limits", () => {
+  it("only returns a forwarding id for an accepted alert", () => {
+    const { manager } = makeManager(stateWith([panel("shell")], "shell"));
+    const target = { projectId: "w", panelId: "shell", sessionId: "w:shell", title: "shell" };
+    const acceptedId = manager.raiseAlert({ ...target, kind: "completed" });
+    expect(acceptedId).toBeTruthy();
+    expect(manager.raiseAlert({ ...target, kind: "waiting", detail: "idle_prompt" })).toBeNull();
+    expect(manager.projectAlerts.get("w")?.alerts[0]?.alertId).toBe(acceptedId);
+  });
+
+  it("keeps a blocked question when newer completed alerts fill the history", () => {
+    const { manager } = makeManager(stateWith([panel("shell")], "shell"));
+    manager.addProjectAlert({
+      projectId: "w",
+      panelId: "shell",
+      sessionId: "w:shell",
+      title: "shell",
+      kind: "question",
+      urgency: "normal",
+      detail: "hook:Notification:agent_needs_input",
+      message: "Which tests should I run?",
+    });
+    for (let index = 0; index < 12; index += 1) {
+      manager.addProjectAlert({
+        projectId: "w",
+        panelId: `done-${index}`,
+        sessionId: `w:done-${index}`,
+        title: `done-${index}`,
+        kind: "completed",
+      });
+    }
+    const alerts = manager.projectAlerts.get("w")?.alerts || [];
+    expect(alerts.some((alert) => alert.kind === "question" && alert.message === "Which tests should I run?")).toBe(
+      true,
+    );
+    expect(alerts).toHaveLength(10);
+    expect(alerts[0].panelId).toBe("done-11");
+  });
+
+  it("still delivers the latest result when decisions alone exceed the history cap", () => {
+    const { manager } = makeManager(stateWith([panel("shell")], "shell"));
+    for (let i = 0; i < 12; i++) {
+      const panelId = String(i);
+      manager.addProjectAlert({
+        projectId: "w",
+        panelId,
+        sessionId: `w:${i}`,
+        title: panelId,
+        kind: "question",
+      });
+    }
+    manager.addProjectAlert({
+      projectId: "w",
+      panelId: "result",
+      sessionId: "w:result",
+      title: "Test",
+      kind: "completed",
+    });
+    const alerts = manager.projectAlerts.get("w")!.alerts;
+    expect(alerts[0].panelId).toBe("result");
+    expect(alerts.filter((alert) => alert.kind === "question")).toHaveLength(12);
   });
 });

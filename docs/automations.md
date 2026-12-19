@@ -197,7 +197,7 @@ The Notification Center overview lists the current profile's automations. Search
 
 ## History, results and notifications
 
-Completed runs appear in Notification Center with a short result when available. Telegram connections can opt into **Automation** in their notification filter; new connections include these notifications, while existing connections keep their saved filter. Mobile devices receive completion or error notifications.
+In **Notification Center → Alerts**, expand **Activity** to read routine results. A failed run or a disabled automation that needs intervention appears in **Needs you**. Use **Open automation** to investigate. A later successful run clears the failure reminder. Telegram connections can opt into **Automation** in their notification filter; new connections include these notifications, while existing connections keep their saved filter. Mobile devices receive completion or error notifications.
 
 Run states help explain what happened:
 

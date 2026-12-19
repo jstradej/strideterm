@@ -55,15 +55,41 @@ describe("classifyHookEvent — Notification hook", () => {
     expect(classifyHookEvent("Notification", "auth_success")).toEqual({ userFacing: false });
   });
 
-  test.each([
-    "agent_completed",
-    "elicitation_complete",
-    "elicitation_response",
-    "quota_auto_resume_fired",
-    "quota_auto_resume_stale",
-    "quota_auto_resume_disabled",
-  ])("%s stays system-only (documented subtype we deliberately don't alert on)", (subtype) => {
-    expect(classifyHookEvent("Notification", subtype)).toEqual({ userFacing: false });
+  test.each(["elicitation_complete", "elicitation_response"])(
+    "%s stays system-only (documented subtype we deliberately don't alert on)",
+    (subtype) => {
+      expect(classifyHookEvent("Notification", subtype)).toEqual({ userFacing: false });
+    },
+  );
+
+  test.each(["quota_auto_resume_fired", "agent_completed"])("%s is quiet Activity info", (subtype) => {
+    expect(classifyHookEvent("Notification", subtype)).toMatchObject({
+      userFacing: true,
+      kind: "info",
+      detail: `hook:Notification:${subtype}`,
+    });
+  });
+
+  test("quota wait notifications explain what the user must do", () => {
+    expect(classifyHookEvent("Notification", "quota_auto_resume_stale")).toMatchObject({
+      userFacing: true,
+      kind: "question",
+      message: expect.stringContaining("Press Enter"),
+    });
+    expect(classifyHookEvent("Notification", "quota_auto_resume_disabled")).toMatchObject({
+      userFacing: true,
+      kind: "error",
+      message: expect.stringContaining("did not continue"),
+    });
+  });
+
+  test("auth_storage_failure is actionable", () => {
+    expect(classifyHookEvent("Notification", "auth_storage_failure")).toMatchObject({
+      userFacing: true,
+      kind: "error",
+      urgency: "urgent",
+      message: expect.stringContaining("could not save the credentials"),
+    });
   });
 
   test("empty subtype defaults to normal idle waiting", () => {
@@ -88,6 +114,35 @@ describe("classifyHookEvent — Stop hook", () => {
       urgency: "normal",
       kind: "completed",
     });
+  });
+});
+
+describe("classifyHookEvent — StopFailure", () => {
+  test("maps documented errors to safe messages and never exposes raw error text", () => {
+    expect(classifyHookEvent("StopFailure", "", { error: "rate_limit" })).toMatchObject({
+      userFacing: true,
+      kind: "error",
+      urgency: "urgent",
+      message: expect.stringContaining("rate limit"),
+    });
+    expect(
+      classifyHookEvent("StopFailure", "", { error: "unknown", error_details: "SECRET RAW" } as never).message,
+    ).not.toContain("SECRET RAW");
+  });
+});
+
+describe("classifyHookEvent — Codex permissions and lifecycle", () => {
+  test("CodexPermissionRequest raises an urgent question", () => {
+    expect(classifyHookEvent("CodexPermissionRequest")).toMatchObject({
+      userFacing: true,
+      kind: "question",
+      urgency: "urgent",
+      detail: "hook:CodexPermissionRequest",
+    });
+  });
+
+  test.each(["Interrupt", "SubagentStart", "SessionEnd", "ElicitationResult"])("%s stays lifecycle-only", (hook) => {
+    expect(classifyHookEvent(hook)).toEqual({ userFacing: false });
   });
 });
 
@@ -121,7 +176,7 @@ describe("classifyHookEvent — UserPromptSubmit", () => {
 });
 
 describe("classifyHookEvent — unconfigured volume hooks", () => {
-  test.each(["PreToolUse", "PostToolUse", "PreCompact"])("%s → system-only", (hook) => {
+  test.each(["PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact"])("%s → system-only", (hook) => {
     expect(classifyHookEvent(hook)).toEqual({ userFacing: false });
   });
 });

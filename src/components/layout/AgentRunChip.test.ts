@@ -151,7 +151,7 @@ describe("AgentRunChip", () => {
     expect(notifications.unreadCount).toBe(0);
   });
 
-  it("stays rendered while the dock is pinned, unlike the bell", async () => {
+  it("stays rendered while the dock is pinned", async () => {
     const store = useAppStore();
     const notifications = useNotificationStore();
     store.payload = makePayload([taskWorkspace("ws-a", "Alpha", "running", Date.now() - 60_000)]);

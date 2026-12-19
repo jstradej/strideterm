@@ -25,6 +25,8 @@ export interface SettingsObj {
   clipboardImagePasteDir?: string;
   isolateNewWorkspaces?: boolean;
   notifications?: {
+    programStatus?: boolean;
+    notifyOnActivity?: boolean;
     promptQuietMs?: number;
     agentQuietMs?: number;
     agentQuietFastMs?: number;
@@ -80,6 +82,8 @@ export function createSettingsForm(settings: SettingsObj, mobileSession: boolean
     clipboardImagePasteDir: settings.clipboardImagePasteDir || "",
     isolateNewWorkspaces: settings.isolateNewWorkspaces === true,
     notifications: {
+      programStatus: settings.notifications?.programStatus ?? true,
+      notifyOnActivity: settings.notifications?.notifyOnActivity === true,
       promptQuietMs: settings.notifications?.promptQuietMs ?? 2500,
       agentQuietMs: settings.notifications?.agentQuietMs ?? 45000,
       agentQuietFastMs: settings.notifications?.agentQuietFastMs ?? 25000,

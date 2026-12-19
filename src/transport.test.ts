@@ -176,6 +176,21 @@ describe("remote transport endpoint routing", () => {
     expect(capturedBodies.at(-1)).toEqual({ sessionId: "workspace:gemini-panel" });
   });
 
+  it("forwards the expected alert identity with a remote terminal clear", async () => {
+    const transport = makeRemoteTransport();
+    await transport.clearAlertForSession!("workspace:shell", {
+      dismissed: true,
+      expectedAlertId: "alert-old",
+    });
+
+    expect(capturedUrls.at(-1)).toBe("/api/attention/clear-session");
+    expect(capturedBodies.at(-1)).toEqual({
+      sessionId: "workspace:shell",
+      dismissed: true,
+      expectedAlertId: "alert-old",
+    });
+  });
+
   it("maps provider usage for a browser guest without account management", async () => {
     const transport = makeRemoteTransport() as unknown as Record<string, unknown>;
     expect(typeof transport.readAgentUsage).toBe("function");
@@ -3046,6 +3061,9 @@ describe("remote transport API parity — no method silently missing its remote 
     "onSandboxDenied",
     "onSandboxDeniedSettled",
     "showSystemNotification",
+    // Clicks from the system notification tray arrive through Electron preload;
+    // the browser handles its own Web Notification click.
+    "onNotificationOpenSession",
     "checkForUpdates",
     // The host's installed copy can only be updated from its desktop renderer.
     "getAppUpdateStatus",

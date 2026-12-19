@@ -33,6 +33,8 @@ function normalizeEventId(eventId: string): string {
 
 export interface BuildExternalNotificationEventInput {
   eventId: string;
+  /** Stable runtime alert identity; absent for forwarded events without an attention alert. */
+  alertId?: string | null;
   /** Distinct events without a terminal session may supply a stable source identity. */
   dedupeKey?: string;
   profileId: string;
@@ -216,6 +218,7 @@ export function buildExternalNotificationEvent(input: BuildExternalNotificationE
 
   return {
     eventId: normalizeEventId(input.eventId),
+    ...(input.alertId ? { alertId: input.alertId } : {}),
     profileId: input.profileId || "default",
     workspaceId,
     sessionId,

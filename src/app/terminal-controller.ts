@@ -19,6 +19,7 @@ import { openPathInWorkspaceFilesTab } from "./open-in-files-tab.js";
 import { isWebClient } from "../lib/client-kind.js";
 import { canUploadToTerminal, pastedImageName, uploadFilesToTerminal } from "../lib/terminal-attachment-upload.js";
 import type { Transport } from "../transport.js";
+import { isTerminalReply } from "../../electron/shared/terminal-input.js";
 import { PROGRAM_MODES_OFF } from "../../electron/shared/terminal-modes.js";
 import { DEFAULT_TERMINAL_FONT_SIZE, readTerminalFontSize, writeTerminalFontSize } from "../lib/terminal-font-size.js";
 import type { TerminalTextSnapshot, TerminalTextSnapshotOptions } from "./terminal-text-snapshot.js";
@@ -393,7 +394,11 @@ export function createTerminalController({
    * input. Optional — tests don't wire it. */
   onUserInput?: (_sessionId: string, _data: string) => void;
 }) {
-  const pendingReplayCallbacks = new Map<string, () => void>();
+  // An unopened pane may buffer live bytes after its replay. Keep the boundary
+  // so only historical queries are muted, even when both arrive before open.
+  type Replay = { length: number; onParsed?: () => void };
+  const pendingReplays = new Map<string, Replay>();
+  const parsingReplay = new WeakMap<Terminal, Replay>();
   // ---------------------------------------------------------------------------
   // Font size: per-transport zoom (Ctrl+wheel, Ctrl+0, pinch, Settings)
   // ---------------------------------------------------------------------------
@@ -677,7 +682,7 @@ export function createTerminalController({
   }
 
   function disposeTerminalView(sessionId: string): void {
-    pendingReplayCallbacks.delete(sessionId);
+    pendingReplays.delete(sessionId);
     if (api.isRemote) {
       window.dispatchEvent(new CustomEvent("strideterm:terminal-view-disposed", { detail: { sessionId } }));
     }
@@ -701,6 +706,7 @@ export function createTerminalController({
     // via term.dispose() during rapid workspace deletion is what historically
     // tripped a native GPU-driver access violation on Windows.
     if (view.webglAddon) disposeWebglAddon(view, view.webglAddon);
+    parsingReplay.delete(view.term);
     view.kitty?.dispose();
     view.term.dispose();
     view.mount.remove();
@@ -1847,7 +1853,11 @@ export function createTerminalController({
         reportRemoteFocus(sessionId, true);
         return;
       }
-      onUserInput?.(sessionId, data);
+      if (isTerminalReply(data)) {
+        if (parsingReplay.has(term)) return;
+      } else {
+        onUserInput?.(sessionId, data);
+      }
       api.writeTerminal(sessionId, data);
     });
     // Diagnostics render hook, registered exactly once with the view (not on
@@ -2025,15 +2035,12 @@ export function createTerminalController({
       // 80x24 dimensions, leaving stale rows after the later resize.
       view.fitAddon.fit();
       const queued = buffers.value.get(sessionId);
-      const replayParsed = pendingReplayCallbacks.get(sessionId);
-      if (queued || replayParsed) {
-        if (replayParsed) {
-          writeOutput(view, queued || "", () => {
-            if (pendingReplayCallbacks.get(sessionId) !== replayParsed) return;
-            pendingReplayCallbacks.delete(sessionId);
-            replayParsed();
-          });
-        } else writeOutput(view, queued || "");
+      const replay = pendingReplays.get(sessionId);
+      if (queued || replay) {
+        pendingReplays.delete(sessionId);
+        if (replay) writeReplay(view, (queued || "").slice(0, replay.length), replay);
+        const live = (queued || "").slice(replay?.length ?? 0);
+        if (live) writeOutput(view, live);
         buffers.value.delete(sessionId);
         sessionsWithRendererData.add(sessionId);
       } else if (!api.isRemote && api.getTerminalReplay && !sessionsWithRendererData.has(sessionId)) {
@@ -2048,7 +2055,7 @@ export function createTerminalController({
             if (views.value.get(sessionId) !== expectedView || !expectedView.opened) return;
             const data = replay?.data || "";
             if (!data) return;
-            writeOutput(expectedView, data);
+            writeReplay(expectedView, data, { length: data.length });
             sessionsWithRendererData.add(sessionId);
             outputSessions.add(sessionId);
           })
@@ -2210,10 +2217,21 @@ export function createTerminalController({
   const bufferMaxChars = Math.max(0, appConfig.session?.replayMaxChars ?? 0);
   function appendToSessionBuffer(sessionId: string, chunk: string): void {
     const next = `${buffers.value.get(sessionId) || ""}${chunk}`;
-    buffers.value.set(
-      sessionId,
-      bufferMaxChars && next.length > bufferMaxChars ? next.slice(next.length - bufferMaxChars) : next,
-    );
+    const trim = bufferMaxChars ? Math.max(0, next.length - bufferMaxChars) : 0;
+    const pending = pendingReplays.get(sessionId);
+    if (pending && trim) pending.length = Math.max(0, pending.length - trim);
+    buffers.value.set(sessionId, next.slice(trim));
+  }
+
+  // xterm parses asynchronously. Its write callback is the boundary between
+  // replay and live output, even when live frames have already been queued.
+  function writeReplay(view: TerminalView, data: string, replay: Replay): void {
+    parsingReplay.set(view.term, replay);
+    writeOutput(view, data, () => {
+      if (parsingReplay.get(view.term) !== replay) return;
+      parsingReplay.delete(view.term);
+      replay.onParsed?.();
+    });
   }
 
   // Replays and live PTY frames share one streaming decoder per view.
@@ -2269,18 +2287,11 @@ export function createTerminalController({
     if (payload) outputSessions.add(sessionId);
     else outputSessions.delete(sessionId);
     const view = views.value.get(sessionId);
-    pendingReplayCallbacks.delete(sessionId);
+    const replay = { length: payload.length, onParsed };
     if (view?.opened) {
       view.kitty?.reset();
       view.term.reset();
-      if (onParsed) pendingReplayCallbacks.set(sessionId, onParsed);
-      if (onParsed) {
-        writeOutput(view, payload, () => {
-          if (pendingReplayCallbacks.get(sessionId) !== onParsed) return;
-          pendingReplayCallbacks.delete(sessionId);
-          onParsed();
-        });
-      } else if (payload) writeOutput(view, payload);
+      writeReplay(view, payload, replay);
       sessionsWithRendererData.add(sessionId);
     } else {
       // Pane not opened yet — stage the replay as the pending buffer so attach
@@ -2290,7 +2301,7 @@ export function createTerminalController({
       } else {
         buffers.value.delete(sessionId);
       }
-      if (onParsed) pendingReplayCallbacks.set(sessionId, onParsed);
+      pendingReplays.set(sessionId, replay);
       sessionsWithRendererData.delete(sessionId);
     }
   }

@@ -50,7 +50,7 @@ import { reviewPrActionOutcomeSchema } from "../../electron/shared/review-pr-act
 import { OPERATION_KIND_PIPELINE_AGENT, pipelineRunRelativeDir } from "../../electron/shared/pipeline-agent.js";
 import { OPERATION_KIND_JIRA_DEVELOPMENT } from "../../electron/shared/jira-development.js";
 import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../../electron/shared/github-issue-attachments.js";
-import { useNotificationStore } from "./notifications.js";
+import { isMobileNotificationClient, useNotificationStore } from "./notifications.js";
 import { fireNotificationAlert } from "../composables/useNotificationSound.js";
 import { automationAgentChangeSchema } from "../../electron/shared/automation-agent-change.js";
 import {
@@ -568,7 +568,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     });
     // Already in this history (a reload, the live event before this payload):
     // nothing new to show or sound.
-    if (!inserted) return;
+    if (!inserted || (late && isMobileNotificationClient())) return;
     // The entry's own arrival toast — the same thing the dock shows, not a second message.
     if (!notifications.pinned) notifications.pushToast({ ...entry, category: "azure-cleanup" });
     fireNotificationAlert(entry.title, entry.body, {
@@ -684,7 +684,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       sourceAlertId,
       occurredAt: operation.finishedAt,
     });
-    if (!inserted) return;
+    if (!inserted || (late && isMobileNotificationClient())) return;
     if (!notifications.pinned) notifications.pushToast({ ...entry, category: "operation" });
     fireNotificationAlert(entry.title, entry.body, {
       tier: 2,
@@ -706,7 +706,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
   const reportedAutomationIds = new Set<string>();
   function reportAutomationRun(
     run: AutomationRunFinished,
-    { late = false, finishedAt = new Date().toISOString() } = {},
+    { late = false, finishedAt = new Date().toISOString(), userRequested = false } = {},
   ): void {
     if (run.profileId !== ctx.myActiveProfileId.value || reportedAutomationIds.has(run.runId)) return;
     reportedAutomationIds.add(run.runId);
@@ -715,9 +715,17 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     rememberNotifiedOperation(sourceAlertId);
     const notifications = useNotificationStore();
     const workspace = ctx.payload.value?.appState?.workspaces?.find((ws) => ws.id === run.workspaceId);
-    const failed = ["failed", "timed-out", "interrupted"].includes(run.state);
-    const title = run.state === "succeeded" ? "Automation completed" : `Automation ${run.state}`;
-    const body = run.resultExcerpt || run.reason || workspace?.name || "Automation run finished";
+    const failed = ["failed", "timed-out", "interrupted"].includes(run.state) || run.disabledReason === "failures";
+    const title =
+      run.disabledReason === "failures"
+        ? "Automation disabled after failures"
+        : run.state === "succeeded"
+          ? "Automation completed"
+          : `Automation ${run.state}`;
+    const body =
+      run.disabledReason === "failures"
+        ? run.reason || run.resultExcerpt || "Disabled after repeated failures."
+        : run.resultExcerpt || run.reason || workspace?.name || "Automation run finished";
     const urgency = failed ? "urgent" : "normal";
     const { event, inserted } = notifications.addAlertEvent({
       title,
@@ -729,54 +737,63 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       workspaceName: workspace?.name || "Automation",
       viewId: `automation:${run.workspaceId}`,
       category: "automation",
-      meta: { profileId: run.profileId, runId: run.runId },
+      meta: {
+        profileId: run.profileId,
+        runId: run.runId,
+        automationFailure: failed,
+        automationOutcome: run.disabledReason === "failures" ? "disabled" : run.state,
+        ...(userRequested ? { triggerType: "manual" } : {}),
+      },
       sourceAlertId,
       occurredAt: finishedAt,
+      historical: late,
     });
     if (!inserted) return;
-    if (run.disabledReason === "failures") {
-      notifications.addAlertEvent({
-        title: "Automation disabled",
-        body: "Disabled after repeated failures.",
-        kind: "error",
-        tier: 2,
-        urgency: "urgent",
-        workspaceId: run.workspaceId,
-        workspaceName: workspace?.name || "Automation",
-        viewId: `automation:${run.workspaceId}`,
-        category: "automation",
-        meta: { profileId: run.profileId, runId: run.runId },
-        sourceAlertId: `automation-disabled:${run.runId}`,
-        occurredAt: finishedAt,
-      });
-    }
-    if (!notifications.pinned) notifications.pushToast({ ...event, category: "automation" });
+    if (late) return;
+    const shouldInterrupt = notifications.shouldInterruptBackground(event.id, {
+      actionable: failed,
+      explicitOptIn: userRequested,
+    });
+    if (!shouldInterrupt) return;
+    notifications.pushToast({
+      ...event,
+      category: "automation",
+      sessionId: notifications.notificationSessionIdForEvent(event.id),
+    });
     fireNotificationAlert(event.title, event.body, {
       tier: 2,
       urgency,
       sessionKey: sourceAlertId,
       dedupeKey: sourceAlertId,
+      sessionId: notifications.notificationSessionIdForEvent(event.id),
     });
   }
 
   function reportAutomationRuns(results: unknown): void {
     if (!Array.isArray(results)) return;
+    const replay: Array<{ run: AutomationRunFinished; finishedAt: string }> = [];
     for (const item of results) {
       if (!item || typeof item !== "object") continue;
       const { finishedAt, ...value } = item as Record<string, unknown>;
       const parsed = automationRunFinishedSchema.safeParse(value);
       if (parsed.success && typeof finishedAt === "string" && Number.isFinite(Date.parse(finishedAt))) {
-        reportAutomationRun(parsed.data, { late: true, finishedAt });
+        replay.push({ run: parsed.data, finishedAt });
       }
     }
+    // Payloads may be newest-first. Insert older outcomes first so the newest
+    // one owns the session projection while every replay remains quiet.
+    replay.sort((a, b) => Date.parse(a.finishedAt) - Date.parse(b.finishedAt));
+    for (const item of replay) reportAutomationRun(item.run, { late: true, finishedAt: item.finishedAt });
   }
 
-  function reportAutomationAgentChanges(results: unknown): void {
+  function reportAutomationAgentChanges(results: unknown, { late = false } = {}): void {
     if (!Array.isArray(results)) return;
     for (const item of results) {
       const parsed = automationAgentChangeSchema.safeParse(item);
       if (!parsed.success || parsed.data.profileId !== ctx.myActiveProfileId.value) continue;
       const change = parsed.data;
+      const autoDisabled = change.source === "system" && change.action === "disabled";
+      const clearsFailure = change.action === "enabled" || change.action === "deleted";
       const sourceAlertId = `automation-change:${change.changeId}`;
       if (loadNotifiedOperationIds().includes(sourceAlertId)) continue;
       rememberNotifiedOperation(sourceAlertId);
@@ -793,19 +810,32 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
         urgency: "normal",
         workspaceId: change.workspaceId,
         workspaceName: change.workspaceName,
-        ...(change.action === "deleted" ? {} : { viewId: `automation:${change.workspaceId}` }),
+        viewId: `automation:${change.workspaceId}`,
+        threadKey: autoDisabled || clearsFailure ? "" : "changes",
         category: "automation",
-        meta: { profileId: change.profileId },
+        meta: {
+          profileId: change.profileId,
+          ...(autoDisabled
+            ? { automationFailure: true, automationOutcome: "disabled" }
+            : clearsFailure
+              ? { automationFailure: false, automationOutcome: change.action }
+              : {}),
+        },
         sourceAlertId,
         occurredAt: change.at,
+        historical: late,
       });
       if (!inserted) continue;
-      if (!notifications.pinned) notifications.pushToast({ ...event, category: "automation" });
+      if (late) continue;
+      if (!notifications.shouldInterruptBackground(event.id, { actionable: autoDisabled })) continue;
+      const sessionId = notifications.notificationSessionIdForEvent(event.id);
+      notifications.pushToast({ ...event, category: "automation", sessionId });
       fireNotificationAlert(event.title, event.body, {
         tier: 2,
         urgency: "normal",
         sessionKey: sourceAlertId,
         dedupeKey: sourceAlertId,
+        sessionId,
       });
     }
   }

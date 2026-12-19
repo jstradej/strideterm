@@ -53,6 +53,8 @@ export interface SandboxDeniedRequest {
   port: number | null;
   /** Epoch milliseconds of the first request. */
   at: number;
+  /** Time the launcher stops waiting for this decision, in epoch milliseconds. */
+  deadlineAt?: number;
   /** pending: the sandbox is still waiting for an answer. */
   state: "pending" | "allowed" | "denied" | "expired";
 }

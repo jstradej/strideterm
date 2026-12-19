@@ -814,6 +814,91 @@ describe("AgentTaskRunner", () => {
   });
 
   describe("rate-limit retry cap and resume", () => {
+    test.each(["quota_auto_resume_fired", "quota_auto_resume_stale", "quota_auto_resume_disabled"])(
+      "%s cancels a real worker retry timer and WORK_LOCK probe",
+      async (subtype) => {
+        vi.useFakeTimers();
+        try {
+          workspace.task.state = "running";
+          const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+          runner.onWorkerRateLimited(sessionId, {
+            resetAt: new Date(Date.now() + 60_000),
+            needsConfirm: true,
+            providerHint: "claude" as const,
+          });
+          deps.writeToSession.mockClear();
+          expect(runner.onHookEvent({ sessionId, hook: "Notification", subtype })).toBe(false);
+          expect(workspace.task.rateLimitedUntil).toBeNull();
+          await vi.advanceTimersByTimeAsync(120_000);
+          expect(deps.writeToSession).not.toHaveBeenCalled();
+          expect(deps.restartSession).not.toHaveBeenCalled();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    test("a native resume between the fallback text and Enter cancels submission", async () => {
+      vi.useFakeTimers();
+      try {
+        workspace.task.state = "running";
+        const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+        runner.onWorkerRateLimited(sessionId, {
+          resetAt: new Date(Date.now() + 1_000),
+          needsConfirm: true,
+          providerHint: "claude",
+        });
+        deps.writeToSession.mockClear();
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(deps.writeToSession.mock.calls[0]?.[1]).toContain("continue where you left off");
+        runner.onHookEvent({ sessionId, hook: "Notification", subtype: "quota_auto_resume_fired" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(deps.writeToSession).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("quota lifecycle cancels a real judge retry timer and pending verdict prompt", async () => {
+      vi.useFakeTimers();
+      try {
+        workspace.task.state = "judge-evaluating";
+        const sessionId = `${workspace.id}:${workspace.task.judgePanelId}`;
+        runner.onAgentRateLimited(sessionId, {
+          resetAt: new Date(Date.now() + 60_000),
+          needsConfirm: true,
+          providerHint: "claude" as const,
+        });
+        deps.writeToSession.mockClear();
+        expect(runner.onHookEvent({ sessionId, hook: "Notification", subtype: "quota_auto_resume_stale" })).toBe(false);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(deps.writeToSession).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("Interrupt during a rate-limit hold pauses and cancels the retry", async () => {
+      vi.useFakeTimers();
+      try {
+        workspace.task.state = "running";
+        const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+        runner.onWorkerRateLimited(sessionId, {
+          resetAt: new Date(Date.now() + 60_000),
+          needsConfirm: true,
+          providerHint: "claude" as const,
+        });
+        deps.writeToSession.mockClear();
+        expect(runner.onHookEvent({ sessionId, hook: "Interrupt" })).toBe(true);
+        expect(workspace.task.state).toBe("paused");
+        expect(workspace.task.rateLimitedUntil).toBeNull();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(deps.writeToSession).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     test("retry cap: pauses task after MAX_RATE_LIMIT_RETRIES consecutive hits", async () => {
       vi.useFakeTimers();
       try {
@@ -888,6 +973,7 @@ describe("AgentTaskRunner", () => {
           providerHint: "codex" as const,
         });
 
+        runner.onHookEvent({ sessionId, hook: "SessionEnd" });
         await vi.advanceTimersByTimeAsync(62_500);
 
         // Codex / Gemini / Copilot exited — must restart the worker session.
@@ -1037,6 +1123,62 @@ describe("AgentTaskRunner", () => {
       const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
       const result = runner.onHookEvent({ sessionId, hook: "SomeFutureHook" });
       expect(result).toBe(false);
+    });
+
+    test.each(["Interrupt", "StopFailure", "SessionEnd"])("%s pauses an active worker task", (hook) => {
+      workspace.task.state = "running";
+      const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+      expect(runner.onHookEvent({ sessionId, hook })).toBe(true);
+      expect(workspace.task.state).toBe("paused");
+      expect(deps.alerts.at(-1)).toMatchObject({ urgency: "urgent", detail: expect.stringMatching(/^task-failed/) });
+    });
+
+    test("an interrupted judge cannot advance an evaluation", () => {
+      workspace.task.state = "judge-evaluating";
+      const sessionId = `${workspace.id}:${workspace.task.judgePanelId}`;
+      expect(runner.onHookEvent({ sessionId, hook: "Interrupt" })).toBe(true);
+      expect(workspace.task.state).toBe("paused");
+    });
+
+    test("Codex permission request follows the user dialog path", () => {
+      workspace.task.state = "running";
+      const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+      expect(runner.onHookEvent({ sessionId, hook: "CodexPermissionRequest" })).toBe(false);
+      expect(workspace.task.state).toBe("running");
+    });
+
+    test.each([
+      "agent_completed",
+      "auth_storage_failure",
+      "quota_auto_resume_fired",
+      "quota_auto_resume_disabled",
+      "elicitation_response",
+      "elicitation_complete",
+      "future_notification",
+    ])("Notification:%s never drives task idle", (subtype) => {
+      workspace.task.state = "running";
+      const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+      const idle = vi.spyOn(runner, "onAgentIdle");
+      expect(runner.onHookEvent({ sessionId, hook: "Notification", subtype })).toBe(false);
+      expect(idle).not.toHaveBeenCalled();
+      expect(workspace.task.state).toBe("running");
+    });
+
+    test("quota auto resume stale is treated as an open dialog", () => {
+      workspace.task.state = "running";
+      const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+      const idle = vi.spyOn(runner, "onAgentIdle");
+      expect(runner.onHookEvent({ sessionId, hook: "Notification", subtype: "quota_auto_resume_stale" })).toBe(false);
+      expect(idle).not.toHaveBeenCalled();
+      expect(deps.alerts).toHaveLength(0);
+      expect(workspace.task.state).toBe("running");
+    });
+
+    test("worker session end during judge evaluation does not pause judge", () => {
+      workspace.task.state = "judge-evaluating";
+      const sessionId = `${workspace.id}:${workspace.task.workerPanelId}`;
+      expect(runner.onHookEvent({ sessionId, hook: "SessionEnd" })).toBe(true);
+      expect(workspace.task.state).toBe("judge-evaluating");
     });
 
     test("missing sessionId or hook returns false", () => {

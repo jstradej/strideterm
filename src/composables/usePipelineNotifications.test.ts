@@ -227,6 +227,113 @@ describe("usePipelineNotifications — profile scoping", () => {
     wrapper.unmount();
   });
 
+  test("resolves a persisted failed check when the authoritative snapshot shows it pending", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = buildPayload({
+      azureDevops: {
+        pullRequests: makePr({
+          prKey: "pr-1",
+          title: "P1 PR",
+          connectionId: "conn-a",
+          checks: [{ id: "check-1", name: "build", state: "pending" }],
+        }),
+        connections: [],
+        reviewActivity: [],
+      },
+    });
+    notifStore.add({
+      title: "Build failed",
+      kind: "review",
+      category: "review",
+      viewId: "pipeline:pr-1:check-1",
+      meta: {
+        kind: "pipeline",
+        provider: "azure-devops",
+        prKey: "pr-1",
+        checkId: "check-1",
+        checkState: "failed",
+        connectionId: "conn-a",
+        profileId: "p1",
+      },
+    });
+    const failed = notifStore.sessions[0];
+    expect(failed?.state).toBe("finished");
+    const wrapper = mountHarness();
+    await nextTick();
+    expect(notifStore.sessions.find((session) => session.id === failed?.id)?.state).toBe("resolved");
+    wrapper.unmount();
+  });
+
+  test("keeps an aggregate failure without a detailed thread until checks recover, scoped to the active profile", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    const prs = {
+      ...makePr({
+        prKey: "pr-1",
+        title: "P1 PR",
+        connectionId: "conn-a",
+        checks: [{ id: "check-1", name: "build", state: "failed" }],
+      }),
+      ...makePr({
+        prKey: "pr-2",
+        title: "P2 PR",
+        connectionId: "conn-b",
+        checks: [{ id: "check-2", name: "build", state: "failed" }],
+      }),
+    };
+    appStore.payload = buildPayload({ azureDevops: { pullRequests: prs, connections: [], reviewActivity: [] } });
+    const addAggregate = (prKey: string, connectionId: string, profileId: string) => {
+      notifStore.add({
+        title: "Checks failed",
+        kind: "review",
+        category: "review",
+        viewId: `pr-checks-failed:${prKey}`,
+        meta: {
+          kind: "pipeline",
+          aggregateChecks: true,
+          checkState: "failed",
+          provider: "azure-devops",
+          prKey,
+          connectionId,
+          profileId,
+        },
+      });
+      return notifStore.sessions[0];
+    };
+    const p1 = addAggregate("pr-1", "conn-a", "p1");
+    const p2 = addAggregate("pr-2", "conn-b", "p2");
+    const wrapper = mountHarness();
+    await nextTick();
+    expect(notifStore.sessions.find((session) => session.id === p1?.id)?.state).toBe("finished");
+    expect(notifStore.sessions.find((session) => session.id === p2?.id)?.state).toBe("finished");
+
+    appStore.payload = buildPayload({
+      azureDevops: {
+        pullRequests: {
+          ...makePr({
+            prKey: "pr-1",
+            title: "P1 PR",
+            connectionId: "conn-a",
+            checks: [{ id: "check-1", name: "build", state: "succeeded" }],
+          }),
+          ...makePr({
+            prKey: "pr-2",
+            title: "P2 PR",
+            connectionId: "conn-b",
+            checks: [{ id: "check-2", name: "build", state: "succeeded" }],
+          }),
+        },
+        connections: [],
+        reviewActivity: [],
+      },
+    });
+    await nextTick();
+    expect(notifStore.sessions.find((session) => session.id === p1?.id)?.state).toBe("resolved");
+    expect(notifStore.sessions.find((session) => session.id === p2?.id)?.state).toBe("finished");
+    wrapper.unmount();
+  });
+
   test("routes by PR's backend-stamped profileId even when the connection lookup fails", async () => {
     // The PR summary carries profileId from the owning connection. Even
     // when the connection is no longer in settings (profile-filtered
@@ -403,5 +510,28 @@ describe("usePipelineNotifications — GitLab", () => {
 
     expect(notifStore.sessions).toHaveLength(0);
     wrapper.unmount();
+  });
+
+  test("a successful retry retires only the superseded GitLab job, including after reload", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    const sibling = (state: string) => job(state, { jobId: 31, stage: "integration" });
+    app.payload = gitlabPayload([job("pending"), sibling("pending")]);
+    const wrapper = mountHarness();
+    vi.advanceTimersByTime(10_000);
+    app.payload = gitlabPayload([job("failure"), sibling("failure")]);
+    await nextTick();
+    expect(store.sessions.filter((s) => s.state === "finished")).toHaveLength(2);
+    wrapper.unmount();
+
+    // The failed attempt and its replacement have different job IDs. An unrelated job with
+    // the same name is still failing. Resolve by the provider's retried flag, never by name.
+    app.payload = gitlabPayload([job("failure", { retried: true }), job("success", { jobId: 22 }), sibling("failure")]);
+    const restored = mountHarness();
+    await nextTick();
+    expect(store.sessions.find((s) => s.meta?.checkId === "job:11:21:test")?.state).toBe("resolved");
+    expect(store.sessions.find((s) => s.meta?.checkId === "job:11:31:test")?.state).toBe("finished");
+    expect(store.sessions).toHaveLength(2);
+    restored.unmount();
   });
 });

@@ -43,6 +43,7 @@ function mountTab({
           {
             id: "claude",
             status: claudeStatus,
+            missingHooks: ["SessionStart", "PostToolBatch"],
             label: "Claude Code",
             manual: { type: "claude-doc", path: "~/.claude/settings.json" },
           },
@@ -79,6 +80,8 @@ describe("SettingsAgentHooksTab — auto-approve checkbox", () => {
 
     const partial = mountTab({ form: buildForm(), claudeStatus: "partial" });
     expect(autoApproveInput(partial).attributes("disabled")).toBeDefined();
+    expect(partial.text()).toContain("2 hooks are missing");
+    expect(partial.text()).toContain("Missing: SessionStart, PostToolBatch");
   });
 
   test("an ARMED bypass can always be disarmed, whatever the prerequisites say", () => {

@@ -5,8 +5,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { setActivePinia, createPinia } from "pinia";
-import { nextTick } from "vue";
+import { h, nextTick, ref } from "vue";
 import NotificationCenter from "./NotificationCenter.vue";
+import NotificationToast from "./NotificationToast.vue";
 import RunningAgentsPanel from "./RunningAgentsPanel.vue";
 import { collectSupervisedAgents } from "../../app/selectors.js";
 import { buildActivityForest } from "../../app/workspace-activity-tree.js";
@@ -98,7 +99,7 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
       title: "Task done",
       kind: "completed",
       workspaceId: "ws-a",
-      viewId: "ws-a:sh",
+      viewId: "ws-a:other",
       meta: { profileId: "p1" },
     });
 
@@ -112,6 +113,271 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
     // the tag is gone. NotificationCenter.profile-label.test.ts covers the
     // foreign-profile case, which is the only one the tag is for.
     expect(wrapper.find(".notification-item__profile-label").exists()).toBe(false);
+  });
+
+  it("partitions Needs you ahead of Activity and clears only profile Activity", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload() as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "AskUserQuestion",
+      body: "AskUserQuestion",
+      kind: "waiting",
+      urgency: "urgent",
+      workspaceId: "ws-a",
+      workspaceName: "Backend API",
+      tabName: "Codex",
+      viewId: "ws-a:sh",
+      meta: { profileId: "p1" },
+    });
+    notifStore.add({
+      title: "Task finished",
+      body: "Tests passed.",
+      kind: "completed",
+      workspaceId: "ws-a",
+      workspaceName: "Backend API",
+      tabName: "Build",
+      viewId: "ws-a:other",
+      meta: { profileId: "p1" },
+    });
+    for (let index = 0; index < 8; index += 1) {
+      notifStore.add({
+        title: `Older event ${index + 1}`,
+        kind: "completed",
+        category: "mobile",
+        meta: { profileId: "p1" },
+        viewId: `mobile:${index}`,
+      });
+    }
+
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+    const titles = wrapper.findAll(".notification-item__title").map((title) => title.text());
+    expect(titles[0]).toBe("Answer a question");
+    expect(titles).toHaveLength(9);
+    expect(wrapper.get("#notification-activity-items").attributes("style")).toContain("display: none");
+    expect(wrapper.find(".notification-item--waiting .notification-item__context").text()).toBe("Backend API · Codex");
+    expect(wrapper.text()).not.toContain("Nothing needs your attention.");
+    expect(wrapper.text()).not.toContain("Your agent is waiting for your answer in the terminal.");
+    const disclosure = wrapper.find(".notification-inbox__disclosure");
+    expect(disclosure.attributes("aria-expanded")).toBe("false");
+    const keyboardEvent = new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true });
+    disclosure.element.dispatchEvent(keyboardEvent);
+    expect(keyboardEvent.defaultPrevented).toBe(false);
+    await disclosure.trigger("click");
+    expect(disclosure.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get("#notification-activity-items").attributes("style") || "").not.toContain("display: none");
+    await disclosure.trigger("click");
+    expect(disclosure.attributes("aria-expanded")).toBe("false");
+    await disclosure.trigger("click");
+    expect(wrapper.findAll(".notification-item")).toHaveLength(9);
+    await wrapper.find(".notification-inbox__more").trigger("click");
+    expect(wrapper.findAll(".notification-item")).toHaveLength(10);
+
+    await wrapper.find(".notification-center__action--danger").trigger("click");
+    expect(notifStore.sessions).toHaveLength(1);
+    expect(notifStore.sessions[0].state).toBe("waiting");
+    expect(wrapper.text()).toContain("Answer a question");
+  });
+
+  it("keeps the keyboard on remaining requests after the selected one moves to history", async () => {
+    useAppStore().payload = makePayload();
+    const store = useNotificationStore();
+    store.pinned = true;
+    for (const viewId of ["one", "two"]) {
+      store.add({ viewId, workspaceId: "ws-a", title: viewId, kind: "question" });
+    }
+    const wrapper = mount(NotificationCenter);
+    const panel = wrapper.get("aside");
+    await panel.trigger("keydown", { key: "ArrowDown" });
+    const selected = wrapper.get(".notification-item--selected").attributes("data-notification-session");
+    if (!selected) throw new Error("The selected row must identify a notification session");
+    store.markRead(selected);
+    await nextTick();
+    expect(wrapper.get(".notification-item--selected").attributes("data-notification-session")).not.toBe(selected);
+    expect(wrapper.get(".notification-item--selected").text()).toContain("Answer a question");
+    wrapper.unmount();
+  });
+
+  it("puts unseen results before collapsed Activity and keeps them when Activity is cleared", async () => {
+    useAppStore().payload = makePayload();
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    store.add({
+      viewId: "finished-build",
+      workspaceId: "ws-a",
+      title: "Tests finished",
+      body: "12 tests passed",
+      kind: "completed",
+      reviewable: true,
+      meta: { profileId: "p1", exitCode: 0 },
+    });
+    store.add({
+      viewId: "failed-command",
+      workspaceId: "ws-a",
+      title: "Shell command finished",
+      kind: "completed",
+      reviewable: true,
+      meta: { profileId: "p1", exitCode: 1 },
+    });
+    store.add({ viewId: "ordinary-activity", workspaceId: "ws-a", title: "Commit received", kind: "info" });
+
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+    const headings = wrapper.findAll(".notification-inbox__heading h3").map((heading) => heading.text());
+    expect(headings).toEqual(["Needs you", "Ready to review", "Activity"]);
+    expect(wrapper.get("#notification-activity-items").attributes("style")).toContain("display: none");
+    expect(wrapper.get('[data-notification-session="ws-a:failed-command"]').text()).toContain("Failed · exit 1");
+    await wrapper
+      .get('[data-notification-session="ws-a:finished-build"] [data-testid="notification-open-result"]')
+      .trigger("click");
+    await flushPromises();
+    // This historical terminal no longer exists, so navigation must not
+    // consume the result. It can still be acknowledged from the row.
+    expect(store.sessions.find((session) => session.viewId === "finished-build")?.events[0].reviewed).not.toBe(true);
+    await wrapper
+      .get('[data-notification-session="ws-a:finished-build"] [data-testid="notification-mark-reviewed"]')
+      .trigger("click");
+    await nextTick();
+    expect(
+      wrapper.find('.notification-inbox__section--review [data-notification-session="ws-a:finished-build"]').exists(),
+    ).toBe(false);
+    await wrapper.get(".notification-center__action--danger").trigger("click");
+    expect(store.sessions.map((session) => session.viewId)).toContain("failed-command");
+    expect(store.sessions.map((session) => session.viewId)).not.toContain("ordinary-activity");
+    wrapper.unmount();
+  });
+
+  it("offers no snooze action or keyboard snooze for sandbox decisions", async () => {
+    useAppStore().payload = makePayload();
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    store.add({
+      viewId: "sandbox-request",
+      workspaceId: "ws-a",
+      title: "Network access",
+      kind: "question",
+      category: "sandbox",
+      meta: { profileId: "p1", deadlineAt: Date.now() + 90_000 },
+    });
+    const wrapper = mount(NotificationCenter);
+    const panel = wrapper.get("aside");
+    expect(wrapper.text()).not.toContain("Snooze 10 min");
+    await panel.trigger("keydown", { key: "s" });
+    expect(store.sessions[0].snoozedUntil).toBe(0);
+    wrapper.unmount();
+  });
+
+  it("advances one queue item at a time and retains its place when an unpinned panel returns", async () => {
+    useAppStore().payload = makePayload();
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    store.add({ viewId: "question-one", workspaceId: "ws-a", title: "First?", kind: "question" });
+    store.add({ viewId: "question-two", workspaceId: "ws-a", title: "Second?", kind: "question" });
+    store.add({
+      viewId: "result",
+      workspaceId: "ws-a",
+      title: "Run finished",
+      kind: "completed",
+      reviewable: true,
+    });
+    const wrapper = mount(NotificationCenter, { attachTo: document.body });
+    await nextTick();
+    await wrapper.get('[data-testid="notification-next"]').trigger("click");
+    const second = wrapper.get(".notification-item--selected").attributes("data-notification-session");
+    expect(second).not.toBe("ws-a:result");
+    store.closePanel();
+    await nextTick();
+    store.panelOpen = true;
+    await nextTick();
+    await wrapper.get('[data-testid="notification-next"]').trigger("click");
+    expect(wrapper.get(".notification-item--selected").attributes("data-notification-session")).toBe("ws-a:result");
+    wrapper.unmount();
+  });
+
+  it("routes a companion decision to its task dashboard and displays the actual question", async () => {
+    const app = useAppStore();
+    app.payload = makePayload();
+    app.payload!.appState.workspaces[0].panels.push({
+      id: "task-dashboard-id",
+      title: "Dashboard",
+      command: "__task-dashboard__",
+    });
+    const activateView = vi.spyOn(app, "activateView").mockResolvedValue(undefined);
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    store.add({
+      viewId: "task-session",
+      workspaceId: "ws-a",
+      title: "Task failed",
+      kind: "question",
+      category: "task",
+      meta: { profileId: "p1", companionQuestion: "Which deployment target should I use?" },
+    });
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+    expect(wrapper.get('[data-testid="notification-companion-question"]').text()).toBe(
+      "Which deployment target should I use?",
+    );
+    expect(wrapper.get(".notification-item__title").text()).toBe("Your decision");
+    await wrapper.get('[data-testid="notification-answer-companion"]').trigger("click");
+    await flushPromises();
+    expect(activateView).toHaveBeenCalledWith("task-dashboard:task-dashboard-id");
+    wrapper.unmount();
+  });
+
+  it("opens a failed task on its dashboard and leaves it pending until the runner resumes", async () => {
+    const app = useAppStore();
+    app.payload = makePayload();
+    app.payload!.appState.workspaces[0].panels.push({ id: "board", title: "Dashboard", command: "__task-dashboard__" });
+    const activate = vi.spyOn(app, "activateView").mockResolvedValue(undefined);
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    store.add({
+      viewId: "ws-a:sh",
+      workspaceId: "ws-a",
+      title: "Task failed",
+      kind: "waiting",
+      category: "task",
+      meta: { profileId: "p1", taskFailure: true },
+    });
+    const wrapper = mount(NotificationCenter);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Open task")!
+      .trigger("click");
+    await flushPromises();
+    expect(activate).toHaveBeenCalledWith("task-dashboard:board");
+    expect(store.sessions[0].state).toBe("waiting");
+    wrapper.unmount();
+  });
+
+  it("opens the exact toast thread from collapsed history and leaves an outstanding request waiting", async () => {
+    useAppStore().payload = makePayload();
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    store.add({ workspaceId: "ws-a", viewId: "ws-a:sh", kind: "question", title: "Which test suite?" });
+    const event = store.add({ category: "mobile", kind: "info", title: "Phone connected", viewId: "phone" });
+    const panel = mount(NotificationCenter, { attachTo: document.body });
+    const activeToast = ref<(typeof event & { category: string }) | null>(null);
+    const toast = mount(
+      { render: () => h(NotificationToast, { toast: activeToast.value }) },
+      { attachTo: document.body },
+    );
+    await panel.get(".notification-inbox__disclosure").trigger("click");
+    activeToast.value = { ...event, category: "mobile" };
+    await nextTick();
+    const open = toast.get(".notification-toast__open");
+    await open.trigger("pointerdown");
+    expect(store.panelOpen).toBe(true);
+    await open.trigger("click");
+    await flushPromises();
+    expect(panel.get(".notification-inbox__disclosure").attributes("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(panel.get(".notification-item--activity").element);
+    expect(store.sessions.find((session) => session.viewId === "ws-a:sh")?.state).toBe("waiting");
+    toast.unmount();
+    panel.unmount();
   });
 
   it("opens a Jira alert using its exact same-profile connection and reports disabled sources", async () => {
@@ -446,6 +712,8 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
     });
     await nextTick();
 
+    expect(notifStore.persistentToasts).toHaveLength(1);
+    await wrapper.get('[aria-controls="notification-activity-items"]').trigger("click");
     expect(wrapper.text()).toContain("Workspace: Project A");
     expect(wrapper.text()).toContain("EBUSY: resource busy or locked");
     expect(wrapper.text()).toContain("Copy path");
@@ -673,7 +941,7 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
     expect(errorSession.events[0].body).toBe("tab boom");
   });
 
-  it("dismiss: surfaces a toast when clearOnBackend rejects but still resolves the session (best-effort)", async () => {
+  it("keeps a failed Dismiss available until a retry succeeds", async () => {
     const appStore = useAppStore();
     const notifStore = useNotificationStore();
 
@@ -688,27 +956,108 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
       meta: { profileId: "p1" },
     });
 
-    vi.spyOn(notifStore, "clearOnBackend").mockRejectedValueOnce(new Error("backend unreachable"));
+    vi.spyOn(appStore, "activateView").mockResolvedValue(undefined);
+    const clear = vi
+      .spyOn(notifStore, "clearOnBackend")
+      .mockRejectedValueOnce(new Error("backend unreachable"))
+      .mockResolvedValue(true);
 
     const wrapper = mount(NotificationCenter);
     await nextTick();
     await nextTick();
 
-    const dismissBtn = wrapper.findAll(".quick-action")[1];
-    expect(dismissBtn.text()).toBe("Dismiss");
-    await dismissBtn.trigger("click");
-    await nextTick();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // Best-effort: the session still resolves locally even though the
-    // backend call failed, but the user is told about the failure.
-    const resolvedSession = notifStore.sessions.find((s) => s.viewId === "ws-a:sh");
-    expect(resolvedSession?.state).toBe("resolved");
+    const button = wrapper.findAll(".quick-action").find((item) => item.text() === "Dismiss")!;
+    await button.trigger("click");
+    await flushPromises();
+    expect(notifStore.sessions.find((s) => s.viewId === "ws-a:sh")?.state).toBe("waiting");
+    expect(notifStore.panelOpen).toBe(true);
     const errorSession = notifStore.sessions.find((s) => s.category === "error");
     expect(errorSession).toBeTruthy();
     expect(errorSession!.events[0].title).toBe("Clear notification failed");
     expect(errorSession!.events[0].body).toBe("backend unreachable");
+    await button.trigger("click");
+    await flushPromises();
+    expect(clear).toHaveBeenLastCalledWith("ws-a:sh", { dismissed: true });
+    expect(notifStore.sessions.find((s) => s.viewId === "ws-a:sh")?.state).toBe("resolved");
+    wrapper.unmount();
+  });
+
+  it("opens a pending terminal without acknowledging it, including in the pinned dock", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload() as AnyApi;
+    notifStore.pinned = true;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "Needs input",
+      kind: "question",
+      workspaceId: "ws-a",
+      viewId: "ws-a:sh",
+      meta: { profileId: "p1" },
+    });
+    const activateView = vi.spyOn(appStore, "activateView").mockResolvedValue(undefined);
+    const clear = vi.spyOn(notifStore, "clearOnBackend");
+
+    const wrapper = mount(NotificationCenter);
+    await wrapper
+      .findAll(".quick-action")
+      .find((item) => item.text() === "Open terminal")!
+      .trigger("click");
+    await flushPromises();
+
+    expect(activateView).toHaveBeenCalledWith("ws-a:sh");
+    expect(clear).not.toHaveBeenCalled();
+    expect(notifStore.sessions.find((session) => session.viewId === "ws-a:sh")?.state).toBe("waiting");
+    expect(notifStore.pinned || notifStore.panelOpen).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("does not offer terminal decision actions for a passive app error with a view id", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload() as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      category: "error",
+      title: "Background operation failed",
+      kind: "error",
+      workspaceId: "ws-a",
+      viewId: "ws-a:sh",
+      meta: { profileId: "p1" },
+    });
+
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+
+    const row = wrapper
+      .findAll(".notification-item")
+      .find((item) => item.text().includes("Background operation failed"));
+    expect(row).toBeTruthy();
+    expect(row!.text()).not.toContain("Open terminal");
+    expect(row!.text()).not.toContain("Dismiss");
+    expect(row!.text()).not.toContain("Snooze 10 min");
+    wrapper.unmount();
+  });
+
+  it("keeps a new question that arrives while a previous question is being dismissed", async () => {
+    useAppStore().payload = makePayload();
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    const terminal = { workspaceId: "ws-a", viewId: "ws-a:sh", kind: "question" } as const;
+    store.add({ ...terminal, title: "Use the default region?" });
+    let finish!: (matched: boolean) => void;
+    vi.spyOn(store, "clearOnBackend").mockReturnValue(new Promise<boolean>((resolve) => (finish = resolve)));
+    const wrapper = mount(NotificationCenter);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.attributes("aria-label") === "Mark handled")!
+      .trigger("click");
+    store.add({ ...terminal, title: "Which region should I use?" });
+    finish(true);
+    await flushPromises();
+    expect(store.sessions[0].state).toBe("waiting");
+    expect(store.sessions[0].events[0].title).toBe("Which region should I use?");
+    wrapper.unmount();
   });
 });
 
@@ -1267,7 +1616,8 @@ describe("NotificationCenter — review notification navigation", () => {
       workspaceId: "",
       viewId: target.prKey,
       meta: {
-        kind: "pr-new",
+        kind: "pipeline",
+        checkState: "failed",
         provider: target.provider,
         connectionId: target.connectionId,
         prKey: target.prKey,
@@ -1275,6 +1625,7 @@ describe("NotificationCenter — review notification navigation", () => {
       },
     });
     const activateWorkspace = vi.spyOn(appStore, "activateWorkspaceInGrid").mockResolvedValue();
+    const clear = vi.spyOn(notifStore, "clearOnBackend");
 
     const wrapper = mount(NotificationCenter);
     await wrapper.get(".notification-item").trigger("click");
@@ -1289,6 +1640,9 @@ describe("NotificationCenter — review notification navigation", () => {
       workspaceId,
       ts: expect.any(Number),
     });
+    expect(clear).not.toHaveBeenCalled();
+    expect(notifStore.sessions[0].state).toBe("finished");
+    expect(notifStore.sessions[0].meta?.checkState).toBe("failed");
   });
 
   it("opens the existing matching review workspace and requests its exact comment", async () => {
@@ -1673,5 +2027,77 @@ describe("NotificationCenter — Connections tab", () => {
     expect(wrapper.text()).toContain("Phone management is available in Remote Access on the desktop app.");
     expect(wrapper.find("[data-role='mobile-device-list']").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("Mobile settings");
+  });
+});
+
+describe("NotificationCenter — Snoozed reminders", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.removeItem("strideterm-notifications-v2");
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "slot1" } };
+  });
+
+  function addSnoozedQuestion() {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload() as AnyApi;
+    notifStore.panelOpen = true;
+    notifStore.add({
+      title: "AskUserQuestion",
+      body: "AskUserQuestion",
+      kind: "waiting",
+      workspaceId: "ws-a",
+      workspaceName: "Backend API",
+      tabName: "Codex",
+      viewId: "ws-a:sh",
+      meta: { profileId: "p1" },
+    });
+    const session = notifStore.sessions[0];
+    notifStore.snooze(session.id, 600_000);
+    return { notifStore, session };
+  }
+
+  it("shows a collapsed reminder and brings it back without resolving it", async () => {
+    const { notifStore, session } = addSnoozedQuestion();
+    const wrapper = mount(NotificationCenter, { attachTo: document.body });
+    await nextTick();
+
+    const toggle = wrapper.find(".notification-inbox__section--snoozed .notification-inbox__disclosure");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    const reminder = wrapper.get(`[data-notification-session="${session.id}"]`);
+    expect(wrapper.get("#notification-snoozed-items").attributes("style")).toContain("display: none");
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get("#notification-snoozed-items").attributes("style") || "").not.toContain("display: none");
+    expect(reminder.text()).toContain("Backend API · Codex");
+    expect(reminder.text()).toContain("Still waiting");
+    expect(reminder.find("time").attributes("aria-label")).toContain("Reminder at");
+
+    await reminder.get("button").trigger("click");
+    await nextTick();
+    expect(notifStore.sessions[0].snoozedUntil).toBe(0);
+    expect(notifStore.sessions[0].state).toBe("waiting");
+    expect(wrapper.find(".notification-inbox__section--snoozed").exists()).toBe(false);
+    expect(document.activeElement).toBe(wrapper.get(`[data-notification-session="${session.id}"]`).element);
+    wrapper.unmount();
+  });
+
+  it("opens a snoozed target in the expanded group without waking it", async () => {
+    const { notifStore, session } = addSnoozedQuestion();
+    const wrapper = mount(NotificationCenter, { attachTo: document.body });
+    await nextTick();
+    notifStore.openPanelOnSession(session.id);
+    await nextTick();
+    await nextTick();
+
+    const row = wrapper.get(`[data-notification-session="${session.id}"]`);
+    expect(
+      wrapper.find(".notification-inbox__section--snoozed .notification-inbox__disclosure").attributes("aria-expanded"),
+    ).toBe("true");
+    expect(document.activeElement).toBe(row.element);
+    expect(notifStore.sessions[0].snoozedUntil).toBeGreaterThan(Date.now());
+    expect(notifStore.sessions[0].state).toBe("waiting");
+    wrapper.unmount();
   });
 });

@@ -37,6 +37,7 @@ export function reviewTrustViewId(sessionId: string): string {
 export const useReviewTrustStore = defineStore("review-trust", () => {
   const records = ref<ReviewTrustRecord[]>([]);
   let started = false;
+  let observedProfileId: string | undefined;
 
   function finish(record: ReviewTrustRecord, outcome: Exclude<ReviewTrustOutcome, "pending">): void {
     if (record.outcome !== "pending") return;
@@ -51,7 +52,7 @@ export const useReviewTrustStore = defineStore("review-trust", () => {
     notifications.setState(threadId(record.workspaceId, reviewTrustViewId(record.sessionId)), "resolved");
   }
 
-  function add(entry: ReviewTrustWaitingEntry): void {
+  function add(entry: ReviewTrustWaitingEntry, restoring: boolean): void {
     const app = useAppStore();
     const workspace = app.payload?.appState?.workspaces?.find((item) => item.id === entry.workspaceId);
     const workspaceName = workspace?.name || "Pull request review";
@@ -76,10 +77,13 @@ export const useReviewTrustStore = defineStore("review-trust", () => {
     const notifications = useNotificationStore();
     const viewId = reviewTrustViewId(entry.sessionId);
     const meta = { profileId: entry.profileId, threadId: threadId(entry.workspaceId, viewId) };
-    const { event, inserted } = notifications.addAlertEvent({
+    const copy = {
       title: "Review waits for you to trust its folder",
       body: `The agent asks whether to trust the fresh checkout of ${workspaceName} before it starts the review.`,
-      kind: "question",
+      kind: "question" as const,
+    };
+    const { event, inserted } = notifications.addAlertEvent({
+      ...copy,
       tier: 1,
       urgency: "normal",
       workspaceId: entry.workspaceId,
@@ -91,18 +95,31 @@ export const useReviewTrustStore = defineStore("review-trust", () => {
       sourceAlertId: record.alertId,
       occurredAt: entry.since,
     });
-    if (!inserted) return;
-    // No sourceAlertId on the toast: it would be dismissed at once, the backend's attention alerts do not list it.
-    if (!notifications.pinned) {
+    if (!inserted) {
+      const session = notifications.sessions.find((item) => item.id === meta.threadId);
+      if (session?.state === "resolved" && session.events[0]?.sourceAlertId === record.alertId) {
+        // The live source still needs a decision. A saved history entry may have
+        // been prematurely closed by older clients when changing profiles.
+        notifications.rewriteEventBySourceAlertId(record.alertId, copy);
+        notifications.setState(session.id, "waiting");
+      }
+      return;
+    }
+    if (restoring) return;
+    // No sourceAlertId on the toast: the backend's attention alerts do not list it.
+    const interrupt = notifications.shouldInterruptBackground(event.id);
+    if (interrupt) {
       notifications.pushToast({ ...event, category: "review-trust", viewId, sourceAlertId: undefined, meta });
     }
-    fireNotificationAlert(event.title, event.body, {
-      tier: 1,
-      urgency: "normal",
-      kind: "question",
-      sessionKey: `review-trust:${entry.workspaceId}`,
-      dedupeKey: record.alertId,
-    });
+    if (interrupt)
+      fireNotificationAlert(event.title, event.body, {
+        tier: 1,
+        urgency: "normal",
+        kind: "question",
+        sessionKey: `review-trust:${entry.workspaceId}`,
+        sessionId: meta.threadId,
+        dedupeKey: record.alertId,
+      });
   }
 
   /** Like every live event, a question is raised only in a client showing its profile (the desktop payload is not scoped). */
@@ -116,19 +133,28 @@ export const useReviewTrustStore = defineStore("review-trust", () => {
     if (!app.payload) return;
     const list = app.payload.reviewTrust?.waiting ?? [];
     const profileId = visibleProfileId();
+    const restoring = observedProfileId !== profileId;
+    observedProfileId = profileId;
     for (const entry of list) {
       if (entry.profileId !== profileId) continue;
-      if (!records.value.some((item) => item.sessionId === entry.sessionId && item.outcome === "pending")) add(entry);
+      if (!records.value.some((item) => item.sessionId === entry.sessionId && item.outcome === "pending"))
+        add(entry, restoring);
     }
     for (const record of records.value) {
-      if (record.outcome === "pending" && !record.busy && !list.some((item) => item.sessionId === record.sessionId)) {
+      if (
+        record.profileId === profileId &&
+        record.outcome === "pending" &&
+        !record.busy &&
+        !list.some((item) => item.sessionId === record.sessionId)
+      ) {
         finish(record, "answered");
       }
     }
     // A question restored from storage after a reload has no record here; one the runtime no longer lists is over.
     const notifications = useNotificationStore();
     for (const session of notifications.sessions) {
-      if (session.category !== "review-trust" || session.state === "resolved") continue;
+      if (session.category !== "review-trust" || session.state === "resolved" || session.meta?.profileId !== profileId)
+        continue;
       const sessionId = session.viewId.replace(/^review-trust:/u, "");
       const known = records.value.some((item) => item.sessionId === sessionId && item.outcome === "pending");
       if (!known && !list.some((item) => item.sessionId === sessionId)) notifications.setState(session.id, "resolved");

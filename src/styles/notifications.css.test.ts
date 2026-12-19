@@ -15,3 +15,24 @@ describe("notifications.css GitLab accent", () => {
     expect(css).not.toContain("provider-badge--gitlab");
   });
 });
+
+describe("notifications.css inbox hierarchy", () => {
+  it("keeps Activity quiet and styles reachable section disclosure controls", () => {
+    expect(css).toContain(".notification-inbox__section--activity");
+    expect(css).toContain(".notification-inbox__section--review");
+    expect(css).toContain(".notification-inbox__queue-controls");
+    expect(css).toContain(".notification-inbox__disclosure:focus-visible");
+    expect(css).toContain(".notification-inbox__more:focus-visible");
+    expect(css).toContain(".notification-item--activity.notification-item--review");
+    expect(css).toContain(".notification-item__failure");
+    expect(css).toContain(".quick-action:focus-visible");
+    expect(css).toContain("border-left-color: transparent");
+  });
+
+  it("keeps collapsed Snoozed reminders compact and usable at narrow dock widths", () => {
+    expect(css).toContain(".notification-snoozed-item");
+    expect(css).toContain(".notification-snoozed-item__reminder");
+    expect(css).toContain(".notification-snoozed-item__restore");
+    expect(css).toContain("@container notif-dock (max-width: 260px)");
+  });
+});

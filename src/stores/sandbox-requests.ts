@@ -26,6 +26,7 @@ export interface SandboxRequestRecord {
   /** Every sandbox request the same destination raised while this one was waiting; one answer covers them all. */
   ids: string[];
   expiredIds: string[];
+  deadlines: Map<string, number>;
   alertId: string;
   workspaceId: string;
   profileId: string;
@@ -55,10 +56,22 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
   const records = ref<SandboxRequestRecord[]>([]);
   let started = false;
 
+  // Several destinations share one inbox row. The first decision to time out determines its order.
+  function refreshDeadline(workspaceId: string): void {
+    const id = threadId(workspaceId, sandboxThreadViewId(workspaceId));
+    const thread = useNotificationStore().sessions.find((session) => session.id === id);
+    if (!thread?.meta) return;
+    const deadlines = records.value
+      .filter((record) => record.workspaceId === workspaceId && record.outcome === "pending")
+      .flatMap((record) => [...record.deadlines.values()]);
+    thread.meta.deadlineAt = deadlines.length ? Math.min(...deadlines) : undefined;
+  }
+
   function finish(record: SandboxRequestRecord, outcome: Exclude<SandboxRequestOutcome, "pending">): void {
     record.outcome = outcome;
     record.busy = false;
     record.choice = null;
+    refreshDeadline(record.workspaceId);
     const notifications = useNotificationStore();
     notifications.rewriteEventBySourceAlertId(record.alertId, {
       title: SANDBOX_OUTCOME_TEXT[outcome],
@@ -85,6 +98,8 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
     const waiting = records.value.find((item) => item.key === key && item.outcome === "pending");
     if (waiting) {
       waiting.ids.push(request.id);
+      if (request.deadlineAt) waiting.deadlines.set(request.id, request.deadlineAt);
+      refreshDeadline(request.workspaceId);
       return;
     }
 
@@ -97,6 +112,7 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
       key,
       ids: [request.id],
       expiredIds: [],
+      deadlines: new Map(request.deadlineAt ? [[request.id, request.deadlineAt]] : []),
       alertId: `sandbox:${request.id}`,
       workspaceId: request.workspaceId,
       profileId,
@@ -137,18 +153,21 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
       sourceAlertId: record.alertId,
       occurredAt: Number.isFinite(request.at) ? new Date(request.at).toISOString() : new Date().toISOString(),
     });
+    refreshDeadline(request.workspaceId);
     if (!inserted) return;
-    // No sourceAlertId on the toast: a question toast with one is dismissed as soon as the backend's attention
-    // alerts do not list it, and this request is not one of them. Without it the toast follows its thread instead.
-    if (!silent && !notifications.pinned) {
+    // No sourceAlertId on the toast: this request is not part of the backend's attention alert payload.
+    // Its own persisted waiting thread supplies the durable identity and liveness.
+    const interrupt = !silent && notifications.shouldInterruptBackground(event.id);
+    if (interrupt) {
       notifications.pushToast({ ...event, category: "sandbox", viewId, sourceAlertId: undefined, meta });
     }
-    if (!silent)
+    if (interrupt)
       fireNotificationAlert(event.title, event.body, {
         tier: 1,
         urgency: "normal",
         kind: "question",
         sessionKey: `sandbox:${request.workspaceId}`,
+        sessionId: meta.threadId,
         dedupeKey: record.alertId,
       });
   }
@@ -157,8 +176,10 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
     const record = records.value.find((item) => item.ids.includes(request.id));
     if (!record || record.outcome !== "pending") return;
     if (request.state === "expired") {
+      record.deadlines.delete(request.id);
       if (!record.expiredIds.includes(request.id)) record.expiredIds.push(request.id);
       if (record.expiredIds.length >= record.ids.length) finish(record, "expired");
+      else refreshDeadline(record.workspaceId);
       return;
     }
     const domain = normalizeSandboxDomain(record.destination);
@@ -183,11 +204,29 @@ export const useSandboxRequestsStore = defineStore("sandbox-requests", () => {
     api.onSandboxDenied(upsert);
     api.onSandboxDeniedSettled(settle);
     try {
-      for (const request of (await api.listSandboxRequests?.()) ?? []) {
+      if (!api.listSandboxRequests) return;
+      const requests = await api.listSandboxRequests();
+      for (const request of requests) {
         if (request.state === "expired" || request.state === "denied") {
           upsert({ ...request, state: "pending" }, true);
           settle(request);
-        } else upsert(request);
+        } else upsert(request, true);
+      }
+      // The desktop list covers all workspaces. A saved question that ended while the
+      // renderer was closed has no live controls, so it belongs in history.
+      const notifications = useNotificationStore();
+      for (const session of notifications.sessions) {
+        if (session.category !== "sandbox" || session.state !== "waiting") continue;
+        if (records.value.some((record) => record.workspaceId === session.workspaceId && record.outcome === "pending"))
+          continue;
+        const source = session.events[0]?.sourceAlertId;
+        if (source)
+          notifications.rewriteEventBySourceAlertId(source, {
+            title: "Network request no longer pending",
+            body: session.workspaceName,
+            kind: "info",
+          });
+        notifications.setState(session.id, "resolved");
       }
     } catch (error) {
       useNotificationStore().showError("Could not load the network requests of isolated tabs", error);

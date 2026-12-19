@@ -524,4 +524,31 @@ describe("buildWorkspaceCards groups", () => {
     ]);
     expect(cards.map((card) => card.depth)).toEqual([0, 1, 2]);
   });
+
+  test("a blocking terminal wins over another working tab without obscuring real alerts", () => {
+    const card = (count: number) =>
+      buildWorkspaceCards({
+        workspaces: [
+          {
+            ...base,
+            id: "plain",
+            name: "Plain",
+            kind: "terminal",
+            panels: [
+              { id: "p", title: "Shell" },
+              { id: "q", title: "Codex" },
+            ],
+          } as unknown as WorkspaceState,
+        ],
+        activeWorkspaceId: "plain",
+        getGitSnapshot: () => null,
+        getWorkspaceAttention: () => ({ count }),
+        sessionActivities: {
+          "plain:p": { workspaceId: "plain", panelId: "p", programStatus: "permission" },
+          "plain:q": { workspaceId: "plain", panelId: "q", programStatus: "working" },
+        },
+      })[0];
+    expect(card(0).programStatus).toBe("permission");
+    expect(card(1).programStatus).toBeNull();
+  });
 });

@@ -1611,6 +1611,7 @@ describe("automation scheduled agent", () => {
         expect(journal.runs[0].state).toBe("awaiting-user");
       });
       fixture.runtime.notifyAgentHook(run!.sessionId, "", "PostToolUse");
+      expect(fixture.runtime.getPayload().attention.byWorkspace[workspaceId]?.alerts).toBeUndefined();
       await vi.waitFor(async () => {
         const journal = JSON.parse(await fs.readFile(journalPath, "utf8"));
         expect(journal.runs[0].state).toBe("running");
@@ -3187,6 +3188,20 @@ describe("hasMeaningfulUserInput", () => {
     expect(hasMeaningfulUserInput("\x1bP1$r0m\x1b\\")).toBe(false); // DECRQSS reply
     expect(hasMeaningfulUserInput("\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\")).toBe(false); // bg colour reply
     expect(hasMeaningfulUserInput("\x1b]11;rgb:1e1e/1e1e/1e1e\x07")).toBe(false); // BEL-terminated
+  });
+
+  test.each([
+    "\x1b[?1;0;256S",
+    "\x1b[?2;0;367;675S",
+    "\x1b[?2;1S",
+    "\x1b[?997;1n",
+    "\x1b[?0u",
+    "\x1b_Gi=40;OK\x1b\\",
+    "\x1b_Gi=40,p=1;ENOENT:missing\x1b\\",
+  ])("graphics and capability reports are passive but a following key still counts (%j)", (reply) => {
+    expect(hasMeaningfulUserInput(reply)).toBe(false);
+    expect(hasMeaningfulUserInput(reply + "\x1b[1;2S")).toBe(true);
+    expect(hasMeaningfulUserInput(reply + "\x1b[13;2u")).toBe(true);
   });
 
   test("emulator-reply filtering does not swallow real keys", () => {
@@ -4901,6 +4916,31 @@ describe("runtime integration", () => {
     return { fixture, writes, askForFocusReports };
   }
 
+  test("one visible viewer answers live terminal queries while normal input passes from both", async () => {
+    const { fixture, writes } = await createFocusFixture();
+    const { runtime, sessionManager } = fixture;
+    const id = "backend:tests";
+    sessionManager.sessions.set(id, { status: "running" });
+    await runtime.syncAttentionContext({ windowId: "desktop", visibleSessionIds: [id], windowFocused: true });
+    await runtime.syncAttentionContext({ windowId: "phone", visibleSessionIds: [id], windowFocused: false });
+    const desktop = "\x1b[?2;0;991;615S",
+      phone = "\x1b[?2;0;367;675S";
+    function answer() {
+      runtime.writeToSession(id, phone, "phone");
+      runtime.writeToSession(id, desktop, "desktop");
+    }
+    answer();
+    expect(writes()).toEqual([desktop]);
+    runtime.resizeSession(id, { cols: 40, rows: 30 }, "phone");
+    answer();
+    expect(writes()).toEqual([desktop, phone]);
+    runtime.writeToSession(id, "x", "desktop");
+    runtime.writeToSession(id, "y", "phone");
+    runtime.dropViewerVisibility("phone");
+    runtime.writeToSession(id, desktop, "desktop");
+    expect(writes()).toEqual([desktop, phone, "x", "y", desktop]);
+  });
+
   test("viewers' focus reports reach the app combined, and only once it asked for them", async () => {
     const { fixture, writes, askForFocusReports } = await createFocusFixture();
 
@@ -5923,6 +5963,58 @@ describe("runtime integration", () => {
     expect(telegram).toHaveBeenCalledTimes(2);
   });
 
+  test("task attention preserves the Companion question and retires only settled decisions and failures", async () => {
+    const init = vi.spyOn(AgentTaskRunner.prototype, "init");
+    try {
+      const fixture = await createFixture({ initialState: questionFixtureState() });
+      fixtures.push(fixture);
+      const runner = init.mock.calls.at(-1)![0];
+      const alert = {
+        projectId: "backend",
+        panelId: "shell",
+        sessionId: "backend:shell",
+        title: "Agent",
+        kind: "question",
+        tier: 1,
+        urgency: "normal",
+        detail: "companion:awaiting-user",
+        message: "Run the slow tests?",
+      };
+      const current = () => fixture.runtime.getPayload().attention.byWorkspace.backend?.alerts[0];
+      runner.raiseAlert(alert);
+      expect(current()).toMatchObject({ kind: "question", message: alert.message });
+      fixture.runtime.notifyAgentHook(alert.sessionId, "", "UserPromptSubmit");
+      expect(current()?.detail).toBe(alert.detail);
+      fixture.runtime.notifyAgentHook(alert.sessionId, "", "CodexPermissionRequest");
+      fixture.sessionManager.emit("terminal:data", {
+        sessionId: alert.sessionId,
+        data: "\x1b]7501;state=done:app=codex\x1b\\\x1b]9;Approval requested: run tool\x07",
+      });
+      expect(current()?.detail).toBe(alert.detail);
+      runner.onTaskStateChanged!("backend", "running");
+      expect(current()).toBeUndefined();
+
+      runner.raiseAlert({ ...alert, kind: "waiting", urgency: "urgent", detail: "task-failed: Max rounds" });
+      fixture.runtime.notifyAgentHook(alert.sessionId, "", "UserPromptSubmit");
+      expect(current()?.detail).toBe("task-failed: Max rounds");
+      runner.onTaskStateChanged!("backend", "idle");
+      expect(current()).toBeUndefined();
+
+      runner.raiseAlert({ ...alert, kind: "waiting", urgency: "urgent", detail: "task-waiting: Close the selector" });
+      runner.onTaskWaitResolved!("backend", "backend:other");
+      expect(current()?.kind).toBe("waiting");
+      runner.onTaskWaitResolved!("backend", alert.sessionId);
+      expect(current()).toBeUndefined();
+
+      runner.raiseAlert({ ...alert, detail: "hook:Notification:permission_prompt", urgency: "urgent" });
+      runner.onTaskWaitResolved!("backend", alert.sessionId);
+      runner.onTaskStateChanged!("backend", "running");
+      expect(current()?.detail).toBe("hook:Notification:permission_prompt");
+    } finally {
+      init.mockRestore();
+    }
+  });
+
   test("permission_prompt is a question alert and carries the hook message", async () => {
     vi.useFakeTimers();
     try {
@@ -5944,6 +6036,552 @@ describe("runtime integration", () => {
       vi.useRealTimers();
     }
   });
+
+  test("a tool that finishes before its permission notification leaves no stale summary", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = await createFixture({ initialState: questionFixtureState() });
+      fixtures.push(fixture);
+      await armQuestionSession(fixture);
+      const { runtime } = fixture;
+      const sessionId = "backend:shell";
+      const payload = { tool_name: "Bash", tool_input: { command: "npm test" } };
+      runtime._handlePermissionRequestForTest({ sessionId, payload });
+      const fingerprint = pendingPermissionOf(fixture)?.fingerprint;
+      runtime.notifyAgentHook(sessionId, "", "PostToolUse", {
+        tool_name: "Bash",
+        strideterm_tool_fingerprint: fingerprint,
+      });
+      expect(pendingPermissionOf(fixture)).toBeNull();
+      runtime.notifyAgentHook(sessionId, "permission_prompt", "Notification", { message: "Another permission" });
+      expect(runtime.getPayload().attention.byWorkspace.backend.alerts[0].message).toBe("Another permission");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe("agent lifecycle hooks", () => {
+    const sessionId = "backend:shell";
+    const turn = { session_id: "provider", turn_id: "second" };
+    async function setupHooks() {
+      vi.useFakeTimers();
+      const fixture = await createFixture({ initialState: questionFixtureState() });
+      fixtures.push(fixture);
+      await armQuestionSession(fixture);
+      const { runtime } = fixture;
+      const telegram = vi.spyOn(runtime._telegramManagerForTest(), "forwardAlert").mockResolvedValue(undefined);
+      const mobile = vi.fn();
+      runtime._externalNotificationEventsForTest().on("event", mobile);
+      const send = (hook: string, payload: Record<string, unknown> = {}, subtype = "") =>
+        runtime.notifyAgentHook(sessionId, subtype, hook, { ...turn, ...payload });
+      const notify = (subtype: string, payload = {}) => send("Notification", payload, subtype);
+      const osc = (text: string) =>
+        fixture.sessionManager.emit("terminal:data", { sessionId, data: `\x1b]9;${text}\x07` });
+      send("UserPromptSubmit");
+      return {
+        fixture,
+        send,
+        notify,
+        osc,
+        mobile,
+        telegram,
+        current: () => runtime.getPayload().attention.byWorkspace.backend?.alerts[0],
+        signal: () => runtime._sessionSignalsForTest().get(sessionId),
+      };
+    }
+    afterEach(() => vi.useRealTimers());
+
+    test("terminal replies preserve pending permission and completed hook results after the grace period", async () => {
+      const { fixture, send, current, signal } = await setupHooks();
+      const tool = { tool_name: "Bash", strideterm_tool_fingerprint: "request" };
+      send("CodexPermissionRequest", tool);
+      for (const kind of ["question", "completed"]) {
+        const id = current()?.alertId;
+        expect(current()?.kind).toBe(kind);
+        await vi.advanceTimersByTimeAsync(3100);
+        const before = signal()?.lastUserInteractionAt;
+        for (const reply of ["\x1b[?1;0;256S", "\x1b[?2;0;367;675S", "\x1b[?997;1n", "\x1b_Gi=40;OK\x1b\\"]) {
+          fixture.runtime.writeToSession(sessionId, reply);
+          expect(current()?.alertId).toBe(id);
+          expect(signal()?.lastUserInteractionAt).toBe(before);
+        }
+        if (kind === "question") {
+          expect(signal()?.permissionPrompt).toBeTruthy();
+          send("PostToolUse", tool);
+          send("Stop");
+        }
+      }
+      fixture.runtime.writeToSession(sessionId, "x");
+      expect(current()).toBeUndefined();
+    });
+
+    describe("OSC 7501", () => {
+      const status = (data: string) => "\x1b]7501;" + data + "\x1b\\";
+      test("a live Codex sequence without hooks is visual only, including the startup trust dialog", async () => {
+        const fixture = await createFixture({ initialState: questionFixtureState() });
+        fixtures.push(fixture);
+        const { runtime, sessionManager } = fixture;
+        const telegram = vi.spyOn(runtime._telegramManagerForTest(), "forwardAlert").mockResolvedValue(undefined);
+        const mobile = vi.fn();
+        runtime._externalNotificationEventsForTest().on("event", mobile);
+        const idle = vi.spyOn(AgentTaskRunner.prototype, "onAgentIdle");
+        const incoming = vi.fn();
+        runtime.on("terminal:data", incoming);
+        const sig = () => runtime.getPayload().attention.sessions[sessionId];
+        const transcript: string[] = [];
+        try {
+          for (const [packet, expected] of [
+            ["state=blocked:app=codex:kind=permission:id=startup/trust", "permission"],
+            ["state=clear:id=startup/trust", undefined],
+            ["state=idle:app=codex", "idle"],
+            ["state=working:app=codex", "working"],
+            ["state=done:app=codex", "done"],
+            ["state=idle:app=codex", "idle"],
+            ["state=error:app=codex", "error"],
+            ["state=clear", undefined],
+          ] as const) {
+            for (const data of status(packet)) {
+              sessionManager.emit("terminal:data", { sessionId, data });
+              transcript.push(data);
+            }
+            expect(sig()?.programStatus).toBe(expected);
+          }
+          expect(runtime.getTerminalReplay(sessionId).data).toBe(transcript.join(""));
+          expect(incoming.mock.calls.map(([payload]) => payload.data).join("")).toBe(transcript.join(""));
+          expect(runtime._sessionSignalsForTest().get(sessionId)).toMatchObject({
+            busy: false,
+            hasUserInput: false,
+            hookCapable: false,
+            outputBursts: 0,
+            turnActive: false,
+            activity: "idle",
+            lastOutputAt: 0,
+          });
+          expect(runtime.getPayload().attention.byWorkspace.backend).toBeUndefined();
+          expect(telegram).not.toHaveBeenCalled();
+          expect(mobile).not.toHaveBeenCalled();
+          expect(idle).not.toHaveBeenCalled();
+        } finally {
+          idle.mockRestore();
+        }
+      });
+
+      test.each([true, false])("Codex + hook + OSC 9 deliver once, with status first %s", async (first) => {
+        const { fixture, send, osc, signal, current, mobile, telegram } = await setupHooks();
+        const emit = (data: string) => fixture.sessionManager.emit("terminal:data", { sessionId, data: status(data) });
+        const tool = { tool_name: "Bash", strideterm_tool_fingerprint: "specific" };
+        const block = () => emit("state=blocked:kind=permission:app=codex:id=request");
+        if (first) block();
+        send("CodexPermissionRequest", tool);
+        if (!first) block();
+        const id = current()?.alertId;
+        expect(id).toBeTruthy();
+        osc("Approval requested: run tool");
+        for (const data of [
+          "state=clear:id=request",
+          "state=working",
+          "state=done",
+          "state=idle",
+          "state=error",
+          "state=clear",
+        ]) {
+          emit(data);
+          expect(current()?.alertId).toBe(id);
+          expect(signal()?.turnActive).toBe(true);
+          expect(signal()?.activity).toBe("running");
+        }
+        expect(telegram).toHaveBeenCalledTimes(1);
+        expect(mobile).toHaveBeenCalledTimes(1);
+        block();
+        send("PostToolUse", tool);
+        expect(current()).toBeUndefined();
+        expect(signal()?.programStatus).toBeUndefined();
+        emit("state=working");
+        send("Stop");
+        expect(current()?.kind).toBe("completed");
+        const completion = current()?.alertId;
+        emit("state=working");
+        emit("state=error");
+        expect(current()?.alertId).toBe(completion);
+        expect(signal()?.programStatus).toBeUndefined();
+        expect(telegram).toHaveBeenCalledTimes(2);
+        expect(mobile).toHaveBeenCalledTimes(2);
+      });
+
+      test.each([true, false])(
+        "BEL-terminated program reports never cause shell alerts (enabled %s)",
+        async (enabled) => {
+          vi.useFakeTimers();
+          const fixture = await createFixture({
+            initialState: {
+              ...questionFixtureState(),
+              settings: { notifications: { agentsOnly: false, programStatus: enabled, agentHook: false } },
+            },
+          });
+          fixtures.push(fixture);
+          await armQuestionSession(fixture);
+          const { runtime, sessionManager } = fixture;
+          const before = runtime._sessionSignalsForTest().get(sessionId)?.lastOutputAt;
+          const telegram = vi.spyOn(runtime._telegramManagerForTest(), "forwardAlert").mockResolvedValue(undefined);
+          const mobile = vi.fn();
+          runtime._externalNotificationEventsForTest().on("event", mobile);
+          for (const data of ["\x1b]7501;state=blocked:kind=auth", "\x07"]) {
+            sessionManager.emit("terminal:data", { sessionId, data });
+          }
+          const snapshot = runtime.getPayload().attention;
+          expect(snapshot.sessions[sessionId]?.programStatus).toBe(enabled ? "auth" : undefined);
+          expect(runtime._sessionSignalsForTest().get(sessionId)?.lastOutputAt).toBe(before);
+          expect(snapshot.byWorkspace.backend).toBeUndefined();
+          expect(mobile).not.toHaveBeenCalled();
+          expect(telegram).not.toHaveBeenCalled();
+        },
+      );
+
+      test("changing the setting drops both current and partial reports without affecting hook ownership", async () => {
+        const { fixture, signal, notify, current, telegram, mobile } = await setupHooks();
+        const emit = (data: string) => fixture.sessionManager.emit("terminal:data", { sessionId, data });
+        const setting = (programStatus: boolean) =>
+          fixture.runtime.updateSettings({ notifications: { programStatus } });
+        emit(status("state=blocked:kind=auth"));
+        expect(signal()?.programStatus).toBe("auth");
+        emit("\x1b]7501;state=blocked:kind=");
+        await setting(false);
+        expect(signal()?.programStatus).toBeUndefined();
+        emit(status("state=working"));
+        expect(signal()?.programStatus).toBeUndefined();
+        notify("permission_prompt");
+        const id = current()?.alertId;
+        expect(id).toBeTruthy();
+        await setting(true);
+        emit("permission\x1b\\");
+        expect(signal()?.programStatus).toBeUndefined();
+        emit(status("state=blocked:kind=question"));
+        expect(signal()?.programStatus).toBe("question");
+        expect(current()?.alertId).toBe(id);
+        expect(telegram).toHaveBeenCalledTimes(1);
+        expect(mobile).toHaveBeenCalledTimes(1);
+      });
+
+      test("a redraw, subagent, shell integration marker or late OSC update cannot complete a hook turn", async () => {
+        const { fixture, signal, current, send, mobile, telegram } = await setupHooks();
+        const emit = (data: string) => fixture.sessionManager.emit("terminal:data", { sessionId, data });
+        send("SubagentStart", { agent_id: "child" });
+        emit(status("state=working") + "\x1b]133;D;0\x07" + status("state=done"));
+        expect(signal()?.turnActive).toBe(true);
+        expect(signal()?.activity).toBe("running");
+        send("Stop");
+        emit(status("state=idle"));
+        expect(signal()?.activity).toBe("running");
+        expect(signal()?.programStatus).toBeUndefined();
+        send("SubagentStop", { agent_id: "child" });
+        expect(signal()?.activity).toBe("done");
+        expect(current()?.kind).toBe("completed");
+        expect(mobile).toHaveBeenCalledTimes(1);
+        expect(telegram).toHaveBeenCalledTimes(1);
+      });
+
+      test("returning to the host shell retires a program that did not send clear", async () => {
+        const fixture = await createFixture({ initialState: questionFixtureState() });
+        fixtures.push(fixture);
+        const emit = (data: string) => fixture.sessionManager.emit("terminal:data", { sessionId, data });
+        const signal = () => fixture.runtime.getPayload().attention.sessions[sessionId];
+        emit(status("state=working"));
+        expect(signal()).toMatchObject({ programStatus: "working", agentLike: false });
+        emit("\x1b]133;D;0\x07PS C:\\backend> ");
+        expect(signal().programStatus).toBeUndefined();
+        expect(signal().activity).toBe("done");
+      });
+
+      test("settings, snapshots and reconnects carry no arbitrary OSC labels and no stale dialog", async () => {
+        const { fixture, send, signal } = await setupHooks();
+        const emit = (data: string) => fixture.sessionManager.emit("terminal:data", { sessionId, data });
+        const block = status("state=blocked:app=PRIVATE:kind=question:id=PRIVATE:msg=UFJJVkFURQ==");
+        emit(block);
+        const snapshot = fixture.runtime.getPayload().attention;
+        expect(snapshot.sessions[sessionId].programStatus).toBe("question");
+        expect(JSON.stringify(snapshot)).not.toContain("PRIVATE");
+        send("SessionStart", { session_id: "new" });
+        expect(signal()?.programStatus).toBeUndefined();
+        emit(block);
+        fixture.sessionManager.emit("terminal:spawned", { sessionId });
+        expect(signal()?.programStatus).toBeUndefined();
+        emit(block);
+        fixture.sessionManager.emit("terminal:exit", { sessionId, intentional: true, exitCode: 0 });
+        expect(signal()).toBeUndefined();
+        fixture.sessionManager.emit("terminal:spawned", { sessionId });
+        emit(status("state=working"));
+        expect(signal()?.programStatus).toBe("working");
+        fixture.sessionManager.emit("terminal:removed", { sessionId });
+        expect(signal()).toBeUndefined();
+      });
+    });
+
+    test.each(["Interrupt", "SessionEnd", "StopFailure"])(
+      "%s closes only the current turn and never reports success",
+      async (hook) => {
+        const { send, notify, current, signal, telegram } = await setupHooks();
+        notify("permission_prompt");
+        const id = current()?.alertId;
+        send(hook, { session_id: "old" });
+        send(hook, { turn_id: "first" });
+        expect(current()?.alertId).toBe(id);
+        send(hook, { error: "authentication_failed", message: "SECRET", error_details: "SECRET" });
+        send("Stop");
+        expect(signal()?.turnActive).toBe(false);
+        if (hook === "StopFailure") {
+          expect(current()).toMatchObject({ kind: "error", message: expect.stringContaining("Sign in") });
+          expect(JSON.stringify(telegram.mock.calls)).not.toContain("SECRET");
+        } else {
+          expect(current()).toBeUndefined();
+          expect(signal()?.activity).toBe("idle");
+        }
+      },
+    );
+
+    test("SessionStart resets stale questions only when provider session changes", async () => {
+      const { send, notify, current, signal } = await setupHooks();
+      notify("permission_prompt");
+      const oldId = current()?.alertId;
+      send("SessionStart", { session_id: "child", agent_id: "child" });
+      expect(signal()?.hookSessionId).toBe("provider");
+      send("SessionStart", { session_id: "provider", source: "compact" });
+      expect(current()?.alertId).toBe(oldId);
+
+      send("SessionStart", { session_id: "replacement", source: "startup" });
+      expect(current()).toBeUndefined();
+      expect(signal()?.hookSessionId).toBe("replacement");
+      expect(signal()?.activity).toBe("idle");
+      expect(signal()?.completionHookCapable).toBe(false);
+      expect(signal()?.permissionPrompt).toBeUndefined();
+
+      // Delayed hooks from the replaced CLI session cannot restore its question.
+      send("Notification", { session_id: "provider", prompt_id: "second" }, "permission_prompt");
+      expect(current()).toBeUndefined();
+    });
+
+    test("Claude outcomes never settle a Codex approval", async () => {
+      const { send, current } = await setupHooks();
+      const identity = {
+        session_id: "provider",
+        prompt_id: "second",
+        tool_name: "Bash",
+        strideterm_tool_fingerprint: "safe-digest",
+      };
+      send("CodexPermissionRequest", identity);
+      expect(current()?.kind).toBe("question");
+      send("PermissionDenied", identity);
+      send("PostToolBatch", { ...identity, strideterm_batch_fingerprints: ["safe-digest"] });
+      expect(current()?.kind).toBe("question");
+    });
+
+    test.each(["PostToolBatch", "PermissionDenied"])("%s requires a matching Claude request", async (hook) => {
+      const { send, notify, current, fixture } = await setupHooks();
+      const identity = { session_id: "provider", prompt_id: "second", tool_name: "Bash" };
+      const request = () => {
+        fixture.runtime._handlePermissionRequestForTest({
+          sessionId,
+          payload: { ...identity, tool_input: { command: "npm test" } },
+        });
+        return pendingPermissionOf(fixture)?.fingerprint;
+      };
+      const digest = request();
+      expect(digest).toBeTruthy();
+      const result = {
+        ...identity,
+        strideterm_tool_fingerprint: digest,
+        strideterm_batch_fingerprints: ["other", digest],
+      };
+      send(hook, result);
+      expect(pendingPermissionOf(fixture)).toBeFalsy();
+      request();
+      notify("permission_prompt", identity);
+      expect(current()?.message).toContain("npm test");
+      for (const other of [
+        { agent_id: "child" },
+        { session_id: "old" },
+        { prompt_id: "first" },
+        { prompt_id: undefined },
+        { strideterm_tool_fingerprint: "other", strideterm_batch_fingerprints: ["other"] },
+      ]) {
+        send(hook, { ...result, ...other });
+        expect(current()?.kind).toBe("question");
+      }
+      send(hook, result);
+      expect(current()).toBeUndefined();
+      notify("permission_prompt", identity);
+      send(hook, result);
+      expect(current()?.kind).toBe("question");
+      send("Interrupt", { reason: "permission_denied" });
+      expect(current()).toBeUndefined();
+    });
+
+    test("Codex model retries only update diagnostic counters", async () => {
+      const { send, notify, current, signal, fixture, mobile, telegram } = await setupHooks();
+      notify("permission_prompt");
+      const id = current()?.alertId;
+      const counters = () => fixture.runtime.getNotificationMetrics().codexRequests;
+      const before = counters();
+      for (const status of ["failed", "cancelled", "completed"]) {
+        send("PreModelRequest");
+        send("PostModelRequest", { status });
+      }
+      send("PostModelRequest", { status: "unknown" });
+      expect(counters()).toEqual({
+        started: before.started + 3,
+        failed: before.failed + 1,
+        cancelled: before.cancelled + 1,
+        completed: before.completed + 1,
+      });
+      expect(current()?.alertId).toBe(id);
+      expect(signal()?.turnActive).toBe(true);
+      expect(telegram).toHaveBeenCalledTimes(1);
+      expect(mobile).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(["TaskCreated", "TaskCompleted", "TeammateIdle"])(
+      "%s is quiet activity and respects open questions",
+      async (hook) => {
+        const { send, notify, current, signal, mobile, telegram } = await setupHooks();
+        send(hook, { task_subject: "PRIVATE" });
+        expect(current()).toMatchObject({ kind: "info", detail: "hook:" + hook });
+        expect(current()?.message).not.toContain("PRIVATE");
+        expect(telegram).not.toHaveBeenCalled();
+        expect(mobile).not.toHaveBeenCalled();
+        expect(signal()?.turnActive).toBe(true);
+        notify("permission_prompt");
+        send(hook);
+        expect(current()?.kind).toBe("question");
+      },
+    );
+
+    test.each([true, false])(
+      "Codex permission merges terminal fallback (OSC first %s) and matches the result",
+      async (first) => {
+        const { send, osc, current, telegram, mobile } = await setupHooks();
+        const tool = { tool_name: "Bash", strideterm_tool_fingerprint: "first" };
+        const approval = () => osc("Approval requested: run a tool");
+        if (first) approval();
+        send("CodexPermissionRequest", tool);
+        if (!first) approval();
+        expect(telegram).toHaveBeenCalledTimes(1);
+        expect(mobile).toHaveBeenCalledTimes(1);
+        const id = current()?.alertId;
+        send("CodexPermissionRequest", { ...tool, strideterm_tool_fingerprint: "second" });
+        expect(current()?.alertId).not.toBe(id);
+        send("PostToolUse", tool);
+        send("PostToolUse", { tool_name: "Bash" });
+        expect(current()?.detail).toBe("hook:CodexPermissionRequest");
+        send("PostToolUse", { ...tool, strideterm_tool_fingerprint: "second" });
+        expect(current()).toBeUndefined();
+        send("CodexPermissionRequest", tool);
+        osc("Question requested");
+        send("PostToolUse", tool);
+        expect(current()?.detail).toBe("terminal:codex:question");
+      },
+    );
+
+    test.each(["ElicitationResult", "elicitation_response", "elicitation_complete"])(
+      "%s only settles matching MCP prompts",
+      async (event) => {
+        const { send, notify, current, telegram } = await setupHooks();
+        const result = (id: string) =>
+          send(
+            event === "ElicitationResult" ? event : "Notification",
+            { elicitation_id: id, content: "PRIVATE", action: "decline" },
+            event === "ElicitationResult" ? "" : event,
+          );
+        notify("elicitation_url_dialog", { elicitation_id: "old" });
+        const previous = current()?.alertId;
+        notify("elicitation_url_dialog", { elicitation_id: "new" });
+        expect(current()?.alertId).not.toBe(previous);
+        result("old");
+        expect(current()?.kind).toBe("question");
+        result("new");
+        expect(current()).toBeUndefined();
+        notify("permission_prompt");
+        result("new");
+        expect(current()?.detail).toBe("hook:Notification:permission_prompt");
+        expect(JSON.stringify(telegram.mock.calls)).not.toContain("PRIVATE");
+      },
+    );
+
+    test("quota resume is quiet and agent_completed never replaces a pending decision", async () => {
+      const { notify, current, signal, telegram, mobile } = await setupHooks();
+      notify("quota_auto_resume_stale");
+      expect(current()).toMatchObject({ kind: "question", message: expect.stringContaining("Press Enter") });
+      notify("quota_auto_resume_fired");
+      expect(current()?.kind).toBe("info");
+      expect(signal()?.activity).toBe("running");
+      expect(telegram).toHaveBeenCalledTimes(1);
+      expect(mobile).toHaveBeenCalledTimes(1);
+      notify("permission_prompt");
+      notify("agent_completed");
+      expect(current()?.kind).toBe("question");
+      expect(telegram).toHaveBeenCalledTimes(2);
+    });
+
+    test("SubagentStart tracks unique agents, even with separate Codex turn IDs", async () => {
+      const { send, signal } = await setupHooks();
+      for (const agent_id of ["first", "first", "second"]) send("SubagentStart", { agent_id, turn_id: agent_id });
+      expect(signal()?.activeSubagents).toBe(2);
+      send("Stop");
+      for (const agent_id of ["first", "first", "unknown"]) send("SubagentStop", { agent_id });
+      expect(signal()?.activity).toBe("running");
+      expect(signal()?.activeSubagents).toBe(1);
+      send("SubagentStop", { agent_id: "second" });
+      expect(signal()?.activity).toBe("done");
+    });
+  });
+
+  test.each(["PostToolUse", "PostToolUseFailure"])(
+    "%s settles the matching permission before Stop and leaves other questions alone",
+    async (hook) => {
+      vi.useFakeTimers();
+      try {
+        const fixture = await createFixture({ initialState: questionFixtureState() });
+        fixtures.push(fixture);
+        await armQuestionSession(fixture);
+        const { runtime } = fixture;
+        const sessionId = "backend:shell";
+        const identity = { session_id: "claude-1", prompt_id: "prompt-1" };
+        const tool = { ...identity, tool_name: "Bash", tool_input: { command: "npm test" } };
+        runtime._handlePermissionRequestForTest({ sessionId, payload: tool });
+        const fingerprint = pendingPermissionOf(fixture)?.fingerprint;
+        expect(fingerprint).toBeTruthy();
+        runtime.notifyAgentHook(sessionId, "permission_prompt", "Notification", identity);
+        const current = () => runtime.getPayload().attention.byWorkspace.backend?.alerts[0];
+        const question = current();
+        expect(question).toMatchObject({ kind: "question", message: "Bash: npm test" });
+        const result = { ...identity, tool_name: "Bash", strideterm_tool_fingerprint: fingerprint };
+        for (const other of [
+          { session_id: "other-session" },
+          { prompt_id: "other-turn" },
+          { agent_id: "subagent" },
+          { tool_name: "Read" },
+          { strideterm_tool_fingerprint: "another-command" },
+        ]) {
+          runtime.notifyAgentHook(sessionId, "", hook, { ...result, ...other });
+          expect(current()?.alertId).toBe(question?.alertId);
+        }
+
+        runtime.notifyAgentHook(sessionId, "", hook, result);
+        expect(current()).toBeUndefined();
+        expect(runtime._sessionSignalsForTest().get(sessionId)?.waitingRaised).toBe(false);
+        // A completion in the same millisecond must bypass cooldown exactly once.
+        runtime.notifyAgentHook(sessionId, "", "Stop");
+        const completion = current();
+        expect(completion?.kind).toBe("completed");
+        runtime.notifyAgentHook(sessionId, "", "Stop");
+        expect(current()?.alertId).toBe(completion?.alertId);
+
+        runtime.notifyAgentHook(sessionId, "elicitation_dialog");
+        runtime.notifyAgentHook(sessionId, "", hook, result);
+        expect(current()?.detail).toBe("hook:Notification:elicitation_dialog");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   test("a question latches waitingRaised so a later idle_prompt cannot overwrite it", async () => {
     vi.useFakeTimers();
@@ -5982,9 +6620,8 @@ describe("runtime integration", () => {
       });
       const first = fixture.runtime.getPayload().attention.byWorkspace.backend.alerts[0];
 
-      // Past the 3 s urgent cooldown: a second approval request in the same
-      // thread is a genuinely new event and deserves its own alertId.
-      await vi.advanceTimersByTimeAsync(4_000);
+      // A different request in the same terminal must get through even inside the urgent cooldown.
+      await vi.advanceTimersByTimeAsync(1_000);
       fixture.runtime.notifyAgentHook("backend:shell", "permission_prompt", "Notification", {
         message: "Claude needs your permission to use Edit",
       });
@@ -6596,6 +7233,49 @@ describe("runtime integration", () => {
       const audit = fixture.runtime.queryApprovalAuditLog({});
       expect(audit.total).toBe(2);
       expect(audit.entries.map((entry) => String(entry.summary)).sort()).toEqual(["Bash: ls", "Bash: rm -rf build"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("switching provider sessions invalidates pending and committed approvals in the same terminal", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = await createFixture({
+        initialState: {
+          ...questionFixtureState({ agent: true }),
+          settings: { notifications: { agentHook: true, autoApprovePermissions: true } },
+        },
+      });
+      fixtures.push(fixture);
+      await armQuestionSession(fixture);
+      const { runtime } = fixture;
+      const sessionId = "backend:shell";
+      const activate = (session_id: string) => {
+        runtime.notifyAgentHook(sessionId, "", "SessionStart", { session_id });
+        runtime.notifyAgentHook(sessionId, "", "UserPromptSubmit", { session_id });
+      };
+      activate("old");
+      const request = (id: string) => ({
+        sessionId,
+        payload: ownedPayload(fixture, {
+          session_id: "old",
+          tool_name: "Bash",
+          tool_input: { command: "npm test" },
+          strideterm_delivery_id: id,
+        }),
+      });
+      const answered = request("answered");
+      const pending = request("pending");
+      const committedId = runtime._offerPermissionDecisionForTest(answered)!.requestId;
+      expect(runtime._commitPermissionDecisionForTest(answered, committedId)).not.toBeNull();
+      const offeredId = runtime._offerPermissionDecisionForTest(pending)!.requestId;
+      activate("new");
+      expect(runtime._commitPermissionDecisionForTest(pending, offeredId)).toBeNull();
+      expect(runtime._commitPermissionDecisionForTest(answered, committedId)).toBeNull();
+      expect(runtime._offerPermissionDecisionForTest(request("late"))).toBeNull();
+      expect(pendingPermissionOf(fixture)).toBeNull();
+      expect(runtime.queryApprovalAuditLog({}).total).toBe(1);
     } finally {
       vi.useRealTimers();
     }
@@ -13575,6 +14255,36 @@ describe("runtime integration", () => {
   // tests prove those two things stay independent.
   // ---------------------------------------------------------------------------
   describe("ExternalNotificationEvent — Mobile listener does not affect Telegram", () => {
+    test("a passive wait rejected behind a result reaches neither Telegram nor mobile", async () => {
+      vi.useFakeTimers();
+      try {
+        const fixture = await createTwoWorkspaceFixture();
+        fixtures.push(fixture);
+        const { runtime } = fixture;
+        const telegram = vi.spyOn(runtime._telegramManagerForTest(), "forwardAlert").mockResolvedValue(undefined);
+        const mobile = vi.fn();
+        runtime._externalNotificationEventsForTest().on("event", mobile);
+        await runtime.syncAttentionContext({ visibleSessionIds: ["frontend:claude"] });
+        const sessionId = "backend:shell";
+        fixture.sessionManager.emit("terminal:data", { sessionId, data: "$ " });
+        await vi.advanceTimersByTimeAsync(16_000);
+        runtime.writeToSession(sessionId, "claude\r");
+        runtime.notifyAgentHook(sessionId, "", "Stop");
+        const result = runtime.getPayload().attention.byWorkspace.backend.alerts[0];
+        expect(result.kind).toBe("completed");
+
+        // A fresh prompt gets past the repeat-idle guard. The earlier result is still unreviewed.
+        await vi.advanceTimersByTimeAsync(60_000);
+        runtime.notifyAgentHook(sessionId, "", "UserPromptSubmit");
+        runtime.notifyAgentHook(sessionId, "idle_prompt");
+        expect(runtime.getPayload().attention.byWorkspace.backend.alerts).toEqual([result]);
+        expect(telegram).toHaveBeenCalledTimes(1);
+        expect(mobile).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     test("attaching a second (Mobile-equivalent) listener does not duplicate Telegram's send, and both adapters observe the same event data", async () => {
       vi.useFakeTimers();
       try {
@@ -13608,6 +14318,10 @@ describe("runtime integration", () => {
         // The second (Mobile) listener observed exactly one event too, built
         // from the same local data — not a second, independently-derived copy.
         expect(mobileReceived).toHaveLength(1);
+        const { alertId } = fixture.runtime.getPayload().attention.byWorkspace.backend.alerts[0];
+        expect(alertId).toBeTruthy();
+        expect(mobileReceived[0].alertId).toBe(alertId);
+        expect(forwardAlertCalls[0].alertId).toBe(alertId);
         expect(mobileReceived[0].workspaceId).toBe(forwardAlertCalls[0].workspaceId);
         // The phone title names where it happened ("<workspace> · <tab>"); what happened is the detail.
         expect(mobileReceived[0].title).toBe("Backend · Shell");
@@ -13684,7 +14398,8 @@ describe("runtime integration", () => {
 
         expect(withoutMobile).toHaveLength(1);
         expect(withMobile).toHaveLength(1);
-        expect(withMobile[0]).toEqual(withoutMobile[0]);
+        // Each runtime produced its own alert instance.
+        expect(withMobile[0]).toEqual({ ...withoutMobile[0], alertId: expect.any(String) });
       } finally {
         vi.useRealTimers();
       }
@@ -14844,7 +15559,8 @@ describe("runtime integration", () => {
       // Dismiss 3 alerts in a row — adaptive multiplier should kick in (×2).
       for (let i = 0; i < 3; i += 1) {
         fixture.runtime.notifyAgentHook("backend:shell", "idle_prompt");
-        fixture.runtime.clearAlertForSession("backend:shell", { dismissed: true });
+        const alertId = fixture.runtime.getPayload().attention.byProject.backend.alerts[0]?.alertId;
+        fixture.runtime.clearAlertForSession("backend:shell", { dismissed: true, expectedAlertId: alertId! });
         await vi.advanceTimersByTimeAsync(16_000);
       }
 
@@ -15376,6 +16092,63 @@ describe("clearAlertForSession + syncAttentionContext — profile scoping", () =
     }
   });
 
+  test("Telegram dismiss clears only the alert attached to the original message", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = await createTwoProfileFixture();
+      fixtures.push(fixture);
+      await raiseAlertsOnBoth(fixture);
+      const { runtime } = fixture;
+      const command = { type: "dismiss", workspaceId: "ws-b", panelId: "shell" };
+      const currentId = () => runtime.getPayload().attention.byWorkspace["ws-b"]?.alerts[0]?.alertId;
+      const oldId = currentId();
+      runtime.notifyAgentHook("ws-b:shell", "permission_prompt");
+      const newId = currentId();
+      expect(newId).toBeTruthy();
+      expect(newId).not.toBe(oldId);
+      await runtime._dispatchTelegramCommandForTest(command);
+      await runtime._dispatchTelegramCommandForTest({ ...command, alertId: oldId });
+      expect(currentId()).toBe(newId);
+      await runtime._dispatchTelegramCommandForTest({ ...command, alertId: newId });
+      expect(currentId()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a delayed clear for an older alert preserves the newer question and adaptive state", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = await createTwoProfileFixture();
+      fixtures.push(fixture);
+      await raiseAlertsOnBoth(fixture);
+      const originalId = fixture.runtime.getPayload().attention.byWorkspace["ws-b"]?.alerts[0]?.alertId;
+      expect(originalId).toBeTruthy();
+
+      await vi.advanceTimersByTimeAsync(4_000);
+      fixture.runtime.notifyAgentHook("ws-b:shell", "permission_prompt");
+      const newer = fixture.runtime.getPayload().attention.byWorkspace["ws-b"]?.alerts[0];
+      expect(newer?.alertId).toBeTruthy();
+      expect(newer?.alertId).not.toBe(originalId);
+      const signal = fixture.runtime._sessionSignalsForTest().get("ws-b:shell");
+      if (!signal) throw new Error("Missing session signals for the new question");
+      const signalBefore = { lastAlertAt: signal.lastAlertAt, waitingRaised: signal.waitingRaised, busy: signal.busy };
+      const dismissalsBefore = fixture.runtime.getNotificationMetrics().dismissedWithoutInteraction;
+
+      fixture.runtime.clearAlertForSession("ws-b:shell", {
+        dismissed: true,
+        expectedAlertId: originalId!,
+        windowId: "win-b",
+      });
+
+      expect(fixture.runtime.getPayload().attention.byWorkspace["ws-b"]?.alerts[0]?.alertId).toBe(newer?.alertId);
+      expect(fixture.runtime._sessionSignalsForTest().get("ws-b:shell")).toMatchObject(signalBefore);
+      expect(fixture.runtime.getNotificationMetrics().dismissedWithoutInteraction).toBe(dismissalsBefore);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("clearAlertForSession without windowId preserves legacy unscoped behavior", async () => {
     vi.useFakeTimers();
     try {
@@ -15418,7 +16191,7 @@ describe("clearAlertForSession + syncAttentionContext — profile scoping", () =
     }
   });
 
-  test("syncAttentionContext clears alerts for same-profile visible sessions", async () => {
+  test("syncAttentionContext does not clear a waiting question when it is visible", async () => {
     vi.useFakeTimers();
     try {
       const fixture = await createTwoProfileFixture();
@@ -15439,7 +16212,87 @@ describe("clearAlertForSession + syncAttentionContext — profile scoping", () =
       });
       const after = fixture.runtime.getPayload().attention.byWorkspace;
       expect(after["ws-default"]).toBeDefined();
-      expect(after["ws-b"]).toBeUndefined();
+      expect(after["ws-b"]?.alerts[0]?.kind).toBe("waiting");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("passive completion visibility still clears after it has been shown", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = await createFixture({
+        initialState: {
+          profiles: [{ id: "default", name: "Default" }],
+          projects: [
+            {
+              id: "ws-b",
+              name: "Backend",
+              kind: "terminal",
+              profileId: "default",
+              cwd: "/tmp/backend",
+              activePanelId: "shell",
+              panels: [
+                {
+                  id: "shell",
+                  title: "Shell",
+                  command: "npm test",
+                  shell: true,
+                  startup: "manual",
+                  alertsForceOn: true,
+                },
+              ],
+            },
+          ],
+          windowSlots: [
+            {
+              id: "win-b",
+              profileId: "default",
+              activeWorkspaceId: "ws-b",
+              activeSessionId: "",
+              bounds: { x: 0, y: 0, width: 1280, height: 800 },
+              lastFocusedAt: 1000,
+            },
+          ],
+        },
+      });
+      fixtures.push(fixture);
+      fixture.sessionManager.emit("terminal:data", { sessionId: "ws-b:shell", data: "$ " });
+      const signal = fixture.runtime._sessionSignalsForTest().get("ws-b:shell");
+      if (!signal) throw new Error("Missing session signals after terminal output");
+      signal.hasUserInput = true;
+      signal.agentLike = true;
+      fixture.sessionManager.emit("terminal:exit", {
+        sessionId: "ws-b:shell",
+        exitCode: 0,
+        intentional: false,
+      });
+      expect(fixture.runtime.getPayload().attention.byWorkspace["ws-b"]?.alerts[0]?.kind).toBe("completed");
+
+      await fixture.runtime.syncAttentionContext({ visibleSessionIds: ["ws-b:shell"], windowId: "win-b" });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await fixture.runtime.syncAttentionContext({ visibleSessionIds: ["ws-b:shell"], windowId: "win-b" });
+
+      expect(fixture.runtime.getPayload().attention.byWorkspace["ws-b"]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("focus/control writes do not clear a waiting alert, but meaningful viewer input does", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = await createTwoProfileFixture();
+      fixtures.push(fixture);
+      await raiseAlertsOnBoth(fixture);
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      fixture.runtime.writeToSession("ws-b:shell", "\u001b[I", "win-b", "ws-b");
+      fixture.runtime.writeToSession("ws-b:shell", "\x1b[?2;0;367;675S", "win-b", "ws-b");
+      expect(fixture.runtime.getPayload().attention.byWorkspace["ws-b"]?.alerts[0]?.kind).toBe("waiting");
+
+      fixture.runtime.writeToSession("ws-b:shell", "y", "win-b", "ws-b");
+      expect(fixture.runtime.getPayload().attention.byWorkspace["ws-b"]).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
@@ -19095,16 +19948,62 @@ describe("syncAttentionContext — per-viewer visibility union (mobile flip-flop
     }
   });
 
-  test("actual visibility still suppresses urgent hooks", async () => {
+  test("a selected tab in a blurred window still captures urgent hooks", async () => {
     vi.useFakeTimers();
     try {
       const fixture = await createTwoViewerFixture();
       fixtures.push(fixture);
       await prepareAgentHookSession(fixture);
+      await fixture.runtime.syncAttentionContext({
+        visibleSessionIds: ["backend:tests"],
+        windowId: "win-a",
+        windowFocused: false,
+      });
 
       fixture.runtime.notifyAgentHook("backend:tests", "permission_prompt");
 
+      expect(fixture.runtime.getPayload().attention.byProject.backend?.alerts[0]?.kind).toBe("question");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("terminal keypresses keep a real question and a submitted turn supersedes it", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = await createTwoViewerFixture();
+      fixtures.push(fixture);
+      await prepareAgentHookSession(fixture);
+      await fixture.runtime.syncAttentionContext({
+        visibleSessionIds: ["backend:tests"],
+        windowId: "win-a",
+        windowFocused: false,
+      });
+      fixture.runtime.notifyAgentHook("backend:tests", "permission_prompt");
+      expect(fixture.runtime.getPayload().attention.byProject.backend?.alerts[0]?.kind).toBe("question");
+      fixture.runtime.notifyAgentHook("backend:tests", "elicitation_dialog");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fixture.runtime.getPayload().attention.byProject.backend?.alerts[0]?.detail).toBe(
+        "hook:Notification:elicitation_dialog",
+      );
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      fixture.runtime.writeToSession("backend:tests", "\x1b[B");
+      fixture.runtime.writeToSession("backend:tests", "draft answer");
+      expect(fixture.runtime.getPayload().attention.byProject.backend?.alerts[0]?.kind).toBe("question");
+
+      fixture.runtime.notifyAgentHook("backend:tests", "", "UserPromptSubmit");
+      await Promise.resolve();
+      await Promise.resolve();
       expect(fixture.runtime.getPayload().attention.byProject.backend).toBeUndefined();
+      fixture.runtime.notifyAgentHook("backend:tests", "", "Stop");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fixture.runtime.getPayload().attention.byProject.backend?.alerts[0]).toMatchObject({
+        kind: "completed",
+        detail: "hook:Stop",
+      });
     } finally {
       vi.useRealTimers();
     }

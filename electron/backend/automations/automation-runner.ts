@@ -68,6 +68,25 @@ export class AutomationRunner {
     return this.sessions.has(sessionId);
   }
 
+  async onHookEvent({ sessionId, hook }: { sessionId?: string; hook?: string }): Promise<boolean> {
+    if (!sessionId || !hook || !this.sessions.has(sessionId)) return false;
+    const owner = this.sessions.get(sessionId)!;
+    if (hook === "Interrupt") {
+      await this.finish(owner.workspaceId, owner.runId, "stopped", "agent-interrupted");
+      return true;
+    }
+    if (hook === "StopFailure" || hook === "SessionEnd") {
+      await this.finish(
+        owner.workspaceId,
+        owner.runId,
+        "failed",
+        hook === "StopFailure" ? "agent-stop-failure" : "agent-session-ended",
+      );
+      return true;
+    }
+    return false;
+  }
+
   dispose(): void {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
@@ -399,6 +418,7 @@ export class AutomationRunner {
     const owner = this.sessions.get(sessionId);
     if (!owner) return;
     const sources = this.dialogs.get(sessionId) || new Set<string>();
+    if (!open && !sources.has(source)) return;
     if (open) sources.add(source);
     else sources.delete(source);
     if (sources.size) this.dialogs.set(sessionId, sources);

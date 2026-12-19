@@ -20,7 +20,7 @@ interface TelegramDispatchCtx {
   /** Live accessor — the runtime object (`_rt`) isn't fully built until createRuntime finishes. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getRt: () => any;
-  clearAlertSession: (sessionId: string) => boolean;
+  clearAlertSession: (sessionId: string, expectedAlertId: string) => boolean;
   broadcastState: () => void;
   worktreeTreePath: (repoPath: string, branchOrName: string) => string;
   captureMainWindowPng?: (windowId?: string) => Promise<Buffer>;
@@ -690,12 +690,13 @@ export function createTelegramDispatch(ctx: TelegramDispatchCtx) {
     if (cmd.prKey) {
       telegramManager.forgetForwardedPr(cmd.prKey);
       log.info("telegram: dismiss PR alert", { prKey: cmd.prKey });
+      broadcastState();
+      return;
     }
-    if (cmd.workspaceId && cmd.panelId) {
+    if (cmd.workspaceId && cmd.panelId && cmd.alertId) {
       const sessionId = createSessionId(cmd.workspaceId, cmd.panelId);
-      clearAlertSession(sessionId);
+      if (clearAlertSession(sessionId, cmd.alertId)) broadcastState();
     }
-    broadcastState();
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

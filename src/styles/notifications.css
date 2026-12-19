@@ -135,24 +135,10 @@
   z-index: auto;
 }
 
-/* A phone or narrow window has no third column (mobile.css keeps .frame at one), so a pinned dock aimed at
-   column 3 landed outside the frame and vanished, and with the bell hidden while pinned there was no way back.
-   There it stays the overlay it is when unpinned; pinning only keeps it open. */
 @media (max-width: 768px), (max-height: 500px) {
-  .notification-center--pinned {
-    position: fixed;
-    top: 32px;
-    right: 0;
-    bottom: 0;
-    width: var(--notif-dock-width, 360px);
-    max-width: 100vw;
-    padding-top: 0;
-    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.3);
-    z-index: 9000;
-  }
-
-  .notif-dock-resize-handle {
-    display: none;
+  /* Keep the requests reachable even when the saved split was set on a much taller desktop. */
+  .notification-center .notification-center__alert-notes {
+    max-height: 35%;
   }
 }
 
@@ -282,6 +268,17 @@
   }
   .notification-center__actions {
     gap: 2px;
+  }
+  .notification-snoozed-item {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .notification-snoozed-item__content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .notification-snoozed-item__state,
+  .notification-snoozed-item__reminder {
+    grid-column: 1;
   }
 }
 
@@ -449,6 +446,167 @@
 
 .notification-center__list {
   position: relative;
+}
+
+.notification-inbox__section {
+  display: block;
+}
+
+.notification-inbox__section--activity {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.notification-inbox__section--snoozed {
+  border-top: 1px solid var(--border);
+}
+
+.notification-inbox__section--review {
+  border-top: 1px solid var(--border);
+}
+
+.notification-inbox__heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.notification-inbox__heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.notification-inbox__section--activity .notification-inbox__heading h3 {
+  color: var(--muted);
+}
+
+.notification-inbox__queue-controls:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notification-inbox__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(var(--tint), 0.06);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.notification-inbox__disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.notification-inbox__disclosure:hover,
+.notification-inbox__disclosure:focus-visible {
+  color: var(--text);
+  background: rgba(var(--tint), 0.06);
+}
+
+.notification-inbox__empty {
+  margin: 0;
+  padding: 10px 12px 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.notification-inbox__more {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 10px 12px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.notification-inbox__more:hover,
+.notification-inbox__more:focus-visible {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.notification-snoozed-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--muted);
+}
+
+.notification-snoozed-item__content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.notification-snoozed-item__title {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-snoozed-item__source,
+.notification-snoozed-item__state,
+.notification-snoozed-item__reminder {
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-snoozed-item__source {
+  min-width: 0;
+}
+
+.notification-snoozed-item__state {
+  color: var(--muted);
+}
+
+.notification-snoozed-item__reminder {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+
+.notification-snoozed-item__restore {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 /* Rows and cards in every tab are surfaces on the grained centre, like the alerts: solid, with the
@@ -699,13 +857,39 @@
 .notification-item--finished .notification-item__title {
   color: #6edfb6;
 }
+
+.notification-item--activity {
+  --item-tint: transparent;
+}
+
+.notification-item--activity.notification-item--urgent,
+.notification-item--activity.notification-item--finished {
+  border-left-color: transparent;
+  --item-tint: transparent;
+}
+
+.notification-item--activity.notification-item--finished .notification-item__title,
+.notification-item--activity.notification-item--urgent .notification-item__title {
+  color: var(--text);
+}
+
+.notification-item__context {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .notification-item__quick-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-top: 4px;
 }
 .quick-action {
-  padding: 2px 8px;
+  min-height: 32px;
+  padding: 5px 9px;
   font-size: 11px;
   border: 1px solid rgba(var(--tint), 0.12);
   background: transparent;
@@ -713,9 +897,61 @@
   border-radius: 3px;
   cursor: pointer;
 }
-.quick-action:hover {
+.quick-action:hover,
+.quick-action:focus-visible {
   background: rgba(var(--tint), 0.06);
   border-color: var(--accent);
+}
+.notification-item--failed .notification-item__icon,
+.notification-item__failure {
+  color: var(--danger);
+}
+
+.notification-item__failure {
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+/* Queue rows have no remove button. Use that space for the request and its actions. */
+.notification-inbox__section--attention .notification-item,
+.notification-item--review-pending {
+  grid-template-columns: 22px minmax(0, 1fr);
+}
+
+.notification-inbox__section--attention .quick-action,
+.notification-item--review-pending .quick-action {
+  padding-inline: 7px;
+}
+
+.notification-item--review-pending {
+  border-left: 3px solid transparent;
+}
+
+.notification-item__quick-actions .quick-action--reviewed {
+  display: inline-grid;
+  place-items: center;
+  aspect-ratio: 1;
+  margin-inline-start: auto;
+  color: var(--muted);
+  border-color: transparent;
+}
+
+.notification-item__quick-actions .quick-action--reviewed:is(:hover, :focus-visible) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.notification-item--review-pending.notification-item--failed {
+  border-left-color: var(--danger);
+}
+
+.notification-inbox__section--attention
+  .notification-item__content
+  > .notification-item__quick-actions
+  > button:first-child:not(:only-child),
+.notification-item--review-pending .notification-item__quick-actions > button:first-child {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 .notification-item__jira-link {
   display: inline-block;
@@ -747,6 +983,11 @@
   font-size: 14px;
   line-height: 20px;
   text-align: center;
+  color: var(--accent);
+}
+
+.notification-item--activity:not(.notification-item--failed) .notification-item__icon {
+  color: var(--muted);
 }
 
 .notification-item__pr-icon {
@@ -790,6 +1031,51 @@
 }
 .notification-item--review-gitlab:hover {
   --item-tint: color-mix(in srgb, var(--review-gitlab) 12%, transparent);
+}
+
+.notification-item--activity.notification-item--review,
+.notification-item--activity.notification-item--review-azure,
+.notification-item--activity.notification-item--review-github,
+.notification-item--activity.notification-item--review-gitlab,
+.notification-item--activity.notification-item--review:hover,
+.notification-item--activity.notification-item--review-azure:hover,
+.notification-item--activity.notification-item--review-github:hover,
+.notification-item--activity.notification-item--review-gitlab:hover {
+  border-left-color: transparent;
+  --item-tint: transparent;
+}
+
+/* A finished check can still require action. Its provider and lifecycle colours
+   must not make a failed check look like a success in the decision queue. */
+.notification-inbox__section--attention .notification-item {
+  border-left: 3px solid var(--accent);
+  --item-tint: transparent;
+}
+.notification-inbox__section--attention .notification-item .notification-item__title {
+  color: color-mix(in srgb, var(--accent) 80%, var(--text));
+}
+
+@media (any-pointer: coarse) {
+  .notification-center__header {
+    padding-block: 4px;
+  }
+
+  .notification-center__header
+    :is(
+      .notification-center__action,
+      .notification-center__close,
+      .notification-center__pin,
+      .notification-center__tabmenu-toggle
+    ) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .notification-inbox__section .quick-action,
+  .notification-inbox__section .notification-inbox__disclosure,
+  .notification-inbox__section .notification-inbox__more {
+    min-height: 44px;
+  }
 }
 
 .notification-item__provider-badge {
@@ -927,7 +1213,7 @@
   white-space: nowrap;
 }
 .notification-item__pr-state--ready {
-  color: #6edfb6;
+  color: var(--success-fg);
 }
 .notification-item__pr-state--draft {
   color: var(--muted);
@@ -962,6 +1248,11 @@
   text-overflow: ellipsis;
 }
 
+.notification-item__body--request {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .notification-item__details {
   margin-top: 5px;
   font-size: 11px;
@@ -977,6 +1268,17 @@
   margin: 4px 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.notification-item__prompt:has(details[open]) .notification-item__prompt-preview {
+  display: none;
+}
+
+@media (any-pointer: coarse) {
+  .notification-item__prompt summary {
+    min-height: 44px;
+    align-content: center;
+  }
 }
 
 .notification-item__raw-error,
@@ -1023,10 +1325,12 @@
 /* ── Toast popup ── */
 .notification-toast {
   position: fixed;
-  bottom: 20px;
-  right: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  right: max(20px, env(safe-area-inset-right));
   width: 320px;
   max-width: calc(100vw - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
   background: var(--panel-elevated);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1039,6 +1343,13 @@
   cursor: pointer;
   z-index: 9500;
   backdrop-filter: blur(12px);
+}
+
+@media (any-pointer: coarse) {
+  .notification-toast {
+    grid-template-columns: 20px minmax(0, 1fr) 44px;
+    padding-inline: 8px;
+  }
 }
 
 .notification-toast--waiting {
@@ -1058,17 +1369,17 @@
   color: #ff7a7a;
 }
 
-/* A question is a blocker, but a different one from an error or a rate limit —
-   violet keeps it distinct from both the amber "waiting" and the red urgent
-   family. Declared AFTER --urgent so it wins on a permission prompt, which
-   carries both classes (kind question + urgency urgent). */
+/* Use the same theme attention accent for terminal questions and their inbox actions. */
 .notification-toast--question {
-  border-left: 3px solid #b98cff;
-  box-shadow: 0 4px 18px rgba(185, 140, 255, 0.28);
+  border-left: 3px solid var(--accent);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
 }
 
 .notification-toast--question .notification-toast__title {
-  color: #cbaaff;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .notification-toast--error {
@@ -1551,7 +1862,7 @@
 /* Sits directly in .workspace-meta next to the bell (never inside
    .workspace-meta__stats, which mobile.css hides below 768px / under 500px of
    height), so it stays visible on remote/mobile without any new CSS
-   exception. Unlike the bell it also stays visible while the dock is pinned. */
+   exception. */
 .agent-run-chip {
   display: inline-flex;
   align-items: center;

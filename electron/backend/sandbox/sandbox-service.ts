@@ -23,7 +23,7 @@ import { getLogger } from "../logger.js";
 import { isSandboxedPanel } from "../../shared/sandbox-eligibility.js";
 import { GEMINI_SETTINGS_PATH_ENV } from "../agent-mcp-launch.js";
 import { detectSandboxAgent, getAgentSandboxProfile } from "./agent-profile.js";
-import { SrtBackend, sessionLaunchDir } from "./backend-srt.js";
+import { DEFAULT_ASK_TIMEOUT_MS, SrtBackend, sessionLaunchDir } from "./backend-srt.js";
 import { resolveExternalGitDirs } from "./git-dirs.js";
 import type { BrokerRouteName, SandboxGateway } from "./gateway.js";
 import { SANDBOX_LAUNCHER_HASH, SANDBOX_LAUNCHER_SOURCE } from "./launcher-script.js";
@@ -1033,7 +1033,7 @@ export class SandboxService {
   }
 
   private publicRequest(request: SandboxDeniedRequest): SandboxDeniedRequest {
-    return { ...request };
+    return { ...request, deadlineAt: request.at + (this.options.askTimeoutMs ?? DEFAULT_ASK_TIMEOUT_MS) };
   }
 
   /** One denial line is one tab asking once. */
@@ -1072,7 +1072,7 @@ export class SandboxService {
   }
 
   private expireRequests(): void {
-    const limit = (this.options.askTimeoutMs ?? 90_000) + 5_000;
+    const limit = (this.options.askTimeoutMs ?? DEFAULT_ASK_TIMEOUT_MS) + 5_000;
     for (const request of this.requests.values()) {
       if (request.state === "pending" && this.now() - request.at > limit) {
         request.state = "expired";

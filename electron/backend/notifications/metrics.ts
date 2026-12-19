@@ -14,6 +14,7 @@ interface Counters {
   alertsByCommandClass: Record<string, number>;
   hooksReceived: number;
   hooksByName: Record<string, number>;
+  codexRequests: { started: number; completed: number; failed: number; cancelled: number };
   dismissedWithoutInteraction: number;
 }
 
@@ -25,6 +26,7 @@ const counters: Counters = {
   alertsByCommandClass: {}, // commandClass → count
   hooksReceived: 0,
   hooksByName: {}, // hook name → count
+  codexRequests: { started: 0, completed: 0, failed: 0, cancelled: 0 },
   dismissedWithoutInteraction: 0,
 };
 
@@ -52,7 +54,12 @@ export function recordAlert({
   }
 }
 
-export function recordHook(hookName: string): void {
+export function recordHook(hookName: string, status?: unknown): void {
+  // A retry is another attempt. Count outcomes, never the request, response or error text.
+  if (hookName === "PreModelRequest") counters.codexRequests.started++;
+  if (hookName === "PostModelRequest" && (status === "completed" || status === "failed" || status === "cancelled")) {
+    counters.codexRequests[status]++;
+  }
   counters.hooksReceived += 1;
   if (hookName) {
     counters.hooksByName[hookName] = (counters.hooksByName[hookName] || 0) + 1;
@@ -77,6 +84,7 @@ export function getMetrics(): NotificationMetrics {
     alertsByUrgency: { ...counters.alertsByUrgency },
     alertsByCommandClass: { ...counters.alertsByCommandClass },
     hooksByName: { ...counters.hooksByName },
+    codexRequests: { ...counters.codexRequests },
   };
 }
 
@@ -88,5 +96,6 @@ export function _resetForTests(): void {
   counters.alertsByCommandClass = {};
   counters.hooksReceived = 0;
   counters.hooksByName = {};
+  counters.codexRequests = { started: 0, completed: 0, failed: 0, cancelled: 0 };
   counters.dismissedWithoutInteraction = 0;
 }

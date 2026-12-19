@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
-import { useNotificationStore } from "./notifications.js";
+import { useAppStore } from "./app.js";
+import {
+  useNotificationStore,
+  isNotificationSnoozed,
+  needsNotificationAttention,
+  needsNotificationReview,
+  type NotificationInboxSession,
+} from "./notifications.js";
 
 describe("notification store (session-grouped)", () => {
   beforeEach(() => {
@@ -111,6 +118,247 @@ describe("notification store (session-grouped)", () => {
     store.add({ title: "A", kind: "waiting", workspaceId: "ws1", viewId: "v1" });
     store.snooze("ws1:v1", 600_000);
     expect(store.sessions[0].snoozedUntil).toBeGreaterThan(Date.now());
+  });
+
+  it("classifies unresolved requests and explicit failed checks, while resolved failures are history", () => {
+    const request = {
+      state: "waiting",
+      viewId: "view",
+      events: [{ id: "event", title: "Question", body: "", kind: "question", tier: 1, urgency: "normal", at: "" }],
+      meta: null,
+      category: "terminal",
+      id: "thread",
+      workspaceId: "ws",
+      workspaceName: "Workspace",
+      tabName: "Shell",
+      tier: 1,
+      urgency: "normal",
+      firstAt: "",
+      latestAt: "",
+      snoozedUntil: 0,
+    } satisfies NotificationInboxSession;
+    expect(needsNotificationAttention(request)).toBe(true);
+    expect(
+      needsNotificationAttention({
+        ...request,
+        state: "finished",
+        viewId: "pipeline:pr:check",
+        category: "review",
+        meta: { kind: "pipeline", checkState: "failed" },
+      }),
+    ).toBe(true);
+    expect(
+      needsNotificationAttention({
+        ...request,
+        state: "resolved",
+        viewId: "pipeline:pr:check",
+        category: "review",
+        meta: { kind: "pipeline", checkState: "failed" },
+      }),
+    ).toBe(false);
+    expect(isNotificationSnoozed({ snoozedUntil: 200 }, 199)).toBe(true);
+    expect(isNotificationSnoozed({ snoozedUntil: 200 }, 200)).toBe(false);
+  });
+
+  it("keeps only the newest automation outcome actionable", () => {
+    const finished = {
+      state: "finished",
+      viewId: "automation:ws",
+      events: [
+        {
+          id: "event",
+          title: "Automation failed",
+          body: "Inspect the run",
+          kind: "error",
+          tier: 2,
+          urgency: "urgent",
+          at: "",
+        },
+      ],
+      meta: { automationFailure: true },
+      category: "automation",
+      id: "thread",
+      workspaceId: "ws",
+      workspaceName: "Workspace",
+      tabName: "Automation",
+      tier: 2,
+      urgency: "urgent",
+      firstAt: "",
+      latestAt: "",
+      snoozedUntil: 0,
+    } satisfies NotificationInboxSession;
+    expect(needsNotificationAttention(finished)).toBe(true);
+    expect(needsNotificationAttention({ ...finished, meta: { automationFailure: false } })).toBe(false);
+    expect(needsNotificationAttention({ ...finished, state: "resolved" })).toBe(false);
+  });
+
+  it("keeps multi-request decisions actionable until the thread is settled", () => {
+    const store = useNotificationStore();
+    store.add({
+      title: "First request",
+      kind: "question",
+      category: "sandbox",
+      workspaceId: "ws",
+      viewId: "sandbox:ws",
+    });
+    store.add({
+      title: "Second request",
+      kind: "question",
+      category: "sandbox",
+      workspaceId: "ws",
+      viewId: "sandbox:ws",
+    });
+    const thread = store.sessions[0];
+    expect(thread.events).toHaveLength(2);
+    expect(needsNotificationAttention(thread)).toBe(true);
+
+    store.rewriteEventBySourceAlertId("missing", { title: "Settled", body: "done", kind: "info" });
+    store.setState(thread.id, "resolved");
+    expect(needsNotificationAttention(thread)).toBe(false);
+  });
+
+  it("clearActivity removes quiet history without clearing attention or snoozed threads", () => {
+    const store = useNotificationStore();
+    store.add({ title: "Question", kind: "question", workspaceId: "ws1", viewId: "v1", meta: { profileId: "p1" } });
+    store.add({ title: "Finished", kind: "completed", workspaceId: "ws2", viewId: "v2", meta: { profileId: "p1" } });
+    store.add({ title: "Snoozed", kind: "completed", workspaceId: "ws3", viewId: "v3", meta: { profileId: "p1" } });
+    store.snooze("ws3:v3", 60_000);
+
+    store.clearActivity((session) => session.meta?.profileId === "p1");
+
+    expect(store.sessions.map((session) => session.id)).toEqual(["ws3:v3", "ws1:v1"]);
+    expect(store.sessions[0].snoozedUntil).toBeGreaterThan(Date.now());
+  });
+
+  it("persists one snapshot for a replay batch and ignores duplicates within and across batches", () => {
+    const store = useNotificationStore();
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    const first = {
+      title: "Approved",
+      workspaceId: "ws",
+      viewId: "ws:sh",
+      sourceAlertId: "approval:1",
+      occurredAt: "2026-09-01T10:00:00Z",
+    };
+    const next = { ...first, sourceAlertId: "approval:2", occurredAt: "2026-09-01T10:02:00Z" };
+    try {
+      store.addHistoricalAlerts([next, first, next]);
+      store.addHistoricalAlerts([first, next]);
+      expect(writes.mock.calls.filter(([key]) => key === "strideterm-notifications-v2")).toHaveLength(1);
+      const saved = JSON.parse(window.localStorage.getItem("strideterm-notifications-v2")!);
+      expect(saved[0].events).toMatchObject([{ sourceAlertId: "approval:2" }, { sourceAlertId: "approval:1" }]);
+    } finally {
+      writes.mockRestore();
+    }
+  });
+
+  it("keeps the latest unreviewed result through resolution and activity cleanup", () => {
+    const store = useNotificationStore();
+    store.add({
+      title: "Agent finished",
+      kind: "completed",
+      category: "terminal",
+      workspaceId: "ws",
+      viewId: "v",
+      sourceAlertId: "stop-1",
+      reviewable: true,
+    });
+    const session = store.sessions[0];
+    expect(needsNotificationReview(session)).toBe(true);
+    store.setState(session.id, "resolved");
+    store.clearActivity();
+    expect(store.sessions).toHaveLength(1);
+
+    store.add({
+      title: "Question",
+      kind: "question",
+      category: "terminal",
+      workspaceId: "ws",
+      viewId: "v",
+      sourceAlertId: "question-1",
+    });
+    expect(needsNotificationReview(store.sessions[0])).toBe(false);
+    store.add({
+      title: "Agent finished again",
+      kind: "completed",
+      category: "terminal",
+      workspaceId: "ws",
+      viewId: "v",
+      sourceAlertId: "stop-2",
+      reviewable: true,
+    });
+    store.markNotificationReviewed(session.id, "stop-1");
+    expect(needsNotificationReview(store.sessions[0])).toBe(true);
+    store.markNotificationReviewed(session.id, "stop-2");
+    expect(needsNotificationReview(store.sessions[0])).toBe(false);
+  });
+
+  it("keeps actionable sessions when the history retention cap is reached", () => {
+    const store = useNotificationStore();
+    store.add({ title: "Question", kind: "question", workspaceId: "urgent", viewId: "urgent:tab" });
+    for (let index = 0; index < 205; index += 1) {
+      store.add({ title: `Done ${index}`, kind: "completed", workspaceId: `ws-${index}`, viewId: `tab-${index}` });
+    }
+    expect(store.sessions.length).toBe(200);
+    expect(store.sessions.some((session) => session.workspaceId === "urgent")).toBe(true);
+    const saved = JSON.parse(
+      window.localStorage.getItem("strideterm-notifications-v2") || "[]",
+    ) as NotificationInboxSession[];
+    expect(saved.some((session) => session.workspaceId === "urgent")).toBe(true);
+  });
+
+  it("splits legacy approval history from a mixed thread without losing the live question", () => {
+    window.localStorage.setItem(
+      "strideterm-notifications-v2",
+      JSON.stringify([
+        {
+          id: "ws:ws:tab",
+          workspaceId: "ws",
+          workspaceName: "Workspace",
+          tabName: "Shell",
+          viewId: "ws:tab",
+          state: "finished",
+          tier: 1,
+          urgency: "normal",
+          category: "approval",
+          meta: { profileId: "p1", requestId: "req-1" },
+          firstAt: "2026-01-01T00:00:00.000Z",
+          latestAt: "2026-01-01T00:00:02.000Z",
+          snoozedUntil: 0,
+          events: [
+            {
+              id: "approval",
+              title: "Approval sent",
+              body: "",
+              kind: "info",
+              tier: 3,
+              urgency: "normal",
+              at: "2026-01-01T00:00:02.000Z",
+              sourceAlertId: "approval:req-1",
+            },
+            {
+              id: "question",
+              title: "Question",
+              body: "",
+              kind: "question",
+              tier: 1,
+              urgency: "urgent",
+              at: "2026-01-01T00:00:01.000Z",
+              sourceAlertId: "alert-old",
+            },
+          ],
+        },
+      ]),
+    );
+    setActivePinia(createPinia());
+
+    const store = useNotificationStore();
+    const terminal = store.sessions.find((session) => session.category === "terminal");
+    const approval = store.sessions.find((session) => session.category === "approval");
+    expect(terminal).toMatchObject({ id: "ws:ws:tab", state: "waiting", meta: { profileId: "p1" } });
+    expect(terminal?.events.map((event) => event.sourceAlertId)).toEqual(["alert-old"]);
+    expect(approval?.id).toBe("ws:ws:tab#approval");
+    expect(approval?.events.map((event) => event.sourceAlertId)).toEqual(["approval:req-1"]);
   });
 
   it("toggles panel open/closed", () => {
@@ -488,9 +736,35 @@ describe("notification store (session-grouped)", () => {
     const store = useNotificationStore();
     // No app store api is wired in this test harness — clearOnBackend must
     // resolve cleanly (best-effort) instead of throwing.
-    await expect(store.clearOnBackend("ws1:panel1", { dismissed: true })).resolves.toBeUndefined();
-    await expect(store.clearOnBackend("ws1:panel2", { dismissed: false })).resolves.toBeUndefined();
-    await expect(store.clearOnBackend("ws1:panel3")).resolves.toBeUndefined();
+    await expect(store.clearOnBackend("ws1:panel1", { dismissed: true })).resolves.toBe(true);
+    await expect(store.clearOnBackend("ws1:panel2", { dismissed: false })).resolves.toBe(true);
+    await expect(store.clearOnBackend("ws1:panel3")).resolves.toBe(true);
+  });
+
+  it("adopts a stale-clear snapshot but reports that the expected alert is still current", async () => {
+    const store = useNotificationStore();
+    const { useAppStore } = await import("./app.js");
+    const appStore = useAppStore();
+    const currentPayload = {
+      attention: {
+        byWorkspace: {
+          ws1: { count: 1, latestAt: "", alerts: [{ panelId: "panel1", alertId: "new-alert" }] },
+        },
+      },
+    };
+    const clearAlertForSession = vi.fn(async () => currentPayload);
+    vi.spyOn(appStore, "getApi").mockReturnValue({ clearAlertForSession } as unknown as NonNullable<
+      ReturnType<typeof appStore.getApi>
+    >);
+
+    await expect(store.clearOnBackend("ws1:panel1", { dismissed: true, expectedAlertId: "old-alert" })).resolves.toBe(
+      false,
+    );
+
+    expect(clearAlertForSession).toHaveBeenCalledWith("ws1:panel1", {
+      dismissed: true,
+      expectedAlertId: "old-alert",
+    });
   });
 
   it("clearOnBackend propagates a real RPC failure so callers can surface it", async () => {
@@ -505,6 +779,87 @@ describe("notification store (session-grouped)", () => {
       { clearAlertForSession: () => Promise.reject(new Error("backend unreachable")) } as any,
     );
     await expect(store.clearOnBackend("ws1:panel1", { dismissed: false })).rejects.toThrow("backend unreachable");
+  });
+});
+
+describe("background interruption eligibility", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    localStorage.removeItem("strideterm-notifications-v2");
+  });
+
+  it("allows actionable threads and the activity opt-in, but keeps passive default history quiet", () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = {
+      appState: {
+        profiles: [{ id: "default" }],
+        workspaces: [{ id: "ws", profileId: "default" }],
+        windowSlots: [{ id: "slot", profileId: "default" }],
+        settings: { notifications: { notifyOnActivity: false } },
+      },
+    } as never;
+    const passive = store.add({ title: "Done", workspaceId: "ws", viewId: "ws:panel", category: "terminal" });
+    const actionable = store.add({ title: "Question", kind: "question", workspaceId: "ws", viewId: "ws:question" });
+
+    expect(store.shouldInterruptBackground(passive.id)).toBe(false);
+    expect(store.shouldInterruptBackground(actionable.id, { actionable: true })).toBe(true);
+    const payload = app.payload as unknown as {
+      appState: { settings: { notifications: { notifyOnActivity?: boolean } } };
+    };
+    payload.appState.settings.notifications.notifyOnActivity = true;
+    expect(store.shouldInterruptBackground(passive.id)).toBe(true);
+    store.snooze(store.sessions.find((session) => session.events.some((event) => event.id === passive.id))!.id);
+    expect(store.shouldInterruptBackground(passive.id)).toBe(false);
+  });
+
+  it("recognizes only the same profile's row currently visible in the open Alerts tab", () => {
+    const store = useNotificationStore();
+    const session = store.add({
+      title: "Question",
+      kind: "question",
+      workspaceId: "ws",
+      viewId: "ws:panel",
+      meta: { profileId: "p1" },
+    });
+    const sessionId = store.sessions.find((candidate) => candidate.events.some((event) => event.id === session.id))!.id;
+    store.setNotificationCenterView({ visible: true, alertsActive: true, profileId: "p1", sessionIds: [sessionId] });
+    expect(store.isNotificationSessionVisibleInAlerts(sessionId, "p1")).toBe(true);
+    expect(store.isNotificationSessionVisibleInAlerts(sessionId, "p2")).toBe(false);
+    store.setNotificationCenterView({ visible: true, alertsActive: false, profileId: "p1", sessionIds: [sessionId] });
+    expect(store.isNotificationSessionVisibleInAlerts(sessionId, "p1")).toBe(false);
+  });
+
+  it("suppresses a focused Alerts interruption but leaves its unfocused system alert eligible", () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = {
+      appState: {
+        profiles: [{ id: "p1" }],
+        workspaces: [{ id: "ws", profileId: "p1" }],
+        windowSlots: [{ id: "slot", profileId: "p1" }],
+      },
+    } as never;
+    const event = store.add({
+      title: "Need an answer",
+      kind: "question",
+      workspaceId: "ws",
+      viewId: "ws:panel",
+      category: "terminal",
+      meta: { profileId: "p1" },
+    });
+    const sessionId = store.sessions[0].id;
+    store.setNotificationCenterView({ visible: true, alertsActive: true, profileId: "p1", sessionIds: [sessionId] });
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    try {
+      expect(store.shouldInterruptBackground(event.id)).toBe(false);
+      focus.mockReturnValue(false);
+      expect(store.shouldInterruptBackground(event.id)).toBe(true);
+      store.pushToast({ ...event, category: "terminal", meta: { profileId: "p1" } });
+      expect(store.latestToast).toBeNull();
+    } finally {
+      focus.mockRestore();
+    }
   });
 });
 
@@ -621,6 +976,15 @@ describe("notification store — cross-window ack sync (BroadcastChannel)", () =
     expect(storeB.unreadCount).toBe(0);
   });
 
+  it("clearing activity in one window preserves a new question already received in another", () => {
+    const { storeA, storeB } = makeTwoWindows();
+    storeA.add({ ...samePayload, kind: "completed" });
+    storeB.add({ ...samePayload, kind: "question" });
+    storeA.clearActivity();
+    expect(storeA.sessions).toHaveLength(0);
+    expect(storeB.waitingSessions).toHaveLength(1);
+  });
+
   it("markAllRead in one window resolves matching sessions in the other", () => {
     const { storeA, storeB } = makeTwoWindows();
     storeA.add({ ...samePayload });
@@ -639,6 +1003,52 @@ describe("notification store — cross-window ack sync (BroadcastChannel)", () =
     storeA.snooze("ws-1:ws-1:shell", 60_000);
 
     expect(storeB.sessions[0].snoozedUntil).toBeGreaterThan(Date.now());
+  });
+
+  it("unsnooze in one window restores only the time gate in the other", () => {
+    const { storeA, storeB } = makeTwoWindows();
+    storeA.add({ ...samePayload });
+    storeB.add({ ...samePayload });
+    storeA.snooze("ws-1:ws-1:shell", 60_000);
+    const state = storeB.sessions[0].state;
+
+    storeA.unsnooze("ws-1:ws-1:shell");
+
+    expect(storeA.sessions[0].snoozedUntil).toBe(0);
+    expect(storeB.sessions[0].snoozedUntil).toBe(0);
+    expect(storeA.sessions[0].state).toBe(state);
+    expect(storeB.sessions[0].state).toBe(state);
+  });
+
+  it("syncs a reviewed result across windows without marking a newer one reviewed", () => {
+    const { storeA, storeB } = makeTwoWindows();
+    const result = { ...samePayload, kind: "completed" as const, reviewable: true, sourceAlertId: "first" };
+    storeA.add(result);
+    storeB.add(result);
+    const thread = storeA.sessions[0].id;
+    storeA.markNotificationReviewed(thread, "first");
+    expect(storeB.sessions.map(needsNotificationReview)).toEqual([false]);
+    expect(storeB.sessions[0].state).toBe("resolved");
+    storeA.add({ ...result, sourceAlertId: "second" });
+    storeB.add({ ...result, sourceAlertId: "third" });
+    storeA.markNotificationReviewed(thread, "second");
+    expect(storeB.sessions.map(needsNotificationReview)).toEqual([true]);
+  });
+
+  it("a late snooze for an older alert cannot hide a renewed alert", () => {
+    const { storeA, storeB } = makeTwoWindows();
+    storeA.add({ ...samePayload, sourceAlertId: "question-old" });
+    storeB.add({ ...samePayload, sourceAlertId: "question-old" });
+    storeA.snooze("ws-1:ws-1:shell", 60_000);
+    const oldSnooze = MockBroadcastChannel.posted.findLast(
+      (message) => (message as { type?: string }).type === "snooze",
+    );
+
+    storeB.add({ ...samePayload, sourceAlertId: "question-new" });
+    for (const channel of MockBroadcastChannel.instances) channel.onmessage?.({ data: oldSnooze });
+
+    expect(storeB.sessions[0].snoozedUntil).toBe(0);
+    expect(storeB.sessions[0].events[0].sourceAlertId).toBe("question-new");
   });
 
   it("clearAll with a filter removes only the matching sessions in the other window", () => {
@@ -683,6 +1093,22 @@ describe("notification store — cross-window ack sync (BroadcastChannel)", () =
     expect(MockBroadcastChannel.posted.length).toBe(postedBefore);
   });
 
+  it("keeps a newer question in the other window when acknowledging the previous one", () => {
+    const { storeA, storeB } = makeTwoWindows();
+    const question = { ...samePayload, kind: "question", occurredAt: new Date().toISOString() } as const;
+    storeA.addAlertEvent({ ...question, title: "First question", sourceAlertId: "first" });
+    storeB.addAlertEvent({ ...question, title: "First question", sourceAlertId: "first" });
+    storeB.addAlertEvent({ ...question, title: "Second question", sourceAlertId: "second" });
+
+    storeA.setState(storeA.sessions[0].id, "resolved");
+    expect(storeB.sessions[0].state).toBe("waiting");
+    expect(storeB.sessions[0].events[0].sourceAlertId).toBe("second");
+
+    storeA.addAlertEvent({ ...question, title: "Second question", sourceAlertId: "second" });
+    storeB.setState(storeB.sessions[0].id, "resolved");
+    expect(storeA.sessions[0].state).toBe("resolved");
+  });
+
   it("store works when BroadcastChannel is unavailable", () => {
     vi.unstubAllGlobals();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -714,6 +1140,77 @@ describe("resolveByEngagement — typing acknowledges a session", () => {
     return store;
   }
 
+  const completed = {
+    title: "Finished",
+    kind: "completed",
+    workspaceId: "ws1",
+    viewId: "ws1:panel1",
+    reviewable: true,
+  } as const;
+
+  it("keeps a reviewable result unread through graphics and colour replies from a second viewer", () => {
+    const store = useNotificationStore();
+    const event = store.add(completed);
+    for (const reply of ["\x1b[?1;0;256S", "\x1b[?2;0;367;675S", "\x1b[?997;1n", "\x1b_Gi=40;OK\x1b\\"]) {
+      store.resolveByEngagement(completed.viewId, reply);
+      expect(store.pendingResultId(completed.viewId)).toBe(event.id);
+    }
+    store.resolveByEngagement(completed.viewId, "\x1b[?1;0;256Sy");
+    expect(store.pendingResultId(completed.viewId)).toBeUndefined();
+  });
+
+  it("moves an opened result to Activity even when the source has already disappeared", async () => {
+    const store = useNotificationStore();
+    const event = store.add(completed);
+    const session = store.sessions[0];
+    store.setState(session.id, "resolved");
+    store.resolveByEngagement(completed.viewId, "\x1b[I");
+    expect(store.pendingResultId(completed.viewId)).toBe(event.id);
+    store.resolveByEngagement(completed.viewId, "ls");
+    expect(store.pendingResultId(completed.viewId)).toBeUndefined();
+    expect(store.unreadCount).toBe(0);
+    expect(session.events[0].reviewed).toBe(true);
+    store.clearActivity();
+    expect(store.sessions).toHaveLength(0);
+  });
+
+  it("acknowledges the visited result once and leaves a new completion pending during either round trip", async () => {
+    const store = useNotificationStore();
+    const app = useAppStore();
+    let finish!: () => void;
+    const clearAlertForSession = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    vi.spyOn(app, "getApi").mockReturnValue({ clearAlertForSession } as unknown as ReturnType<typeof app.getApi>);
+    const first = store.add({ ...completed, sourceAlertId: "first" });
+    const second = store.add({ ...completed, sourceAlertId: "second" });
+    await store.reviewResult(completed.viewId, first.id);
+    expect(clearAlertForSession).not.toHaveBeenCalled();
+    const clearing = store.reviewResult(completed.viewId, second.id);
+    store.resolveByEngagement(completed.viewId, "y");
+    await vi.waitFor(() => expect(clearAlertForSession).toHaveBeenCalledOnce());
+    expect(clearAlertForSession).toHaveBeenCalledWith(completed.viewId, {
+      dismissed: false,
+      expectedAlertId: "second",
+    });
+    const third = store.add({ ...completed, sourceAlertId: "third" });
+    finish();
+    await clearing;
+    expect(store.pendingResultId(completed.viewId)).toBe(third.id);
+    expect(store.sessions[0].state).toBe("finished");
+  });
+
+  it("leaves a result available after a failed clear and retires it on the next visit", async () => {
+    const store = useNotificationStore();
+    const app = useAppStore();
+    const clearAlertForSession = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    vi.spyOn(app, "getApi").mockReturnValue({ clearAlertForSession } as unknown as ReturnType<typeof app.getApi>);
+    const event = store.add({ ...completed, sourceAlertId: "stop" });
+    await store.reviewResult(completed.viewId);
+    expect(store.pendingResultId(completed.viewId)).toBe(event.id);
+    await store.reviewResult(completed.viewId);
+    expect(store.pendingResultId(completed.viewId)).toBeUndefined();
+    expect(store.sessions.find((s) => s.viewId === completed.viewId)?.state).toBe("resolved");
+  });
+
   it("resolves a finished thread — the completed-agent case", () => {
     const store = seed("completed");
     expect(store.sessions[0].state).toBe("finished");
@@ -729,6 +1226,41 @@ describe("resolveByEngagement — typing acknowledges a session", () => {
     const store = seed("waiting");
     store.resolveByEngagement("ws1:panel1", "\r");
     expect(store.sessions[0].state).toBe("resolved");
+  });
+
+  it("does not resolve a real question from terminal input", async () => {
+    const store = useNotificationStore();
+    const { useAppStore } = await import("./app.js");
+    const appStore = useAppStore();
+    store.addAlertEvent({
+      title: "First question",
+      body: "First?",
+      kind: "question",
+      tier: 1,
+      urgency: "urgent",
+      workspaceId: "ws1",
+      workspaceName: "",
+      tabName: "",
+      viewId: "ws1:panel1",
+      category: "terminal",
+      sourceAlertId: "old-alert",
+      occurredAt: "2026-12-11T12:00:00.000Z",
+    });
+    const clearAlertForSession = vi.fn(async () => ({
+      attention: {
+        byWorkspace: {
+          ws1: { count: 1, latestAt: "", alerts: [{ panelId: "panel1", alertId: "new-alert" }] },
+        },
+      },
+    }));
+    vi.spyOn(appStore, "getApi").mockReturnValue({ clearAlertForSession } as unknown as NonNullable<
+      ReturnType<typeof appStore.getApi>
+    >);
+
+    store.resolveByEngagement("ws1:panel1", "y");
+    expect(store.sessions[0].state).toBe("waiting");
+    await Promise.resolve();
+    expect(clearAlertForSession).not.toHaveBeenCalled();
   });
 
   it("ignores passive traffic — clicks, wheel and focus do not acknowledge", () => {

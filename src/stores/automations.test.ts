@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useAutomationsStore } from "./automations.js";
 
-vi.mock("./app.js", () => ({ useAppStore: () => ({}) }));
+const app = vi.hoisted(() => ({ getApi: () => ({}) as Record<string, unknown> }));
+vi.mock("./app.js", () => ({ useAppStore: () => app }));
 
 const run = {
   workspaceId: "workspace",
@@ -12,7 +13,10 @@ const run = {
 };
 
 describe("automation completion", () => {
-  beforeEach(() => setActivePinia(createPinia()));
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    app.getApi = () => ({});
+  });
 
   it("settles a waiting run from the live event", async () => {
     const store = useAutomationsStore();
@@ -25,5 +29,15 @@ describe("automation completion", () => {
     const store = useAutomationsStore();
     store.reconcileRuns([{ ...run, finishedAt: "2026-01-01T00:00:00Z" }]);
     await expect(store.waitForRun(run.runId)).resolves.toEqual(run);
+  });
+
+  it("tracks the exact run returned by a manual Run now request", async () => {
+    app.getApi = () => ({ runAutomationNow: vi.fn().mockResolvedValue({ runId: run.runId }) });
+    const store = useAutomationsStore();
+    const { completion, runId } = await store.runNow("workspace");
+    void completion.catch(() => {});
+    expect(runId).toBe(run.runId);
+    expect(store.consumeManualRequest(runId)).toBe(true);
+    expect(store.consumeManualRequest(runId)).toBe(false);
   });
 });

@@ -320,7 +320,8 @@ import type { GitLabConnectionCapabilities, RecoveryCandidate } from "../shared/
 import { getProvider } from "./providers/provider-registry.js";
 import { swapTaskAgent } from "./task-agent-swap.js";
 import { classifyHookEvent } from "./notifications/classifier.js";
-import { CodexTerminalNotifications } from "./notifications/codex-terminal-notifications.js";
+import { ProgramStatusStream } from "./notifications/terminal-program-status.js";
+import { CodexTerminalNotifications, isCodexApproval } from "./notifications/codex-terminal-notifications.js";
 import { decideAutoApprove, summarizePermissionRequestParts } from "./notifications/auto-approve.js";
 import type { RemoteClientRegistry } from "./remote-client-registry.js";
 import {
@@ -466,6 +467,7 @@ import {
   PENDING_PERMISSION_TTL_MS,
   MAX_PENDING_PERMISSIONS,
   type PendingPermission,
+  type PermissionIdentity,
   detectTerminalEnvironment as detectTerminalEnvironmentImpl,
   OSC133_COMMAND_FINISHED_RE,
   OSC133_COMMAND_START_RE,
@@ -522,7 +524,7 @@ import type {
 import { formatWorkspaceDisplayName } from "../shared/workspace-display.js";
 import { isCompanionPrimaryHosted } from "../shared/companion-primary.js";
 import { sessionIdFor } from "../shared/task-states.js";
-import { hasMeaningfulUserInput } from "../shared/terminal-input.js";
+import { hasMeaningfulUserInput, isTerminalReply } from "../shared/terminal-input.js";
 import type { NotifyServerHandle } from "./notify-server.js";
 import {
   sshKeyTransferStartSchema,
@@ -2288,6 +2290,21 @@ export async function createRuntime({
   let dockerPoll: ReturnType<typeof setInterval> | null = null;
   let gitPoll: ReturnType<typeof setInterval> | null = null;
   const attentionContext = createAttentionContext();
+  // All viewers parse the same live queries. Prefer the visible renderer that
+  // set this PTY's dimensions, then a focused one. A restarted PTY gets a new
+  // session object, and disconnected viewers no longer own a visible pane.
+  const lastResizeViewer = new WeakMap<object, string>();
+  function terminalReplyViewer(sessionId: string): string | undefined {
+    const session = sessions.sessions.get(sessionId);
+    const sizedBy = session && lastResizeViewer.get(session);
+    if (sizedBy && attentionContext.visibleByViewer.get(sizedBy)?.has(sessionId)) return sizedBy;
+    for (const viewers of [attentionContext.focusedByViewer, attentionContext.visibleByViewer]) {
+      for (const [viewer, ids] of viewers) {
+        if (viewer !== "__default__" && ids.has(sessionId)) return viewer;
+      }
+    }
+    return undefined;
+  }
   /** Record a chunk and return the sequence number assigned to it. */
   function appendTerminalReplay(sessionId: string, data: string): number {
     const reportedFocus = terminalReplay.isFocusReportingEnabled(sessionId);
@@ -2597,7 +2614,12 @@ export async function createRuntime({
     resendTaskInstruction: (workspaceId, role) => _rt.resendTaskInstruction(workspaceId, role),
     createCloudflareTunnel: () => _rt.createCloudflareTunnel(),
     getPayload: () => _rt.getPayload(),
-    clearAlertForSession: (sessionId, options) => _rt.clearAlertForSession(sessionId, options),
+    clearAlertForSession(sessionId, { expectedAlertId }) {
+      if (!expectedAlertId || !clearAlertSession(sessionId, expectedAlertId)) return false;
+      adaptiveRecordInteraction(sessionId);
+      broadcastState();
+      return true;
+    },
   };
 
   // Single shared instance (plan §9.2/§10.6): the dispatcher issues tickets
@@ -3901,7 +3923,7 @@ export async function createRuntime({
     const hookMessage = typeof event?.payload?.message === "string" ? event.payload.message : "";
 
     log.debug("agent hook event received", { sessionId, hook, subtype });
-    metricsRecordHook(hook);
+    metricsRecordHook(hook, event?.payload?.status);
 
     // --- Short-circuit: probe events from testClaudeHook() ---
     // These never reach task runner or user pipeline.  They exist only to
@@ -3946,13 +3968,183 @@ export async function createRuntime({
       log.debug("hook ignored: target is not a terminal panel", { sessionId, workspaceKind: project?.kind });
       return;
     }
+    // Per-attempt diagnostics never make a terminal hook-capable, end a
+    // turn or acknowledge a dialog. An unsuccessful attempt can be retried.
+    if (hook === "PreModelRequest" || hook === "PostModelRequest") return;
     const signal = getSessionSignal(sessionId, project, panel);
+    const payload = event?.payload ?? {};
+    const providerSession = String(payload.session_id || "");
+    const turn = String(payload.prompt_id || payload.turn_id || "");
+    const sessionStart = hook === "SessionStart";
+    const abnormalEnd = hook === "Interrupt" || hook === "StopFailure" || hook === "SessionEnd";
+    const codexPermission = hook === "CodexPermissionRequest";
+    const quotaResumed = hook === "Notification" && subtype === "quota_auto_resume_fired";
+    const quotaEnded = quotaResumed || (hook === "Notification" && subtype === "quota_auto_resume_disabled");
+    const elicitationResult =
+      hook === "ElicitationResult" ||
+      (hook === "Notification" && ["elicitation_response", "elicitation_complete"].includes(subtype));
+    // A terminal can host multiple CLI sessions. Delayed teardown from an
+    // earlier session or turn must not pause its replacement.
+    if (sessionStart) {
+      if (!providerSession || payload.agent_id) return;
+      const previousSession = signal.hookSessionId;
+      signal.hookSessionId = providerSession;
+      if (previousSession && previousSession !== providerSession) {
+        signal.pendingPermissions = [];
+        signal.permissionPrompt = undefined;
+        signal.elicitation = undefined;
+        signal.hookTurnId = undefined;
+        signal.interruptedTurn = false;
+        signal.waitingRaised = false;
+        signal.decisionSettled = false;
+        signal.turnActive = false;
+        signal.activeSubagents = 0;
+        signal.subagentIds?.clear();
+        signal.busy = false;
+        signal.outputBursts = 0;
+        signal.lastAlertAt = 0;
+        signal.lastHookAlertAt = 0;
+        signal.completionHookCapable = false;
+        signal.hookCapable = false;
+        cancelPromptTimer(signal);
+        discardPermissionOffers((record) => record.sessionId === sessionId, "session-changed");
+        clearRateLimitSuspicion(sessionId);
+        lastRateLimitAlertAt.delete(sessionId);
+        codexTerminalNotifications.delete(sessionId);
+        clearProgramStatus(signal);
+        setSessionActivity(signal, "idle");
+        const stale = projectAlerts.get(descriptor.workspaceId)?.alerts.find((a) => a.panelId === descriptor.panelId);
+        if (
+          stale &&
+          ((stale.detail?.startsWith("hook:") && (stale.kind === "question" || stale.kind === "waiting")) ||
+            stale.detail === "terminal:codex:question" ||
+            stale.detail?.startsWith("rate-limited:"))
+        ) {
+          clearProjectAlerts(descriptor.workspaceId, descriptor.panelId);
+          broadcastState();
+        }
+        if (automationRunner?.ownsSession(sessionId)) await automationRunner.setDialog(sessionId, false);
+      }
+      return;
+    } else if (hook === "UserPromptSubmit") {
+      signal.hookSessionId = providerSession;
+      signal.hookTurnId = turn;
+      signal.interruptedTurn = false;
+    } else {
+      if (providerSession && signal.hookSessionId && providerSession !== signal.hookSessionId) return;
+      if (
+        !payload.agent_id &&
+        turn &&
+        signal.hookTurnId &&
+        turn !== signal.hookTurnId &&
+        hook !== "SubagentStart" &&
+        hook !== "SubagentStop"
+      )
+        return;
+      if (signal.interruptedTurn && (hook === "Stop" || hook === "SubagentStop" || hook === "SubagentStart")) return;
+    }
+    const currentAlert = projectAlerts
+      .get(descriptor.workspaceId)
+      ?.alerts.find((a) => a.panelId === descriptor.panelId);
+    const currentDetail = currentAlert?.detail || "";
+    const oscApproval = currentDetail === "terminal:codex:question" && isCodexApproval(currentAlert?.message || "");
+    const protectedDecision =
+      currentDetail === "companion:awaiting-user" ||
+      currentDetail.startsWith("task-failed") ||
+      currentDetail.startsWith("task-waiting");
     signal.hookCapable = true;
     if (hook === "Notification" || hook === "Stop" || hook === "SubagentStop") {
       signal.completionHookCapable = true;
     }
     signal.lastHookAt = Date.now();
     signal.lastHookType = subtype ? `${hook}:${subtype}` : hook;
+
+    // A hook is evidence of an outcome; raw terminal keystrokes are not. In
+    // particular, arrows and draft text must never dismiss a blocked question.
+    const claudeOutcome = hook === "PermissionDenied" || hook === "PostToolBatch";
+    const toolResult = hook === "PostToolUse" || hook === "PostToolUseFailure" || claudeOutcome;
+    if (toolResult) {
+      // A classifier denial or an entire batch may concern other tools.
+      // Require a known Claude request, including the exact arguments.
+      const matches = (identity: PermissionIdentity) => {
+        if (!claudeOutcome) return matchesPermissionResult(identity, payload);
+        if (
+          identity.codex ||
+          !identity.fingerprint ||
+          !identity.claudeSessionId ||
+          identity.claudeSessionId !== providerSession ||
+          identity.agentId !== (payload.agent_id || "") ||
+          (identity.promptId && identity.promptId !== payload.prompt_id)
+        )
+          return false;
+        if (hook === "PostToolBatch") {
+          const batch = payload.strideterm_batch_fingerprints;
+          return Array.isArray(batch) && batch.includes(identity.fingerprint);
+        }
+        return identity.toolName === payload.tool_name && identity.fingerprint === payload.strideterm_tool_fingerprint;
+      };
+      if (claudeOutcome || payload.strideterm_tool_fingerprint) {
+        const answered = signal.pendingPermissions.filter(matches);
+        for (const entry of hook === "PostToolBatch" ? answered : answered.slice(0, 1)) {
+          dropPendingPermission(signal, entry.requestId);
+        }
+      }
+      if (!signal.permissionPrompt || !matches(signal.permissionPrompt)) return;
+    }
+    if (elicitationResult) {
+      const dialog = signal.elicitation;
+      if (
+        !dialog ||
+        (dialog.id && dialog.id !== payload.elicitation_id) ||
+        dialog.agentId !== (payload.agent_id || "") ||
+        (subtype === "elicitation_complete" && !dialog.url) ||
+        (payload.mode && (payload.mode === "url") !== dialog.url)
+      )
+        return;
+    }
+    const turnBoundary = hook === "UserPromptSubmit" || hook === "Stop" || abnormalEnd;
+    // A hook owns its turn. A late clear or "done" on the PTY cannot answer
+    // an approval, complete a task, or replace a hook outcome.
+    if (turnBoundary || toolResult || elicitationResult || quotaResumed) clearProgramStatus(signal);
+    const quotaAlert =
+      currentDetail.startsWith("hook:Notification:quota_auto_resume_") ||
+      currentDetail.startsWith("rate-limited:claude");
+    if (turnBoundary || toolResult || elicitationResult || (quotaEnded && quotaAlert)) {
+      if (
+        currentAlert &&
+        !protectedDecision &&
+        (currentAlert.kind === "question" ||
+          (currentAlert.kind === "waiting" && currentAlert.urgency === "urgent") ||
+          (quotaEnded && quotaAlert))
+      ) {
+        clearProjectAlerts(descriptor.workspaceId, descriptor.panelId);
+        signal.waitingRaised = false;
+        signal.decisionSettled = true;
+        broadcastState();
+      }
+      signal.permissionPrompt = undefined;
+      signal.elicitation = undefined;
+    }
+    if (quotaEnded || abnormalEnd || (hook === "Notification" && subtype === "quota_auto_resume_stale"))
+      clearRateLimitSuspicion(sessionId);
+    if (abnormalEnd || quotaResumed) {
+      cancelPromptTimer(signal);
+      if (quotaResumed) {
+        lastRateLimitAlertAt.delete(sessionId);
+        signal.interruptedTurn = false;
+        signal.turnActive = true;
+        setSessionActivity(signal, "running");
+      } else {
+        signal.interruptedTurn = true;
+        signal.turnActive = false;
+        signal.activeSubagents = 0;
+        signal.subagentIds?.clear();
+        signal.pendingPermissions = [];
+        signal.busy = false;
+        discardPermissionOffers((record) => record.sessionId === sessionId, "turn-ended");
+        setSessionActivity(signal, hook === "StopFailure" ? "done" : "idle", { exitCode: 1 });
+      }
+    }
 
     // --- 2. Task runner first dibs ---
     try {
@@ -3971,11 +4163,19 @@ export async function createRuntime({
     if (automationRunner?.ownsSession(sessionId)) {
       // The runner injects the initial prompt itself; no human input event is required.
       signal.hasUserInput = true;
+      if (abnormalEnd && (await automationRunner.onHookEvent({ sessionId, hook }))) return;
       if (
-        ["permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"].includes(subtype)
+        codexPermission ||
+        [
+          "permission_prompt",
+          "elicitation_dialog",
+          "elicitation_url_dialog",
+          "agent_needs_input",
+          "quota_auto_resume_stale",
+        ].includes(subtype)
       ) {
         await automationRunner.setDialog(sessionId, true);
-      } else if (["UserPromptSubmit", "PostToolUse", "PostToolUseFailure"].includes(hook)) {
+      } else if (hook === "UserPromptSubmit" || toolResult || elicitationResult || (quotaEnded && quotaAlert)) {
         // A tool result proves the permission or elicitation was answered; silence does not.
         await automationRunner.setDialog(sessionId, false);
       } else if (hook === "Stop") {
@@ -3989,6 +4189,7 @@ export async function createRuntime({
 
     // --- 3. Classify ---
     const classification = classifyHookEvent(hook, subtype, {
+      error: payload.error,
       subagentCompletion: state.settings?.notifications?.subagentCompletion === true,
     });
 
@@ -4005,7 +4206,29 @@ export async function createRuntime({
     }
 
     // --- 5. User-level gating ---
-    if (!signal.hasUserInput) {
+    if (classification.kind === "info") {
+      // Activity only. Do not replace a decision/result, forward it, or
+      // start a cooldown that would hide the real end of the parent turn.
+      const existing = projectAlerts.get(descriptor.workspaceId)?.alerts.find((a) => a.panelId === descriptor.panelId);
+      if (existing && existing.kind !== "info") return;
+      addProjectAlert({
+        sessionId,
+        projectId: descriptor.workspaceId,
+        panelId: descriptor.panelId,
+        title: panel?.title || descriptor.panelId,
+        kind: "info",
+        detail: classification.detail,
+        message: classification.message,
+      });
+      broadcastState();
+      return;
+    }
+    if (currentDetail === "companion:awaiting-user") return;
+    if (protectedDecision && classification.kind === "error") return;
+    if (classification.kind === "error" && hook !== "StopFailure" && currentAlert?.kind === "question" && !quotaAlert)
+      return;
+    if (classification.kind === "subagent_done" && currentAlert?.kind === "question") return;
+    if (!signal.hasUserInput && classification.kind !== "error" && !codexPermission) {
       log.debug("hook ignored: no user input yet", { sessionId, hook, subtype });
       return;
     }
@@ -4018,8 +4241,11 @@ export async function createRuntime({
     }
     const freshTurn = signal.lastPromptAt > 0 && signal.lastPromptAt > signal.lastAlertAt;
     const currentlyVisible = isSessionCurrentlyVisible(sessionId);
-    const recentlyVisible = !currentlyVisible && isSessionVisible(sessionId);
-    if (currentlyVisible || (recentlyVisible && classification.urgency !== "urgent" && !freshTurn)) {
+    const recentlyVisible = !attentionContext.visibleSessionIds.has(sessionId) && isSessionVisible(sessionId);
+    if (
+      (currentlyVisible && classification.kind !== "question" && classification.urgency !== "urgent") ||
+      (recentlyVisible && classification.urgency !== "urgent" && classification.kind !== "question" && !freshTurn)
+    ) {
       log.trace("hook: session visible, resetting signal", { sessionId });
       resetSessionSignal(sessionId);
       return;
@@ -4031,13 +4257,52 @@ export async function createRuntime({
     const urgentCooldownMs = 3_000; // urgent has its own short cooldown, see plan § 3.2.c
     const effectiveCooldown = classification.urgency === "urgent" ? urgentCooldownMs : cooldownMs;
     const inCooldown = signal.lastAlertAt > 0 && now - signal.lastAlertAt < effectiveCooldown;
-    const previousQuestion = projectAlerts
-      .get(descriptor.workspaceId)
-      ?.alerts.some((alert) => alert.panelId === descriptor.panelId && alert.kind === "question");
-    if (
-      inCooldown &&
-      !(classification.kind === "question" && automationRunner?.ownsSession(sessionId) && !previousQuestion)
-    ) {
+    // A PermissionRequest summary (`Bash: chmod +x deploy.sh`) beats Claude's
+    // own sentence: it carries the exact tool name and its key argument, while
+    // the hook message may be the bare "Claude needs your permission".
+    const permission = takePendingPermission(signal, hook, subtype, event?.payload);
+    const alertMessage = classification.message || permission?.summary || hookMessage;
+    const codexIdentity = codexPermission
+      ? {
+          codex: true,
+          claudeSessionId: providerSession,
+          promptId: turn,
+          agentId: String(payload.agent_id || ""),
+          toolName: String(payload.tool_name || ""),
+          fingerprint: String(payload.strideterm_tool_fingerprint || ""),
+        }
+      : undefined;
+    if (codexIdentity && oscApproval && !signal.permissionPrompt) {
+      // OSC arrived first. Keep its original alert ID so a phone acknowledgement
+      // still applies, and attach tool identity only to the private signal.
+      signal.permissionPrompt = codexIdentity;
+      return;
+    }
+    const newElicitation =
+      hook === "Notification" &&
+      ["elicitation_dialog", "elicitation_url_dialog"].includes(subtype) &&
+      !!payload.elicitation_id &&
+      payload.elicitation_id !== signal.elicitation?.id;
+    const newTool =
+      codexPermission && (!signal.permissionPrompt || !matchesPermissionResult(signal.permissionPrompt, payload));
+    const newError =
+      classification.kind === "error" &&
+      (currentDetail !== classification.detail || currentAlert?.message !== alertMessage);
+    // A repeat signal for the same question can be coalesced. A changed
+    // question must get its own identity, even when the previous one is snoozed.
+    const distinctQuestion =
+      classification.kind === "question" &&
+      !projectAlerts
+        .get(descriptor.workspaceId)
+        ?.alerts.some(
+          (alert) =>
+            alert.panelId === descriptor.panelId &&
+            alert.kind === "question" &&
+            alert.detail === classification.detail &&
+            alert.message === alertMessage,
+        );
+    const resultAfterDecision = classification.kind === "completed" && signal.decisionSettled;
+    if (inCooldown && !distinctQuestion && !resultAfterDecision && !newTool && !newError && !newElicitation) {
       log.debug("hook ignored: cooldown active", {
         sessionId,
         urgency: classification.urgency,
@@ -4090,10 +4355,6 @@ export async function createRuntime({
     cancelPromptTimer(signal);
 
     // --- 6. Raise T1 alert ---
-    // A PermissionRequest summary (`Bash: chmod +x deploy.sh`) beats Claude's
-    // own sentence: it carries the exact tool name and its key argument, while
-    // the hook message may be the bare "Claude needs your permission".
-    const alertMessage = takePendingPermissionSummary(signal, hook, subtype, event?.payload) || hookMessage;
     log.info("agent hook raising alert", {
       sessionId,
       hook,
@@ -4104,7 +4365,7 @@ export async function createRuntime({
       // question pipeline by hand doesn't require switching to trace.
       message: alertMessage,
     });
-    raiseAlert({
+    const raised = raiseAlert({
       sessionId,
       projectId: descriptor.workspaceId,
       panelId: descriptor.panelId,
@@ -4115,6 +4376,42 @@ export async function createRuntime({
       detail: classification.detail,
       message: alertMessage,
     });
+    if (raised && classification.kind === "question") {
+      // A delayed answer to the previous prompt must not clear its replacement.
+      signal.permissionPrompt = codexIdentity;
+      signal.elicitation = undefined;
+    }
+    if (raised && hook === "Notification" && ["elicitation_dialog", "elicitation_url_dialog"].includes(subtype)) {
+      signal.elicitation = {
+        id: String(payload.elicitation_id || ""),
+        agentId: String(payload.agent_id || ""),
+        url: subtype === "elicitation_url_dialog",
+      };
+    }
+    if (raised && hook === "Notification" && subtype === "permission_prompt") {
+      // Keep correlation data off the alert snapshot and out of mobile payloads.
+      signal.permissionPrompt = {
+        claudeSessionId: permission?.claudeSessionId || String(event?.payload?.session_id || ""),
+        promptId: permission?.promptId || String(event?.payload?.prompt_id || ""),
+        agentId: permission?.agentId || String(event?.payload?.agent_id || ""),
+        toolName: permission?.toolName || String(event?.payload?.tool_name || ""),
+        fingerprint: permission?.fingerprint || "",
+      };
+    }
+  }
+
+  // Parallel tools and subagents can finish while a different permission is still open.
+  function matchesPermissionResult(identity: PermissionIdentity, payload: Record<string, unknown> = {}): boolean {
+    if (identity.claudeSessionId && identity.claudeSessionId !== payload.session_id) return false;
+    if (identity.promptId && identity.promptId !== (payload.prompt_id || payload.turn_id)) return false;
+    if (identity.agentId !== (payload.agent_id || "")) return false;
+    if (identity.toolName && identity.toolName !== payload.tool_name) return false;
+    // The managed hook sends only a digest of compacted arguments, never the tool output.
+    // AskUserQuestion can acquire the user's answers as part of its input.
+    if (identity.fingerprint && identity.toolName !== "AskUserQuestion") {
+      return identity.fingerprint === payload.strideterm_tool_fingerprint;
+    }
+    return true;
   }
 
   /**
@@ -4139,20 +4436,20 @@ export async function createRuntime({
    * Entries are dropped once consumed (one summary, one alert) and once older
    * than PENDING_PERMISSION_TTL_MS.
    */
-  function takePendingPermissionSummary(
+  function takePendingPermission(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     signal: any,
     hook: string,
     subtype: string,
     payload?: Record<string, unknown>,
-  ): string {
+  ): PendingPermission | undefined {
     const queue = (signal?.pendingPermissions || []) as PendingPermission[];
-    if (!queue.length) return "";
+    if (!queue.length) return undefined;
     const now = Date.now();
     const fresh = queue.filter((entry) => now - entry.at <= PENDING_PERMISSION_TTL_MS);
     if (fresh.length !== queue.length) signal.pendingPermissions = fresh;
-    if (hook !== "Notification" || subtype !== "permission_prompt") return "";
-    if (!fresh.length) return "";
+    if (hook !== "Notification" || subtype !== "permission_prompt") return undefined;
+    if (!fresh.length) return undefined;
 
     const claudeSessionId = typeof payload?.session_id === "string" ? payload.session_id : "";
     const promptId = typeof payload?.prompt_id === "string" ? payload.prompt_id : "";
@@ -4179,11 +4476,11 @@ export async function createRuntime({
         promptId,
         agentId,
       });
-      return "";
+      return undefined;
     }
     const match = candidates[0];
     signal.pendingPermissions = fresh.filter((entry) => entry !== match);
-    return String(match.summary || "");
+    return match;
   }
 
   /**
@@ -4388,6 +4685,9 @@ export async function createRuntime({
     const descriptor = sessionId ? parseSessionId(sessionId) : null;
     const signal = descriptor ? sessionSignals.get(sessionId) || null : null;
 
+    // A previous CLI in the same PTY can still deliver a delayed hook.
+    if (claudeSessionId && signal?.hookSessionId && claudeSessionId !== signal.hookSessionId) return null;
+
     // An earlier offer under this delivery id is only ever THIS request again:
     // same panel, same tool, same arguments. Anything else that reaches the
     // same key is a different question and starts with a clean identity — the
@@ -4397,6 +4697,7 @@ export async function createRuntime({
     const isSameRequest = Boolean(
       previous &&
       previous.sessionId === sessionId &&
+      previous.claudeSessionId === claudeSessionId &&
       previous.toolName === (toolName || "tool") &&
       previous.fingerprint === fingerprint,
     );
@@ -4411,6 +4712,7 @@ export async function createRuntime({
       const deduped = queue.filter((entry) => entry.requestId !== requestId);
       deduped.push({
         toolName: toolName || "tool",
+        fingerprint,
         summary: parts.summary,
         detail: parts.detail,
         requestId,
@@ -4531,6 +4833,12 @@ export async function createRuntime({
     const commitToolName = typeof commitPayload.tool_name === "string" ? commitPayload.tool_name : "";
     const commitDeliveryId = String(commitPayload.strideterm_delivery_id || "");
     const commitFingerprint = permissionRequestFingerprint(commitToolName || "tool", commitPayload.tool_input);
+    const currentProviderSession = sessionSignals.get(record.sessionId)?.hookSessionId;
+    if (
+      record.claudeSessionId !== (commitPayload.session_id || "") ||
+      (currentProviderSession && record.claudeSessionId && currentProviderSession !== record.claudeSessionId)
+    )
+      return null;
     const mismatch =
       (event.sessionId || "") !== record.sessionId
         ? "session"
@@ -4723,6 +5031,7 @@ export async function createRuntime({
       // in "running" forever — the new turn re-counts its own subagents.
       signal.turnActive = true;
       signal.activeSubagents = 0;
+      signal.subagentIds?.clear();
       // Any permission request from the previous turn is settled by now —
       // the user typed, so they saw (and answered) whatever dialog there was.
       signal.pendingPermissions = [];
@@ -4750,8 +5059,15 @@ export async function createRuntime({
       } else {
         setSessionActivity(signal, "done", { exitCode: 0 });
       }
+    } else if (!isTaskWorkspace && hook === "SubagentStart") {
+      const id = String(payload?.agent_id || "");
+      signal.subagentIds ??= new Set<string>();
+      if (id && signal.subagentIds.has(id)) return;
+      if (id) signal.subagentIds.add(id);
+      signal.activeSubagents++;
+      setSessionActivity(signal, "running");
     } else if (!isTaskWorkspace && hook === "PreToolUse") {
-      // Our PreToolUse hook is registered with a matcher scoped to the
+      // Older configurations register PreToolUse with a matcher scoped to the
       // subagent-launching tool ("Agent" in current Claude Code, "Task" in
       // older builds), so any PreToolUse reaching us is a subagent start. The
       // tool_name check is defensive for the case a broader matcher is ever
@@ -4768,6 +5084,10 @@ export async function createRuntime({
       // turn's own "running" — a mid-turn subagent finishing is not a turn
       // boundary (preserves the "SubagentStop does not mark the main agent
       // session done" behavior).
+      const id = String(payload?.agent_id || "");
+      // Legacy PreToolUse starts have no ID. An unknown stop can retire only
+      // an anonymous start, never a different identified background agent.
+      if (!(id && signal.subagentIds?.delete(id)) && signal.activeSubagents <= (signal.subagentIds?.size || 0)) return;
       signal.activeSubagents = Math.max(0, (signal.activeSubagents || 0) - 1);
       if (signal.activeSubagents === 0 && !signal.turnActive) {
         setSessionActivity(signal, "done", { exitCode: 0 });
@@ -5281,6 +5601,7 @@ export async function createRuntime({
     clearProjectAlerts,
     clearAlertSession,
     getSessionSignal,
+    addProjectAlert,
     raiseAlert: raiseAlertBase,
     raiseWaitingAlert,
     ensureVisibleSession,
@@ -5331,8 +5652,8 @@ export async function createRuntime({
   // Wrap raiseAlert to forward to Telegram and route §4.2 alert navigation.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function raiseAlert(opts: any): boolean {
-    const raised = raiseAlertBase(opts);
-    if (raised) {
+    const acceptedAlertId = raiseAlertBase(opts);
+    if (acceptedAlertId) {
       const state = getState();
       const workspace = state.workspaces.find((w) => w.id === opts.projectId);
       const panel = workspace?.panels.find((p) => p.id === opts.panelId);
@@ -5343,7 +5664,10 @@ export async function createRuntime({
       // The terminal excerpt is only worth reading when the agent is asking something; it is
       // reduced to the question and sent as `prompt`, never as the body.
       const excerpt =
-        opts.sessionId && (kind === "waiting" || kind === "question")
+        opts.sessionId &&
+        (kind === "waiting" || kind === "question") &&
+        opts.detail !== "hook:CodexPermissionRequest" &&
+        opts.detail !== "hook:Notification:quota_auto_resume_stale"
           ? recentTerminalExcerpt(terminalReplay.snapshot(String(opts.sessionId)).data)
           : "";
       const content = buildMobileNotificationContent({
@@ -5364,7 +5688,7 @@ export async function createRuntime({
       });
       telegramManager
         .forwardAlert({
-          alertId: opts.sessionId || `${opts.projectId}:${opts.panelId}`,
+          alertId: acceptedAlertId,
           workspaceId: opts.projectId || "",
           panelId: opts.panelId || "",
           workspaceName: formatWorkspaceDisplayName(workspace) || undefined,
@@ -5393,6 +5717,7 @@ export async function createRuntime({
         "event",
         buildExternalNotificationEvent({
           eventId: randomUUID(),
+          alertId: acceptedAlertId,
           profileId,
           workspaceId: opts.projectId || "",
           sessionId: opts.sessionId || null,
@@ -5411,7 +5736,7 @@ export async function createRuntime({
         }),
       );
     }
-    return raised;
+    return acceptedAlertId !== null;
   }
 
   // --- Tab activity chip state ----------------------------------------
@@ -5540,6 +5865,7 @@ export async function createRuntime({
             if (!signal) return s;
             return {
               ...s,
+              ...(signal.programStatus && { programStatus: signal.programStatus }),
               activity: signal.activity || "idle",
               lastExitCode: signal.lastExitCode,
               lastCommandFinishedAt: signal.lastCommandFinishedAt || 0,
@@ -5925,7 +6251,7 @@ export async function createRuntime({
     getState,
     broadcastState,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    raiseAlert({ projectId, panelId, sessionId, title, kind, detail, tier, urgency, exitCode }: any) {
+    raiseAlert({ projectId, panelId, sessionId, title, kind, detail, message, tier, urgency, exitCode }: any) {
       // Task runner completions/failures are authoritative — always T1.
       // `failed` variants are urgent so the user notices a broken task.
       const inferredUrgency = urgency || (kind === "waiting" || kind === "completed" ? "normal" : "urgent");
@@ -5936,6 +6262,7 @@ export async function createRuntime({
         title,
         kind,
         detail,
+        message,
         tier: tier ?? 1,
         urgency: inferredUrgency,
         exitCode,
@@ -5977,7 +6304,26 @@ export async function createRuntime({
     // Dropout detection — last output looks like a bare shell prompt, i.e. the
     // agent CLI exited back to its parent shell mid-task (forced update / crash)
     // without the PTY dying. Lets the task runner restart the agent.
+    onTaskWaitResolved(workspaceId, sessionId) {
+      const wait = projectAlerts
+        .get(workspaceId)
+        ?.alerts.find((alert) => alert.sessionId === sessionId && alert.detail?.startsWith("task-waiting:"));
+      if (!wait) return;
+      clearProjectAlerts(workspaceId, wait.panelId);
+      broadcastState();
+    },
     onTaskStateChanged(workspaceId, state) {
+      // Only the task runner can confirm a Companion answer or a retry/reset
+      // after failure. Leave unrelated terminal questions in the same workspace alone.
+      const alerts = projectAlerts.get(workspaceId)?.alerts || [];
+      for (const alert of alerts) {
+        const answered = alert.detail === "companion:awaiting-user" && state !== "awaiting-user";
+        const retried = alert.detail?.startsWith("task-failed") && state !== "failed";
+        if (answered || retried) {
+          clearProjectAlerts(workspaceId, alert.panelId);
+          broadcastState();
+        }
+      }
       void automationRunner
         ?.onTaskState(workspaceId, state)
         .catch((error) => reportAutomationError(workspaceId, error));
@@ -7289,6 +7635,38 @@ export async function createRuntime({
 
   const codexTerminalNotifications = new Map<string, CodexTerminalNotifications>();
 
+  type LiveSignal = ReturnType<typeof createSessionSignal>;
+
+  function clearProgramStatus(signal: LiveSignal): void {
+    signal.programStatusStream?.forget();
+    if (signal.programStatus) {
+      signal.programStatus = undefined;
+      broadcastState();
+    }
+  }
+
+  function readProgramStatus(signal: LiveSignal, chunk: string, enabled: boolean): string {
+    const stream = (signal.programStatusStream ??= new ProgramStatusStream());
+    const output = stream.feed(chunk, enabled);
+    let status = stream.status;
+    // A live hook turn may be waiting for a dialog, but an intermediate
+    // PTY redraw must never present the turn or its subagents as finished.
+    if (signal.interruptedTurn || (signal.completionHookCapable && signal.activity === "done" && !signal.turnActive)) {
+      status = undefined;
+    } else if (
+      (signal.turnActive || signal.activeSubagents > 0) &&
+      (status === "idle" || status === "done" || status === "error")
+    ) {
+      status = undefined;
+    }
+    if (!status && stream.status) stream.forget();
+    if (signal.programStatus !== status) {
+      signal.programStatus = status;
+      broadcastState();
+    }
+    return output;
+  }
+
   // New process generation under an existing sessionId (fresh spawn, implicit
   // ensureSession respawn, or SSH reconnect). Clear the previous generation's
   // replay so a later attach/subscribe doesn't prepend a dead process's screen
@@ -7303,6 +7681,19 @@ export async function createRuntime({
     taskRunner.cancelPendingInput(sessionId);
     geminiUsage.clearGeminiUsageObservation(sessionId);
     codexTerminalNotifications.delete(sessionId);
+    const signal = sessionSignals.get(sessionId);
+    if (signal) {
+      clearProgramStatus(signal);
+      signal.programStatusStream?.dispose();
+      signal.programStatusStream = undefined;
+      signal.hookSessionId = undefined;
+      signal.hookTurnId = undefined;
+      signal.interruptedTurn = false;
+      signal.elicitation = undefined;
+      signal.permissionPrompt = undefined;
+      signal.subagentIds?.clear();
+      signal.activeSubagents = 0;
+    }
     clearTerminalReplay(sessionId);
     // The sandbox prepares asynchronously, after the broadcast that showed the tab; without a push of its own the
     // "isolated" badge (payload.attention.isolation) waited for an unrelated state change.
@@ -7354,7 +7745,27 @@ export async function createRuntime({
     const project = descriptor ? (findWorkspace(state, descriptor.workspaceId) as WorkspaceState | null) : null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const panel = (project as any)?.panels?.find((item: any) => item.id === descriptor?.panelId) || null;
-    const rawText = String(payload.data || "");
+    const original = String(payload.data || "");
+    // Preserve the live bytes and replay exactly. Consume status frames only
+    // in the detector path, before BEL, idle, quota and automation tracking.
+    payload.seq = appendTerminalReplay(String(payload.sessionId || ""), original);
+    let rawText = original;
+    if (
+      descriptor &&
+      project &&
+      panel &&
+      (sessionSignals.get(payload.sessionId)?.programStatusStream || ProgramStatusStream.mayStart(original))
+    ) {
+      rawText = readProgramStatus(
+        getSessionSignal(payload.sessionId, project, panel),
+        original,
+        state.settings?.notifications?.programStatus !== false,
+      );
+      if (!rawText) {
+        events.emit("terminal:data", payload);
+        return;
+      }
+    }
     const cleanText = rawText ? stripAnsi(rawText) : "";
     if (
       cleanText.includes("Resets:") &&
@@ -7363,11 +7774,6 @@ export async function createRuntime({
     ) {
       geminiUsage.observeGeminiTerminalOutput(payload.sessionId, cleanText);
     }
-    // Assign the monotonic per-session sequence and stamp it on the payload
-    // before re-emitting, so both the Electron IPC relay and the remote WS
-    // relay forward an ordered stream. Remote clients use it to order replay
-    // against live frames; Electron ignores it.
-    payload.seq = appendTerminalReplay(String(payload.sessionId || ""), rawText);
     if (rawText) automationRunner?.onOutput(payload.sessionId);
 
     if (descriptor && project && panel && state.settings?.notifications?.agentHook !== false) {
@@ -7379,6 +7785,12 @@ export async function createRuntime({
       for (const message of parser.feed(rawText)) {
         const signal = getSessionSignal(payload.sessionId, project, panel);
         cancelPromptTimer(signal);
+        const activeDetail = projectAlerts
+          .get(descriptor.workspaceId)
+          ?.alerts.find((a) => a.panelId === descriptor.panelId)?.detail;
+        if (activeDetail === "companion:awaiting-user") continue;
+        if (isCodexApproval(message) && signal.permissionPrompt && activeDetail === "hook:CodexPermissionRequest")
+          continue;
         // OSC questions can be hidden behind the TUI's queued-input overlay even in a visible tab.
         raiseAlert({
           sessionId: payload.sessionId,
@@ -7449,7 +7861,11 @@ export async function createRuntime({
       // --- OSC 133;C: command submitted (shell-integration) ---
       // Mark the tab as "running". No alert semantics, no interaction with
       // signal.busy — this is purely the UI chip.
-      if (OSC133_COMMAND_START_RE.test(rawText)) {
+      // TUI redraws can contain shell marks inside one live hook turn.
+      // Only a definite return to the host shell can supersede that turn.
+      const shellPrompt = lastLine && matchesShellPromptStrict(lastLine);
+      const hookOwnsActivity = (signal.turnActive || signal.activeSubagents > 0) && !shellPrompt;
+      if (!hookOwnsActivity && OSC133_COMMAND_START_RE.test(rawText)) {
         setSessionActivity(signal, "running");
       }
 
@@ -7457,7 +7873,7 @@ export async function createRuntime({
       // When a shell with integration (bash/zsh/PowerShell) emits OSC 133;D,
       // the previous command has finished and the shell prompt has returned.
       // This gives us instant, reliable detection for shell-hosted agents.
-      const osc133FinishedMatch = rawText.match(OSC133_COMMAND_FINISHED_RE);
+      const osc133FinishedMatch = hookOwnsActivity ? null : rawText.match(OSC133_COMMAND_FINISHED_RE);
       if (osc133FinishedMatch) {
         const exitCode = osc133FinishedMatch[1] != null ? Number(osc133FinishedMatch[1]) : 0;
         setSessionActivity(signal, "done", { exitCode });
@@ -7482,11 +7898,15 @@ export async function createRuntime({
         // owns the terminal again. AGENT_OUTPUT_RE re-promotes on the next
         // agent launch, and getSessionSignal re-promotes panels whose command
         // itself is an agent.
-        if (signal.agentLike && lastLine && matchesShellPromptStrict(lastLine)) {
+        if (shellPrompt) clearProgramStatus(signal);
+        if (signal.agentLike && shellPrompt) {
           log.debug("agent session demoted to shell (shell prompt after OSC 133;D)", {
             sessionId: payload.sessionId,
             lastLine,
           });
+          signal.turnActive = false;
+          signal.activeSubagents = 0;
+          signal.subagentIds?.clear();
           signal.agentLike = false;
           signal.hookCapable = false;
           signal.completionHookCapable = false;
@@ -13058,6 +13478,7 @@ export async function createRuntime({
 
   function prepareTerminalInput(sessionId: string, data: string, viewerId?: string, originWorkspaceId?: string): void {
     const isUserTyping = hasMeaningfulUserInput(data);
+    if (!isUserTyping) return;
     resetSessionSignal(sessionId);
     const signal = sessionSignals.get(sessionId);
     if (signal && !signal.hasUserInput) log.debug("first user input recorded", { sessionId });
@@ -13067,15 +13488,17 @@ export async function createRuntime({
       updateCommandClassFromInput(signal, data);
       adaptiveRecordInteraction(sessionId);
     }
-    if (isUserTyping) taskRunner.onUserInput(sessionId, data);
+    taskRunner.onUserInput(sessionId, data);
     const descriptor = parseSessionId(sessionId);
     if (!descriptor) return;
-    if (viewerId && isUserTyping) {
+    if (viewerId) {
       stampWorkspaceWorkedByTyping(resolveWorkOriginWorkspaceId(sessionId, originWorkspaceId));
     }
     const current = projectAlerts.get(descriptor.workspaceId);
     const alert = current?.alerts?.find((a) => a.panelId === descriptor.panelId);
-    if (alert && Date.now() - new Date(alert.at).getTime() >= ATTENTION_MIN_DISPLAY_MS) {
+    const pendingDecision =
+      alert && (alert.kind === "question" || (alert.kind === "waiting" && alert.urgency === "urgent"));
+    if (alert && !pendingDecision && Date.now() - new Date(alert.at).getTime() >= ATTENTION_MIN_DISPLAY_MS) {
       clearProjectAlerts(descriptor.workspaceId, descriptor.panelId);
       broadcastState();
     }
@@ -17426,6 +17849,9 @@ export async function createRuntime({
           autoApproveDisarmed = true;
         }
       });
+      if (getState().settings.notifications.programStatus === false) {
+        for (const signal of sessionSignals.values()) clearProgramStatus(signal);
+      }
       if (autoApproveDisarmed) {
         log.info("auto-approve disarmed: the agent hook it depends on was turned off");
       }
@@ -17688,8 +18114,10 @@ export async function createRuntime({
       return getPayload();
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    resizeSession(sessionId: any, size: any) {
+    resizeSession(sessionId: any, size: any, viewerId?: string) {
       sessions.resizeSession(sessionId, size.cols, size.rows, getState(), size.cell);
+      const session = sessions.sessions.get(sessionId);
+      if (session && viewerId) lastResizeViewer.set(session, viewerId);
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     writeToSession(sessionId: any, data: any, viewerId?: string, originWorkspaceId?: string, pointerArrival?: string) {
@@ -17702,7 +18130,12 @@ export async function createRuntime({
       // A focus report is the viewer's state, not input: no attention reset,
       // no "user interacted" — merely connecting a viewer produces one.
       if (consumeFocusReport(id, input, viewerId)) return { ok: true };
-      prepareTerminalInput(id, input, viewerId, originWorkspaceId);
+      if (isTerminalReply(input)) {
+        const owner = terminalReplyViewer(id);
+        if (viewerId && owner && viewerId !== owner) return { ok: true };
+      } else {
+        prepareTerminalInput(id, input, viewerId, originWorkspaceId);
+      }
       sessions.writeToSession(sessionId, data);
       return { ok: true };
     },
@@ -17842,7 +18275,11 @@ export async function createRuntime({
     clearAlertForSession(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       sessionId: any,
-      { dismissed = false, windowId = null }: { dismissed?: boolean; windowId?: string | null } = {},
+      {
+        dismissed = false,
+        windowId = null,
+        expectedAlertId,
+      }: { dismissed?: boolean; windowId?: string | null; expectedAlertId?: string } = {},
     ) {
       if (!sessionId) return getPayload();
       const descriptor = parseSessionId(sessionId);
@@ -17864,6 +18301,23 @@ export async function createRuntime({
         // surface in any profile anyway.
         if (owning !== null && owning !== scopeProfileId) {
           log.debug("clearAlertForSession refused (cross-profile)", { sessionId, scopeProfileId, owning });
+          return getPayload();
+        }
+      }
+      if (typeof expectedAlertId === "string" && expectedAlertId) {
+        const currentAlert = projectAlerts
+          .get(descriptor.workspaceId)
+          ?.alerts.find((alert) => alert.panelId === descriptor.panelId);
+        // A delayed renderer clear must not consume a newer decision on the
+        // same terminal or update the adaptive signal for the older one.
+        // Missing backend identity is also a mismatch when the caller supplied
+        // a real id: there is no safe way to prove this is still that alert.
+        if (!currentAlert || currentAlert.alertId !== expectedAlertId) {
+          log.debug("clearAlertForSession refused (stale alert id)", {
+            sessionId,
+            expectedAlertId,
+            currentAlertId: currentAlert?.alertId || "",
+          });
           return getPayload();
         }
       }
@@ -17990,7 +18444,7 @@ export async function createRuntime({
       // concurrent viewers no longer overwrite one another (the mobile
       // workspace/tab flip-flop). Anonymous callers fall back to the default
       // bucket inside updateVisibleSessions.
-      updateVisibleSessions(nextIds, windowId || undefined);
+      updateVisibleSessions(nextIds, windowId || undefined, windowFocused);
 
       // Phase 2 § 3.2.5: if the window is focused, a visible session counts
       // as active user interaction — updates lastUserInteractionAt so
@@ -18004,7 +18458,8 @@ export async function createRuntime({
         }
       }
 
-      // Clear alerts for visible sessions that have been shown long enough
+      // Clear only passive completion alerts once they have been visible long
+      // enough. Reading a waiting/question notification does not answer it.
       const now = Date.now();
       let changed = false;
       for (const sessionId of attentionContext.visibleSessionIds) {
@@ -18015,7 +18470,12 @@ export async function createRuntime({
         if (!sessionInScope(sessionId)) continue;
         const current = projectAlerts.get(descriptor.workspaceId);
         const alert = current?.alerts?.find((a) => a.panelId === descriptor.panelId);
-        if (alert && now - new Date(alert.at).getTime() >= ATTENTION_MIN_DISPLAY_MS) {
+        // Reading a request is not an answer. Keep blocked/question and
+        // explicit failure alerts until meaningful terminal input or a source
+        // outcome clears them; passive completion notices retain their
+        // existing visibility-based fade.
+        const passiveCompletion = alert && ["completed", "info", "subagent_done", "jira"].includes(alert.kind);
+        if (passiveCompletion && now - new Date(alert.at).getTime() >= ATTENTION_MIN_DISPLAY_MS) {
           clearProjectAlerts(descriptor.workspaceId, descriptor.panelId);
           resetSessionSignal(sessionId);
           changed = true;
@@ -18628,6 +19088,7 @@ export async function createRuntime({
       sshFile.close();
       for (const signal of sessionSignals.values()) {
         cancelPromptTimer(signal);
+        signal.programStatusStream?.dispose();
       }
       sessionSignals.clear();
       disposeDeferredSpawns();

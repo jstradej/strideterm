@@ -135,6 +135,17 @@
       <RemoteAccessPanel v-if="store.payload" />
 
       <footer class="sidebar-footer" data-role="sidebar-footer">
+        <HookUpgradeNotice
+          v-if="
+            api &&
+            !api.isRemote &&
+            !peerWindow &&
+            !settingsLayer &&
+            store.payload?.appState?.settings?.notifications?.agentHook
+          "
+          :api="api"
+          @review="store.openSettingsDialog({ initialTab: 'agents' })"
+        />
         <div class="sidebar-footer__card">
           <div class="sidebar-footer__meta">
             <span class="eyebrow">App</span>
@@ -185,15 +196,13 @@
             ref="drawerTrigger"
             type="button"
             class="mobile-hamburger"
-            title="Open the sidebar drawer (mobile / narrow viewports) — workspace list, profile bar, settings, help, and remote-access controls. The badge shows how many workspaces currently need your attention."
+            title="Open the sidebar. The badge counts pending requests and results."
             @click="openSidebar"
           >
             ☰
-            <span
-              class="mobile-hamburger__badge"
-              :class="{ 'mobile-hamburger__badge--visible': store.attentionSummary.count > 0 }"
-              >{{ store.attentionSummary.count > 0 ? store.attentionSummary.count : "" }}</span
-            >
+            <span class="mobile-hamburger__badge" :class="{ 'mobile-hamburger__badge--visible': inboxCount > 0 }">{{
+              inboxCount || ""
+            }}</span>
           </button>
 
           <TabStrip @edit-tab="onEditTab($event)" @contextmenu-tab="onTabContextMenu" @menu-tab="onTabContextMenu" />
@@ -254,6 +263,7 @@
                   class="mobile-tab-picker__item"
                   :aria-label="`${tab.title}${tab.isolation ? ` ${tab.isolation}` : ''}${tab.loading ? ', syncing' : ''}`"
                   :aria-current="tab.id === store.activeViewId ? 'page' : undefined"
+                  :aria-description="tab.loading ? undefined : tab.status || undefined"
                   @click="
                     store.activateView(tab.id);
                     mobileTabOpen = false;
@@ -262,7 +272,7 @@
                   <span class="mobile-tab-picker__name">{{ tab.title }}</span>
                   <span class="mobile-tab-picker__meta">
                     <TabIsolationBadge :isolation="tab.isolation" />
-                    <small class="mobile-tab-picker__status">
+                    <small class="mobile-tab-picker__status" :class="`mobile-tab-picker__status--${tab.tone}`">
                       <span v-if="tab.loading" class="tab__spinner" aria-hidden="true" />
                       {{ tab.loading ? "Syncing…" : tab.status }}
                     </small>
@@ -372,9 +382,8 @@
   <!-- Tab picker dropdown -->
   <TabPickerDropdown :anchor-rect="tabPickerAnchor" @close="tabPickerAnchor = null" />
 
-  <!-- Notification toast — suppressed when the dock is pinned (the dock
-       itself plays that role). Sound alert still fires via useNotificationCapture. -->
-  <NotificationToast v-if="!notifStore.pinned" :toast="latestToast" @dismissed="notifStore.dismissToast()" />
+  <!-- A pinned dock can be on another tab, so the toast stays available until Alerts already shows this request. -->
+  <NotificationToast :toast="latestToast" @dismissed="notifStore.dismissToast()" />
 
   <!-- Sticky toasts (background-deletion errors, etc.). These never auto-hide
        so the user can take action even if the original flow has moved on. -->
@@ -475,6 +484,7 @@ import NotificationCenter from "./components/layout/NotificationCenter.vue";
 import UsageStatusBar from "./components/layout/UsageStatusBar.vue";
 import ReviewPrActionApprovals from "./components/layout/ReviewPrActionApprovals.vue";
 import NotificationToast from "./components/layout/NotificationToast.vue";
+import HookUpgradeNotice from "./components/layout/HookUpgradeNotice.vue";
 import PersistentToastStack from "./components/layout/PersistentToastStack.vue";
 import SshAuthPrompt from "./components/ssh/SshAuthPrompt.vue";
 import SshHostKeyWarning from "./components/ssh/SshHostKeyWarning.vue";
@@ -483,7 +493,8 @@ import { useReviewNotifications } from "./composables/useReviewNotifications.js"
 import { usePipelineNotifications } from "./composables/usePipelineNotifications.js";
 import { useSignInNotice } from "./composables/useSignInNotice.js";
 import { useTunnelHealthNotice } from "./composables/useTunnelHealthNotice.js";
-import { useNotificationStore } from "./stores/notifications.js";
+import { isMobileNotificationClient, needsNotificationReview, useNotificationStore } from "./stores/notifications.js";
+import { useNotificationProfileScope } from "./composables/useNotificationProfileScope.js";
 import { useSshStore } from "./stores/ssh.js";
 import { useSandboxRequestsStore } from "./stores/sandbox-requests.js";
 import { useReviewTrustStore } from "./stores/review-trust.js";
@@ -564,6 +575,42 @@ if (reviewCommentRequest) {
 }
 
 const notifStore = useNotificationStore();
+const { sessionInActiveProfile } = useNotificationProfileScope();
+let unsubscribeNotificationOpen: (() => void) | undefined;
+
+function openNotificationFromActivation(sessionId: unknown, sourceId?: unknown): void {
+  if (typeof sessionId !== "string" || !sessionId) return;
+  const session = notifStore.sessions.find((item) => item.id === sessionId && sessionInActiveProfile(item));
+  if (!session) {
+    notifStore.openPanelOnTab("alerts");
+    return;
+  }
+  const latest = session.events[0];
+  if (
+    sourceId &&
+    latest?.sourceAlertId === sourceId &&
+    (needsNotificationReview(session) ||
+      (session.category === "terminal" && session.state === "waiting" && latest.kind === "question"))
+  ) {
+    notifStore.requestOpenTerminalForSession(session.id, latest.id);
+  } else {
+    notifStore.openPanelOnSession(session.id);
+  }
+}
+
+function onBrowserNotificationOpen(event: Event): void {
+  if (event instanceof CustomEvent) openNotificationFromActivation(event.detail?.sessionId, event.detail?.sourceId);
+}
+
+onMounted(() => {
+  unsubscribeNotificationOpen = window.strideterm?.onNotificationOpenSession?.(openNotificationFromActivation);
+  window.addEventListener("strideterm:notification-open-session", onBrowserNotificationOpen);
+});
+
+onUnmounted(() => {
+  unsubscribeNotificationOpen?.();
+  window.removeEventListener("strideterm:notification-open-session", onBrowserNotificationOpen);
+});
 const usageStatusBarVisible = ref(readUsageStatusBarVisible());
 const agentUsageSettings = useAgentUsageSettings();
 const showUsageStatusBar = computed(
@@ -727,7 +774,7 @@ onMounted(async () => {
 
 const versionToastShown = ref(false);
 watch(versionCheck, (check) => {
-  if (!check || versionToastShown.value) return;
+  if (!check || versionToastShown.value || isMobileNotificationClient()) return;
   versionToastShown.value = true;
   const versionsBehindCount = check.versionsBehind ?? 0;
   if (versionsBehindCount > 0) {
@@ -1100,8 +1147,8 @@ onErrorCaptured((err, instance: ComponentPublicInstance | null, info) => {
 const hostKeyWarning = computed(() => sshStore.hostKeyWarning as any);
 
 useGlobalEvents();
-useAttentionSync(api as Transport);
-usePeerWindowAttention();
+const inboxCount = useAttentionSync(api as Transport);
+usePeerWindowAttention(inboxCount);
 useKeyboardShortcuts(api as Transport, {
   onQuickOpen: showQuickOpen,
   onNewWorkspace: () => store.openNewWorkspaceFlow(),

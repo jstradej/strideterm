@@ -173,4 +173,24 @@ describe("resolveWorkspaceStatusCue", () => {
     expect(isTaskRunningState("idle")).toBe(false);
     expect(isTaskRunningState(null)).toBe(false);
   });
+
+  it("maps program prompts to warning cues and lets task lifecycle win", () => {
+    expect(
+      resolveWorkspaceStatusCue({ kind: "terminal", programStatus: "blocked", agentActivityState: "running" }),
+    ).toMatchObject({
+      state: "paused",
+      label: "Blocked",
+      heartbeat: false,
+    });
+    expect(
+      resolveWorkspaceStatusCue({ kind: "terminal", programStatus: "working", agentActivityState: "done" }),
+    ).toMatchObject({
+      state: "running",
+      heartbeat: true,
+    });
+    expect(resolveWorkspaceStatusCue({ kind: "task", taskState: "failed", programStatus: "working" })?.state).toBe(
+      "failed",
+    );
+    expect(resolveWorkspaceStatusCue({ kind: "terminal", programStatus: "idle" })).toBeNull();
+  });
 });

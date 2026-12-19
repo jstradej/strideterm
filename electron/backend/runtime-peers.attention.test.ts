@@ -29,9 +29,9 @@ function makePeers() {
       appState: { workspaces: state.workspaces },
       attention: {
         byWorkspace: {
-          "ws-home": { alerts: [{ kind: "agent_done", title: "secret alert text" } as { kind: string }] },
-          "ws-work-1": { alerts: [{ kind: "agent_done" }, { kind: "agent_needs_input" }] },
-          "ws-work-2": { alerts: [{ kind: "agent_done" }] },
+          "ws-home": { alerts: [{ kind: "completed", title: "secret alert text" } as { kind: string }] },
+          "ws-work-1": { alerts: [{ kind: "completed" }, { kind: "question" }] },
+          "ws-work-2": { alerts: [{ kind: "completed" }] },
         },
       },
     }),
@@ -44,11 +44,8 @@ describe("runtime peers: attention for an attached desktop", () => {
     const peers = makePeers();
     const summary = peers.attention();
     expect(summary).toEqual({
-      total: 4,
-      profiles: [
-        { profileId: "home", count: 1 },
-        { profileId: "work", count: 3 },
-      ],
+      total: 1,
+      profiles: [{ profileId: "work", count: 1 }],
       globalNoteRevision: 7,
     });
     const text = JSON.stringify(summary);

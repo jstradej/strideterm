@@ -212,6 +212,7 @@ type InjectionCancelReason =
   | "task-left-active-state"
   | "managed-session-restart"
   | "disposed"
+  | "quota-auto-resume"
   | "session-exit"
   | "session-reset";
 
@@ -220,6 +221,7 @@ const EXPLAINED_INJECTION_CANCELS: ReadonlySet<InjectionCancelReason> = new Set(
   "task-left-active-state",
   "managed-session-restart",
   "disposed",
+  "quota-auto-resume",
 ]);
 
 /** How one runner write (text + Enter) ended — see #deliverRunnerText. */
@@ -285,6 +287,8 @@ const DIALOG_IDLE_SOURCES: ReadonlySet<string> = new Set([
   "hook:elicitation_dialog",
   "hook:elicitation_url_dialog",
   "hook:agent_needs_input",
+  "hook:quota_auto_resume_stale",
+  "hook:quota_auto_resume_disabled",
 ]);
 
 /** Task states in which runtime-attention.ts holds back a task panel's normal-urgency question. */
@@ -446,6 +450,7 @@ interface RaiseAlertArgs {
   tier: number;
   urgency: string;
   detail: string;
+  message?: string;
 }
 
 interface InjectionStrategy {
@@ -483,6 +488,7 @@ interface RuntimeDeps {
    * dropout and restart the agent. Optional — absent means "can't tell". */
   isAgentDroppedToShell?: (sessionId: string) => boolean;
   onTaskStateChanged?: (workspaceId: string, state: TaskStateKind) => void;
+  onTaskWaitResolved?: (workspaceId: string, sessionId: string) => void;
 }
 
 // ------ Module-level pure helpers -------
@@ -621,6 +627,7 @@ export class AgentTaskRunner {
   #isSessionHookCapable: RuntimeDeps["isSessionHookCapable"] | null = null;
   #isAgentDroppedToShell: RuntimeDeps["isAgentDroppedToShell"] | null = null;
   #onTaskStateChanged: RuntimeDeps["onTaskStateChanged"] | null = null;
+  #onTaskWaitResolved?: RuntimeDeps["onTaskWaitResolved"];
 
   /** Last prompt text injected into each session (keyed by sessionId), captured
    * by #injectPrompt. Powers the manual "Resend" buttons and the auto-restart
@@ -639,7 +646,10 @@ export class AgentTaskRunner {
    * onUserPromptSubmit resolves the waiters for the session. */
   #submitWaiters = new Map<string, Array<() => void>>();
   #injectionAbortControllers = new Map<string, AbortController>();
-  #injectionOperations = new Map<string, { operation: TaskOperationContext; expectedState: string } | null>();
+  #injectionOperations = new Map<
+    string,
+    { operation: TaskOperationContext; expectedState: string; quota: boolean } | null
+  >();
   /** Why each cancelled injection was cancelled — see #reportCancelledInjection. */
   #cancelledInjections = new WeakMap<
     AbortController,
@@ -679,6 +689,7 @@ export class AgentTaskRunner {
     isSessionHookCapable,
     isAgentDroppedToShell,
     onTaskStateChanged,
+    onTaskWaitResolved,
   }: RuntimeDeps): void {
     this.#writeToSession = writeToSession;
     this.#getState = getState;
@@ -690,6 +701,7 @@ export class AgentTaskRunner {
     this.#isSessionHookCapable = isSessionHookCapable ?? null;
     this.#isAgentDroppedToShell = isAgentDroppedToShell ?? null;
     this.#onTaskStateChanged = onTaskStateChanged ?? null;
+    this.#onTaskWaitResolved = onTaskWaitResolved;
 
     // Crash-recovery sweep on startup. See #reconcileOnStartup for the full
     // story; the short version is: tasks whose state on disk says they were
@@ -2302,13 +2314,16 @@ export class AgentTaskRunner {
     // no round. Not consumed either, so the runtime raises the user's own
     // alert for it — in a task panel nothing else would tell them.
     if (DIALOG_IDLE_SOURCES.has(source)) {
-      // A permission prompt is classified urgent, so the runtime's own alert
+      // Permissions and manual quota resumes are urgent, so the runtime alert
       // reaches the user. Any other dialog (an MCP elicitation, a session
       // needing input) is a normal-urgency question, which raiseAlert in
       // runtime-attention.ts holds back while the runner owns the turn — and
       // with no runner write waiting, no long-wait warning would follow
       // either. Then the task tells the user itself, at once.
-      const runtimeHoldsBack = source !== "hook:permission_prompt" && this.#runtimeHoldsBackQuestions(task, role);
+      const runtimeHoldsBack =
+        source !== "hook:permission_prompt" &&
+        source !== "hook:quota_auto_resume_stale" &&
+        this.#runtimeHoldsBackQuestions(task, role);
       log.info("onAgentIdle: a dialog waits for the user in a task panel — not the task's idle", {
         sessionId,
         source,
@@ -2498,9 +2513,8 @@ export class AgentTaskRunner {
    *
    *   - Claude Code prompt-limit (`needsConfirm: true`): session is alive and
    *     waiting at the dialog. We press Enter to accept the highlighted
-   *     "Stop and wait" default. At resume time we send `continue` (matches
-   *     autoclaude / claude-auto-retry; Claude Code does NOT auto-resume on
-   *     its own — see anthropics/claude-code#18980, #26789).
+   *     "Stop and wait" default. Native quota hooks supersede the fallback
+   *     retry, including when Claude asks the user to resume manually.
    *   - CLI-exit providers (`needsConfirm: false`): the worker process is
    *     dead. We schedule a `restartSession()` at resume time and let
    *     `onAgentIdle` re-inject the task prompt fresh.
@@ -2841,7 +2855,7 @@ export class AgentTaskRunner {
     try {
       const fresh = this.#currentTaskOperation(operation, new Set(["running"]));
       if (!fresh) return;
-      await this.#injectPrompt(sessionId, resumePrompt, fresh);
+      await this.#injectPrompt(sessionId, resumePrompt, fresh, true);
     } catch (err) {
       if (!this.#currentTaskOperation(operation, new Set(["running"]))) return;
       log.error("failed to inject continue prompt after rate-limit", {
@@ -2953,6 +2967,7 @@ export class AgentTaskRunner {
       );
       const fresh = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
       if (!fresh) return;
+      if (!this.#judgeRateLimitResumeOwners.has(workspaceId)) return;
       if (result.status === "valid") {
         // Verdict already on disk — process it regardless of the (now-expired) hold.
         await this.#handleCompanionVerdict(fresh, "judge-rate-limit-resume");
@@ -2963,13 +2978,14 @@ export class AgentTaskRunner {
         this.#judgeRateLimitedUntil.has(workspaceId)
       )
         return;
-      await this.#injectPrompt(judgeSessionId, resumePrompt, fresh);
+      await this.#injectPrompt(judgeSessionId, resumePrompt, fresh, true);
       return;
     }
 
     const verdict = await readVerdict(workspace.cwd, task.taskId, log);
     const fresh = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
     if (!fresh) return;
+    if (!this.#judgeRateLimitResumeOwners.has(workspaceId)) return;
     if (verdict.reason !== "Judge did not produce a verdict file.") {
       // Verdict already on disk — process it regardless of the (now-expired) hold.
       await this.#handleJudgeVerdict(fresh, "judge-rate-limit-resume");
@@ -2980,7 +2996,7 @@ export class AgentTaskRunner {
       this.#judgeRateLimitedUntil.has(workspaceId)
     )
       return;
-    await this.#injectPrompt(judgeSessionId, resumePrompt, fresh);
+    await this.#injectPrompt(judgeSessionId, resumePrompt, fresh, true);
   }
 
   // ---------------------------------------------------------------------------
@@ -3602,6 +3618,15 @@ export class AgentTaskRunner {
         // A dialog is not consumed (onAgentIdle returns false for it): the
         // user's own alert has to go out for it.
         this.#noteAgentSignal(sessionId, subtype ? `hook:${subtype}` : "hook:notification");
+        if (
+          subtype === "quota_auto_resume_fired" ||
+          subtype === "quota_auto_resume_stale" ||
+          subtype === "quota_auto_resume_disabled"
+        )
+          return this.#handleQuotaAutoResume(sessionId, subtype);
+        // A newly introduced status notification must never cause the
+        // runner to press Enter or start evaluating the current turn.
+        if (subtype && subtype !== "idle_prompt" && !DIALOG_IDLE_SOURCES.has(`hook:${subtype}`)) return false;
         if (subtype === "permission_prompt" && this.#handleJudgePermissionPrompt(sessionId)) return true;
         return this.onAgentIdle(sessionId, subtype ? `hook:${subtype}` : "hook:notification");
       case "Stop":
@@ -3612,9 +3637,76 @@ export class AgentTaskRunner {
         return this.onSubagentStop(sessionId);
       case "UserPromptSubmit":
         return this.onUserPromptSubmit(sessionId);
+      case "CodexPermissionRequest":
+        this.#noteAgentSignal(sessionId, "hook:permission_prompt");
+        if (this.#handleJudgePermissionPrompt(sessionId)) return true;
+        return this.onAgentIdle(sessionId, "hook:permission_prompt");
+      case "Interrupt":
+      case "StopFailure":
+      case "SessionEnd":
+        return this.#handleInterruptedTurn(sessionId, hook);
       default:
         return false;
     }
+  }
+
+  #handleQuotaAutoResume(sessionId: string, subtype: string): boolean {
+    const binding = this.#resolveTaskBinding(sessionId);
+    if (!binding) return false;
+    const { workspace, role } = binding;
+    const workspaceId = workspace.id;
+    this.#clearRateLimitResumeTimer(workspaceId, role);
+    this.#rateLimitCtx.delete(this.#rlKey(workspaceId, role));
+    if (role === "worker") {
+      workspace.task.rateLimitedUntil = null;
+      this.#clearWorkLockOverrideTimer(workspaceId);
+      this.#stopPeriodicWorkLockProbe(workspaceId);
+    } else {
+      this.#judgeRateLimitedUntil.delete(workspaceId);
+      this.#judgeRateLimitResumeOwners.delete(workspaceId);
+    }
+    // Cancel only a rate-limit retry injection already in flight; this hook
+    // does not imply the PTY was replaced, so preserve its user/dialog state.
+    const injection = this.#injectionOperations.get(sessionId);
+    if (injection?.quota) {
+      this.#cancelSessionInjection(sessionId, "quota-auto-resume");
+    }
+    log.info("quota auto-resume lifecycle received; cleared task retry state", { workspaceId, role, subtype });
+    this.#broadcastState!();
+    return false;
+  }
+
+  #handleInterruptedTurn(sessionId: string, hook: string): boolean {
+    const binding = this.#resolveTaskBinding(sessionId);
+    if (!binding) return false;
+    const { workspace, task, role } = binding;
+    if (!RUNNER_OWNED_TURN_STATES.has(task.state) && task.state !== "capturing-context") return true;
+    if ((this.#managedSessionRestarts.get(sessionId) || 0) > 0) return true;
+    const activeRole = ["evaluating", "judge-evaluating"].includes(task.state) ? "judge" : "worker";
+    if (role !== activeRole) return true;
+    const hasRateLimitHold =
+      role === "worker" ? Boolean(task.rateLimitedUntil) : this.#judgeRateLimitedUntil.has(workspace.id);
+    if (hasRateLimitHold) {
+      // Exit-based providers rely on the scheduled restart after their CLI has
+      // exited for a quota. Their session lifecycle hook is expected here.
+      const rateLimitCtx = this.#rateLimitCtx.get(this.#rlKey(workspace.id, role));
+      if (hook === "SessionEnd" && rateLimitCtx?.needsRestart) return true;
+      this.#pauseFromRateLimit(workspace, role, `agent ${hook.toLowerCase()} during rate-limit hold`);
+      return true;
+    }
+    // Pausing cancels both outstanding injections. The PTY may still be alive.
+    this.#sessionActivity.delete(sessionId);
+    task.pausedFromState = "";
+    this.#setTaskState(task, "paused");
+    this.#evaluating.delete(workspace.id);
+    const reason = hook === "Interrupt" ? "interrupted" : hook === "StopFailure" ? "stop-failure" : "session-ended";
+    const outcome =
+      hook === "Interrupt" ? "turn interrupted" : hook === "StopFailure" ? "turn failed" : "session ended";
+    const message = `${role === "worker" ? "Worker" : "Judge"} ${outcome} — task paused.`;
+    void this.#logTaskEvent(workspace, `agent-${reason}`, message);
+    this.#raiseTaskAlert(workspace, "failed", message);
+    this.#broadcastState!();
+    return true;
   }
 
   /**
@@ -3693,7 +3785,7 @@ export class AgentTaskRunner {
     activity.turnActive = true;
     activity.turnStartedAt = Date.now();
     activity.lastPromptSubmitAt = activity.turnStartedAt;
-    activity.uiState = "prompt";
+    this.#markPromptReady(sessionId, activity);
     activity.sawPromptSubmit = true;
     const providerKey = this.#promptSubmitProviderKey(sessionId);
     if (providerKey) this.#promptSubmitProviders.add(providerKey);
@@ -5612,7 +5704,20 @@ Write the corrected file, then stop.`;
         this.#setTaskState(task, "awaiting-user");
         if (lastRound) lastRound.action = "needs-input";
         void this.#logTaskEvent(workspace, "companion-needs-input", verdict.reason);
-        this.#raiseTaskAlert(workspace, "failed", `${roleLabel} needs your input: ${verdict.reason}`);
+        const questions = task.pendingQuestions;
+        this.#raiseAlert?.({
+          projectId: workspace.id,
+          panelId: task.workerPanelId,
+          sessionId: sessionIdFor(workspace, "worker"),
+          title: formatWorkspaceDisplayName(workspace),
+          kind: "question",
+          tier: 1,
+          urgency: "urgent",
+          detail: "companion:awaiting-user",
+          message: questions
+            .map((question) => `${question.question}${question.whyNeeded ? ` — ${question.whyNeeded}` : ""}`)
+            .join("\n"),
+        });
         this.#broadcastState!();
         return;
       }
@@ -6389,10 +6494,15 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * Inspired by codex-runner's pattern of writing prompts to files and injecting
    * "Read {file} and follow it now" directives via tmux send_keys.
    */
-  async #injectPrompt(sessionId: string, text: string, workspace: TaskWorkspaceState | null): Promise<boolean> {
+  async #injectPrompt(
+    sessionId: string,
+    text: string,
+    workspace: TaskWorkspaceState | null,
+    quota = false,
+  ): Promise<boolean> {
     this.#deliveriesInFlight.set(sessionId, (this.#deliveriesInFlight.get(sessionId) ?? 0) + 1);
     try {
-      return await this.#injectPromptNow(sessionId, text, workspace);
+      return await this.#injectPromptNow(sessionId, text, workspace, quota);
     } finally {
       const remaining = (this.#deliveriesInFlight.get(sessionId) ?? 1) - 1;
       if (remaining > 0) this.#deliveriesInFlight.set(sessionId, remaining);
@@ -6400,13 +6510,18 @@ Do NOT continue working on the task — only write the handoff summary.`;
     }
   }
 
-  async #injectPromptNow(sessionId: string, text: string, workspace: TaskWorkspaceState | null): Promise<boolean> {
+  async #injectPromptNow(
+    sessionId: string,
+    text: string,
+    workspace: TaskWorkspaceState | null,
+    quota: boolean,
+  ): Promise<boolean> {
     if (!this.#writeToSession || this.#disposed) {
       log.warn("injectPrompt: writeToSession not available", { sessionId });
       return false;
     }
 
-    const generation = this.#beginSessionInjection(sessionId, workspace);
+    const generation = this.#beginSessionInjection(sessionId, workspace, quota);
     if (!generation) return false;
     const injectionSignal = generation.signal;
 
@@ -6675,6 +6790,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
   #beginSessionInjection(
     sessionId: string,
     expectedWorkspace: TaskWorkspaceState | null = null,
+    quota = false,
   ): AbortController | null {
     const binding = this.#resolveTaskBinding(sessionId);
     if (expectedWorkspace) {
@@ -6692,6 +6808,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
             evaluationAttempt: binding.task.mode === "attached",
           }),
           expectedState: binding.task.state,
+          quota,
         }
       : null;
     const existing = this.#injectionAbortControllers.get(sessionId);
@@ -6701,6 +6818,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
     if (
       existing &&
       !existing.signal.aborted &&
+      (this.#injectionOperations.get(sessionId)?.quota ?? false) === quota &&
       this.#isCurrentInjection(sessionId, existing, { reason: "replaced-by-new-injection" })
     )
       return existing;
@@ -7620,6 +7738,15 @@ Do NOT continue working on the task — only write the handoff summary.`;
     };
   }
 
+  // The runner already knows which gestures confirm a dialog or selector.
+  // Report that transition so the inbox never has to guess from raw input.
+  #markPromptReady(sessionId: string, activity: SessionUserActivity): void {
+    if (activity.uiState === "prompt") return;
+    activity.uiState = "prompt";
+    const binding = this.#resolveTaskBinding(sessionId);
+    if (binding) this.#onTaskWaitResolved?.(binding.workspace.id, sessionId);
+  }
+
   /** Real keystrokes or a paste the user sent into a task session (see onUserInput). */
   #recordUserInput(sessionId: string, data: string | Buffer | undefined): void {
     const activity = this.#activityFor(sessionId);
@@ -7658,11 +7785,11 @@ Do NOT continue working on the task — only write the handoff summary.`;
       // A single Esc or Ctrl+C rejects the dialog and leaves the agent at its
       // prompt; neither opens anything. (A single Esc on an uncertain screen
       // settles nothing: in Codex's backtrack it steps further back.)
-      activity.uiState = "prompt";
+      this.#markPromptReady(sessionId, activity);
     } else if (folded.entered && uiBefore === "dialog") {
       // Enter answered the dialog — the user's own answer. The agent carries
       // on with the turn, which still has to end before the runner writes.
-      activity.uiState = "prompt";
+      this.#markPromptReady(sessionId, activity);
       return;
     }
     if (folded.submitted) {
@@ -7670,7 +7797,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       // nothing back (no hooks) that is the only proof there is that the
       // screen was a prompt; one with hooks confirms it with UserPromptSubmit.
       if (uiBefore === "uncertain" && !(this.#isSessionHookCapable?.(sessionId) ?? false)) {
-        activity.uiState = "prompt";
+        this.#markPromptReady(sessionId, activity);
       }
       activity.turnActive = true;
       activity.userTurn = true;
@@ -7695,7 +7822,8 @@ Do NOT continue working on the task — only write the handoff summary.`;
     // picker, Codex's backtrack), and an Enter there picks an old message.
     // Only UserPromptSubmit or the user's own word does (onUserPromptSubmit,
     // #recordUserInput, #takeUserWordForScreens).
-    if (DIALOG_CLOSING_IDLE_SOURCES.has(source) && activity.uiState === "dialog") activity.uiState = "prompt";
+    if (DIALOG_CLOSING_IDLE_SOURCES.has(source) && activity.uiState === "dialog")
+      this.#markPromptReady(sessionId, activity);
     if (!TURN_END_IDLE_SOURCES.has(source) || activity.uiState === "dialog") return;
     activity.turnActive = false;
     activity.userTurn = false;
@@ -7730,7 +7858,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       const sessionId = sessionIdFor(workspace, role);
       const activity = this.#sessionActivity.get(sessionId);
       if (!activity || activity.uiState !== "uncertain") continue;
-      activity.uiState = "prompt";
+      this.#markPromptReady(sessionId, activity);
       activity.escRun = 0;
       settled = true;
       log.info("task injection: the user's dashboard action vouches the panel is at its prompt", {
@@ -7865,7 +7993,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       this.#writeToSession(sessionId, "\r");
       return;
     }
-    const generation = this.#beginSessionInjection(sessionId, workspace);
+    const generation = this.#beginSessionInjection(sessionId, workspace, true);
     if (!generation) return;
     void this.#awaitPoliteWindow(sessionId, generation, { quietOnly: true }).then((ready) => {
       if (ready && this.#isCurrentInjection(sessionId, generation)) {

@@ -1,5 +1,9 @@
 <template>
-  <div ref="paneBodyRef" class="workspace-pane__body workspace-pane__body--terminal">
+  <div
+    ref="paneBodyRef"
+    class="workspace-pane__body workspace-pane__body--terminal"
+    @click.capture="notifications.reviewResult(sessionId)"
+  >
     <TerminalSearchOverlay :session-id="sessionId" />
     <div v-if="showStarting" class="term-starting" data-role="terminal-starting" role="status">
       <span class="tab__spinner" aria-hidden="true" />
@@ -25,6 +29,7 @@ import { computed, ref } from "vue";
 import { useTerminal } from "../../composables/useTerminal.js";
 import { useIsNarrow } from "../../composables/useIsNarrow.js";
 import { useTerminalPathDrop } from "../../composables/useTerminalPathDrop.js";
+import { useNotificationStore } from "../../stores/notifications.js";
 import { useTerminalStore } from "../../stores/terminal.js";
 import TerminalSearchOverlay from "./TerminalSearchOverlay.vue";
 
@@ -36,6 +41,7 @@ useTerminalPathDrop(() => props.sessionId, paneBodyRef);
 
 const { hasCoarsePointer } = useIsNarrow();
 const termStore = useTerminalStore();
+const notifications = useNotificationStore();
 const showStarting = computed(() => props.startingAllowed === true && !termStore.hasTerminalOutput(props.sessionId));
 
 function openTextSelection(): void {

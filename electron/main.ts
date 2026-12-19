@@ -34,7 +34,6 @@ import { runInternalMcpStdioServer } from "./backend/internal-mcp/internal-mcp-s
 import { registerDeferredSshIpcHandlers } from "./backend/ssh-bootstrap-ipc.js";
 import { createDefaultState, normalizeState, MIGRATION_WINDOW_SLOT_ID } from "./backend/default-state.js";
 import { summarizeAttentionForProfile } from "./backend/runtime-utils.js";
-import { isInputBlockingKind } from "./shared/attention-kinds.js";
 import { shouldShowSystemNotification } from "./backend/notifications/system-notification-dedupe.js";
 import {
   computeAppBadge,
@@ -242,6 +241,7 @@ const webContentsToWindowId = new Map<number, string>();
 const windowFocusedAt = new Map<string, number>();
 // Per-window attention count (for flash logic)
 const windowAttentionCount = new Map<string, number>();
+const reportedInboxes = new Map<string, { profileId: string; count: number }>();
 // Attention count a window attached to another desktop reported for itself. Never derived from a local profile.
 const peerWindowAttention = new Map<string, number>();
 // Peer windows restored at startup, for the moments before the runtime exists to answer which windows are peers.
@@ -692,15 +692,6 @@ const sshMcpMode = process.argv.slice(1).includes("--ssh-mcp");
 const internalMcpMode = process.argv.slice(1).includes("--internal-mcp");
 const gotSingleInstanceLock = !mcpMode && !sshMcpMode && !internalMcpMode && app.requestSingleInstanceLock();
 
-function summarizeAttention(payload: Record<string, unknown>): { count: number; waitingCount: number } {
-  const attention = payload?.attention as Record<string, unknown> | undefined;
-  const byProject = (attention?.byProject || {}) as Record<string, { alerts?: Array<{ kind: string }> }>;
-  const alerts = Object.values(byProject).flatMap((entry) => entry?.alerts || []);
-  const count = alerts.length;
-  const waitingCount = alerts.filter((alert) => isInputBlockingKind(alert.kind)).length;
-  return { count, waitingCount };
-}
-
 function createOverlayIcon(count: number, waitingCount: number): Electron.NativeImage {
   const label = count > 9 ? "9+" : String(count);
   const fill = waitingCount > 0 ? "#ff6f8d" : "#ffb347";
@@ -1020,12 +1011,28 @@ function setPeerWindowAttention(windowId: string, count: number): void {
 
 function updateNativeAttention(payload: Record<string, unknown> | null | undefined): void {
   if (!payload) return;
-  const { count, waitingCount } = summarizeAttention(payload);
-  const appState = payload.appState as Record<string, unknown> | undefined;
-  const profiles = (appState?.profiles as Array<{ id: string; name: string }> | undefined) || [];
+  const appState = payload.appState as StoredAppState | undefined;
+  const profiles = appState?.profiles || [];
+  const windowProfiles = new Map(appState?.windowSlots?.map((slot) => [slot.id, slot.profileId]));
+  const reportedCounts = new Map<string, number>();
+  for (const [windowId, report] of reportedInboxes) {
+    if (windowProfiles.get(windowId) === report.profileId) reportedCounts.set(report.profileId, report.count);
+  }
+  const profileIds = new Set(["default", ...profiles.map((profile) => profile.id)]);
+  const summaries = new Map(
+    [...profileIds].map((id) => [
+      id,
+      summarizeAttentionForProfile(
+        payload as Parameters<typeof summarizeAttentionForProfile>[0],
+        id,
+        reportedCounts.get(id),
+      ),
+    ]),
+  );
+  const count = [...summaries.values()].reduce((total, summary) => total + summary.count, 0);
 
   if (count !== runtimeState.lastAttentionCount) {
-    log.trace("attention count changed", { prevCount: runtimeState.lastAttentionCount, newCount: count, waitingCount });
+    log.trace("attention count changed", { prevCount: runtimeState.lastAttentionCount, newCount: count });
   }
   runtimeState.lastAttentionCount = count;
   updateAppBadge();
@@ -1044,10 +1051,10 @@ function updateNativeAttention(payload: Record<string, unknown> | null | undefin
     const profileSuffix = activeProfile && profileId !== "default" ? ` [${activeProfile.name}]` : "";
 
     // Alert count for this window = alerts in the window's profile.
-    const { count: winCount, waitingCount: winWaitingCount } = summarizeAttentionForProfile(
-      payload as Parameters<typeof summarizeAttentionForProfile>[0],
-      profileId ?? "default",
-    );
+    const { count: winCount, waitingCount: winWaitingCount } = summaries.get(profileId ?? "default") ?? {
+      count: 0,
+      waitingCount: 0,
+    };
 
     applyWindowAttention(
       windowId,
@@ -1377,6 +1384,7 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>, commander =
     webContentsToWindowId.delete(webContentsId);
     windowFocusedAt.delete(id);
     windowAttentionCount.delete(id);
+    reportedInboxes.delete(id);
     peerWindowAttention.delete(id);
     bootPeerWindowIds.delete(id);
     closingWindows.delete(id);
@@ -2405,6 +2413,7 @@ const peerWindowsAdapter: PeerWindowsAdapter = {
     const win = windowRegistry.get(windowId);
     if (!win || win.isDestroyed()) throw new Error("This window is no longer open.");
     if (!isPeerWindowId(windowId)) peerWindowAttention.delete(windowId);
+    reportedInboxes.delete(windowId);
     updateNativeAttention(runtimeState.runtime?.getPayload?.() as Record<string, unknown> | undefined);
     win.webContents.reload();
   },
@@ -2488,6 +2497,16 @@ async function startServices(): Promise<void> {
     includeStateGet: true,
     getWindowIdByWebContentsId,
     emitToWindow,
+    reportWindowInbox(windowId, inbox) {
+      if (getWindowProfileId(windowId) !== inbox.profileId) return;
+      const previous = reportedInboxes.get(windowId);
+      if (previous?.profileId === inbox.profileId && previous.count === inbox.count) return;
+      // Other windows showing this profile share its inbox. The most recent
+      // change wins until their storage synchronization catches up.
+      reportedInboxes.delete(windowId);
+      reportedInboxes.set(windowId, inbox);
+      updateNativeAttention(runtimeState.runtime?.getPayload?.() as Record<string, unknown> | undefined);
+    },
     openJiraIssuePopout: openJiraIssuePopoutWindow,
     getJiraIssuePopoutInit: (webContentsId) => jiraIssuePopoutsByWebContentsId.get(webContentsId)?.target ?? null,
     peerWindows: peerWindowsAdapter,

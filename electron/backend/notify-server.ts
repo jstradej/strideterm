@@ -34,12 +34,27 @@ const MAX_BODY_SIZE = 256 * 1024; // 256 KB
 // server restart.
 const KNOWN_HOOK_NAMES = new Set([
   "Notification",
+  "SessionStart",
   "Stop",
   "SubagentStop",
   "UserPromptSubmit",
   "PreToolUse",
   "PostToolUse",
+  "PostToolUseFailure",
   "PreCompact",
+  "Interrupt",
+  "StopFailure",
+  "ElicitationResult",
+  "SessionEnd",
+  "SubagentStart",
+  "CodexPermissionRequest",
+  "TaskCreated",
+  "TaskCompleted",
+  "TeammateIdle",
+  "PermissionDenied",
+  "PostToolBatch",
+  "PreModelRequest",
+  "PostModelRequest",
   // The only hook whose RESPONSE matters: Claude Code reads our stdout to
   // decide whether the permission dialog is shown. See onDecision below.
   "PermissionRequest",

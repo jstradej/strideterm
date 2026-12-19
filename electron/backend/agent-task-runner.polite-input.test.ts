@@ -459,7 +459,9 @@ async function harness(workspaces: WorkspaceState[], cwd: string, hooks: boolean
     sims.get(sessionId)?.reset();
   });
   const raiseAlert = vi.fn();
+  const onTaskWaitResolved = vi.fn();
   runner.init({
+    onTaskWaitResolved,
     writeToSession: (sessionId: string, data: string) => sims.get(sessionId)?.receive(data, "runner"),
     getState: () => store.getState(),
     broadcastState: () => {},
@@ -479,7 +481,7 @@ async function harness(workspaces: WorkspaceState[], cwd: string, hooks: boolean
     runner.dispose();
     await store.flush();
   });
-  return { store, runner, timeline, addSim, restartSession, raiseAlert };
+  return { store, runner, timeline, addSim, restartSession, raiseAlert, onTaskWaitResolved };
 }
 
 /** A standard task started the way the UI starts one; the Worker got its prompt. */
@@ -1642,6 +1644,9 @@ describe("a long wait for the user shows on the dashboard, not only in the log",
 
     expect(waitingAlerts(t)).toHaveLength(1);
     expect(waitingAlerts(t)[0].detail).toMatch(/Esc was pressed twice in the Judge panel.*↻ Judge/);
+    expect(t.onTaskWaitResolved).not.toHaveBeenCalled();
+    await t.runner.resendLastInstruction(t.live().id, "judge");
+    expect(t.onTaskWaitResolved).toHaveBeenCalledWith(t.live().id, t.judge.sessionId);
     expect((await taskEvents(t.dir)).some((entry) => entry.event === "waiting-for-user")).toBe(true);
   });
 });

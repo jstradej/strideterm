@@ -1,5 +1,5 @@
 import { attentionTitle, isFreshAttention, safeColor } from "./helpers.js";
-import type { WorkspaceState, GitSnapshot } from "../../electron/shared/types/state.js";
+import type { WorkspaceState, GitSnapshot, TerminalProgramStatus } from "../../electron/shared/types/state.js";
 import { formatWorkspaceDisplayName } from "../../electron/shared/workspace-display.js";
 import { formatRelativeAge } from "./relative-age.js";
 import { getParentWorkspaceId } from "../workspace-state.js";
@@ -14,6 +14,8 @@ import {
 // ---------------------------------------------------------------------------
 
 interface AttentionLike {
+  tooltip?: string;
+  lastActivityAt?: string;
   count?: number;
   alerts?: Array<{ title?: string; kind?: string; exitCode?: number; at?: string }>;
   latestAt?: string;
@@ -41,6 +43,7 @@ interface SessionActivityLike {
   workspaceId?: string;
   panelId?: string;
   activity?: string;
+  programStatus?: TerminalProgramStatus;
   agentLike?: boolean;
   hasUserInput?: boolean;
   lastCommandFinishedAt?: number;
@@ -125,7 +128,19 @@ export function buildWorkspaceCards({
 }): Array<Record<string, unknown>> {
   const byId = new Map(workspaces.map((w) => [w.id, w]));
   const agentActivityByWorkspace = new Map<string, WorkspaceAgentActivity>();
+  const programByWorkspace = new Map<string, TerminalProgramStatus>();
+  // A workspace can have many active tabs but only one status dot. A dialog
+  // takes precedence over another program's work or completion.
+  const rank = { idle: 0, done: 1, working: 2, error: 3, blocked: 4, auth: 4, permission: 4, question: 4 };
   for (const session of Object.values(sessionActivities || {})) {
+    if (session?.workspaceId && session.programStatus) {
+      const current = programByWorkspace.get(session.workspaceId) ?? "idle";
+      if (rank[session.programStatus] > rank[current]) {
+        programByWorkspace.set(session.workspaceId, session.programStatus);
+      }
+      // An explicit idle also ends a shell's otherwise sticky running cue.
+      if (session.programStatus !== "working") continue;
+    }
     if (!session?.workspaceId || !session.agentLike || !session.hasUserInput) continue;
     if (session.activity !== "running" && session.activity !== "done") continue;
     const workspace = byId.get(session.workspaceId);
@@ -168,7 +183,7 @@ export function buildWorkspaceCards({
     const active = workspace.id === activeWorkspaceId;
     const gitSnapshot = getGitSnapshot(workspace.id);
     const attention = getWorkspaceAttention(workspace.id);
-    const attentionTooltip = attentionTitle(attention);
+    const attentionTooltip = attention?.tooltip ?? attentionTitle(attention);
     const depth = computeDepth(workspace, byId);
     const isReviewChild =
       !!reviewProviderInfo(workspace.review?.provider) && workspace.review?.checkout?.mode === "managed-worktree";
@@ -215,6 +230,7 @@ export function buildWorkspaceCards({
     // they start there is exactly as live as one in a plain workspace. Which
     // of the two signals wins is decided once, in resolveWorkspaceStatusCue().
     const workspaceAgentState = agentActivity?.state || null;
+    const programStatus = attention?.count ? null : (programByWorkspace.get(workspace.id) ?? null);
     const taskCurrentRound = liveTask?.currentRound ?? workspace.task?.currentRound ?? 0;
     const taskMaxRounds = liveTask?.maxRounds ?? workspace.task?.maxRounds ?? 10;
     const taskSummary = taskState
@@ -268,7 +284,12 @@ export function buildWorkspaceCards({
     // lastChangeAt — newest of the last commit/checkout and any uncommitted
     // working-tree edit). The git log's own dates are --date=relative and not
     // parseable, which is why lastChangeAt is computed separately.
-    const lastActivityAt = mostRecentIso(prStatusInfo?.lastActivityAt, attention?.latestAt, gitSnapshot?.lastChangeAt);
+    const lastActivityAt = mostRecentIso(
+      prStatusInfo?.lastActivityAt,
+      attention?.lastActivityAt,
+      attention?.latestAt,
+      gitSnapshot?.lastChangeAt,
+    );
     const lastActivity = formatRelativeAge(lastActivityAt);
     let lastActivityTitle = "";
     if (lastActivityAt) {
@@ -307,6 +328,7 @@ export function buildWorkspaceCards({
       prStatus,
       taskState: taskState || null,
       agentActivityState: workspaceAgentState,
+      programStatus,
       agentActivityLabel:
         workspaceAgentState === "running"
           ? (agentActivity?.runningCount || 0) > 1

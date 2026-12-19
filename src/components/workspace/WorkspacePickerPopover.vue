@@ -338,7 +338,7 @@ function toggleCollapse(id: string): void {
 async function pick(workspaceId: string): Promise<void> {
   const succeeded = await notifications.runWithToast("Activate workspace failed", async () => {
     await store.setGridCell(props.cellIndex, workspaceId);
-    await store.activateWorkspace(workspaceId);
+    await notifications.visitWorkspace(workspaceId, store.activateWorkspace);
   });
   if (succeeded) emit("close");
 }

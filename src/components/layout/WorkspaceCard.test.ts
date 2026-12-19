@@ -22,6 +22,7 @@ interface CardWorkspace {
   kind?: string;
   taskState?: string;
   prStatus?: string;
+  programStatus?: string | null;
   checksState?: string;
   starred?: boolean;
   lastActivity?: string;
@@ -55,6 +56,14 @@ describe("WorkspaceCard — shared heartbeat targets", () => {
 
   afterEach(() => {
     resetHeartbeatForTests();
+  });
+
+  test("shows concise program prompts with the warning workspace cue", () => {
+    const wrapper = mount(WorkspaceCard, { props: props({ programStatus: "question" }) });
+    const dot = wrapper.get(".workspace-card__status-dot");
+    expect(dot.classes()).toContain("workspace-card__status-dot--paused");
+    expect(dot.attributes("title")).toBe("Question");
+    wrapper.unmount();
   });
 
   test("marks a workspace that works in isolation, and only that one", () => {

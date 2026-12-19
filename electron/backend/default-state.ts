@@ -904,7 +904,9 @@ export function createDefaultState(): AppState & { activeProjectId: string; proj
       sidebarCollapsed: APP_CONFIG.ui.sidebarCollapsed,
       logLevel: APP_CONFIG.logging.level as "error" | "warn" | "info" | "debug" | "trace",
       notifications: {
+        programStatus: true,
         promptQuietMs: APP_CONFIG.notifications.promptQuietMs,
+        notifyOnActivity: false,
         agentQuietMs: APP_CONFIG.notifications.agentQuietMs,
         agentQuietFastMs: APP_CONFIG.notifications.agentQuietFastMs,
         alertCooldownMs: APP_CONFIG.notifications.alertCooldownMs,
@@ -1889,6 +1891,11 @@ export function normalizeState(
     logLevel: VALID_LOG_LEVELS.includes(rawLogLevel) ? rawLogLevel : defaults.settings.logLevel,
     externalEditor: typeof rawExternalEditor === "string" ? rawExternalEditor : defaults.settings.externalEditor,
     notifications: {
+      programStatus:
+        typeof rawNotifications.programStatus === "boolean"
+          ? rawNotifications.programStatus
+          : defaults.settings.notifications.programStatus,
+      notifyOnActivity: rawNotifications.notifyOnActivity === true,
       promptQuietMs:
         Number(rawNotifications.promptQuietMs) > 0
           ? Number(rawNotifications.promptQuietMs)

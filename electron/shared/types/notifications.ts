@@ -70,6 +70,8 @@ export type MobileNotificationFeature =
 export interface ExternalNotificationEvent {
   /** Unique per construction (not per dedupeKey) — e.g. randomUUID(). */
   eventId: string;
+  /** Accepted runtime alert instance, when this event was raised from an attention alert. */
+  alertId?: string;
   profileId: string;
   workspaceId: string;
   sessionId: string | null;

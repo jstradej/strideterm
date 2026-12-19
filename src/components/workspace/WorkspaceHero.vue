@@ -53,15 +53,15 @@
             ><strong>{{ reviewTabCount }}</strong> review tabs</span
           >
           <button
-            v-if="attention?.count"
+            v-if="workspaceAlerts.length"
             type="button"
             class="workspace-chip workspace-chip--alert"
-            :class="{ 'workspace-chip--alert-fresh': isFreshAttention(attention) }"
-            :title="attentionTitle(attention)"
+            :class="{ 'workspace-chip--alert-fresh': freshRequest }"
+            :title="`Open the next alert in ${activeWorkspace.name}`"
             data-role="workspace-attention-chip"
             @click="openAttention"
           >
-            <strong>{{ attention.count }}</strong> attention
+            Alerts <strong>{{ workspaceAlerts.length }}</strong>
           </button>
           <WorkspaceLayoutChip />
         </div>
@@ -106,15 +106,15 @@
             >/{{ dockerTotal }} containers up</span
           >
           <button
-            v-if="attention?.count"
+            v-if="workspaceAlerts.length"
             type="button"
             class="workspace-chip workspace-chip--alert"
-            :class="{ 'workspace-chip--alert-fresh': isFreshAttention(attention) }"
-            :title="attentionTitle(attention)"
+            :class="{ 'workspace-chip--alert-fresh': freshRequest }"
+            :title="`Open the next alert in ${activeWorkspace.name}`"
             data-role="workspace-attention-chip"
             @click="openAttention"
           >
-            <strong>{{ attention.count }}</strong> attention
+            Alerts <strong>{{ workspaceAlerts.length }}</strong>
           </button>
           <WorkspaceLayoutChip />
         </div>
@@ -131,7 +131,9 @@ import { computed, inject, ref, watch } from "vue";
 import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
-import { safeColor, attentionTitle, isFreshAttention } from "../../app/helpers.js";
+import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
+import { useAttentionBurst } from "../../composables/useAttentionBurst.js";
+import { safeColor } from "../../app/helpers.js";
 import { providerFromWorkspaceKind, REVIEW_PROVIDERS } from "../../../electron/shared/review-providers.js";
 import WorkspaceLayoutChip from "./WorkspaceLayoutChip.vue";
 import WorkspaceBranchMenu from "./WorkspaceBranchMenu.vue";
@@ -240,16 +242,12 @@ const activeProvider = computed(() => {
 const gitSnapshot = computed<Record<string, any> | null>(
   () => (activeWorkspace.value ? (store.getGitSummary(activeWorkspace.value.id) as Record<string, any> | null) : null), // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT
 );
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: attention blob is open-ended server JSON
-const attention = computed<Record<string, any> | null>(() =>
-  activeWorkspace.value
-    ? (store.getWorkspaceAttentionForId(activeWorkspace.value.id) as Record<string, any> | null) // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT
-    : null,
-);
-// The chip is the visible end of a terminal alert; it leads to where the alert can be
-// read and acted on (Jump / Dismiss) instead of being a dead label.
+const { pendingByWorkspace } = useNotificationInbox();
+const workspaceAlerts = computed(() => pendingByWorkspace.value.get(activeWorkspace.value?.id || "") ?? []);
+const { bursting: freshRequest } = useAttentionBurst(computed(() => workspaceAlerts.value.length));
 function openAttention(): void {
-  notifications.openPanelOnTab("alerts");
+  const next = workspaceAlerts.value[0];
+  if (next) notifications.openPanelOnSession(next.id);
 }
 const reviewTabCount = computed(() => activeWorkspace.value?.panels?.length || 0);
 // Docker hero shows only counts — read them from the transport-aware accessor

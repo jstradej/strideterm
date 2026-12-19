@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, nextTick } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import MobileInputBar from "./components/layout/MobileInputBar.vue";
@@ -134,35 +134,19 @@ describe("a window attached to another desktop", () => {
   });
 
   describe("attention", () => {
+    const count = ref(0);
+    beforeEach(() => {
+      count.value = 0;
+    });
     function mountAttention() {
       return mount(
         defineComponent({
           setup() {
-            usePeerWindowAttention();
+            usePeerWindowAttention(count);
             return () => h("div");
           },
         }),
       );
-    }
-
-    function seedAlerts(count: number): void {
-      const app = useAppStore();
-      const payload = app.payload as AnyApi;
-      app.payload = {
-        ...payload,
-        appState: { ...payload.appState, workspaces: [{ id: "ws-a", profileId: "work", panels: [] }] },
-        attention: {
-          byWorkspace: {
-            "ws-a": {
-              alerts: Array.from({ length: count }, (_, index) => ({
-                id: `a${index}`,
-                kind: "done",
-                at: "2026-01-01T00:00:00Z",
-              })),
-            },
-          },
-        },
-      } as AnyApi;
     }
 
     it("reports the attention count the window title shows for the profile on screen, debounced, and 0 to clear", async () => {
@@ -176,14 +160,14 @@ describe("a window attached to another desktop", () => {
       await vi.advanceTimersByTimeAsync(500);
       expect(setPeerWindowAttention).toHaveBeenLastCalledWith(0);
 
-      seedAlerts(2);
+      count.value = 2;
       await nextTick();
       expect(setPeerWindowAttention).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(500);
       expect(setPeerWindowAttention).toHaveBeenLastCalledWith(2);
       expect(setPeerWindowAttention).toHaveBeenCalledTimes(2);
 
-      seedAlerts(0);
+      count.value = 0;
       await vi.advanceTimersByTimeAsync(500);
       expect(setPeerWindowAttention).toHaveBeenLastCalledWith(0);
       wrapper.unmount();

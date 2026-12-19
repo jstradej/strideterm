@@ -7,7 +7,6 @@ import { getLogger } from "./logger.js";
 import { ensureNotifyScript } from "./claude-hook-config.js";
 import {
   matchesNestedCommandEntry,
-  buildNestedCommandEntry,
   getNotifyScriptPath,
   findHookIndex,
   configureHookEntries,
@@ -15,6 +14,7 @@ import {
   detectHookEntriesStatus,
   atomicWriteFile,
 } from "./hook-config-engine.js";
+import { buildCodexHookEntry, CODEX_HOOK_EVENTS, CODEX_HOOK_EVENT_MAP } from "../shared/agent-hook-events.js";
 
 const log = getLogger("codex-hook");
 
@@ -35,19 +35,13 @@ const log = getLogger("codex-hook");
  * any registered workspace are dropped, so external `codex` invocations do
  * not leak notifications into strIDEterm.
  *
- * Codex's event names match Claude's for the events we care about (Stop,
- * UserPromptSubmit), so no alias mapping is needed — argv[2] is passed through
- * to the dispatcher unchanged.
+ * Codex lifecycle event names are passed through to the dispatcher, with a
+ * private argv alias for PermissionRequest so it cannot invoke Claude approval.
  */
 
-// Events we register. Codex supports: SessionStart, PreToolUse, PostToolUse,
-// UserPromptSubmit, Stop. For strIDEterm task runner and notifications we only
-// need Stop (fires onAgentIdle) and UserPromptSubmit (resets idle bookkeeping).
-// PreToolUse/PostToolUse only fire for Bash today and would flood; skip.
-// SessionStart has no strIDEterm consumer; skip.
-export const HOOKS_TO_REGISTER = Object.freeze(["Stop", "UserPromptSubmit"]);
-// Registration key === canonical hook name for Codex (no aliasing needed).
-const CODEX_EVENT_MAP: Record<string, string> = Object.fromEntries(HOOKS_TO_REGISTER.map((h) => [h, h]));
+// Lifecycle and tool events are verified against Codex CLI 0.178.0.
+export const HOOKS_TO_REGISTER = [...CODEX_HOOK_EVENTS];
+const CODEX_EVENT_MAP: Record<string, string> = { ...CODEX_HOOK_EVENT_MAP };
 
 const HOOK_MARKERS = Object.freeze(["hooks/notify.mjs", "hooks\\notify.mjs"]);
 
@@ -239,7 +233,7 @@ export async function configureCodexHook(userDataPath: string): Promise<{
   }
   const result = await configureHookEntries(hooksPath, CODEX_EVENT_MAP, scriptResult.path, {
     hookMarkers: HOOK_MARKERS,
-    buildEntry: buildNestedCommandEntry,
+    buildEntry: buildCodexHookEntry,
     matchesEntry: matchesNestedCommandEntry,
     readFailedDetail: "hooks-read-failed",
     writeFailedDetail: "hooks-write-failed",

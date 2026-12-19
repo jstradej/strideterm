@@ -151,12 +151,8 @@ export interface MobileCommandRuntime {
         replayed: boolean;
         outcome?: OperationFinished;
       };
-  /**
-   * Clears the attention alert on a session — the SAME method the desktop's own
-   * "Dismiss"/"Jump" and the remote client call, so a phone acknowledgement lands
-   * in one code path with them rather than a second, mobile-only clearing rule.
-   */
-  clearAlertForSession(sessionId: string, options?: { dismissed?: boolean }): unknown;
+  /** Acknowledge only the named alert. A stale acknowledgement leaves the session untouched. */
+  clearAlertForSession(sessionId: string, options: { expectedAlertId: string }): boolean;
   createCloudflareTunnel(): Promise<unknown>;
   getPayload(): {
     git?: {
@@ -523,7 +519,7 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
         // event and said so — not a dismissal, which feeds the adaptive suppression that makes a
         // repeatedly-ignored session go quieter.
         const origin = deps.notificationOrigins?.get(command.payload.eventId) || null;
-        if (!origin) {
+        if (!origin?.alertId || origin.profileId !== command.profileId) {
           // Either an event that never raised an alert (PR review / pipeline forwards), or one older
           // than the store's window. Nothing to clear, and the phone's local half already happened.
           return succeeded({ eventId: command.payload.eventId, cleared: false });
@@ -537,8 +533,8 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
           return succeeded({ eventId: command.payload.eventId, cleared: false });
         }
         const sessionId = origin.sessionId || `${origin.workspaceId}:${origin.panelId}`;
-        deps.runtime.clearAlertForSession(sessionId, { dismissed: false });
-        return succeeded({ eventId: command.payload.eventId, cleared: true });
+        const cleared = deps.runtime.clearAlertForSession(sessionId, { expectedAlertId: origin.alertId });
+        return succeeded({ eventId: command.payload.eventId, cleared });
       }
 
       case "task.pause": {

@@ -3,6 +3,7 @@ import { effectScope, nextTick } from "vue";
 import { setActivePinia, createPinia } from "pinia";
 import { useAppStore } from "../stores/app.js";
 import { useTerminalStore } from "../stores/terminal.js";
+import { useNotificationStore } from "../stores/notifications.js";
 import { deriveAttentionSync, deriveGridSessionIds, useAttentionSync } from "./useAttentionSync.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -320,6 +321,65 @@ describe("useAttentionSync — native host visibility", () => {
     setActivePinia(createPinia());
   });
   afterEach(() => vi.useRealTimers());
+
+  test("the browser and native badges follow a local snooze without another backend event", async () => {
+    const scope = effectScope();
+    const originalTitle = document.title;
+    const setAppBadge = vi.fn().mockResolvedValue(undefined);
+    const clearAppBadge = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { setAppBadge, clearAppBadge }));
+    try {
+      document.title = "strIDEterm";
+      const app = useAppStore();
+      app.payload = { appState: { profiles: [], workspaces: [] } } as never;
+      const notices = useNotificationStore();
+      const syncAttentionContext = vi.fn();
+      scope.run(() => useAttentionSync({ isRemote: false, syncAttentionContext } as never));
+      notices.add({
+        title: "Build complete",
+        kind: "completed",
+        reviewable: true,
+        workspaceId: "ws",
+        viewId: "ws:build",
+        meta: { profileId: "default" },
+      });
+      notices.add({
+        title: "Which test suite?",
+        kind: "question",
+        workspaceId: "ws",
+        viewId: "ws:agent",
+        meta: { profileId: "default" },
+      });
+      await nextTick();
+      vi.advanceTimersByTime(51);
+      expect(document.title).toBe("(2) strIDEterm");
+      expect(setAppBadge).toHaveBeenLastCalledWith(2);
+      expect(syncAttentionContext).toHaveBeenLastCalledWith(
+        expect.objectContaining({ inbox: { profileId: "default", count: 2 } }),
+      );
+      notices.markNotificationReviewed("ws:ws:build");
+      await nextTick();
+      vi.advanceTimersByTime(51);
+      expect(document.title).toBe("(1) strIDEterm");
+      expect(setAppBadge).toHaveBeenLastCalledWith(1);
+      expect(syncAttentionContext).toHaveBeenLastCalledWith(
+        expect.objectContaining({ inbox: { profileId: "default", count: 1 } }),
+      );
+
+      notices.snooze("ws:ws:agent", 10_000);
+      await nextTick();
+      vi.advanceTimersByTime(51);
+      expect(document.title).toBe("strIDEterm");
+      expect(clearAppBadge).toHaveBeenCalledTimes(2);
+      expect(syncAttentionContext).toHaveBeenLastCalledWith(
+        expect.objectContaining({ inbox: { profileId: "default", count: 0 } }),
+      );
+    } finally {
+      scope.stop();
+      vi.unstubAllGlobals();
+      document.title = originalTitle;
+    }
+  });
 
   test("hidden host clears visible sessions and subscriptions, then restores current state", async () => {
     const scope = effectScope();

@@ -10,6 +10,21 @@ import {
 import { resolveRemoteBindHost } from "../../config/app-config.js";
 
 describe("default state", () => {
+  test("OSC 7501 program status defaults on and preserves an explicit opt-out", () => {
+    expect(createDefaultState().settings.notifications.programStatus).toBe(true);
+    expect(normalizeState({ settings: { notifications: {} } }).settings.notifications.programStatus).toBe(true);
+    const optedOut = normalizeState({ settings: { notifications: { programStatus: false } } });
+    expect(optedOut.settings.notifications.programStatus).toBe(false);
+    expect(normalizeState(optedOut).settings.notifications.programStatus).toBe(false);
+  });
+
+  test("background activity interruptions require an opt-in and survive normalization", () => {
+    expect(createDefaultState().settings.notifications.notifyOnActivity).toBe(false);
+    expect(normalizeState({ settings: { notifications: {} } }).settings.notifications.notifyOnActivity).toBe(false);
+    const configured = normalizeState({ settings: { notifications: { notifyOnActivity: true } } });
+    expect(normalizeState(configured).settings.notifications.notifyOnActivity).toBe(true);
+  });
+
   test("createAccessToken returns a non-trivial token", () => {
     const token = createAccessToken();
     // 32 random bytes base64url-encoded = 43 chars (no padding). Anything

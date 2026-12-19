@@ -1,5 +1,19 @@
 import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
 
+import {
+  buildNestedCommandEntry,
+  buildCodexHookEntry,
+  CLAUDE_HOOK_EVENTS,
+  CODEX_HOOK_EVENT_MAP,
+} from "../../../../electron/shared/agent-hook-events.js";
+
+function manualHookConfig(id: "claude" | "codex", scriptPath = "<absolute path to notify.mjs>"): string {
+  const events = id === "codex" ? Object.entries(CODEX_HOOK_EVENT_MAP) : CLAUDE_HOOK_EVENTS.map((name) => [name, name]);
+  const buildEntry = id === "codex" ? buildCodexHookEntry : buildNestedCommandEntry;
+  const hooks = Object.fromEntries(events.map(([event, name]) => [event, [buildEntry(scriptPath, name)]]));
+  return JSON.stringify({ hooks }, null, 2);
+}
+
 interface HookProviderConfig {
   id: string;
   title: string;
@@ -28,7 +42,7 @@ interface TestResult {
 
 const HOOK_STATUS_LABELS = {
   configured: "Configured",
-  partial: "Partial — upgrade available",
+  partial: "Partial setup",
   "not-configured": "Not configured",
   "script-missing": "Script missing",
   "flag-missing": "Feature flag missing",
@@ -36,6 +50,17 @@ const HOOK_STATUS_LABELS = {
   error: "Error",
   unknown: "Checking...",
 };
+
+/** Hooks are installed but broken. The red badge and box in the provider section cover these. */
+export const HOOK_BROKEN_STATUSES: ReadonlySet<string> = new Set([
+  "error",
+  "script-missing",
+  "flag-missing",
+  "configured-but-disabled",
+]);
+export function hookNeedsAttention(status: string): boolean {
+  return status === "partial" || HOOK_BROKEN_STATUSES.has(status);
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function createHookProvider(api: any, config: HookProviderConfig) {
@@ -52,6 +77,7 @@ function createHookProvider(api: any, config: HookProviderConfig) {
     warningStatus: config.warningStatus || "",
     warningText: config.warningText || "",
     status: "unknown",
+    missingHooks: [] as string[],
     error: "",
     busy: false,
     testing: false,
@@ -75,6 +101,10 @@ function createHookProvider(api: any, config: HookProviderConfig) {
     try {
       const result = await api[config.statusMethod]();
       provider.status = result.status || "unknown";
+      provider.missingHooks = Array.isArray(result.missingHooks) ? result.missingHooks : [];
+      if ((config.id === "claude" || config.id === "codex") && result.scriptPath) {
+        provider.configJson = manualHookConfig(config.id, result.scriptPath);
+      }
     } catch {
       provider.status = "error";
     }
@@ -226,26 +256,11 @@ export function useAgentHookSettings(api: any, enabled = true) {
       testMethod: "testClaudeHook",
       configureLabel: "Configure Claude Code",
       configureTitle:
-        "Install strIDEterm hook entries into ~/.claude/settings.json so Claude Code fires Notification/Stop/SubagentStop/UserPromptSubmit events (plus a Task/Agent-scoped PreToolUse so subagents show as running, and PermissionRequest so alerts can name the tool being approved) to the local listener. Merges with existing user hooks.",
+        "Add strIDEterm hooks to ~/.claude/settings.json to track turns and subagents, show permission requests and move them to Activity when the tool finishes. Keeps your existing hooks.",
       removeTitle: "Remove only strIDEterm's hook entries from ~/.claude/settings.json. Your own hooks stay intact.",
       testTitle:
         "End-to-end probe: spawns notify.mjs with a synthetic payload and measures round-trip latency to confirm the full pipeline (hook → HTTP listener → dispatcher) is live.",
-      configJson: `{
-  "hooks": {
-    "Notification": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \\"~/.strideterm/hooks/notify.mjs\\"",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}`,
+      configJson: manualHookConfig("claude"),
       manual: {
         type: "claude-doc",
         path: "~/.claude/settings.json",
@@ -326,46 +341,18 @@ export function useAgentHookSettings(api: any, enabled = true) {
       testMethod: "testCodexHook",
       configureLabel: "Configure Codex CLI",
       configureTitle:
-        "Writes two files: (1) [features] hooks = true into ~/.codex/config.toml (required for Codex to load hooks), (2) Stop + UserPromptSubmit entries into ~/.codex/hooks.json. Merges with existing settings.",
+        "Enable hooks in ~/.codex/config.toml and register turn, subagent and approval events in ~/.codex/hooks.json. Codex keeps control of approvals.",
       removeTitle:
         "Remove only strIDEterm's hook entries from ~/.codex/hooks.json. The hooks feature flag in config.toml is left alone — other hooks you may have rely on it.",
       testTitle:
         "End-to-end probe through the shared notify.mjs. Confirms delivery to strIDEterm, but Codex may still require one-time /hooks review before real hook commands run.",
-      configJson: `{
-  "hooks": {
-    "Stop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \\"~/.strideterm/hooks/notify.mjs\\" Stop",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \\"~/.strideterm/hooks/notify.mjs\\" UserPromptSubmit",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}`,
+      configJson: manualHookConfig("codex"),
       manual: {
         type: "double-path",
         firstPath: "~/.codex/config.toml",
         secondPath: "~/.codex/hooks.json",
       },
-      infoText:
-        "Requires Codex CLI 0.121.0+ on Windows. After configuring, open Codex and approve the two strIDEterm hooks once via /hooks.",
+      infoText: "Use a recent Codex CLI. Review new or changed commands with /hooks in Codex.",
       warningStatus: "flag-missing",
       warningText:
         "Hooks are registered but the current hooks feature flag is not set in ~/.codex/config.toml, or only the deprecated codex_hooks flag is present. Click Configure to fix.",

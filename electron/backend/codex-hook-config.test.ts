@@ -208,7 +208,8 @@ describe("configureCodexHook", () => {
       expect(entry.hooks[0].type).toBe("command");
       expect(entry.hooks[0].command).toContain("notify.mjs");
       expect(entry.hooks[0].command).toContain(event);
-      expect(entry.hooks[0].timeout).toBe(5);
+      if (event === "PermissionRequest") expect(entry.hooks[0].command).toMatch(/CodexPermissionRequest$/);
+      expect(entry.hooks[0].timeout).toBe(["Interrupt", "SessionEnd"].includes(event) ? 3 : 5);
     }
   });
 

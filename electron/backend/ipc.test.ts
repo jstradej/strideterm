@@ -160,6 +160,27 @@ describe("registerIpc teardown", () => {
     resetIpcMainMock();
   });
 
+  test("desktop clear-session forwards the expected backend alert identity and window scope", async () => {
+    const runtime = makeRuntimeStub();
+    const clearAlertForSession = vi.fn<typeof runtime.clearAlertForSession>();
+    runtime.clearAlertForSession = clearAlertForSession;
+    const dispose = registerIpc(runtime, () => {}, { getWindowIdByWebContentsId: () => "slot-a" });
+    const clear = handleRegistry.get("attention:clear-session") as (
+      event: unknown,
+      sessionId: string,
+      options: unknown,
+    ) => Promise<unknown>;
+
+    await clear({ sender: { id: 1 } }, "ws-a:shell", { dismissed: true, expectedAlertId: "alert-old" });
+
+    expect(clearAlertForSession).toHaveBeenCalledWith("ws-a:shell", {
+      dismissed: true,
+      expectedAlertId: "alert-old",
+      windowId: "slot-a",
+    });
+    dispose();
+  });
+
   test.each([
     {
       channel: "github:review-history",

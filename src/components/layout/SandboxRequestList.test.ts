@@ -67,6 +67,22 @@ describe("SandboxRequestList", () => {
     saveWorkspace.mockClear();
   });
 
+  test("shows the earliest active deadline and updates it when one of the tabs times out", async () => {
+    const { handlers, wrapper } = await mountList();
+    const first = Date.now() + 30_000;
+    const second = first + 40_000;
+    handlers.denied!(request({ deadlineAt: first }));
+    handlers.denied!(request({ id: "req-2", deadlineAt: second }));
+    await flushPromises();
+    expect(wrapper.text()).toContain(new Date(first).toLocaleTimeString());
+    const thread = useNotificationStore().sessions[0]!;
+    expect(thread.meta?.deadlineAt).toBe(first);
+    handlers.settled!(request({ state: "expired" }));
+    await flushPromises();
+    expect(wrapper.text()).toContain(new Date(second).toLocaleTimeString());
+    expect(thread.meta?.deadlineAt).toBe(second);
+  });
+
   test("a pending request names who asked, emphasises the registrable domain and has four equal buttons", async () => {
     const { handlers, wrapper } = await mountList();
     expect(wrapper.text()).toContain("Earlier history");

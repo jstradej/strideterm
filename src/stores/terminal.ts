@@ -203,9 +203,8 @@ export const useTerminalStore = defineStore("terminal", () => {
       shortcutTabDirection,
       downloadTextFile,
       safeFilenamePart,
-      // Typing into a terminal acknowledges that session's notification —
-      // the user demonstrably acted on the result, unlike merely clicking
-      // through to the tab.
+      // The store distinguishes ordinary waits from questions that require
+      // a confirmed outcome. Raw input alone cannot confirm a decision.
       onUserInput: (sessionId: string, data: string) => {
         useNotificationStore().resolveByEngagement(sessionId, data);
       },

@@ -1468,6 +1468,35 @@ describe("SFTP browser tabs", () => {
   });
 });
 
+describe("OSC program status tab display", () => {
+  const workspace = {
+    id: "ws",
+    name: "Workspace",
+    panels: [{ id: "p", title: "Shell", command: "bash" }],
+  } as unknown as WorkspaceState;
+  test("shows concise status and lets OSC status supersede shell activity", () => {
+    const getStatus = (programStatus: string | undefined, activity?: string, alertKind?: string) =>
+      getWorkspaceTabs({
+        workspace: {
+          workspace,
+          sessions: [{ sessionId: "ws:p", panelId: "p", title: "Shell", status: "running" }],
+        } as never,
+        payload: {
+          attention: { sessions: { "ws:p": { programStatus, activity, alertKind } } },
+        } as unknown as StatePayload,
+        hiddenViewIds: new Set(),
+        isContainerRunning: () => false,
+      })[0];
+    expect(getStatus("permission")).toMatchObject({ status: "Permission", tone: "warning" });
+    expect(getStatus("blocked", "running").status).toBe("Blocked");
+    expect(getStatus("idle", "running").status).toBe("");
+    for (const status of ["working", "done", "idle", "error", undefined]) {
+      expect(getStatus(status, "running", "question")).toMatchObject({ status: "Question", tone: "warning" });
+    }
+    expect(getStatus("permission", "running", "question").status).toBe("Permission");
+  });
+});
+
 describe("resolveSshPasteTarget", () => {
   const workspaces = [
     {

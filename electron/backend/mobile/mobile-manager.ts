@@ -1139,12 +1139,13 @@ export class MobileManager extends EventEmitter {
     // raised an alert carry a workspace to clear — the PR-review and pipeline forwards leave
     // `workspaceId` set but never raised one, and `panelId`/`sessionId` null, which is what the
     // condition below filters out.
-    if (event.workspaceId && (event.sessionId || event.panelId)) {
+    if (event.workspaceId && event.alertId && (event.sessionId || event.panelId)) {
       this.notificationOrigins?.record(event.eventId, {
         profileId: event.profileId,
         workspaceId: event.workspaceId,
         panelId: event.panelId || "",
         sessionId: event.sessionId || "",
+        alertId: event.alertId,
       });
     }
     // `listUsableDevices` is `state === "active"`, not `!revoked` (review 3 §P0.1). A device that has

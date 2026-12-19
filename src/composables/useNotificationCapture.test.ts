@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { nextTick } from "vue";
 import { setActivePinia, createPinia } from "pinia";
 import { useAppStore } from "../stores/app.js";
-import { useNotificationStore } from "../stores/notifications.js";
+import { useNotificationStore, needsNotificationAttention, needsNotificationReview } from "../stores/notifications.js";
+import { useNotificationInbox } from "./useNotificationInbox.js";
 import { useNotificationCapture } from "./useNotificationCapture.js";
 import { fireNotificationAlert } from "./useNotificationSound.js";
 
@@ -66,6 +67,439 @@ describe("useNotificationCapture — per-window profile scoping", () => {
     expect(notifStore.sessions[0].meta?.profileId).toBe("profile-a");
     // Toast fires in this window — arrival is per-window, never deduped globally.
     expect(notifStore.latestToast).not.toBeNull();
+  });
+
+  it.each([
+    "Notification:quota_auto_resume_fired",
+    "Notification:agent_completed",
+    "TaskCreated",
+    "TaskCompleted",
+    "TeammateIdle",
+  ])("records %s in Activity without a toast", async (subtype) => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+    app.payload = makePayload({
+      "ws-a": {
+        alerts: [
+          {
+            alertId: subtype,
+            panelId: "shell",
+            sessionId: "ws-a:shell",
+            kind: "info",
+            detail: `hook:${subtype}`,
+            message: "Background status",
+          },
+        ],
+      },
+    });
+    await nextTick();
+    expect(store.items[0]).toMatchObject({ kind: "info", body: "Background status" });
+    expect(store.latestToast).toBeNull();
+  });
+
+  it("shows a failed turn even when background popups are off", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+    app.payload = makePayload({
+      "ws-a": {
+        alerts: [
+          {
+            alertId: "failure",
+            panelId: "shell",
+            sessionId: "ws-a:shell",
+            kind: "error",
+            urgency: "urgent",
+            detail: "hook:StopFailure",
+            message: "Sign in again.",
+          },
+        ],
+      },
+    });
+    await nextTick();
+    expect(store.latestToast).toMatchObject({ kind: "error", title: "Agent failed", body: "Sign in again." });
+  });
+
+  it("alerts for new Stop results with structured exit metadata by default", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+
+    appStore.payload = makePayload({
+      "ws-a": {
+        alerts: [
+          {
+            alertId: "stop-result",
+            panelId: "shell",
+            sessionId: "ws-a:shell",
+            kind: "completed",
+            detail: "hook:Stop",
+            exitCode: 0,
+          },
+        ],
+      },
+    });
+    await nextTick();
+
+    expect(needsNotificationReview(notifStore.sessions[0])).toBe(true);
+    expect(notifStore.sessions[0].meta?.exitCode).toBe(0);
+    expect(notifStore.latestToast?.sourceAlertId).toBe("stop-result");
+    expect(fireNotificationAlert).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an explicit question pending across a passive idle signal", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+
+    appStore.payload = makePayload({
+      "ws-a": {
+        alerts: [
+          {
+            alertId: "question-live",
+            panelId: "shell",
+            sessionId: "ws-a:shell",
+            kind: "question",
+            detail: "hook:Notification:agent_needs_input",
+          },
+          {
+            alertId: "passive-idle",
+            panelId: "shell",
+            sessionId: "ws-a:shell",
+            kind: "waiting",
+            tier: 3,
+            detail: "hook:Notification:idle_prompt",
+          },
+        ],
+      },
+    });
+    await nextTick();
+    appStore.payload = makePayload({
+      "ws-a": {
+        alerts: [
+          {
+            alertId: "passive-idle",
+            panelId: "shell",
+            sessionId: "ws-a:shell",
+            kind: "waiting",
+            tier: 3,
+            detail: "hook:Notification:idle_prompt",
+          },
+        ],
+      },
+    });
+    await nextTick();
+
+    expect(notifStore.sessions.find((session) => session.viewId === "ws-a:shell")?.state).toBe("waiting");
+    expect(
+      notifStore.sessions.find((session) => session.events.some((event) => event.sourceAlertId === "passive-idle")),
+    ).toBeUndefined();
+    appStore.payload = makePayload({});
+    await nextTick();
+    expect(notifStore.sessions[0].state).toBe("resolved");
+  });
+
+  it("restores finished turns quietly and retains their result across idle updates", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    const target = { panelId: "shell", sessionId: "ws-a:shell" };
+    app.payload = makePayload({
+      "ws-a": { alerts: [{ ...target, alertId: "done", kind: "completed", detail: "hook:Stop" }] },
+    });
+    useNotificationCapture();
+    await nextTick();
+    expect(store.sessions.map(needsNotificationReview)).toEqual([true]);
+    vi.advanceTimersByTime(16_000);
+    app.payload = makePayload({
+      "ws-a": { alerts: [{ ...target, alertId: "idle", kind: "waiting", detail: "hook:Notification:idle_prompt" }] },
+    });
+    await nextTick();
+    expect(store.sessions.map(needsNotificationReview)).toEqual([true]);
+    expect(store.sessions[0].events[0].sourceAlertId).toBe("done");
+    expect(store.latestToast).toBeNull();
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+  });
+
+  it("records a visible terminal question quietly, then interrupts for the next one after blur", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = makePayload({});
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const tabs = vi.spyOn(app, "visibleTabs", "get").mockReturnValue([{ id: "ws-a:shell", type: "terminal" }]);
+    try {
+      useNotificationCapture();
+      vi.advanceTimersByTime(16_000);
+      const target = { panelId: "shell", sessionId: "ws-a:shell", kind: "question" };
+      app.payload = makePayload({ "ws-a": { alerts: [{ ...target, alertId: "in-view", message: "Which tests?" }] } });
+      await nextTick();
+      expect(store.sessions.map(needsNotificationAttention)).toEqual([true]);
+      expect(store.latestToast).toBeNull();
+      expect(fireNotificationAlert).not.toHaveBeenCalled();
+      focus.mockReturnValue(false);
+      app.payload = makePayload({
+        "ws-a": { alerts: [{ ...target, alertId: "after-blur", message: "Which branch?" }] },
+      });
+      await nextTick();
+      expect(store.latestToast?.sourceAlertId).toBe("after-blur");
+      expect(fireNotificationAlert).toHaveBeenCalledTimes(1);
+    } finally {
+      focus.mockRestore();
+      tabs.mockRestore();
+    }
+  });
+
+  it("keeps a task's instructions and failures in Needs you only", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+    const target = { panelId: "shell", sessionId: "ws-a:shell", kind: "waiting", urgency: "urgent" };
+    app.payload = makePayload({
+      "ws-a": {
+        alerts: [{ ...target, alertId: "wait", detail: "task-waiting: Close the selector, then press Resend." }],
+      },
+    });
+    await nextTick();
+    expect(store.sessions[0].events[0].body).toBe("Close the selector, then press Resend.");
+    store.resolveByEngagement("ws-a:shell", "\x1b[B");
+    expect(store.sessions.map(needsNotificationAttention)).toEqual([true]);
+    app.payload = makePayload({
+      "ws-a": { alerts: [{ ...target, alertId: "failed", detail: "task-failed: Max rounds reached" }] },
+    });
+    await nextTick();
+    expect(store.sessions.map(needsNotificationAttention)).toEqual([true]);
+    expect(store.sessions.map(needsNotificationReview)).toEqual([false]);
+  });
+
+  it("settles an attached task separately from a question in the same Primary terminal", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    const primary = { panelId: "shell", sessionId: "ws-a:shell" };
+    const publish = async (alerts: AnyApi[]) => {
+      const payload = makePayload({
+        "ws-a": { alerts: [{ ...primary, kind: "question", alertId: "source-question" }] },
+        task: { alerts },
+      });
+      payload.appState.workspaces = [...WORKSPACES, { id: "task", name: "Task", profileId: "profile-a" }];
+      app.payload = payload;
+      await nextTick();
+    };
+    app.payload = makePayload({});
+    useNotificationCapture();
+    await publish([
+      { ...primary, kind: "question", detail: "companion:awaiting-user", message: "Deploy?", alertId: "ask" },
+    ]);
+    expect(store.sessions.filter(needsNotificationAttention)).toHaveLength(2);
+    await publish([]);
+    expect(store.sessions.filter(needsNotificationAttention).map((s) => s.workspaceId)).toEqual(["ws-a"]);
+    await publish([{ ...primary, kind: "completed", detail: "task-completed: Done", alertId: "done" }]);
+    const clearAlertForSession = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(app, "getApi").mockReturnValue({ clearAlertForSession } as AnyApi);
+    await store.reviewResult(primary.sessionId);
+    expect(clearAlertForSession).toHaveBeenCalledWith("task:shell", { dismissed: false, expectedAlertId: "done" });
+    expect(store.sessions.filter(needsNotificationReview)).toHaveLength(0);
+    expect(store.sessions.filter(needsNotificationAttention).map((s) => s.workspaceId)).toEqual(["ws-a"]);
+  });
+
+  it("retains a new permission request in the same terminal after snoozing its predecessor", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+    const target = { panelId: "shell", sessionId: "ws-a:shell", kind: "question" };
+    app.payload = makePayload({ "ws-a": { alerts: [{ ...target, alertId: "first", message: "Which tests?" }] } });
+    await nextTick();
+    store.snooze(store.sessions[0].id);
+    app.payload = makePayload({
+      "ws-a": { alerts: [{ ...target, alertId: "next", message: "Bash: npm test", urgency: "urgent" }] },
+    });
+    await nextTick();
+    expect(store.sessions).toHaveLength(1);
+    expect(store.sessions[0].snoozedUntil).toBe(0);
+    expect(store.latestToast?.sourceAlertId).toBe("next");
+  });
+
+  it("keeps a watched shell completion out of the badge and reports a later failed run accurately", async () => {
+    const app = useAppStore();
+    const store = useNotificationStore();
+    app.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+    const target = { panelId: "shell", sessionId: "ws-a:shell", title: "Tests" };
+    const publish = async (alert: Record<string, unknown>) => {
+      const updated = makePayload({ "ws-a": { alerts: [{ ...target, ...alert }] } });
+      updated.appState.workspaces = [{ ...WORKSPACES[0], panels: [{ id: "shell", alertsForceOn: true }] }];
+      app.payload = updated;
+      await nextTick();
+    };
+    await publish({ alertId: "shell-result", detail: "osc133-finished", kind: "waiting" });
+    expect(store.latestToast?.title).toBe("Command finished");
+    expect(store.sessions.map(needsNotificationAttention)).toEqual([false]);
+    await publish({ alertId: "failed-result", detail: "exit:build", kind: "completed", exitCode: 1 });
+    expect(store.latestToast?.title).toBe("Command failed");
+    expect(store.sessions.map(needsNotificationReview)).toEqual([true]);
+  });
+
+  it("keeps passive completion quiet unless broad activity or the panel opts in", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload({});
+    useNotificationCapture();
+    vi.advanceTimersByTime(16_000);
+
+    appStore.payload = makePayload({
+      "ws-a": { alerts: [{ alertId: "quiet-done", panelId: "shell", sessionId: "ws-a:shell", kind: "completed" }] },
+    });
+    await nextTick();
+    expect(notifStore.latestToast).toBeNull();
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+
+    const broad = makePayload({
+      "ws-a": { alerts: [{ alertId: "broad-done", panelId: "shell", sessionId: "ws-a:shell", kind: "completed" }] },
+    });
+    broad.appState.settings = { notifications: { notifyOnActivity: true } };
+    appStore.payload = broad;
+    await nextTick();
+    expect(notifStore.latestToast?.sourceAlertId).toBe("broad-done");
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(1);
+
+    const panelOptIn = makePayload({
+      "ws-a": { alerts: [{ alertId: "panel-done", panelId: "shell", sessionId: "ws-a:shell", kind: "completed" }] },
+    });
+    panelOptIn.appState.workspaces[0].panels = [
+      ...panelOptIn.appState.workspaces[0].panels,
+      { id: "shell", title: "Shell", alertsForceOn: true },
+    ];
+    panelOptIn.appState.settings = { notifications: { notifyOnActivity: false } };
+    appStore.payload = panelOptIn;
+    await nextTick();
+    expect(notifStore.latestToast?.sourceAlertId).toBe("panel-done");
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(2);
+
+    const subagent = makePayload({
+      "ws-a": {
+        alerts: [{ alertId: "subagent-done", panelId: "shell", sessionId: "ws-a:shell", kind: "subagent_done" }],
+      },
+    });
+    subagent.appState.settings = { notifications: { notifyOnActivity: false, subagentCompletion: true } };
+    appStore.payload = subagent;
+    await nextTick();
+    expect(notifStore.latestToast?.sourceAlertId).toBe("subagent-done");
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(3);
+
+    const jira = makePayload({
+      "ws-a": {
+        alerts: [
+          {
+            alertId: "jira-query",
+            panelId: "jira-query",
+            sessionId: "ws-a:jira-query",
+            kind: "jira",
+            jiraIssueRef: { provider: "jira", connectionId: "jira-c", issueId: "42", issueKey: "ENG-42" },
+          },
+        ],
+      },
+    });
+    jira.appState.settings = { notifications: { notifyOnActivity: false, subagentCompletion: false } };
+    appStore.payload = jira;
+    await nextTick();
+    expect(notifStore.latestToast?.sourceAlertId).toBe("jira-query");
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(4);
+  });
+
+  it("silently restores an authoritative live question during startup grace", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload({});
+    useNotificationCapture();
+
+    appStore.payload = makePayload({
+      "ws-a": {
+        alerts: [
+          {
+            alertId: "live-question",
+            panelId: "shell",
+            sessionId: "ws-a:shell",
+            kind: "question",
+            message: "Choose a branch",
+          },
+        ],
+      },
+    });
+    await nextTick();
+
+    expect(notifStore.sessions).toHaveLength(1);
+    expect(notifStore.sessions[0].state).toBe("waiting");
+    expect(notifStore.latestToast).toBeNull();
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+  });
+
+  it("keeps a live terminal question separate from approval history on the same tab", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload({
+      "ws-a": { alerts: [{ alertId: "question", panelId: "shell", sessionId: "ws-a:shell", kind: "question" }] },
+    });
+    let approvalHandler: ((event: AnyApi) => void) | undefined;
+    useNotificationCapture({
+      onApprovalRecorded: (handler: (event: AnyApi) => void) => (approvalHandler = handler),
+    } as AnyApi);
+    await nextTick();
+    vi.advanceTimersByTime(16_000);
+
+    approvalHandler!({
+      requestId: "request-1",
+      workspaceId: "ws-a",
+      viewId: "ws-a:shell",
+      workspaceName: "Alpha",
+      panelTitle: "Shell",
+      profileId: "profile-a",
+      toolName: "Bash",
+      summary: "Bash: deploy",
+      detail: "deploy",
+      at: new Date().toISOString(),
+    });
+    await nextTick();
+
+    expect(notifStore.sessions).toHaveLength(2);
+    expect(notifStore.sessions.find((session) => session.category === "terminal")?.state).toBe("waiting");
+    expect(needsNotificationAttention(notifStore.sessions.find((session) => session.category === "terminal")!)).toBe(
+      true,
+    );
+    expect(notifStore.sessions.find((session) => session.category === "approval")?.id).toBe("ws-a:ws-a:shell#approval");
+
+    appStore.payload = makePayload({
+      "ws-a": { alerts: [{ alertId: "completion", panelId: "shell", sessionId: "ws-a:shell", kind: "completed" }] },
+    });
+    await nextTick();
+    expect(notifStore.sessions.find((session) => session.category === "terminal")?.state).toBe("finished");
+    expect(notifStore.sessions.some((session) => needsNotificationAttention(session))).toBe(false);
+  });
+
+  it("does not hydrate startup completions when restoring live requests", async () => {
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    appStore.payload = makePayload({});
+    useNotificationCapture();
+
+    appStore.payload = makePayload({
+      "ws-a": { alerts: [{ alertId: "old-completion", panelId: "shell", sessionId: "ws-a:shell", kind: "completed" }] },
+    });
+    await nextTick();
+
+    expect(notifStore.sessions).toHaveLength(0);
+    expect(notifStore.latestToast).toBeNull();
   });
 
   it("captures a bounded Jira issue ref into the profile-scoped notification without issue content", async () => {
@@ -251,6 +685,10 @@ describe("useNotificationCapture — question alerts", () => {
     await nextTick();
 
     expect(notifStore.sessions[0].events[0].title).toBe("Agent asks a question");
+    expect(vi.mocked(fireNotificationAlert).mock.calls[0].slice(0, 2)).toEqual([
+      "Answer a question",
+      "[A] Claude needs your permission\nFrom Claude Code in Alpha",
+    ]);
   });
 
   it("falls back to a workspace-scoped body when the alert carries no message", async () => {
@@ -298,6 +736,18 @@ describe("useNotificationCapture — question alerts", () => {
     expect(notifStore.liveAlertIds).toEqual(["alert-2"]);
   });
 
+  it("moves an answered permission to Activity before a turn result arrives", async () => {
+    captureQuestion("Bash: npm test");
+    const inbox = useNotificationInbox();
+    await nextTick();
+    expect(inbox.attentionSessions.value).toHaveLength(1);
+    useAppStore().payload = makePayload({});
+    await nextTick();
+    expect(inbox.pendingSessions.value).toHaveLength(0);
+    expect(inbox.activitySessions.value).toHaveLength(1);
+    expect(inbox.activitySessions.value[0].state).toBe("resolved");
+  });
+
   it("the toast carries the alert id it was built from", async () => {
     const notifStore = captureQuestion("Bash: chmod +x deploy.sh");
     await nextTick();
@@ -314,7 +764,14 @@ describe("useNotificationCapture — question alerts", () => {
     expect(notifStore.latestToast?.kind).toBe("question");
     // The toast needs the thread key so it can un-stick itself when resolved.
     expect(notifStore.latestToast?.viewId).toBe("ws-a:shell");
-    expect(vi.mocked(fireNotificationAlert).mock.calls[0][2]).toMatchObject({ kind: "question" });
+    expect(vi.mocked(fireNotificationAlert).mock.calls[0][2]).toMatchObject({
+      kind: "question",
+      sessionId: notifStore.sessions[0].id,
+    });
+    expect(vi.mocked(fireNotificationAlert).mock.calls[0].slice(0, 2)).toEqual([
+      "Permission needed: Bash",
+      "[A] Bash: chmod +x deploy.sh\nFrom Claude Code in Alpha",
+    ]);
   });
 });
 
