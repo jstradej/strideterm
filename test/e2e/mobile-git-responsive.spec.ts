@@ -231,6 +231,9 @@ test.describe("mobile Git Changes responsive renderer", () => {
           await expect(page.locator(".git-changes__mobile-list .gct")).toBeVisible();
           const editorBody = page.locator(".git-changes__mobile-diff .mdp__body");
           await expect(editorBody).toBeVisible();
+          const toolbar = page.locator(".git-changes__mobile-diff .mdp__toolbar");
+          await expect(toolbar.getByRole("button", { name: "Open file" })).toBeVisible();
+          await expect(toolbar.getByRole("button", { name: "⛶ Full screen" })).toBeVisible();
           const editorBox = await editorBody.boundingBox();
           expect(editorBox?.height, "split diff editor needs a usable vertical canvas").toBeGreaterThanOrEqual(100);
           expect(editorBox?.width, "split diff editor needs a usable horizontal canvas").toBeGreaterThanOrEqual(200);

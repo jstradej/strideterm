@@ -104,10 +104,12 @@
             ref="fullscreenButtonRef"
             type="button"
             class="mdp__btn mdp__btn--popout"
+            :class="{ 'mdp__fullscreen--compact': allowOpenFile }"
+            aria-label="⛶ Full screen"
             :title="`Show this diff full screen: ${popoutTitle}`"
             @click="openFullscreen"
           >
-            ⛶ Full screen
+            ⛶ <span>Full screen</span>
           </button>
         </div>
       </div>
@@ -1148,6 +1150,15 @@ defineExpose({ goToChange });
 
   .mdp__btn--popout {
     margin-left: 4px;
+  }
+
+  /* Keep the toolbar on one line beside a landscape phone's file list. */
+  .mdp__fullscreen--compact {
+    min-width: 28px;
+  }
+
+  .mdp__fullscreen--compact span {
+    display: none;
   }
 }
 
