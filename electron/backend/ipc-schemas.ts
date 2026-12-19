@@ -3389,6 +3389,16 @@ export const wsDockerShellResizeSchema = z.object({
 });
 export type WsDockerShellResize = z.infer<typeof wsDockerShellResizeSchema>;
 
+export const fileSearchSchema = z.object({
+  rootPath: z.string().min(1),
+  session: z.string().min(1).max(80),
+  action: z.enum(["start", "next", "cancel"]),
+  offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  query: z.string().max(512).default(""),
+  recent: z.array(z.string().max(4096)).max(20).default([]),
+});
+export type FileSearch = z.input<typeof fileSearchSchema>;
+
 export const fileListSchema = z.object({
   rootPath: z.string().min(1),
   relativePath: z.string(),

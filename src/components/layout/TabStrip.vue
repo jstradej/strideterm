@@ -27,6 +27,9 @@
       :draggable="!compact && (tab.persistent || tab.jiraSavedView)"
       @click="activateTab(tab.id)"
       @dblclick="!compact && (tab.persistent || tab.jiraSavedView) && $emit('edit-tab', tab.id)"
+      @dragenter="onFileHover($event, tab)"
+      @dragleave="leaveFileHover"
+      @drop="cancelFileHover"
       @dragstart="!compact && onTabDragstart($event, tab)"
       @contextmenu.prevent="
         !compact &&
@@ -133,7 +136,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, nextTick, watch } from "vue";
+import { PATHS_MIME } from "../../lib/terminal-path-drop.js";
+import { computed, ref, nextTick, watch, onBeforeUnmount } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import { useTerminalStore } from "../../stores/terminal.js";
 import { useNotificationStore } from "../../stores/notifications.js";
@@ -514,6 +518,25 @@ function onMenuClick(event: MouseEvent, viewId: string): void {
   const rect = btn.getBoundingClientRect();
   emit("menu-tab", { x: rect.left, y: rect.bottom + 4, viewId, anchor: btn as HTMLElement });
 }
+
+// Hover opens a terminal, but only a drop in its actual input area inserts paths.
+let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+function cancelFileHover() {
+  clearTimeout(hoverTimer);
+  hoverTimer = undefined;
+}
+function leaveFileHover(event: DragEvent) {
+  if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return;
+  cancelFileHover();
+}
+function onFileHover(event: DragEvent, tab: (typeof tabModels.value)[number]) {
+  if (hoverTimer || tab.active || !tab.sessionId || !event.dataTransfer?.types.includes(PATHS_MIME)) return;
+  hoverTimer = setTimeout(() => {
+    cancelFileHover();
+    if (tabModels.value.some((item) => item.id === tab.id && !item.active)) activateTab(tab.id);
+  }, 350);
+}
+onBeforeUnmount(cancelFileHover);
 
 function onTabDragstart(event: DragEvent, tab: (typeof tabModels.value)[number]): void {
   if (tab.jiraSavedView) {

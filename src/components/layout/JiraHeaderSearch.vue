@@ -6,7 +6,20 @@
     :class="{ 'jira-header-search--mobile': isMobile, 'jira-header-search--standalone': githubPane }"
   >
     <button
-      v-if="isMobile"
+      v-if="unified"
+      ref="chipRef"
+      type="button"
+      class="jira-header-search__trigger"
+      :class="{ 'workspace-chip': isMobile }"
+      aria-label="Search files and issues"
+      title="Search files and issues (press Ctrl twice)"
+      aria-haspopup="dialog"
+      @click="quickOpen?.()"
+    >
+      <Search :size="14" aria-hidden="true" /> <span v-if="!isMobile">Search files and issues…</span>
+    </button>
+    <button
+      v-else-if="isMobile"
       ref="chipRef"
       type="button"
       class="workspace-chip workspace-chip--btn jira-header-search__chip"
@@ -19,7 +32,7 @@
       <strong>{{ providerLabel }}</strong>
       <span class="disclosure-chevron disclosure-chevron--down jira-header-search__caret" aria-hidden="true" />
     </button>
-    <div v-if="!isMobile && !githubPane" class="jira-header-search__field">
+    <div v-if="!unified && !isMobile && !githubPane" class="jira-header-search__field">
       <input
         ref="inputRef"
         v-model="text"
@@ -55,19 +68,53 @@
       {{ badge.text }}
     </button>
     <Teleport to="body" :disabled="githubPane">
+      <div v-if="unified && open" class="jira-header-search__backdrop" />
       <div
         v-if="open"
         ref="listRef"
         class="jira-header-search__panel"
         :class="{
+          'jira-header-search__panel--unified': unified,
           'jira-header-search__panel--tall': issueCreation || selectedGitHubIssue || issueProvider === 'gitlab',
           'jira-header-search__panel--list': !issueCreation && !selectedGitHubIssue && issueProvider !== 'gitlab',
         }"
         :style="panelStyle"
-        :role="githubPane ? 'region' : isMobile || issueProvider !== 'jira' ? 'dialog' : 'listbox'"
+        :role="githubPane ? 'region' : unified || isMobile || issueProvider !== 'jira' ? 'dialog' : 'listbox'"
         :aria-label="isMobile ? providerLabel : showMine ? listTitle : `${providerLabel} search results`"
         @keydown.esc.stop="dismissSearch"
       >
+        <template v-if="unified && !issueCreation && !selectedGitHubIssue">
+          <SearchSources
+            ref="searchSources"
+            :active="issueProvider"
+            :issues="issueSourceOptions"
+            :disabled="gitlabIssuePane?.busy || savingIssueState"
+            @choose="chooseSource"
+          />
+          <div class="jira-header-search__query">
+            <Search :size="17" aria-hidden="true" />
+            <input
+              ref="inputRef"
+              v-model="text"
+              type="search"
+              :placeholder="`${searchLabel}…`"
+              :aria-label="searchLabel"
+              :readonly="savingIssueState || gitlabIssuePane?.busy"
+              autocomplete="off"
+              spellcheck="false"
+              @input="onInput"
+              @keydown="onKeydown"
+            />
+            <button
+              type="button"
+              aria-label="Close search"
+              :disabled="savingIssueState || gitlabIssuePane?.busy"
+              @click="dismissSearch"
+            >
+              <X :size="16" />
+            </button>
+          </div>
+        </template>
         <p v-if="githubPane && !githubConnections.length" class="jira-header-search__status">
           Enable a GitHub connection to search issues.
         </p>
@@ -101,7 +148,7 @@
               @keydown="onKeydown"
             />
             <CustomSelect
-              v-if="!githubPane && issueSourceOptions.length > 1"
+              v-if="!unified && !githubPane && issueSourceOptions.length > 1"
               :model-value="issueProvider"
               aria-label="Issue source"
               :options="issueSourceOptions"
@@ -151,7 +198,7 @@
                 New issue
               </button>
               <button
-                v-if="!githubPane && !isMobile"
+                v-if="!unified && !githubPane && !isMobile"
                 type="button"
                 class="button button--ghost jira-header-search__close"
                 aria-label="Close search"
@@ -342,8 +389,9 @@
             </div>
           </details>
         </div>
-        <div v-if="isMobile" class="jira-header-search__tools">
+        <div v-if="isMobile && (!unified || issueProvider === 'jira')" class="jira-header-search__tools">
           <input
+            v-if="!unified"
             ref="inputRef"
             v-model="text"
             :disabled="Boolean(issueCreation)"
@@ -1584,7 +1632,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { Search, X } from "@lucide/vue";
+import SearchSources from "../common/SearchSources.vue";
+import { issueSearchKey, quickOpenKey, type IssueSearch } from "../../app/quick-open.js";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type { GitHubIssueSearchRequest } from "../../../electron/backend/ipc-schemas.js";
 
 import {
@@ -1719,6 +1770,43 @@ const issueSourceOptions = computed(() => {
   if (giteaConnections.value.length && store.getApi()?.giteaRequest) sources.push("gitea");
   return sources.map((value) => ({ value, label: ISSUE_PROVIDER_LABELS[value] }));
 });
+const bridge = githubPane ? null : inject(issueSearchKey, null);
+const quickOpen = inject(quickOpenKey, null);
+const unified = computed(() =>
+  Boolean(bridge && quickOpen && store.activeWorkspace?.cwd && store.activeWorkspace.kind !== "docker"),
+);
+const issueSearch: IssueSearch = {
+  get sources() {
+    return issueSourceOptions.value;
+  },
+  open(source = issueProvider.value) {
+    if (!issueSourceOptions.value.some((option) => option.value === source) || gitlabIssuePane.value?.busy) return;
+    if (!issueCreation.value && !selectedGitHubIssue.value) {
+      if (source !== issueProvider.value) text.value = "";
+      selectIssueSource(source);
+    }
+    openPanel();
+    if (issueProvider.value === "jira") {
+      nudgeJiraPolling(store.getApi());
+      refreshMineInBackground(() => myIssues.refreshIfOld());
+    }
+    void nextTick(() => {
+      inputRef.value?.focus();
+      inputRef.value?.select();
+    });
+  },
+  leave() {
+    if (!open.value) return true;
+    if (savingIssueState.value || issueCreation.value || selectedGitHubIssue.value || gitlabIssuePane.value?.busy)
+      return false;
+    closeSearchFromButton();
+    return true;
+  },
+};
+function chooseSource(source: string) {
+  if (source === "files") quickOpen?.();
+  else issueSearch.open(source);
+}
 const gitlabIssuePane = ref<InstanceType<typeof GitLabIssuesPane>>();
 function selectIssueSource(value: string | number) {
   if (gitlabIssuePane.value?.busy) return;
@@ -2708,6 +2796,10 @@ function failureText(failures: Array<{ label: string; cause: unknown }>): string
 
 function positionPanel(): void {
   if (githubPane) return;
+  if (unified.value) {
+    panelStyle.value = {};
+    return;
+  }
   const rect = (isMobile.value ? chipRef.value : inputRef.value)?.getBoundingClientRect();
   if (!rect) return;
   if (isMobile.value) {
@@ -2757,6 +2849,7 @@ function refreshMineInBackground(load: () => Promise<unknown>): void {
 
 function toggleList(category: JiraMyIssueCategory): void {
   if (gitlabIssuePane.value?.busy) return;
+  if (unified.value && issueProvider.value !== "jira") text.value = "";
   issueProvider.value = "jira";
   if (open.value && listMode.value === category) {
     closePanel();
@@ -2873,7 +2966,12 @@ function onInput(): void {
       githubTitleScanned.value = undefined;
       results.value = [];
       error.value = "";
-      if (value || isMobile.value || (issueProvider.value === "github" && canSearchGitHubWithoutText.value))
+      if (
+        value ||
+        unified.value ||
+        isMobile.value ||
+        (issueProvider.value === "github" && canSearchGitHubWithoutText.value)
+      )
         activeIndex.value = -1;
       else closePanel();
     }
@@ -4186,12 +4284,14 @@ function dismissSearch(): void {
   generation++;
   busy.value = false;
   issueCreation.value = null;
-  if (isMobile.value) chipRef.value?.focus();
+  if (unified.value || isMobile.value) chipRef.value?.focus();
   else inputRef.value?.focus();
   closePanel();
 }
 
+const searchSources = ref<InstanceType<typeof SearchSources> | null>(null);
 function onKeydown(event: KeyboardEvent): void {
+  if (searchSources.value?.cycle(event)) return;
   if (issueCreation.value && event.key !== "Escape") return;
   const footer =
     issueProvider.value === "jira" && (showMine.value || (searchedText.value && !isIssueKey(searchedText.value)))
@@ -4260,6 +4360,9 @@ watch(
   [profileId, () => issueSourceOptions.value.map((option) => option.value).join(",")],
   () => {
     if (githubPane) return;
+    if (issueSourceOptions.value.some((option) => option.value === issueProvider.value) && open.value && unified.value)
+      return;
+    if (unified.value) text.value = "";
     const saved = window.localStorage.getItem(sourcePreference());
     issueProvider.value =
       issueSourceOptions.value.find((option) => option.value === saved)?.value ||
@@ -4331,6 +4434,7 @@ watch(
     ];
     const changed = sources.filter((_, index) => now[index] !== before[index]);
     if (githubPane) rlog("debug", "[github-issues] search inputs changed", { changed });
+    searchPending.value = false;
     generation++;
     githubSearchRead?.abort();
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -4385,7 +4489,16 @@ const GITHUB_PANE_APPLY_ON_CHANGE = new Set([
 // The search the tab opens with; an issue handed over from quick search waits for it, as a new search drops a
 // detail that is still loading.
 let enterSearch: Promise<void> = Promise.resolve();
+if (bridge)
+  watch([profileId, () => store.activeWorkspace?.id, () => store.activeWorkspace?.cwd], () => {
+    text.value = "";
+    searchedText.value = "";
+    results.value = [];
+    error.value = "";
+    if (open.value) closeSearchFromButton();
+  });
 onMounted(() => {
+  if (bridge) bridge.value = issueSearch;
   if (githubPane) enterSearch = loadGitHubIssuesOnEnter();
 });
 // The connection can arrive after the tab opened.
@@ -4405,6 +4518,7 @@ const clockTimer = setInterval(() => {
   clock.value = Date.now();
 }, 60_000);
 onBeforeUnmount(() => {
+  if (bridge?.value === issueSearch) bridge.value = null;
   moreObserver?.disconnect();
   githubSearchRead?.abort();
   cancelGitHubIssueRead();
@@ -5559,5 +5673,81 @@ onBeforeUnmount(() => {
 }
 .jira-header-search__more {
   color: var(--muted);
+}
+.jira-header-search__trigger,
+.jira-header-search__query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jira-header-search__trigger {
+  min-width: 0;
+  flex: 1;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(var(--tint), 0.14);
+  border-radius: 999px;
+  background: rgba(var(--tint), 0.07);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.jira-header-search__trigger span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jira-header-search__backdrop {
+  position: fixed;
+  inset: 0;
+  background: #080b124d;
+  z-index: 999;
+}
+.jira-header-search__panel--unified {
+  top: 10vh;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(660px, 94vw);
+  max-height: calc(82dvh - var(--strideterm-keyboard-bottom, 0px));
+  padding: 0;
+  border-radius: 12px;
+  overflow-y: auto;
+  background: var(--panel-elevated, var(--bg));
+  border-color: var(--border);
+}
+.jira-header-search__query {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.jira-header-search__query input {
+  min-width: 0;
+  flex: 1;
+  font-size: 16px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+.jira-header-search__query input:focus {
+  outline-color: var(--accent);
+}
+.jira-header-search__panel--unified .jira-header-search__counters {
+  flex-wrap: wrap;
+}
+.jira-header-search__panel--unified .jira-header-search__results {
+  min-height: 44px;
+}
+.jira-header-search__panel--unified .jira-header-search__sources:empty {
+  display: none;
+}
+.jira-header-search__query button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  width: 36px;
+  height: 36px;
 }
 </style>

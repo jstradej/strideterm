@@ -1,4 +1,6 @@
 /// <reference types="node" />
+import { searchFiles } from "./file-search.js";
+import type { FileSearch } from "./ipc-schemas.js";
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -541,6 +543,11 @@ function guessMimeType(ext: string): string {
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
+
+export async function searchWorkspaceFiles(owner: string, request: FileSearch) {
+  const root = safePath(request.rootPath, "");
+  return searchFiles(owner, root, request, (folder) => assertRealPathInside(root, folder));
+}
 
 export async function listDirectory(
   rootPath: string,

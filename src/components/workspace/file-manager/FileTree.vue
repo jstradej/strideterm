@@ -1,5 +1,5 @@
 <template>
-  <div class="file-tree" role="tree" aria-label="Workspace files">
+  <div ref="tree" class="file-tree" role="tree" aria-label="Workspace files">
     <div class="file-tree__root">
       <span class="file-tree__root-icon">▣</span>
       <strong>{{ rootName }}</strong>
@@ -21,7 +21,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch, ref, nextTick } from "vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import FileTreeNode from "./FileTreeNode.vue";
 import { normalizeTreeFilter, visibleTreeChildren } from "./tree-filter.js";
@@ -32,6 +32,20 @@ defineEmits<{
   (event: "navigate-directory", entry: { name: string; relativePath: string; kind: string }): void;
 }>();
 const store = useFileManagerStore();
+const tree = ref<HTMLElement>();
+watch(
+  [() => store.selectedEntry, () => props.editorLayout],
+  async ([entry, editor]) => {
+    if (!editor || entry?.kind !== "file") return;
+    await store.revealTreeFile(entry);
+    await nextTick();
+    if (store.selectedEntry === entry)
+      tree.value
+        ?.querySelector<HTMLElement>('[aria-selected="true"]')
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  },
+  { immediate: true },
+);
 const rootName = computed(() => store.rootPath.split(/[/\\]/).filter(Boolean).at(-1) || "Workspace");
 
 const rootChildren = computed(() => {

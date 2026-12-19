@@ -7783,6 +7783,17 @@ describe("a mobile session's activity is audited (metadata only)", () => {
           body: JSON.stringify(body),
         });
 
+      const search = { rootPath: dir, session: "test", query: "a.txt", action: "start" };
+      let response = await post("/api/file/search", search);
+      expect(response.status).toBe(200);
+      let result = (await response.json()) as { done: boolean };
+      while (!result.done) {
+        response = await post("/api/file/search", { ...search, action: "next" });
+        result = (await response.json()) as { done: boolean };
+      }
+      expect(result).toMatchObject({ matches: [{ path: "a.txt" }] });
+      expect((await post("/api/file/search", { ...search, action: "cancel" })).status).toBe(200);
+      expect((await post("/api/file/search", { ...search, rootPath: path.dirname(dir) })).status).toBe(403);
       expect((await post("/api/file/list", { rootPath: dir, relativePath: "" })).status).toBe(200);
       expect((await post("/api/file/read", { rootPath: dir, relativePath: "a.txt" })).status).toBe(200);
       expect((await post("/api/file/read", { rootPath: dir, relativePath: "missing.txt" })).status).not.toBe(200);

@@ -294,6 +294,43 @@
           ><span>Open in Terminal</span>
         </button>
         <button
+          v-if="
+            fileContextMenu.entry.kind === 'directory' &&
+            store.layoutMode === 'commander' &&
+            !commanderRef?.remoteActive
+          "
+          type="button"
+          class="context-menu__item"
+          title="Start the last used agent in this folder"
+          @click="onCtxOpenAgent"
+        >
+          <span class="context-menu__icon" aria-hidden="true"><Bot :size="15" /></span><span>Open Agent Here</span>
+        </button>
+        <details
+          v-if="
+            fileContextMenu.entry.kind === 'directory' &&
+            store.layoutMode !== 'commander' &&
+            folderAgentTemplates.length &&
+            !appStore.isRemoteTransport
+          "
+          @toggle="repositionAgentMenu"
+        >
+          <summary class="context-menu__item">
+            <span class="context-menu__icon" aria-hidden="true"><Bot :size="15" /></span>Open Agent Here…
+          </summary>
+          <button
+            v-for="agent in folderAgentTemplates"
+            :key="agent.command"
+            type="button"
+            class="context-menu__item"
+            :title="`Open ${agent.title} in this folder`"
+            @click="onCtxOpenAgentTemplate(agent)"
+          >
+            <span class="context-menu__icon" aria-hidden="true"><Bot :size="15" /></span>
+            <span>{{ agent.title || agent.command }}</span>
+          </button>
+        </details>
+        <button
           v-if="!appStore.isRemoteTransport"
           type="button"
           class="context-menu__item"
@@ -568,6 +605,7 @@ import {
   ExternalLink,
   FileDiff as FileDiffIcon,
   FilePlus,
+  Bot,
   FolderOpen,
   FolderPlus,
   Link,
@@ -585,6 +623,7 @@ import { ref, watch, onMounted, onBeforeUnmount, nextTick, provide, computed, in
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
 import { useAppStore } from "../../stores/app.js";
+import { agentTemplatesForPlatform, type TabTemplate } from "../../app/tab-templates.js";
 import { useFileManagerStore } from "../../stores/file-manager.js";
 import { rlog } from "../../lib/renderer-log.js";
 import { canSaveHostFiles, readHostFile, saveBlobAsDownload } from "../../lib/attachment-download.js";
@@ -606,6 +645,9 @@ import { isTextEntryTarget } from "../../lib/text-entry.js";
 const props = withDefaults(defineProps<{ workspaceId: string; showHeader?: boolean }>(), { showHeader: false });
 
 const appStore = useAppStore();
+const folderAgentTemplates = computed(() =>
+  agentTemplatesForPlatform(appStore.payload?.appState?.tabTemplates, appStore.payload?.meta?.platform || ""),
+);
 const store = useFileManagerStore();
 const paneRoot = ref<HTMLElement | null>(null);
 const commanderRef = ref<InstanceType<typeof FileCommander> | null>(null);
@@ -660,12 +702,9 @@ watch(
     if (isNarrow.value) mobilePane.value = layout === "editor" ? (store.activeTabPath ? "editor" : "tree") : "list";
   },
 );
-watch(
-  () => store.activeTabPath,
-  (path) => {
-    if (isNarrow.value && store.layoutMode === "editor" && path) mobilePane.value = "editor";
-  },
-);
+watch([() => store.activeTabPath, () => store.selectedEntry], ([path, entry]) => {
+  if (isNarrow.value && store.layoutMode === "editor" && path && entry?.kind === "file") mobilePane.value = "editor";
+});
 watch(
   () => store.selectedEntry?.relativePath,
   (path) => {
@@ -892,6 +931,10 @@ provide("fm-create-file", onCreateFile);
 provide("fm-create-dir", onCreateDir);
 provide("fm-toast", showToast);
 
+function repositionAgentMenu() {
+  if (fileContextMenu.value) fileContextMenu.value = { ...fileContextMenu.value };
+}
+
 // Viewport-clamp the context menu
 watch(
   fileContextMenu,
@@ -907,7 +950,7 @@ watch(
       changed = true;
     }
     if (rect.bottom > window.innerHeight) {
-      y = window.innerHeight - rect.height - 4;
+      y = Math.max(4, window.innerHeight - rect.height - 4);
       changed = true;
     }
     if (changed) fileContextMenu.value = { ...menu, x, y };
@@ -994,6 +1037,34 @@ async function onCtxOpenTerminal() {
     const message = (err as Error)?.message || String(err);
     rlog("warn", "file-manager: opening a terminal failed", { err: message });
     await store.notifyOpError("Could not open a terminal", message);
+  }
+}
+
+async function onCtxOpenAgent() {
+  const entry = fileContextMenu.value?.entry;
+  dismissMenu();
+  if (!entry || entry.kind !== "directory") return;
+  try {
+    await commanderRef.value?.openAgentAt(absolutePathFor(entry));
+  } catch (err) {
+    const message = (err as Error)?.message || String(err);
+    rlog("warn", "file-manager: opening an agent failed", { err: message });
+    await store.notifyOpError("Could not open an agent", message);
+  }
+}
+
+async function onCtxOpenAgentTemplate(agent: TabTemplate) {
+  const entry = fileContextMenu.value?.entry;
+  dismissMenu();
+  if (!entry || entry.kind !== "directory") return;
+  try {
+    await appStore.quickAddTemplateTab(agent.command || "", agent.title || "Agent", absolutePathFor(entry), {
+      workspaceId: ownerWorkspaceId?.value || appStore.myActiveWorkspaceId,
+    });
+  } catch (err) {
+    const message = (err as Error)?.message || String(err);
+    rlog("warn", "file-manager: opening an agent failed", { err: message });
+    await store.notifyOpError("Could not open an agent", message);
   }
 }
 
@@ -1857,6 +1928,10 @@ onBeforeUnmount(() => {
   font-size: 11px;
 }
 
+.context-menu {
+  max-height: calc(100dvh - 8px);
+  overflow-y: auto;
+}
 .context-menu__item--danger .fm-menu__shortcut {
   color: inherit;
   opacity: 0.7;

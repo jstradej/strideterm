@@ -47,6 +47,8 @@ const monacoHarness = vi.hoisted(() => {
         return disposable;
       }),
       getModel: () => null,
+      getPosition: vi.fn(() => ({ lineNumber: 23, column: 1 })),
+      hasTextFocus: () => false,
       revealLine: vi.fn(),
       revealLineInCenter: vi.fn(),
       setPosition: vi.fn(),
@@ -58,7 +60,7 @@ const monacoHarness = vi.hoisted(() => {
   const editor = {
     setModel,
     getModel: () => model,
-    getLineChanges: vi.fn(() => []),
+    getLineChanges: vi.fn((): { modifiedStartLineNumber: number }[] => []),
     revealFirstDiff,
     onDidUpdateDiff: vi.fn((callback: () => void) => {
       diffUpdated = callback;
@@ -183,6 +185,26 @@ describe("MonacoDiffPanel first change reveal", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     delete (window as any).strideterm;
     vi.unstubAllGlobals();
+  });
+
+  it("opens the line selected in the modified editor and disables deleted files", async () => {
+    const wrapper = mount(MonacoDiffPanel, {
+      props: { allowOpenFile: true, payload: { leftContent: "old", rightContent: "new" } },
+    });
+    await flushPromises();
+    const button = wrapper.get('button[title^="Open the selected line"]');
+    await button.trigger("click");
+    expect(wrapper.emitted("open-file")).toEqual([[23]]);
+    monacoHarness.editor.getLineChanges.mockReturnValueOnce([{ modifiedStartLineNumber: 12 }]);
+    monacoHarness.getDiffUpdated()?.();
+    const modified = monacoHarness.editor.getModifiedEditor();
+    expect(modified.setPosition).toHaveBeenCalledWith({ lineNumber: 12, column: 1 });
+    modified.getPosition.mockReturnValueOnce({ lineNumber: 1, column: 1 });
+    await button.trigger("click");
+    expect(wrapper.emitted("open-file")).toEqual([[23], [1]]);
+    await wrapper.setProps({ payload: { rightMissing: true, leftContent: "old" } } as never);
+    expect(button.attributes("disabled")).toBeDefined();
+    wrapper.unmount();
   });
 
   it.each([false, true])("reveals the first change after diff calculation (inline: %s)", async (initialInline) => {

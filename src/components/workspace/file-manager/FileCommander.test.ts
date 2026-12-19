@@ -1145,6 +1145,19 @@ describe("FileCommander", () => {
       expect(w.find(".fcl__item").exists()).toBe(false);
     });
 
+    it("starts the selected agent in an explicitly supplied folder", async () => {
+      const { w } = await setup();
+      const open = stubOpen();
+      const vm = w.vm as unknown as { openAgentAt: (folder: string) => Promise<void> };
+      await vm.openAgentAt("/repo/nested folder");
+      await flushPromises();
+      expect(open).toHaveBeenLastCalledWith(
+        "ws1",
+        HOST,
+        expect.objectContaining({ command: "claude", cwd: "/repo/nested folder" }),
+      );
+    });
+
     it("lists only agent templates for the runtime platform", async () => {
       useAppStore().payload = {
         workspace: { workspace: { id: "ws1", kind: "terminal", panels: [filesPanel] }, sessions: [] },
@@ -1402,6 +1415,61 @@ describe("FileCommander", () => {
 
   describe("compare", () => {
     const readApi = { fileRead: async (p: AnyObj) => ({ content: `body of ${p.relativePath}` }) };
+
+    it("chooses a sibling worktree in the same profile and compares the same path under each root", async () => {
+      const current = `/repo-${seq + 1}`;
+      const sibling = "/worktrees/topic";
+      const owner = { id: "ws1", cwd: current, name: "Main", profileId: "default", panels: [] };
+      const app = useAppStore();
+      app.payload = {
+        workspace: { workspace: owner, sessions: [] },
+        appState: {
+          workspaces: [
+            owner,
+            { id: "ws2", cwd: sibling, profileId: "default" },
+            { id: "ws3", cwd: "/worktrees/private", profileId: "other" },
+            { id: "ws4", cwd: "/unrelated", profileId: "default" },
+          ],
+        },
+      } as never;
+      vi.spyOn(app, "getGitSnapshot").mockReturnValue({
+        siblingWorktrees: [
+          { path: current, branch: "main", isCurrent: true },
+          { path: sibling, branch: "topic" },
+          { path: "/worktrees/private", branch: "private" },
+          { path: "/worktrees/unregistered", branch: "unregistered" },
+        ],
+      });
+      const fileRead = vi.fn(async (p: AnyObj) => ({ content: p.rootPath }));
+      const { w, store } = await setup({ api: { fileRead } });
+      const dialog = w.get<HTMLDialogElement>('dialog[aria-label="Compare with worktree"]');
+      dialog.element.showModal = () => {
+        dialog.element.open = true;
+      };
+      dialog.element.close = () => {
+        dialog.element.open = false;
+      };
+      await press(w, "ArrowDown");
+      await press(w, "Enter");
+      await press(w, "End");
+      await w.get('button[aria-label="Compare with worktree"]').trigger("click");
+      expect(dialog.element.open).toBe(true);
+      expect(dialog.findAll("option").map((option) => option.text())).toEqual([
+        "Choose a worktree",
+        `topic (${sibling})`,
+      ]);
+      await dialog.get("select").setValue(sibling);
+      await dialog.get("form").trigger("submit");
+      await flushPromises();
+      expect(dialog.element.open).toBe(false);
+      expect(fileRead.mock.calls.map(([request]) => request)).toEqual([
+        { rootPath: current, relativePath: "src/main.ts" },
+        { rootPath: sibling, relativePath: "src/main.ts" },
+      ]);
+      expect(w.find(".fcq__title-text").text()).toBe("Compare: Main/src/main.ts ↔ topic/src/main.ts");
+      expect(w.find(".diff-stub").text()).toBe(`${current}|${sibling}`);
+      expect(store.rootPath).toBe(current);
+    });
 
     it("diffs the two marked files in the inactive panel slot and Escape closes it", async () => {
       const { w, store } = await setup({ api: readApi });

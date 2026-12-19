@@ -71,6 +71,16 @@
       >
         <ArrowLeftRight :size="13" aria-hidden="true" />
       </button>
+      <button
+        v-if="sourceKind !== 'ssh' && canCompareWorktree"
+        type="button"
+        class="fcp__drive-btn"
+        title="Compare the cursor file with the same path in another worktree"
+        aria-label="Compare with worktree"
+        @click="$emit('compare-worktree')"
+      >
+        <GitFork :size="13" aria-hidden="true" />
+      </button>
     </div>
     <input
       v-if="pathEditing"
@@ -196,7 +206,7 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowLeftRight, ArrowUpToLine, Bot, Terminal } from "@lucide/vue";
+import { ArrowLeftRight, ArrowUpToLine, Bot, GitFork, Terminal } from "@lucide/vue";
 import { macKeyboard, fileShortcut } from "./file-shortcuts.js";
 import CommanderSourcePicker from "./CommanderSourcePicker.vue";
 import { COMMANDER_REMOTE_DRAG, type CommanderSourceKind, type CommanderSshTarget } from "./commander-source.js";
@@ -239,6 +249,7 @@ const props = defineProps<{
   error: string;
   search?: string;
   shells?: LaunchItem[];
+  canCompareWorktree?: boolean;
   shellKey?: string;
   agents?: LaunchItem[];
   agentKey?: string;
@@ -264,6 +275,7 @@ const emit = defineEmits<{
   (e: "go-up"): void;
   (e: "path-entered", text: string | null): void;
   (e: "compare"): void;
+  (e: "compare-worktree"): void;
 }>();
 
 const store = useFileManagerStore();

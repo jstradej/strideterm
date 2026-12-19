@@ -10,6 +10,7 @@
           :title="tab.cwd || tab.title"
           @mousedown.middle.prevent
           @auxclick.middle.prevent="$emit('close', tab.id)"
+          @dragenter.prevent="onTabDragEnter($event, tab.id)"
         >
           <button
             type="button"
@@ -51,9 +52,18 @@
 <script setup lang="ts">
 import { fileShortcut } from "./file-shortcuts.js";
 import TerminalPane from "../TerminalPane.vue";
+import { PATHS_MIME } from "../../../lib/terminal-path-drop.js";
 
 defineProps<{ sessionId: string; tabs: { id: string; title: string; cwd?: string }[]; selectedId: string }>();
-defineEmits<{ (e: "select", id: string): void; (e: "close", id: string): void; (e: "move-to-tab"): void }>();
+const emit = defineEmits<{
+  (e: "select", id: string): void;
+  (e: "close", id: string): void;
+  (e: "move-to-tab"): void;
+}>();
+
+function onTabDragEnter(event: DragEvent, id: string) {
+  if (event.dataTransfer?.types.includes(PATHS_MIME)) emit("select", id);
+}
 </script>
 
 <style scoped>

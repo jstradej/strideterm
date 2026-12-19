@@ -289,6 +289,32 @@
         </footer>
       </form>
     </dialog>
+    <dialog
+      ref="worktreeDialog"
+      class="fc__mark-dialog"
+      aria-label="Compare with worktree"
+      @cancel.prevent="closeWorktreeChooser"
+      @keydown.stop
+      @mousedown.stop
+    >
+      <form @submit.prevent="compareWorktree">
+        <h3>Compare with worktree</h3>
+        <p>{{ worktreeSource?.relativePath }}</p>
+        <label>
+          Worktree
+          <select v-model="worktreeTargetPath" required>
+            <option disabled value="">Choose a worktree</option>
+            <option v-for="target in worktreeTargets" :key="target.path" :value="target.path">
+              {{ target.label }} ({{ target.path }})
+            </option>
+          </select>
+        </label>
+        <footer>
+          <button type="button" class="button button--ghost" @click="closeWorktreeChooser">Cancel</button>
+          <button type="submit" class="button" :disabled="!worktreeTargetPath">Compare</button>
+        </footer>
+      </form>
+    </dialog>
   </div>
 </template>
 
@@ -311,7 +337,7 @@ import { useNotificationStore } from "../../../stores/notifications.js";
 import { findHostedPanels } from "../../../app/selectors.js";
 import { filesOwnerWorkspaceIdKey } from "../../../types/keys.js";
 import { agentTemplatesForPlatform, shellTemplatesForPlatform, type TabTemplate } from "../../../app/tab-templates.js";
-import type { WorkspaceState } from "../../../../electron/shared/types/state.js";
+import type { GitSnapshot, WorkspaceState } from "../../../../electron/shared/types/state.js";
 import { rlog } from "../../../lib/renderer-log.js";
 import FileCommanderConflicts from "./FileCommanderConflicts.vue";
 import FileCommanderProgress from "./FileCommanderProgress.vue";
@@ -484,6 +510,9 @@ const quickView = ref<QuickViewState>({ status: "none", name: "" });
 const compareOpen = ref(false);
 const compareView = ref<CompareViewState>({ status: "loading", title: "" });
 let compareToken = 0;
+const worktreeDialog = ref<HTMLDialogElement | null>(null);
+const worktreeSource = ref<ComparisonFile | null>(null);
+const worktreeTargetPath = ref("");
 const searchText = ref("");
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 const editorOpen = ref(false);
@@ -525,6 +554,27 @@ const ownerWorkspace = computed<WorkspaceState | null>(() => {
   return container?.workspace ?? container?.project ?? null;
 });
 const ownerIsActive = computed(() => !injectedOwnerId?.value || injectedOwnerId.value === appStore.myActiveWorkspaceId);
+const worktreeTargets = computed(() => {
+  const workspace = ownerWorkspace.value;
+  if (!workspace?.cwd) return [];
+  const normalize = (path: string) => {
+    const key = path.replace(/\\/g, "/").replace(/\/+$/, "");
+    return platform.value === "win32" ? key.toLowerCase() : key;
+  };
+  const snapshot = appStore.getGitSnapshot(workspace.id, workspace.cwd) as GitSnapshot | null;
+  if (snapshot?.worktreePath && normalize(snapshot.worktreePath) !== normalize(workspace.cwd)) return [];
+  const workspaces = new Map(
+    (appStore.filteredWorkspaces as WorkspaceState[])
+      .filter((candidate) => candidate.cwd && (candidate.profileId || "default") === (workspace.profileId || "default"))
+      .map((candidate) => [normalize(candidate.cwd), candidate]),
+  );
+  return (snapshot?.siblingWorktrees ?? []).flatMap((worktree) => {
+    const target = workspaces.get(normalize(worktree.path));
+    if (!target || worktree.isCurrent || worktree.bare || normalize(worktree.path) === normalize(workspace.cwd))
+      return [];
+    return [{ path: target.cwd, label: worktree.branch || target.name || target.cwd }];
+  });
+});
 const hostedPanels = computed(() => {
   const workspace = ownerWorkspace.value;
   return workspace && props.hostViewId ? findHostedPanels(workspace.panels, props.hostViewId) : [];
@@ -1283,6 +1333,9 @@ watch(
   scope,
   () => {
     copied.value = null;
+    closeCompare();
+    worktreeSource.value = null;
+    if (worktreeDialog.value?.open) worktreeDialog.value.close();
   },
   { flush: "sync" },
 );
@@ -1502,13 +1555,17 @@ function openTerminalAt(folder: string) {
   return openTerminal(lastShellKey.value, folder);
 }
 
-function openAgent(key: string) {
+function openAgent(key = lastAgentKey.value, folder = activeFolder()) {
   if (remoteActive.value) return;
   const agent = agents.value.find((item) => item.key === key) ?? agents.value[0];
   if (!agent) return;
   writeStored(AGENT_STORAGE_KEY, agent.key);
   lastAgentKey.value = agent.key;
-  return launchHostedTerminal(agent.command, `${agent.icon} ${agent.label}`.trim());
+  return launchHostedTerminal(agent.command, `${agent.icon} ${agent.label}`.trim(), folder);
+}
+
+function openAgentAt(folder: string) {
+  return openAgent(lastAgentKey.value, folder);
 }
 
 function selectHosted(panelId: string) {
@@ -1576,6 +1633,51 @@ function refuseCompare(message: string) {
   void store.notifyOpError("Cannot compare", message);
 }
 
+type ComparisonFile = { rootPath: string; relativePath: string; label?: string };
+
+function openWorktreeChooser(index: number) {
+  const dialog = worktreeDialog.value;
+  const cwd = ownerWorkspace.value?.cwd;
+  const prefix = cwd ? rootRelativePath(store.rootPath, cwd, platform.value) : null;
+  if (!dialog || dialog.open || !cwd || prefix === null || !worktreeTargets.value.length) return;
+  setActive(index as 0 | 1);
+  const entry = cursorEntry.value;
+  const folder = prefix ? prefix + "/" : "";
+  if (source.value.remote || entry?.kind !== "file" || !entry.relativePath.startsWith(folder)) {
+    refuseCompare("Put the cursor on a file in this workspace.");
+    return;
+  }
+  const relativePath = entry.relativePath.slice(folder.length);
+  worktreeSource.value = {
+    rootPath: cwd,
+    relativePath,
+    label: `${ownerWorkspace.value?.name || cwd}/${relativePath}`,
+  };
+  worktreeTargetPath.value = "";
+  dialog.showModal();
+}
+
+function closeWorktreeChooser() {
+  worktreeSource.value = null;
+  worktreeDialog.value?.close();
+  focus();
+}
+
+function compareWorktree() {
+  const file = worktreeSource.value;
+  const path = worktreeTargetPath.value;
+  const target = worktreeTargets.value.find((candidate) => candidate.path === path);
+  closeWorktreeChooser();
+  if (!file || !target) return;
+  void openComparison(
+    file,
+    { rootPath: target.path, relativePath: file.relativePath, label: `${target.label}/${file.relativePath}` },
+    () =>
+      ownerWorkspace.value?.cwd === file.rootPath &&
+      worktreeTargets.value.some((candidate) => candidate.path === target.path),
+  );
+}
+
 async function compareFiles() {
   if (source.value.remote || other.value.remote) return refuseCompare("Compare requires two local panels.");
   if (hiddenMarks.value) return refuseCompare(hiddenWarning);
@@ -1604,34 +1706,51 @@ async function compareFiles() {
     }
     pair = index === 0 ? [entry, other] : [other, entry];
   }
+  const rootPath = store.rootPath;
+  await openComparison(
+    { rootPath, relativePath: pair[0].relativePath },
+    { rootPath, relativePath: pair[1].relativePath },
+  );
+}
+
+async function openComparison(left: ComparisonFile, right: ComparisonFile, targetAvailable = () => true) {
+  const requestScope = scope.value;
+  const token = ++compareToken;
   if (editorOpen.value && !(await closeEditor())) return;
+  if (token !== compareToken || requestScope !== scope.value || !targetAvailable()) return;
   quickViewOpen.value = false;
   hideTerminal();
-  const token = ++compareToken;
-  const requestRoot = store.rootPath;
-  const title = `Compare: ${pair[0].relativePath} ↔ ${pair[1].relativePath}`;
+  const leftLabel = left.label ?? left.relativePath;
+  const rightLabel = right.label ?? right.relativePath;
+  const title = `Compare: ${leftLabel} ↔ ${rightLabel}`;
   compareView.value = { status: "loading", title };
   compareOpen.value = true;
   narrowShowsView.value = true;
   try {
-    const [leftContent, rightContent] = await Promise.all(pair.map((item) => store.readFileText(item.relativePath)));
-    if (token !== compareToken || requestRoot !== store.rootPath) return;
+    const [leftContent, rightContent] = await Promise.all(
+      [left, right].map((item) => store.readFileText(item.relativePath, item.rootPath)),
+    );
+    if (token !== compareToken) return;
+    if (!targetAvailable()) {
+      closeCompare();
+      return;
+    }
     compareView.value = {
       status: "ready",
       title,
       payload: {
-        leftLabel: pair[0].relativePath,
-        rightLabel: pair[1].relativePath,
+        leftLabel,
+        rightLabel,
         leftContent,
         rightContent,
-        language: guessLanguageFromPath(pair[1].name),
+        language: guessLanguageFromPath(right.relativePath),
         ok: true,
       },
     };
   } catch (err) {
     if (token !== compareToken) return;
     const message = (err as Error)?.message || String(err);
-    rlog("warn", "file-commander: compare failed", { files: pair.map((item) => item.relativePath), err: message });
+    rlog("warn", "file-commander: compare failed", { files: [left.relativePath, right.relativePath], err: message });
     closeCompare();
     void store.notifyOpError("Could not compare the files", message);
   }
@@ -2093,6 +2212,7 @@ function panelProps(index: number) {
     canUpload:
       !!store.rootPath && !store.uploadStatus && !panel.loading && !panel.error && !appStore.isMobileSession?.(),
     canDrop: dragging.value?.panel === source.value && panel === other.value && !panel.loading && !panel.error,
+    canCompareWorktree: !panel.remote && !outside && worktreeTargets.value.length > 0,
     rows: rowsByPanel.value[index],
     cursor: cursorOf(index),
     marked: panel.marked,
@@ -2153,6 +2273,7 @@ function panelListeners(index: number) {
     "path-entered": (text: string | null) => void onPathEntered(index, text),
     "open-terminal": (key: string) => void openTerminal(key),
     compare: () => void compareFiles(),
+    "compare-worktree": () => openWorktreeChooser(index),
     "open-agent": (key: string) => void openAgent(key),
   };
 }
@@ -2173,6 +2294,7 @@ onBeforeUnmount(() => {
   if (quickViewTimer) clearTimeout(quickViewTimer);
   endSearch();
   quickViewToken += 1;
+  compareToken += 1;
 });
 
 defineExpose({
@@ -2193,6 +2315,7 @@ defineExpose({
   onKeydown,
   openInEditor,
   openTerminalAt,
+  openAgentAt,
   filterText,
   setFilter,
   deleteTarget,
@@ -2444,7 +2567,8 @@ defineExpose({
 .fc__mark-dialog label {
   flex-direction: column;
 }
-.fc__mark-dialog input {
+.fc__mark-dialog input,
+.fc__mark-dialog select {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);

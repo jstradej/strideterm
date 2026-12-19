@@ -5,9 +5,11 @@
       :language="language"
       :column-selection="store.columnSelection"
       :auto-focus="store.focusNextEditor"
+      :reveal-position="store.editorRevealPosition"
       @update:model-value="onChange"
       @save="store.saveEdit()"
       @ready="onEditorReady"
+      @revealed="store.editorRevealPosition = null"
     />
   </div>
 </template>

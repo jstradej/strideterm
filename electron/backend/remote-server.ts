@@ -1,3 +1,4 @@
+import { cancelFileSearch } from "./file-search.js";
 import { giteaRequestSchema } from "../shared/gitea-requests.js";
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
 import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
@@ -182,6 +183,7 @@ import {
   taskCompanionCreateSchema,
   taskCompanionAnswerSchema,
   terminalSessionSchema,
+  fileSearchSchema,
   filePreviewSchema,
   validateIpc,
   workspaceDeleteOptionsSchema,
@@ -4006,7 +4008,7 @@ export async function startRemoteServer({
   // named, never a byte of content. Pure listings (list, tree, info, git-status, git-refs) are not.
   const fileRoute =
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (op: string, run: (body: any) => Promise<unknown>) => (body: any, windowId: string) => {
+    (op: string, run: (body: any, viewer: string) => Promise<unknown>) => (body: any, windowId: string) => {
       const clientSessionId = parseRemoteViewerId(windowId);
       const profileId = clientSessionId ? registry.get(clientSessionId)?.profileId : undefined;
       if (!profileId) throw new ClientRequestError("File access requires a session bound to a profile.");
@@ -4023,7 +4025,7 @@ export async function startRemoteServer({
         recordMobileSessionAudit(auditedSession, "session.file", status, detail);
       };
       return fm
-        .withCallerProfile(profileId, () => run(body))
+        .withCallerProfile(profileId, () => run(body, windowId))
         .then(
           (result) => {
             auditFile("success");
@@ -4456,6 +4458,9 @@ export async function startRemoteServer({
     // live under are narrowed to the caller's profile (see fileRoute), where the flat
     // API_ROUTES table gave every bound session every workspace's roots. The writes are
     // refused for a mobile session by the route gate before they get here.
+    "/api/file/search": fileRoute("search", (body, viewer) =>
+      fm.searchWorkspaceFiles("remote:" + viewer, validateIpc(fileSearchSchema, body, "/api/file/search")),
+    ),
     "/api/file/list": fileRoute("list", (body) =>
       fm.listDirectory(body.rootPath as string, body.relativePath as string),
     ),
@@ -7267,6 +7272,7 @@ export async function startRemoteServer({
             }
           }
           if (!stillConnected) {
+            cancelFileSearch("remote:" + remoteViewerId(wsSessionId));
             runtime.clearGitInterestOwners?.(`remote:${wsSessionId}:`);
             void runtime.reviewAgentPreparationStopOwner?.(remoteViewerId(wsSessionId));
             // eslint-disable-next-line @typescript-eslint/no-explicit-any

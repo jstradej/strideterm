@@ -39,6 +39,16 @@
       </div>
 
       <div v-if="!hideToolbar" class="mdp__toolbar">
+        <button
+          v-if="allowOpenFile"
+          type="button"
+          class="mdp__btn"
+          :disabled="loading || !payload || payload.rightMissing || payload.ok === false"
+          title="Open the selected line on the new side in the working file"
+          @click="openWorkingFile"
+        >
+          Open file
+        </button>
         <div class="mdp__nav">
           <button
             type="button"
@@ -194,6 +204,7 @@ import { monacoThemeName } from "../../app/monaco-theme.js";
 defineOptions({ inheritAttrs: false });
 
 const emit = defineEmits<{
+  "open-file": [line: number];
   "request-comment": [location: { line: number; side: "old" | "new" }];
 }>();
 
@@ -210,6 +221,7 @@ interface DiffPayload {
 }
 
 interface Props {
+  allowOpenFile?: boolean;
   payload?: DiffPayload | null;
   loading?: boolean;
   hideLabels?: boolean;
@@ -815,8 +827,23 @@ function refreshChangeList() {
   const current = diffEditor.getModel();
   if (pending && current?.original === pending.original && current.modified === pending.modified) {
     firstRevealModels = null;
-    if (props.targetLine < 0) diffEditor.revealFirstDiff();
+    if (props.targetLine < 0) {
+      // Give the initial change a cursor so a subsequent click on line 1 is unambiguous.
+      const first = list[0]?.modifiedStartLineNumber;
+      const modified = diffEditor.getModifiedEditor();
+      if (props.allowOpenFile && first && first > 0 && !modified.hasTextFocus())
+        modified.setPosition({ lineNumber: first, column: 1 });
+      diffEditor.revealFirstDiff();
+    }
   }
+}
+
+function openWorkingFile() {
+  const change = changes.value[currentChangeIndex.value];
+  const cursor = diffEditor?.getModifiedEditor().getPosition()?.lineNumber;
+  const line = cursor || change?.modifiedStartLineNumber || 1;
+  if (isFullscreen.value) closeFullscreen();
+  emit("open-file", line);
 }
 
 function goToChange(direction: number) {

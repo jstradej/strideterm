@@ -605,6 +605,7 @@ contextBridge.exposeInMainWorld("strideterm", {
   commanderParent: (root, drive) => ipcRenderer.invoke("commander:parent", root, drive),
   commanderSftpCopy: (payload) => invokeSshFile("ssh-file:commander-copy", payload),
   commanderForgetFolders: () => ipcRenderer.invoke("commander:forget-folders"),
+  fileSearch: (p) => ipcRenderer.invoke("file:search", p),
   fileList: (p) => ipcRenderer.invoke("file:list", p),
   fileTree: (p) => ipcRenderer.invoke("file:tree", p),
   filePreview: (p) => ipcRenderer.invoke("file:preview", p),

@@ -295,6 +295,21 @@ The four hook-based providers share a single notification script (`~/.strideterm
 
 **Without hooks** the Task Runner falls back to a silence-based heuristic (8 s default) for all five providers. OSC 133 shell integration only fires when a _shell_ returns to its prompt, so for interactive agent sessions (which never return to a prompt between turns) it doesn't help — hooks carry the primary signal. Hooks are optional but strongly recommended for long Judge reasoning passes where silence timers add up. Codex may also show _"hooks need review"_ after configuration; open `/hooks` in Codex and approve the two strIDEterm entries once.
 
+## Search files and issues
+
+Press **Ctrl twice** or click **Search files and issues** in the project header. In a project, search starts in **Files**. Choose a connected service to search issues in Jira, GitHub, GitLab or Gitea. Press **Shift+Tab** in the search box to cycle through available sources and back to Files. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search. Workspaces without a folder open their available issue search directly.
+
+### Find and open files
+
+The shortcut uses **Ctrl** on macOS as well. You can also click the magnifying glass in Files. On mobile, tap the current tab name and choose **Find file in project**, then tap a result to open it. Try `qod` for `QuickOpenDialog.vue`, add a folder name to narrow the results, or append `:108:4` to jump to line 108, column 4. Use **↑** and **↓** to select a result. Press **→** at the end of the input to fill in its path and a colon. Type a line number, optionally press **→** again and type a column. **Enter** opens the file and **Esc** cancels. A Files tab opens automatically if needed.
+
+The picker shows recent files from memory. If the list is empty, press **↓** to show all files. Choose **All files** to browse the workspace in pages of 60 with the arrow buttons or **Page Up** and **Page Down**. Return to **Recent files** to stop browsing. Typing starts a search on the host. Results arrive in batches and only the best 60 matches are shown. The host uses ripgrep when available, otherwise Git or a built-in folder walk. Ignore rules depend on the tool. Use **Refresh files** to pick up changes during a search. Clearing the query, choosing a file or closing the picker stops the scan and discards the temporary list. There is no background indexing.
+
+- In Git Changes, select a line on the new side of a diff and choose **Open file** to visit that line in the working copy. Line numbers can differ if you have additional unstaged edits.
+- Right-click a folder on desktop to open a terminal or agent there. Commander uses the last selected agent.
+- Drag a file over an agent tab, wait for the tab to open, then drop it in the terminal. The path is inserted without submitting the prompt.
+- In Commander, select a file and choose **Compare with worktree** to compare its saved contents at the same relative path in a sibling worktree. The button appears when a sibling is registered as a workspace in the same profile.
+
 ## Files Commander
 
 Click **◫** beside **Split** (in the sidebar on mobile) or choose **+ Tab → Files → ◫ Commander**. On desktop, **Ctrl/Cmd+Shift+J** opens Commander in the current workspace. **Ctrl/Cmd+Alt+J** or the arrow beside Commander in the Files toolbar opens another local window on the same workspace. The **File** menu also offers both commands and the **Commander** actions. On Mac keyboards with media keys, hold **Fn** to use F2–F8.

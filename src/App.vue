@@ -233,6 +233,17 @@
                 mobileTabDropdownTop === null ? undefined : { '--mobile-tab-dropdown-top': `${mobileTabDropdownTop}px` }
               "
             >
+              <button
+                v-if="store.activeWorkspace?.cwd && store.activeWorkspace.kind !== 'docker'"
+                type="button"
+                class="mobile-tab-picker__item mobile-tab-picker__search"
+                @click="
+                  mobileTabOpen = false;
+                  showQuickOpen();
+                "
+              >
+                <Search :size="17" aria-hidden="true" /> Find file in project
+              </button>
               <div
                 v-for="tab in store.workspaceTabs"
                 :key="tab.id"
@@ -380,6 +391,14 @@
     </div>
   </Transition>
 
+  <QuickOpenDialog
+    v-if="quickOpenWorkspace"
+    v-bind="quickOpenWorkspace"
+    :recent="recentFiles"
+    @opened="rememberFile"
+    @close="quickOpenWorkspace = null"
+  />
+
   <!-- SSH modal prompts rendered as teleported overlays driven by the SSH
        store. They sit outside the normal DialogOverlay because they're
        triggered by backend events rather than user navigation, and can
@@ -395,7 +414,7 @@
 </template>
 
 <script setup lang="ts">
-import { Columns2 } from "@lucide/vue";
+import { Columns2, Search } from "@lucide/vue";
 import { isMobileViewport } from "./composables/useIsNarrow.js";
 import {
   computed,
@@ -406,6 +425,7 @@ import {
   onMounted,
   onUnmounted,
   provide,
+  shallowRef,
   ref,
   watch,
 } from "vue";
@@ -443,6 +463,7 @@ import RemoteAccessPanel from "./components/layout/RemoteAccessPanel.vue";
 import BootstrapError from "./components/layout/BootstrapError.vue";
 import PeerHostFailure from "./components/peers/PeerHostFailure.vue";
 import { isWebClient } from "./lib/client-kind.js";
+import { quickOpenKey, issueSearchKey, type IssueSearch } from "./app/quick-open.js";
 import { commanderWindowKey, openCommander } from "./app/open-commander.js";
 import { macCommanderCommands, type MenuAction } from "../electron/shared/menu-actions.js";
 import { isPeerWindow, windowBackend } from "./window-backend.js";
@@ -471,6 +492,31 @@ import { openQuickFixWizardForKind } from "./app/review-provider-actions.js";
 
 const api = inject(apiKey);
 const store = useAppStore();
+const issueSearch = shallowRef<IssueSearch | null>(null);
+provide(issueSearchKey, issueSearch);
+const QuickOpenDialog = defineAsyncComponent(() => import("./components/dialogs/QuickOpenDialog.vue"));
+const quickOpenWorkspace = ref<{ workspaceId: string; root: string; label: string } | null>(null);
+let recentRoot = "";
+const recentFiles = ref<string[]>([]);
+function rememberFile(path: string) {
+  recentFiles.value = [path, ...recentFiles.value.filter((p) => p !== path)].slice(0, 20);
+}
+function showQuickOpen() {
+  const ws = store.activeWorkspace;
+  if (!ws?.cwd || ws.kind === "docker") {
+    if (issueSearch.value?.sources.length) return issueSearch.value.open();
+    notifStore.showError("Find files", "Choose a workspace with a project folder first.");
+    return;
+  }
+  if (issueSearch.value && !issueSearch.value.leave()) return;
+  const key = JSON.stringify([store.myActiveProfileId, ws.id, ws.cwd]);
+  if (recentRoot !== key) {
+    recentRoot = key;
+    recentFiles.value = [];
+  }
+  quickOpenWorkspace.value = { workspaceId: ws.id, root: ws.cwd, label: ws.name || ws.title || ws.cwd };
+}
+provide(quickOpenKey, showQuickOpen);
 const SettingsPage = defineAsyncComponent(() => import("./components/dialogs/SettingsDialog.vue"));
 
 const peerWindow = isPeerWindow();
@@ -1056,7 +1102,10 @@ const hostKeyWarning = computed(() => sshStore.hostKeyWarning as any);
 useGlobalEvents();
 useAttentionSync(api as Transport);
 usePeerWindowAttention();
-useKeyboardShortcuts(api as Transport, { onNewWorkspace: () => store.openNewWorkspaceFlow() });
+useKeyboardShortcuts(api as Transport, {
+  onQuickOpen: showQuickOpen,
+  onNewWorkspace: () => store.openNewWorkspaceFlow(),
+});
 useSidebarResize(frameRef, sidebarRef);
 useNotificationDockResize(frameRef);
 </script>

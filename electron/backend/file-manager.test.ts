@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
   listDirectory,
+  searchWorkspaceFiles,
   readFilePreview,
   readFileContent,
   readFileChunk,
@@ -892,5 +893,109 @@ describe("addToGitignore", () => {
     const after = await getGitFileStatus(dir);
     expect(after.entries["scratch.log"]).toBeUndefined();
     expect(after.entries[".gitignore"]?.status).toBe("untracked");
+  });
+});
+
+describe("on-demand project file search", () => {
+  async function find(rootPath: string, query = "") {
+    const owner = "test";
+    const request = { rootPath, query, session: "test" };
+    try {
+      let result = await searchWorkspaceFiles(owner, { ...request, action: "start" });
+      while (!result.done) result = await searchWorkspaceFiles(owner, { ...request, action: "next" });
+      return result.matches.map((row) => row.path);
+    } finally {
+      await searchWorkspaceFiles(owner, { ...request, action: "cancel" });
+    }
+  }
+  test("browses every path across pages without ranking or repeating the first 60", async () => {
+    const rootPath = await fs.mkdtemp(path.join(tmpRoot, "pages-"));
+    const names = Array.from({ length: 65 }, (_, i) => `item-${i}.ts`);
+    await Promise.all(names.map((name) => fs.writeFile(path.join(rootPath, name), "")));
+    const request = { rootPath, query: "", session: "browse" };
+    try {
+      let first = await searchWorkspaceFiles("pages", { ...request, action: "start" });
+      while (!first.done) first = await searchWorkspaceFiles("pages", { ...request, action: "next" });
+      expect(first.matches).toHaveLength(60);
+      const second = await searchWorkspaceFiles("pages", { ...request, action: "next", offset: 60 });
+      expect(second.count).toBe(65);
+      expect([...first.matches, ...second.matches].map((row) => row.path).sort()).toEqual(names.sort());
+    } finally {
+      await searchWorkspaceFiles("pages", { ...request, action: "cancel" });
+    }
+  });
+  test("normalizes Windows drive and UNC paths, and keeps POSIX path case", async () => {
+    const { relativeSearchPath } = await import("./file-search.js");
+    expect(relativeSearchPath("C:\\Work Space", "c:\\Work Space\\src\\Žluťoučký.ts", "win32")).toBe("src/Žluťoučký.ts");
+    expect(relativeSearchPath("\\\\server\\share\\repo", "\\\\server\\share\\repo\\test.js", "win32")).toBe("test.js");
+    expect(relativeSearchPath("C:\\repo", "D:\\repo\\test.js", "win32")).toBeNull();
+    for (const os of ["darwin", "linux"] as const) {
+      expect(relativeSearchPath("/work/project", "/work/project/Src/Hello World.ts", os)).toBe("Src/Hello World.ts");
+      expect(relativeSearchPath("/work/project", "/work/out/file", os)).toBeNull();
+    }
+  });
+  test("cancel stops the scan, a late next cannot restart it and a new search sees changes", async () => {
+    const rootPath = await fs.mkdtemp(path.join(tmpRoot, "fresh-"));
+    const request = { rootPath, query: "new", session: "active" };
+    const run = searchWorkspaceFiles("window", { ...request, action: "start" });
+    await searchWorkspaceFiles("window", { ...request, action: "cancel" });
+    expect((await run).matches).toEqual([]);
+    expect((await searchWorkspaceFiles("window", { ...request, action: "next" })).expired).toBe(true);
+    await fs.writeFile(path.join(rootPath, "new.ts"), "");
+    expect(await find(rootPath, "new")).toEqual(["new.ts"]);
+    await fs.unlink(path.join(rootPath, "new.ts"));
+    expect(await find(rootPath, "new")).toEqual([]);
+  });
+  test("searches past 100,000 paths with bounded response size and no idle scanner", async () => {
+    const { createFileRanker } = await import("../shared/file-search.js");
+    const ranker = createFileRanker("file", []);
+    for (let i = 0; i < 100001; i++) ranker.add("src/file" + i + ".js");
+    ranker.add("file");
+    const result = ranker.result();
+    expect(result.count).toBe(100002);
+    expect(result.matches).toHaveLength(60);
+    expect(result.matches[0].path).toBe("file");
+  });
+
+  test("includes tracked and new files below the workspace, omits ignored and deleted paths", async () => {
+    const repo = await fs.mkdtemp(path.join(tmpRoot, "index-git-"));
+    await execGit(repo, ["init", "-q"]);
+    await fs.mkdir(path.join(repo, "sub", "nested"), { recursive: true });
+    await fs.writeFile(path.join(repo, ".gitignore"), "*.log\n");
+    for (const name of ["outside.ts", "sub/nested/tracked.ts", "sub/deleted.txt"])
+      await fs.writeFile(path.join(repo, name), "");
+    await execGit(repo, ["add", "."]);
+    await fs.unlink(path.join(repo, "sub/deleted.txt"));
+    await fs.writeFile(path.join(repo, "sub/nested/český název.ts"), "");
+    await fs.writeFile(path.join(repo, "sub/ignored.log"), "");
+    await fs.mkdir(path.join(repo, "sub/nested/node_modules"), { recursive: true });
+    await fs.writeFile(path.join(repo, "sub/nested/node_modules/skip.ts"), "");
+    const { gitSearchArgs } = await import("./file-search.js");
+    const { stdout } = (await execGit(repo, gitSearchArgs(path.join(repo, "sub")))) as { stdout: string };
+    expect(stdout).not.toContain("skip.ts");
+    expect(stdout).toContain("nested/tracked.ts");
+    const result = await find(path.join(repo, "sub"));
+    expect(result.sort()).toEqual(["nested/tracked.ts", "nested/český název.ts"]);
+  });
+  test("works without either external executable and skips dependencies", async () => {
+    const root = await fs.mkdtemp(path.join(tmpRoot, "native-fallback-"));
+    await fs.mkdir(path.join(root, "node_modules"));
+    await fs.writeFile(path.join(root, "node_modules", "skip.ts"), "");
+    await fs.writeFile(path.join(root, "file with spaces.ts"), "");
+    const old = process.env.PATH;
+    try {
+      process.env.PATH = root;
+      expect(await find(root)).toEqual(["file with spaces.ts"]);
+    } finally {
+      process.env.PATH = old;
+    }
+  });
+  test("finds files in unexpanded non-Git directories without following symlinks", async () => {
+    const root = await fs.mkdtemp(path.join(tmpRoot, "index-folder-"));
+    await fs.mkdir(path.join(root, "nested"));
+    await fs.writeFile(path.join(root, "nested", "inside.txt"), "");
+    await fs.symlink(path.join(root, "nested"), path.join(root, "alias"), "junction");
+    expect(await find(root)).toEqual(["nested/inside.txt"]);
+    await expect(find(path.dirname(tmpRoot))).rejects.toThrow("Root path not allowed");
   });
 });

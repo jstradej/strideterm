@@ -56,6 +56,30 @@ function makePayload(sessions: SessionInput[]): StatePayload {
 }
 
 describe("TabStrip", () => {
+  test("hovering a dragged Files path switches to the destination terminal without submitting", async () => {
+    vi.useFakeTimers();
+    const store = useAppStore();
+    store.payload = makePayload([
+      { id: "ws1:a", title: "A", status: "running" },
+      { id: "ws1:b", title: "B", status: "running" },
+    ]);
+    const activate = vi.spyOn(store, "activateView").mockResolvedValue(undefined);
+    const wrapper = mount(TabStrip);
+    try {
+      const tab = wrapper.find('[data-view-id="ws1:b"]');
+      const dataTransfer = { types: ["application/x-strideterm-paths"] };
+      await tab.trigger("dragenter", { dataTransfer });
+      await tab.trigger("dragleave");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(activate).not.toHaveBeenCalled();
+      await tab.trigger("dragenter", { dataTransfer });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(activate).toHaveBeenCalledWith("ws1:b");
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
   test("keeps an inactive automation grid cell's dashboard first and opens its canonical view", async () => {
     const store = useAppStore();
     const payload = makePayload([]);

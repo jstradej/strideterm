@@ -1,3 +1,4 @@
+import { cancelFileSearch } from "./file-search.js";
 import { giteaConnectionSchema, giteaRequestSchema } from "../shared/gitea-requests.js";
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
 import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
@@ -149,6 +150,7 @@ import {
   agentPromptSaveSchema,
   agentPromptDeleteSchema,
   commanderSftpCopySchema,
+  fileSearchSchema,
   fileListSchema,
   attachmentWorkspaceSchema,
   attachmentWorkspaceDeleteSchema,
@@ -4334,6 +4336,16 @@ export function registerIpc(
     const ws = localWorkspace(sender);
     if (!ws) throw new Error("Only a local, non-isolated Files workspace can manage folder access.");
     await access.forget(commanderScope(ws));
+  });
+  const searchSenders = new WeakSet<Electron.WebContents>();
+  handle("file:search", async (event, payload) => {
+    const p = validateIpc(fileSearchSchema, payload, "file:search");
+    const owner = "desktop:" + event.sender.id;
+    if (!searchSenders.has(event.sender)) {
+      searchSenders.add(event.sender);
+      event.sender.once("destroyed", () => cancelFileSearch(owner));
+    }
+    return fm.searchWorkspaceFiles(owner, p);
   });
   handle("file:list", async (_event, payload) =>
     withOperationPromise({ opId: "file:list" }, async () => {

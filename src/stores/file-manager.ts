@@ -56,6 +56,7 @@ interface TreeNode {
 }
 
 interface FilePreview {
+  imageSrc?: string | null;
   kind: string;
   content: string;
   mimeType?: string;
@@ -119,6 +120,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
   const editDirty = ref(false);
   const columnSelection = ref(false);
   const focusNextEditor = ref(false);
+  const editorRevealPosition = ref<{ line: number; column?: number } | null>(null);
   const editorTabs = ref<EditorTab[]>([]);
   const activeTabPath = ref<string | null>(null);
   const activeEditorTab = computed(() =>
@@ -366,7 +368,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
   let initInFlight: { root: string; done: Promise<void> } | null = null;
   async function init(root: string): Promise<void> {
     if (initInFlight?.root === root) return initInFlight.done;
-    if (rootPath.value === root && entries.value.length > 0) return;
+    if (rootPath.value === root && treeNodes.value.has("")) return;
     const done = initRoot(root);
     initInFlight = { root, done };
     try {
@@ -389,6 +391,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     const requestRoot = root;
     const saved = rootTabs.value.get(root);
     editorTabs.value = saved?.tabs || [];
+    editorRevealPosition.value = null;
     activeTabPath.value = saved?.activePath || null;
     rootTabs.value.delete(root);
     treeNodes.value = new Map();
@@ -398,17 +401,18 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     editContent.value = "";
     editDirty.value = false;
     filterText.value = "";
-    await navigate("");
-    if (rootPath.value !== requestRoot) return;
-    await expandTreeNode("");
-    if (rootPath.value !== requestRoot) return;
+    if (!(await navigate("")) || rootPath.value !== requestRoot) return;
+    setTreeChildren("", entries.value);
     if (activeTabPath.value) await activateTab(activeTabPath.value);
     if (rootPath.value !== requestRoot) return;
     await refreshGitStatus();
   }
 
-  async function navigate(relativePath: string): Promise<void> {
-    if (!_api) return;
+  let listingTruncated = false;
+  let navigation = 0;
+  async function navigate(relativePath: string): Promise<boolean> {
+    if (!_api) return false;
+    const token = ++navigation;
     const requestRoot = rootPath.value;
     const preserveEditor = layoutMode.value !== "browser" && !!activeTabPath.value;
     loading.value = true;
@@ -418,8 +422,10 @@ export const useFileManagerStore = defineStore("fileManager", () => {
       const result = (await _api.fileList({ rootPath: rootPath.value, relativePath: relativePath || "" })) as {
         entries: FileEntry[];
         path: string;
+        truncated?: boolean;
       };
-      if (rootPath.value !== requestRoot) return;
+      if (rootPath.value !== requestRoot || token !== navigation) return false;
+      listingTruncated = !!result.truncated;
       entries.value = result.entries;
       currentPath.value = result.path || relativePath || "";
       if (!preserveEditor) {
@@ -433,10 +439,13 @@ export const useFileManagerStore = defineStore("fileManager", () => {
       // Keep dirty markers in sync with what the user just moved into.
       // Run in the background so navigation isn't blocked.
       refreshGitStatus().catch(() => {});
+      return true;
     } catch (err) {
-      if (rootPath.value === requestRoot) error.value = (err as Error).message || "Failed to list directory";
+      if (rootPath.value === requestRoot && token === navigation)
+        error.value = (err as Error).message || "Failed to list directory";
+      return false;
     } finally {
-      loading.value = false;
+      if (token === navigation) loading.value = false;
     }
   }
 
@@ -448,35 +457,63 @@ export const useFileManagerStore = defineStore("fileManager", () => {
         entries: FileEntry[];
       };
       if (rootPath.value !== requestRoot) return;
-      let dirs = result.entries;
-      if (!showHidden.value) {
-        dirs = dirs.filter((e) => !e.isHidden);
-      }
-      dirs.sort((a, b) => {
-        if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
-        return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
-      });
-
-      const next = new Map(treeNodes.value);
-      const existing = next.get(relativePath);
-      const fallbackEntry: FileEntry = relativePath
-        ? { name: relativePath.split("/").pop() || relativePath, relativePath, kind: "directory" }
-        : { name: rootPath.value.split(/[/\\]/).pop() || "Root", relativePath: "", kind: "directory" };
-      next.set(relativePath, {
-        entry: existing?.entry || fallbackEntry,
-        children: dirs.map((e) => {
-          const prev = next.get(e.relativePath);
-          return prev ? { ...prev, entry: e } : { entry: e, children: null, expanded: false };
-        }),
-        expanded: true,
-      });
-      treeNodes.value = next;
+      setTreeChildren(relativePath, result.entries);
     } catch (err) {
       if (rootPath.value !== requestRoot) return;
       rlog("warn", "file-manager: expandTreeNode failed", {
         relativePath,
         err: (err as Error)?.message || String(err),
       });
+    }
+  }
+
+  function setTreeChildren(relativePath: string, items: FileEntry[]) {
+    let dirs = [...items];
+    if (!showHidden.value) {
+      dirs = dirs.filter((e) => !e.isHidden);
+    }
+    dirs.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
+
+    const next = new Map(treeNodes.value);
+    const existing = next.get(relativePath);
+    const fallbackEntry: FileEntry = relativePath
+      ? { name: relativePath.split("/").pop() || relativePath, relativePath, kind: "directory" }
+      : { name: rootPath.value.split(/[/\\]/).pop() || "Root", relativePath: "", kind: "directory" };
+    next.set(relativePath, {
+      entry: existing?.entry || fallbackEntry,
+      children: dirs.map((e) => {
+        const prev = next.get(e.relativePath);
+        return prev ? { ...prev, entry: e } : { entry: e, children: null, expanded: false };
+      }),
+      expanded: true,
+    });
+    treeNodes.value = next;
+  }
+
+  async function revealTreeFile(entry: FileEntry) {
+    const root = rootPath.value;
+    const parts = entry.relativePath.split("/");
+    let folder = "";
+    for (const name of parts) {
+      if (rootPath.value !== root || selectedEntry.value !== entry) return;
+      const path = folder ? folder + "/" + name : name;
+      if (!treeNodes.value.get(folder)?.children) {
+        if (folder === currentPath.value) setTreeChildren(folder, entries.value);
+        else await expandTreeNode(folder);
+      }
+      if (rootPath.value !== root || selectedEntry.value !== entry) return;
+      const node = treeNodes.value.get(folder);
+      if (!node?.children) return;
+      node.expanded = true;
+      // A verified path may be beyond the directory listing limit.
+      if (!node.children.some((child) => child.entry.relativePath === path)) {
+        const child: FileEntry = path === entry.relativePath ? entry : { name, relativePath: path, kind: "directory" };
+        node.children.push({ entry: child, children: null, expanded: false });
+      }
+      folder = path;
     }
   }
 
@@ -527,6 +564,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     const tab = editorTabs.value.find((item) => item.entry.relativePath === relativePath);
     if (!tab) return;
     syncActiveTab();
+    editorRevealPosition.value = null;
     activeTabPath.value = relativePath;
     selectedEntry.value = null;
     preview.value = tab.preview;
@@ -686,6 +724,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     );
     try {
       const result = (await _api.filePreview({
+        quickView: true,
         rootPath: rootPath.value,
         relativePath: entry.relativePath,
       })) as FilePreview;
@@ -729,31 +768,50 @@ export const useFileManagerStore = defineStore("fileManager", () => {
    * doesn't list the target. Caller must `init(workspaceCwd)` first so
    * `rootPath` is set.
    */
-  async function openFileAbsPath(absPath: string): Promise<boolean> {
+  async function openFileAbsPath(absPath: string, position?: { line?: number; column?: number }): Promise<boolean> {
     if (!rootPath.value || !absPath) return false;
     const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
     const rootNorm = norm(rootPath.value);
     const pathNorm = norm(absPath);
     if (pathNorm === rootNorm) {
       // The path *is* the workspace root — list the root itself.
-      await navigate("");
-      return true;
+      return navigate("");
     }
     if (!pathNorm.startsWith(rootNorm + "/")) return false;
     const relPath = pathNorm.slice(rootNorm.length + 1);
     const lastSlash = relPath.lastIndexOf("/");
     const parentDir = lastSlash >= 0 ? relPath.slice(0, lastSlash) : "";
     const lastSegment = lastSlash >= 0 ? relPath.slice(lastSlash + 1) : relPath;
-    await navigate(parentDir);
-    const entry = entries.value.find((e) => e.name === lastSegment);
+    const requestRoot = rootPath.value;
+    if (!(await navigate(parentDir))) return false;
+    const token = navigation;
+    if (rootPath.value !== requestRoot || currentPath.value !== parentDir || error.value) return false;
+    let entry = entries.value.find((e) => e.name === lastSegment);
+    // Quick Open indexes beyond the first page of very large folders.
+    if (!entry && listingTruncated && _api?.fileInfo) {
+      const info = await _api.fileInfo({ rootPath: requestRoot, relativePath: relPath });
+      if (token !== navigation || rootPath.value !== requestRoot || currentPath.value !== parentDir) return false;
+      if (info.stat?.isFile) entry = { kind: "file", name: lastSegment, relativePath: relPath, size: info.stat.size };
+    }
     if (!entry) return false;
     if (entry.kind === "directory") {
       // Descend into the directory rather than just highlighting it in the
       // parent listing — that's almost always what the user clicked the
       // link for.
-      await navigate(entry.relativePath);
+      return navigate(entry.relativePath);
     } else {
+      editorRevealPosition.value = null;
+      if (position) layoutMode.value = "editor";
       await selectEntry(entry);
+      if (
+        position &&
+        token === navigation &&
+        rootPath.value === requestRoot &&
+        activeTabPath.value === relPath &&
+        editMode.value
+      ) {
+        editorRevealPosition.value = { line: position.line || 1, column: position.column };
+      }
     }
     return true;
   }
@@ -1403,9 +1461,9 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     }
   }
 
-  async function readFileText(relativePath: string): Promise<string> {
+  async function readFileText(relativePath: string, root = rootPath.value): Promise<string> {
     if (!_api) throw new Error("File API is not available");
-    const result = (await _api.fileRead({ rootPath: rootPath.value, relativePath })) as { content: string };
+    const result = (await _api.fileRead({ rootPath: root, relativePath })) as { content: string };
     return result.content;
   }
 
@@ -1581,6 +1639,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     editDirty,
     columnSelection,
     focusNextEditor,
+    editorRevealPosition,
     editorTabs,
     activeTabPath,
     viewMode,
@@ -1609,6 +1668,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     init,
     navigate,
     expandTreeNode,
+    revealTreeFile,
     collapseTreeNode,
     selectEntry,
     activateTab,

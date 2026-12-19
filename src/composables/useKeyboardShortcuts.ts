@@ -12,7 +12,10 @@ import type { StatePayload } from "../../electron/shared/types/state.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApi = any;
 
-export function useKeyboardShortcuts(api: Transport, { onNewWorkspace }: { onNewWorkspace?: () => void } = {}) {
+export function useKeyboardShortcuts(
+  api: Transport,
+  { onNewWorkspace, onQuickOpen }: { onNewWorkspace?: () => void; onQuickOpen?: () => void } = {},
+) {
   const appStore = useAppStore();
   const termStore = useTerminalStore();
   const notifStore = useNotificationStore();
@@ -246,11 +249,60 @@ export function useKeyboardShortcuts(api: Transport, { onNewWorkspace }: { onNew
     }
   }
 
+  // Recognise two complete, unmodified taps. Never swallow terminal shortcuts
+  // or OS/browser print. No timer is scheduled just to wait for the next key.
+  let down = -Infinity;
+  let lastTap = -Infinity;
+  function resetControl() {
+    down = lastTap = -Infinity;
+  }
+  function controlEvent(event: KeyboardEvent) {
+    if (
+      !onQuickOpen ||
+      event.key !== "Control" ||
+      event.repeat ||
+      event.isComposing ||
+      event.altKey ||
+      event.shiftKey ||
+      event.metaKey ||
+      appStore.dialogLayers.length ||
+      document.querySelector('dialog[open], [aria-modal="true"]')
+    ) {
+      resetControl();
+      return;
+    }
+    const now = event.timeStamp;
+    if (event.type === "keydown") {
+      if (Number.isFinite(down)) resetControl();
+      else down = now;
+      return;
+    }
+    if (now - down > 300) {
+      resetControl();
+      return;
+    }
+    down = -Infinity;
+    if (now - lastTap <= 400) {
+      resetControl();
+      onQuickOpen();
+    } else lastTap = now;
+  }
+
   onMounted(() => {
     window.addEventListener("keydown", handleKeydown, true);
+    window.addEventListener("keydown", controlEvent, true);
+    window.addEventListener("keyup", controlEvent, true);
+    window.addEventListener("blur", resetControl);
+    window.addEventListener("pointerdown", resetControl, true);
+    window.addEventListener("wheel", resetControl, true);
   });
 
   onUnmounted(() => {
     window.removeEventListener("keydown", handleKeydown, true);
+    window.removeEventListener("keydown", controlEvent, true);
+    window.removeEventListener("keyup", controlEvent, true);
+    window.removeEventListener("blur", resetControl);
+    window.removeEventListener("pointerdown", resetControl, true);
+    window.removeEventListener("wheel", resetControl, true);
   });
 }

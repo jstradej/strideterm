@@ -323,9 +323,11 @@
                   <MonacoDiffPanel
                     v-if="gitUi.selectedDiff?.path"
                     :payload="monacoDiffPayload"
+                    allow-open-file
                     :loading="monacoDiffLoading"
                     :initial-inline="compactChanges"
                     :popout-title="`${gitUi.selectedDiff.path} (${gitUi.selectedDiff.scope})`"
+                    @open-file="openSelectedDiffFile"
                   />
                   <p v-else class="git-card__hint">Click a file to load a diff preview.</p>
                 </div>
@@ -482,9 +484,11 @@
             <MonacoDiffPanel
               v-if="compactChanges && gitUi.selectedDiff?.path"
               :payload="monacoDiffPayload"
+              allow-open-file
               :loading="monacoDiffLoading"
               :initial-inline="true"
               :popout-title="`${gitUi.selectedDiff.path} (${gitUi.selectedDiff.scope})`"
+              @open-file="openSelectedDiffFile"
             />
             <p v-else class="git-card__hint">Select a file to load a diff preview.</p>
           </div>
@@ -594,6 +598,8 @@ import GitChangeTree from "./GitChangeTree.vue";
 import GitOperationCard from "./GitOperationCard.vue";
 import { useIsNarrow } from "../../../composables/useIsNarrow.js";
 import { useMonacoDiffLoader } from "../../../composables/useMonacoDiffLoader.js";
+import { openPathInFilesTab } from "../../../app/open-in-files-tab.js";
+import { ensureFilesTab } from "../../../app/ensure-files-tab.js";
 import { buildCommitSelection } from "./commit-selection.js";
 
 const MonacoDiffPanel = defineAsyncComponent({
@@ -678,6 +684,22 @@ const diffLayerLabel = computed(() => {
   if (scope === "untracked") return "Untracked file · not in Index";
   return "Index → Working tree";
 });
+
+async function openSelectedDiffFile(line: number) {
+  const path = String(props.gitUi.selectedDiff?.path || "");
+  const root = String(props.activeRootPath || "");
+  const workspaceId = props.workspaceId;
+  if (!path || !root || monacoDiffLoading.value) return;
+  const absPath = `${root.replace(/[\\/]+$/, "")}/${path.replace(/^[\\/]+/, "")}`;
+  try {
+    await ensureFilesTab(workspaceId);
+    const result = await openPathInFilesTab(workspaceId, absPath, { line });
+    if (result !== "opened") throw new Error("The working file is missing or outside this workspace.");
+  } catch (error) {
+    notifications.showError("Could not open working file", userFacingMessage(error, "Refresh the diff and try again."));
+  }
+}
+
 const diffHunks = computed(() => {
   const diff = String((monacoDiffPayload.value as Record<string, unknown> | null)?.diff || "");
   return diff.split(/(?=^@@ )/m).filter((part) => part.startsWith("@@ "));

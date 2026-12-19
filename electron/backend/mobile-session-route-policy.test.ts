@@ -242,6 +242,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/file/git-diff": "guarded",
   "/api/file/git-refs": "guarded",
   "/api/file/git-status": "guarded",
+  "/api/file/search": "guarded",
   "/api/file/info": "guarded",
   "/api/file/list": "guarded",
   "/api/file/open-in-editor": "guarded",

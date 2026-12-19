@@ -4,6 +4,7 @@
       class="tree-node__label"
       :data-upload-folder="node.entry.kind === 'directory' ? node.entry.relativePath : undefined"
       role="treeitem"
+      :aria-selected="isSelected"
       :tabindex="0"
       :aria-expanded="node.entry.kind === 'directory' ? isExpanded : undefined"
       :class="{
@@ -229,7 +230,8 @@ async function onDrop() {
 }
 
 .tree-node__label--selected {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 17%, transparent);
 }
 
 .tree-node__label--drop {

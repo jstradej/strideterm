@@ -15,6 +15,7 @@ interface Props {
   readOnly?: boolean;
   columnSelection?: boolean;
   autoFocus?: boolean;
+  revealPosition?: { line: number; column?: number } | null;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -23,12 +24,14 @@ const props = withDefaults(defineProps<Props>(), {
   readOnly: false,
   columnSelection: false,
   autoFocus: false,
+  revealPosition: null,
 });
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   save: [];
   ready: [];
+  revealed: [];
 }>();
 
 const container = ref<HTMLDivElement | null>(null);
@@ -66,6 +69,7 @@ onMounted(() => {
   stopThemeSync = onAppThemeChange(() => monaco.editor.setTheme(monacoThemeName()));
   if (props.autoFocus) editor.focus();
   emit("ready");
+  if (props.revealPosition) applyEditorPosition(props.revealPosition);
 
   // Observe the *parent* of the container (.td__editor-wrap or similar) and
   // force the container + Monaco to that size. Monaco's built-in
@@ -100,6 +104,24 @@ onMounted(() => {
     emit("save");
   });
 });
+
+function applyEditorPosition(position: { line: number; column?: number }) {
+  if (!editor) return;
+  const line = Math.max(1, Math.min(editor.getModel()?.getLineCount() || 1, Math.floor(position.line)));
+  const column = Math.max(1, Math.floor(position.column || 1));
+  editor.revealPositionInCenter({ lineNumber: line, column });
+  editor.setPosition({ lineNumber: line, column });
+  editor.focus();
+  emit("revealed");
+}
+
+watch(
+  () => props.revealPosition,
+  (position) => {
+    if (position) applyEditorPosition(position);
+  },
+  { flush: "post" },
+);
 
 // Sync external value changes into editor (e.g. file switch, revert)
 watch(

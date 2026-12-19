@@ -28,11 +28,11 @@ function buildApi(overrides: AnyApi = {}): AnyApi {
   };
 }
 
-function mountHarness(api: AnyApi) {
+function mountHarness(api: AnyApi, onQuickOpen?: () => void) {
   return mount(
     defineComponent({
       setup() {
-        useKeyboardShortcuts(api);
+        useKeyboardShortcuts(api, { onQuickOpen });
         return () => h("div");
       },
     }),
@@ -58,6 +58,35 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
     vi.clearAllMocks();
   });
 
+  test("double Ctrl requires two isolated taps and leaves printing alone", () => {
+    const open = vi.fn();
+    const wrapper = mountHarness(buildApi(), open);
+    const key = (type: string, name: string, time: number, repeat = false) => {
+      const event = new KeyboardEvent(type, { key: name, ctrlKey: type === "keydown", repeat, cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: time });
+      window.dispatchEvent(event);
+      return event;
+    };
+    const tap = (time: number) => {
+      key("keydown", "Control", time);
+      key("keyup", "Control", time + 40);
+    };
+    tap(100);
+    tap(800);
+    key("keydown", "Control", 900);
+    expect(key("keydown", "p", 910).defaultPrevented).toBe(false);
+    key("keyup", "Control", 920);
+    tap(1000);
+    window.dispatchEvent(new Event("blur"));
+    tap(1100);
+    key("keydown", "Control", 1200, true);
+    key("keyup", "Control", 1210);
+    tap(1300);
+    expect(open).not.toHaveBeenCalled();
+    tap(1400);
+    expect(open).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
   test("Commander refresh never restarts the previous terminal", async () => {
     const api = buildApi();
     useAppStore().activeSessionId = "workspace-1:panel-1";

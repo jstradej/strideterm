@@ -78,6 +78,7 @@ describe("file-manager store", () => {
     store.setApi(api);
     await store.init("/repo/root");
     expect(store.rootPath).toBe("/repo/root");
+    expect(calls.fileList).toHaveLength(1);
     expect(calls.fileList[0].rootPath).toBe("/repo/root");
     expect(store.gitIsRepo).toBe(true);
     expect(store.dirtyCount).toBe(2);
@@ -117,6 +118,46 @@ describe("file-manager store", () => {
     await paneInit;
     expect(store.currentPath).toBe(".strideterm/run");
     expect(store.selectedEntry?.name).toBe("BRIEF.md");
+  });
+
+  it("a delayed directory listing cannot replace a newer Quick Open selection", async () => {
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { api } = makeFakeApi({
+      fileList: async ({ relativePath }: AnyObj) => {
+        if (relativePath === "slow") await slow;
+        return {
+          path: relativePath,
+          entries: relativePath ? [{ name: "a.ts", relativePath: relativePath + "/a.ts", kind: "file" }] : [],
+        };
+      },
+    });
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/r");
+    const previous = store.openFileAbsPath("/r/slow/a.ts", { line: 3 });
+    expect(await store.openFileAbsPath("/r/new/a.ts", { line: 9 })).toBe(true);
+    release();
+    expect(await previous).toBe(false);
+    expect(store.currentPath).toBe("new");
+    expect(store.selectedEntry?.relativePath).toBe("new/a.ts");
+    expect(store.editorRevealPosition?.line).toBe(9);
+  });
+
+  it("reuses loaded ancestors and never crawls sibling folders to reveal a tab", async () => {
+    const store = useFileManagerStore();
+    const { api, calls } = makeFakeApi();
+    store.setApi(api);
+    await store.init("/r");
+    await store.init("/r");
+    await store.selectEntry({ kind: "file", name: "file.ts", relativePath: "src/lib/file.ts" });
+    await store.revealTreeFile(store.selectedEntry!);
+    store.collapseTreeNode("src");
+    await store.revealTreeFile(store.selectedEntry!);
+    expect(store.treeNodes.get("src")?.expanded).toBe(true);
+    expect(calls.fileList.map((p) => p.relativePath)).toEqual(["", "src", "src/lib"]);
   });
 
   it("sortedEntries respects filterText and showHidden flags", async () => {

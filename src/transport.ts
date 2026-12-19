@@ -3704,6 +3704,8 @@ export function createRemoteTransport(
     deleteProfile: (profileId, options) => fetchJson("/api/profile/delete", { profileId, ...(options || {}) }),
     activateProfile: (profileId) => fetchJson("/api/remote-client/profile/activate", { profileId }),
     activateWorkspace: (workspaceId) => fetchJson("/api/remote-client/workspace/activate", { workspaceId }),
+    fileSearch: (p) =>
+      fetchJson("/api/file/search", p) as Promise<import("../electron/shared/file-search.js").FileSearchResult>,
     fileList: (p) => fetchJson("/api/file/list", p),
     fileTree: (p) => fetchJson("/api/file/tree", p),
     filePreview: (p) => fetchJson("/api/file/preview", p),

@@ -48,6 +48,16 @@
       <RefreshCw :size="14" aria-hidden="true" />
     </button>
 
+    <button
+      v-if="quickOpen"
+      type="button"
+      class="file-toolbar__btn"
+      title="Find file in project (press Ctrl twice)"
+      aria-label="Find file in project"
+      @click="quickOpen()"
+    >
+      <Search :size="14" aria-hidden="true" />
+    </button>
     <div class="file-toolbar__search">
       <input
         type="search"
@@ -142,6 +152,7 @@
 import { fileShortcut, newFolderKeys } from "./file-shortcuts.js";
 import { inject } from "vue";
 import {
+  Search,
   ExternalLink,
   FilePlus,
   FolderPlus,
@@ -155,6 +166,8 @@ import {
   Regex,
 } from "@lucide/vue";
 import { commanderWindowKey } from "../../../app/open-commander.js";
+import { quickOpenKey } from "../../../app/quick-open.js";
+const quickOpen = inject(quickOpenKey, null);
 const openWindow = inject(commanderWindowKey, null);
 type LayoutMode = "editor" | "browser" | "commander";
 

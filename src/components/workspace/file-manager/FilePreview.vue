@@ -155,8 +155,15 @@
 
       <!-- Image preview -->
       <template v-else-if="preview?.kind === 'image'">
-        <!-- eslint-disable-next-line @typescript-eslint/no-explicit-any -->
-        <img :src="(preview as any).imageSrc" class="file-preview__image" />
+        <img
+          v-if="preview.imageSrc && !imageFailed"
+          :key="preview.imageSrc"
+          :src="preview.imageSrc"
+          :alt="entry.name"
+          class="file-preview__image"
+          @error="imageFailed = true"
+        />
+        <div v-else class="file-preview__binary">Image preview unavailable</div>
       </template>
 
       <!-- Binary fallback -->
@@ -224,6 +231,10 @@ const remote = inject(apiKey, null)?.isRemote;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const entry = computed<Record<string, any>>(() => store.selectedEntry || {});
 const preview = computed(() => store.preview);
+const imageFailed = ref(false);
+watch(preview, () => {
+  imageFailed.value = false;
+});
 const isMarkdown = computed(() => isMarkdownFile(entry.value?.name || ""));
 const markdownPreview = ref(true);
 const markdownEditPreview = ref(false);
