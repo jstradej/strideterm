@@ -192,6 +192,7 @@ import type {
   AttachmentUploadChunkRequest,
   AttachmentUploadChunkResult,
 } from "../electron/shared/attachment-upload.js";
+import type { FileUploadResult } from "../electron/shared/file-upload.js";
 import {
   fileReadChunkResultSchema,
   type FileReadChunkRequest,
@@ -3708,6 +3709,7 @@ export function createRemoteTransport(
     filePreview: (p) => fetchJson("/api/file/preview", p),
     fileRead: (p) => fetchJson("/api/file/read", p),
     fileReadChunk: async (p) => fileReadChunkResultSchema.parse(await fetchJson("/api/file/read-chunk", p)),
+    fileUpload: (p) => fetchJson("/api/file/upload", p) as Promise<FileUploadResult>,
     fileWrite: (p) => fetchJson("/api/file/write", p),
     fileCreateFile: (p) => fetchJson("/api/file/create-file", p),
     fileCreateDir: (p) => fetchJson("/api/file/create-dir", p),

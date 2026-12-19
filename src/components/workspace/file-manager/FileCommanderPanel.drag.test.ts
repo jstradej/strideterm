@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 import FileCommanderPanel from "./FileCommanderPanel.vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import { useAppStore } from "../../../stores/app.js";
+import { COMMANDER_REMOTE_DRAG, type CommanderSourceKind } from "./commander-source.js";
 import { PATHS_MIME } from "../../../lib/terminal-path-drop.js";
 
 const entry = (relativePath: string, kind: "file" | "directory" = "file") => ({
@@ -31,7 +32,7 @@ describe("FileCommanderPanel drag", () => {
     useAppStore().payload = { meta: { platform: "linux" } } as never;
   });
 
-  function mountPanel(marked: string[]) {
+  function mountPanel(marked: string[], canUpload = false, sourceKind?: CommanderSourceKind) {
     const rows = [
       { key: "..", parent: true, entry: null },
       { key: "a b.txt", parent: false, entry: entry("a b.txt") },
@@ -49,11 +50,25 @@ describe("FileCommanderPanel drag", () => {
         rootName: "repo",
         sortBy: "name",
         sortAsc: true,
+        canUpload,
+        sourceKind,
         loading: false,
         error: "",
       },
     });
   }
+
+  it("copies operating-system files to the folder under the pointer", async () => {
+    const wrapper = mountPanel([], true);
+    const file = new File(["test"], "external.txt");
+    const dataTransfer = { types: ["Files"], files: [file], dropEffect: "" };
+    const folder = wrapper.findAll(".fcp__row")[2];
+    await folder.trigger("dragover", { dataTransfer, shiftKey: true });
+    expect(dataTransfer.dropEffect).toBe("copy");
+    await folder.trigger("drop", { dataTransfer, shiftKey: true });
+    expect(wrapper.emitted("upload")).toEqual([["src", [file], false]]);
+    expect(wrapper.emitted("drop-entries")).toBeUndefined();
+  });
 
   it("does not make the parent row draggable", () => {
     const rows = mountPanel([]).findAll(".fcp__row");
@@ -66,6 +81,14 @@ describe("FileCommanderPanel drag", () => {
     const data = dragstart(rows[1].element);
     expect(JSON.parse(data.get(PATHS_MIME)!)).toEqual(["/repo/a b.txt"]);
     expect(data.get("text/plain")).toBe("/repo/a b.txt");
+  });
+
+  it("drags an SSH entry within Commander without exposing a local path", () => {
+    const rows = mountPanel([], false, "ssh").findAll(".fcp__row");
+    const data = dragstart(rows[1].element);
+    expect(data.get(COMMANDER_REMOTE_DRAG)).toBe("remote");
+    expect(data.has(PATHS_MIME)).toBe(false);
+    expect(data.has("text/plain")).toBe(false);
   });
 
   it("drags every marked row when the dragged row is marked", () => {

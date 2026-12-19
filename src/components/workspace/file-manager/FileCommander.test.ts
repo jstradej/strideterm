@@ -222,6 +222,78 @@ describe("FileCommander", () => {
     expect(w.findAll(".fcp")[0].find(".fcp__status").text()).toContain("in 2 / 3 files");
   });
 
+  it("sorts with Ctrl+F3–F6 and keeps the selected name under the cursor", async () => {
+    const { w } = await setup();
+    await press(w, "End");
+    for (const [key, column] of [
+      ["F4", "ext"],
+      ["F5", "date"],
+      ["F6", "size"],
+      ["F3", "name"],
+    ]) {
+      await press(w, key, { ctrlKey: true });
+      expect(w.get(".fcp--active .fcp__h--" + column).text()).toContain("▲");
+      expect(cursorName(w)).toBe("zeta");
+    }
+    await press(w, "F3", { ctrlKey: true });
+    expect(w.get(".fcp--active .fcp__h--name").text()).toContain("▼");
+  });
+
+  it("targets the opposite panel without moving focus and supports keyboard navigation and rename", async () => {
+    const rename = vi.fn();
+    const create = vi.fn();
+    const { w } = await setup({ provide: { "fm-rename": rename, "fm-create-file": create } });
+    await press(w, "ArrowRight", { ctrlKey: true });
+    expect(names(w, 1)).toEqual(["[..]", "readme"]);
+    expect(cursorName(w)).toBe("[docs]");
+    await press(w, "PageDown", { ctrlKey: true });
+    expect(names(w)).toEqual(["[..]", "readme"]);
+    await press(w, "End");
+    await press(w, "F6", { shiftKey: true });
+    expect(rename).toHaveBeenCalledWith(expect.objectContaining({ relativePath: "docs/readme.md" }));
+    await press(w, "F4", { shiftKey: true });
+    expect(create).toHaveBeenCalledWith("docs");
+    await press(w, "PageUp", { ctrlKey: true });
+    expect(cursorName(w)).toBe("[docs]");
+    await press(w, "l", { metaKey: true });
+    expect(w.get(".fcp__path-input").element).toBe(document.activeElement);
+  });
+
+  it("F3 requests a quick image immediately, ignores obsolete results and caches only until refresh", async () => {
+    const entries = ["first.jpg", "second.webp", "third.png"].map((name) => entry(name, "file"));
+    let finish!: (value: unknown) => void;
+    const preview = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue({ kind: "image", imageSrc: "data:image/png;base64,xyz" });
+    const { w, store } = await setup({ api: { fileList: async () => ({ entries, path: "" }), filePreview: preview } });
+    expect(preview).not.toHaveBeenCalled();
+    await press(w, "F3");
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ quickView: true, relativePath: "first.jpg" }));
+    vi.useFakeTimers();
+    await press(w, "ArrowDown");
+    finish({ kind: "image", imageSrc: "data:image/png;base64,old" });
+    await flushPromises();
+    expect(w.find(".fcq__image").exists()).toBe(false);
+    await press(w, "ArrowDown");
+    await vi.advanceTimersByTimeAsync(40);
+    await flushPromises();
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(w.get(".fcq__image").attributes("alt")).toBe("third.png");
+    await press(w, "F3");
+    await press(w, "F3");
+    expect(preview).toHaveBeenCalledTimes(2);
+    await store.refresh();
+    await vi.advanceTimersByTimeAsync(200);
+    await flushPromises();
+    expect(preview).toHaveBeenCalledTimes(3);
+  });
+
   it("F3 opens Quick View through fileList and filePreview and never adds an editor tab", async () => {
     const { w, store, calls } = await setup();
     await press(w, "ArrowDown");
@@ -344,6 +416,122 @@ describe("FileCommander", () => {
     expect(w.find(".fce [aria-label='Open in a separate window']").exists()).toBe(false);
   });
 
+  it("deletes only the single marked row, never the next cursor or a hidden selection", async () => {
+    const remove = vi.fn();
+    const { w, store } = await setup({ provide: { "fm-delete": remove } });
+    vi.spyOn(store, "notifyOpError").mockResolvedValue();
+    await press(w, "a");
+    await press(w, "Insert");
+    expect(cursorName(w)).toBe("archive.tar");
+    await press(w, "F8");
+    expect(remove).toHaveBeenCalledWith(expect.objectContaining({ relativePath: "alpha.ts" }));
+    const vm = w.vm as unknown as { setFilter: (s: string) => void };
+    vm.setFilter("zeta");
+    await store.refresh();
+    await flushPromises();
+    expect(w.find(".fc__selection").text()).toContain("1 hidden");
+    await press(w, "Delete");
+    await press(w, "Tab");
+    expect(names(w, 1)).toContain("alpha");
+    await press(w, "Tab");
+    expect(names(w)).toEqual(["zeta"]);
+    vm.setFilter("");
+    await flushPromises();
+    await w.findAll(".fcp__row")[3].trigger("click", { ctrlKey: true });
+    await press(w, "F8");
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(w.findAll(".fcp__row--marked")).toHaveLength(2);
+  });
+
+  it("selects a range, clears marks and marks folders on touch without entering them", async () => {
+    const { w } = await setup({ narrow: true });
+    const rows = w.findAll(".fcp__row");
+    await rows[2].trigger("click");
+    await rows[4].trigger("click", { shiftKey: true });
+    expect(w.findAll('[aria-selected="true"]')).toHaveLength(3);
+    await w.get('[aria-label="Clear selection"]').trigger("click");
+    await w.get(".fc__selection button").trigger("click");
+    await rows[0].trigger("click");
+    expect(w.findAll(".fcp__row--marked")).toHaveLength(1);
+    expect(cursorName(w)).toBe("[docs]");
+    expect(names(w)).toContain("alpha");
+  });
+
+  it("marks the visible rows with Ctrl+A and Cmd+A and inverts them with numpad multiply", async () => {
+    const { w } = await setup();
+    const marked = () => w.findAll(".fcp__row--marked .fcp__name").map(label);
+    await press(w, "a", { ctrlKey: true });
+    expect(marked()).toEqual(["[docs]", "[src]", "alpha", "archive.tar", "zeta"]);
+    const vm = w.vm as unknown as { setFilter: (text: string) => void };
+    vm.setFilter("alpha");
+    await flushPromises();
+    await press(w, "*", { code: "NumpadMultiply" });
+    expect(marked()).toEqual([]);
+    expect(w.get(".fc__selection").text()).toContain("4 hidden");
+    await press(w, "a", { metaKey: true });
+    expect(marked()).toEqual(["alpha"]);
+    await press(w, "A", { metaKey: true, shiftKey: true });
+    expect(marked()).toEqual([]);
+    expect(w.find(".fc__selection [aria-label='Clear selection']").exists()).toBe(false);
+  });
+
+  it("marks ranges across movement commands without marking the parent row", async () => {
+    const { w } = await setup();
+    await w.findAll(".fcp__row")[1].trigger("dblclick");
+    await flushPromises();
+    await press(w, "Home");
+    const marked = () => w.findAll(".fcp__row--marked .fcp__name").map(label);
+    for (const [down, up] of [
+      ["ArrowDown", "ArrowUp"],
+      ["PageDown", "PageUp"],
+      ["End", "Home"],
+    ]) {
+      await press(w, down, { shiftKey: true });
+      expect(marked()).toEqual(down === "ArrowDown" ? ["[inner]"] : ["[inner]", "main"]);
+      await w.get('[aria-label="Clear selection"]').trigger("click");
+      await press(w, up, { shiftKey: true });
+      expect(marked()).toEqual(up === "ArrowUp" ? ["[inner]"] : ["[inner]", "main"]);
+      expect(cursorName(w)).toBe("[..]");
+      await w.get('[aria-label="Clear selection"]').trigger("click");
+    }
+  });
+
+  it("selects and deselects visible names by a wildcard mask with numpad plus and minus", async () => {
+    const { w } = await setup();
+    const dialog = w.get<HTMLDialogElement>(".fc__mark-dialog");
+    dialog.element.showModal = () => {
+      dialog.element.setAttribute("open", "");
+      dialog.get("input").element.focus();
+    };
+    dialog.element.close = () => dialog.element.removeAttribute("open");
+    await press(w, "+", { code: "NumpadAdd" });
+    expect(dialog.attributes("aria-label")).toBe("Select by mask");
+    expect(dialog.get("input").element).toBe(document.activeElement);
+    await dialog.get("input").setValue("*.T?");
+    await dialog.get("form").trigger("submit");
+    expect(w.findAll(".fcp__row--marked .fcp__name").map(label)).toEqual(["alpha"]);
+    expect(dialog.element.open).toBe(false);
+    await press(w, "-", { code: "NumpadSubtract" });
+    expect(dialog.attributes("aria-label")).toBe("Deselect by mask");
+    await dialog.get("input").setValue("a*");
+    await dialog.get("form").trigger("submit");
+    expect(w.findAll(".fcp__row--marked")).toHaveLength(0);
+    expect(document.activeElement).toBe(w.get(".fc").element);
+
+    await press(w, "+", { shiftKey: true, code: "Equal" });
+    expect(dialog.attributes("aria-label")).toBe("Select by mask");
+    expect(dialog.element.open).toBe(true);
+    await dialog.trigger("cancel");
+    await press(w, "-", { code: "Minus" });
+    expect(dialog.attributes("aria-label")).toBe("Deselect by mask");
+    expect(dialog.element.open).toBe(true);
+    await dialog.trigger("cancel");
+    await press(w, "*", { shiftKey: true, code: "Digit8" });
+    expect(w.findAll(".fcp__row--marked")).toHaveLength(5);
+    await press(w, "A", { ctrlKey: true, shiftKey: true });
+    expect(w.findAll(".fcp__row--marked")).toHaveLength(0);
+  });
+
   it("F2, F8 and F7 use the pane dialogs", async () => {
     const rename = vi.fn();
     const remove = vi.fn();
@@ -356,7 +544,14 @@ describe("FileCommander", () => {
     await press(w, "F8");
     expect(remove).toHaveBeenCalledWith(expect.objectContaining({ relativePath: "docs" }));
     await press(w, "F7");
-    expect(createDir).toHaveBeenCalled();
+    await press(w, "Unidentified", { code: "F7" });
+    await press(w, "K", { ctrlKey: true, shiftKey: true });
+    await press(w, "K", { metaKey: true, shiftKey: true });
+    expect(createDir).toHaveBeenCalledTimes(4);
+    await press(w, "F7", { repeat: true });
+    await press(w, "F7", { shiftKey: true });
+    await press(w, "MediaTrackPrevious");
+    expect(createDir).toHaveBeenCalledTimes(4);
   });
 
   it("a key pressed while a folder is still loading never acts on the previous folder's entries", async () => {
@@ -563,6 +758,18 @@ describe("FileCommander", () => {
       expect(searchBox(w).text()).toBe("Search: ar");
     });
 
+    it("accepts laptop marking punctuation literally while a search is active", async () => {
+      const { w } = await setup({
+        api: { fileList: async () => ({ path: "", entries: [entry("a-b+c*d.txt", "file")] }) },
+      });
+      for (const key of ["a", "-", "b", "+", "c", "*", "d"]) {
+        await press(w, key, { shiftKey: key === "+" || key === "*" });
+      }
+      expect(searchBox(w).text()).toBe("Search: a-b+c*d");
+      expect(w.findAll(".fcp__row--marked")).toHaveLength(0);
+      expect(w.get<HTMLDialogElement>(".fc__mark-dialog").element.open).toBe(false);
+    });
+
     it("matches folders without their brackets and ignores case", async () => {
       const { w } = await setup();
       await press(w, "S");
@@ -648,6 +855,50 @@ describe("FileCommander", () => {
         "src/archive.tar.gz",
       ]);
       expect(w.findAll(".fcp__row--marked").map((r) => r.find(".fcp__base").text())).toEqual(["alpha"]);
+    });
+
+    it("blocks a hidden selection instead of copying the cursor and forgets stale confirmations", async () => {
+      const fileCopy = vi.fn();
+      const { w, store, confirm } = await setupTransfer({ fileCopy });
+      vi.spyOn(store, "notifyOpError").mockResolvedValue();
+      await press(w, "a");
+      await press(w, "Insert");
+      const vm = w.vm as unknown as { setFilter: (s: string) => void };
+      vm.setFilter("zeta");
+      await press(w, "F5");
+      expect(confirm).not.toHaveBeenCalled();
+      vm.setFilter("");
+      confirm.mockImplementationOnce(async () => {
+        await store.init("/other");
+        return true;
+      });
+      await press(w, "F5");
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(fileCopy).not.toHaveBeenCalled();
+    });
+
+    it("stops between items, records the actual name and keeps unfinished marks", async () => {
+      let release!: () => void;
+      const fileCopy = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve({ entry: { relativePath: "src/alpha (copy).ts" } });
+          }),
+      );
+      const { w, store } = await setupTransfer({ fileCopy });
+      await press(w, "a");
+      await press(w, "Insert");
+      await press(w, "Insert");
+      await press(w, "F5");
+      await press(w, "F5");
+      expect(store.transfer?.running).toBe(true);
+      await w.findAll(".fc-progress button")[1].trigger("click");
+      release();
+      await flushPromises();
+      expect(fileCopy).toHaveBeenCalledTimes(1);
+      expect(store.transfer?.items[0].target).toBe("src/alpha (copy).ts");
+      expect(w.find(".fc-progress").text()).toContain("1 not started");
+      expect(w.find(".fcp__row--marked .fcp__base").text()).toBe("archive.tar");
     });
 
     it("does nothing when the confirm is declined", async () => {

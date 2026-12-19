@@ -118,6 +118,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/file/git-ignore": "deny",
   "/api/file/move": "deny",
   "/api/file/rename": "deny",
+  "/api/file/upload": "deny",
   "/api/file/write": "deny",
   "/api/ssh-file/realpath": "guarded",
   "/api/ssh-file/list": "guarded",

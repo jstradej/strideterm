@@ -1,5 +1,13 @@
 <template>
-  <div ref="paneRoot" class="workspace-pane__body workspace-pane__body--files" tabindex="0" @keydown="onKeydownPane">
+  <div
+    ref="paneRoot"
+    :data-active-files="isActiveFiles || undefined"
+    class="workspace-pane__body workspace-pane__body--files"
+    tabindex="0"
+    @keydown="onKeydownPane"
+    @dragover.capture="onUploadDragOver"
+    @drop.capture="onUploadDrop"
+  >
     <PaneShell
       v-if="showHeader"
       :title="'Files'"
@@ -10,18 +18,23 @@
     <FileToolbar
       :show-hidden="store.showHidden"
       :view-mode="store.viewMode"
-      :filter-text="store.filterText"
+      :filter-text="store.layoutMode === 'commander' ? commanderRef?.filterText : store.filterText"
       :git-is-repo="store.gitIsRepo"
       :dirty-count="store.dirtyCount"
       :layout-mode="store.layoutMode"
+      :show-upload="!appStore.isMobileSession?.()"
+      :upload-disabled="!store.rootPath || !!store.uploadStatus"
+      @upload="openUploadPicker()"
       @create-file="onCreateFile"
       @create-dir="onCreateDir"
-      @refresh="store.refresh()"
+      @refresh="refreshFiles"
       @toggle-hidden="toggleHidden"
       @toggle-view="store.viewMode = store.viewMode === 'list' ? 'grid' : 'list'"
       @set-layout="setLayout"
-      @filter="store.setFilter($event)"
+      @filter="store.layoutMode === 'commander' ? commanderRef?.setFilter($event) : store.setFilter($event)"
     />
+    <input ref="uploadPicker" type="file" multiple hidden @change="onUploadPicked" />
+    <div v-if="store.uploadStatus" class="file-manager__upload-status" role="status">{{ store.uploadStatus }}</div>
     <FileBreadcrumb v-if="store.layoutMode !== 'commander'" :items="store.breadcrumbs" @navigate="store.navigate" />
     <div class="file-manager__body">
       <nav
@@ -34,6 +47,7 @@
           type="button"
           :aria-pressed="mobilePane === 'tree'"
           :class="{ 'file-manager__mobile-view--active': mobilePane === 'tree' }"
+          title="Browse the workspace folder tree"
           @click="mobilePane = 'tree'"
         >
           Explorer
@@ -44,6 +58,7 @@
           :disabled="!store.activeTabPath"
           :aria-pressed="mobilePane === 'editor'"
           :class="{ 'file-manager__mobile-view--active': mobilePane === 'editor' }"
+          title="Return to the open file for editing"
           @click="mobilePane = 'editor'"
         >
           Editor
@@ -53,6 +68,7 @@
             type="button"
             :aria-pressed="mobilePane === 'tree'"
             :class="{ 'file-manager__mobile-view--active': mobilePane === 'tree' }"
+            title="Browse the workspace folder tree"
             @click="mobilePane = 'tree'"
           >
             Folders
@@ -61,6 +77,7 @@
             type="button"
             :aria-pressed="mobilePane === 'list'"
             :class="{ 'file-manager__mobile-view--active': mobilePane === 'list' }"
+            title="List files in this folder"
             @click="mobilePane = 'list'"
           >
             Files
@@ -70,6 +87,7 @@
             type="button"
             :aria-pressed="mobilePane === 'preview'"
             :class="{ 'file-manager__mobile-view--active': mobilePane === 'preview' }"
+            title="Preview the selected file"
             @click="mobilePane = 'preview'"
           >
             Preview
@@ -122,6 +140,7 @@
                   <button
                     type="button"
                     class="file-manager__editor-tab-close"
+                    :title="`Close ${tab.entry.name}`"
                     :aria-label="`Close ${tab.entry.name}`"
                     @click.stop="store.closeTab(tab.entry.relativePath)"
                     @keydown.stop
@@ -203,7 +222,30 @@
     <!-- File context menu -->
     <Teleport to="body">
       <div
-        v-if="fileContextMenu"
+        v-if="fileContextMenu && commanderRef?.remoteActive"
+        ref="fileMenuRef"
+        class="context-menu"
+        :style="{ position: 'fixed', left: fileContextMenu.x + 'px', top: fileContextMenu.y + 'px', zIndex: 9999 }"
+        @click.stop
+      >
+        <button
+          v-for="action in remoteActions"
+          :key="action.label"
+          type="button"
+          class="context-menu__item"
+          :title="action.label + ' on the SFTP server'"
+          :disabled="action.disabled"
+          @click="
+            dismissMenu();
+            action.run();
+          "
+        >
+          <span class="context-menu__icon" aria-hidden="true"><component :is="action.icon" :size="15" /></span>
+          <span>{{ action.label }}</span>
+        </button>
+      </div>
+      <div
+        v-else-if="fileContextMenu"
         ref="fileMenuRef"
         class="context-menu"
         :style="{ position: 'fixed', left: fileContextMenu.x + 'px', top: fileContextMenu.y + 'px', zIndex: 9999 }"
@@ -216,7 +258,7 @@
           title="Open the file in the editor"
           @click="onCtxOpen"
         >
-          <span class="context-menu__icon" aria-hidden="true">↗</span><span>Open</span>
+          <span class="context-menu__icon" aria-hidden="true"><ExternalLink :size="15" /></span><span>Open</span>
         </button>
         <button
           v-if="fileContextMenu.entry.kind === 'file' && isTextLikeEntry(fileContextMenu.entry)"
@@ -225,7 +267,7 @@
           title="Open the file in the editor, ready for typing"
           @click="onCtxEdit"
         >
-          <span class="context-menu__icon" aria-hidden="true">✎</span><span>Edit</span>
+          <span class="context-menu__icon" aria-hidden="true"><Pencil :size="15" /></span><span>Edit</span>
         </button>
         <button
           v-if="fileContextMenu.entry.kind === 'file'"
@@ -234,7 +276,8 @@
           title="Compare the saved file against HEAD, a branch or a commit"
           @click="onCtxDiff"
         >
-          <span class="context-menu__icon" aria-hidden="true">⇄</span><span>Diff vs HEAD / branch / commit…</span>
+          <span class="context-menu__icon" aria-hidden="true"><FileDiffIcon :size="15" /></span
+          ><span>Diff vs HEAD / branch / commit…</span>
         </button>
         <button
           v-if="fileContextMenu.entry.kind === 'directory'"
@@ -247,15 +290,29 @@
           "
           @click="onCtxOpenTerminal"
         >
-          <span class="context-menu__icon" aria-hidden="true">▸</span><span>Open in Terminal</span>
+          <span class="context-menu__icon" aria-hidden="true"><Terminal :size="15" /></span
+          ><span>Open in Terminal</span>
         </button>
         <button
+          v-if="!appStore.isRemoteTransport"
           type="button"
           class="context-menu__item"
-          title="Show it in your system file manager"
+          :title="revealLabel"
           @click="onCtxReveal"
         >
-          <span class="context-menu__icon" aria-hidden="true">📂</span><span>Open in Explorer</span>
+          <span class="context-menu__icon" aria-hidden="true"><FolderOpen :size="15" /></span
+          ><span>{{ revealLabel }}</span>
+        </button>
+        <button
+          v-if="!appStore.isMobileSession?.()"
+          type="button"
+          class="context-menu__item"
+          :disabled="!!store.uploadStatus"
+          title="Choose files from this computer to add to the selected folder. Existing names are skipped."
+          @click="onCtxUpload"
+        >
+          <span class="context-menu__icon" aria-hidden="true"><Upload :size="15" /></span
+          ><span>Upload files here…</span>
         </button>
         <button
           v-if="canCopyToThisComputer && fileContextMenu.entry.kind === 'file'"
@@ -265,7 +322,8 @@
           title="Download the file from the other computer and save it on this one"
           @click="onCtxCopyToThisComputer"
         >
-          <span class="context-menu__icon" aria-hidden="true">⤓</span><span>Copy to this computer</span>
+          <span class="context-menu__icon" aria-hidden="true"><Download :size="15" /></span
+          ><span>Copy to this computer</span>
         </button>
         <div class="context-menu__divider"></div>
         <button
@@ -274,49 +332,73 @@
           title="Copy the full path to the clipboard"
           @click="onCtxCopyPath"
         >
-          <span class="context-menu__icon" aria-hidden="true">📋</span><span>Copy Absolute Path</span>
+          <span class="context-menu__icon" aria-hidden="true"><ClipboardCopy :size="15" /></span
+          ><span>Copy Absolute Path</span>
         </button>
         <button
+          v-if="!fileContextMenu.background || fileContextMenu.entry.relativePath"
           type="button"
           class="context-menu__item"
           title="Copy the path relative to the workspace folder"
           @click="onCtxCopyRelativePath"
         >
-          <span class="context-menu__icon" aria-hidden="true">📋</span><span>Copy Relative Path</span>
+          <span class="context-menu__icon" aria-hidden="true"><Link :size="15" /></span><span>Copy Relative Path</span>
         </button>
         <div class="context-menu__divider"></div>
         <button
+          v-if="!fileContextMenu.background"
           type="button"
           class="context-menu__item"
-          title="Remember it for Paste here; the original stays"
+          title="Paste a copy elsewhere and keep the original."
           @click="onCtxCopy"
         >
-          <span class="context-menu__icon" aria-hidden="true">⎘</span><span>Copy</span>
+          <span class="context-menu__icon" aria-hidden="true"><Copy :size="15" /></span><span>Copy</span>
         </button>
         <button
+          v-if="!fileContextMenu.background"
           type="button"
           class="context-menu__item"
-          title="Remember it for Paste here; Paste moves it"
+          title="Move this item when you choose Paste here."
           @click="onCtxCut"
         >
-          <span class="context-menu__icon" aria-hidden="true">✂</span><span>Cut</span>
+          <span class="context-menu__icon" aria-hidden="true"><Scissors :size="15" /></span><span>Cut</span>
         </button>
         <button
-          v-if="store.clipboard"
+          v-if="commanderRef?.copied"
+          type="button"
+          class="context-menu__item"
+          title="Copy the Commander selection into this folder"
+          @click="onCtxPaste"
+        >
+          <span class="context-menu__icon" aria-hidden="true"><ClipboardPaste :size="15" /></span
+          ><span>Paste here</span>
+        </button>
+        <button
+          v-else-if="store.clipboard"
           type="button"
           class="context-menu__item"
           :title="`${store.clipboard.op === 'cut' ? 'Move' : 'Copy'} ${store.clipboard.entry.name} into this folder`"
           @click="onCtxPaste"
         >
-          <span class="context-menu__icon" aria-hidden="true">📥</span><span>Paste here</span>
+          <span class="context-menu__icon" aria-hidden="true"><ClipboardPaste :size="15" /></span
+          ><span>Paste here</span>
         </button>
-        <button type="button" class="context-menu__item" title="Rename it" @click="onCtxRename">
-          <span class="context-menu__icon" aria-hidden="true">✎</span><span>Rename</span
+        <button
+          v-if="!fileContextMenu.background"
+          type="button"
+          class="context-menu__item"
+          title="Rename this item (F2)"
+          @click="onCtxRename"
+        >
+          <span class="context-menu__icon" aria-hidden="true"><TextCursorInput :size="15" /></span><span>Rename</span
           ><kbd class="fm-menu__shortcut">F2</kbd>
         </button>
-        <div class="context-menu__divider"></div>
+        <div
+          v-if="!fileContextMenu.background || store.clipboard || commanderRef?.copied"
+          class="context-menu__divider"
+        ></div>
         <button type="button" class="context-menu__item" title="Create a new file in this folder" @click="onCtxNewFile">
-          <span class="context-menu__icon" aria-hidden="true">+</span><span>New File…</span>
+          <span class="context-menu__icon" aria-hidden="true"><FilePlus :size="15" /></span><span>New File…</span>
         </button>
         <button
           type="button"
@@ -324,16 +406,39 @@
           title="Create a new folder in this folder"
           @click="onCtxNewFolder"
         >
-          <span class="context-menu__icon" aria-hidden="true">+</span><span>New Folder…</span>
+          <span class="context-menu__icon" aria-hidden="true"><FolderPlus :size="15" /></span><span>New Folder…</span>
         </button>
-        <div class="context-menu__divider"></div>
         <button
+          v-if="fileContextMenu.background"
+          type="button"
+          class="context-menu__item"
+          title="Reload the folder listing"
+          @click="onCtxRefresh"
+        >
+          <span class="context-menu__icon" aria-hidden="true"><RefreshCw :size="15" /></span><span>Refresh</span>
+        </button>
+        <button
+          v-if="fileContextMenu.background && commanderRef?.allowParent"
+          type="button"
+          class="context-menu__item"
+          :disabled="!!store.uploadStatus || store.transfer?.running"
+          title="Revoke outside folder access in all windows for this workspace and return to the workspace"
+          @click="onCtxForgetAccess"
+        >
+          <span class="context-menu__icon" aria-hidden="true"><ShieldOff :size="15" /></span
+          ><span>Forget folder access</span>
+        </button>
+        <div v-if="!fileContextMenu.background" class="context-menu__divider"></div>
+        <button
+          v-if="!fileContextMenu.background"
           type="button"
           class="context-menu__item context-menu__item--danger"
-          title="Delete it after a confirmation"
+          :disabled="store.layoutMode === 'commander' && !commanderRef?.deleteTarget"
+          :title="commanderRef?.deleteProblem || 'Delete it after a confirmation'"
           @click="onCtxDelete"
         >
-          <span class="context-menu__icon" aria-hidden="true">✕</span><span>Delete</span
+          <span class="context-menu__icon" aria-hidden="true"><Trash2 :size="15" /></span
+          ><span>Delete{{ commanderRef?.deleteTarget ? " " + commanderRef.deleteTarget.name : "" }}</span
           ><kbd class="fm-menu__shortcut">{{ store.layoutMode === "commander" ? "F8" : "Del" }}</kbd>
         </button>
       </div>
@@ -345,21 +450,39 @@
     </Teleport>
 
     <!-- Create dialog -->
-    <div v-if="createDialog" class="fm-dialog-backdrop">
-      <div class="fm-dialog">
+    <div v-if="createDialog" class="fm-dialog-backdrop" @keydown.stop @keydown.esc="createDialog = null">
+      <div
+        class="fm-dialog"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="createDialog.type === 'file' ? 'New File' : 'New Folder'"
+      >
         <h3>{{ createDialog.type === "file" ? "New File" : "New Folder" }}</h3>
         <input
           ref="createInput"
           v-model="createDialog.name"
+          title="Enter a name and press Enter to create it or Escape to cancel."
           class="fm-dialog__input"
           :placeholder="createDialog.type === 'file' ? 'filename.txt' : 'folder-name'"
           @keydown.enter="confirmCreate"
-          @keydown.escape="createDialog = null"
         />
         <p v-if="createDialog && store.error" class="fm-dialog__error">{{ store.error }}</p>
         <div class="fm-dialog__actions">
-          <button type="button" class="button button--ghost" @click="createDialog = null">Cancel</button>
-          <button type="button" class="button" :disabled="!createDialog.name.trim()" @click="confirmCreate">
+          <button
+            type="button"
+            class="button button--ghost"
+            title="Cancel without creating anything (Esc)"
+            @click="createDialog = null"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="button"
+            :disabled="!createDialog.name.trim()"
+            title="Create this item in the chosen folder (Enter)"
+            @click="confirmCreate"
+          >
             Create
           </button>
         </div>
@@ -367,20 +490,33 @@
     </div>
 
     <!-- Rename dialog -->
-    <div v-if="renameDialog" class="fm-dialog-backdrop">
-      <div class="fm-dialog">
+    <div v-if="renameDialog" class="fm-dialog-backdrop" @keydown.stop @keydown.esc="renameDialog = null">
+      <div class="fm-dialog" role="dialog" aria-modal="true" aria-label="Rename">
         <h3>Rename</h3>
         <input
           ref="renameInput"
           v-model="renameDialog.newName"
+          title="Enter a new name. Press Enter to rename or Escape to cancel."
           class="fm-dialog__input"
           @keydown.enter="confirmRename"
-          @keydown.escape="renameDialog = null"
         />
         <p v-if="store.error" class="fm-dialog__error">{{ store.error }}</p>
         <div class="fm-dialog__actions">
-          <button type="button" class="button button--ghost" @click="renameDialog = null">Cancel</button>
-          <button type="button" class="button" :disabled="!renameDialog.newName.trim()" @click="confirmRename">
+          <button
+            type="button"
+            class="button button--ghost"
+            title="Keep the original name (Esc)"
+            @click="renameDialog = null"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="button"
+            :disabled="!renameDialog.newName.trim()"
+            title="Apply the new name (Enter)"
+            @click="confirmRename"
+          >
             Rename
           </button>
         </div>
@@ -388,16 +524,35 @@
     </div>
 
     <!-- Delete confirm -->
-    <div v-if="deleteDialog" class="fm-dialog-backdrop">
-      <div class="fm-dialog">
+    <div v-if="deleteDialog" class="fm-dialog-backdrop" @keydown.stop @keydown.esc="!deleting && (deleteDialog = null)">
+      <div class="fm-dialog" role="alertdialog" aria-modal="true" aria-label="Confirm deletion">
         <h3>Delete {{ deleteDialog.entry.kind === "directory" ? "folder" : "file" }}?</h3>
         <p class="fm-dialog__text">
-          Are you sure you want to delete <strong>{{ deleteDialog.entry.name }}</strong>?
+          Permanently delete <strong>{{ deleteDialog.entry.relativePath }}</strong>{{
+            deleteDialog.entry.kind === "directory" ? " and all its contents" : ""
+          }}? This cannot be undone.
         </p>
         <p v-if="store.error" class="fm-dialog__error">{{ store.error }}</p>
         <div class="fm-dialog__actions">
-          <button type="button" class="button button--ghost" @click="deleteDialog = null">Cancel</button>
-          <button type="button" class="button" style="background: var(--danger)" @click="confirmDelete">Delete</button>
+          <button
+            ref="deleteCancel"
+            title="Keep this item (Esc)"
+            type="button"
+            class="button button--ghost"
+            :disabled="deleting"
+            @click="deleteDialog = null"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="button button--danger"
+            :disabled="deleting"
+            title="Delete from disk permanently, including all folder contents."
+            @click="confirmDelete"
+          >
+            Delete permanently
+          </button>
         </div>
       </div>
     </div>
@@ -405,6 +560,27 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ClipboardCopy,
+  ClipboardPaste,
+  Copy,
+  Download,
+  ExternalLink,
+  FileDiff as FileDiffIcon,
+  FilePlus,
+  FolderOpen,
+  FolderPlus,
+  Link,
+  Pencil,
+  RefreshCw,
+  ShieldOff,
+  Scissors,
+  Terminal,
+  TextCursorInput,
+  Trash2,
+  Upload,
+} from "@lucide/vue";
+import { revealLabel, commanderActionKey } from "./file-manager/file-shortcuts.js";
 import { ref, watch, onMounted, onBeforeUnmount, nextTick, provide, computed, inject } from "vue";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
@@ -414,6 +590,7 @@ import { rlog } from "../../lib/renderer-log.js";
 import { canSaveHostFiles, readHostFile, saveBlobAsDownload } from "../../lib/attachment-download.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import PaneShell from "../layout/PaneShell.vue";
+import { getDroppedFiles } from "./file-manager/file-drop.js";
 import FileToolbar from "./file-manager/FileToolbar.vue";
 import FileBreadcrumb from "./file-manager/FileBreadcrumb.vue";
 import FileTree from "./file-manager/FileTree.vue";
@@ -465,13 +642,13 @@ watch(
   { immediate: true },
 );
 const ownerWorkspaceId = inject(filesOwnerWorkspaceIdKey, null);
+const isActiveFiles = computed(
+  () =>
+    appStore.activeViewId === `files:${props.workspaceId}` &&
+    (!ownerWorkspaceId?.value || ownerWorkspaceId.value === appStore.myActiveWorkspaceId),
+);
 watch(
-  [
-    () =>
-      appStore.activeViewId === `files:${props.workspaceId}` &&
-      (!ownerWorkspaceId?.value || ownerWorkspaceId.value === appStore.myActiveWorkspaceId),
-    commanderRef,
-  ],
+  [isActiveFiles, commanderRef],
   ([active, commander]) => {
     if (active && commander) commander.focus();
   },
@@ -510,10 +687,39 @@ const renameDialog = ref<{ entry: Record<string, any>; newName: string } | null>
 const renameInput = ref<HTMLInputElement | null>(null);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const deleteDialog = ref<{ entry: Record<string, any> } | null>(null);
+const deleting = ref(false);
+const deleteCancel = ref<HTMLButtonElement | null>(null);
+watch(
+  [createDialog, renameDialog],
+  ([create, rename]) => {
+    if (!create && !rename && document.activeElement === document.body) commanderRef.value?.focus();
+  },
+  { flush: "post" },
+);
+watch(
+  deleteDialog,
+  (dialog) => {
+    if (dialog) {
+      store.error = null;
+      deleteCancel.value?.focus();
+    } else if (document.activeElement === document.body) commanderRef.value?.focus();
+  },
+  { flush: "post" },
+);
+watch(
+  [() => store.rootPath, () => ownerWorkspaceId?.value, () => props.workspaceId, () => store.layoutMode],
+  () => {
+    deleteDialog.value = null;
+    renameDialog.value = null;
+    createDialog.value = null;
+    dismissMenu();
+  },
+  { flush: "sync" },
+);
 
 // Context menu
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const fileContextMenu = ref<{ x: number; y: number; entry: Record<string, any> } | null>(null);
+const fileContextMenu = ref<{ x: number; y: number; background?: boolean; entry: Record<string, any> } | null>(null);
 const fileMenuRef = ref<HTMLElement | null>(null);
 
 // Drag-drop state shared via provide
@@ -603,6 +809,62 @@ const headerActions = computed(() => [
   },
 ]);
 
+provide("fm-folder-menu", (event: MouseEvent, path: string) => {
+  if (!store.rootPath) return;
+  fileContextMenu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    background: true,
+    entry: { kind: "directory", relativePath: path },
+  };
+});
+
+async function onCtxForgetAccess() {
+  dismissMenu();
+  if (await commanderRef.value?.forgetFolderAccess()) showToast("Folder access forgotten for this workspace");
+}
+
+const remoteActions = computed(() => {
+  const commander = commanderRef.value;
+  const menu = fileContextMenu.value;
+  if (!menu || !commander?.remoteActive) return [];
+  return [
+    ...(!menu.background && menu.entry.kind === "file"
+      ? [
+          { label: "Quick View (F3)", icon: ExternalLink, run: commander.toggleQuickView },
+          { label: "Edit (F4)", icon: Pencil, run: commander.toggleEditor },
+        ]
+      : []),
+    ...(!menu.background
+      ? [
+          {
+            label: "Copy to other panel (F5)",
+            icon: Download,
+            run: commander.copyToOther,
+            disabled: !commander.transferable,
+          },
+          { label: "Rename (F2)", icon: TextCursorInput, run: commander.renameCursor },
+          { label: "Delete (F8)", icon: Trash2, run: commander.deleteCursor, disabled: !commander.deleteTarget },
+        ]
+      : []),
+    { label: "Upload files here…", icon: Upload, run: commander.remoteUpload },
+    { label: "Copy Remote Path", icon: ClipboardCopy, run: () => copyText("/" + menu.entry.relativePath) },
+    { label: "New File…", icon: FilePlus, run: commander.remoteCreateFile },
+    { label: "New Folder…", icon: FolderPlus, run: commander.createFolder },
+    { label: "Refresh", icon: RefreshCw, run: commander.refreshRemote },
+  ];
+});
+
+function refreshFiles() {
+  commanderRef.value?.refreshRemote();
+  void store.refresh();
+}
+
+function onCtxRefresh() {
+  dismissMenu();
+  void store.refresh();
+}
+
 // Provide context menu opener to children
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 provide("fm-context-menu", (event: MouseEvent, entry: Record<string, any>) => {
@@ -612,7 +874,13 @@ provide("fm-context-menu", (event: MouseEvent, entry: Record<string, any>) => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 provide("fm-rename", (entry: Record<string, any>) => {
   renameDialog.value = { entry, newName: entry.name as string };
-  nextTick(() => renameInput.value?.focus());
+  nextTick(() => {
+    const input = renameInput.value;
+    if (!input) return;
+    input.focus();
+    const dot = input.value.lastIndexOf(".");
+    input.setSelectionRange(0, entry.kind === "file" && dot > 0 ? dot : input.value.length);
+  });
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -620,8 +888,8 @@ provide("fm-delete", (entry: Record<string, any>) => {
   deleteDialog.value = { entry };
 });
 
-provide("fm-create-file", () => onCreateFile());
-provide("fm-create-dir", () => onCreateDir());
+provide("fm-create-file", onCreateFile);
+provide("fm-create-dir", onCreateDir);
 provide("fm-toast", showToast);
 
 // Viewport-clamp the context menu
@@ -693,7 +961,7 @@ function onCtxDiff() {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function absolutePathFor(entry: Record<string, any> | null | undefined) {
   const root = store.rootPath.replace(/\\/g, "/");
-  return entry?.relativePath ? `${root}/${entry.relativePath as string}` : root;
+  return entry?.relativePath ? `${root.replace(/\/$/, "")}/${entry.relativePath as string}` : root;
 }
 
 function onCtxCopyPath() {
@@ -730,6 +998,7 @@ async function onCtxOpenTerminal() {
 }
 
 function onCtxCopy() {
+  commanderRef.value?.clearCopied();
   const entry = fileContextMenu.value?.entry;
   dismissMenu();
   if (entry) {
@@ -740,6 +1009,7 @@ function onCtxCopy() {
 }
 
 function onCtxCut() {
+  commanderRef.value?.clearCopied();
   const entry = fileContextMenu.value?.entry;
   dismissMenu();
   if (entry) {
@@ -757,7 +1027,8 @@ function onCtxPaste() {
       ? (entry.relativePath as string)
       : parentPath(entry.relativePath as string)
     : store.currentPath;
-  store.pasteEntry(targetDir);
+  if (commanderRef.value?.copied) commanderRef.value.pasteCopied(targetDir);
+  else void store.pasteEntry(targetDir);
 }
 
 function onCtxRename() {
@@ -772,7 +1043,8 @@ function onCtxRename() {
 function onCtxDelete() {
   const entry = fileContextMenu.value?.entry;
   dismissMenu();
-  if (entry) deleteDialog.value = { entry };
+  if (store.layoutMode === "commander") commanderRef.value?.deleteCursor();
+  else if (entry) deleteDialog.value = { entry };
 }
 
 const canCopyToThisComputer = canSaveHostFiles(appStore.getApi());
@@ -876,12 +1148,14 @@ async function toggleHidden() {
   }
 }
 
-function onCreateFile(targetPath = store.currentPath) {
+function onCreateFile(targetPath = commanderRef.value?.uploadPath ?? store.currentPath) {
+  if (commanderRef.value?.remoteActive) return commanderRef.value.remoteCreateFile();
   createDialog.value = { type: "file", name: "", targetPath };
   nextTick(() => createInput.value?.focus());
 }
 
-function onCreateDir(targetPath = store.currentPath) {
+function onCreateDir(targetPath = commanderRef.value?.uploadPath ?? store.currentPath) {
+  if (commanderRef.value?.remoteActive) return commanderRef.value.createFolder();
   createDialog.value = { type: "dir", name: "", targetPath };
   nextTick(() => createInput.value?.focus());
 }
@@ -897,8 +1171,11 @@ async function confirmCreate() {
       if (createDialog.value === requestDialog) createDialog.value = null;
       return;
     }
-    if (!created) return;
-    if (createDialog.value === requestDialog) createDialog.value = null;
+    if (!created || createDialog.value !== requestDialog) return;
+    createDialog.value = null;
+    if (commanderRef.value && store.selectedEntry?.kind === "file") {
+      await commanderRef.value.openInEditor(store.selectedEntry as CommanderEntry);
+    }
     return;
   } else {
     await store.createDirectory(requestDialog.name.trim(), requestDialog.targetPath);
@@ -921,12 +1198,21 @@ async function confirmRename() {
 }
 
 async function confirmDelete() {
-  if (!deleteDialog.value) return;
+  const dialog = deleteDialog.value;
+  if (!dialog || deleting.value) return;
+  if (store.layoutMode === "commander" && commanderRef.value?.deleteTarget !== dialog.entry) {
+    deleteDialog.value = null;
+    await store.notifyOpError("Delete cancelled", "The selection changed. Review it and try again.");
+    return;
+  }
   store.error = null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await store.deleteEntry(deleteDialog.value.entry as any);
-  if (store.error) return;
-  deleteDialog.value = null;
+  deleting.value = true;
+  try {
+    await store.deleteEntry(dialog.entry as CommanderEntry);
+    if (!store.error && dialog === deleteDialog.value) deleteDialog.value = null;
+  } finally {
+    deleting.value = false;
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -938,6 +1224,54 @@ function onOpenEdit(entry: Record<string, any>) {
     .catch((err: unknown) => {
       rlog("warn", "file-manager: selectEntry before edit failed", { err: (err as Error)?.message || String(err) });
     });
+}
+
+const uploadPicker = ref<HTMLInputElement | null>(null);
+let uploadDestination: { root: string; path: string } | null = null;
+
+function onCtxUpload() {
+  const entry = fileContextMenu.value?.entry;
+  dismissMenu();
+  if (entry) openUploadPicker(entry.kind === "directory" ? entry.relativePath : parentPath(entry.relativePath));
+}
+
+function openUploadPicker(
+  path = store.layoutMode === "commander" ? commanderRef.value?.uploadPath : store.currentPath,
+) {
+  if (commanderRef.value?.remoteActive) return commanderRef.value.remoteUpload();
+  if (path === undefined || !store.rootPath || store.uploadStatus) return;
+  uploadDestination = { root: store.rootPath, path };
+  uploadPicker.value?.click();
+}
+
+function onUploadPicked(event: Event) {
+  const picker = event.target as HTMLInputElement;
+  const files = Array.from(picker.files ?? []);
+  picker.value = "";
+  const destination = uploadDestination;
+  uploadDestination = null;
+  if (destination) void store.uploadFiles(files, destination.path, destination.root);
+}
+
+function onUploadDragOver(event: DragEvent) {
+  if (!event.dataTransfer?.types?.includes("Files") || store.layoutMode === "commander") return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.dataTransfer.dropEffect = appStore.isMobileSession?.() || store.uploadStatus ? "none" : "copy";
+}
+
+function onUploadDrop(event: DragEvent) {
+  if (!event.dataTransfer?.types?.includes("Files")) return;
+  event.preventDefault();
+  if (store.layoutMode === "commander") return;
+  event.stopPropagation();
+  if (appStore.isMobileSession?.()) return;
+  const target = event.target as Element;
+  const folder = target.closest<HTMLElement>("[data-upload-folder]")?.dataset.uploadFolder;
+  const path = folder ?? (target.closest(".file-manager__tree") ? "" : store.currentPath);
+  const files = getDroppedFiles(event.dataTransfer);
+  if (files.hasDirectory) void store.notifyOpError("Cannot upload folders", "Choose or drop individual files.");
+  void store.uploadFiles(files.files, path);
 }
 
 // Drop on tree root area = move to repo root
@@ -1078,7 +1412,45 @@ async function copyText(text: string) {
   document.body.removeChild(el);
 }
 
+// The active Files tab can retain focus on a toolbar button after a click,
+// or lose it to the document when a picker closes. Keep function keys local.
+function onCommanderFunctionKey(event: KeyboardEvent) {
+  if (event.defaultPrevented || !isActiveFiles.value || !commanderRef.value) return;
+  const action = commanderActionKey(event);
+  if (!action && !/^F[2-8]$/.test(event.key)) return;
+  const target = event.target;
+  const inFiles =
+    target instanceof Element &&
+    paneRoot.value?.contains(target) &&
+    !target.closest(".fct, .fce, .monaco-editor, .fm-diff-inline");
+  const fromFilter = target instanceof Element && target.closest(".file-toolbar");
+  const fromFiles = action
+    ? inFiles && (!isTextEntryTarget(target) || fromFilter)
+    : inFiles && (target === paneRoot.value || target.closest(".file-toolbar button"));
+  if (target !== document.body && !fromFiles && !(target instanceof Element && target.matches(".tab--active"))) return;
+  if (
+    appStore.dialogLayers.length ||
+    fileContextMenu.value ||
+    document.querySelector('[aria-modal="true"], dialog[open]')
+  )
+    return;
+  if (action) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) {
+      if (action === "F3") {
+        commanderRef.value.toggleQuickView();
+        commanderRef.value.focus();
+      } else if (action === "F4") commanderRef.value.toggleEditor();
+      else commanderRef.value.createFolder();
+    }
+    return;
+  }
+  commanderRef.value.onKeydown(event);
+}
+
 onMounted(() => {
+  window.addEventListener("keydown", onCommanderFunctionKey, true);
   const api = appStore.getApi();
   store.setApi(api);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1089,6 +1461,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onCommanderFunctionKey, true);
   paneResizeObserver?.disconnect();
   paneResizeObserver = null;
   if (toastTimer) clearTimeout(toastTimer);
@@ -1103,6 +1476,10 @@ onBeforeUnmount(() => {
   height: 100%;
   overflow: hidden;
   outline: none;
+}
+
+.file-manager__upload-status {
+  padding: 4px 8px;
 }
 
 .file-manager__body {
@@ -1453,6 +1830,7 @@ onBeforeUnmount(() => {
 }
 
 .fm-dialog__text {
+  overflow-wrap: anywhere;
   margin: 0 0 12px;
   font-size: 13px;
   color: var(--muted);

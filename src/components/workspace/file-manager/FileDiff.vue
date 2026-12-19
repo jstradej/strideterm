@@ -71,6 +71,7 @@
         <input
           type="text"
           class="fm-diff__input"
+          title="Paste a commit hash and press Enter to compare the saved file"
           placeholder="…or paste commit hash"
           :value="manualCommit"
           @input="manualCommit = ($event.target as HTMLInputElement).value"

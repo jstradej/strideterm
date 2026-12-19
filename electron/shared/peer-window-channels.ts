@@ -58,6 +58,7 @@ export const PEER_WINDOW_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "window:visibility",
   "window:confirm-close-request",
   "shortcut:new-window",
+  "shortcut:menu",
 ]);
 
 export const PEER_WINDOW_REFUSED_MESSAGE = "This action is not available in a window attached to another desktop.";

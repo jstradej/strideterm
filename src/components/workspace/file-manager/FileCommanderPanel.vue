@@ -1,20 +1,42 @@
 <template>
   <section class="fcp" :class="{ 'fcp--active': active }" :data-active="active" @mousedown="$emit('activate')">
     <div class="fcp__drive">
-      <button type="button" class="fcp__drive-btn" title="Go to the workspace root" @click="$emit('go-root')">
-        ▣ {{ rootName }}
-      </button>
-      <button type="button" class="fcp__drive-btn" title="Go to the workspace root" @click="$emit('go-root')">\</button>
+      <CommanderSourcePicker
+        ref="sourcePicker"
+        :kind="sourceKind || 'workspace'"
+        :label="sourceLabel || workspaceName || rootName"
+        :show-drive="showDrive"
+        :workspace-id="sourceWorkspaceId"
+        @choose-workspace="$emit('choose-workspace')"
+        @choose-drive="$emit('go-drive')"
+        @choose-ssh="$emit('choose-ssh', $event)"
+      />
       <button
         type="button"
         class="fcp__drive-btn"
-        title="Go to the parent folder"
-        :disabled="!path"
+        title="Go to the source root (Ctrl+&#92;)"
+        aria-label="Go to source root"
+        @click="$emit('go-root')"
+      >
+        <ArrowUpToLine :size="12" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="fcp__drive-btn"
+        :title="
+          !path && allowParent
+            ? 'Open the parent folder outside this root (Backspace). Requires local permission.'
+            : macKeyboard
+              ? 'Go up one folder (Backspace or Cmd+↑)'
+              : 'Go up one folder (Backspace)'
+        "
+        :disabled="!path && !allowParent"
         @click="$emit('go-up')"
       >
         ..
       </button>
       <FileCommanderLaunchMenu
+        v-if="sourceKind !== 'ssh'"
         class="fcp__drive-btn--first-action"
         :items="shells ?? []"
         :current-key="shellKey"
@@ -22,12 +44,13 @@
         menu-label="Choose a shell"
         title="Open {name} in this folder"
         empty-title="No shell available"
-        shortcut="Ctrl+Shift+T"
+        :shortcut="fileShortcut('Shift+T')"
         @pick="(key: string) => $emit('open-terminal', key)"
       >
-        &gt;_
+        <Terminal :size="13" aria-hidden="true" />
       </FileCommanderLaunchMenu>
       <FileCommanderLaunchMenu
+        v-if="sourceKind !== 'ssh'"
         :items="agents ?? []"
         :current-key="agentKey"
         label="Open an agent in this folder"
@@ -36,16 +59,17 @@
         empty-title="No agent available"
         @pick="(key: string) => $emit('open-agent', key)"
       >
-        <span class="fcp__emoji">🤖</span>
+        <Bot :size="13" aria-hidden="true" />
       </FileCommanderLaunchMenu>
       <button
+        v-if="sourceKind !== 'ssh'"
         type="button"
         class="fcp__drive-btn"
-        title="Compare the marked files, or the cursor file with the same name in the other panel (Ctrl+Shift+D)"
+        :title="`Compare two marked files or match the current filename in the other panel (${fileShortcut('Shift+D')})`"
         aria-label="Compare files"
         @click="$emit('compare')"
       >
-        ⇄
+        <ArrowLeftRight :size="13" aria-hidden="true" />
       </button>
     </div>
     <input
@@ -54,6 +78,7 @@
       v-model="pathDraft"
       class="fcp__path fcp__path-input"
       aria-label="Folder or file path"
+      title="Enter opens the path under the current root. Escape cancels."
       spellcheck="false"
       @keydown.enter.prevent="finishPathEdit(true)"
       @keydown.escape.prevent="finishPathEdit(false)"
@@ -63,25 +88,59 @@
       v-else
       class="fcp__path"
       data-role="path-line"
-      :title="`${pathLine} — click to type or paste a folder or file path`"
+      :title="`${pathLine} — ${fileShortcut('L')} to type or paste a folder or file path`"
       @click="startPathEdit"
     >
       {{ pathLine }}
     </div>
     <div class="fcp__header">
-      <button type="button" class="fcp__h fcp__h--name" @click="$emit('sort', 'name')">
+      <button
+        type="button"
+        class="fcp__h fcp__h--name"
+        title="Sort by name (Ctrl+F3). Click again to reverse."
+        @click="$emit('sort', 'name')"
+      >
         Name{{ indicator("name") }}
       </button>
-      <button type="button" class="fcp__h fcp__h--ext" @click="$emit('sort', 'ext')">Ext{{ indicator("ext") }}</button>
-      <button type="button" class="fcp__h fcp__h--size" @click="$emit('sort', 'size')">
+      <button
+        type="button"
+        class="fcp__h fcp__h--ext"
+        title="Sort by extension (Ctrl+F4). Click again to reverse."
+        @click="$emit('sort', 'ext')"
+      >
+        Ext{{ indicator("ext") }}
+      </button>
+      <button
+        type="button"
+        class="fcp__h fcp__h--size"
+        title="Sort by size (Ctrl+F6). Click again to reverse."
+        @click="$emit('sort', 'size')"
+      >
         Size{{ indicator("size") }}
       </button>
-      <button type="button" class="fcp__h fcp__h--date" @click="$emit('sort', 'modified')">
+      <button
+        type="button"
+        class="fcp__h fcp__h--date"
+        title="Sort by date (Ctrl+F5). Click again to reverse."
+        @click="$emit('sort', 'modified')"
+      >
         Date{{ indicator("modified") }}
       </button>
-      <span class="fcp__h fcp__h--git">Git</span>
+      <span v-if="sourceKind !== 'ssh'" class="fcp__h fcp__h--git">Git</span>
     </div>
-    <div ref="body" class="fcp__body" role="listbox" :aria-label="`${side} panel`">
+    <div
+      ref="body"
+      class="fcp__body"
+      :class="{ 'fcp__body--drop': dropPath === path }"
+      role="listbox"
+      aria-multiselectable="true"
+      :aria-label="`${side} panel`"
+      @contextmenu.prevent="$emit('folder-contextmenu', $event)"
+      @dragover="onDragOver"
+      @dragleave="onDragLeave"
+      @drop="onDrop"
+      @dragend="$emit('drag-end')"
+    >
       <div
         v-for="(row, index) in rows"
         :key="row.key"
@@ -89,20 +148,22 @@
         :class="{
           'fcp__row--cursor': index === cursor,
           'fcp__row--marked': marked.has(row.key),
+          'fcp__row--drop': row.entry?.relativePath === dropPath,
           'fcp__row--dir': row.parent || row.entry?.kind === 'directory',
         }"
         role="option"
-        :aria-selected="index === cursor"
+        :aria-selected="marked.has(row.key)"
+        :aria-current="index === cursor ? true : undefined"
         :data-index="index"
-        :title="row.entry?.name || '..'"
+        :title="(row.entry?.name || '..') + (macKeyboard ? ' · Enter or Cmd+↓ to open, Cmd+Y for Quick View' : '')"
         :draggable="!row.parent && !!row.entry"
         @dragstart="onRowDragStart(row, $event)"
         @click="$emit('row-click', index, $event)"
         @dblclick="$emit('row-dblclick', index)"
-        @contextmenu.prevent="$emit('row-contextmenu', index, $event)"
+        @contextmenu.stop.prevent="$emit('row-contextmenu', index, $event)"
       >
         <span class="fcp__c fcp__c--name">
-          <span class="fcp__icon">{{ row.entry ? iconFor(row.entry) : "↰" }}</span>
+          <span class="fcp__icon">{{ marked.has(row.key) ? "✓" : row.entry ? iconFor(row.entry) : "↰" }}</span>
           <span class="fcp__name">
             <template v-if="row.parent">[..]</template>
             <template v-else-if="row.entry!.kind === 'directory'">[{{ row.entry!.name }}]</template>
@@ -128,13 +189,18 @@
       <div v-else-if="!rows.length" class="fcp__empty">Empty</div>
     </div>
     <div class="fcp__status" :class="{ 'fcp__status--error': !!error }" :title="error || statusLine">
-      {{ error || statusLine }}
+      {{ error || (truncated ? "Partial listing · " : "") + statusLine }}
     </div>
     <div v-if="search" class="fcp__search" role="status">Search: {{ search }}</div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ArrowLeftRight, ArrowUpToLine, Bot, Terminal } from "@lucide/vue";
+import { macKeyboard, fileShortcut } from "./file-shortcuts.js";
+import CommanderSourcePicker from "./CommanderSourcePicker.vue";
+import { COMMANDER_REMOTE_DRAG, type CommanderSourceKind, type CommanderSshTarget } from "./commander-source.js";
+import { getDroppedFiles } from "./file-drop.js";
 import { computed, nextTick, ref, watch } from "vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import { useAppStore } from "../../../stores/app.js";
@@ -158,9 +224,18 @@ const props = defineProps<{
   side: "left" | "right";
   path: string;
   rootName: string;
+  allowParent?: boolean;
+  showDrive?: boolean;
+  workspaceName?: string;
+  sourceLabel?: string;
+  sourceKind?: CommanderSourceKind;
+  sourceWorkspaceId?: string;
   sortBy: CommanderSortKey;
   sortAsc: boolean;
   loading: boolean;
+  truncated?: boolean;
+  canDrop?: boolean;
+  canUpload?: boolean;
   error: string;
   search?: string;
   shells?: LaunchItem[];
@@ -173,11 +248,19 @@ const emit = defineEmits<{
   (e: "open-agent", key: string): void;
   (e: "open-terminal", key: string): void;
   (e: "activate"): void;
+  (e: "drag-start", row: CommanderRow): void;
+  (e: "drag-end"): void;
+  (e: "drop-entries", path: string, move: boolean): void;
+  (e: "upload", path: string, files: File[], hasDirectory: boolean): void;
   (e: "row-click", index: number, event: MouseEvent): void;
   (e: "row-dblclick", index: number): void;
+  (e: "folder-contextmenu", event: MouseEvent): void;
   (e: "row-contextmenu", index: number, event: MouseEvent): void;
   (e: "sort", key: CommanderSortKey): void;
+  (e: "choose-workspace"): void;
+  (e: "choose-ssh", target: CommanderSshTarget): void;
   (e: "go-root"): void;
+  (e: "go-drive"): void;
   (e: "go-up"): void;
   (e: "path-entered", text: string | null): void;
   (e: "compare"): void;
@@ -186,14 +269,19 @@ const emit = defineEmits<{
 const store = useFileManagerStore();
 const appStore = useAppStore();
 const body = ref<HTMLElement | null>(null);
+const sourcePicker = ref<InstanceType<typeof CommanderSourcePicker> | null>(null);
 const pathInput = ref<HTMLInputElement | null>(null);
 const pathEditing = ref(false);
 const pathDraft = ref("");
 
 async function startPathEdit() {
-  pathDraft.value = runtimeAbsolutePath(store.rootPath, props.path, appStore.payload?.meta?.platform || "");
+  pathDraft.value =
+    props.sourceKind === "ssh"
+      ? remoteDirectory.value
+      : runtimeAbsolutePath(store.rootPath, props.path, appStore.payload?.meta?.platform || "");
   pathEditing.value = true;
   await nextTick();
+  pathInput.value?.focus();
   pathInput.value?.select();
 }
 
@@ -203,7 +291,54 @@ function finishPathEdit(accept: boolean) {
   emit("path-entered", accept ? pathDraft.value : null);
 }
 
+const dropPath = ref<string | null>(null);
+watch(
+  () => [props.canDrop, props.canUpload],
+  () => {
+    dropPath.value = null;
+  },
+);
+function dropFolder(event: DragEvent) {
+  const index = (event.target as Element).closest<HTMLElement>(".fcp__row")?.dataset.index;
+  const row = index === undefined ? undefined : props.rows[Number(index)];
+  if (row?.parent) return null;
+  return row?.entry?.kind === "directory" ? row.entry.relativePath : props.path;
+}
+function onDragOver(event: DragEvent) {
+  const external = event.dataTransfer?.types?.includes("Files");
+  if (external ? !props.canUpload : !props.canDrop) return;
+  dropPath.value = dropFolder(event);
+  if (dropPath.value === null) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = !external && event.shiftKey ? "move" : "copy";
+}
+function onDragLeave(event: DragEvent) {
+  if (!body.value?.contains(event.relatedTarget as Node | null)) dropPath.value = null;
+}
+function onDrop(event: DragEvent) {
+  dropPath.value = null;
+  if (event.dataTransfer?.types?.includes("Files")) {
+    event.preventDefault();
+    event.stopPropagation();
+    const path = dropFolder(event);
+    if (!props.canUpload || path === null) return;
+    const { files, hasDirectory } = getDroppedFiles(event.dataTransfer);
+    emit("upload", path, files, hasDirectory);
+    return;
+  }
+  if (!props.canDrop) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const path = dropFolder(event);
+  if (path !== null) emit("drop-entries", path, event.shiftKey);
+}
 function onRowDragStart(row: CommanderRow, event: DragEvent) {
+  emit("drag-start", row);
+  if (props.sourceKind === "ssh") {
+    event.dataTransfer?.setData(COMMANDER_REMOTE_DRAG, "remote");
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove";
+    return;
+  }
   const dragged = props.marked.has(row.key)
     ? props.rows.filter((candidate) => candidate.entry && props.marked.has(candidate.key))
     : [row];
@@ -214,7 +349,12 @@ function onRowDragStart(row: CommanderRow, event: DragEvent) {
   );
 }
 
-const pathLine = computed(() => `${props.rootName}${props.path ? `/${props.path}` : ""}/*.*`);
+const remoteDirectory = computed(() => `/${props.path.replace(/^\/+/, "")}`);
+const pathLine = computed(() =>
+  props.sourceKind === "ssh"
+    ? remoteDirectory.value
+    : `${props.rootName === "/" ? "" : props.rootName}${props.path ? `/${props.path}` : ""}/*.*`,
+);
 
 const statusLine = computed(() => {
   let files = 0;
@@ -252,7 +392,7 @@ function indicator(key: CommanderSortKey) {
 }
 
 function gitStatusOf(row: CommanderRow): string | null {
-  if (!store.gitIsRepo || !row.entry) return null;
+  if (props.sourceKind === "ssh" || !store.gitIsRepo || !row.entry) return null;
   if (row.entry.kind === "directory") return store.getDirectoryStatusFor(row.entry.relativePath) || null;
   return store.getStatusFor(row.entry.relativePath)?.status || null;
 }
@@ -289,7 +429,7 @@ watch(
   },
 );
 
-defineExpose({ pageSize });
+defineExpose({ pageSize, startPathEdit, openSources: () => sourcePicker.value?.openSources() });
 </script>
 
 <style scoped>
@@ -331,17 +471,16 @@ defineExpose({ pageSize });
   cursor: pointer;
 }
 
+.fcp__drive :deep(.source__trigger) {
+  max-width: 100%;
+}
+
 .fcp__drive-btn--first-action {
   margin-left: auto;
 }
 
-.fcp__drive :deep(.fcp__emoji) {
-  margin-right: 6px;
-  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
-}
-
-.fcp__drive :deep(.fcp__drive-btn .fcp__emoji) {
-  margin-right: 0;
+.fcp__drive svg {
+  vertical-align: middle;
 }
 
 .fcp__drive :deep(.fcp__drive-btn:hover:not(:disabled)) {
@@ -457,8 +596,15 @@ defineExpose({ pageSize });
   outline: 1px solid var(--accent);
 }
 
+.fcp__body--drop,
+.fcp .fcp__row--drop {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .fcp__row--marked {
-  color: var(--danger);
+  color: var(--accent);
   font-weight: 700;
 }
 

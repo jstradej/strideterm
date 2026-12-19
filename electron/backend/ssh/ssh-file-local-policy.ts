@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { isSensitivePath } from "../file-manager.js";
-import { SshFileError } from "./ssh-file-error.js";
+import { coversFolder } from "../commander-access.js";
+import { isLocalDriveRoot, isSensitivePath } from "../file-manager.js";
+import { SshFileError, toSshFileError } from "./ssh-file-error.js";
 import type { SshFileLocalPolicy } from "./ssh-file-transfers.js";
 
 const CASE_INSENSITIVE_FS = process.platform === "win32" || process.platform === "darwin";
@@ -95,3 +96,47 @@ export const desktopLocalPolicy: SshFileLocalPolicy = {
     if (!path.isAbsolute(absDir)) throw new SshFileError("outside-roots", `Not an absolute local path: ${absDir}`);
   },
 };
+
+/** Authorizes one native pane root and rechecks its workspace or grant while the transfer is running. */
+export async function createCommanderLocalPolicy(
+  root: string,
+  granted: boolean,
+  isCurrent: () => boolean,
+): Promise<SshFileLocalPolicy> {
+  const drive = granted && isLocalDriveRoot(root);
+  const real = (target: string) =>
+    fs.realpath(target).catch((error: unknown) => {
+      throw toSshFileError(error);
+    });
+  const canonicalRoot = await real(root);
+  if ((granted && canonicalRoot !== root) || (!drive && (isSensitivePath(root) || isSensitivePath(canonicalRoot)))) {
+    throw new SshFileError("outside-roots", "Commander cannot transfer files in this folder.");
+  }
+
+  function assertPath(target: string) {
+    if (!coversFolder(root, target) || (!(drive && target === root) && isSensitivePath(target))) {
+      throw new SshFileError("outside-roots", "That path is outside Commander's allowed folder.");
+    }
+  }
+
+  async function assertExisting(target: string) {
+    assertPath(target);
+    const canonical = await real(target);
+    if (
+      !isCurrent() ||
+      canonical !== path.join(canonicalRoot, path.relative(root, target)) ||
+      (!(drive && target === root) && isSensitivePath(canonical))
+    ) {
+      throw new SshFileError("outside-roots", "The folder changed or resolves outside Commander's allowed folder.");
+    }
+  }
+
+  return {
+    assertReadable: assertExisting,
+    assertWritableDir: assertExisting,
+    async assertWritablePath(target) {
+      assertPath(target);
+      await assertExisting(path.dirname(target));
+    },
+  };
+}

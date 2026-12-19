@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import type { SshFileDownload, SshFileUpload } from "../../electron/backend/ipc-schemas.js";
+import type { CommanderSftpCopy, SshFileDownload, SshFileUpload } from "../../electron/backend/ipc-schemas.js";
 import {
   sshFileTransferFinishedSchema,
   sshFileTransferProgressSchema,
@@ -288,15 +288,17 @@ export const useSshFileTransfersStore = defineStore("ssh-file-transfers", () => 
    */
   async function start(
     direction: "upload" | "download",
-    payload: SshFileUpload | SshFileDownload,
+    payload: SshFileUpload | SshFileDownload | CommanderSftpCopy,
     context: { hostLabel: string },
   ): Promise<string> {
     startsInFlight += 1;
     try {
       const started =
-        direction === "upload"
-          ? await client().sshFileUpload(payload as SshFileUpload)
-          : await client().sshFileDownload(payload as SshFileDownload);
+        "localRoot" in payload
+          ? await startCommanderCopy(payload)
+          : direction === "upload"
+            ? await client().sshFileUpload(payload as SshFileUpload)
+            : await client().sshFileDownload(payload as SshFileDownload);
       owned.add(started.transferId);
       if (!runs.value[started.transferId]) {
         remember({
@@ -328,6 +330,12 @@ export const useSshFileTransfersStore = defineStore("ssh-file-transfers", () => 
       startsInFlight -= 1;
       if (startsInFlight === 0) for (const run of deferred.splice(0)) notifyOutcome(run);
     }
+  }
+
+  function startCommanderCopy(payload: CommanderSftpCopy) {
+    const copy = window.strideterm?.commanderSftpCopy;
+    if (!copy) throw new Error("SFTP panel transfers require the desktop app. Restart the app after updating.");
+    return copy(payload);
   }
 
   async function cancel(transferId: string): Promise<void> {

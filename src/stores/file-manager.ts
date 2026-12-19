@@ -1,3 +1,9 @@
+import {
+  FILE_UPLOAD_CHUNK_BYTES,
+  FILE_UPLOAD_MAX_BYTES,
+  type FileUploadResult,
+} from "../../electron/shared/file-upload.js";
+import { bytesToBase64 } from "../composables/useAttachmentUpload.js";
 import { defineStore } from "pinia";
 import { ref, computed, shallowRef, watch } from "vue";
 import { rlog } from "../lib/renderer-log.js";
@@ -11,6 +17,15 @@ interface FileEntry {
   size?: number;
   modifiedAt?: string;
   extension?: string;
+}
+
+interface FileTransfer {
+  scope: string;
+  op: "copy" | "move";
+  running: boolean;
+  stop: boolean;
+  items: { source: string; target?: string; error?: string; finished: boolean; skipped: boolean }[];
+  completed: number;
 }
 
 interface EditorTab {
@@ -805,13 +820,18 @@ export const useFileManagerStore = defineStore("fileManager", () => {
 
   async function createDirectory(name: string, parentPath = currentPath.value): Promise<void> {
     if (!_api) return;
+    const requestRoot = rootPath.value;
     try {
-      await _api.fileCreateDir({ rootPath: rootPath.value, parentPath, name });
+      await _api.fileCreateDir({ rootPath: requestRoot, parentPath, name });
+      if (rootPath.value !== requestRoot) return;
       if (parentPath === currentPath.value) await refresh();
-      else await expandTreeNode(parentPath);
+      else {
+        await expandTreeNode(parentPath);
+        if (rootPath.value === requestRoot) listingRevision.value += 1;
+      }
     } catch (err) {
       const msg = (err as Error).message || "Failed to create directory";
-      error.value = msg;
+      if (rootPath.value === requestRoot) error.value = msg;
       await notifyOpError("Create folder failed", msg);
     }
   }
@@ -838,6 +858,14 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     if (!_api) return;
     const requestRoot = rootPath.value;
     try {
+      const draft = tabsForRoot(requestRoot).find(
+        (tab) =>
+          tab.editDirty &&
+          (tab.entry.relativePath === entry.relativePath ||
+            tab.entry.relativePath.startsWith(entry.relativePath + "/")),
+      );
+      if (draft)
+        throw new Error("Save or discard your unsaved changes in " + draft.entry.relativePath + " before deleting.");
       await _api.fileDelete({ rootPath: requestRoot, relativePath: entry.relativePath });
       closeDiffForPath(entry.relativePath, requestRoot);
       removeOpenTabs(entry.relativePath, requestRoot);
@@ -1023,6 +1051,66 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     editDirty.value = false;
   }
 
+  const uploadStatus = ref("");
+
+  async function uploadFiles(
+    files: readonly File[],
+    parentPath: string,
+    requestRoot = rootPath.value,
+  ): Promise<boolean> {
+    const api = _api;
+    if (!files.length || !requestRoot || uploadStatus.value) return false;
+    if (!api?.fileUpload) {
+      await notifyOpError("Upload unavailable", "This host does not support file uploads.", requestRoot);
+      return false;
+    }
+    const failures: string[] = [];
+    let completed = 0;
+    try {
+      for (const [index, file] of files.entries()) {
+        const label = `Uploading ${index + 1} of ${files.length}: ${file.name}`;
+        uploadStatus.value = label;
+        let transferId: string | undefined;
+        try {
+          if (file.size > FILE_UPLOAD_MAX_BYTES) throw new Error("The file is larger than 1 GiB.");
+          const started = (await api.fileUpload({
+            action: "begin",
+            rootPath: requestRoot,
+            parentPath,
+            name: file.name,
+            size: file.size,
+          })) as FileUploadResult;
+          if (!("transferId" in started)) throw new Error("The host did not start the upload.");
+          transferId = started.transferId;
+          for (let offset = 0; offset < file.size; offset += FILE_UPLOAD_CHUNK_BYTES) {
+            const bytes = new Uint8Array(await file.slice(offset, offset + FILE_UPLOAD_CHUNK_BYTES).arrayBuffer());
+            await api.fileUpload({
+              action: "chunk",
+              rootPath: requestRoot,
+              transferId,
+              offset,
+              data: bytesToBase64(bytes),
+            });
+            uploadStatus.value = `${label} · ${Math.floor(((offset + bytes.length) / file.size) * 100)}%`;
+          }
+          await api.fileUpload({ action: "finish", rootPath: requestRoot, transferId });
+          transferId = undefined;
+          completed += 1;
+        } catch (error) {
+          if (transferId) {
+            await api.fileUpload({ action: "cancel", rootPath: requestRoot, transferId }).catch(() => undefined);
+          }
+          failures.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (completed && rootPath.value === requestRoot) await refresh();
+      if (failures.length) await notifyOpError("Upload failed", failures.join("\n"), requestRoot);
+      return completed === files.length;
+    } finally {
+      uploadStatus.value = "";
+    }
+  }
+
   async function refresh(): Promise<void> {
     if (!_api) return;
     const requestRoot = rootPath.value;
@@ -1052,18 +1140,21 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     if (listed && rootPath.value === requestRoot) listingRevision.value += 1;
   }
 
-  async function listDirectory(relativePath: string): Promise<{ entries: FileEntry[]; path: string }> {
+  async function listDirectory(
+    relativePath: string,
+  ): Promise<{ entries: FileEntry[]; path: string; truncated: boolean }> {
     if (!_api) throw new Error("File API is not available");
     const result = (await _api.fileList({ rootPath: rootPath.value, relativePath: relativePath || "" })) as {
       entries: FileEntry[];
       path?: string;
+      truncated?: boolean;
     };
-    return { entries: result.entries, path: result.path || relativePath || "" };
+    return { entries: result.entries, path: result.path || relativePath || "", truncated: !!result.truncated };
   }
 
   async function fetchPreview(relativePath: string): Promise<FilePreview & { imageSrc?: string }> {
     if (!_api) throw new Error("File API is not available");
-    return (await _api.filePreview({ rootPath: rootPath.value, relativePath })) as FilePreview & {
+    return (await _api.filePreview({ rootPath: rootPath.value, relativePath, quickView: true })) as FilePreview & {
       imageSrc?: string;
     };
   }
@@ -1245,39 +1336,71 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     return "";
   }
 
+  // Keep the current batch in Pinia so switching away from Files doesn't lose progress.
+  // Only one batch runs in this window. Each request still uses the normal file API.
+  const transfer = ref<FileTransfer | null>(null);
+
   async function transferEntries(
     op: "copy" | "move",
     entries: FileEntry[],
     targetDir: string,
-  ): Promise<{ done: string[]; failed: string[] }> {
-    const result = { done: [] as string[], failed: [] as string[] };
-    if (!_api || !entries.length) return result;
+    scope: string,
+    skip: ReadonlySet<string>,
+  ): Promise<string[]> {
+    if (transfer.value?.running) throw new Error("A transfer is already running in this window.");
+    const api = _api;
+    if (!api) throw new Error("File API is not available");
     const requestRoot = rootPath.value;
-    const target = (targetDir || "").replace(/^\/+|\/+$/g, "");
+    const target = targetDir.replace(/^\/+|\/+$/g, "");
+    const done: string[] = [];
     const errors: string[] = [];
-    for (const entry of entries) {
-      const destPath = target ? `${target}/${entry.name}` : entry.name;
-      try {
-        if (op === "copy") {
-          await _api.fileCopy({ rootPath: requestRoot, fromPath: entry.relativePath, toPath: destPath });
-        } else {
-          await _api.fileMove({ rootPath: requestRoot, fromPath: entry.relativePath, toPath: destPath });
-          closeDiffForPath(entry.relativePath, requestRoot);
-          remapOpenTabs(entry.relativePath, destPath, requestRoot);
+    transfer.value = {
+      scope,
+      op,
+      running: true,
+      stop: false,
+      completed: skip.size,
+      items: entries.map((entry) => ({
+        source: entry.relativePath,
+        finished: skip.has(entry.relativePath),
+        skipped: skip.has(entry.relativePath),
+      })),
+    };
+    const batch = transfer.value;
+    try {
+      for (const [index, entry] of entries.entries()) {
+        if (batch.stop) break;
+        const item = batch.items.at(index)!;
+        if (item.skipped) continue;
+        const destPath = target ? target + "/" + entry.name : entry.name;
+        const request = { rootPath: requestRoot, fromPath: entry.relativePath, toPath: destPath };
+        try {
+          if (op === "copy") {
+            const response = await api.fileCopy(request);
+            item.target = response?.entry?.relativePath;
+          } else {
+            await api.fileMove(request);
+            item.target = destPath;
+            closeDiffForPath(entry.relativePath, requestRoot);
+            remapOpenTabs(entry.relativePath, destPath, requestRoot);
+          }
+          done.push(entry.relativePath);
+        } catch (err) {
+          item.error = (err as Error)?.message || "Transfer failed";
+          errors.push(entry.name + ": " + item.error);
         }
-        result.done.push(entry.relativePath);
-      } catch (err) {
-        result.failed.push(entry.name);
-        errors.push(`${entry.name}: ${(err as Error).message || "failed"}`);
+        item.finished = true;
+        batch.completed++;
       }
+      if (done.length && rootPath.value === requestRoot) await refresh();
+      if (errors.length) {
+        if (rootPath.value === requestRoot) error.value = errors.join("; ");
+        await notifyOpError(op === "copy" ? "Copy failed" : "Move failed", errors.slice(0, 3).join("\n"), requestRoot);
+      }
+      return done;
+    } finally {
+      batch.running = false;
     }
-    if (rootPath.value !== requestRoot) return result;
-    if (result.done.length) await refresh();
-    if (errors.length) {
-      error.value = errors.join("; ");
-      await notifyOpError(op === "copy" ? "Copy failed" : "Move failed", errors.join("\n"));
-    }
-    return result;
   }
 
   async function readFileText(relativePath: string): Promise<string> {
@@ -1508,8 +1631,11 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     pasteEntry,
     moveEntryTo,
     transferProblem,
+    transfer,
     transferEntries,
     readFileText,
+    uploadFiles,
+    uploadStatus,
     refresh,
     listDirectory,
     fetchPreview,

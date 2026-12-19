@@ -7960,6 +7960,42 @@ describe("a mobile session's activity is audited (metadata only)", () => {
     });
   });
 
+  test("a remote quick image preview returns image bytes instead of a host URL", async () => {
+    await withAuditedServer({}, async ({ baseUrl, dir }) => {
+      await fs.writeFile(path.join(dir, "a.avif"), Buffer.from([0, 1, 2]));
+      const response = await fetch(`${baseUrl}/api/file/preview?token=unused-master-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Strideterm-Client-Id": "client-abcdef12" },
+        body: JSON.stringify({ rootPath: dir, relativePath: "a.avif", quickView: true }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        kind: "image",
+        mimeType: "image/avif",
+        imageSrc: "data:image/avif;base64,AAEC",
+      });
+    });
+  });
+
+  test("a profile-bound desktop client can upload a binary file in chunks", async () => {
+    await withAuditedServer({}, async ({ baseUrl, dir }) => {
+      const post = (body: Record<string, unknown>, rootPath = dir) =>
+        fetch(`${baseUrl}/api/file/upload?token=unused-master-token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Strideterm-Client-Id": "client-abcdef12" },
+          body: JSON.stringify({ ...body, rootPath }),
+        });
+      const begin = { action: "begin", parentPath: "", name: "upload.bin", size: 2 };
+      expect((await post(begin, path.dirname(dir))).status).toBe(403);
+      const started = await post(begin);
+      expect(started.status).toBe(200);
+      const { transferId } = (await started.json()) as { transferId: string };
+      expect((await post({ action: "chunk", transferId, offset: 0, data: "AP8=" })).status).toBe(200);
+      expect((await post({ action: "finish", transferId })).status).toBe(200);
+      expect(await fs.readFile(path.join(dir, "upload.bin"))).toEqual(Buffer.from([0, 255]));
+    });
+  });
+
   test("a file write against a stale expectedMtimeMs is a 409, a fresh one succeeds", async () => {
     await withAuditedServer({}, async ({ baseUrl, dir }) => {
       await fs.writeFile(path.join(dir, "a.txt"), "x");

@@ -3,10 +3,10 @@
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ eyebrow }}</p>
-        <h2>{{ mode === "new" ? "New tab" : "Edit tab" }}</h2>
+        <h2>{{ onConnectFiles ? "New SSH connection" : mode === "new" ? "New tab" : "Edit tab" }}</h2>
       </div>
 
-      <div v-if="mode === 'new'" class="new-tab-kind" role="group" aria-label="New tab type">
+      <div v-if="mode === 'new' && !onConnectFiles" class="new-tab-kind" role="group" aria-label="New tab type">
         <button
           type="button"
           :class="['segmented__btn', { 'segmented__btn--active': tabType === 'local' }]"
@@ -89,7 +89,12 @@
         </summary>
         <div class="advanced-content">
           <template v-if="tabType === 'ssh'">
-            <div class="segmented advanced-options__control" role="tablist" aria-label="SSH mode">
+            <div
+              v-if="!onConnectFiles"
+              class="segmented advanced-options__control"
+              role="tablist"
+              aria-label="SSH mode"
+            >
               <button
                 type="button"
                 role="tab"
@@ -152,7 +157,7 @@
                     username-help="This is the account on the remote server. Built-in SSH requires it; with SSH on this computer or in WSL, leave it empty to use that environment's SSH config."
                     @host-input="autofillSshTitle"
                   />
-                  <label class="field">
+                  <label v-if="!onConnectFiles" class="field">
                     <span
                       >Connection method <HelpTooltip :text="connectionMethodHelp" label="Connection method help"
                     /></span>
@@ -362,7 +367,7 @@
         </div>
       </component>
 
-      <template v-if="showSshLaunch">
+      <template v-if="showSshLaunch && !onConnectFiles">
         <label class="tmux-toggle">
           <input v-model="tmuxEnabled" type="checkbox" data-testid="tmux-attach" />
           <span>Attach to an existing tmux session</span>
@@ -420,11 +425,13 @@
           {{
             submitting
               ? "Saving…"
-              : mode !== "new"
-                ? "Save"
-                : showSshLaunch && tmuxEnabled
-                  ? "Attach to tmux"
-                  : "Create tab"
+              : onConnectFiles
+                ? "Connect"
+                : mode !== "new"
+                  ? "Save"
+                  : showSshLaunch && tmuxEnabled
+                    ? "Attach to tmux"
+                    : "Create tab"
           }}
         </button>
       </footer>
@@ -486,6 +493,10 @@ interface Props {
   sshTabHostId?: string;
   tmux?: SshTmuxTarget;
   remoteCwd?: string;
+  onConnectFiles?: (
+    title: string,
+    connection: { sshHostId: string } | { sshInline: Record<string, unknown> },
+  ) => Promise<void>;
   onEditSshHost?: ((host: unknown, state: SshHostState) => void) | null;
 }
 
@@ -657,7 +668,7 @@ const quick = reactive({
   host: "",
   port: undefined as number | undefined,
   username: "",
-  launchVia: "default",
+  launchVia: props.onConnectFiles ? "ssh2" : "default",
   wslDistro: "",
   authMethod: "agent",
   keyRef: "",
@@ -983,6 +994,11 @@ async function createSshTab(
   if (!canConnectHere()) {
     connectionError.value = "Choose a terminal workspace in the active profile before connecting.";
     return false;
+  }
+  if (props.onConnectFiles) {
+    await props.onConnectFiles(title, hostId ? { sshHostId: hostId } : { sshInline: host });
+    emit("cancel");
+    return true;
   }
   await appStore.quickAddTemplateTab(tmux ? "" : commandInput.value.trim(), title, props.cwdOverride, {
     kind: "ssh",

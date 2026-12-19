@@ -33,6 +33,7 @@ describe("peer window event allowlist", () => {
       "window:visibility",
       "window:confirm-close-request",
       "shortcut:new-window",
+      "shortcut:menu",
     ]) {
       expect(isEventAllowedInPeerWindow(channel), channel).toBe(true);
     }

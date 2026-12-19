@@ -26,7 +26,31 @@
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + N</dt>
           <dd style="color: var(--muted)">New workspace</dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + R</dt>
-          <dd style="color: var(--muted)">Restart active terminal</dd>
+          <dd style="color: var(--muted)">Restart active terminal or refresh Commander panels</dd>
+          <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + Shift + J</dt>
+          <dd style="color: var(--muted)">Open Commander on desktop</dd>
+          <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + Alt + J</dt>
+          <dd style="color: var(--muted)">Open Commander in a new local window</dd>
+          <dt style="color: var(--accent); font-weight: 700">F2 – F8</dt>
+          <dd style="color: var(--muted)">Commander · Rename, view, edit, copy, move, new folder, delete</dd>
+          <template v-if="macKeyboard">
+            <dt style="color: var(--accent); font-weight: 700">⌘↑ / ⌘↓ / ⌘Y</dt>
+            <dd style="color: var(--muted)">Commander · Parent folder, open item, Quick View</dd>
+            <dt style="color: var(--accent); font-weight: 700">⇧⌘N</dt>
+            <dd style="color: var(--muted)">New folder in Commander, new window elsewhere on desktop</dd>
+            <dt style="color: var(--accent); font-weight: 700">⌘C → ⌘V / ⌥⌘V</dt>
+            <dd style="color: var(--muted)">
+              Commander · Copy selection, then paste or move in the destination folder
+            </dd>
+          </template>
+          <dt style="color: var(--accent); font-weight: 700">Shift + F4 / F6</dt>
+          <dd style="color: var(--muted)">New file / rename</dd>
+          <dt style="color: var(--accent); font-weight: 700">Ctrl + F3 – F6</dt>
+          <dd style="color: var(--muted)">Sort by name, extension, date or size</dd>
+          <dt style="color: var(--accent); font-weight: 700">+ / − / *</dt>
+          <dd style="color: var(--muted)">Select by mask, deselect by mask or invert marks</dd>
+          <dt style="color: var(--accent); font-weight: 700">F3 / F4 on images</dt>
+          <dd style="color: var(--muted)">Quick preview / annotate and save or copy a PNG</dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + F</dt>
           <dd style="color: var(--muted)">Find text in the terminal scrollback (per-pane search bar)</dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl + 1-9</dt>
@@ -86,6 +110,7 @@
 </template>
 
 <script setup lang="ts">
+import { macKeyboard } from "../workspace/file-manager/file-shortcuts.js";
 const emit = defineEmits<{
   close: [];
 }>();

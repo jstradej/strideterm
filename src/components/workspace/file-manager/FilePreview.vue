@@ -122,9 +122,10 @@
           Discard changes
         </button>
         <button
+          v-if="!remote"
           type="button"
           class="button button--ghost file-preview__btn"
-          title="Reveal this file in your operating system's file manager (Explorer on Windows, Finder on macOS, the default file browser on Linux) so you can drag it elsewhere or run it externally."
+          :title="revealLabel"
           @click="$emit('open-in-explorer')"
         >
           Reveal
@@ -163,12 +164,13 @@
         <div class="file-preview__binary">
           <p>Binary file · {{ formatSize(entry.size) }}</p>
           <button
+            v-if="!remote"
             type="button"
             class="button button--ghost"
-            title="Open this file in your OS's default application for its file type (image viewer, archive tool, PDF reader, etc.) — strIDEterm cannot preview binary content inline."
+            :title="revealLabel"
             @click="$emit('open-in-explorer')"
           >
-            Open externally
+            {{ revealLabel }}
           </button>
         </div>
       </template>
@@ -205,7 +207,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { revealLabel } from "./file-shortcuts.js";
+import { computed, inject, ref, watch } from "vue";
+import { apiKey } from "../../../types/keys.js";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import FileEditor from "./FileEditor.vue";
 import { statusBadge, statusColor, statusLabel, statusTitle } from "./git-status-helpers.js";
@@ -216,6 +220,7 @@ import { isMarkdownFile } from "../azure/markdown-renderer.js";
 defineEmits<{ (e: "open-in-explorer"): void }>();
 
 const store = useFileManagerStore();
+const remote = inject(apiKey, null)?.isRemote;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const entry = computed<Record<string, any>>(() => store.selectedEntry || {});
 const preview = computed(() => store.preview);

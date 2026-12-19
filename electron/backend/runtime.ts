@@ -18795,6 +18795,20 @@ export async function createRuntime({
     renamePeerHost: (input: { hostId: string; label: string }) => runtimePeers.renameHost(input),
     acceptPeerHostVersion: (input: { hostId: string; hostAppVersion: string }) => runtimePeers.acceptHostVersion(input),
     getWindowBackend: (windowId: string) => runtimePeers.getWindowBackend(windowId),
+    commanderWorkspace(windowId: string) {
+      const state = getState();
+      const slot = state.windowSlots?.find((item) => item.id === windowId);
+      if (!slot) return null;
+      const ws = state.workspaces.find((item) => item.id === slot.activeWorkspaceId);
+      if (
+        !ws?.cwd ||
+        ws.sandboxEnabled ||
+        (ws.profileId || "default") !== slot.profileId ||
+        !ws.panels.some((panel) => panel.command === "__files__")
+      )
+        return null;
+      return { id: ws.id, cwd: ws.cwd, profileId: slot.profileId };
+    },
     isPeerWindow: (windowId: string) => runtimePeers.isPeerWindow(windowId),
     getLocalProfilesOverview: () => runtimePeers.getLocalProfilesOverview(),
     createPeerWindowSlot: (input: { hostId: string; profileId: string; cloneFromWindowId?: string }) =>

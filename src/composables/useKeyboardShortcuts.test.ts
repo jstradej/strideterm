@@ -58,6 +58,25 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
     vi.clearAllMocks();
   });
 
+  test("Commander refresh never restarts the previous terminal", async () => {
+    const api = buildApi();
+    useAppStore().activeSessionId = "workspace-1:panel-1";
+    const wrapper = mountHarness(api);
+    const files = document.createElement("div");
+    files.dataset.activeFiles = "true";
+    const panel = files.appendChild(document.createElement("div"));
+    panel.className = "fc";
+    document.body.append(files);
+    try {
+      panel.dispatchEvent(new KeyboardEvent("keydown", { key: "r", metaKey: true, bubbles: true }));
+      await flushMicrotasks();
+      expect(api.restartTerminal).not.toHaveBeenCalled();
+    } finally {
+      files.remove();
+      wrapper.unmount();
+    }
+  });
+
   test("Ctrl+R: a rejecting api.restartTerminal() is caught and logged, not thrown", async () => {
     const api = buildApi({ restartTerminal: vi.fn().mockRejectedValue(new Error("restart failed")) });
     const appStore = useAppStore();

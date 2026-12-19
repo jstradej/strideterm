@@ -2,6 +2,7 @@
   <div class="tree-node">
     <div
       class="tree-node__label"
+      :data-upload-folder="node.entry.kind === 'directory' ? node.entry.relativePath : undefined"
       role="treeitem"
       :tabindex="0"
       :aria-expanded="node.entry.kind === 'directory' ? isExpanded : undefined"

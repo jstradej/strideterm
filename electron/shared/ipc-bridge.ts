@@ -1,3 +1,5 @@
+import type { FileUploadRequest, FileUploadResult } from "./file-upload.js";
+import type { FileReadChunkRequest, FileReadChunkResult } from "./file-download.js";
 import type { GiteaConnectionInput, GiteaRequest } from "./gitea-requests.js";
 import type { GitHubWorkspacePullRequestChange } from "./github-workspace-pr.js";
 import type { GitHubForkTarget } from "./github-repository-remote.js";
@@ -110,8 +112,11 @@ import type {
 import type {
   BrowsePaths,
   SshFileDelete,
+  CommanderSftpCopy,
   SshFileDownload,
   SshFileList,
+  SshFilePreviewRequest,
+  SshFileSaveText,
   SshFileMkdir,
   SshFilePasteImage,
   SshFileRealpath,
@@ -119,7 +124,7 @@ import type {
   SshFileTransferCancel,
   SshFileUpload,
 } from "../backend/ipc-schemas.js";
-import type { SshFileListing, SshFileTransferStarted } from "./ssh-file-events.js";
+import type { SshFileListing, SshFilePreview, SshFileTransferStarted } from "./ssh-file-events.js";
 import type {
   SshTmuxCancelInput,
   SshTmuxListInput,
@@ -1379,12 +1384,13 @@ export interface StridetermAPI {
   focusWindow: () => Promise<boolean>;
   createWindow: (
     profileId: string,
-    options?: { cloneFromWindowId?: string },
+    options?: { cloneFromWindowId?: string; commander?: boolean },
   ) => Promise<{ windowId?: string; error?: string }>;
   closeWindow: () => Promise<void>;
   /** Renderer's reply to a `window:confirm-close-request` from main. */
   respondConfirmClose: (confirmed: boolean) => Promise<void>;
   onNewWindowShortcut: (handler: () => void) => void;
+  onMenuAction: (handler: (action: import("./menu-actions.js").MenuAction) => void) => () => void;
   /**
    * Main reports that the window was minimized/hidden or came back. Stands in
    * for the Page Visibility API, which Electron pins to "visible" while
@@ -1435,10 +1441,15 @@ export interface StridetermAPI {
   getNotePopoutInit: () => Promise<NotePopoutTarget | null>;
 
   // File manager
+  commanderParent?: (root: string, drive?: boolean) => Promise<string | null>;
+  commanderSftpCopy?: (payload: CommanderSftpCopy) => Promise<SshFileTransferStarted>;
+  commanderForgetFolders?: () => Promise<void>;
   fileList: (p: FileList) => Promise<unknown>;
   fileTree: (p: FileList) => Promise<unknown>;
-  filePreview: (p: FileRead) => Promise<unknown>;
+  filePreview: (p: FileRead & { quickView?: boolean }) => Promise<unknown>;
   fileRead: (p: FileRead) => Promise<unknown>;
+  fileReadChunk: (p: FileReadChunkRequest) => Promise<FileReadChunkResult>;
+  fileUpload: (p: FileUploadRequest) => Promise<FileUploadResult>;
   fileWrite: (p: FileWrite) => Promise<unknown>;
   attachmentList: (p: { workspaceId: string }) => Promise<unknown>;
   /** Recent attachments of every profile's local workspaces (local windows only, no remote counterpart). */
@@ -1471,6 +1482,8 @@ export interface StridetermAPI {
   // SSH file browser and transfers. A failure rejects with an Error carrying `code` (and `conflicts`).
   sshFileRealpath: (payload: SshFileRealpath) => Promise<{ path: string }>;
   sshFileList: (payload: SshFileList) => Promise<SshFileListing>;
+  sshFilePreview: (payload: SshFilePreviewRequest) => Promise<SshFilePreview>;
+  sshFileSaveText: (payload: SshFileSaveText) => Promise<{ ok: true }>;
   sshFileMkdir: (payload: SshFileMkdir) => Promise<{ ok: true }>;
   /** Desktop only: uploads a pasted screenshot to ~/.strideterm/paste on the tab's host; resolves with the remote path. */
   sshFilePasteImage: (payload: SshFilePasteImage) => Promise<{ path: string; bytes: number }>;
@@ -1529,6 +1542,7 @@ export interface StridetermAPI {
   // round-trip on hot paths (e.g. terminal mount).
   startupFlags: {
     disableWebgl: boolean;
+    commander?: boolean;
     windowId: string;
   };
 

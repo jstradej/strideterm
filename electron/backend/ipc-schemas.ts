@@ -34,6 +34,7 @@ import {
 import { EFFORT_LEVELS, MODEL_ID_MAX_LENGTH, MODEL_ID_RULE, isValidModelId } from "../shared/agent-provider-catalog.js";
 import { JIRA_SMART_FILTER_IDS } from "../shared/jira-smart-filters.js";
 import { REMOTE_CWD_MAX_LENGTH } from "../shared/ssh-remote-cwd.js";
+import { SSH_FILE_TEXT_MAX_BYTES } from "../shared/ssh-file-events.js";
 import { normalizeSshTmuxName } from "../shared/ssh-tmux.js";
 import { USAGE_INTERVAL_OPTIONS } from "../shared/agent-usage.js";
 import {
@@ -3400,6 +3401,8 @@ export const fileReadSchema = z.object({
 });
 export type FileRead = z.infer<typeof fileReadSchema>;
 
+export const filePreviewSchema = fileReadSchema.extend({ quickView: z.boolean().optional() });
+
 export const fileWriteSchema = z.object({
   rootPath: z.string().min(1),
   relativePath: z.string().min(1),
@@ -3668,6 +3671,18 @@ export type SshFileRealpath = z.infer<typeof sshFileRealpathSchema>;
 export const sshFileListSchema = z.object({ ...sshFileTargetShape, path: sshFileRemotePath.optional() }).strict();
 export type SshFileList = z.infer<typeof sshFileListSchema>;
 
+export const sshFilePreviewSchema = z.object({ ...sshFileTargetShape, path: sshFileRemotePath }).strict();
+export type SshFilePreviewRequest = z.infer<typeof sshFilePreviewSchema>;
+
+export const sshFileSaveTextSchema = sshFilePreviewSchema.extend({
+  text: z.string().max(SSH_FILE_TEXT_MAX_BYTES),
+  revision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable(),
+});
+export type SshFileSaveText = z.infer<typeof sshFileSaveTextSchema>;
+
 export const sshFileMkdirSchema = z.object({ ...sshFileTargetShape, path: sshFileRemotePath }).strict();
 export type SshFileMkdir = z.infer<typeof sshFileMkdirSchema>;
 
@@ -3707,6 +3722,19 @@ export const sshFileDownloadSchema = z
   })
   .strict();
 export type SshFileDownload = z.input<typeof sshFileDownloadSchema>;
+
+export const commanderSftpCopySchema = z
+  .object({
+    ...sshFileTargetShape,
+    direction: z.enum(["upload", "download"]),
+    localRoot: sshFileLocalPath,
+    localDirectory: z.string().max(4096),
+    remoteDirectory: sshFileRemotePath,
+    names: z.array(z.string().min(1).max(4096)).min(1).max(1000),
+    conflict: sshFileConflictSchema.default("fail"),
+  })
+  .strict();
+export type CommanderSftpCopy = z.input<typeof commanderSftpCopySchema>;
 
 export const sshFileTransferCancelSchema = z.object({ transferId: nonEmptyString }).strict();
 export type SshFileTransferCancel = z.infer<typeof sshFileTransferCancelSchema>;

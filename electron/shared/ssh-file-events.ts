@@ -14,6 +14,10 @@ import { SSH_FILE_ERROR_CODES } from "./ssh-file-error-codes.js";
 export const SSH_FILE_TRANSFER_PROGRESS_CHANNEL = "ssh-file:transfer-progress";
 export const SSH_FILE_TRANSFER_FINISHED_CHANNEL = "ssh-file:transfer-finished";
 
+export const SSH_FILE_TEXT_MAX_BYTES = 1024 * 1024;
+export type SshFilePreview =
+  { kind: "text"; text: string; revision: string } | { kind: "image"; src: string } | { kind: "unsupported" };
+
 export const sshFileDirectionSchema = z.enum(["upload", "download"]);
 export type SshFileDirection = z.infer<typeof sshFileDirectionSchema>;
 

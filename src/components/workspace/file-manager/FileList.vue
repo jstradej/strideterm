@@ -16,9 +16,15 @@
       </span>
     </div>
 
-    <div ref="listBody" class="file-list__body">
+    <div ref="listBody" class="file-list__body" @contextmenu.prevent="folderMenu?.($event, store.currentPath)">
       <!-- Parent directory -->
-      <div v-if="store.currentPath" class="file-list__row file-list__row--parent" @dblclick="goUp" @click="goUp">
+      <div
+        v-if="store.currentPath"
+        class="file-list__row file-list__row--parent"
+        @contextmenu.stop.prevent
+        @dblclick="goUp"
+        @click="goUp"
+      >
         <span class="file-list__col file-list__col--name">
           <span class="file-list__icon">..</span>
           <span class="file-list__fname">(parent)</span>
@@ -37,7 +43,7 @@
         :view-mode="store.viewMode"
         @click="onEntryClick(entry)"
         @dblclick="onEntryDblClick(entry)"
-        @contextmenu.prevent="onContextMenu($event, entry)"
+        @contextmenu.stop.prevent="onContextMenu($event, entry)"
       />
 
       <div v-if="store.loading" class="file-list__loading">Loading...</div>
@@ -59,6 +65,7 @@ const emit = defineEmits<{
   (e: "open-edit", entry: any): void;
 }>();
 const store = useFileManagerStore();
+const folderMenu = inject<(event: MouseEvent, path: string) => void>("fm-folder-menu");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const fmContextMenu = inject<((event: MouseEvent, entry: any) => void) | null>("fm-context-menu", null);

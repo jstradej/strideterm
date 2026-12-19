@@ -8,6 +8,7 @@
       isDropTarget && 'fli--drop',
     ]"
     :title="gitStatus ? statusTitle(gitStatus) : entry.name"
+    :data-upload-folder="entry.kind === 'directory' ? entry.relativePath : undefined"
     draggable="true"
     @click="$emit('click', $event)"
     @dblclick="$emit('dblclick', $event)"

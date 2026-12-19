@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { createRootsLocalPolicy } from "./ssh-file-local-policy.js";
+import { createCommanderLocalPolicy, createRootsLocalPolicy } from "./ssh-file-local-policy.js";
 import { isSafeLocalName } from "./ssh-file-transfers.js";
 
 const cleanups: string[] = [];
@@ -50,5 +50,29 @@ describe("createRootsLocalPolicy with protectGit", () => {
         expect(policy.rejectsName?.(name), name).toBeTruthy();
       expect(policy.rejectsName?.(".github")).toBeNull();
     });
+  });
+});
+
+describe("createCommanderLocalPolicy", () => {
+  test("allows nested items in a granted root and rejects traversal, symlinks, and revoked grants", async () => {
+    const parent = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-commander-policy-")));
+    cleanups.push(parent);
+    const root = path.join(parent, "root");
+    const nested = path.join(root, "nested");
+    const outside = path.join(parent, "outside");
+    await fs.mkdir(nested, { recursive: true });
+    await fs.mkdir(outside);
+    const linked = path.join(root, "linked");
+    await fs.symlink(outside, linked, "junction");
+    let current = true;
+    const policy = await createCommanderLocalPolicy(root, true, () => current);
+    await expect(policy.assertReadable(nested)).resolves.toBeUndefined();
+    await expect(policy.assertWritablePath?.(path.join(nested, "file.txt"))).resolves.toBeUndefined();
+    await expect(policy.assertWritableDir(outside)).rejects.toMatchObject({ code: "outside-roots" });
+    await expect(policy.assertWritablePath?.(path.join(linked, "file.txt"))).rejects.toMatchObject({
+      code: "outside-roots",
+    });
+    current = false;
+    await expect(policy.assertReadable(nested)).rejects.toMatchObject({ code: "outside-roots" });
   });
 });

@@ -1,8 +1,12 @@
+import { bindCommanderMediaKey } from "./commander-media-key.js";
+import { applicationMenu } from "./application-menu.js";
 import {
   app,
   BrowserWindow,
   dialog,
   ipcMain,
+  globalShortcut,
+  systemPreferences,
   nativeImage,
   nativeTheme,
   Notification,
@@ -845,7 +849,7 @@ async function ensureWindowForProfile(profileId: string): Promise<string | null>
  */
 async function createWindowForProfile(
   profileId: string,
-  options?: { cloneFromWindowId?: string },
+  options?: { cloneFromWindowId?: string; commander?: boolean },
 ): Promise<{ windowId?: string; error?: string }> {
   // Create the window slot in state first
   let newSlot: Awaited<ReturnType<typeof runtimeState.runtime.createWindowSlot>> | null = null;
@@ -861,7 +865,7 @@ async function createWindowForProfile(
   const newWindowId = newSlot?.id ?? randomUUID();
   log.info("createWindowForProfile: invoking createWindow", { newWindowId, profileId, hasSlot: !!newSlot });
   try {
-    createWindow(newWindowId, newSlot ?? { profileId });
+    createWindow(newWindowId, newSlot ?? { profileId }, options?.commander);
   } catch (err) {
     log.error("createWindowForProfile: createWindow threw", {
       newWindowId,
@@ -1191,7 +1195,7 @@ const performanceSampler = createPerformanceSampler({
   now: () => Date.now(),
 });
 
-function createWindow(windowId?: string, slot?: Partial<WindowSlot>): void {
+function createWindow(windowId?: string, slot?: Partial<WindowSlot>, commander = false): void {
   const id = windowId || randomUUID();
   const windowIconPath =
     process.platform === "win32"
@@ -1231,7 +1235,11 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>): void {
       webviewTag: true,
       backgroundThrottling: false,
       spellcheck: false,
-      additionalArguments: [...(webglDisabled ? ["--strideterm-disable-webgl"] : []), `--strideterm-window-id=${id}`],
+      additionalArguments: [
+        ...(webglDisabled ? ["--strideterm-disable-webgl"] : []),
+        `--strideterm-window-id=${id}`,
+        ...(commander ? ["--strideterm-commander"] : []),
+      ],
     },
   });
 
@@ -1437,6 +1445,15 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>): void {
       win.show();
     }
   });
+
+  if (process.platform === "darwin") {
+    bindCommanderMediaKey(
+      win,
+      globalShortcut,
+      () => systemPreferences.isTrustedAccessibilityClient(false),
+      (message) => log.warn("Commander media shortcut unavailable", { message }),
+    );
+  }
 
   // Intercept Ctrl+1-9 / Ctrl+Shift+N before Chromium/xterm can eat them
   win.webContents.on("before-input-event", (event, input) => {
@@ -2589,16 +2606,19 @@ if (mcpMode) {
   // be open in any number of windows — no exclusivity. Optional
   // cloneFromWindowId makes the new window start with the caller window's
   // workspace/session/grid ("Duplicate current window").
-  handleIpc("window:create", async (event, profileId: string, options?: { cloneFromWindowId?: string }) => {
-    log.info("window:create IPC received", { profileId, registrySize: windowRegistry.size });
-    if (!profileId || typeof profileId !== "string") {
-      log.warn("window:create: rejected, profileId required");
-      return { error: "profileId required" };
-    }
-    const cloneFromWindowId =
-      options && typeof options.cloneFromWindowId === "string" ? options.cloneFromWindowId : undefined;
-    return createWindowForProfile(profileId, cloneFromWindowId ? { cloneFromWindowId } : undefined);
-  });
+  handleIpc(
+    "window:create",
+    async (event, profileId: string, options?: { cloneFromWindowId?: string; commander?: boolean }) => {
+      log.info("window:create IPC received", { profileId, registrySize: windowRegistry.size });
+      if (!profileId || typeof profileId !== "string") {
+        log.warn("window:create: rejected, profileId required");
+        return { error: "profileId required" };
+      }
+      const cloneFromWindowId =
+        options && typeof options.cloneFromWindowId === "string" ? options.cloneFromWindowId : undefined;
+      return createWindowForProfile(profileId, { cloneFromWindowId, commander: options?.commander === true });
+    },
+  );
 
   // IPC: renderer closes its own window
   handleIpc("window:close", (event) => {
@@ -2770,47 +2790,14 @@ if (mcpMode) {
       });
     });
 
-    // Build application menu. On macOS, replacing the default menu (which is
-    // what we do here so "New Window" gets a proper accelerator) also
-    // disables the OS-supplied Edit → Copy/Paste/Cut/SelectAll bindings —
-    // Cmd+V then silently does nothing in the terminal because the
-    // keystroke never reaches the renderer. Adding an Edit submenu with the
-    // standard roles restores Cmd+C / Cmd+V / Cmd+X / Cmd+Z / Cmd+A on Mac
-    // and the equivalent Ctrl chord on Windows/Linux.
-    const menuTemplate: Electron.MenuItemConstructorOptions[] = [
-      {
-        label: "Edit",
-        submenu: [
-          { role: "undo" },
-          { role: "redo" },
-          { type: "separator" },
-          { role: "cut" },
-          { role: "copy" },
-          { role: "paste" },
-          { role: "selectAll" },
-        ],
-      },
-      {
-        label: "Window",
-        submenu: [
-          {
-            label: "New Window",
-            accelerator: process.platform === "darwin" ? "Cmd+Shift+N" : "Ctrl+Shift+N",
-            click: () => {
-              const primary = getPrimaryWindow();
-              if (primary) {
-                primary.webContents.send("shortcut:new-window");
-              }
-            },
-          },
-          {
-            role: "close",
-            label: "Close Window",
-            accelerator: process.platform === "darwin" ? "Cmd+Shift+W" : "Ctrl+Shift+W",
-          },
-        ],
-      },
-    ];
+    const menuTemplate = applicationMenu(process.platform === "darwin", (action) => {
+      const focused = BrowserWindow.getFocusedWindow();
+      // Never send a file operation from a popout to a different workspace behind it.
+      if (focused && !webContentsToWindowId.has(focused.webContents.id) && action !== "new-window") return;
+      const target = focused && webContentsToWindowId.has(focused.webContents.id) ? focused : getPrimaryWindow();
+      if (action === "new-window") target?.webContents.send("shortcut:new-window");
+      else target?.webContents.send("shortcut:menu", action);
+    });
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate));
 
     // Restore windows from windowSlots persisted in state

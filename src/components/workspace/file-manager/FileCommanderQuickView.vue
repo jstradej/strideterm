@@ -37,7 +37,17 @@
         <MarkdownContent v-if="isMarkdown && markdownPreview" class="fcq__markdown" :text="view.content ?? ''" />
         <MonacoEditor v-else :model-value="view.content ?? ''" :language="language" read-only />
       </div>
-      <img v-else-if="view.status === 'image'" class="fcq__image" :src="view.src" :alt="name" />
+      <img
+        v-else-if="view.status === 'image' && !decodeFailed"
+        :key="name"
+        class="fcq__image"
+        :src="view.src"
+        :alt="name"
+        decoding="async"
+        fetchpriority="high"
+        @error="decodeFailed = true"
+      />
+      <p v-else-if="view.status === 'image'" class="fcq__message fcq__message--error">Cannot display this image.</p>
       <p v-else class="fcq__message" :class="{ 'fcq__message--error': view.status === 'error' }">
         {{ message }}
       </p>
@@ -57,6 +67,13 @@ const MonacoEditor = defineAsyncComponent(() => import("../../shared/MonacoEdito
 const props = defineProps<{ view: QuickViewState }>();
 defineEmits<{ (e: "close"): void }>();
 
+const decodeFailed = ref(false);
+watch(
+  () => props.view,
+  () => {
+    decodeFailed.value = false;
+  },
+);
 const name = computed(() => props.view.name || "");
 const language = computed(() => guessLanguageFromPath(name.value));
 const isMarkdown = computed(() => isMarkdownFile(name.value));

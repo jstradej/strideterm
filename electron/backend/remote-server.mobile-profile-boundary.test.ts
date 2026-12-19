@@ -470,6 +470,7 @@ describe("routes a mobile session may not call", () => {
     ["/api/gitlab/delete-connection", "deleteGitLabConnection", { connectionId: "gl-home" }],
     ["/api/gitlab/verify-connection", "verifyGitLabConnection", { connection: { hostUrl: "https://gitlab.example" } }],
     ["/api/session/activate", "activateSession", { sessionId: "ws-home:a" }],
+    ["/api/file/upload", "", { action: "begin", rootPath: "/home-root", parentPath: "", name: "x", size: 1 }],
     ["/api/file/write", "", { rootPath: "/home-root", relativePath: "x", content: "y" }],
     ["/api/file/delete", "", { rootPath: "/home-root", relativePath: "x" }],
   ];

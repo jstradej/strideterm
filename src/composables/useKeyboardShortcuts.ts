@@ -1,3 +1,4 @@
+import { detectDesktopOs } from "../lib/desktop-os.js";
 import { onMounted, onUnmounted } from "vue";
 import { useAppStore } from "../stores/app.js";
 import { useTerminalStore } from "../stores/terminal.js";
@@ -37,6 +38,7 @@ export function useKeyboardShortcuts(api: Transport, { onNewWorkspace }: { onNew
   }
 
   async function handleKeydownInner(event: KeyboardEvent) {
+    if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     // The workspace stays mounted behind Settings. Its shortcuts must not restart a terminal,
     // close a tab or replace the settings draft while someone is editing it.
     if (appStore.dialogLayers[0]?.name === "SettingsDialog") {
@@ -44,6 +46,14 @@ export function useKeyboardShortcuts(api: Transport, { onNewWorkspace }: { onNew
         event.preventDefault();
       }
       return;
+    }
+
+    // This listener runs during capture, before the Files pane can consume its own shortcuts.
+    const target = event.target;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && target instanceof Element) {
+      const key = event.key.toLowerCase();
+      if (key === "n" && target.closest("[data-active-files]")) return;
+      if (["r", "pageup", "pagedown", "\\"].includes(key) && target.closest("[data-active-files] .fc")) return;
     }
 
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
@@ -61,9 +71,29 @@ export function useKeyboardShortcuts(api: Transport, { onNewWorkspace }: { onNew
       }
     }
 
-    // Ctrl/Cmd+Shift+N — focus the notification dock. When pinned, just
-    // focuses; when unpinned, opens the overlay panel and focuses it.
+    // Let Commander handle the original event, including when its filter has focus.
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "n") {
+      if (event.metaKey && detectDesktopOs() === "macos") {
+        if (appStore.dialogLayers.length || document.querySelector('[aria-modal="true"]')) return;
+        const pane = document.querySelector("[data-active-files]");
+        if (
+          pane?.querySelector(".fc") &&
+          (target === document.body ||
+            target === pane ||
+            (target instanceof Element &&
+              (target.matches(".tab--active") ||
+                (pane.contains(target) &&
+                  target.closest(".fc, .file-toolbar") &&
+                  !target.closest(".fct, .fce, .monaco-editor, .fcp__path-input, .fm-diff-inline")))))
+        )
+          return;
+        if (!api.isRemote) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          if (!event.repeat) appStore.openNewWindowModal();
+          return;
+        }
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!notifStore.pinned && !notifStore.panelOpen) {

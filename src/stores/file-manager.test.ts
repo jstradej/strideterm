@@ -701,7 +701,14 @@ describe("file-manager store", () => {
     expect(store.editContent).toBe("draft");
     await store.moveEntryTo({ ...file, name: "renamed.ts", relativePath: "src/renamed.ts" }, "dest");
     expect(store.activeTabPath).toBe("dest/renamed.ts");
-    await store.deleteEntry({ ...file, name: "renamed.ts", relativePath: "dest/renamed.ts" });
+    const renamed = { ...file, name: "renamed.ts", relativePath: "dest/renamed.ts" };
+    await store.deleteEntry({ name: "dest", relativePath: "dest", kind: "directory" });
+    expect(store.error).toContain("unsaved changes");
+    expect(store.editContent).toBe("draft");
+    await store.deleteEntry(renamed);
+    expect(store.editorTabs).toHaveLength(1);
+    store.editDirty = false;
+    await store.deleteEntry(renamed);
     expect(store.editorTabs).toHaveLength(0);
     expect(store.activeTabPath).toBe(null);
   });
@@ -1169,7 +1176,11 @@ describe("file-manager store", () => {
       const beforeCurrent = store.currentPath;
       const listed = await store.listDirectory("sub");
       const previewed = await store.fetchPreview("sub/a.txt");
-      expect(listed).toEqual({ entries: [{ name: "a.txt", relativePath: "sub/a.txt", kind: "file" }], path: "sub" });
+      expect(listed).toEqual({
+        entries: [{ name: "a.txt", relativePath: "sub/a.txt", kind: "file" }],
+        path: "sub",
+        truncated: false,
+      });
       expect(previewed.kind).toBe("text");
       expect(calls.fileList.at(-1)).toEqual({ rootPath: "/repo", relativePath: "sub" });
       expect(store.entries).toBe(beforeEntries);

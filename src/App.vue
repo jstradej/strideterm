@@ -63,6 +63,16 @@
             {{ store.starFilterActive ? "★" : "☆" }}
           </button>
           <button
+            v-if="isMobileViewport"
+            type="button"
+            class="sidebar__icon-btn"
+            aria-label="Open Commander"
+            title="Open Commander in this workspace"
+            @click="launchCommander(false)"
+          >
+            <Columns2 :size="15" aria-hidden="true" />
+          </button>
+          <button
             ref="settingsTrigger"
             type="button"
             class="sidebar__icon-btn"
@@ -282,6 +292,7 @@
           </button>
 
           <TabActions
+            @open-commander="launchCommander(false)"
             @toggle-tab-picker="onToggleTabPicker"
             @open-jira-board-chooser="onToolbarOpenJiraBoardChooser"
             @disband-split="store.disbandSplit()"
@@ -384,6 +395,8 @@
 </template>
 
 <script setup lang="ts">
+import { Columns2 } from "@lucide/vue";
+import { isMobileViewport } from "./composables/useIsNarrow.js";
 import {
   computed,
   defineAsyncComponent,
@@ -430,6 +443,8 @@ import RemoteAccessPanel from "./components/layout/RemoteAccessPanel.vue";
 import BootstrapError from "./components/layout/BootstrapError.vue";
 import PeerHostFailure from "./components/peers/PeerHostFailure.vue";
 import { isWebClient } from "./lib/client-kind.js";
+import { commanderWindowKey, openCommander } from "./app/open-commander.js";
+import { macCommanderCommands, type MenuAction } from "../electron/shared/menu-actions.js";
 import { isPeerWindow, windowBackend } from "./window-backend.js";
 import { usePeerWindowAttention } from "./composables/usePeerWindowAttention.js";
 import ContextMenu from "./components/layout/ContextMenu.vue";
@@ -878,6 +893,70 @@ function onManualRefreshEvent(): void {
   }, 1200);
 }
 
+async function launchCommander(newWindow: boolean) {
+  if (store.dialogLayers.length || document.querySelector("dialog[open]")) return;
+  try {
+    await openCommander(store, newWindow);
+    sidebarOpen.value = false;
+  } catch (error) {
+    notifStore.showError("Could not open Commander", error);
+  }
+}
+
+if (!peerWindow && typeof window.strideterm?.createWindow === "function")
+  provide(commanderWindowKey, () => launchCommander(true));
+
+function handleMenu(action: MenuAction) {
+  if (store.dialogLayers.length || document.querySelector("dialog[open]")) return;
+  switch (action) {
+    case "commander":
+      return launchCommander(false);
+    case "commander-window":
+      return launchCommander(true);
+    case "workspace":
+      return store.openNewWorkspaceFlow();
+    case "settings":
+      return store.openSettingsDialog();
+    case "help":
+      return store.openHelpDialog();
+    case "sidebar":
+      return toggleSidebarCollapse();
+    default: {
+      const commander = document.querySelector<HTMLElement>("[data-active-files] .fc");
+      if (!commander || document.querySelector('[aria-modal="true"], dialog[open]')) {
+        notifStore.showError("Commander", "Focus a Commander panel first.");
+        return;
+      }
+      const alias = Object.hasOwn(macCommanderCommands, action)
+        ? macCommanderCommands[action as keyof typeof macCommanderCommands]
+        : null;
+      commander.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: alias?.key ?? action,
+          metaKey: !!alias,
+          altKey: action === "move",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+  }
+}
+
+let unsubscribeMenu: (() => void) | undefined;
+if (window.strideterm?.startupFlags?.commander) {
+  let launched = false;
+  watch(
+    () => store.payload && !(store.payload.meta as { bootstrap?: boolean } | undefined)?.bootstrap,
+    (ready) => {
+      if (!ready || launched) return;
+      launched = true;
+      void launchCommander(false);
+    },
+    { immediate: true, flush: "post" },
+  );
+}
+
 onMounted(() => {
   updateMobileKeyboardVisible();
   mobileKeyboardObserver = new MutationObserver(updateMobileKeyboardVisible);
@@ -894,7 +973,7 @@ onMounted(() => {
   }
   window.addEventListener("open-tab-picker", onOpenTabPickerEvent);
   window.addEventListener("strideterm:manual-refresh", onManualRefreshEvent);
-  // Ctrl+Shift+N / Cmd+Shift+N from main process → open the new-window profile picker
+  // Explicit New Window menu action or Ctrl+Shift+N from main process → open the new-window profile picker
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (window as any).strideterm?.onNewWindowShortcut?.(() => {
     store.openNewWindowModal();
@@ -905,6 +984,7 @@ onMounted(() => {
   // until we respond, the close stays prevented in main.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const api = (window as any).strideterm;
+  unsubscribeMenu = window.strideterm?.onMenuAction?.(handleMenu);
   api?.onConfirmCloseRequest?.((payload: ConfirmCloseRequest) => {
     const installingUpdate = payload.reason === "install-update";
     const lines: string[] = [];
@@ -946,6 +1026,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  unsubscribeMenu?.();
   unmounted = true;
   unsubscribeAppUpdate?.();
   mobileKeyboardObserver?.disconnect();

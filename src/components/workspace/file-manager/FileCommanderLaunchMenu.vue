@@ -32,6 +32,7 @@
         :key="item.key"
         type="button"
         class="fcl__item"
+        :title="title.replace('{name}', item.label)"
         :class="{ 'fcl__item--current': item.key === current?.key }"
         role="menuitem"
         @click="pick(item.key)"

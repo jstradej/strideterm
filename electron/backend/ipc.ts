@@ -21,7 +21,7 @@ import {
 import { ipcMain, dialog, BrowserWindow, shell, clipboard, ClipboardItem, Notification, app } from "electron";
 import path, { join } from "node:path";
 import { homedir } from "node:os";
-import { stat, lstat, mkdir, writeFile, readFile } from "node:fs/promises";
+import { realpath, stat, lstat, mkdir, writeFile, readFile } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { open as openFileHandle } from "node:fs/promises";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -44,6 +44,9 @@ import { START_PIPELINE_AGENT_CHANNEL, startPipelineAgentSchema } from "../share
 import { discoverUsageProfiles } from "./agent-usage/discover-profiles.js";
 import { START_JIRA_DEVELOPMENT_CHANNEL, startJiraDevelopmentSchema } from "../shared/jira-development.js";
 import { withOperationPromise } from "./effect/runtime.js";
+import { fileUploadSchema } from "../shared/file-upload.js";
+import { fileReadChunkSchema } from "../shared/file-download.js";
+import { CommanderAccess, commanderScope, coversFolder } from "./commander-access.js";
 import * as fm from "./file-manager.js";
 import * as attachments from "./attachments.js";
 import * as attachmentTransfer from "./attachment-transfer.js";
@@ -145,10 +148,12 @@ import {
   browsePathsSchema,
   agentPromptSaveSchema,
   agentPromptDeleteSchema,
+  commanderSftpCopySchema,
   fileListSchema,
   attachmentWorkspaceSchema,
   attachmentWorkspaceDeleteSchema,
   fileReadSchema,
+  filePreviewSchema,
   fileWriteSchema,
   fileCreateSchema,
   fileRenameSchema,
@@ -344,6 +349,8 @@ import {
 import { PEER_HOST_NOTE_CHANGED_CHANNEL } from "../shared/peer-host-note-events.js";
 import { toSshFileIpcFailure } from "../shared/ssh-file-error-codes.js";
 import { SshFileError } from "./ssh/ssh-file-error.js";
+import { createCommanderLocalPolicy } from "./ssh/ssh-file-local-policy.js";
+import { isSafeLocalName } from "./ssh/ssh-file-transfers.js";
 import {
   peerApproveSchema,
   peerAttachmentCopyCancelSchema,
@@ -674,10 +681,32 @@ export function registerIpc(
     }
     return true;
   }
+  const access = new CommanderAccess(() => path.join(app.getPath("userData"), "commander-access"));
+  type FolderGrant = { scope: string; version: number; root: string };
+  const commanderGrants = new WeakMap<Electron.WebContents, FolderGrant>();
+  function localWorkspace(sender: Electron.WebContents) {
+    const id = getWindowIdByWebContentsId?.(sender.id);
+    return id && !runtime.isPeerWindow(id) ? runtime.commanderWorkspace(id) : null;
+  }
+  function currentGrant(sender: Electron.WebContents) {
+    const grant = commanderGrants.get(sender);
+    if (!grant) return;
+    const ws = localWorkspace(sender);
+    if (ws && commanderScope(ws) === grant.scope && access.version(grant.scope) === grant.version) return grant;
+    commanderGrants.delete(sender);
+  }
   function handle(channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void {
     ipcMain.handle(channel, async (event, ...args) => {
       try {
         if (refusedForPeerWindow(channel, event)) throw new PeerWindowRefusal(PEER_WINDOW_REFUSED_MESSAGE);
+        if (channel.startsWith("file:")) {
+          const grant = currentGrant(event.sender);
+          if (grant && args[0]?.rootPath === grant.root) {
+            if ((await realpath(grant.root)) !== grant.root || currentGrant(event.sender) !== grant)
+              throw new Error("Commander folder access changed.");
+            return await fm.withCommanderFolder(grant.root, () => listener(event, ...args));
+          }
+        }
         return await listener(event, ...args);
       } catch (err) {
         if (err instanceof PeerWindowRefusal) throw err;
@@ -2049,6 +2078,14 @@ export function registerIpc(
   handle("ssh-file:list", async (event, payload) =>
     withOperationPromise({ opId: "ssh-file:list" }, () => runtime.sshFileList(payload, sshFileViewerId(event))),
   );
+  handle("ssh-file:preview", async (event, payload) =>
+    withOperationPromise({ opId: "ssh-file:preview" }, () => runtime.sshFilePreview(payload, sshFileViewerId(event))),
+  );
+  handle("ssh-file:save-text", async (event, payload) =>
+    withOperationPromise({ opId: "ssh-file:save-text" }, () =>
+      runtime.sshFileSaveText(payload, sshFileViewerId(event)),
+    ),
+  );
   handle("ssh-file:mkdir", async (event, payload) =>
     withOperationPromise({ opId: "ssh-file:mkdir" }, () => runtime.sshFileMkdir(payload, sshFileViewerId(event))),
   );
@@ -2068,6 +2105,40 @@ export function registerIpc(
   );
   handle("ssh-file:download", async (event, payload) =>
     withOperationPromise({ opId: "ssh-file:download" }, () => runtime.sshFileDownload(payload, sshFileViewerId(event))),
+  );
+  handle("ssh-file:commander-copy", async (event, payload) =>
+    withOperationPromise({ opId: "ssh-file:commander-copy" }, async () => {
+      const input = validateIpc(commanderSftpCopySchema, payload, "ssh-file:commander-copy");
+      const { sender } = event;
+      const workspace = localWorkspace(sender);
+      const grant = currentGrant(sender);
+      if (
+        !workspace ||
+        workspace.id !== input.workspaceId ||
+        (input.localRoot !== workspace.cwd && input.localRoot !== grant?.root)
+      ) {
+        throw new SshFileError("outside-roots", "Choose a folder in the current local Commander workspace.");
+      }
+      if (
+        path.isAbsolute(input.localDirectory) ||
+        input.localDirectory.includes("\0") ||
+        !path.posix.isAbsolute(input.remoteDirectory) ||
+        input.remoteDirectory.includes("\0") ||
+        !input.names.every((name) => isSafeLocalName(name))
+      ) {
+        throw new SshFileError("io", "Invalid folder or file name.");
+      }
+      const root = path.resolve(input.localRoot);
+      const directory = path.resolve(root, input.localDirectory);
+      const usesGrant = input.localRoot !== workspace.cwd;
+      const scope = commanderScope(workspace);
+      const local = await createCommanderLocalPolicy(root, usesGrant, () => {
+        const active = localWorkspace(sender);
+        return Boolean(active && commanderScope(active) === scope && (!usesGrant || currentGrant(sender) === grant));
+      });
+      await local.assertWritableDir(directory);
+      return runtime.commanderSftpCopy(input, sshFileViewerId(event), directory, local);
+    }),
   );
   handle("ssh-file:transfer-cancel", async (event, payload) =>
     withOperationPromise({ opId: "ssh-file:transfer-cancel" }, () =>
@@ -4207,6 +4278,63 @@ export function registerIpc(
   });
 
   // --- File manager ---
+  handle("commander:parent", async ({ sender }, root: unknown, drive?: unknown) => {
+    const ws = localWorkspace(sender);
+    const owner = BrowserWindow.fromWebContents(sender);
+    if (!owner || !ws || typeof root !== "string" || (root !== ws.cwd && root !== currentGrant(sender)?.root))
+      throw new Error("Only a local, non-isolated Files workspace can open its parent folder.");
+    const resolved = path.resolve(root);
+    const volume = path.parse(resolved).root;
+    const parent = drive === true ? volume : path.dirname(resolved);
+    const disk = parent === volume;
+    if ((disk ? !fm.isLocalDriveRoot(parent) : fm.isSensitivePath(parent)) || (await realpath(parent)) !== parent)
+      throw new Error("Cannot open a protected or linked folder.");
+    const scope = commanderScope(ws);
+    const version = access.version(scope);
+    const grant = currentGrant(sender);
+    const localDrive = fm.isLocalDriveRoot(volume);
+    let remember = false;
+    if (!(grant && coversFolder(grant.root, parent)) && !(await access.allows(scope, parent))) {
+      const choice = await dialog.showMessageBox(owner, {
+        type: "question",
+        buttons: ["Cancel", "Allow access"],
+        defaultId: 0,
+        cancelId: 0,
+        checkboxLabel: localDrive ? `Always allow this workspace to access the entire drive (${volume})` : undefined,
+        checkboxChecked: false,
+        message: disk ? "Allow Commander to access this entire drive?" : "Open the parent folder in Commander?",
+        detail:
+          parent +
+          "\n\n" +
+          (disk
+            ? "Allow this window to read and change files across this drive."
+            : "Allow this window to read and change files in this folder and its subfolders.") +
+          (localDrive
+            ? "\n\nChecking the box allows reading and changing files across the entire drive without asking again, even after restart. Protected paths and system permissions still apply."
+            : ""),
+      });
+      if (choice.response !== 1) return null;
+      remember = localDrive && choice.checkboxChecked;
+    }
+    function checkWorkspace() {
+      const active = localWorkspace(sender);
+      if (!active || commanderScope(active) !== scope || access.version(scope) !== version)
+        throw new Error("The workspace or folder access changed.");
+    }
+    if ((await realpath(parent)) !== parent) throw new Error("The folder changed.");
+    checkWorkspace();
+    if (remember) {
+      await access.remember(scope, volume, version);
+      checkWorkspace();
+    }
+    commanderGrants.set(sender, { scope, version, root: parent });
+    return parent;
+  });
+  handle("commander:forget-folders", async ({ sender }) => {
+    const ws = localWorkspace(sender);
+    if (!ws) throw new Error("Only a local, non-isolated Files workspace can manage folder access.");
+    await access.forget(commanderScope(ws));
+  });
   handle("file:list", async (_event, payload) =>
     withOperationPromise({ opId: "file:list" }, async () => {
       const p = validateIpc(fileListSchema, payload, "file:list");
@@ -4219,10 +4347,19 @@ export function registerIpc(
       return fm.getDirectoryTree(p.rootPath, p.relativePath);
     }),
   );
-  handle("file:preview", async (_event, payload) =>
+  handle("file:preview", async (event, payload) =>
     withOperationPromise({ opId: "file:preview" }, async () => {
-      const p = validateIpc(fileReadSchema, payload, "file:preview");
-      return fm.readFilePreview(p.rootPath, p.relativePath);
+      const p = validateIpc(filePreviewSchema, payload, "file:preview");
+      return fm.readFilePreview(
+        p.rootPath,
+        p.relativePath,
+        p.quickView
+          ? {
+              allowFileUrl: event.senderFrame?.url.startsWith("file://"),
+              thumbnail: fm.desktopImageThumbnail,
+            }
+          : undefined,
+      );
     }),
   );
   handle("file:read", async (_event, payload) =>
@@ -4231,11 +4368,22 @@ export function registerIpc(
       return fm.readFileContent(p.rootPath, p.relativePath);
     }),
   );
+  handle("file:read-chunk", async (_event, payload) =>
+    withOperationPromise({ opId: "file:read-chunk" }, async () => {
+      const p = validateIpc(fileReadChunkSchema, payload, "file:read-chunk");
+      return fm.readFileChunk(p.rootPath, p.relativePath, p.offset, p.length);
+    }),
+  );
   handle("file:write", async (_event, payload) =>
     withOperationPromise({ opId: "file:write" }, async () => {
       const p = validateIpc(fileWriteSchema, payload, "file:write");
       return fm.writeFileContent(p.rootPath, p.relativePath, p.content, p.expectedMtimeMs);
     }),
+  );
+  handle("file:upload", async (_event, payload) =>
+    withOperationPromise({ opId: "file:upload" }, async () =>
+      fm.uploadFile(validateIpc(fileUploadSchema, payload, "file:upload")),
+    ),
   );
   handle("file:create-file", async (_event, payload) =>
     withOperationPromise({ opId: "file:create-file" }, async () => {

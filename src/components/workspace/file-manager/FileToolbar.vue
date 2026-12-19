@@ -3,26 +3,49 @@
     <button
       type="button"
       class="file-toolbar__btn"
-      title="Create a new empty file in the current directory — opens an inline name prompt, then creates the file on disk and selects it. Shortcut: Ctrl+N."
+      :title="
+        layoutMode === 'commander'
+          ? 'Create a file in the active panel and open it for editing (Shift+F4)'
+          : `Create and edit a file in this folder (${fileShortcut('N')})`
+      "
+      aria-label="+ File"
       @click="$emit('create-file')"
     >
-      + File
+      <FilePlus :size="14" aria-hidden="true" /> File
     </button>
     <button
       type="button"
       class="file-toolbar__btn"
-      title="Create a new empty subdirectory in the current directory — opens an inline name prompt, then makes the folder on disk. Shortcut: Ctrl+Shift+N."
+      :title="
+        layoutMode === 'commander'
+          ? `Create a folder in the active panel (${newFolderKeys})`
+          : 'Create a folder in the current directory'
+      "
+      aria-label="+ Folder"
       @click="$emit('create-dir')"
     >
-      + Folder
+      <FolderPlus :size="14" aria-hidden="true" /> Folder
+    </button>
+    <button
+      v-if="showUpload"
+      type="button"
+      class="file-toolbar__btn"
+      :disabled="uploadDisabled"
+      title="Choose files to upload to the active folder or drop them onto a folder. Existing files are kept."
+      @click="$emit('upload')"
+    >
+      <Upload :size="14" aria-hidden="true" /> Upload
     </button>
     <button
       type="button"
       class="file-toolbar__btn"
-      title="Re-read the current directory listing from disk — picks up changes made by other processes (build outputs, git operations, external tools). Shortcut: F5."
+      :title="
+        layoutMode === 'commander' ? `Refresh both panels (${fileShortcut('R')})` : 'Refresh the current folder (F5)'
+      "
+      aria-label="Refresh"
       @click="$emit('refresh')"
     >
-      ↻
+      <RefreshCw :size="14" aria-hidden="true" />
     </button>
 
     <div class="file-toolbar__search">
@@ -30,7 +53,11 @@
         type="search"
         :value="filterText"
         placeholder="Filter…"
-        title="Filter files and folders by name in the current list and the explorer tree. A matching folder shows all its contents; folders that were never expanded are not searched. Press Escape to clear."
+        :title="
+          layoutMode === 'commander'
+            ? 'Filter the active panel by name. Escape clears this filter.'
+            : 'Filter the file list and expanded folders by name. Escape clears this filter.'
+        "
         class="file-toolbar__search-input"
         @input="$emit('filter', ($event.target as HTMLInputElement).value)"
         @keydown.escape="$emit('filter', '')"
@@ -60,9 +87,10 @@
           ? 'Hide files and folders that start with a dot (.git, .env, …) — they will be filtered out of the listing.'
           : 'Show files and folders that start with a dot (.git, .env, …) — currently hidden.'
       "
+      aria-label="Toggle hidden files"
       @click="$emit('toggle-hidden')"
     >
-      .*
+      <Regex :size="14" aria-hidden="true" />
     </button>
     <button
       v-if="layoutMode === 'browser'"
@@ -75,7 +103,7 @@
       "
       @click="$emit('toggle-view')"
     >
-      {{ viewMode === "list" ? "▦" : "≡" }}
+      <component :is="viewMode === 'list' ? LayoutGrid : List" :size="14" aria-hidden="true" />
     </button>
     <div class="file-toolbar__layouts" role="group" aria-label="File manager layout">
       <button
@@ -89,39 +117,73 @@
         :aria-pressed="layoutMode === option.mode"
         @click="$emit('set-layout', option.mode)"
       >
-        {{ option.glyph }}
+        <component :is="option.icon" :size="14" aria-hidden="true" /><span
+          v-if="option.mode === 'commander'"
+          class="file-toolbar__commander"
+        >
+          Commander</span
+        >
+      </button>
+      <button
+        v-if="openWindow"
+        type="button"
+        class="file-toolbar__btn file-toolbar__btn--utility"
+        aria-label="Open Commander in New Window"
+        :title="`Open Commander in a separate window for this workspace (${fileShortcut('Alt+J')})`"
+        @click="openWindow"
+      >
+        <ExternalLink :size="14" aria-hidden="true" />
       </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { fileShortcut, newFolderKeys } from "./file-shortcuts.js";
+import { inject } from "vue";
+import {
+  ExternalLink,
+  FilePlus,
+  FolderPlus,
+  Upload,
+  RefreshCw,
+  LayoutGrid,
+  List,
+  PanelLeft,
+  Columns2,
+  FilePenLine,
+  Regex,
+} from "@lucide/vue";
+import { commanderWindowKey } from "../../../app/open-commander.js";
+const openWindow = inject(commanderWindowKey, null);
 type LayoutMode = "editor" | "browser" | "commander";
 
-const layoutOptions: { mode: LayoutMode; glyph: string; label: string; title: string }[] = [
+const layoutOptions: { mode: LayoutMode; icon: typeof Columns2; label: string; title: string }[] = [
   {
     mode: "editor",
-    glyph: "▤",
+    icon: FilePenLine,
     label: "Editor layout",
     title: "Explorer tree and tabbed editor.",
   },
   {
     mode: "browser",
-    glyph: "▥",
+    icon: PanelLeft,
     label: "Browser layout",
     title: "Folder tree, file list and a preview.",
   },
   {
     mode: "commander",
-    glyph: "◫",
+    icon: Columns2,
     label: "Commander layout",
-    title: "Two side-by-side file panels, browsed with the keyboard.",
+    title: "Browse two folders side by side. Tab switches panels.",
   },
 ];
 
 withDefaults(
   defineProps<{
     showHidden?: boolean;
+    showUpload?: boolean;
+    uploadDisabled?: boolean;
     viewMode?: string;
     filterText?: string;
     gitIsRepo?: boolean;
@@ -132,6 +194,7 @@ withDefaults(
 );
 defineEmits<{
   (e: "create-file"): void;
+  (e: "upload"): void;
   (e: "create-dir"): void;
   (e: "refresh"): void;
   (e: "toggle-hidden"): void;
@@ -154,6 +217,9 @@ defineEmits<{
 }
 
 .file-toolbar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: none;
   border: 1px solid transparent;
   color: var(--muted);
@@ -226,6 +292,11 @@ defineEmits<{
   gap: 2px;
 }
 
+@container file-toolbar (max-width: 720px) {
+  .file-toolbar__commander {
+    display: none;
+  }
+}
 @container file-toolbar (max-width: 560px) {
   .file-toolbar__btn {
     min-width: 36px;

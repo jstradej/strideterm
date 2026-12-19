@@ -14,6 +14,7 @@
           <button
             type="button"
             class="fct__tab-label"
+            :title="`Switch to ${tab.title}. Middle-click to close.`"
             role="tab"
             :aria-selected="tab.id === selectedId"
             @click="$emit('select', tab.id)"
@@ -24,7 +25,7 @@
             type="button"
             class="fct__btn fct__btn--close"
             :aria-label="`Close ${tab.title}`"
-            title="Close this terminal (Ctrl+O hides the area)"
+            :title="`Close this terminal. To hide it and keep it running, press ${fileShortcut('O')} in the file panel.`"
             @click="$emit('close', tab.id)"
           >
             ×
@@ -48,6 +49,7 @@
 </template>
 
 <script setup lang="ts">
+import { fileShortcut } from "./file-shortcuts.js";
 import TerminalPane from "../TerminalPane.vue";
 
 defineProps<{ sessionId: string; tabs: { id: string; title: string; cwd?: string }[]; selectedId: string }>();

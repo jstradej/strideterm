@@ -66,6 +66,7 @@ import {
   trustReviewFolderSchema,
 } from "../shared/pull-request-review.js";
 import { START_PIPELINE_AGENT_ROUTE, startPipelineAgentSchema } from "../shared/pipeline-agent.js";
+import { fileUploadSchema } from "../shared/file-upload.js";
 import { fileReadChunkSchema } from "../shared/file-download.js";
 import { START_JIRA_DEVELOPMENT_ROUTE, startJiraDevelopmentSchema } from "../shared/jira-development.js";
 import {
@@ -181,6 +182,7 @@ import {
   taskCompanionCreateSchema,
   taskCompanionAnswerSchema,
   terminalSessionSchema,
+  filePreviewSchema,
   validateIpc,
   workspaceDeleteOptionsSchema,
   workspaceIdSchema,
@@ -4460,9 +4462,14 @@ export async function startRemoteServer({
     "/api/file/tree": fileRoute("tree", (body) =>
       fm.getDirectoryTree(body.rootPath as string, body.relativePath as string),
     ),
-    "/api/file/preview": fileRoute("preview", (body) =>
-      fm.readFilePreview(body.rootPath as string, body.relativePath as string),
-    ),
+    "/api/file/preview": fileRoute("preview", (body) => {
+      const request = validateIpc(filePreviewSchema, body, "/api/file/preview");
+      return fm.readFilePreview(
+        request.rootPath,
+        request.relativePath,
+        request.quickView ? { thumbnail: fm.desktopImageThumbnail } : undefined,
+      );
+    }),
     "/api/file/read": fileRoute("read", (body) =>
       fm.readFileContent(body.rootPath as string, body.relativePath as string),
     ),
@@ -4470,6 +4477,9 @@ export async function startRemoteServer({
       const request = validateIpc(fileReadChunkSchema, body, "/api/file/read-chunk");
       return fm.readFileChunk(request.rootPath, request.relativePath, request.offset, request.length);
     }),
+    "/api/file/upload": fileRoute("upload", (body) =>
+      fm.uploadFile(validateIpc(fileUploadSchema, body, "/api/file/upload")),
+    ),
     "/api/file/write": fileRoute("write", (body) =>
       fm.writeFileContent(
         body.rootPath as string,

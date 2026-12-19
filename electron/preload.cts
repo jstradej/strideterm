@@ -13,6 +13,7 @@ const startupWindowId = windowIdArg ? windowIdArg.slice("--strideterm-window-id=
 const startupFlags = {
   disableWebgl: process.argv.includes("--strideterm-disable-webgl"),
   windowId: startupWindowId,
+  commander: process.argv.includes("--strideterm-commander"),
 };
 
 // Mirrors electron/shared/jira-ipc-failure.ts (a sandboxed preload cannot import it): the main process answers a Jira
@@ -591,13 +592,25 @@ contextBridge.exposeInMainWorld("strideterm", {
   openJiraIssuePopout: (payload) => invokeJira("jira:issue:popout", payload),
   getJiraIssuePopoutInit: () => invokeJira("jira:issue:popout:get-init"),
   onNewWindowShortcut: (handler) => ipcRenderer.on("shortcut:new-window", () => handler()),
+  onMenuAction: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, action: Parameters<typeof handler>[0]) => handler(action);
+    ipcRenderer.on("shortcut:menu", listener);
+    return () => {
+      ipcRenderer.removeListener("shortcut:menu", listener);
+    };
+  },
   onWindowVisibility: (handler) => ipcRenderer.on("window:visibility", (_event, payload) => handler(payload)),
   onConfirmCloseRequest: (handler) =>
     ipcRenderer.on("window:confirm-close-request", (_event, payload) => handler(payload)),
+  commanderParent: (root, drive) => ipcRenderer.invoke("commander:parent", root, drive),
+  commanderSftpCopy: (payload) => invokeSshFile("ssh-file:commander-copy", payload),
+  commanderForgetFolders: () => ipcRenderer.invoke("commander:forget-folders"),
   fileList: (p) => ipcRenderer.invoke("file:list", p),
   fileTree: (p) => ipcRenderer.invoke("file:tree", p),
   filePreview: (p) => ipcRenderer.invoke("file:preview", p),
   fileRead: (p) => ipcRenderer.invoke("file:read", p),
+  fileReadChunk: (p) => ipcRenderer.invoke("file:read-chunk", p),
+  fileUpload: (p) => ipcRenderer.invoke("file:upload", p),
   fileWrite: (p) => ipcRenderer.invoke("file:write", p),
   attachmentList: (p) => ipcRenderer.invoke("attachment:list", p),
   attachmentListAll: () => ipcRenderer.invoke("attachment:list-all"),
@@ -627,6 +640,8 @@ contextBridge.exposeInMainWorld("strideterm", {
   browsePaths: (options) => ipcRenderer.invoke("dialog:browse-paths", options),
   sshFileRealpath: (payload) => invokeSshFile("ssh-file:realpath", payload),
   sshFileList: (payload) => invokeSshFile("ssh-file:list", payload),
+  sshFilePreview: (payload) => invokeSshFile("ssh-file:preview", payload),
+  sshFileSaveText: (payload) => invokeSshFile("ssh-file:save-text", payload),
   sshFileMkdir: (payload) => invokeSshFile("ssh-file:mkdir", payload),
   sshFilePasteImage: (payload) => invokeSshFile("ssh-file:paste-image", payload),
   sshFileRename: (payload) => invokeSshFile("ssh-file:rename", payload),
@@ -809,3 +824,36 @@ contextBridge.exposeInMainWorld("strideterm", {
 window.addEventListener("DOMContentLoaded", () => {
   document.body.classList.add(`platform-${process.platform}`);
 });
+
+// No API is exposed to page scripts for registering global shortcuts.
+if (process.platform === "darwin" && startupWindowId) {
+  const focusedList = () =>
+    document.hasFocus() &&
+    document.activeElement?.matches("[data-active-files] .fc") &&
+    !document.querySelector('[aria-modal="true"], dialog[open], .context-menu');
+  let active = false;
+  function updateListFocus() {
+    const next = !!focusedList();
+    if (next === active) return;
+    active = next;
+    ipcRenderer.send("commander:list-focus", next);
+  }
+  window.addEventListener("blur", () => {
+    if (!active) return;
+    active = false;
+    ipcRenderer.send("commander:list-focus", false);
+  });
+  for (const type of ["focus", "focusin", "focusout"])
+    window.addEventListener(type, () => queueMicrotask(updateListFocus));
+  ipcRenderer.on("commander:folder-key", () => {
+    if (focusedList())
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "F7",
+          code: "F7",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+  });
+}

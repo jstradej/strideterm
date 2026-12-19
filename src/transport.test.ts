@@ -3083,6 +3083,7 @@ describe("remote transport API parity — no method silently missing its remote 
     "openJiraIssuePopout",
     "getJiraIssuePopoutInit",
     "onNewWindowShortcut",
+    "onMenuAction",
     "onConfirmCloseRequest",
     // Stands in for the Page Visibility API, which Electron pins to "visible"
     // while backgroundThrottling is disabled. A remote browser client has a

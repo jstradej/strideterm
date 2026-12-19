@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SFTPWrapper } from "ssh2";
@@ -44,6 +45,7 @@ export interface SshFileLocalPolicy {
   assertReadable(absPath: string): Promise<void>;
   /** Throws a coded `SshFileError` when files may not be written below this local directory. */
   assertWritableDir(absDir: string): Promise<void>;
+  assertWritablePath?(absPath: string): Promise<void>;
   /** A reason when a downloaded file or folder of this name must not be created locally, else null. */
   rejectsName?(name: string): string | null;
 }
@@ -529,6 +531,7 @@ class TransferExecutor {
   private async walkLocal(src: string, dst: string, add: (item: PlanItem) => void): Promise<void> {
     const stats = await fs.lstat(src);
     if (stats.isSymbolicLink()) return this.skip(src, "symbolic link");
+    await this.request.local.assertReadable(src);
     if (stats.isDirectory()) {
       add({ kind: "dir", src, dst, size: 0, mode: stats.mode & 0o777, mtimeMs: stats.mtimeMs });
       const names = (await fs.readdir(src)).sort();
@@ -605,6 +608,7 @@ class TransferExecutor {
       await sftpMkdir(this.channel, item.dst, item.mode || 0o755);
       return true;
     }
+    await this.request.local.assertWritablePath?.(item.dst);
     await fs.mkdir(item.dst, { mode: item.mode || 0o755 });
     return this.localDirectoryAllowed(item.dst);
   }
@@ -638,7 +642,7 @@ class TransferExecutor {
       }
     }
     if (this.request.direction === "upload") await this.upload(item, existing === "file");
-    else await this.download(item);
+    else if (!(await this.download(item, existing === "file"))) return this.advance(item);
     this.result.files += 1;
     this.result.bytes += item.size;
     this.advance(item);
@@ -660,6 +664,7 @@ class TransferExecutor {
   }
 
   private async upload(item: PlanItem, overwrite: boolean): Promise<void> {
+    await this.request.local.assertReadable(item.src);
     const dir = path.posix.dirname(item.dst);
     const tmp = path.posix.join(dir, partName(path.posix.basename(item.dst)));
     this.setTemp({ side: "remote", path: tmp });
@@ -683,7 +688,8 @@ class TransferExecutor {
     this.setTemp(null);
   }
 
-  private async download(item: PlanItem): Promise<void> {
+  private async download(item: PlanItem, overwrite: boolean): Promise<boolean> {
+    await this.request.local.assertWritablePath?.(item.dst);
     const tmp = path.join(path.dirname(item.dst), partName(path.basename(item.dst)));
     this.setTemp({ side: "local", path: tmp });
     const step = this.step(item);
@@ -695,8 +701,30 @@ class TransferExecutor {
     const mtime = new Date(item.mtimeMs);
     await fs.utimes(tmp, mtime, mtime).catch(() => {});
     await fs.chmod(tmp, item.mode || 0o644).catch(() => {});
-    await fs.rename(tmp, item.dst);
+    await this.request.local.assertWritablePath?.(item.dst);
+    let copied = true;
+    if (overwrite) {
+      await fs.rename(tmp, item.dst);
+    } else {
+      try {
+        // Unlike rename, link cannot replace a file created after the conflict check.
+        await fs.link(tmp, item.dst).catch(async (error: NodeJS.ErrnoException) => {
+          if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"].includes(error.code ?? "")) throw error;
+          // Some removable filesystems do not support hard links.
+          await fs.copyFile(tmp, item.dst, fsConstants.COPYFILE_EXCL);
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (this.request.conflict === "fail") {
+          throw new SshFileError("conflict", "An item appeared at the destination during the transfer.", [item.dst]);
+        }
+        this.skip(item.dst, "already exists");
+        copied = false;
+      }
+      await fs.unlink(tmp);
+    }
     this.setTemp(null);
+    return copied;
   }
 }
 

@@ -505,6 +505,34 @@ describe("SSH file service: transfers", () => {
     expect(await fs.readFile(path.join(localRoot, "f.txt"), "utf8")).toBe("REMOTE");
   });
 
+  test("a download preserves a file created while its contents are in flight", async () => {
+    const { remoteRoot, localRoot, service, target, connect } = await setup();
+    await write(path.join(remoteRoot, "f.txt"), "remote");
+    let checks = 0;
+    const { transferId } = await service.startTransfer({
+      direction: "download",
+      sources: ["/f.txt"],
+      destinationDir: localRoot,
+      conflict: "fail",
+      profileId: "default",
+      workspaceId: "ws-1",
+      source: "ui",
+      ownerKey: "test-owner",
+      local: {
+        ...anyLocalPath,
+        async assertWritablePath(destination) {
+          if (++checks === 2) await fs.writeFile(destination, "local");
+        },
+      },
+      target: target(),
+      connect,
+    });
+    await service.transfers.idle();
+    expect(service.transfers.get(transferId)).toMatchObject({ state: "failed", error: { code: "conflict" } });
+    expect(await fs.readFile(path.join(localRoot, "f.txt"), "utf8")).toBe("local");
+    expect(await fs.readdir(localRoot)).toEqual(["f.txt"]);
+  });
+
   test("symbolic links inside a folder are skipped and reported, both ways", async () => {
     const { remoteRoot, localRoot, transfer } = await setup();
     await write(path.join(localRoot, "tree", "real.txt"), "r");
@@ -717,4 +745,42 @@ describe("progress throttle", () => {
     throttle.flush();
     expect(seen).toEqual([1, 4, 5]);
   });
+});
+
+test("previews bounded remote files and creates text without overwriting existing files", async () => {
+  const { service, target, connect, remoteRoot } = await setup();
+  const textPath = path.join(remoteRoot, "notes.txt");
+  await fs.writeFile(textPath, "hello\r\n");
+  await fs.writeFile(path.join(remoteRoot, "large.txt"), Buffer.alloc(1024 * 1024 + 1, 0x61));
+  await fs.writeFile(path.join(remoteRoot, "binary"), Buffer.from([0, 0xff]));
+  await fs.writeFile(path.join(remoteRoot, "image.png"), Buffer.from("test"));
+
+  const preview = await service.preview(target(), connect, "/notes.txt");
+  expect(preview).toEqual({ kind: "text", text: "hello\r\n", revision: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(await service.preview(target(), connect, "/large.txt")).toEqual({ kind: "unsupported" });
+  expect(await service.preview(target(), connect, "/binary")).toEqual({ kind: "unsupported" });
+  expect(await service.preview(target(), connect, "/image.png")).toEqual({
+    kind: "image",
+    src: "data:image/png;base64,dGVzdA==",
+  });
+  expect(preview.kind).toBe("text");
+  if (preview.kind !== "text") throw new Error("Missing text revision");
+  await fs.writeFile(textPath, "other\r\n");
+  await expect(service.saveText(target(), connect, "/notes.txt", "draft", preview.revision)).rejects.toMatchObject({
+    code: "conflict",
+  });
+  await expect(service.saveText(target(), connect, "/notes.txt", "draft", null)).rejects.toMatchObject({
+    code: "conflict",
+  });
+  await expect(
+    service.saveText(target(), connect, "/too-large.txt", "ů".repeat(1024 * 1024), null),
+  ).rejects.toMatchObject({
+    code: "limit-exceeded",
+  });
+  await service.saveText(target(), connect, "/new.txt", "new content\n", null);
+  await service.saveText(target(), connect, "/empty.txt", "", null);
+  expect(await fs.readFile(textPath, "utf8")).toBe("other\r\n");
+  expect(await fs.readFile(path.join(remoteRoot, "new.txt"), "utf8")).toBe("new content\n");
+  expect(await fs.readFile(path.join(remoteRoot, "empty.txt"), "utf8")).toBe("");
+  expect((await fs.readdir(remoteRoot)).filter((name) => name.endsWith(".part"))).toEqual([]);
 });

@@ -843,6 +843,38 @@ describe("openSftpTab", () => {
     expect(ctx.activeViewId.value).toBe("sftp:sftp1");
   });
 
+  it("reuses the SSH tab for a saved Commander source without changing the active view", async () => {
+    const { actions, saveWorkspace, ctx } = make([sshPanel]);
+    const initialView = ctx.activeViewId.value;
+    await expect(actions.getOrCreateSftpSource("ws-a", "box", { sshHostId: "h1" })).resolves.toEqual({
+      workspaceId: "ws-a",
+      panelId: "ssh1",
+      label: "box",
+    });
+    expect(saveWorkspace).not.toHaveBeenCalled();
+    expect(ctx.activeViewId.value).toBe(initialView);
+  });
+
+  it("creates one inactive backing tab for simultaneous selections of a saved Commander source", async () => {
+    const { actions, saveWorkspace, ctx } = make([sshPanel]);
+    const initialView = ctx.activeViewId.value;
+    const connection = { sshHostId: "other-host" };
+    const [left, right] = await Promise.all([
+      actions.getOrCreateSftpSource("ws-a", "box", connection),
+      actions.getOrCreateSftpSource("ws-a", "box", connection),
+    ]);
+    const saved = saveWorkspace.mock.calls[0][0];
+    expect(left).toEqual(right);
+    expect(saveWorkspace).toHaveBeenCalledOnce();
+    expect(saved.panels.at(-1)).toMatchObject({
+      id: left.panelId,
+      command: "__sftp__",
+      sftp: connection,
+    });
+    expect(saved.activePanelId).toBe("ssh1");
+    expect(ctx.activeViewId.value).toBe(initialView);
+  });
+
   it("refuses a tab that is not an SSH tab", async () => {
     const { actions, saveWorkspace } = make([{ id: "sh", title: "Shell", command: "" }]);
     await expect(actions.openSftpTab("sh")).rejects.toThrow("SSH tab");

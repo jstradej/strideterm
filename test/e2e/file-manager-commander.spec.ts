@@ -172,7 +172,7 @@ test("Commander layout browses two panels, previews a file and fits every size a
     const panels = page.locator(".fcp");
     await expect(panels).toHaveCount(2);
     await expect(page.getByRole("button", { name: "Commander layout" })).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: ".*", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle hidden files", exact: true }).click();
 
     const left = panels.nth(0);
     const right = panels.nth(1);
@@ -198,7 +198,7 @@ test("Commander layout browses two panels, previews a file and fits every size a
     await page.keyboard.press("Backspace");
     await expect(left.locator(".fcp__path")).not.toContainText("/docs");
 
-    // Mark one file (it turns bold red) and open docs in the right panel.
+    // Mark one file (a check replaces its icon) and open docs in the right panel.
     await row(left, "package.json").click();
     await page.keyboard.press("Insert");
     await expect(left.locator(".fcp__row--marked")).toHaveCount(1);
@@ -282,6 +282,15 @@ test("Commander layout browses two panels, previews a file and fits every size a
     await page.keyboard.press("Escape");
     await expect(left.locator(".fcp__search")).toHaveCount(0);
 
+    // Marking advances the cursor. F8 must still target the mark and focus the safe choice.
+    await page.keyboard.press("F8");
+    const deletion = page.getByRole("alertdialog", { name: "Confirm deletion" });
+    await expect(deletion.locator("strong")).toHaveText("package.json");
+    await expect(deletion.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(deletion).toHaveCount(0);
+    await expect(page.locator(".fc")).toBeFocused();
+
     // F5 copies the marked entries (package.json, marked earlier) into the other panel folder after a confirm.
     let copyBody: Record<string, string> | null = null;
     await page.route("**/api/file/copy", (route) => {
@@ -292,6 +301,101 @@ test("Commander layout browses two panels, previews a file and fits every size a
     await page.locator(".confirm-dialog").getByRole("button", { name: "Copy", exact: true }).click();
     await expect.poll(() => copyBody).toMatchObject({ fromPath: "package.json", toPath: "docs/package.json" });
     await expect(page.locator(".confirm-dialog")).toHaveCount(0);
+
+    await row(left, "package.json").click();
+    await page.keyboard.press("F2");
+    const rename = page.getByRole("dialog", { name: "Rename" });
+    await expect(rename.getByRole("textbox")).toHaveValue("package.json");
+    await expect(rename.getByRole("textbox")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rename).toHaveCount(0);
+    await expect(page.locator(".fc")).toBeFocused();
+
+    let moved: Record<string, string> | null = null;
+    await page.route("**/api/file/move", (route) => {
+      moved = route.request().postDataJSON();
+      return route.fulfill({ json: {} });
+    });
+    await page.keyboard.press("F6");
+    await page.locator(".confirm-dialog").getByRole("button", { name: "Move", exact: true }).click();
+    await expect.poll(() => moved).toMatchObject({ fromPath: "package.json", toPath: "docs/package.json" });
+    await expect(page.locator(".fc")).toBeFocused();
+
+    let created: Record<string, string> | null = null;
+    await page.route("**/api/file/create-dir", (route) => {
+      created = route.request().postDataJSON();
+      return route.fulfill({ json: {} });
+    });
+    // Hold the browser layout's folder sync so F7 has to use the active panel's path.
+    let finishFolderSync!: () => void;
+    const folderSync = new Promise<void>((resolve) => {
+      finishFolderSync = resolve;
+    });
+    let syncing = false;
+    await page.route("**/api/file/list", async (route) => {
+      if (route.request().postDataJSON()?.relativePath !== "docs") return route.fallback();
+      if (!syncing) {
+        syncing = true;
+        await folderSync;
+      }
+      if (!created) return route.fallback();
+      return route.fulfill({
+        json: { path: "docs", entries: [...TREE.docs, dir("docs/new-folder", "2026-10-28T09:14:00.000Z")] },
+      });
+    });
+    try {
+      await page.keyboard.press("Tab");
+      await expect(right).toHaveClass(/fcp--active/);
+      await expect.poll(() => syncing).toBe(true);
+      await page.keyboard.press("F7");
+      const create = page.getByRole("dialog", { name: "New Folder" });
+      const name = create.getByRole("textbox");
+      await expect(name).toBeFocused();
+      await name.fill("new-folder");
+      await name.press("Enter");
+      await expect.poll(() => created).toMatchObject({ parentPath: "docs", name: "new-folder" });
+      await expect(create).toHaveCount(0);
+      await expect(page.locator(".fc")).toBeFocused();
+      await expect(row(right, "[new-folder]")).toBeVisible();
+    } finally {
+      finishFolderSync();
+    }
+    await row(left, "package.json").click();
+
+    // A drag targets the folder under the pointer. Existing names require a choice.
+    await page.route("**/api/file/list", (route) => {
+      const path = route.request().postDataJSON()?.relativePath || "";
+      const entries =
+        path === "docs/images" ? [file("docs/images/package.json", 10, "2026-10-28T09:14:00.000Z")] : TREE[path] || [];
+      return route.fulfill({ json: { path, entries } });
+    });
+    await row(left, "package.json").dragTo(row(right, "[images]"));
+    const conflicts = page.getByRole("dialog", { name: "Existing files" });
+    await expect(conflicts).toContainText("docs/images");
+    await conflicts.getByRole("combobox").selectOption("skip");
+    await expect(conflicts.getByRole("button", { name: "Copy 0" })).toBeDisabled();
+    await conflicts.getByRole("combobox").selectOption("keep");
+    await conflicts.getByRole("button", { name: "Copy 1" }).click();
+    await expect.poll(() => copyBody).toMatchObject({ fromPath: "package.json", toPath: "docs/images/package.json" });
+    await expect(page.locator(".fc-progress")).toContainText("Done");
+
+    let deleted = "";
+    await page.route("**/api/file/delete", (route) => {
+      deleted = route.request().postDataJSON().relativePath;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await row(left, "package.json").click();
+    await page.keyboard.press("Insert");
+    await row(left, "README.md").click({ button: "right" });
+    await page
+      .locator(".context-menu")
+      .getByRole("button", { name: /Delete package.json/ })
+      .click();
+    await deletion.getByRole("button", { name: "Delete permanently" }).click();
+    await expect.poll(() => deleted).toBe("package.json");
+    await expect(deletion).toHaveCount(0);
+    // The test listing is static. Clear the mock file's surviving mark.
+    await page.getByRole("button", { name: "Clear selection", exact: true }).click();
 
     // Put the cursor at the first row so ArrowDown has a row to move to after returning.
     await page.locator(".fc").focus();

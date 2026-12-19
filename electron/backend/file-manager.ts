@@ -1,12 +1,15 @@
 /// <reference types="node" />
 import fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { execFileText } from "./process-utils.js";
 import { errorMessage } from "../shared/error-message.js";
 import { fileChangedOnDiskMessage } from "../shared/file-conflict.js";
 import { FILE_DOWNLOAD_MAX_BYTES, type FileReadChunkResult } from "../shared/file-download.js";
+import { FILE_UPLOAD_CHUNK_BYTES, type FileUploadRequest, type FileUploadResult } from "../shared/file-upload.js";
 import { guessLanguageFromPath } from "../../config/language-map.js";
 
 const TEXT_PREVIEW_MAX = 256 * 1024; // 256 KB
@@ -14,6 +17,19 @@ const BINARY_SNIFF_SIZE = 8192;
 const MAX_ENTRIES = 1000;
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".svg", ".webp", ".avif"]);
+const NATIVE_IMAGE_TYPES = new Map([
+  [".heic", "image/heic"],
+  [".heif", "image/heif"],
+  [".tif", "image/tiff"],
+  [".tiff", "image/tiff"],
+]);
+const QUICK_IMAGE_MAX_INLINE_BYTES = 2 * 1024 * 1024;
+const QUICK_IMAGE_LOCAL_THRESHOLD = 512 * 1024;
+
+interface QuickImagePreviewOptions {
+  allowFileUrl?: boolean;
+  thumbnail?: (absolutePath: string) => Promise<{ bytes: Buffer; mimeType: string } | null>;
+}
 
 const GIT_STATUS_PRIORITY: Record<string, number> = {
   conflict: 5,
@@ -189,8 +205,18 @@ export function allowedRootsForProfile(profileId: string): string[] {
   return allowedRootsResolver ? allowedRootsResolver(profileId) : [];
 }
 
+// Native Commander grants exist only during the specific local IPC call.
+// Never add them to the shared workspace resolver used by remote clients.
+const commanderFolder = new AsyncLocalStorage<string>();
+export function withCommanderFolder<T>(folder: string, fn: () => T): T {
+  return commanderFolder.run(folder, fn);
+}
+
 function allowedRootsForCaller(): string[] {
-  return allowedRootsResolver ? allowedRootsResolver(callerProfile.getStore()) : [];
+  const profile = callerProfile.getStore();
+  const roots = allowedRootsResolver?.(profile) ?? [];
+  const folder = !profile && commanderFolder.getStore();
+  return folder ? [...roots, folder] : roots;
 }
 
 // Strip Windows extended-length / namespace prefixes so the rest of the
@@ -278,6 +304,16 @@ export function isSensitivePath(p: string): boolean {
   return false;
 }
 
+export function isLocalDriveRoot(root: string): boolean {
+  return root === path.parse(root).root && (process.platform === "win32" ? /^[a-z]:[\\/]$/i.test(root) : root === "/");
+}
+
+// A drive can only be opened by a native, per-window grant. Never treat a
+// workspace cwd at / or a remote caller as an authorization for a whole disk.
+function grantedDrive(root: string): boolean {
+  return !callerProfile.getStore() && commanderFolder.getStore() === root && isLocalDriveRoot(root);
+}
+
 function isRootAllowed(root: string): boolean {
   // Deny first — sensitive system paths are off-limits even if the user
   // has registered them as a workspace cwd.
@@ -316,10 +352,11 @@ function isRootAllowed(root: string): boolean {
  */
 function safePath(rootPath: string, relativePath: string | null | undefined): string {
   const root = path.resolve(rootPath);
-  if (!isRootAllowed(root)) {
+  if (!grantedDrive(root) && !isRootAllowed(root)) {
     throw new Error(`Root path not allowed: ${rootPath}`);
   }
   const resolved = path.resolve(root, relativePath || "");
+  if (grantedDrive(root) && resolved !== root && isSensitivePath(resolved)) throw new Error("Protected system path");
   const normalizedRoot = root.endsWith(path.sep) ? root : root + path.sep;
   if (resolved !== root && !resolved.startsWith(normalizedRoot)) {
     throw new Error(`Path traversal blocked: ${relativePath}`);
@@ -408,23 +445,23 @@ async function assertRealPathInside(rootPath: string, absoluteTarget: string): P
   // shares a node_modules across two workspaces; a malicious workspace
   // can only "escape" into something the user already opened, never
   // into arbitrary filesystem.
-  if (allowedRootsResolver) {
-    const realTargetCmp = normalizePathForCompare(realTarget);
-    for (const allowed of allowedRootsForCaller()) {
-      if (!allowed) continue;
-      if (isSensitivePath(allowed)) continue;
-      let realAllowed: string;
-      try {
-        realAllowed = await fs.realpath(path.resolve(allowed));
-      } catch {
-        realAllowed = path.resolve(allowed);
-      }
-      const a = normalizePathForCompare(realAllowed);
-      if (realTargetCmp === a || realTargetCmp.startsWith(a + "/")) return;
-    }
-  }
+  if (await isCanonicalPathAllowed(realTarget)) return;
 
   throw new Error("Symlink escape blocked");
+}
+
+async function isCanonicalPathAllowed(realTarget: string): Promise<boolean> {
+  if (!allowedRootsResolver) return false;
+  if (grantedDrive(path.parse(realTarget).root) && !isSensitivePath(realTarget)) return true;
+  const target = normalizePathForCompare(realTarget);
+  for (const allowed of allowedRootsForCaller()) {
+    if (!allowed || isSensitivePath(allowed)) continue;
+    const absolute = path.resolve(allowed);
+    const realAllowed = await fs.realpath(absolute).catch(() => absolute);
+    const root = normalizePathForCompare(realAllowed);
+    if (target === root || target.startsWith(root + "/")) return true;
+  }
+  return false;
 }
 
 function toRelative(rootPath: string, absolutePath: string): string {
@@ -508,9 +545,11 @@ function guessMimeType(ext: string): string {
 export async function listDirectory(
   rootPath: string,
   relativePath: string,
-): Promise<{ entries: FileEntry[]; path: string }> {
+): Promise<{ entries: FileEntry[]; path: string; truncated: boolean }> {
   const absDir = safePath(rootPath, relativePath);
-  await assertRealPathInside(rootPath, absDir);
+  // Only listing may address the drive itself. Mutation checks still refuse
+  // the root (including empty or normalized-to-root relative paths).
+  if (!grantedDrive(absDir)) await assertRealPathInside(rootPath, absDir);
   const dirents = await fs.readdir(absDir, { withFileTypes: true });
   const root = path.resolve(rootPath);
 
@@ -518,10 +557,12 @@ export async function listDirectory(
   for (const dirent of dirents.slice(0, MAX_ENTRIES)) {
     const fullPath = path.join(absDir, dirent.name);
 
+    if (grantedDrive(root) && isSensitivePath(fullPath)) continue;
     // Resolve symlinks — skip if they escape root
     if (dirent.isSymbolicLink()) {
       try {
         const real = await fs.realpath(fullPath);
+        if (grantedDrive(root) && isSensitivePath(real)) continue;
         const normalizedRoot = root.endsWith(path.sep) ? root : root + path.sep;
         if (real !== root && !real.startsWith(normalizedRoot)) continue;
       } catch {
@@ -538,6 +579,7 @@ export async function listDirectory(
 
   return {
     entries,
+    truncated: dirents.length > MAX_ENTRIES,
     path: toRelative(root, absDir),
   };
 }
@@ -549,7 +591,73 @@ export async function getDirectoryTree(
   return listDirectory(rootPath, relativePath);
 }
 
-export async function readFilePreview(rootPath: string, relativePath: string): Promise<FilePreviewResult> {
+export async function desktopImageThumbnail(absolutePath: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
+  if (!process.versions.electron || (process.platform !== "darwin" && process.platform !== "win32")) return null;
+  const { nativeImage } = await import("electron");
+  const thumbnail = await nativeImage.createThumbnailFromPath(absolutePath, { width: 720, height: 720 });
+  if (thumbnail.isEmpty()) return null;
+  const { width, height } = thumbnail.getSize();
+  const image =
+    width > 720 || height > 720 ? thumbnail.resize(width >= height ? { width: 720 } : { height: 720 }) : thumbnail;
+  if (/\.(?:jpe?g|hei[cf])$/i.test(absolutePath)) {
+    return { bytes: image.toJPEG(82), mimeType: "image/jpeg" };
+  }
+  return { bytes: image.toPNG(), mimeType: "image/png" };
+}
+
+function imageDataUrl(bytes: Buffer, mimeType: string): string {
+  return `data:${mimeType};base64,${bytes.toString("base64")}`;
+}
+
+async function quickImageSource(
+  absolutePath: string,
+  size: number,
+  mtimeMs: number,
+  mimeType: string,
+  browserSupported: boolean,
+  options: QuickImagePreviewOptions,
+): Promise<{ imageSrc: string | null; mimeType: string }> {
+  const localUrl = () => {
+    const url = pathToFileURL(absolutePath);
+    url.searchParams.set("mtime", String(mtimeMs));
+    return { imageSrc: url.href, mimeType };
+  };
+  if (options.allowFileUrl && browserSupported && size <= 8 * 1024 * 1024) return localUrl();
+
+  if (options.thumbnail && (!browserSupported || size > QUICK_IMAGE_LOCAL_THRESHOLD)) {
+    const thumbnail = await options.thumbnail(absolutePath).catch(() => null);
+    if (thumbnail && thumbnail.bytes.length && thumbnail.bytes.length <= QUICK_IMAGE_MAX_INLINE_BYTES) {
+      return { imageSrc: imageDataUrl(thumbnail.bytes, thumbnail.mimeType), mimeType: thumbnail.mimeType };
+    }
+  }
+
+  if (options.allowFileUrl && browserSupported) return localUrl();
+  if (browserSupported && size <= QUICK_IMAGE_MAX_INLINE_BYTES) {
+    const file = await fs.open(absolutePath, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    try {
+      const current = await file.stat();
+      if (current.isFile() && current.size <= QUICK_IMAGE_MAX_INLINE_BYTES) {
+        const bytes = Buffer.alloc(current.size);
+        let offset = 0;
+        while (offset < bytes.length) {
+          const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        return { imageSrc: imageDataUrl(bytes.subarray(0, offset), mimeType), mimeType };
+      }
+    } finally {
+      await file.close();
+    }
+  }
+  return { imageSrc: null, mimeType };
+}
+
+export async function readFilePreview(
+  rootPath: string,
+  relativePath: string,
+  quickImage?: QuickImagePreviewOptions,
+): Promise<FilePreviewResult> {
   const absFile = safePath(rootPath, relativePath);
   await assertRealPathInside(rootPath, absFile);
   const stat = await fs.stat(absFile);
@@ -572,17 +680,25 @@ export async function readFilePreview(rootPath: string, relativePath: string): P
 
   const ext = path.extname(absFile).toLowerCase();
 
-  // Image files — return file:// URL
-  if (IMAGE_EXTENSIONS.has(ext)) {
-    const fileUrl = `file:///${absFile.replace(/\\/g, "/").replace(/^\//, "")}`;
+  const browserImage = IMAGE_EXTENSIONS.has(ext);
+  const nativeImageType = quickImage ? NATIVE_IMAGE_TYPES.get(ext) : undefined;
+  if (stat.isFile() && (browserImage || nativeImageType)) {
+    const mimeType = nativeImageType ?? guessMimeType(ext);
+    let source: { imageSrc: string | null; mimeType: string } = { imageSrc: pathToFileURL(absFile).href, mimeType };
+    if (quickImage) {
+      const canonical = await fs.realpath(absFile);
+      if (isSensitivePath(canonical) || !(await isCanonicalPathAllowed(canonical))) {
+        throw new Error("Symlink escape blocked");
+      }
+      source = await quickImageSource(canonical, stat.size, stat.mtimeMs, mimeType, browserImage, quickImage);
+    }
     return {
       kind: "image",
-      mimeType: guessMimeType(ext),
+      ...source,
       content: null,
-      truncated: false,
+      truncated: source.imageSrc === null,
       size: stat.size,
       encoding: null,
-      imageSrc: fileUrl,
     };
   }
 
@@ -642,7 +758,11 @@ export async function readFileChunk(
 ): Promise<FileReadChunkResult> {
   const absFile = safePath(rootPath, relativePath);
   await assertRealPathInside(rootPath, absFile);
-  const handle = await fs.open(absFile, fsConstants.O_RDONLY);
+  const canonical = await fs.realpath(absFile);
+  if (isSensitivePath(canonical) || !(await isCanonicalPathAllowed(canonical))) {
+    throw new Error("Symlink escape blocked");
+  }
+  const handle = await fs.open(canonical, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error("Only a file can be copied.");
@@ -711,12 +831,154 @@ export async function writeFileContent(
   return { ok: true, size: stat.size, mtimeMs: stat.mtimeMs };
 }
 
+interface PendingUpload {
+  rootPath: string;
+  logicalTarget: string;
+  target: string;
+  staging: string;
+  stagedFile: string;
+  file: Awaited<ReturnType<typeof fs.open>>;
+  size: number;
+  offset: number;
+  busy: boolean;
+  timeout?: ReturnType<typeof setTimeout>;
+}
+
+const pendingUploads = new Map<string, PendingUpload>();
+const UPLOAD_IDLE_MS = 5 * 60 * 1000;
+const MAX_PENDING_UPLOADS = 16;
+let startingUploads = 0;
+
+async function discardUpload(transferId: string, upload: PendingUpload): Promise<void> {
+  clearTimeout(upload.timeout);
+  pendingUploads.delete(transferId);
+  try {
+    await upload.file.close();
+  } finally {
+    await fs.rm(upload.stagedFile, { force: true });
+    await fs.rmdir(upload.staging);
+  }
+}
+
+function scheduleUploadCleanup(transferId: string, upload: PendingUpload): void {
+  upload.timeout = setTimeout(() => {
+    void discardUpload(transferId, upload).catch(() => undefined);
+  }, UPLOAD_IDLE_MS);
+  upload.timeout.unref();
+}
+
+async function beginUpload(request: Extract<FileUploadRequest, { action: "begin" }>): Promise<FileUploadResult> {
+  const { rootPath, parentPath, name, size } = request;
+  if (
+    !name ||
+    name === "." ||
+    name === ".." ||
+    /[\\/:*?"<>|]/.test(name) ||
+    [...name].some((character) => character.charCodeAt(0) < 32) ||
+    /[. ]$/.test(name) ||
+    /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)
+  ) {
+    throw new Error("Invalid upload file name.");
+  }
+  const logicalDir = safePath(rootPath, parentPath);
+  const logicalTarget = path.join(logicalDir, name);
+  await assertRealPathInside(rootPath, logicalTarget);
+  const directory = await fs.realpath(logicalDir);
+  const target = path.join(directory, name);
+  if (!(await isCanonicalPathAllowed(directory))) throw new Error("Symlink escape blocked");
+  await assertRealPathInside(rootPath, target);
+  try {
+    await fs.lstat(target);
+    throw new Error("A file or folder with that name already exists.");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+
+  if (pendingUploads.size + startingUploads >= MAX_PENDING_UPLOADS) {
+    throw new Error("Too many active file uploads. Try again shortly.");
+  }
+  startingUploads += 1;
+  let staging: string | undefined;
+  try {
+    const transferId = randomUUID();
+    staging = await fs.mkdtemp(path.join(directory, ".strideterm-upload-"));
+    const stagedFile = path.join(staging, transferId);
+    const file = await fs.open(stagedFile, "wx");
+    const upload = { rootPath, logicalTarget, target, staging, stagedFile, file, size, offset: 0, busy: false };
+    pendingUploads.set(transferId, upload);
+    scheduleUploadCleanup(transferId, upload);
+    return { transferId };
+  } catch (error) {
+    if (staging) await fs.rmdir(staging);
+    throw error;
+  } finally {
+    startingUploads -= 1;
+  }
+}
+
+export async function uploadFile(request: FileUploadRequest): Promise<FileUploadResult> {
+  if (request.action === "begin") return beginUpload(request);
+  const { transferId, rootPath } = request;
+  safePath(rootPath, "");
+  const upload = pendingUploads.get(transferId);
+  if (!upload || upload.rootPath !== rootPath) {
+    if (request.action === "cancel") return { ok: true };
+    throw new Error("The upload has expired or was cancelled.");
+  }
+  if (upload.busy) throw new Error("The upload is already processing a request.");
+  upload.busy = true;
+  clearTimeout(upload.timeout);
+  try {
+    if (request.action === "chunk") {
+      const content = Buffer.from(request.data, "base64");
+      if (!content.length || content.length > FILE_UPLOAD_CHUNK_BYTES || content.toString("base64") !== request.data) {
+        throw new Error("Invalid upload data.");
+      }
+      if (request.offset !== upload.offset || upload.offset + content.length > upload.size) {
+        throw new Error("Unexpected upload offset or size.");
+      }
+      const { bytesWritten } = await upload.file.write(content, 0, content.length, upload.offset);
+      if (bytesWritten !== content.length) throw new Error("Could not write the complete upload chunk.");
+      upload.offset += bytesWritten;
+      return { ok: true };
+    }
+    if (request.action === "finish") {
+      if (upload.offset !== upload.size) throw new Error("The upload is incomplete.");
+      await assertRealPathInside(rootPath, upload.logicalTarget);
+      const directory = await fs.realpath(path.dirname(upload.logicalTarget));
+      if (directory !== path.dirname(upload.target)) throw new Error("The upload destination changed.");
+      if (!(await isCanonicalPathAllowed(directory))) throw new Error("Symlink escape blocked");
+      await assertRealPathInside(rootPath, upload.target);
+      await upload.file.close();
+      // Publish all bytes at once. A hard link fails atomically if the name is already in use.
+      try {
+        await fs.link(upload.stagedFile, upload.target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          throw new Error("A file or folder with that name already exists.", { cause: error });
+        }
+        throw error;
+      }
+    }
+    await discardUpload(transferId, upload);
+    return { ok: true };
+  } catch (error) {
+    if (pendingUploads.has(transferId)) await discardUpload(transferId, upload);
+    throw error;
+  } finally {
+    if (pendingUploads.has(transferId)) {
+      upload.busy = false;
+      scheduleUploadCleanup(transferId, upload);
+    }
+  }
+}
+
 export async function createFile(rootPath: string, parentPath: string, name: string): Promise<EntryResult> {
   const absDir = safePath(rootPath, parentPath);
   const absFile = path.join(absDir, name);
   safePath(rootPath, path.relative(path.resolve(rootPath), absFile));
   await assertRealPathInside(rootPath, absFile);
-  await fs.writeFile(absFile, "", "utf-8");
+  await fs.writeFile(absFile, "", { encoding: "utf-8", flag: "wx" });
   return { entry: await statEntry(absFile, path.resolve(rootPath)) };
 }
 

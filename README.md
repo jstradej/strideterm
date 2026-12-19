@@ -8,7 +8,7 @@
 
 - **Workspaces** - organize projects into separate workspaces, each with its own terminal tabs, working directory, and settings
 - **Tab Templates** - quickly add Shell, Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Dev Server, Files, and other preset tabs
-- **File Manager** - browse, preview, and edit files with an expandable tree, resizable panels, and right-click context menu (copy, rename, delete)
+- **File Manager** - browse and edit files in a tree, or use [Commander](#files-commander) to work with two folders side by side
 - **Embedded Browser** - open web pages directly in a tab with URL bar and navigation controls
 - **Profiles** - group workspaces (e.g. Work, Personal, Client projects) with a colored profile bar; each profile can be pinned to its own window for parallel use. Profiles are an organizational construct, not a security boundary — credentials, the state file, and runtime managers are shared across profiles in one install
 - **Workspace Grid (Split Panes)** - pin up to four workspaces side by side in five layouts (columns, rows, top-split, left-split, 2×2 grid). Drag workspaces from the sidebar into a cell, swap cells, or toggle the grid with `Ctrl+Shift+G`. The grid is saved per profile
@@ -294,6 +294,54 @@ strIDEterm integrates with each supported agent CLI's hook system so you get ins
 The four hook-based providers share a single notification script (`~/.strideterm/hooks/notify.mjs`) that posts events to a local HTTP endpoint embedded in strIDEterm. The script is written automatically on startup, so you never need to edit it by hand. OpenCode reaches the same endpoint from inside its own process — its plugin reads the `STRIDETERM_NOTIFY_URL` that strIDEterm injects into every terminal session, so an `opencode` started outside strIDEterm sends nothing. Settings also exposes a **Test hook** button that runs an end-to-end probe and reports delivery latency.
 
 **Without hooks** the Task Runner falls back to a silence-based heuristic (8 s default) for all five providers. OSC 133 shell integration only fires when a _shell_ returns to its prompt, so for interactive agent sessions (which never return to a prompt between turns) it doesn't help — hooks carry the primary signal. Hooks are optional but strongly recommended for long Judge reasoning passes where silence timers add up. Codex may also show _"hooks need review"_ after configuration; open `/hooks` in Codex and approve the two strIDEterm entries once.
+
+## Files Commander
+
+Click **◫** beside **Split** (in the sidebar on mobile) or choose **+ Tab → Files → ◫ Commander**. On desktop, **Ctrl/Cmd+Shift+J** opens Commander in the current workspace. **Ctrl/Cmd+Alt+J** or the arrow beside Commander in the Files toolbar opens another local window on the same workspace. The **File** menu also offers both commands and the **Commander** actions. On Mac keyboards with media keys, hold **Fn** to use F2–F8.
+
+On macOS, **⌘↑** goes up, **⌘↓** opens the current item and **⌘Y** toggles Quick View. **⇧⌘N** creates a folder in Commander and opens the window picker elsewhere on desktop. **⌘C** remembers the selection inside Commander. Navigate to the destination and press **⌘V** to copy or **⌥⌘V** to move. Confirm the transfer or press **Escape** to cancel. Neither **Backspace** nor **⌘Backspace** deletes files.
+
+Right-click the empty area of either panel to create a file or folder, paste, upload, open a terminal or refresh that folder.
+
+In Files or Commander, click **Upload** to choose files, or drop files from your computer onto a folder or panel. The picker uses the active folder. Each file can be up to 1 GiB. Uploads require a destination that supports hard links and leave existing names untouched. Folder uploads and uploads from paired mobile sessions are unavailable.
+
+Both panels start in the current workspace. On a local desktop without workspace isolation, use **Backspace** or **..** at the top to request access to the parent folder. Confirm the folder in the native dialog to allow reading and changing its contents in this window. Select **Always allow this workspace to access the entire drive** to read and change files anywhere on that drive without further prompts when moving up. This applies across windows and restarts for the same workspace and profile. To revoke access, right-click empty space in Commander and choose **Forget folder access**. The other panel stays in place. **Ctrl+\\** returns the active panel to the workspace. Select **Local drive** in the panel source menu to request access to the drive root. This option is hidden for isolated or remote workspaces. Protected system paths stay blocked. Each keeps its own folder and filter. In a narrow window, switch with **Left** and **Right**. The arrow at the bottom shows the destination even when a preview or terminal covers the other panel.
+
+- **Tab** switches sides. **Space** or **Insert** marks an item and advances the cursor. Use **Shift+click** for a range or **Select** to mark items by tapping them. **Clear** removes the marks. If a filter hides a marked item, reveal it or clear the selection first.
+- **F3** previews the cursor file and **F4** edits it. **Ctrl/Cmd+Shift+D** compares two marked files or the cursor file with its namesake on the other side. **Ctrl/Cmd+O** hides or restores a running terminal.
+- **F5** copies and **F6** moves the marked items, or the cursor item when nothing is marked. You can also drag onto the other list or a folder inside it. Hold **Shift** while dropping to move. Confirm the destination before starting. For matching names, choose **Keep both** or **Skip** when copying. Moves skip detected matches.
+- Expand the progress row to see actual destination names and errors. **Stop after this item** leaves the rest untouched. The batch runs in the current window while you switch tabs. Keep the window open and connected until it finishes.
+- **F2** renames the cursor item. **F7** or **Ctrl/Cmd+Shift+K** creates a folder. **F8** or **Delete** asks before permanently removing a single marked item or, with no marks, the cursor item. Deleting a folder includes its contents. Save or discard affected drafts in Files first.
+
+### SFTP in Commander
+
+In a local desktop workspace without isolation, open the source menu above either panel with the mouse or **Alt+F1** (left) or **Alt+F2** (right). Choose a saved **Built-in SSH** host, an open SSH session or **New SSH connection…**. Enter the server and username, select authentication and set a custom port under **Advanced connection options** if needed. Enable **Save to host book** to reuse the connection in other workspaces. Commander reuses a matching SSH session or adds an SFTP tab in the background.
+
+Use **F5** or drag files and folders between local and SFTP panels. Confirm the destination and choose how to handle conflicts. For transfers between two servers, copy through a local folder. **F6** moves are local only. Remote **F3** previews UTF-8 text up to 1 MiB and supported raster images up to 8 MiB. **F4** edits remote UTF-8 text up to 1 MiB, and **Shift+F4** creates a file. Replacing an existing file requires the OpenSSH atomic rename extension. **F2**, **F7** and **F8** rename, create folders and delete on the server.
+
+### Commander keyboard controls
+
+On macOS, **⌘Y**, **⇧⌘E** and **⇧⌘N** work without the function row for View, Edit and New folder. On Windows and Linux use **Ctrl+Shift+Y**, **Ctrl+Shift+E** and **Ctrl+Shift+K**.
+
+| Keys                                                   | Action                                                                |
+| ------------------------------------------------------ | --------------------------------------------------------------------- |
+| **Enter**, **Backspace**, **Alt+←/→**                  | Open, go up, or move through folder history                           |
+| **Ctrl+L**, **Ctrl+PgUp/PgDn**                         | Edit the path, go up, or enter the folder under the cursor            |
+| **Ctrl+←/→**, **Ctrl+U**                               | Open a folder in the opposite panel or swap panels                    |
+| **Shift+↑/↓**, **Shift+Home/End**, **Shift+PgUp/PgDn** | Extend selection                                                      |
+| **Ctrl/Cmd+A**, **Ctrl/Cmd+Shift+A**                   | Select visible entries or clear the selection                         |
+| **+**, **−**, **\***                                   | Select or deselect by mask (e.g. `*.jpg`) or invert visible marks     |
+| **Shift+F4**, **Shift+F6**                             | Create a file for editing or rename the cursor entry                  |
+| **Ctrl+F3/F4/F5/F6**                                   | Sort by name, extension, modification time or size. Repeat to reverse |
+| **Ctrl/Cmd+R**                                         | Refresh both panels                                                   |
+
+Type a name prefix to jump to a file. **Escape** clears the prefix. The numeric keypad also works for selection masks and inversion.
+
+### Pictures
+
+Press **F3** on an image and use the arrow keys to browse. Quick View reuses recent previews until the listing changes. Large photos can use native thumbnails on macOS and Windows. A remote host without native thumbnails can inline images up to 2 MiB.
+
+Press **F4** on a browser-readable image up to 64 MiB to annotate the original resolution. Choose rectangle (**R**), ellipse (**E**), arrow (**A**), line (**L**), pen (**P**), highlighter (**H**) or text (**T**). **Ctrl/Cmd+Z** undoes a change, **Ctrl/Cmd+Shift+Z** redoes it. **Save PNG file** (**Ctrl/Cmd+S**) writes a new PNG beside the original. **Copy to clipboard** (**Ctrl/Cmd+C**) puts the annotated PNG on the clipboard.
 
 ## Keyboard Shortcuts
 

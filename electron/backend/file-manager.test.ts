@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import fs from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -10,6 +11,7 @@ import {
   readFileContent,
   readFileChunk,
   writeFileContent,
+  uploadFile,
   createFile,
   createDirectory,
   renameEntry,
@@ -25,6 +27,7 @@ import {
   computeCommitFileDiff,
   setAllowedRootsResolver,
   withCallerProfile,
+  withCommanderFolder,
 } from "./file-manager.js";
 
 function execGit(cwd: string, args: string[]) {
@@ -56,6 +59,39 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (tmpRoot) await fs.rm(tmpRoot, { recursive: true, force: true });
+});
+
+test("a drive is browsable only within an explicit local grant", async () => {
+  const drive = path.parse(tmpRoot).root;
+  const protectedName = process.platform === "win32" ? "Windows" : "etc";
+  await expect(listDirectory(drive, "")).rejects.toThrow("Root path not allowed");
+  await withCommanderFolder(drive, async () => {
+    await expect(listDirectory(drive, protectedName)).rejects.toThrow("Protected system path");
+    await expect(withCallerProfile("mobile", () => listDirectory(drive, ""))).rejects.toThrow("Root path not allowed");
+    await expect(listDirectory(drive, path.relative(drive, tmpRoot))).resolves.toMatchObject({
+      path: path.relative(drive, tmpRoot).replaceAll("\\", "/"),
+    });
+    await expect(readFileContent(drive, "")).rejects.toThrow("sensitive system path");
+  });
+  await expect(listDirectory(drive, "")).rejects.toThrow("Root path not allowed");
+});
+
+test("a local Commander folder is not shared with concurrent calls or remote profiles", async () => {
+  const local = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "commander-grant-")));
+  try {
+    const allowed = withCommanderFolder(local, async () => {
+      await expect(withCallerProfile("mobile", () => listDirectory(local, ""))).rejects.toThrow(
+        "Root path not allowed",
+      );
+      await expect(listDirectory(local, "..")).rejects.toThrow("Path traversal");
+      return listDirectory(local, "");
+    });
+    await expect(listDirectory(local, "")).rejects.toThrow("Root path not allowed");
+    await expect(allowed).resolves.toMatchObject({ entries: [] });
+    await expect(listDirectory(local, "")).rejects.toThrow("Root path not allowed");
+  } finally {
+    await fs.rm(local, { recursive: true, force: true });
+  }
 });
 
 describe("file-manager roots follow the caller's profile", () => {
@@ -236,6 +272,106 @@ describe("readFileChunk", () => {
   });
 });
 
+describe("workspace file uploads", () => {
+  async function begin(rootPath: string, name: string, size: number, parentPath = "") {
+    const result = await uploadFile({ action: "begin", rootPath, parentPath, name, size });
+    if (!("transferId" in result)) throw new Error("Missing transfer ID");
+    return { rootPath, transferId: result.transferId };
+  }
+
+  test("publishes binary chunks together and keeps an existing file", async () => {
+    const root = path.join(tmpRoot, "upload-publish");
+    await fs.mkdir(root);
+    const transfer = await begin(root, "binary.bin", 4);
+    await uploadFile({ ...transfer, action: "chunk", offset: 0, data: "AP8=" });
+    await expect(fs.stat(path.join(root, "binary.bin"))).rejects.toMatchObject({ code: "ENOENT" });
+    await uploadFile({ ...transfer, action: "chunk", offset: 2, data: "qgA=" });
+    await uploadFile({ ...transfer, action: "finish" });
+    expect(await fs.readFile(path.join(root, "binary.bin"))).toEqual(Buffer.from([0, 255, 170, 0]));
+    await expect(begin(root, "binary.bin", 0)).rejects.toThrow("already exists");
+    expect(await fs.readdir(root)).toEqual(["binary.bin"]);
+  });
+
+  test("cleans up cancellation, invalid offsets and a destination created during upload", async () => {
+    const root = path.join(tmpRoot, "upload-cleanup");
+    await fs.mkdir(root);
+    await uploadFile({ ...(await begin(root, "cancelled.bin", 2)), action: "cancel" });
+    const invalid = await begin(root, "invalid.bin", 2);
+    await expect(uploadFile({ ...invalid, action: "chunk", offset: 1, data: "AP8=" })).rejects.toThrow("offset");
+    const concurrent = await begin(root, "existing.bin", 0);
+    await fs.writeFile(path.join(root, "existing.bin"), "keep");
+    await expect(uploadFile({ ...concurrent, action: "finish" })).rejects.toThrow("already exists");
+    expect(await fs.readdir(root)).toEqual(["existing.bin"]);
+    expect(await fs.readFile(path.join(root, "existing.bin"), "utf8")).toBe("keep");
+  });
+
+  test("rejects an upload root that is a symlink outside the authorized roots", async () => {
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-upload-outside-"));
+    const alias = path.join(tmpRoot, "upload-alias");
+    try {
+      await fs.symlink(outside, alias, "junction");
+      await expect(begin(alias, "escaped.bin", 0)).rejects.toThrow("Symlink escape blocked");
+      expect(await fs.readdir(outside)).toEqual([]);
+    } finally {
+      await fs.rm(alias, { force: true });
+      await fs.rmdir(outside);
+    }
+  });
+
+  test("rejects traversal and upload roots the caller may not access", async () => {
+    await expect(begin(tmpRoot, "../outside", 0)).rejects.toThrow("Invalid upload file name");
+    await expect(begin(tmpRoot, "outside", 0, "..")).rejects.toThrow("Path traversal");
+    const requestedRoot = path.join(path.dirname(tmpRoot), "other-profile");
+    await expect(begin(requestedRoot, "outside", 0)).rejects.toThrow("Root path not allowed");
+  });
+});
+
+describe("quick image previews", () => {
+  test("normal and local quick views encode file names and quick view keys the URL by modification time", async () => {
+    const name = "quick #100% test.png";
+    const file = path.join(tmpRoot, name);
+    await fs.writeFile(file, Buffer.from([1, 2, 3]));
+    const regular = await readFilePreview(tmpRoot, name);
+    const quick = await readFilePreview(tmpRoot, name, { allowFileUrl: true });
+    const quickUrl = new URL(quick.imageSrc!);
+    expect(fileURLToPath(regular.imageSrc!)).toBe(file);
+    expect(fileURLToPath(quickUrl)).toBe(file);
+    expect(quickUrl.searchParams.get("mtime")).toBe(String((await fs.stat(file)).mtimeMs));
+  });
+
+  test("uses bounded data URLs for remote images and preserves the normal preview result", async () => {
+    const name = "quick-inline.webp";
+    const file = path.join(tmpRoot, name);
+    await fs.writeFile(file, Buffer.from([0, 1, 2]));
+    expect(await readFilePreview(tmpRoot, name, {})).toMatchObject({
+      kind: "image",
+      imageSrc: "data:image/webp;base64,AAEC",
+      size: 3,
+    });
+    await fs.truncate(file, 3 * 1024 * 1024);
+    expect(await readFilePreview(tmpRoot, name, {})).toMatchObject({ kind: "image", imageSrc: null, truncated: true });
+    expect((await readFilePreview(tmpRoot, name)).imageSrc).toMatch(/^file:/);
+  });
+
+  test("prefers native thumbnails for large photos and formats the browser cannot decode", async () => {
+    const thumbnail = async () => ({ bytes: Buffer.from([0, 1, 2]), mimeType: "image/jpeg" });
+    for (const [name, size] of [
+      ["quick-native.heic", 3],
+      ["quick-native.jpg", 9 * 1024 * 1024],
+    ] as const) {
+      const file = path.join(tmpRoot, name);
+      await fs.writeFile(file, Buffer.from([0, 1, 2]));
+      await fs.truncate(file, size);
+      expect(await readFilePreview(tmpRoot, name, { allowFileUrl: true, thumbnail })).toMatchObject({
+        kind: "image",
+        imageSrc: "data:image/jpeg;base64,AAEC",
+        mimeType: "image/jpeg",
+        size,
+      });
+    }
+  });
+});
+
 describe("file-manager core", () => {
   test("listDirectory + path traversal guard", async () => {
     const root = path.join(tmpRoot, "list-test");
@@ -252,6 +388,19 @@ describe("file-manager core", () => {
     expect(sub.entries[0].name).toBe("b.txt");
 
     await expect(listDirectory(root, "../../etc/passwd")).rejects.toThrow(/Path traversal/);
+  });
+
+  test("marks a partial directory listing when entries exceed the cap", async () => {
+    const root = path.join(tmpRoot, "large-list");
+    await fs.mkdir(root);
+    for (let i = 0; i < 1000; i += 50) {
+      await Promise.all(Array.from({ length: 50 }, (_, j) => fs.writeFile(path.join(root, String(i + j)), "")));
+    }
+    expect((await listDirectory(root, "")).truncated).toBe(false);
+    await fs.writeFile(path.join(root, "extra"), "");
+    const result = await listDirectory(root, "");
+    expect(result.truncated).toBe(true);
+    expect(result.entries).toHaveLength(1000);
   });
 
   test("readFilePreview text + binary + image discrimination", async () => {
@@ -326,6 +475,7 @@ describe("file-manager core", () => {
 
     await createFile(root, "", "hello.txt");
     await writeFileContent(root, "hello.txt", "v1");
+    await expect(createFile(root, "", "hello.txt")).rejects.toMatchObject({ code: "EEXIST" });
     const r1 = await readFileContent(root, "hello.txt");
     expect(r1.content).toBe("v1");
 

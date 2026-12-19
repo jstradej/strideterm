@@ -418,6 +418,31 @@ describe("EditTabDialog", () => {
     wrapper.unmount();
   });
 
+  test("submits a Commander connection using Built-in SSH without opening a shell", async () => {
+    const app = useAppStore();
+    app.payload = {
+      appState: { settings: { ssh: { defaultLaunchVia: "system-ssh" } } },
+      workspace: { workspace: { id: "ws", kind: "terminal", profileId: "default", panels: [] }, sessions: [] },
+    } as never;
+    const quickAdd = vi.spyOn(app, "quickAddTemplateTab").mockResolvedValue(undefined);
+    const onConnectFiles = vi.fn(async () => {});
+    const wrapper = mountDialog({ mode: "new", presetTabType: "ssh", presetSshMode: "quick", onConnectFiles });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("Connection method");
+    expect(wrapper.find('[data-testid="tmux-attach"]').exists()).toBe(false);
+    await wrapper.get('input[placeholder="bastion.example.com"]').setValue("server.example.com");
+    await wrapper.get('input[placeholder="alice"]').setValue("operator");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(onConnectFiles).toHaveBeenCalledWith(expect.stringContaining("server.example.com"), {
+      sshInline: expect.objectContaining({ host: "server.example.com", advanced: { launchVia: "ssh2" } }),
+    });
+    expect(quickAdd).not.toHaveBeenCalled();
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
   test("offers manual tmux attachment from Quick connect", async () => {
     const app = useAppStore();
     app.payload = {

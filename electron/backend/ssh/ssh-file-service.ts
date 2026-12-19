@@ -4,6 +4,7 @@ import type { SFTPWrapper } from "ssh2";
 import type { SshFileEntry, SshFileListing } from "../../shared/ssh-file-events.js";
 import { getLogger } from "../logger.js";
 import { SshFileError, toSshFileError } from "./ssh-file-error.js";
+import { previewSshFile, saveSshText } from "./ssh-file-content.js";
 import {
   createSshFileConnections,
   ownerForLog,
@@ -78,6 +79,7 @@ export function createSshFileService({
 }: SshFileServiceOptions) {
   const connections: SshFileConnections = createSshFileConnections({ sshManager, getEffectiveLaunchMode, idleCloseMs });
   const transfers: SshFileTransfers = createSshFileTransfers({ emit, now });
+  const saving = new Set<string>();
 
   async function withBrowse<T>(
     target: SshFileTarget,
@@ -97,6 +99,34 @@ export function createSshFileService({
   return {
     connections,
     transfers,
+
+    preview(target: SshFileTarget, options: SshFileConnectOptions, remotePath: string) {
+      const file = normalizeRemotePath(remotePath);
+      return withBrowse(target, options, (sftp) => previewSshFile(sftp, file));
+    },
+
+    async saveText(
+      target: SshFileTarget,
+      options: SshFileConnectOptions,
+      remotePath: string,
+      text: string,
+      revision: string | null,
+    ) {
+      const file = normalizeRemotePath(remotePath);
+      if (file.endsWith("/")) throw new SshFileError("io", "Choose a file path.");
+      return withBrowse(target, options, async (sftp) => {
+        const directory = await sftpRealpath(sftp, path.posix.dirname(file));
+        const destination = path.posix.join(directory, path.posix.basename(file));
+        const key = target.hostId + "\0" + destination;
+        if (saving.has(key)) throw new SshFileError("conflict", "This remote file is already being saved.", [file]);
+        saving.add(key);
+        try {
+          await saveSshText(sftp, destination, text, revision);
+        } finally {
+          saving.delete(key);
+        }
+      });
+    },
 
     async realpath(
       target: SshFileTarget,

@@ -3,13 +3,16 @@ import type { SshFileListing, SshFileTransferStarted, SshFileTransfersState } fr
 import type { AppState, PanelState, WorkspaceState } from "../../shared/types/state.js";
 import { parseRemoteViewerId } from "../viewer-id.js";
 import {
+  type commanderSftpCopySchema,
   sshFileDeleteSchema,
   sshFileDownloadSchema,
   sshFileListSchema,
   sshFileMkdirSchema,
   sshFilePasteImageSchema,
+  sshFilePreviewSchema,
   sshFileRealpathSchema,
   sshFileRenameSchema,
+  sshFileSaveTextSchema,
   sshFileTransferCancelSchema,
   sshFileUploadSchema,
   validateIpc,
@@ -216,6 +219,23 @@ export function createSshFileHandlers(ctx: SshFileHandlersCtx) {
       return service.list(resolved.target, resolved.connect, input.path);
     },
 
+    async sshFilePreview(payload: unknown, viewerId?: string) {
+      const input = validateIpc(sshFilePreviewSchema, payload, "ssh-file:preview");
+      const caller = callerOf(viewerId, false);
+      if (caller.remote) throw new SshFileError("permission-denied", "Remote file preview requires the desktop app.");
+      const { target, connect } = resolve(input, caller);
+      return service.preview(target, connect, input.path);
+    },
+
+    async sshFileSaveText(payload: unknown, viewerId?: string) {
+      const input = validateIpc(sshFileSaveTextSchema, payload, "ssh-file:save-text");
+      const caller = callerOf(viewerId, false);
+      if (caller.remote) throw new SshFileError("permission-denied", "Remote file editing requires the desktop app.");
+      const { target, connect } = resolve(input, caller);
+      await service.saveText(target, connect, input.path, input.text, input.revision);
+      return { ok: true as const };
+    },
+
     async sshFileMkdir(payload: unknown, viewerId?: string, options: CallOptions = {}) {
       const input = validateIpc(sshFileMkdirSchema, payload, "ssh-file:mkdir");
       const { resolved } = prepare(input, viewerId, options);
@@ -300,6 +320,35 @@ export function createSshFileHandlers(ctx: SshFileHandlersCtx) {
         source: "ui",
         ownerKey: `window:${caller.viewerId}`,
         local: resolved.local,
+        target: resolved.target,
+        connect: resolved.connect,
+      });
+      return { started: true, transferId };
+    },
+
+    /** Only Electron IPC can supply the native Commander folder policy. */
+    async commanderSftpCopy(
+      input: ReturnType<typeof commanderSftpCopySchema.parse>,
+      viewerId: string,
+      localDirectory: string,
+      local: SshFileLocalPolicy,
+    ): Promise<SshFileTransferStarted> {
+      const caller = callerOf(viewerId, false);
+      if (caller.remote) throw new SshFileError("permission-denied", "Commander copy is desktop only.");
+      const resolved = resolve(input, caller);
+      const upload = input.direction === "upload";
+      const { transferId } = await service.startTransfer({
+        direction: input.direction,
+        sources: [...new Set(input.names)].map((name) =>
+          upload ? path.join(localDirectory, name) : path.posix.join(input.remoteDirectory, name),
+        ),
+        destinationDir: upload ? input.remoteDirectory : localDirectory,
+        conflict: input.conflict,
+        profileId: caller.profileId,
+        workspaceId: resolved.workspace.id,
+        source: "ui",
+        ownerKey: `window:${caller.viewerId}`,
+        local,
         target: resolved.target,
         connect: resolved.connect,
       });

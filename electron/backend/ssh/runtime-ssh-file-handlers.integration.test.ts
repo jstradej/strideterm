@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { AppState } from "../../shared/types/state.js";
 import type { CredentialStore } from "../shared/credential-store.js";
 import { createSshFileHandlers } from "./runtime-ssh-file-handlers.js";
+import { createCommanderLocalPolicy } from "./ssh-file-local-policy.js";
 import { SshManager } from "./ssh-manager.js";
 import { startSftpTestServer } from "./test-support/sftp-test-server.js";
 
@@ -538,4 +539,58 @@ describe("SSH file access policy", () => {
     expect(handlers.sshFileTransfersPayload("default").lastRuns.map((run) => run.transferId)).toEqual([transferId]);
     expect(handlers.sshFileTransfersPayload("other")).toEqual({ running: [], lastRuns: [] });
   });
+});
+
+test("Commander copies a nested folder both ways and asks before replacing an existing item", async () => {
+  const { handlers, workspaceRoot, remoteRoot, tabRef } = await setup();
+  const localDirectory = path.join(workspaceRoot, "nested");
+  await write(path.join(localDirectory, "folder", "note.txt"), "upload");
+  const input = {
+    ...tabRef,
+    panelId: "tab-sftp",
+    localRoot: workspaceRoot,
+    localDirectory: "nested",
+    remoteDirectory: "/docs",
+    names: ["folder"],
+    conflict: "fail",
+  } as const;
+  const local = await createCommanderLocalPolicy(workspaceRoot, false, () => true);
+  const upload = { ...input, direction: "upload" as const, names: [...input.names] };
+  await expect(handlers.commanderSftpCopy(upload, REMOTE, localDirectory, local)).rejects.toMatchObject({
+    code: "permission-denied",
+  });
+  await handlers.commanderSftpCopy(upload, DESKTOP, localDirectory, local);
+  await handlers.service.transfers.idle();
+  const remoteNote = path.join(remoteRoot, "docs", "folder", "note.txt");
+  await expect(fs.readFile(remoteNote, "utf8")).resolves.toBe("upload");
+  await expect(handlers.commanderSftpCopy(upload, DESKTOP, localDirectory, local)).rejects.toMatchObject({
+    code: "conflict",
+    conflicts: ["/docs/folder"],
+  });
+
+  await write(remoteNote, "download");
+  const downloadDirectory = path.join(workspaceRoot, "downloads");
+  await fs.mkdir(downloadDirectory);
+  await handlers.commanderSftpCopy(
+    { ...upload, direction: "download", localDirectory: "downloads" },
+    DESKTOP,
+    downloadDirectory,
+    local,
+  );
+  await handlers.service.transfers.idle();
+  await expect(fs.readFile(path.join(downloadDirectory, "folder", "note.txt"), "utf8")).resolves.toBe("download");
+});
+
+test("remote Commander preview and save require a desktop viewer", async () => {
+  const { handlers, tabRef, server } = await setup();
+  const file = { ...tabRef, path: "/docs/new.txt" };
+  await expect(handlers.sshFilePreview(file, REMOTE)).rejects.toMatchObject({ code: "permission-denied" });
+  await expect(handlers.sshFileSaveText({ ...file, revision: null, text: "hello" }, REMOTE)).rejects.toMatchObject({
+    code: "permission-denied",
+  });
+  expect(server.stats.connections).toBe(0);
+  await expect(handlers.sshFileSaveText({ ...file, revision: null, text: "hello" }, DESKTOP)).resolves.toEqual({
+    ok: true,
+  });
+  await expect(handlers.sshFilePreview(file, DESKTOP)).resolves.toMatchObject({ kind: "text", text: "hello" });
 });

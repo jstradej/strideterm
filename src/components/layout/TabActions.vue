@@ -48,6 +48,16 @@
     </button>
 
     <span class="tab-actions__separator"></span>
+    <button
+      v-if="!isMobile"
+      type="button"
+      class="tab-actions__icon"
+      aria-label="Open Commander"
+      :title="commanderTitle"
+      @click="$emit('open-commander')"
+    >
+      <Columns2 :size="15" aria-hidden="true" />
+    </button>
 
     <button
       v-if="isProviderInbox"
@@ -96,12 +106,18 @@
 </template>
 
 <script setup lang="ts">
+import { Columns2 } from "@lucide/vue";
+import { fileShortcut } from "../workspace/file-manager/file-shortcuts.js";
 import { computed } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import { useIsNarrow } from "../../composables/useIsNarrow.js";
 import { LAYOUTS } from "../../app/layout-geometry.js";
 import { isProviderInboxKind } from "../../../electron/shared/review-providers.js";
 
+const commanderTitle =
+  typeof window.strideterm?.onMenuAction === "function"
+    ? `Open Commander (${fileShortcut("Shift+J")})`
+    : "Open Commander in this workspace";
 const store = useAppStore();
 const { isMobile } = useIsNarrow();
 
@@ -124,6 +140,7 @@ const currentLayout = computed(() => {
 });
 
 const emit = defineEmits<{
+  (e: "open-commander"): void;
   (e: "toggle-tab-picker", event: MouseEvent): void;
   (e: "open-jira-board-chooser"): void;
   (e: "disband-split"): void;

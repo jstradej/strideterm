@@ -1456,6 +1456,53 @@ Its workspaces are kept and become ungrouped.`
     ctx.activeViewId.value = `sftp:${panelId}`;
   }
 
+  let pendingSftpSource: Promise<unknown> = Promise.resolve();
+  function getOrCreateSftpSource(
+    workspaceId: string,
+    title: string,
+    connection: { sshHostId: string } | { sshInline: Record<string, unknown> },
+  ): Promise<{ workspaceId: string; panelId: string; label: string }> {
+    const next = pendingSftpSource.then(async () => {
+      const current = (ctx.payload.value as AnyApi)?.workspace;
+      const workspace = current?.workspace || current?.project;
+      if (workspace?.id !== workspaceId || !["terminal", "task"].includes(workspace.kind)) {
+        throw new Error("Choose the original terminal workspace before connecting.");
+      }
+      if ((workspace.profileId || "default") !== (ctx.myActiveProfileId.value || "default")) {
+        throw new Error("The workspace belongs to a different profile.");
+      }
+      if (workspace.sandboxEnabled) throw new Error("SSH sources are unavailable in isolated workspaces.");
+      const existing =
+        "sshHostId" in connection
+          ? (workspace.panels || []).find(
+              (panel: AnyApi) =>
+                (panel.launch?.kind === "ssh" && panel.launch.sshHostId === connection.sshHostId) ||
+                (panel.command === "__sftp__" &&
+                  !panel.sftp?.sourcePanelId &&
+                  panel.sftp?.sshHostId === connection.sshHostId),
+            )
+          : undefined;
+      if (existing) return { workspaceId, panelId: existing.id, label: title };
+
+      const nextWorkspace = cloneWorkspace(workspace);
+      const panelId = `panel-${crypto.randomUUID()}`;
+      nextWorkspace.panels.push({
+        id: panelId,
+        title: `Files · ${title}`,
+        command: "__sftp__",
+        shell: false,
+        startup: "none",
+        sftp: connection,
+      });
+      await ctx.withSuppressedBroadcast(async () => {
+        ctx.adoptPayload((await (ctx.getApi() as CallableTransport).saveWorkspace(nextWorkspace)) as StatePayload);
+      });
+      return { workspaceId, panelId, label: title };
+    });
+    pendingSftpSource = next.catch(() => undefined);
+    return next;
+  }
+
   async function quickAddTemplateTab(
     command: string,
     title: string,
@@ -1940,6 +1987,7 @@ Its workspaces are kept and become ungrouped.`
     quickAddTab,
     quickAddTemplateTab,
     openSftpTab,
+    getOrCreateSftpSource,
     openHostedTerminal,
     moveHostedTerminalToTab,
     pickLayout,
