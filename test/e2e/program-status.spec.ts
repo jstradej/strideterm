@@ -82,7 +82,35 @@ test("desktop and mobile reconnects only answer the live query following a repla
   const sessionId = "ws-frontend:panel-shell";
   const mock = await startMockServer({
     fixture: "multi-workspace",
-    terminalReplay: { [sessionId]: "\x1b[3;4H\x1b[6n\x1b[?1;1S\x1b[?2;1S\x1b]7501;?\x1b\\" },
+    patchState(payload) {
+      const at = new Date(Date.now() - 10_000).toISOString();
+      payload.attention.byWorkspace = {
+        "ws-frontend": {
+          count: 1,
+          latestAt: at,
+          alerts: [
+            {
+              sessionId,
+              alertId: "before-reconnect",
+              projectId: "ws-frontend",
+              panelId: "panel-shell",
+              title: "Agent",
+              kind: "completed",
+              detail: "hook:Stop",
+              tier: 1,
+              urgency: "normal",
+              exitCode: 0,
+              at,
+            },
+          ],
+        },
+      };
+    },
+    terminalReplay: {
+      [sessionId]:
+        "\x1b[3;4H\x1b[6n\x1b[?1;1S\x1b[?2;1S\x1b]7501;?\x1b\\" +
+        "\x1b]4;1;?\x07\x1b[?996n\x1b[?u\x1b[>q\x1b_Ga=q,i=42,s=1,v=1;AAAA\x1b\\",
+    },
     terminalOutput: { [sessionId]: "\x1b[4;5H\x1b[6n" },
   });
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -93,16 +121,56 @@ test("desktop and mobile reconnects only answer the live query following a repla
       [mobile, true],
     ] as const) {
       mock.terminalInputs.length = 0;
-      if (reload) await client.reload();
-      else await openApp(client, mock);
+      if (reload) {
+        await client.setViewportSize({ width: 844, height: 390 });
+        await client.reload();
+      } else await openApp(client, mock);
       // The final cursor report proves both writes have been parsed.
       await expect
         .poll(() => mock.terminalInputs.filter((input) => input.sessionId === sessionId))
-        .toEqual([{ sessionId, data: "\x1b[4;5R" }]);
+        .toEqual([{ sessionId, data: "\x1b[4;5R", replyToSeq: 2 }]);
+      for (const viewer of new Set([page, client])) {
+        await expect(viewer.locator('[data-role="notification-bell"]:visible .notification-bell__badge')).toHaveText(
+          "1",
+        );
+        await expect
+          .poll(() => viewer.evaluate(() => localStorage.getItem("strideterm-notifications-v2")))
+          .toContain("before-reconnect");
+      }
       assertNoErrors(client);
     }
   } finally {
     await mobile.close();
+    await page.close();
+    await mock.close();
+  }
+});
+
+test("live capability probes keep legacy keyboard input and only answer the cursor query", async ({ page }) => {
+  const sessionId = "ws-frontend:panel-shell";
+  const mock = await startMockServer({ fixture: "multi-workspace" });
+  try {
+    await openApp(page, mock);
+    await page.locator('.terminal-host[data-session-id="ws-frontend:panel-shell"] .xterm-helper-textarea').focus();
+    // Try theme reporting, Kitty keyboard, Win32 input mode and a Kitty graphics query.
+    // The final cursor report is a barrier for the preceding mode changes.
+    mock.sendTerminalData(
+      sessionId,
+      "\x1b[?996n\x1b[?2031h\x1b[?u\x1b[>1u\x1b[?9001h\x1b_Ga=q,i=42,s=1,v=1;AAAA\x1b\\\x1b[4;5H\x1b[6n",
+    );
+    const input = () =>
+      mock.terminalInputs
+        .filter((item) => item.sessionId === sessionId)
+        .map((item) => item.data)
+        .join("");
+    await expect.poll(input).toBe("\x1b[4;5R");
+    await page.keyboard.insertText("ěščřžýáíé");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+c");
+    await page.keyboard.press("Escape");
+    await expect.poll(input).toBe("\x1b[4;5Rěščřžýáíé\r\x03\x1b");
+    assertNoErrors(page);
+  } finally {
     await page.close();
     await mock.close();
   }

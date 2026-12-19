@@ -117,6 +117,7 @@ function makeRuntime(port: number, allowedMobileProfiles: string[] = ["home"]) {
     isMobileSessionStillAuthorized: (_deviceId: string, profileId: string) => allowedMobileProfiles.includes(profileId),
     isMobileSessionPaused: () => false,
     addMobileRemoteSessionRevoker: () => () => undefined,
+    registerTerminalReplySource: () => () => undefined,
     consumeMobileWebSessionTicket: (ticketId: string, secret: string) =>
       ticketId === "ticket-home" && secret === "secret"
         ? {

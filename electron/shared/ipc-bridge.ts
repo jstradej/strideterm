@@ -325,8 +325,8 @@ export interface TerminalDataPayload {
   data: string;
   /**
    * Monotonic per-session sequence assigned by the runtime. Present on the
-   * remote WS stream so a client can order a replay snapshot against the live
-   * frames that follow it. Absent/ignored on the Electron IPC path.
+   * WS and IPC paths. Automatic replies echo the frame being parsed so the
+   * backend can distinguish concurrent answers from subsequent queries.
    */
   seq?: number;
 }
@@ -1179,7 +1179,13 @@ export interface StridetermAPI {
    * motion report to deliver first (empty when the app tracks no motion). The
    * backend sequences focus, arrival and click at the PTY.
    */
-  writeTerminal: (sessionId: string, data: string, originWorkspaceId?: string, pointerArrival?: string) => void;
+  writeTerminal: (
+    sessionId: string,
+    data: string,
+    originWorkspaceId?: string,
+    pointerArrival?: string,
+    replyToSeq?: number,
+  ) => void;
   submitTerminal: (sessionId: string, text: string, originWorkspaceId?: string) => void;
 
   readAgentUsage: (sessionId?: string, forceRefresh?: boolean) => Promise<AgentUsage[]>;

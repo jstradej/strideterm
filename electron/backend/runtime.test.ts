@@ -2,8 +2,9 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import pty, { type IPty } from "node-pty";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { WebSocket } from "ws";
 import {
   createRuntime,
   detectTerminalEnvironment,
@@ -2983,6 +2984,18 @@ async function createFixture({
 const fixtures: any[] = [];
 const tempPaths: string[] = [];
 
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = net.createServer();
+    socket.once("error", reject);
+    socket.listen(0, "127.0.0.1", () => {
+      const address = socket.address();
+      if (!address || typeof address === "string") return reject(new Error("Expected TCP address"));
+      socket.close(() => resolve(address.port));
+    });
+  });
+}
+
 // Windows holds file handles for a few ms after a watcher / log writer
 // closes, so a synchronous `fs.rm({ recursive: true, force: true })` right
 // after `runtime.stop()` often hits ENOTEMPTY / EBUSY. Node's `maxRetries`
@@ -4940,6 +4953,222 @@ describe("runtime integration", () => {
     runtime.writeToSession(id, desktop, "desktop");
     expect(writes()).toEqual([desktop, phone, "x", "y", desktop]);
   });
+
+  test("switching focus between replies cannot reject both viewers or pass stale frames to a restarted PTY", async () => {
+    const { fixture, writes } = await createFocusFixture();
+    const { runtime, sessionManager } = fixture;
+    const sessionId = "backend:tests";
+    const emitQuery = () => {
+      sessionManager.emit("terminal:data", { sessionId, data: "\x1b[6n" });
+      return runtime.getTerminalReplaySnapshot(sessionId).throughSeq;
+    };
+    sessionManager.sessions.set(sessionId, { status: "running" });
+    await runtime.syncAttentionContext({ windowId: "desktop", visibleSessionIds: [sessionId], windowFocused: true });
+    const seq = emitQuery();
+    const reply = (source: string, frame: number) =>
+      runtime.writeToSession(sessionId, "\x1b[1;1R", source, undefined, undefined, { source, seq: frame });
+    reply("phone", seq);
+    await runtime.syncAttentionContext({ windowId: "desktop", visibleSessionIds: [sessionId], windowFocused: false });
+    await runtime.syncAttentionContext({ windowId: "phone", visibleSessionIds: [sessionId], windowFocused: true });
+    reply("desktop", seq);
+    expect(writes()).toEqual(["\x1b[1;1R"]);
+    sessionManager.sessions.set(sessionId, { status: "running" });
+    reply("phone", seq);
+    const next = emitQuery();
+    reply("phone", seq);
+    reply("phone", next + 1);
+    expect(writes()).toHaveLength(1);
+    reply("phone", next);
+    expect(writes()).toHaveLength(2);
+  });
+
+  test.each(["unsubscribe", "synced removal", "same viewer", "sync", "resize", "delay", "legacy replay"])(
+    "one WebSocket connection answers each live PTY frame across %s",
+    async (scenario) => {
+      const port = await getFreePort();
+      const token = "terminal-replies-test-token";
+      const sessionId = "terminal-workspace:shell";
+      const ptyHandle = {
+        onData: vi.fn<(handler: (data: string) => void) => void>(),
+        onExit: vi.fn(),
+        write: vi.fn<(data: string) => void>(),
+        resize: vi.fn(),
+        kill: vi.fn(),
+      };
+      const spawnPty = vi.spyOn(pty, "spawn").mockReturnValue(ptyHandle as unknown as IPty);
+      const sockets: WebSocket[] = [];
+      let server: Awaited<ReturnType<typeof startRemoteServer>> | undefined;
+      try {
+        const fixture = await createFixture({
+          initialState: {
+            activeWorkspaceId: "terminal-workspace",
+            workspaces: [
+              {
+                id: "terminal-workspace",
+                name: "Terminal workspace",
+                kind: "terminal",
+                cwd: os.tmpdir(),
+                profileId: "default",
+                activePanelId: "shell",
+                panels: [{ id: "shell", title: "Shell", command: "", startup: "manual" }],
+              },
+            ],
+            settings: { remoteAccess: { enabled: true, host: "127.0.0.1", port, token } },
+          },
+          dependencies: { SessionManager },
+        });
+        fixtures.push(fixture);
+        await fixture.runtime.activateSession(sessionId);
+        await vi.waitFor(() => expect(ptyHandle.onData).toHaveBeenCalledOnce());
+        const [[emitPtyData]] = ptyHandle.onData.mock.calls;
+        const history = "\x1b[3;4H\x1b[6n\x1b[?2;1S";
+        emitPtyData(history);
+
+        server = await startRemoteServer({
+          runtime: fixture.runtime as unknown as Parameters<typeof startRemoteServer>[0]["runtime"],
+          staticRoot: process.cwd(),
+        });
+        expect(server.address?.port).toBe(port);
+
+        async function openViewer(clientId: string, windowFocused?: boolean) {
+          const query = new URLSearchParams({ clientId, token });
+          const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
+          sockets.push(socket);
+          const messages: unknown[] = [];
+          socket.on("message", (data) => messages.push(JSON.parse(data.toString())));
+          await once(socket, "open");
+          const send = (message: object) => socket.send(JSON.stringify(message));
+          send({ type: "terminal:subscribe", sessionIds: [sessionId] });
+          await vi.waitFor(() => {
+            expect(messages).toContainEqual({
+              type: "terminal:replay",
+              payload: { sessionId, data: history, throughSeq: 1 },
+            });
+          });
+          if (windowFocused !== undefined) await syncViewer(clientId, windowFocused);
+          return { socket, messages, send };
+        }
+
+        async function syncViewer(clientId: string, windowFocused: boolean) {
+          const response = await fetch(`http://127.0.0.1:${port}/api/attention/sync`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+              "X-Strideterm-Client-Id": clientId,
+            },
+            body: JSON.stringify({ visibleSessionIds: [sessionId], windowFocused }),
+          });
+          expect(response.status).toBe(200);
+          await response.arrayBuffer();
+        }
+
+        async function sendInput(viewer: Awaited<ReturnType<typeof openViewer>>, data: string, replyToSeq?: number) {
+          viewer.send({ type: "terminal:input", sessionId, data, replyToSeq });
+          // The pong confirms the preceding input frame reached this server.
+          const pong = once(viewer.socket, "pong");
+          viewer.socket.ping();
+          await pong;
+        }
+
+        async function query(data: string, ...viewers: Awaited<ReturnType<typeof openViewer>>[]) {
+          emitPtyData(data);
+          await vi.waitFor(() => {
+            for (const { messages } of viewers) {
+              expect(messages).toContainEqual({
+                type: "terminal:data",
+                payload: expect.objectContaining({ sessionId, data }),
+              });
+            }
+          });
+          return fixture.runtime.getTerminalReplaySnapshot(sessionId).throughSeq;
+        }
+
+        const desktopReply = "\x1b[?2;0;991;615S";
+        const phoneReply = "\x1b[?2;0;367;675S";
+        if (scenario === "legacy replay") {
+          // Older renderers answer queries found in replay, without a sequence.
+          const legacy = await openViewer("legacy-client", true);
+          await sendInput(legacy, "\x1b[3;4R");
+          await sendInput(legacy, "x");
+          expect(ptyHandle.write.mock.calls).toEqual([["x"]]);
+          await query("\x1b[6n", legacy);
+          await sendInput(legacy, "\x1b[3;4R");
+          await query("later output", legacy);
+          legacy.send({ type: "terminal:subscribe", sessionIds: [sessionId], replay: [sessionId] });
+          await sendInput(legacy, "\x1b[3;4R");
+          expect(ptyHandle.write.mock.calls).toEqual([["x"], ["\x1b[3;4R"]]);
+          await query("\x1b[6n", legacy);
+          await sendInput(legacy, "\x1b[3;4R");
+          expect(ptyHandle.write.mock.calls).toEqual([["x"], ["\x1b[3;4R"], ["\x1b[3;4R"]]);
+          return;
+        }
+        if (scenario !== "resize") {
+          const same = scenario === "same viewer";
+          const named = scenario === "synced removal";
+          const unsubscribe = named || scenario === "unsubscribe";
+          const a = await openViewer(
+            same ? "shared-client" : named ? "visible-client" : "",
+            same || named ? true : undefined,
+          );
+          const b = await openViewer(same ? "shared-client" : "another-client");
+          const seq = await query("\x1b[3;4H\x1b[6n", a, b);
+          // Old clients omit replyToSeq. They still need a single answer.
+          const tag = scenario === "delay" ? seq : undefined;
+          await sendInput(a, "\x1b[3;4R", tag);
+          if (scenario === "sync" || scenario === "delay") {
+            await syncViewer("another-client", true);
+          }
+          if (scenario === "delay") await query("\x1b[32mlater output\x1b[0m", a, b);
+          await sendInput(b, "\x1b[3;4R", tag);
+          // The same delayed answer from a renderer without replyToSeq must
+          // not claim the intervening plain text as a fresh query.
+          if (scenario === "delay") await sendInput(b, "\x1b[3;4R");
+          expect(ptyHandle.write.mock.calls).toEqual([["\x1b[3;4R"]]);
+          if (unsubscribe) {
+            a.send({ type: "terminal:subscribe", sessionIds: [] });
+            const pong = once(a.socket, "pong");
+            a.socket.ping();
+            await pong;
+          }
+          // A new block may ask the very same question twice.
+          const next = await query("\x1b[5;6H\x1b[6n\x1b[6n", b);
+          if (unsubscribe) await sendInput(a, "\x1b[7;8R");
+          await sendInput(b, "\x1b[5;6R", next);
+          await sendInput(b, "\x1b[5;6R", next);
+          await sendInput(a, "\x1b[5;6R", next);
+          expect(ptyHandle.write.mock.calls).toEqual([["\x1b[3;4R"], ["\x1b[5;6R"], ["\x1b[5;6R"]]);
+          return;
+        }
+
+        const legacy = await openViewer("");
+        const desktop = await openViewer("desktop-client", true);
+        const phone = await openViewer("phone-client", false);
+        async function askForDimensions(data: string) {
+          const seq = await query(data, desktop, phone);
+          await sendInput(legacy, "\x1b[?2;0;320;400S");
+          await sendInput(phone, phoneReply, seq);
+          await sendInput(desktop, desktopReply, seq);
+        }
+
+        await askForDimensions("\x1b[4;5H\x1b[?2;1S");
+        expect(ptyHandle.write.mock.calls).toEqual([[desktopReply]]);
+
+        phone.send({ type: "terminal:resize", sessionId, cols: 40, rows: 30 });
+        await vi.waitFor(() => expect(ptyHandle.resize).toHaveBeenCalledWith(40, 30));
+        await askForDimensions("\x1b[5;6H\x1b[?2;1S");
+        expect(ptyHandle.write.mock.calls).toEqual([[desktopReply], [phoneReply]]);
+
+        await sendInput(desktop, `${desktopReply}x`);
+        await sendInput(phone, "y");
+        expect(ptyHandle.write.mock.calls).toEqual([[desktopReply], [phoneReply], [`${desktopReply}x`], ["y"]]);
+      } finally {
+        for (const socket of sockets) socket.terminate();
+        await server?.close();
+        spawnPty.mockRestore();
+      }
+    },
+  );
 
   test("viewers' focus reports reach the app combined, and only once it asked for them", async () => {
     const { fixture, writes, askForFocusReports } = await createFocusFixture();
@@ -24597,16 +24826,7 @@ describe("internal MCP: creating and watching task agents", () => {
 
   test("remote HTTP automation creation inherits parent grants and cannot re-enable revoked grants", async () => {
     const repo = await createRepo();
-    const port = await new Promise<number>((resolve, reject) => {
-      const socket = net.createServer();
-      socket.once("error", reject);
-      socket.listen(0, "127.0.0.1", () => {
-        const address = socket.address();
-        if (!address || typeof address === "string") return reject(new Error("Expected TCP address"));
-        const value = address.port;
-        socket.close(() => resolve(value));
-      });
-    });
+    const port = await getFreePort();
     const token = "automation-http-test-token";
     const fixture = await createMcpFixture({
       workspaces: [parentWorkspace(repo, { jiraMcpEnabled: true, sshMcpEnabled: true })],

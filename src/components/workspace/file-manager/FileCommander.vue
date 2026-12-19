@@ -302,12 +302,14 @@
         <p>{{ worktreeSource?.relativePath }}</p>
         <label>
           Worktree
-          <select v-model="worktreeTargetPath" required>
-            <option disabled value="">Choose a worktree</option>
-            <option v-for="target in worktreeTargets" :key="target.path" :value="target.path">
-              {{ target.label }} ({{ target.path }})
-            </option>
-          </select>
+          <CustomSelect
+            v-model="worktreeTargetPath"
+            aria-label="Worktree"
+            placeholder="Choose a worktree"
+            :options="
+              worktreeTargets.map((target) => ({ value: target.path, label: target.label + ' (' + target.path + ')' }))
+            "
+          />
         </label>
         <footer>
           <button type="button" class="button button--ghost" @click="closeWorktreeChooser">Cancel</button>
@@ -319,6 +321,7 @@
 </template>
 
 <script setup lang="ts">
+import CustomSelect from "../../common/CustomSelect.vue";
 import {
   useCommanderSftp,
   remotePath,
@@ -2567,8 +2570,7 @@ defineExpose({
 .fc__mark-dialog label {
   flex-direction: column;
 }
-.fc__mark-dialog input,
-.fc__mark-dialog select {
+.fc__mark-dialog input {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);

@@ -13,15 +13,16 @@
       <ul>
         <li v-for="item in collisions" :key="item.relativePath">
           <span>{{ item.name }}</span>
-          <select
+          <CustomSelect
             v-if="op === 'copy'"
             v-model="choices[item.relativePath]"
             title="Keep both creates a numbered copy. Skip leaves the destination unchanged."
             :aria-label="'Action for ' + item.name"
-          >
-            <option value="keep">Keep both</option>
-            <option value="skip">Skip</option>
-          </select>
+            :options="[
+              { value: 'keep', label: 'Keep both' },
+              { value: 'skip', label: 'Skip' },
+            ]"
+          />
           <span v-else>Skip</span>
         </li>
       </ul>
@@ -50,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import CustomSelect from "../../common/CustomSelect.vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import type { CommanderEntry } from "./commander-helpers.js";
 
@@ -124,12 +126,6 @@ li {
   justify-content: space-between;
   padding: 6px 0;
   border-top: 1px solid var(--border);
-}
-select {
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  padding: 4px;
 }
 footer {
   justify-content: flex-end;

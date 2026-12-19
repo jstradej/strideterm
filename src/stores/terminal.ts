@@ -176,8 +176,8 @@ export const useTerminalStore = defineStore("terminal", () => {
       // the backend credits the right workspace with `lastWorkedAt`. Wrapped
       // here (rather than inside the controller) because this is the one place
       // that already has both the transport and the store.
-      writeTerminal: (sessionId: string, data: string) =>
-        api.writeTerminal(sessionId, data, inputOriginWorkspaceId(sessionId)),
+      writeTerminal: (sessionId: string, data: string, replyToSeq?: number) =>
+        api.writeTerminal(sessionId, data, inputOriginWorkspaceId(sessionId), undefined, replyToSeq),
       clickTerminal: (sessionId: string, click: string, arrival: string) =>
         api.writeTerminal(sessionId, click, inputOriginWorkspaceId(sessionId), arrival),
       getSshPasteTarget: (sessionId: string) => {

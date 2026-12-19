@@ -3300,6 +3300,7 @@ export type RerunCheck = z.infer<typeof rerunCheckSchema>;
 
 export const wsTerminalInputSchema = z.object({
   type: z.literal("terminal:input"),
+  replyToSeq: z.number().int().positive().optional(),
   sessionId: nonEmptyString,
   data: z.string(),
   /**

@@ -25,28 +25,41 @@ const INPUT = "[data-role='mobile-input-bar-input']";
 // tracking up to any-motion (1000/1002/1003), focus reports (1004), SGR
 // encoding (1006) — and a control at row 5, column 3.
 const TUI_OUTPUT =
-  "\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[2J\x1b[5;3H1 new message (ctrl+End)";
+  "\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[2J\x1b[5;3H1 new \x1b[1mmessage\x1b[0m (ctrl+End)";
 const URL_OUTPUT = "\r\n$ open docs\r\nsee https://example.com/strideterm-docs for more\r\n";
 
 /** Viewport centre of `needle` inside the session's rendered rows. */
 async function centerOf(page: Page, needle: string): Promise<{ x: number; y: number }> {
   const rows = page.locator(`.terminal-host[data-session-id="${SESSION_ID}"] .xterm-rows`);
   await expect(rows).toContainText(needle);
+  // A late font swap changes cell height. Wait for the rendered row to settle before measuring it.
+  await rows.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await (await rows.elementHandle()).waitForElementState("stable");
   const point = await rows.evaluate((root, text) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      const at = node.textContent?.indexOf(text) ?? -1;
-      if (at < 0) continue;
+    for (const row of root.children) {
+      const start = row.textContent?.indexOf(text) ?? -1;
+      if (start < 0) continue;
+      const end = start + text.length;
       const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + text.length);
-      const box = range.getBoundingClientRect();
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text;
+        const nextOffset = offset + node.length;
+        if (start >= offset && start < nextOffset) range.setStart(node, start - offset);
+        if (end <= nextOffset) {
+          range.setEnd(node, end - offset);
+          const box = range.getBoundingClientRect();
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        }
+        offset = nextOffset;
+      }
     }
     return null;
   }, needle);
-  expect(point, `"${needle}" is not one text run in the DOM renderer`).not.toBeNull();
+  expect(point, `"${needle}" was not found in a rendered terminal row`).not.toBeNull();
   return point!;
 }
 
@@ -100,23 +113,20 @@ test.describe("Terminal tap — mouse-tracking TUI", () => {
   // both travel as ONE input, so the backend can space them at the PTY.
   test("a tap on the TUI's control sends the arrival and the click of that cell as one input", async ({ page }) => {
     await openApp(page, mock);
-    const target = await centerOf(page, "new message");
     const trustedMouseDowns = await countTrustedMouseDowns(page);
     await expect.poll(() => mock.terminalInputs.length).toBeGreaterThan(0);
     mock.terminalInputs.length = 0;
+    const target = await centerOf(page, "new message");
 
     await page.touchscreen.tap(target.x, target.y);
 
     await expect.poll(() => mock.terminalInputs.length).toBe(1);
     const [input] = mock.terminalInputs;
-    const column = input.data.match(/^\x1b\[<0;(\d+);5M/)?.[1];
-    // "1 new message (ctrl+End)" spans columns 3–26.
-    expect(Number(column)).toBeGreaterThanOrEqual(3);
-    expect(Number(column)).toBeLessThanOrEqual(26);
+    // "new message" spans columns 5–15, so its centre is column 10.
     expect(input).toEqual({
       sessionId: SESSION_ID,
-      data: `\x1b[<0;${column};5M\x1b[<0;${column};5m`,
-      pointerArrival: `\x1b[<35;${column};5M`,
+      data: "\x1b[<0;10;5M\x1b[<0;10;5m",
+      pointerArrival: "\x1b[<35;10;5M",
     });
     // The browser itself produced no mouse event — the click is the app's own.
     expect(await trustedMouseDowns()).toBe(0);

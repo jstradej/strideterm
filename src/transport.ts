@@ -727,7 +727,13 @@ export interface Transport extends Partial<
    * `pointerArrival` marks `data` as a click synthesised from a tap — see
    * `ipc-bridge.ts`.
    */
-  writeTerminal: (sessionId: string, data: string, originWorkspaceId?: string, pointerArrival?: string) => void;
+  writeTerminal: (
+    sessionId: string,
+    data: string,
+    originWorkspaceId?: string,
+    pointerArrival?: string,
+    replyToSeq?: number,
+  ) => void;
   submitTerminal: (sessionId: string, text: string, originWorkspaceId?: string) => void;
   activateWorkspace: (workspaceId: string) => Promise<unknown>;
   restartTerminal: (
@@ -3774,13 +3780,20 @@ export function createRemoteTransport(
       send({ type: "terminal:resize", sessionId, cols: size.cols, rows: size.rows, cell: size.cell }),
     submitTerminal: (sessionId: string, text: string, originWorkspaceId?: string) =>
       send({ type: "terminal:submit", sessionId, text, ...(originWorkspaceId ? { originWorkspaceId } : {}) }),
-    writeTerminal: (sessionId: string, data: string, originWorkspaceId?: string, pointerArrival?: string) =>
+    writeTerminal: (
+      sessionId: string,
+      data: string,
+      originWorkspaceId?: string,
+      pointerArrival?: string,
+      replyToSeq?: number,
+    ) =>
       send({
         type: "terminal:input",
         sessionId,
         data,
         ...(originWorkspaceId ? { originWorkspaceId } : {}),
         ...(pointerArrival !== undefined ? { pointerArrival } : {}),
+        ...(replyToSeq !== undefined ? { replyToSeq } : {}),
       }),
     onStateUpdated: (handler: Handler<CoreState>) => listeners.stateUpdated.add(handler),
     onTerminalData: (handler: Handler<TerminalDataPayload>) => listeners.terminalData.add(handler),

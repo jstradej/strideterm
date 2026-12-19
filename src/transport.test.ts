@@ -2987,6 +2987,13 @@ describe("remote transport API parity — no method silently missing its remote 
     // Native OS integration with no remote-browser equivalent.
     "openTerminalPath",
     "pasteClipboardImageForTerminal",
+    // Commander navigates local roots and copies between desktop panes. Its SFTP editor
+    // also uses desktop IPC only, separate from the remote file browser's transfer API.
+    "commanderParent",
+    "commanderSftpCopy",
+    "commanderForgetFolders",
+    "sshFilePreview",
+    "sshFileSaveText",
     // Uploads the desktop's clipboard screenshot; a remote client has no such file.
     "sshFilePasteImage",
     // The saved host book is a desktop resource, and discovery can require a desktop SSH prompt.

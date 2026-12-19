@@ -1,7 +1,45 @@
 import { readFileSync } from "node:fs";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { startMockServer } from "../mock-server.js";
 import { openApp, assertNoErrors } from "./helpers.js";
+
+async function readImagePixels(screen: Locator) {
+  // The screenshot includes the final composition of all terminal layers.
+  const screenshot = await screen.screenshot({ scale: "css" });
+  return screen.evaluate(async (_, png) => {
+    const bytes = Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0));
+    const blob = new Blob([bytes], { type: "image/png" });
+    const bitmap = await createImageBitmap(blob);
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const { width, height } = canvas;
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const bounds = (matches: (red: number, green: number, blue: number) => boolean) => {
+      let left = width;
+      let top = height;
+      let right = -1;
+      let bottom = -1;
+      let count = 0;
+      for (let offset = 0; offset < pixels.length; offset += 4) {
+        if (!matches(pixels[offset], pixels[offset + 1], pixels[offset + 2])) continue;
+        const x = (offset / 4) % width;
+        const y = Math.floor(offset / 4 / width);
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+        count++;
+      }
+      return count ? { left, top, right, bottom, count } : null;
+    };
+    return {
+      red: bounds((r, g, b) => r > 240 && g < 10 && b < 10),
+      green: bounds((r, g, b) => r < 10 && g > 240 && b < 10),
+    };
+  }, screenshot.toString("base64"));
+}
 
 for (const mobile of [false, true]) {
   test.describe(mobile ? "Mobile" : "Desktop", () => {
@@ -31,10 +69,30 @@ for (const mobile of [false, true]) {
         }
         await expect(image).toBeVisible();
         await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(160);
-        const original = (await image.boundingBox())!;
+        // A font load or a viewport change can resize cells between placements.
+        // Check each one against the grid reported to the PTY at that point.
+        const expectPlacement = (x: number, y: number, width: number, height: number) =>
+          expect
+            .poll(async () => {
+              const size = mock.terminalSizes.get(sessionId);
+              if (!size) return null;
+              return image.evaluate((img, { cols, rows }) => {
+                const screen = img.closest(".xterm-screen")!.getBoundingClientRect();
+                const box = img.getBoundingClientRect();
+                const cellWidth = screen.width / cols;
+                const cellHeight = screen.height / rows;
+                return [
+                  (box.x - screen.x) / cellWidth,
+                  (box.y - screen.y) / cellHeight,
+                  box.width / cellWidth,
+                  box.height / cellHeight,
+                ];
+              }, size);
+            })
+            .toEqual([x, y, width, height].map((value) => expect.closeTo(value, 1)));
+        await expectPlacement(2, 1, 16, 8);
         send("\x1b[5;5H" + command("a=d,d=i,i=49408,q=2") + command("a=p,i=49408,c=8,r=4,C=1,q=2"));
-        await expect.poll(async () => (await image.boundingBox())?.y).toBeGreaterThan(original.y);
-        expect((await image.boundingBox())!.width).toBeCloseTo(original.width / 2, 1);
+        await expectPlacement(4, 4, 8, 4);
         send(command("a=d,d=I,i=49408,q=2") + command("a=p,i=49408,c=8,r=4,C=1,q=2"));
         await expect(image).toHaveCount(0);
         // A cancelled upload must not complete after a delete. A file transport
@@ -62,22 +120,27 @@ for (const mobile of [false, true]) {
     test("renders Sixel pixels in the terminal during replay", async ({ page }) => {
       const sessionId = "ws-frontend:panel-shell";
       // Codex-style transparent Sixel, solid red rectangle at the cursor.
-      const data = '\x1b[?1049h\x1b[3;4H\x1bP9;1;0q"1;1;24;12#224;2;100;0;0#224!24~-!24~\x1b\\';
-      const mock = await startMockServer({ fixture: "multi-workspace", terminalOutput: { [sessionId]: data } });
+      // A green cell directly above the image gives an independent position reference.
+      const data =
+        '\x1b[?1049h\x1b[2;4H\x1b[48;2;0;255;0m \x1b[0m\x1b[3;4H\x1bP9;1;0q"1;1;24;12#224;2;100;0;0#224!24~-!24~\x1b\\';
+      const mock = await startMockServer({ fixture: "multi-workspace", terminalReplay: { [sessionId]: data } });
       try {
         await openApp(page, mock);
-        const layer = page.locator(`.terminal-host[data-session-id="${sessionId}"] .xterm-image-layer`);
-        await expect(layer).toBeVisible();
-        await expect
-          .poll(() =>
-            layer.evaluate((canvas: HTMLCanvasElement) => {
-              const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
-              for (let i = 0; i < pixels.length; i += 4)
-                if (pixels[i] > 240 && pixels[i + 1] < 10 && pixels[i + 3] === 255) return true;
-              return false;
-            }),
-          )
-          .toBe(true);
+        const screen = page.locator(`.terminal-host[data-session-id="${sessionId}"] .xterm-screen`);
+        await expect(screen).toBeVisible();
+        await expect(async () => {
+          const { red, green } = await readImagePixels(screen);
+          expect(green).not.toBeNull();
+          expect(red).not.toBeNull();
+          expect(Math.abs(red!.left - green!.left)).toBeLessThanOrEqual(1);
+          expect(Math.abs(red!.top - (green!.bottom + 1))).toBeLessThanOrEqual(1);
+          // Allow a pixel of antialiasing at each edge of the 24 × 12 rectangle.
+          expect(Math.abs(red!.right - red!.left + 1 - 24)).toBeLessThanOrEqual(2);
+          expect(Math.abs(red!.bottom - red!.top + 1 - 12)).toBeLessThanOrEqual(2);
+          expect(red!.count).toBeGreaterThanOrEqual(22 * 10);
+        }).toPass({ timeout: 10_000 });
+        mock.sendTerminalData(sessionId, "\x1bc");
+        await expect.poll(async () => (await readImagePixels(screen)).red).toBeNull();
         assertNoErrors(page);
       } finally {
         await page.close();

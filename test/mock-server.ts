@@ -156,8 +156,9 @@ export interface MockServerHandle {
   wsUrl: string;
   browserUrl: string;
   sendTerminalData(sessionId: string, data: string): void;
+  terminalSizes: Map<string, { cols: number; rows: number }>;
   /** Every `terminal:input` WS message received from clients, in arrival order. */
-  terminalInputs: Array<{ sessionId: string; data: string; pointerArrival?: string }>;
+  terminalInputs: Array<{ sessionId: string; data: string; replyToSeq?: number; pointerArrival?: string }>;
   /** Every `terminal:submit` WS message (text + Enter as one operation), in arrival order. */
   terminalSubmits: Array<{ sessionId: string; text: string }>;
   /** Every `POST /api/review-git/start` body (refresh, push-and-publish, submit-review, ...), in arrival order. */
@@ -239,7 +240,8 @@ export async function startMockServer({
   ensureRemoteClient(payload);
   const TOKEN = "test-token";
   const sockets = new Set<WebSocket>();
-  const terminalInputs: Array<{ sessionId: string; data: string; pointerArrival?: string }> = [];
+  const terminalSizes = new Map<string, { cols: number; rows: number }>();
+  const terminalInputs: Array<{ sessionId: string; data: string; replyToSeq?: number; pointerArrival?: string }> = [];
   const terminalSubmits: Array<{ sessionId: string; text: string }> = [];
   const reviewGitStarts: Array<Record<string, unknown>> = [];
   const gitlabProjectPipelineRequests: Array<{ route: string; body: Record<string, unknown> }> = [];
@@ -1192,7 +1194,7 @@ export async function startMockServer({
       ws.send(JSON.stringify({ type: "terminal:replay", payload: { sessionId, data, throughSeq: 1 } }));
     }
     for (const [sessionId, data] of Object.entries(terminalOutput)) {
-      ws.send(JSON.stringify({ type: "terminal:data", payload: { sessionId, data } }));
+      ws.send(JSON.stringify({ type: "terminal:data", payload: { sessionId, data, seq: 2 } }));
     }
   }
 
@@ -1218,8 +1220,11 @@ export async function startMockServer({
               terminalInputs.push({
                 sessionId: msg.sessionId,
                 data: String(msg.data ?? ""),
+                ...(typeof msg.replyToSeq === "number" ? { replyToSeq: msg.replyToSeq } : {}),
                 ...(typeof msg.pointerArrival === "string" ? { pointerArrival: msg.pointerArrival } : {}),
               });
+            } else if (msg?.type === "terminal:resize") {
+              terminalSizes.set(msg.sessionId, { cols: msg.cols, rows: msg.rows });
             } else if (msg?.type === "terminal:submit" && typeof msg.sessionId === "string") {
               terminalSubmits.push({ sessionId: msg.sessionId, text: String(msg.text ?? "") });
             } else if (msg?.type === "resource:interest" && Array.isArray(msg.resources)) {
@@ -1298,6 +1303,7 @@ export async function startMockServer({
     sendTerminalData(sessionId, data) {
       for (const ws of sockets) ws.send(JSON.stringify({ type: "terminal:data", payload: { sessionId, data } }));
     },
+    terminalSizes,
     terminalInputs,
     terminalSubmits,
     reviewGitStarts,

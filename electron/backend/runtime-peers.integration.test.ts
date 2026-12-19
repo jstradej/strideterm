@@ -82,6 +82,7 @@ function makeHostRuntime() {
     },
     listRemoteUrls: () => [],
     on: () => () => undefined,
+    registerTerminalReplySource: () => () => undefined,
     isSshTestSessionId: () => false,
     isPrivateSshOperationSessionId: () => false,
     isReviewAgentPreparationSessionId: () => false,

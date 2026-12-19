@@ -1563,10 +1563,12 @@ describe("SSH test IPC ownership and event privacy", () => {
     input({ sender: { id: 7 } }, "ws-a:panel", "<down><up>", "ws-a", "<move>");
     input({ sender: { id: 7 } }, "ws-a:panel", "x", undefined, 42);
     input({ sender: { id: 7 } }, "ws-a:panel", "<down><up>", undefined, "m".repeat(257));
+    input({ sender: { id: 7 } }, "ws-a:panel", "\x1b[3;4R", undefined, undefined, 23);
     expect(written).toEqual([
       ["ws-a:panel", "<down><up>", "window-a", "ws-a", "<move>"],
       ["ws-a:panel", "x", "window-a", undefined, undefined],
       ["ws-a:panel", "<down><up>", "window-a", undefined, undefined],
+      ["ws-a:panel", "\x1b[3;4R", "window-a", undefined, undefined, { source: "ipc:7", seq: 23 }],
     ]);
     dispose();
   });

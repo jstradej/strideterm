@@ -16,6 +16,7 @@ const MODIFIER_ONLY = new Set([
   "app/terminal-controller.ts",
   "components/dialogs/MergeEditorPanel.vue",
   "components/workspace/docker/DockerDetailLog.vue",
+  "components/workspace/file-manager/file-shortcuts.ts",
   "composables/useKeyboardShortcuts.ts",
 ]);
 

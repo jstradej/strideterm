@@ -14,6 +14,7 @@ import { detectPaths } from "./path-detector.js";
 import { userFacingMessage } from "../lib/error-message.js";
 import { buildTerminalTextSnapshot } from "./terminal-text-snapshot.js";
 import { isLightAppTheme } from "./app-theme.js";
+import { terminalVtExtensions } from "./terminal-options.js";
 import { LIGHT_TERMINAL_THEME, terminalMinimumContrastRatio } from "./terminal-light-theme.js";
 import { openPathInWorkspaceFilesTab } from "./open-in-files-tab.js";
 import { isWebClient } from "../lib/client-kind.js";
@@ -155,7 +156,7 @@ function decodeOsc52Clipboard(data: string): string | null {
 
 interface TerminalControllerApi {
   resizeTerminal: (sessionId: string, size: TerminalSize) => void;
-  writeTerminal: (sessionId: string, data: string, originWorkspaceId?: string) => void;
+  writeTerminal: (sessionId: string, data: string, replyToSeq?: number) => void;
   /** A click synthesised from a tap: `arrival` (motion) first, then `click`, sequenced by the backend. */
   clickTerminal?: (sessionId: string, click: string, arrival: string) => void;
   getTerminalReplay?: (sessionId: string) => Promise<{ data: string }>;
@@ -345,6 +346,26 @@ function resolveTerminalTheme(appConfig: AppConfig): ITheme {
   };
 }
 
+// xterm processes writes in order, sometimes synchronously. A linked queue
+// lets us discard a parsed or trimmed frame without shifting the backlog.
+type LiveFrame = { length: number; seq?: number; next?: LiveFrame };
+class LiveFrames {
+  first?: LiveFrame;
+  private last?: LiveFrame;
+
+  push(length: number, seq?: number) {
+    const frame = { length, seq };
+    if (this.last) this.last.next = frame;
+    else this.first = frame;
+    this.last = frame;
+  }
+
+  advance = () => {
+    this.first = this.first?.next;
+    if (!this.first) this.last = undefined;
+  };
+}
+
 export function createTerminalController({
   views,
   buffers,
@@ -399,6 +420,10 @@ export function createTerminalController({
   type Replay = { length: number; onParsed?: () => void };
   const pendingReplays = new Map<string, Replay>();
   const parsingReplay = new WeakMap<Terminal, Replay>();
+  // The parser may lag several frames behind delivery. Keep the sequence at
+  // the head of xterm's write queue, not the most recently received one.
+  const parsingFrames = new WeakMap<Terminal, LiveFrames>();
+  const bufferedFrames = new Map<string, LiveFrames>();
   // ---------------------------------------------------------------------------
   // Font size: per-transport zoom (Ctrl+wheel, Ctrl+0, pinch, Settings)
   // ---------------------------------------------------------------------------
@@ -682,6 +707,7 @@ export function createTerminalController({
   }
 
   function disposeTerminalView(sessionId: string): void {
+    bufferedFrames.delete(sessionId);
     pendingReplays.delete(sessionId);
     if (api.isRemote) {
       window.dispatchEvent(new CustomEvent("strideterm:terminal-view-disposed", { detail: { sessionId } }));
@@ -853,6 +879,7 @@ export function createTerminalController({
     mount.style.touchAction = "none";
     const windowsPty = getWindowsPtyOptions(getPayload());
     const term = new Terminal({
+      vtExtensions: terminalVtExtensions,
       fontFamily:
         '"JetBrainsMono NFM", "CaskaydiaCove NFM", "MesloLGS NF", "FiraCode NFM", "Cascadia Mono NF", "Cascadia Code PL", "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace',
       fontSize: readFontSize(),
@@ -1855,6 +1882,11 @@ export function createTerminalController({
       }
       if (isTerminalReply(data)) {
         if (parsingReplay.has(term)) return;
+        const seq = parsingFrames.get(term)?.first?.seq;
+        if (seq !== undefined) {
+          api.writeTerminal(sessionId, data, seq);
+          return;
+        }
       } else {
         onUserInput?.(sessionId, data);
       }
@@ -2024,7 +2056,16 @@ export function createTerminalController({
       view.kitty = attachKittyImages(view.term);
       // Install before replay, once per terminal. The Sixel decoder uses WebAssembly.
       try {
-        view.term.loadAddon(new ImageAddon({ iipSupport: false, storageLimit: 32, pixelLimit: 8388608 }));
+        // attachKittyImages owns PNG transfers. Only Sixel goes through ImageAddon.
+        view.term.loadAddon(
+          new ImageAddon({
+            kittySupport: false,
+            sixelSupport: true,
+            iipSupport: false,
+            storageLimit: 32,
+            pixelLimit: 8388608,
+          }),
+        );
       } catch (error) {
         api.logRenderer?.("warn", "Sixel initialization failed", { error: String(error) });
       }
@@ -2040,7 +2081,16 @@ export function createTerminalController({
         pendingReplays.delete(sessionId);
         if (replay) writeReplay(view, (queued || "").slice(0, replay.length), replay);
         const live = (queued || "").slice(replay?.length ?? 0);
-        if (live) writeOutput(view, live);
+        const frames = bufferedFrames.get(sessionId);
+        bufferedFrames.delete(sessionId);
+        if (frames && live) {
+          let offset = 0;
+          for (let frame = frames.first; frame; frame = frame.next) {
+            const { length, seq } = frame;
+            writeLive(view, live.slice(offset, offset + length), seq);
+            offset += length;
+          }
+        } else if (live) writeOutput(view, live);
         buffers.value.delete(sessionId);
         sessionsWithRendererData.add(sessionId);
       } else if (!api.isRemote && api.getTerminalReplay && !sessionsWithRendererData.has(sessionId)) {
@@ -2215,11 +2265,24 @@ export function createTerminalController({
   // an eventual attach flushes only the most recent scrollback (exactly like the
   // capped backend replay). Open/active terminals are untouched.
   const bufferMaxChars = Math.max(0, appConfig.session?.replayMaxChars ?? 0);
-  function appendToSessionBuffer(sessionId: string, chunk: string): void {
+  function appendToSessionBuffer(sessionId: string, chunk: string, seq?: number): void {
     const next = `${buffers.value.get(sessionId) || ""}${chunk}`;
     const trim = bufferMaxChars ? Math.max(0, next.length - bufferMaxChars) : 0;
     const pending = pendingReplays.get(sessionId);
+    let trimLive = Math.max(0, trim - (pending?.length ?? 0));
     if (pending && trim) pending.length = Math.max(0, pending.length - trim);
+    if (chunk) {
+      const frames = bufferedFrames.get(sessionId) ?? new LiveFrames();
+      frames.push(chunk.length, seq);
+      while (trimLive && frames.first) {
+        const first = frames.first;
+        const removed = Math.min(first.length, trimLive);
+        first.length -= removed;
+        trimLive -= removed;
+        if (!first.length) frames.advance();
+      }
+      bufferedFrames.set(sessionId, frames);
+    }
     buffers.value.set(sessionId, next.slice(trim));
   }
 
@@ -2239,6 +2302,16 @@ export function createTerminalController({
     const encoded = view.kitty?.encode(data) ?? data;
     if (onParsed) view.term.write(encoded, onParsed);
     else view.term.write(encoded);
+  }
+
+  function writeLive(view: TerminalView, data: string, seq?: number): void {
+    let queue = parsingFrames.get(view.term);
+    if (!queue) {
+      queue = new LiveFrames();
+      parsingFrames.set(view.term, queue);
+    }
+    queue.push(data.length, seq);
+    writeOutput(view, data, queue.advance);
   }
 
   function handleTerminalData({ sessionId, data, seq }: { sessionId: string; data: string; seq?: number }): void {
@@ -2262,10 +2335,10 @@ export function createTerminalController({
     }
     const view = views.value.get(sessionId);
     if (!view || !view.opened) {
-      appendToSessionBuffer(sessionId, data);
+      appendToSessionBuffer(sessionId, data, seq);
       return;
     }
-    writeOutput(view, data);
+    writeLive(view, data, seq);
   }
 
   function handleTerminalReplay({
@@ -2287,6 +2360,7 @@ export function createTerminalController({
     if (payload) outputSessions.add(sessionId);
     else outputSessions.delete(sessionId);
     const view = views.value.get(sessionId);
+    bufferedFrames.delete(sessionId);
     const replay = { length: payload.length, onParsed };
     if (view?.opened) {
       view.kitty?.reset();

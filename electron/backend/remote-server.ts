@@ -44,6 +44,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { isIP } from "node:net";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { WebSocketServer } from "ws";
+import { isTerminalReply } from "../shared/terminal-input.js";
 import * as fm from "./file-manager.js";
 import * as attachments from "./attachments.js";
 import * as attachmentTransfer from "./attachment-transfer.js";
@@ -720,12 +721,15 @@ interface Runtime {
       state?: string;
     } | null;
   };
+  dropViewerVisibility?(viewerKey: string): void;
+  registerTerminalReplySource?(viewer: string, receives: (sessionId: string, seq?: number) => boolean): () => void;
   writeToSession(
     sessionId: string,
     data: string,
     viewerId?: string,
     originWorkspaceId?: string,
     pointerArrival?: string,
+    reply?: { source: string; seq?: number; replayThrough?: number },
   ): unknown;
   submitToSession(sessionId: string, text: string, viewerId?: string, originWorkspaceId?: string): unknown;
   resizeSession(sessionId: string, size: import("../shared/ipc-bridge.js").TerminalSize, viewerId?: string): void;
@@ -6038,12 +6042,13 @@ export async function startRemoteServer({
   //  - mode: "legacy" until the client sends its first terminal:subscribe, then
   //    "filtered". A legacy socket (e.g. a page loaded before this rollout)
   //    keeps receiving the full terminal broadcast so it never blanks out.
-  //  - sessions: the filtered client's subscribed terminal session ids.
+  //  - sessions: subscribed ids mapped to the last sequence replayed to this
+  //    socket. Older renderers can answer queries found in the history.
   //  - congested: once tripped, every send to this socket is suppressed while
   //    the 1013 close handshake drains (the "whole-socket gate").
   type SocketRouting = {
     mode: "legacy" | "filtered";
-    sessions: Set<string>;
+    sessions: Map<string, number>;
     congested: boolean;
     closeTimer: ReturnType<typeof setTimeout> | null;
     /**
@@ -6148,7 +6153,7 @@ export async function startRemoteServer({
     if (!routing) {
       routing = {
         mode: "legacy",
-        sessions: new Set(),
+        sessions: new Map(),
         congested: false,
         closeTimer: null,
         exemptBytes: 0,
@@ -6512,10 +6517,15 @@ export async function startRemoteServer({
     const replayRequested = new Set(replayRaw);
 
     // --- critical section: no await between snapshot and set-add ---
-    const nextSet = new Set(accepted);
-    for (const id of nextSet) {
-      if (routing.sessions.has(id) && !replayRequested.has(id)) continue; // already subscribed — don't re-replay
+    const nextSessions: SocketRouting["sessions"] = new Map();
+    for (const id of accepted) {
+      const current = routing.sessions.get(id);
+      if (current !== undefined && !replayRequested.has(id)) {
+        nextSessions.set(id, current);
+        continue;
+      }
       const snapshot = runtime.getTerminalReplaySnapshot(id);
+      nextSessions.set(id, snapshot.throughSeq);
       checkedSend(
         socket,
         JSON.stringify({
@@ -6527,7 +6537,7 @@ export async function startRemoteServer({
         { exempt: true },
       );
     }
-    routing.sessions = nextSet;
+    routing.sessions = nextSessions;
   }
 
   /**
@@ -6953,14 +6963,26 @@ export async function startRemoteServer({
       sockets.add(ws);
       // Start in legacy mode: the socket receives the full terminal broadcast
       // until it sends its first terminal:subscribe (see handleTerminalSubscribe).
-      routingFor(ws);
+      // Use the physical socket for replies only. Authorization, visibility
+      // and user actions continue to use the logical session identity.
+      const replyRouting = routingFor(ws);
+      const replySource = `remote-ws:${replyRouting.interestOwnerPrefix}`;
+      const receivesTerminal = (id: string, seq?: number) => {
+        if (replyRouting.mode === "legacy") return true;
+        const replayThrough = replyRouting.sessions.get(id);
+        return replayThrough !== undefined && (seq === undefined || seq > replayThrough);
+      };
       // Record the state-protocol the client advertised (?sp=2). Absent → 1
       // (legacy tab): it keeps receiving the full composed payload and never
       // gets slimmed, so an old open page never silently consumes the v2 shape.
       // A mobile session is always v2 with the full capability set — see the HTTP
       // equivalent (apiIsMobile) for why a client-chosen protocol 1 must not apply.
       const wsSessionId = sessionIdForRequest(request.url || "/", request.headers);
-      if (wsSessionId) socketIdentitySession.set(ws, wsSessionId);
+      if (wsSessionId) {
+        socketIdentitySession.set(ws, wsSessionId);
+        const unregister = runtime.registerTerminalReplySource?.(remoteViewerId(wsSessionId), receivesTerminal);
+        if (unregister) ws.once("close", unregister);
+      }
       const wsIsMobile = Boolean(wsSessionId && activeSessions.get(wsSessionId)?.deviceId);
       const wsForcesCore = wsIsMobile || isPeerOrigin;
       const wsAdvertisedProtocol = wsForcesCore
@@ -7067,6 +7089,8 @@ export async function startRemoteServer({
                 sessionRef: remoteSessionRef(wsSessionId),
               });
             } else if (parsed.success) {
+              const reply = isTerminalReply(parsed.data.data);
+              if (reply && !receivesTerminal(parsed.data.sessionId)) return;
               log.debug("WebSocket terminal input", {
                 sessionRef: remoteSessionRef(wsSessionId),
                 terminalSessionId: parsed.data.sessionId,
@@ -7085,6 +7109,13 @@ export async function startRemoteServer({
                   viewerId,
                   parsed.data.originWorkspaceId,
                   parsed.data.pointerArrival,
+                  reply
+                    ? {
+                        source: replySource,
+                        seq: parsed.data.replyToSeq,
+                        replayThrough: replyRouting.sessions.get(parsed.data.sessionId),
+                      }
+                    : undefined,
                 );
             } else {
               log.warn("WebSocket terminal input rejected: invalid payload", {
@@ -7286,8 +7317,7 @@ export async function startRemoteServer({
             cancelFileSearch("remote:" + remoteViewerId(wsSessionId));
             runtime.clearGitInterestOwners?.(`remote:${wsSessionId}:`);
             void runtime.reviewAgentPreparationStopOwner?.(remoteViewerId(wsSessionId));
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (runtime as any).dropViewerVisibility?.(remoteViewerId(wsSessionId));
+            runtime.dropViewerVisibility?.(remoteViewerId(wsSessionId));
           }
         }
         const meta = {

@@ -71,6 +71,7 @@ import { userFacingMessage } from "../../../lib/error-message.js";
 import { readTerminalFontSize, writeTerminalFontSize } from "../../../lib/terminal-font-size.js";
 import { downloadTextFile } from "../../../app/helpers.js";
 import { isLightAppTheme, onAppThemeChange } from "../../../app/app-theme.js";
+import { terminalVtExtensions } from "../../../app/terminal-options.js";
 import { LIGHT_TERMINAL_THEME, terminalMinimumContrastRatio } from "../../../app/terminal-light-theme.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -699,6 +700,7 @@ function onTermWheel(e: WheelEvent): void {
 
 onMounted(() => {
   term = new Terminal({
+    vtExtensions: terminalVtExtensions,
     theme: resolveLogTheme(),
     minimumContrastRatio: terminalMinimumContrastRatio(),
     scrollback: SCROLLBACK,

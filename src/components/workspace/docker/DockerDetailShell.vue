@@ -26,6 +26,7 @@ import { useNotificationStore } from "../../../stores/notifications.js";
 import { PATHS_MIME } from "../../../lib/terminal-path-drop.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { isLightAppTheme, onAppThemeChange } from "../../../app/app-theme.js";
+import { terminalVtExtensions } from "../../../app/terminal-options.js";
 import { LIGHT_TERMINAL_THEME, terminalMinimumContrastRatio } from "../../../app/terminal-light-theme.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -181,6 +182,7 @@ function restart(): void {
 
 onMounted(() => {
   term = new Terminal({
+    vtExtensions: terminalVtExtensions,
     theme: resolveShellTheme(),
     minimumContrastRatio: terminalMinimumContrastRatio(),
     scrollback: 5000,

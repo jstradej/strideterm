@@ -1454,11 +1454,12 @@ describe("FileCommander", () => {
       await press(w, "End");
       await w.get('button[aria-label="Compare with worktree"]').trigger("click");
       expect(dialog.element.open).toBe(true);
-      expect(dialog.findAll("option").map((option) => option.text())).toEqual([
-        "Choose a worktree",
-        `topic (${sibling})`,
-      ]);
-      await dialog.get("select").setValue(sibling);
+      const trigger = dialog.get('button[aria-label="Worktree"]');
+      expect(trigger.text()).toBe("Choose a worktree");
+      await trigger.trigger("click");
+      const option = dialog.get('[role="option"]');
+      expect(option.text()).toBe(`topic (${sibling})`);
+      await option.trigger("mousedown");
       await dialog.get("form").trigger("submit");
       await flushPromises();
       expect(dialog.element.open).toBe(false);

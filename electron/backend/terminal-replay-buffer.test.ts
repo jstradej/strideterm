@@ -2,6 +2,41 @@ import { describe, test, expect } from "vitest";
 import { TerminalReplayStore } from "./terminal-replay-buffer.js";
 
 describe("TerminalReplayStore", () => {
+  test.each([0, 4, 1024])("tracks possible queries independently of retained history (%i bytes)", (limit) => {
+    const store = new TerminalReplayStore(limit);
+    store.append("s", "hello\r\n");
+    expect(store.lastQuerySeq("s")).toBe(0);
+    store.append("s", "\x1b[6");
+    const end = store.append("s", "n");
+    store.append("s", "plain text after query");
+    store.append("s", "\x1b[32mgreen\x1b[0m\r\n\x1b[3;4H");
+    expect(store.lastQuerySeq("s")).toBe(end);
+    const c1 = store.append("s", "\x9b5n");
+    expect(store.lastQuerySeq("s")).toBe(c1);
+    store.clear("s");
+    expect(store.lastQuerySeq("s")).toBe(0);
+    expect(store.append("s", "text")).toBe(c1 + 1);
+    expect(store.lastQuerySeq("s")).toBe(0);
+  });
+
+  test.each([
+    "\x1b[c",
+    "\x1b[?25$p",
+    "\x1b[>q",
+    "\x1b[18t",
+    "\x1b[?u",
+    "\x1b[?2;1S",
+    "\x1b]11;?\x07",
+    "\x1bP$qm\x1b\\",
+    "\x1b_Gi=1,a=q;AA==\x1b\\",
+  ])("keeps the last possible query across formatting for %j", (query) => {
+    const store = new TerminalReplayStore(0);
+    store.append("s", query.slice(0, -1));
+    const seq = store.append("s", query.slice(-1));
+    store.append("s", "\x1b[2J\x1b[0m");
+    expect(store.lastQuerySeq("s")).toBe(seq);
+  });
+
   test("sequence numbers increase independently per session", () => {
     const store = new TerminalReplayStore(1024);
     expect(store.append("ws:a", "x")).toBe(1);

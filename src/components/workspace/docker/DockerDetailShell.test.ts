@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { stubXtermCanvas } from "../../../../test/helpers/xterm-canvas.js";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 
@@ -51,6 +52,7 @@ vi.mock("../../../stores/notifications.js", () => ({
 import DockerDetailShell from "./DockerDetailShell.vue";
 
 describe("DockerDetailShell — visual + transport integration with a mocked Transport", () => {
+  beforeEach(stubXtermCanvas);
   beforeEach(() => {
     setActivePinia(createPinia());
     dataHandler = null;

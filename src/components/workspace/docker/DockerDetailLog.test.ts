@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { stubXtermCanvas } from "../../../../test/helpers/xterm-canvas.js";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import DockerDetailLog from "./DockerDetailLog.vue";
@@ -56,6 +57,7 @@ function mountLog(propsOverrides: Partial<Record<string, unknown>> = {}) {
   return { wrapper, api };
 }
 
+beforeEach(stubXtermCanvas);
 beforeEach(() => {
   setActivePinia(createPinia());
 });

@@ -26,12 +26,17 @@
       <label>Color <input v-model="color" title="Choose the color for new annotations" type="color" /></label>
       <label>
         Size
-        <select v-model.number="size" title="Set stroke width or text size for the next annotation">
-          <option :value="2">Small</option>
-          <option :value="4">Medium</option>
-          <option :value="8">Large</option>
-          <option :value="14">Extra large</option>
-        </select>
+        <CustomSelect
+          v-model="size"
+          aria-label="Size"
+          title="Set stroke width or text size for the next annotation"
+          :options="[
+            { value: 2, label: 'Small' },
+            { value: 4, label: 'Medium' },
+            { value: 8, label: 'Large' },
+            { value: 14, label: 'Extra large' },
+          ]"
+        />
       </label>
       <button
         type="button"
@@ -61,14 +66,16 @@
       </label>
       <label>
         Zoom
-        <select
+        <CustomSelect
           v-model="zoom"
+          aria-label="Zoom"
+          :options="[
+            { value: 'fit', label: 'Fit' },
+            { value: 'actual', label: '100%' },
+          ]"
           title="Fit the image in the window or view it at its original size"
           :disabled="status !== 'ready'"
-        >
-          <option value="fit">Fit</option>
-          <option value="actual">100%</option>
-        </select>
+        />
       </label>
     </div>
 
@@ -121,6 +128,7 @@
 </template>
 
 <script setup lang="ts">
+import CustomSelect from "../../common/CustomSelect.vue";
 import { fileShortcut } from "./file-shortcuts.js";
 import { ArrowUpRight, Circle, ClipboardCopy, Highlighter, Minus, Pencil, Save, Square, Type } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, shallowRef, watch, watchEffect } from "vue";
@@ -464,8 +472,7 @@ defineExpose({ requestSave, markSaved });
 }
 
 button,
-input,
-select {
+input {
   box-sizing: border-box;
   min-height: 24px;
   border: 1px solid var(--border);

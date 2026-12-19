@@ -372,9 +372,12 @@ test("Commander layout browses two panels, previews a file and fits every size a
     await row(left, "package.json").dragTo(row(right, "[images]"));
     const conflicts = page.getByRole("dialog", { name: "Existing files" });
     await expect(conflicts).toContainText("docs/images");
-    await conflicts.getByRole("combobox").selectOption("skip");
+    const action = conflicts.getByRole("button", { name: "Action for package.json" });
+    await action.click();
+    await conflicts.getByRole("option", { name: "Skip" }).click();
     await expect(conflicts.getByRole("button", { name: "Copy 0" })).toBeDisabled();
-    await conflicts.getByRole("combobox").selectOption("keep");
+    await action.click();
+    await conflicts.getByRole("option", { name: "Keep both" }).click();
     await conflicts.getByRole("button", { name: "Copy 1" }).click();
     await expect.poll(() => copyBody).toMatchObject({ fromPath: "package.json", toPath: "docs/images/package.json" });
     await expect(page.locator(".fc-progress")).toContainText("Done");

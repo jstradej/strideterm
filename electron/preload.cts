@@ -666,8 +666,8 @@ contextBridge.exposeInMainWorld("strideterm", {
   browseFile: (options) => ipcRenderer.invoke("dialog:browse-file", options),
   saveFile: (options) => ipcRenderer.invoke("dialog:save-file", options),
   resizeTerminal: (sessionId, size) => ipcRenderer.send("terminal:resize", sessionId, size),
-  writeTerminal: (sessionId, data, originWorkspaceId, pointerArrival) =>
-    ipcRenderer.send("terminal:input", sessionId, data, originWorkspaceId, pointerArrival),
+  writeTerminal: (sessionId, data, originWorkspaceId, pointerArrival, replyToSeq) =>
+    ipcRenderer.send("terminal:input", sessionId, data, originWorkspaceId, pointerArrival, replyToSeq),
   submitTerminal: (sessionId, text, originWorkspaceId) =>
     ipcRenderer.send("terminal:submit", sessionId, text, originWorkspaceId),
   readAgentUsage: (sessionId, forceRefresh) => ipcRenderer.invoke("agent-usage:read", sessionId, forceRefresh),

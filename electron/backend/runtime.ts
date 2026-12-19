@@ -2294,16 +2294,81 @@ export async function createRuntime({
   // set this PTY's dimensions, then a focused one. A restarted PTY gets a new
   // session object, and disconnected viewers no longer own a visible pane.
   const lastResizeViewer = new WeakMap<object, string>();
-  function terminalReplyViewer(sessionId: string): string | undefined {
+  // Visibility belongs to a viewer, but two sockets can share that viewer
+  // during reconnect. Once a connection answers a live frame, only that
+  // connection may send the rest of its replies, even if visibility changes.
+  type ReplyOwner = { viewer: string; source?: string };
+  type ReplyFrames = { first: number; latest: number; owners: Map<number, ReplyOwner> };
+  const maxReplyFrames = 128;
+  const replyFrames = new WeakMap<object, ReplyFrames>();
+  // HTTP attention updates may lag WS subscriptions. A viewer can answer
+  // while any of its sockets is still receiving this session's output.
+  type ReceivesTerminal = (sessionId: string, seq?: number) => boolean;
+  const replySubscriptions = new Map<string, Set<ReceivesTerminal>>();
+  function registerTerminalReplySource(viewer: string, receives: ReceivesTerminal): () => void {
+    const sources = replySubscriptions.get(viewer) ?? new Set<ReceivesTerminal>();
+    sources.add(receives);
+    replySubscriptions.set(viewer, sources);
+    return () => {
+      sources.delete(receives);
+      if (!sources.size) replySubscriptions.delete(viewer);
+    };
+  }
+  function receivesTerminal(viewer: string, sessionId: string, seq?: number): boolean {
+    const sources = replySubscriptions.get(viewer);
+    if (!sources) return !parseRemoteViewerId(viewer);
+    for (const receives of sources) if (receives(sessionId, seq)) return true;
+    return false;
+  }
+  function preferredReplyViewer(sessionId: string, seq?: number): string | undefined {
     const session = sessions.sessions.get(sessionId);
     const sizedBy = session && lastResizeViewer.get(session);
-    if (sizedBy && attentionContext.visibleByViewer.get(sizedBy)?.has(sessionId)) return sizedBy;
+    if (
+      sizedBy &&
+      attentionContext.visibleByViewer.get(sizedBy)?.has(sessionId) &&
+      receivesTerminal(sizedBy, sessionId, seq)
+    )
+      return sizedBy;
     for (const viewers of [attentionContext.focusedByViewer, attentionContext.visibleByViewer]) {
       for (const [viewer, ids] of viewers) {
-        if (viewer !== "__default__" && ids.has(sessionId)) return viewer;
+        if (viewer !== "__default__" && ids.has(sessionId) && receivesTerminal(viewer, sessionId, seq)) return viewer;
       }
     }
     return undefined;
+  }
+
+  type TerminalReply = { source: string; seq?: number; replayThrough?: number };
+  function acceptTerminalReply(sessionId: string, viewer: string, reply?: TerminalReply): boolean {
+    const session = sessions.sessions.get(sessionId);
+    const frames = session && replyFrames.get(session);
+    if (!frames) {
+      const preferred = preferredReplyViewer(sessionId);
+      return reply?.seq === undefined && reply?.replayThrough === undefined && (!preferred || preferred === viewer);
+    }
+    // Older clients omit the parser sequence. Plain text cannot trigger
+    // replies, so use the last possible query even after more text or styling.
+    const seq = reply?.seq ?? terminalReplay.lastQuerySeq(sessionId);
+    if (reply?.replayThrough !== undefined && seq <= reply.replayThrough) return false;
+    if (!Number.isSafeInteger(seq) || seq < frames.first || seq > frames.latest) return false;
+    let owner = frames.owners.get(seq);
+    if (!owner) {
+      // Retain only frames that elicited replies. Retired sequences cannot
+      // become eligible again when a slow client finally catches up.
+      if (frames.owners.size >= maxReplyFrames) {
+        const oldest = Math.min(...frames.owners.keys());
+        if (seq < oldest) return false;
+        frames.owners.delete(oldest);
+        frames.first = oldest + 1;
+      }
+      // Pin the preferred viewer even if a different viewer answered first.
+      // Otherwise a focus change between replies could reject both of them.
+      owner = { viewer: preferredReplyViewer(sessionId, seq) ?? viewer };
+      frames.owners.set(seq, owner);
+    }
+    if (owner.viewer !== viewer) return false;
+    const source = reply?.source ?? viewer;
+    owner.source ??= source;
+    return owner.source === source;
   }
   /** Record a chunk and return the sequence number assigned to it. */
   function appendTerminalReplay(sessionId: string, data: string): number {
@@ -7749,6 +7814,12 @@ export async function createRuntime({
     // Preserve the live bytes and replay exactly. Consume status frames only
     // in the detector path, before BEL, idle, quota and automation tracking.
     payload.seq = appendTerminalReplay(String(payload.sessionId || ""), original);
+    const emittingSession = sessions.sessions.get(payload.sessionId);
+    if (emittingSession) {
+      const frames = replyFrames.get(emittingSession);
+      if (frames) frames.latest = payload.seq;
+      else replyFrames.set(emittingSession, { first: payload.seq, latest: payload.seq, owners: new Map() });
+    }
     let rawText = original;
     if (
       descriptor &&
@@ -18119,8 +18190,15 @@ export async function createRuntime({
       const session = sessions.sessions.get(sessionId);
       if (session && viewerId) lastResizeViewer.set(session, viewerId);
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    writeToSession(sessionId: any, data: any, viewerId?: string, originWorkspaceId?: string, pointerArrival?: string) {
+    registerTerminalReplySource,
+    writeToSession(
+      sessionId: string,
+      data: string,
+      viewerId?: string,
+      originWorkspaceId?: string,
+      pointerArrival?: string,
+      reply?: TerminalReply,
+    ) {
       const id = String(sessionId);
       const input = String(data);
       if (typeof pointerArrival === "string") {
@@ -18131,8 +18209,8 @@ export async function createRuntime({
       // no "user interacted" — merely connecting a viewer produces one.
       if (consumeFocusReport(id, input, viewerId)) return { ok: true };
       if (isTerminalReply(input)) {
-        const owner = terminalReplyViewer(id);
-        if (viewerId && owner && viewerId !== owner) return { ok: true };
+        const sender = viewerId || "__default__";
+        if (!acceptTerminalReply(id, sender, reply)) return { ok: true };
       } else {
         prepareTerminalInput(id, input, viewerId, originWorkspaceId);
       }

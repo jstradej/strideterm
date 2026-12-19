@@ -1616,7 +1616,7 @@ describe("terminal pane reattach", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const view = (views.value as any).get(sessionId)!;
       expect(view.term.write).toHaveBeenCalledTimes(1);
-      expect(view.term.write).toHaveBeenCalledWith("live\r\n");
+      expect(view.term.write).toHaveBeenCalledWith("live\r\n", expect.any(Function));
     } finally {
       resizeObserver.restore();
     }
@@ -1655,7 +1655,7 @@ describe("terminal pane reattach", () => {
       expect(view.term.write).toHaveBeenCalledWith("REPLAY", expect.any(Function));
 
       controller.handleTerminalData({ sessionId, data: "LIVE", seq: 6 });
-      expect(view.term.write).toHaveBeenCalledWith("LIVE");
+      expect(view.term.write).toHaveBeenCalledWith("LIVE", expect.any(Function));
     } finally {
       resizeObserver.restore();
     }
@@ -1675,8 +1675,16 @@ describe("terminal pane reattach", () => {
     expect(old).not.toHaveBeenCalled();
     emit("\x1b[?2;0;640;480S");
     emit("\x1b[24;80R");
+    emit("\x1bP>|XTerm(390)\x1b\\");
+    emit("\x1b[?997;1n");
+    emit("\x1b[?0u");
+    emit("\x1b_Gi=42;OK\x1b\\");
     emit("\x1b[A");
-    expect(api.writeTerminal.mock.calls).toEqual([[sessionId, "\x1b[A"]]);
+    emit("\x1b[24;80Rř");
+    expect(api.writeTerminal.mock.calls).toEqual([
+      [sessionId, "\x1b[A"],
+      [sessionId, "\x1b[24;80Rř"],
+    ]);
     term.write.mock.calls[1][1]();
     expect(latest).toHaveBeenCalledOnce();
     emit("\x1b[24;80R");
@@ -1691,14 +1699,42 @@ describe("terminal pane reattach", () => {
     controller.handleTerminalData({ sessionId, data: "LIVE", seq: 4 });
     controller.attachTerminalPane(sessionId, document.createElement("div"));
     const term = views.value.get(sessionId).term;
-    expect(term.write.mock.calls).toEqual([["TORY", expect.any(Function)], ["LIVE"]]);
+    expect(term.write.mock.calls).toEqual([
+      ["TORY", expect.any(Function)],
+      ["LIVE", expect.any(Function)],
+    ]);
     const emit = term.onData.mock.calls[0][0];
     emit("\x1b[?1;0;256S");
     expect(api.writeTerminal).not.toHaveBeenCalled();
     term.write.mock.calls[0][1]();
     expect(onParsed).toHaveBeenCalledOnce();
     emit("\x1b[?1;0;256S");
-    expect(api.writeTerminal).toHaveBeenCalledOnce();
+    expect(api.writeTerminal.mock.calls).toEqual([[sessionId, "\x1b[?1;0;256S", 4]]);
+  });
+
+  test("replies follow the parsing frame across trimming and queued writes, without tagging keys", () => {
+    const { controller, views, api } = buildAttachController({}, { session: { replayMaxChars: 8 } });
+    const sessionId = "ws:shell";
+    controller.handleTerminalData({ sessionId, data: "discard", seq: 1 });
+    controller.handleTerminalData({ sessionId, data: "x\x1b[6n", seq: 2 });
+    controller.handleTerminalData({ sessionId, data: "\x1b[6n", seq: 3 });
+    controller.attachTerminalPane(sessionId, document.createElement("div"));
+    const term = views.value.get(sessionId).term;
+    controller.handleTerminalData({ sessionId, data: "\x1b[6n", seq: 4 });
+    const emit = term.onData.mock.calls[0][0];
+    const report = "\x1b[1;1R";
+    for (const index of [0, 1, 2]) {
+      expect(term.write.mock.calls[index][0]).toBe("\x1b[6n");
+      emit(report);
+      if (index === 0) emit("ř");
+      term.write.mock.calls[index][1]();
+    }
+    expect(api.writeTerminal.mock.calls).toEqual([
+      [sessionId, report, 2],
+      [sessionId, "ř"],
+      [sessionId, report, 3],
+      [sessionId, report, 4],
+    ]);
   });
 
   test("remote: readiness callback runs only after xterm parses the current replay", () => {
@@ -1760,7 +1796,7 @@ describe("terminal pane reattach", () => {
       controller.handleTerminalData({ sessionId, data: "dup", seq: 5 }); // <= throughSeq → dropped
       controller.handleTerminalData({ sessionId, data: "fresh", seq: 6 }); // > throughSeq → written
       expect(view.term.write).toHaveBeenCalledTimes(1);
-      expect(view.term.write).toHaveBeenCalledWith("fresh");
+      expect(view.term.write).toHaveBeenCalledWith("fresh", expect.any(Function));
     } finally {
       resizeObserver.restore();
     }
@@ -2727,7 +2763,7 @@ describe("visual profile switch — handleTerminalData and pruneTerminalViews", 
     // Data arrives while hidden — must write directly to term (view.opened is true).
     controller.handleTerminalData({ sessionId, data: "background output" });
 
-    expect(writeSpy).toHaveBeenCalledWith("background output");
+    expect(writeSpy).toHaveBeenCalledWith("background output", expect.any(Function));
   });
 
   test("unopened view buffers terminal:data and flushes it on attachTerminalPane", () => {
@@ -2746,7 +2782,7 @@ describe("visual profile switch — handleTerminalData and pruneTerminalViews", 
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const view = (views.value as any).get(sessionId);
-    expect(view.term.write).toHaveBeenCalledWith("queued data");
+    expect(view.term.write).toHaveBeenCalledWith("queued data", expect.any(Function));
     // Buffer cleared after flush.
     expect(buffers.value.get(sessionId)).toBeUndefined();
   });
@@ -2780,7 +2816,7 @@ describe("visual profile switch — handleTerminalData and pruneTerminalViews", 
     controller.attachTerminalPane(sessionId, paneBody);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const view = (views.value as any).get(sessionId);
-    expect(view.term.write).toHaveBeenCalledWith("X".repeat(cap));
+    expect(view.term.write).toHaveBeenCalledWith("X".repeat(cap), expect.any(Function));
     expect(buffers.value.get(sessionId)).toBeUndefined();
   });
 

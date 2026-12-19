@@ -73,6 +73,7 @@ function makeRuntime() {
     },
     listRemoteUrls: () => [`http://lan.example:43123/?token=${MASTER_UNUSED}`],
     on: () => () => undefined,
+    registerTerminalReplySource: () => () => undefined,
     isSshTestSessionId: () => false,
     isPrivateSshOperationSessionId: () => false,
     isReviewAgentPreparationSessionId: () => false,

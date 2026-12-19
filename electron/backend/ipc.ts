@@ -4821,7 +4821,7 @@ export function registerIpc(
     }
   });
 
-  on("terminal:input", (event, sessionId, data, originWorkspaceId, pointerArrival) => {
+  on("terminal:input", (event, sessionId, data, originWorkspaceId, pointerArrival, replyToSeq) => {
     if (typeof sessionId === "string" && typeof data === "string") {
       const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
       const reviewOwner = isReviewAgentSetupSession(sessionId)
@@ -4844,7 +4844,12 @@ export function registerIpc(
       // Present when `data` is a click synthesised from a tap: the pointer
       // motion to deliver first (see wsTerminalInputSchema.pointerArrival).
       const arrival = typeof pointerArrival === "string" && pointerArrival.length <= 256 ? pointerArrival : undefined;
-      runtime.writeToSession(sessionId, data, windowId || undefined, origin, arrival);
+      if (typeof replyToSeq === "number") {
+        runtime.writeToSession(sessionId, data, windowId || undefined, origin, arrival, {
+          source: `ipc:${event.sender.id}`,
+          seq: replyToSeq,
+        });
+      } else runtime.writeToSession(sessionId, data, windowId || undefined, origin, arrival);
     }
   });
 

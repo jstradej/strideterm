@@ -16,8 +16,9 @@
       </span>
       <span class="disclosure-chevron disclosure-chevron--down custom-select__arrow" aria-hidden="true" />
     </button>
-    <Teleport to="body">
-      <div v-if="open" ref="listRef" class="custom-select__list" :style="listStyle" @keydown="onListKeydown">
+    <!-- A modal dialog makes elements outside it inert, including popups in body. -->
+    <Teleport v-if="open" :to="rootRef?.closest('dialog') ?? 'body'">
+      <div ref="listRef" class="custom-select__list" :style="listStyle" @keydown="onListKeydown">
         <input
           v-if="searchable"
           ref="searchRef"

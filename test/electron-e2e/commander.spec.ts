@@ -164,6 +164,9 @@ test("Commander menu, F7, file uploads in both layouts and a separate window", a
       await (await chooser).setFiles({ name: picked, mimeType: "text/plain", buffer: Buffer.from("picked") });
       await expect(page.locator(selector).first()).toContainText(picked);
       await expect.poll(() => readFile(path.join(folder, picked), "utf8")).toBe("picked");
+      // The listing can show the file while refresh() is still finishing.
+      // During that window the browser pane rejects another drop as busy.
+      await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeEnabled();
       const dropped = layout + "-dropped.txt";
       await page
         .locator(selector)

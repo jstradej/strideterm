@@ -61,6 +61,8 @@ interface SessionReplay {
   bytes: number;
   /** Last assigned sequence number. */
   seq: number;
+  /** Latest output that could elicit an emulator reply, including a split escape sequence. */
+  lastQuerySeq: number;
   /** Parser and terminal modes immediately before the oldest retained chunk. */
   boundary: ReplayBoundaryState;
   /** Parser and terminal modes at the end of all output, independent of replay eviction. */
@@ -171,7 +173,11 @@ function applyCsi(state: ReplayBoundaryState, sequence: string): void {
   }
 }
 
-function feedControlState(state: ReplayBoundaryState, data: string): void {
+// Only used to infer a frame for older clients that omit replyToSeq. Track
+// the completion of a possible query, even if its introducer was in another
+// chunk. Formatting and cursor movement must not replace an earlier query.
+function feedControlState(state: ReplayBoundaryState, data: string): boolean {
+  let mayQuery = false;
   for (let i = 0; i < data.length; i++) {
     const code = data.charCodeAt(i);
     const ch = data[i];
@@ -186,6 +192,8 @@ function feedControlState(state: ReplayBoundaryState, data: string): void {
       continue;
     }
     if (code === 0x1b) {
+      // ESC ends OSC/DCS/APC in xterm before the rest of ST is parsed.
+      if (state.parser === "osc" || state.parser === "string") mayQuery = true;
       state.parser = "escape";
       state.csi = "";
       state.csiOverflow = false;
@@ -194,6 +202,7 @@ function feedControlState(state: ReplayBoundaryState, data: string): void {
       continue;
     }
     if (code >= 0x80 && code <= 0x9f) {
+      if (code === 0x9c) mayQuery = true;
       state.csi = "";
       state.csiOverflow = false;
       state.escape = "";
@@ -236,6 +245,7 @@ function feedControlState(state: ReplayBoundaryState, data: string): void {
           }
         }
       } else if (code >= 0x30 && code <= 0x7e) {
+        if (ch === "\\" || ch === "Z") mayQuery = true; // ST or DECID
         if (!state.escapeOverflow) {
           const sequence = state.escape + ch;
           if (sequence === "\u001bc") resetModesAfterRis(state);
@@ -255,6 +265,9 @@ function feedControlState(state: ReplayBoundaryState, data: string): void {
 
     if (state.parser === "csi") {
       if (code >= 0x40 && code <= 0x7e) {
+        // DA, DSR, DECRQM, XTVERSION, window reports, Kitty keyboard
+        // and XTSMGRAPHICS. Match final bytes even for private variants.
+        if ("cnpqtuS".includes(ch)) mayQuery = true;
         if (!state.csiOverflow) applyCsi(state, state.csi + ch);
         state.parser = "ground";
         state.csi = "";
@@ -281,11 +294,13 @@ function feedControlState(state: ReplayBoundaryState, data: string): void {
 
     if (state.parser === "osc" || state.parser === "string") {
       if (state.parser === "osc" && code === 0x07) {
+        mayQuery = true;
         state.parser = "ground";
       }
       continue;
     }
   }
+  return mayQuery;
 }
 
 function modePreamble(modes: TerminalModeState): string {
@@ -349,13 +364,14 @@ export class TerminalReplayStore {
         head: 0,
         bytes: 0,
         seq: 0,
+        lastQuerySeq: 0,
         boundary: defaultBoundaryState(),
         current: defaultBoundaryState(),
       };
       this.sessions.set(sessionId, entry);
     }
     const seq = ++entry.seq;
-    if (data) feedControlState(entry.current, data);
+    if (data && feedControlState(entry.current, data)) entry.lastQuerySeq = seq;
     if (!this.maxBytes || !data) return seq;
     const bytes = Buffer.byteLength(data, "utf8");
     entry.chunks.push({ seq, data, bytes });
@@ -408,6 +424,10 @@ export class TerminalReplayStore {
     return this.sessions.get(sessionId)?.current.modes.sendFocus === true;
   }
 
+  lastQuerySeq(sessionId: string): number {
+    return this.sessions.get(sessionId)?.lastQuerySeq ?? 0;
+  }
+
   /**
    * Clear stored output but KEEP the sequence counter. Used on an intentional
    * restart: the next process generation continues the counter, so a client
@@ -420,6 +440,7 @@ export class TerminalReplayStore {
       entry.chunks = [];
       entry.head = 0;
       entry.bytes = 0;
+      entry.lastQuerySeq = 0;
       entry.boundary = defaultBoundaryState();
       entry.current = defaultBoundaryState();
     }
