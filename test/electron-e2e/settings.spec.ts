@@ -73,10 +73,15 @@ test.describe("Desktop settings", () => {
         await expect(section).toHaveCSS("font-weight", "600");
       }
     };
+    const expandedSections: string[] = [];
     for (const name of sections) {
       await openSection(page, name);
       const children = branches[name];
-      await expect(nav.getByRole("group")).toHaveCount(children ? 1 : 0);
+      if (children) expandedSections.push(name);
+      await expect(nav.getByRole("group")).toHaveCount(expandedSections.length);
+      for (const section of expandedSections) {
+        await expect(nav.getByRole("group", { name: section, exact: true })).toBeVisible();
+      }
       if (!children) {
         await checkPage(name, name);
         continue;
