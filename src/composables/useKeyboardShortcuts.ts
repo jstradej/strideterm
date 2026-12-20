@@ -56,7 +56,7 @@ export function useKeyboardShortcuts(
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && target instanceof Element) {
       const key = event.key.toLowerCase();
       if (key === "n" && target.closest("[data-active-files]")) return;
-      if (["r", "pageup", "pagedown", "\\"].includes(key) && target.closest("[data-active-files] .fc")) return;
+      if (["r", "\\"].includes(key) && target.closest("[data-active-files] .fc")) return;
     }
 
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {

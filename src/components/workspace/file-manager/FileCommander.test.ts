@@ -246,14 +246,14 @@ describe("FileCommander", () => {
     await press(w, "ArrowRight", { ctrlKey: true });
     expect(names(w, 1)).toEqual(["[..]", "readme"]);
     expect(cursorName(w)).toBe("[docs]");
-    await press(w, "PageDown", { ctrlKey: true });
+    await press(w, "Enter");
     expect(names(w)).toEqual(["[..]", "readme"]);
     await press(w, "End");
     await press(w, "F6", { shiftKey: true });
     expect(rename).toHaveBeenCalledWith(expect.objectContaining({ relativePath: "docs/readme.md" }));
     await press(w, "F4", { shiftKey: true });
     expect(create).toHaveBeenCalledWith("docs");
-    await press(w, "PageUp", { ctrlKey: true });
+    await press(w, "Backspace");
     expect(cursorName(w)).toBe("[docs]");
     await press(w, "l", { metaKey: true });
     expect(w.get(".fcp__path-input").element).toBe(document.activeElement);

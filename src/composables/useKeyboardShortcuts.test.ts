@@ -44,6 +44,15 @@ function dispatchKeydown(init: KeyboardEventInit): void {
   window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
 }
 
+function mountCommanderTarget() {
+  const files = document.createElement("div");
+  files.dataset.activeFiles = "true";
+  const panel = files.appendChild(document.createElement("div"));
+  panel.className = "fc";
+  document.body.append(files);
+  return { files, panel };
+}
+
 describe("useKeyboardShortcuts — unhandled rejection guard", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -83,15 +92,32 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
     const api = buildApi();
     useAppStore().activeSessionId = "workspace-1:panel-1";
     const wrapper = mountHarness(api);
-    const files = document.createElement("div");
-    files.dataset.activeFiles = "true";
-    const panel = files.appendChild(document.createElement("div"));
-    panel.className = "fc";
-    document.body.append(files);
+    const { files, panel } = mountCommanderTarget();
     try {
       panel.dispatchEvent(new KeyboardEvent("keydown", { key: "r", metaKey: true, bubbles: true }));
       await flushPromises();
       expect(api.restartTerminal).not.toHaveBeenCalled();
+    } finally {
+      files.remove();
+      wrapper.unmount();
+    }
+  });
+
+  test.each([
+    ["PageUp", "files:prev"],
+    ["PageDown", "files:next"],
+  ])("Ctrl+%s switches workspace tabs from Commander", async (key, expected) => {
+    const app = useAppStore();
+    const panels = ["prev", "current", "next"].map((id) => ({ id, title: id, command: "__files__" }));
+    app.payload = { workspace: { workspace: { id: "ws", panels }, sessions: [] } } as AnyApi;
+    app.activeViewId = "files:current";
+    app.activateView = vi.fn();
+    const wrapper = mountHarness(buildApi());
+    const { files, panel } = mountCommanderTarget();
+    try {
+      panel.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true }));
+      await flushPromises();
+      expect(app.activateView).toHaveBeenCalledWith(expected);
     } finally {
       files.remove();
       wrapper.unmount();

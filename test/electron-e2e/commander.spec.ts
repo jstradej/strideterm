@@ -302,7 +302,7 @@ test("macOS Commander navigation, safe Backspace and confirmed transfers", async
     await dialog.getByRole("textbox").fill("destination");
     await press("Enter");
     await row("destination").click();
-    for (const key of ["Backspace", "Meta+ArrowUp", "Control+PageUp"]) {
+    for (const key of ["Backspace", "Meta+ArrowUp"]) {
       await press("Meta+ArrowDown");
       await expect(row("..")).toBeVisible();
       await press(key);

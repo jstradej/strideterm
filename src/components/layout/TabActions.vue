@@ -56,7 +56,7 @@
       :title="commanderTitle"
       @click="$emit('open-commander')"
     >
-      <Columns2 :size="15" aria-hidden="true" />
+      <FolderOpen :size="15" aria-hidden="true" />
     </button>
 
     <button
@@ -106,7 +106,7 @@
 </template>
 
 <script setup lang="ts">
-import { Columns2 } from "@lucide/vue";
+import { FolderOpen } from "@lucide/vue";
 import { fileShortcut } from "../workspace/file-manager/file-shortcuts.js";
 import { computed } from "vue";
 import { useAppStore } from "../../stores/app.js";

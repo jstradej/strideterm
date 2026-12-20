@@ -349,7 +349,7 @@ On macOS, **⌘Y**, **⇧⌘E** and **⇧⌘N** work without the function row fo
 | Keys                                                   | Action                                                                |
 | ------------------------------------------------------ | --------------------------------------------------------------------- |
 | **Enter**, **Backspace**, **Alt+←/→**                  | Open, go up, or move through folder history                           |
-| **Ctrl+L**, **Ctrl+PgUp/PgDn**                         | Edit the path, go up, or enter the folder under the cursor            |
+| **Ctrl+L**                                             | Edit the path                                                         |
 | **Ctrl+←/→**, **Ctrl+U**                               | Open a folder in the opposite panel or swap panels                    |
 | **Shift+↑/↓**, **Shift+Home/End**, **Shift+PgUp/PgDn** | Extend selection                                                      |
 | **Ctrl/Cmd+A**, **Ctrl/Cmd+Shift+A**                   | Select visible entries or clear the selection                         |

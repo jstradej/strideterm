@@ -2000,9 +2000,6 @@ function handleKey(event: KeyboardEvent): boolean {
         else if (panels.value[destination].path !== path) void go(destination, path);
         return true;
       }
-      case "pagedown":
-        if (row?.entry?.kind === "directory") void go(index, row.entry.relativePath);
-        return true;
       case "r":
         refreshRemote();
         void store.refresh();
@@ -2019,9 +2016,6 @@ function handleKey(event: KeyboardEvent): boolean {
         return true;
       case "o":
         return toggleTerminal();
-      case "pageup":
-        goUp(index);
-        return true;
     }
     return false;
   }

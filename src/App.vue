@@ -70,7 +70,7 @@
             title="Open Commander in this workspace"
             @click="launchCommander(false)"
           >
-            <Columns2 :size="15" aria-hidden="true" />
+            <FolderOpen :size="15" aria-hidden="true" />
           </button>
           <button
             ref="settingsTrigger"
@@ -423,7 +423,7 @@
 </template>
 
 <script setup lang="ts">
-import { Columns2, Search } from "@lucide/vue";
+import { FolderOpen, Search } from "@lucide/vue";
 import { isMobileViewport } from "./composables/useIsNarrow.js";
 import {
   computed,
