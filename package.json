@@ -249,7 +249,11 @@
     "fast-uri": "^3.1.5",
     "hono": "4.13.19",
     "ip-address": "^10.4.0",
-    "tar": "^7.5.24",
+    "semver@7": "7.8.6",
+    "tar": "8.1.10",
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
+    },
     "undici@6": "^6.28.0",
     "undici@7": "^7.30.2",
     "@hono/node-server": "^2.0.5",
