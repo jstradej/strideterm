@@ -33,7 +33,6 @@ export type MobileRouteClass = "deny" | "own-check" | "guarded";
 /** Exact routes that are never available. */
 export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/settings/update",
-  "/api/jira/ensure-workspace",
   // Writes the personal identity into the persisted connection; a phone may verify, not change it.
   "/api/jira/own-identity/set",
   "/api/azure/save-connection",
@@ -45,7 +44,6 @@ export const MOBILE_DENIED_ROUTES: ReadonlySet<string> = new Set([
   "/api/gitlab/save-connection",
   "/api/gitlab/delete-connection",
   "/api/gitlab/verify-connection",
-  "/api/gitlab/project-pipelines/job-log",
   "/api/session/activate",
   "/api/session/activate-in-window",
   "/api/file/upload",
@@ -201,6 +199,7 @@ export const MOBILE_PROBE_ROUTES: ReadonlySet<string> = new Set([
 
 /** Routes that need an explicit paired-device grant in addition to profile scoping. */
 export const MOBILE_REQUIRED_CAPABILITIES: Readonly<Record<string, string>> = {
+  "/api/jira/ensure-workspace": "remote.webSession",
   "/api/agent-usage/read": "status.read",
   "/api/task/reject-verdict": "task.control",
   "/api/task/resend-instruction": "task.control",

@@ -6,6 +6,7 @@ import CustomSelect from "../common/CustomSelect.vue";
 
 const rlog = vi.hoisted(() => vi.fn());
 const peer = vi.hoisted(() => ({ value: false }));
+const mobile = vi.hoisted(() => ({ active: false, projectJobLogs: false }));
 vi.mock("../../lib/renderer-log.js", () => ({ rlog }));
 vi.mock("../../window-backend.js", () => ({ isPeerWindow: () => peer.value }));
 const api = vi.hoisted(() => ({
@@ -18,7 +19,14 @@ const api = vi.hoisted(() => ({
   retryGitLabProjectPipeline: vi.fn(),
   cancelGitLabProjectPipeline: vi.fn(),
 }));
-vi.mock("../../stores/app.js", () => ({ useAppStore: () => ({ getApi: () => api, myActiveProfileId: "profile-1" }) }));
+vi.mock("../../stores/app.js", () => ({
+  useAppStore: () => ({
+    getApi: () => api,
+    myActiveProfileId: "profile-1",
+    isMobileSession: () => mobile.active,
+    payload: { meta: { capabilities: { mobileGitLabProjectJobLogs: mobile.projectJobLogs } } },
+  }),
+}));
 
 const connection = { id: "gl-1", label: "GitLab work", hostUrl: "https://gitlab.example/prefix", enabled: true };
 const project = {
@@ -41,6 +49,8 @@ const pipeline = {
 beforeEach(() => {
   setActivePinia(createPinia());
   peer.value = false;
+  mobile.active = false;
+  mobile.projectJobLogs = false;
   for (const mock of Object.values(api)) mock.mockReset();
   api.listGitLabProjectPipelineProjects.mockResolvedValue({ projects: [project], partial: false });
   api.listGitLabProjectPipelines.mockResolvedValue({
@@ -97,6 +107,28 @@ test("browses project pipelines, displays verified links, details and a bounded 
   await flushPromises();
   expect(wrapper.get('[aria-label="GitLab job log"]').text()).toBe("job failed");
   wrapper.unmount();
+});
+
+test.each([false, true])("reads project job logs on mobile when the host supports them (%s)", async (supported) => {
+  mobile.active = true;
+  mobile.projectJobLogs = supported;
+  const wrapper = mount(GitLabProjectPipelinesPane, { props: { connections: [connection] } });
+  try {
+    await selectProject(wrapper);
+    await wrapper.get('button[title="Show jobs for pipeline #50"]').trigger("click");
+    await flushPromises();
+    const readLog = wrapper.find('button[aria-label="Read log for Unit tests"]');
+    expect(readLog.exists()).toBe(supported);
+    if (supported) {
+      await readLog.trigger("click");
+      await flushPromises();
+      expect(wrapper.get('[aria-label="GitLab job log"]').text()).toBe("job failed");
+    } else {
+      expect(api.readGitLabProjectJobLog).not.toHaveBeenCalled();
+    }
+  } finally {
+    wrapper.unmount();
+  }
 });
 
 test("requires explicit confirmation and carries project/ref/SHA identity for writes", async () => {

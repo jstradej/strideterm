@@ -23,6 +23,7 @@ export async function bootstrapMobileSessionFromFragment(): Promise<boolean> {
   const params = new URLSearchParams(hash.slice(1));
   const ticketId = params.get("mobileTicket");
   const secret = params.get("mobileSecret");
+  const preferredPanelId = params.get("preferredPanelId");
   const openAttempt = parseOpenAttempt(params.get("mobileOpenAttempt"));
   if (!ticketId && !secret) return false;
 
@@ -36,9 +37,13 @@ export async function bootstrapMobileSessionFromFragment(): Promise<boolean> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), MOBILE_BOOTSTRAP_TIMEOUT_MS);
   try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (preferredPanelId && preferredPanelId.length <= 200) {
+      headers["X-Strideterm-Preferred-Panel-Id"] = encodeURIComponent(preferredPanelId);
+    }
     const response = await fetch("/api/mobile/session/bootstrap", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       credentials: "same-origin",
       body: JSON.stringify({ ticketId, secret }),
       signal: controller.signal,

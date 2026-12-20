@@ -76,6 +76,12 @@ import type {
 } from "./mobile-pairing.js";
 import { MobileQuotaExceededError } from "./mobile-firebase-transport.js";
 import type { MobileConnectionState, MobileFirebaseTransport } from "./mobile-firebase-transport.js";
+import {
+  MobileContinuity,
+  canShareDesktopActivity,
+  classifyMobileAttention,
+  type DesktopActivityTarget,
+} from "./mobile-continuity.js";
 import type { ExternalNotificationEvent } from "../../shared/types/notifications.js";
 import { mobileErrorCode } from "./mobile-error-codes.js";
 import { MobileFirebaseCallableError } from "./mobile-firebase-rest.js";
@@ -289,6 +295,7 @@ export class MobileManager extends EventEmitter {
   private endRemoteUiStreams: ((deviceId: string, reason?: RelayReason) => void) | undefined;
   private notificationOrigins: MobileNotificationOriginStore | undefined;
   private now: () => number;
+  private continuity: MobileContinuity;
 
   private running = false;
   private sessionKeyCache = new Map<string, Buffer>();
@@ -328,6 +335,13 @@ export class MobileManager extends EventEmitter {
     this.endRemoteUiStreams = deps.endRemoteUiStreams;
     this.notificationOrigins = deps.notificationOrigins;
     this.now = deps.now || (() => Date.now());
+    this.continuity = new MobileContinuity({
+      transport: this.transport,
+      pairId: () => this.ownDeviceId,
+      devices: () => this.deviceStore.listUsableDevices(),
+      sessionKeyFor: (device) => this.sessionKeyFor(device),
+      now: this.now,
+    });
 
     // "Somebody scanned it and I am working on it." The renderer covers the QR with a spinner from
     // here until the SAS arrives (or the claim is rejected), so the gap between the scan and the code
@@ -567,6 +581,7 @@ export class MobileManager extends EventEmitter {
   private async applyLocalRevocation(deviceId: string): Promise<void> {
     await this.deviceStore.revokeDevice(deviceId, this.now());
     this.forgetSessionKeys(deviceId);
+    this.continuity.dropDevice(deviceId);
     for (const [step, run] of [
       ["ticketStore.revokeForDevice", () => this.ticketStore?.revokeForDevice(deviceId)],
       ["revokeRemoteSessions", () => this.revokeRemoteSessions?.(deviceId)],
@@ -618,8 +633,41 @@ export class MobileManager extends EventEmitter {
     }
     this.sessionKeyCache.clear();
     this.syncedAccess.clear();
+    this.continuity.reset();
     this.ownDeviceId = deviceId;
     this.pairAuthorization = "unknown";
+  }
+
+  desktopActivityRecipients(requireAdvertised = false): MobileDeviceRecord[] {
+    if (!this.running || this.connectionState !== "connected" || this.pairAuthorization !== "ok") return [];
+    const liveProfiles = this.getProfileIds?.();
+    return this.deviceStore
+      .listUsableDevices()
+      .filter(
+        (device) =>
+          device.pairId === this.ownDeviceId &&
+          canShareDesktopActivity(device) &&
+          device.profileAllowlist.some((profileId) => !liveProfiles || liveProfiles.includes(profileId)) &&
+          (!requireAdvertised || this.continuity.isAdvertised(device)),
+      );
+  }
+
+  recordDesktopInput(source: string, target: DesktopActivityTarget, at?: number, phones?: ReadonlySet<string>): void {
+    if (!this.desktopActivityRecipients().some((device) => device.profileAllowlist.includes(target.profileId))) return;
+    if (this.continuity.recordInput(source, target, at, phones)) this.publishDesktopActivity();
+  }
+
+  lockDesktopActivity(source: string): void {
+    if (this.continuity.lock(source)) this.publishDesktopActivity();
+  }
+
+  resolveDesktopAlert(alertId: string): void {
+    this.continuity.resolve(alertId);
+  }
+
+  private publishDesktopActivity(): void {
+    if (!this.running || this.connectionState !== "connected") return;
+    void this.continuity.publish().catch(() => undefined);
   }
 
   stop(): Promise<void> {
@@ -708,8 +756,14 @@ export class MobileManager extends EventEmitter {
    * not take down a reconnect, a command or a shutdown.
    */
   private publishPresence(status: "online" | "offline"): Promise<void> {
-    return this.transport
-      .updatePresence(this.ownDeviceId, this.ownDeviceId, status)
+    if (status === "online") {
+      this.continuity.primePrefs();
+      void this.continuity.flushResolutions();
+    }
+    return (async () => {
+      if (status === "online" && (await this.continuity.publish(true).catch(() => false))) return;
+      await this.transport.updatePresence(this.ownDeviceId, this.ownDeviceId, status);
+    })()
       .then(() => {
         const authorizationChanged = this.pairAuthorization !== "ok";
         this.pairAuthorization = "ok";
@@ -1147,6 +1201,7 @@ export class MobileManager extends EventEmitter {
         sessionId: event.sessionId || "",
         alertId: event.alertId,
       });
+      this.continuity.track(event, event.createdAt + MAX_EVENT_TTL_MS);
     }
     // `listUsableDevices` is `state === "active"`, not `!revoked` (review 3 §P0.1). A device that has
     // been claimed, or whose key proof this desktop has verified, has not been approved by a human —
@@ -1336,7 +1391,10 @@ export class MobileManager extends EventEmitter {
     const currentDevice = this.deviceStore.getDevice(device.deviceId);
     if (!currentDevice || !isDeviceUsable(currentDevice) || currentDevice.remoteUiPaused) return;
     device = currentDevice;
-    const canReceiveCommentTargets = device.notificationFeatures.includes("review-comment-target-v1");
+    // A client may support Gitea review activity without understanding the newer comment kinds.
+    const canReceiveCommentTargets =
+      device.notificationFeatures.includes("review-comment-target-v1") &&
+      (event.provider !== "gitea" || device.notificationFeatures.includes("review-comment-target-gitea-v1"));
     const pairId = this.ownDeviceId;
     // The recipient is a path segment now (v2/pairs/{pairId}/events/{deviceId}/{eventId}), so the
     // eventId no longer has to carry it: the `${eventId}:${deviceId}` suffix existed only to keep
@@ -1415,7 +1473,25 @@ export class MobileManager extends EventEmitter {
     };
 
     try {
-      await this.transport.sendEvent(pairId, wireEvent);
+      const kind = classifyMobileAttention(event, isTest);
+      const attention = (await this.continuity.supportsAttention(device, event.profileId, kind === "urgent"))
+        ? kind
+        : undefined;
+      if (attention && kind === "question" && event.passiveTerminalWait) return;
+      const liveDevice = this.deviceStore.getDevice(device.deviceId);
+      if (
+        !isDeviceUsable(liveDevice) ||
+        liveDevice.remoteUiPaused ||
+        liveDevice.sessionKeyVersion !== device.sessionKeyVersion ||
+        (!isTest && !liveDevice.profileAllowlist.includes(event.profileId))
+      )
+        return;
+      // Preserve the previous call shape for phones without the feature.
+      if (attention) await this.transport.sendEvent(pairId, wireEvent, attention);
+      else await this.transport.sendEvent(pairId, wireEvent);
+      if (event.alertId && (attention === "question" || attention === "urgent")) {
+        this.continuity.enqueueSucceeded(event.alertId, eventId, device.deviceId);
+      }
       this.auditLogStore.logEntry({
         deviceId: device.deviceId,
         pairId,

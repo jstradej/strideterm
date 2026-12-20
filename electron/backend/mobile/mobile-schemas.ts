@@ -269,6 +269,7 @@ export const MOBILE_NOTIFICATION_FEATURES = [
   "review-comment-target-v1",
   "review-provider-gitlab-v1",
   "review-provider-gitea-v1",
+  "review-comment-target-gitea-v1",
 ] as const;
 
 export const NotificationFeaturesPayloadSchema = z.object({
@@ -590,16 +591,26 @@ export const NotificationPayloadSchema = z.object({
   reviewWorkspaceId: z.string().max(200).min(1).optional(),
   commentTarget: z
     .union([
-      z.object({
-        kind: z.enum(["azure-thread-comment", "github-issue-comment", "github-review-comment"]),
-        commentId: z.string().min(1).max(200),
-        threadId: z.string().min(1).max(200).optional(),
-      }),
-      z.object({
-        kind: z.enum(["gitlab-discussion-note", "gitlab-overview-note"]),
-        discussionId: z.string().min(1).max(200),
-        noteId: z.string().min(1).max(200),
-      }),
+      z
+        .object({
+          kind: z.enum(["azure-thread-comment", "github-issue-comment", "github-review-comment"]),
+          commentId: z.string().min(1).max(200),
+          threadId: z.string().min(1).max(200).optional(),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.enum(["gitlab-discussion-note", "gitlab-overview-note"]),
+          discussionId: z.string().min(1).max(200),
+          noteId: z.string().min(1).max(200),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.enum(["gitea-issue-comment", "gitea-review-comment"]),
+          commentId: z.string().min(1).max(200),
+        })
+        .strict(),
     ])
     .optional(),
   prKey: z.string().min(1).max(500).optional(),

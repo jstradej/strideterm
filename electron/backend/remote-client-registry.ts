@@ -264,6 +264,21 @@ export class RemoteClientRegistry {
     client.lastSeenAt = Date.now();
   }
 
+  seedPreferredPanel(sessionId: string, workspaceId: string, panelId: string, appState: AnyState): void {
+    const client = this.clients.get(sessionId);
+    if (
+      !client ||
+      client.activeWorkspaceId !== workspaceId ||
+      !panelId ||
+      panelId.length > 200 ||
+      panelId.includes(":")
+    )
+      return;
+    const workspace = this.profileWorkspaces(appState, client.profileId).find((ws) => ws.id === workspaceId);
+    if (!workspace?.panels?.some((panel: AnyState) => panel.id === panelId && !panel.hostedBy)) return;
+    this.activateSession(sessionId, workspaceId, `${workspaceId}:${panelId}`, appState);
+  }
+
   activateTarget(sessionId: string, profileId: string, workspaceId: string, appState: AnyState): void {
     const client = this.clients.get(sessionId);
     if (!client) throw new Error("Remote client session not found");

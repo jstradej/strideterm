@@ -8,7 +8,7 @@
  * so it must not disappear without ever having been clicked, closed or
  * resolved.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
 import { useNotificationStore } from "./notifications.js";
 
@@ -30,6 +30,10 @@ describe("notification store — toast queue", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     window.localStorage.removeItem("strideterm-notifications-v2");
+  });
+
+  afterEach(() => {
+    delete window.StridetermHost;
   });
 
   it("an unrelated alert does not replace an unanswered question", () => {
@@ -183,5 +187,25 @@ describe("notification store — toast queue", () => {
     expect(store.sessions.flatMap((session) => session.events).some((event) => event.title === "Delete failed")).toBe(
       true,
     );
+  });
+
+  it("keeps old background failures in history and preserves action errors across native resume", () => {
+    window.StridetermHost = { postMessage: vi.fn() };
+    const store = useNotificationStore();
+    const past = new Date(Date.now() - 60_000).toISOString();
+
+    store.showError("Old transfer failed", "boom", { backgroundOccurredAt: past });
+    expect(store.persistentToasts).toHaveLength(0);
+    expect(store.sessions[0].events[0].title).toBe("Old transfer failed");
+
+    store.showError("Live transfer failed", "boom", { backgroundOccurredAt: new Date().toISOString() });
+    store.showError("Your delete failed", "boom");
+    expect(store.persistentToasts.map((toast) => toast.title)).toEqual(["Live transfer failed", "Your delete failed"]);
+
+    const setHostVisible = (visible: boolean) =>
+      window.dispatchEvent(new CustomEvent("strideterm:host-visibility", { detail: { visible } }));
+    setHostVisible(false);
+    setHostVisible(true);
+    expect(store.persistentToasts.map((toast) => toast.title)).toEqual(["Your delete failed"]);
   });
 });

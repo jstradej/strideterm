@@ -2341,24 +2341,43 @@ describe("JiraHeaderSearch", () => {
     expect(showError).toHaveBeenCalledWith("Jira search failed", expect.stringContaining("Jira sign-in expired"));
   });
 
-  it("opens the issue in the browser when the profile has no Jira inbox on a phone", async () => {
-    const openExternal = vi.fn().mockResolvedValue(undefined);
-    const { store, wrapper } = setup(
-      {
-        listJiraConnections: vi.fn().mockResolvedValue([connection("c1", "Work", ["MSP"])]),
-        getJiraIssue: vi.fn().mockResolvedValue(issue("c1", "7", "MSP-7", "Fix", "2026-11-01T00:00:00Z")),
-        openExternal,
-      },
-      [],
-    );
-    vi.spyOn(store, "isMobileSession").mockReturnValue(true);
-    await flushPromises();
+  it.each([false, true])(
+    "opens a phone's Jira issue in its inbox when the host supports creation (%s)",
+    async (supported) => {
+      const openExternal = vi.fn().mockResolvedValue(undefined);
+      const ensureJiraWorkspace = vi.fn().mockResolvedValue({ workspaceId: "new-jira-inbox" });
+      const { store, wrapper, activateWorkspace } = setup(
+        {
+          listJiraConnections: vi.fn().mockResolvedValue([connection("c1", "Work", ["MSP"])]),
+          getJiraIssue: vi.fn().mockResolvedValue(issue("c1", "7", "MSP-7", "Fix", "2026-11-01T00:00:00Z")),
+          openExternal,
+          ensureJiraWorkspace,
+        },
+        [],
+      );
+      vi.spyOn(store, "isMobileSession").mockReturnValue(true);
+      if (supported) {
+        store.payload = {
+          ...store.payload,
+          meta: { capabilities: { mobileJiraInboxCreation: true } },
+        } as AnyApi;
+      }
+      await flushPromises();
 
-    await type(wrapper, "MSP-7");
+      await type(wrapper, "MSP-7");
 
-    expect(openExternal).toHaveBeenCalledWith("https://c1.example/browse/MSP-7");
-    expect(store.jiraIssueOpenRequest).toBeNull();
-  });
+      if (supported) {
+        expect(ensureJiraWorkspace).toHaveBeenCalledExactlyOnceWith();
+        expect(activateWorkspace).toHaveBeenCalledExactlyOnceWith("new-jira-inbox");
+        expect(store.jiraIssueOpenRequest).toMatchObject({ workspaceId: "new-jira-inbox" });
+        expect(openExternal).not.toHaveBeenCalled();
+      } else {
+        expect(ensureJiraWorkspace).not.toHaveBeenCalled();
+        expect(openExternal).toHaveBeenCalledWith("https://c1.example/browse/MSP-7");
+        expect(store.jiraIssueOpenRequest).toBeNull();
+      }
+    },
+  );
 
   describe("my issues badges", () => {
     const mine = (issueId: string, key: string, category: string, updated: string) => ({
@@ -3247,6 +3266,44 @@ describe("JiraHeaderSearch — an open GitHub issue keeps its state", () => {
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await flushPromises();
   }
+
+  it.each([false, true])("shows the mobile comment action only if the host supports it (%s)", async (supported) => {
+    vi.spyOn(useAppStore(), "isMobileSession").mockReturnValue(true);
+    const comment = {
+      id: "4",
+      author: "octocat",
+      body: "Reviewed the report.",
+      createdAt: "2026-03-03T10:00:00Z",
+      url: `${row.url}#issuecomment-4`,
+    };
+    const commentGitHubIssue = vi.fn().mockResolvedValue({ state: "posted", comment });
+    const { store } = await openDetail({ updateGitHubIssue: undefined, commentGitHubIssue });
+    store.payload = {
+      ...store.payload,
+      meta: { capabilities: supported ? { mobileGitHubIssueComments: true } : {} },
+    } as AnyApi;
+    await flushPromises();
+    expect(issueButton("Edit issue")).toBeUndefined();
+    expect(issueButton("Close issue")).toBeUndefined();
+    if (supported) {
+      await startComment(comment.body);
+      await submitComment();
+      expect(commentGitHubIssue).toHaveBeenCalledExactlyOnceWith({
+        action: "comment",
+        connectionId: row.connectionId,
+        repository: row.repository,
+        number: row.number,
+        issueId: row.id,
+        expectedUpdatedAt: row.updatedAt,
+        expectedCommentCount: detail.discussion.total,
+        body: comment.body,
+      });
+      expect(document.querySelector(".jira-header-search__notice")?.textContent).toContain("Comment posted.");
+    } else {
+      expect(issueButton("Add comment")).toBeUndefined();
+      expect(commentGitHubIssue).not.toHaveBeenCalled();
+    }
+  });
 
   it("says the comment was not posted when the request failed before anything was sent", async () => {
     const updateGitHubIssue = vi

@@ -879,6 +879,9 @@ export interface StridetermAPI {
   unlinkGitHubIssue?: (payload: GitHubIssueUnlinkRequest) => Promise<{ ok: true }>;
   createGitHubIssue?: (payload: GitHubIssueCreateRequest) => Promise<GitHubIssueCreateResult>;
   updateGitHubIssue?: (payload: GitHubIssueUpdateRequest) => Promise<GitHubIssueUpdateResult>;
+  commentGitHubIssue?: (
+    payload: Extract<GitHubIssueUpdateRequest, { action: "comment" }>,
+  ) => Promise<GitHubIssueUpdateResult>;
   setGitHubIssueStatus?: (payload: GitHubIssueStatusChangeRequest) => Promise<GitHubIssueUpdateResult>;
   /** Desktop only: whether `gh` can upload attachments, and why not. */
   getGitHubCliStatus?: (payload: GitHubCliStatusRequest) => Promise<GitHubCliStatus>;

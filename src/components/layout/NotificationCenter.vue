@@ -518,8 +518,15 @@
           >
             <header class="notification-inbox__heading">
               <h3 :id="`notification-inbox-${group.id}-heading`">{{ group.label }}</h3>
-              <span v-if="group.id === 'attention'" class="notification-center__title-badge">{{ group.count }}</span>
-              <span v-else-if="group.count" class="notification-inbox__count">{{ group.count }}</span>
+              <span v-if="group.id === 'attention' && group.count > 0" class="notification-center__title-badge">{{
+                group.count
+              }}</span>
+              <span
+                v-else-if="group.id === 'attention' || group.count > 0"
+                class="notification-inbox__count"
+                :class="{ 'notification-inbox__count--review': group.id === 'review' }"
+                >{{ group.count }}</span
+              >
               <button
                 v-if="group.id === 'attention' && decisionQueue.length > 1"
                 type="button"
@@ -540,7 +547,7 @@
                 @click="showSnoozed = !showSnoozed"
               >
                 <span>{{ showSnoozed ? "Hide" : "Show" }} snoozed</span>
-                <span aria-hidden="true">{{ showSnoozed ? "⌄" : "›" }}</span>
+                <ChevronRight class="notification-inbox__chevron" :size="12" :stroke-width="2.4" aria-hidden="true" />
               </button>
               <button
                 v-else-if="group.id === 'activity' && activitySessions.length > 0"
@@ -551,7 +558,7 @@
                 @click="showActivity = !showActivity"
               >
                 <span>{{ showActivity ? "Hide" : "Show" }} activity</span>
-                <span aria-hidden="true">{{ showActivity ? "⌄" : "›" }}</span>
+                <ChevronRight class="notification-inbox__chevron" :size="12" :stroke-width="2.4" aria-hidden="true" />
               </button>
             </header>
             <p v-if="group.empty" class="notification-inbox__empty">
@@ -625,12 +632,12 @@
                       .join(' · ')
                   "
                   :data-notification-session="row.session.id"
-                  :class="itemClass(row.session)"
+                  :class="[itemClass(row.session), { 'notification-item--completed-result': row.completionLabel }]"
                   @focusin="selectNotification(row.session.id)"
                   @click="onClickSession(row.session)"
                   @pointermove="clearFlash(row.session.id)"
                 >
-                  <div class="notification-item__icon">
+                  <div class="notification-item__icon" :title="row.completionLabel">
                     <svg
                       v-if="isPullRequestNotification(row.session)"
                       class="notification-item__pr-icon"
@@ -643,6 +650,14 @@
                         d="M4.5 3.25a1.75 1.75 0 1 0-1 1.67v6.16a1.75 1.75 0 1 0 1.5 0V6.25h4.25a2.75 2.75 0 0 0 2.75-2.75v-.58a1.75 1.75 0 1 0-1.5 0v.58c0 .69-.56 1.25-1.25 1.25H5V4.92c.6-.25 1-.85 1-1.67Zm-.5 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm8.5-1a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM4.25 12.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z"
                       />
                     </svg>
+                    <CircleCheck
+                      v-else-if="row.completionLabel"
+                      class="notification-item__success-icon"
+                      :size="16"
+                      :stroke-width="1.7"
+                      role="img"
+                      :aria-label="row.completionLabel"
+                    />
                     <component
                       :is="sessionIcon(row.session)"
                       v-else
@@ -794,7 +809,7 @@
                         title="Mark reviewed without opening"
                         @click.stop="notifStore.reviewResult(row.session.viewId, row.session.events[0].id)"
                       >
-                        <CircleCheck :size="16" aria-hidden="true" />
+                        <CheckCheck :size="16" aria-hidden="true" />
                       </button>
                     </div>
                     <div v-else-if="needsNotificationAttention(row.session)" class="notification-item__quick-actions">
@@ -1050,6 +1065,7 @@ import {
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationProfileScope } from "../../composables/useNotificationProfileScope.js";
 import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
+import { completedResultLabel } from "../../lib/notification-result.js";
 import { isMobileViewport } from "../../composables/useIsNarrow.js";
 import { useDismissable } from "../../composables/useDismissable.js";
 import {
@@ -1076,6 +1092,8 @@ import {
   Bell,
   Bookmark,
   Bot,
+  CheckCheck,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   CircleQuestionMark,
@@ -1595,7 +1613,7 @@ watch(
 type TimelineRow =
   | { kind: "separator"; key: string; label: string; session?: undefined }
   | { kind: "snoozed"; key: string; session: NotificationSession }
-  | { kind: "item"; key: string; session: NotificationSession };
+  | { kind: "item"; key: string; session: NotificationSession; completionLabel?: string };
 
 type TimelineSection = {
   id: "attention" | "review" | "snoozed" | "activity";
@@ -1628,11 +1646,11 @@ const timelineSections = computed((): TimelineSection[] => {
         rows.push({ kind: "separator", key: `sep-${section.id}-${band}`, label: dayBandLabel(d) });
         lastBand = band;
       }
-      rows.push({
-        kind: section.id === "snoozed" ? "snoozed" : "item",
-        key: s.id,
-        session: s as NotificationSession,
-      });
+      if (section.id === "snoozed") {
+        rows.push({ kind: "snoozed", key: s.id, session: s });
+      } else {
+        rows.push({ kind: "item", key: s.id, session: s, completionLabel: sessionCompletionLabel(s) });
+      }
     }
     return {
       id: section.id,
@@ -1912,11 +1930,20 @@ function relativeTime(isoString: string): string {
   return `${days}d ago`;
 }
 
+function failedWorkResult(s: NotificationSession): boolean {
+  if (s.meta?.taskFailure || s.meta?.automationFailure) return true;
+  if (typeof s.meta?.exitCode === "number" && s.meta.exitCode !== 0) return true;
+  return (
+    s.events[0]?.kind === "error" &&
+    s.meta?.kind !== "connection-error" &&
+    ["terminal", "task", "automation", "operation"].includes(s.category)
+  );
+}
+
 function sessionIcon(s: NotificationSession) {
   if (s.state === "resolved" && isQuestionEvent(s)) return CircleCheck;
   if (isPendingNotificationQuestion(s)) return CircleQuestionMark;
-  if (typeof s.meta?.exitCode === "number" && s.meta.exitCode !== 0) return CircleAlert;
-  if (s.meta?.taskFailure) return CircleAlert;
+  if (failedWorkResult(s)) return CircleAlert;
   if (needsNotificationReview(s)) return FileText;
   if (s.meta?.kind === "connection-error") return Plug;
   if (s.events[0]?.kind === "error" || s.category === "rate-limit") return CircleAlert;
@@ -1926,6 +1953,11 @@ function sessionIcon(s: NotificationSession) {
   if (s.category === "review") return MessageSquare;
   if (s.state === "finished" || s.state === "resolved") return CircleCheck;
   return Bell;
+}
+
+function sessionCompletionLabel(s: NotificationSession): string | undefined {
+  if (needsNotificationAttention(s) || isQuestionEvent(s)) return undefined;
+  return completedResultLabel(s.events[0], s.category, s.meta);
 }
 
 function jiraNotificationUrl(s: NotificationSession): string | null {
@@ -2216,7 +2248,7 @@ function itemClass(s: NotificationSession): Record<string, boolean> {
     "notification-item--unread": attention && s.state === "waiting",
     "notification-item--activity": !attention,
     "notification-item--review-pending": reviewPending,
-    "notification-item--failed": typeof s.meta?.exitCode === "number" && s.meta.exitCode !== 0,
+    "notification-item--failed": failedWorkResult(s),
     "notification-item--selected": keyboardActive.value && displayedSessions.value[selectedIndex.value]?.id === s.id,
     "notification-item--review": s.category === "review",
     [`notification-item--${s.state}`]: !reviewPending,

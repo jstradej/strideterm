@@ -120,6 +120,36 @@ describe("GitLab issue handlers", () => {
     }
   });
 
+  test("mobile issue notes keep the caller profile and the issue write guard", async () => {
+    let profile: string | null = null;
+    let token = "first-test-pat";
+    const commentGitLabIssue = vi.fn(async (_input: unknown, options: { assertCurrent: () => void }) => {
+      token = "second-test-pat";
+      options.assertCurrent();
+    });
+    const withAuditConnection = vi.fn((_id: string, _userInitiated: boolean, write: () => unknown) => write());
+    const handlers = createGitLabHandlers({
+      gitlab: { commentGitLabIssue, withAuditConnection },
+      getGitLabSettings: () => ({ connections: [connection] }),
+      getGitLabConnections: () => [connection],
+      getViewerProfileId: () => profile,
+      credentialStore: { getSecret: () => token },
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    const note = { ...issueRef, body: "Test" };
+    await expect(handlers.commentGitLabIssue(note, "remote:p1", "mobile")).rejects.toThrow(/bound to a profile/);
+    profile = "p2";
+    await expect(handlers.commentGitLabIssue(note, "remote:p1", "mobile")).rejects.toThrow(/Cross-profile/);
+    expect(commentGitLabIssue).not.toHaveBeenCalled();
+
+    profile = "p1";
+    await expect(handlers.commentGitLabIssue(note, "remote:p1", "mobile")).rejects.toThrow(/connection changed/);
+    expect(commentGitLabIssue).toHaveBeenCalledExactlyOnceWith(note, {
+      callerProfileId: "p1",
+      assertCurrent: expect.any(Function),
+    });
+    expect(withAuditConnection).toHaveBeenCalledExactlyOnceWith(connection.id, true, expect.any(Function));
+  });
+
   test("links and unlinks an issue only on an eligible workspace in the caller profile", async () => {
     const linkedSource = {
       connectionId: connection.id,

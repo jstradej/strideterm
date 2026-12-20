@@ -37,6 +37,9 @@
         <small v-if="browsingHost" class="help-text" data-testid="cwd-host-hint">
           This folder is on {{ hostLabel }}, not on this computer.
         </small>
+        <small v-else-if="store.isMobileSession() && !canBrowse" class="help-text" data-testid="cwd-mobile-hint">
+          Enter the folder path on the desktop.
+        </small>
       </label>
       <label>
         <span>Name</span>

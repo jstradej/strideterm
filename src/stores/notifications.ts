@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref, computed, toRaw, onScopeDispose } from "vue";
+import { ref, computed, toRaw, onScopeDispose, watch } from "vue";
 import { isMobileViewport } from "../composables/useIsNarrow.js";
 import type { StatePayload } from "../../electron/shared/types/state.js";
 import { hasMeaningfulUserInput } from "../../electron/shared/terminal-input.js";
@@ -25,10 +25,11 @@ import { useAppStore } from "./app.js";
 const STORAGE_KEY = "strideterm-notifications-v2";
 const LEGACY_KEY = "strideterm-notifications";
 export function isMobileNotificationClient(): boolean {
-  return (
-    isMobileViewport.value ||
-    (typeof window !== "undefined" && typeof window.StridetermHost?.postMessage === "function")
-  );
+  return isMobileViewport.value || isNativeNotificationClient();
+}
+
+export function isNativeNotificationClient(): boolean {
+  return typeof window !== "undefined" && typeof window.StridetermHost?.postMessage === "function";
 }
 
 const PINNED_KEY = "strideterm-notifications-pinned";
@@ -64,6 +65,7 @@ export interface PersistentToast {
   sessionId?: string;
   action?: "open-mobile-account" | "open-tunnel-settings";
   undo?: { label: string; run: () => void | Promise<void> };
+  background?: boolean;
   at: string;
 }
 
@@ -575,22 +577,39 @@ export const useNotificationStore = defineStore("notifications", () => {
    * holds all of them.
    */
   const toastQueue = ref<ToastPayload[]>([]);
+  // Sticky errors share the background lifecycle only when raised for background activity.
+  const persistentToasts = ref<PersistentToast[]>([]);
 
   // Native WebViews can stay visible to the DOM while the host is in the
   // background. Wait for both signals before accepting new overlays.
   let hostVisible = true;
   let mobileHidden = false;
+  let mobileForegroundStartedAt = Date.now();
   let mobileResumedAt = 0;
+  const mobileForegroundGeneration = ref(0);
+
+  function clearBackgroundToasts(): void {
+    latestToast.value = null;
+    toastQueue.value = [];
+    persistentToasts.value = persistentToasts.value.filter((toast) => !toast.background);
+  }
+
+  function resetBackgroundToasts(): void {
+    clearBackgroundToasts();
+    mobileForegroundStartedAt = Date.now();
+    mobileForegroundGeneration.value++;
+  }
+
   if (typeof document !== "undefined" && typeof window !== "undefined") {
     const updateVisibility = () => {
       const hidden = !hostVisible || (isMobileNotificationClient() && document.hidden);
       if (hidden === mobileHidden) return;
       mobileHidden = hidden;
       if (hidden) {
-        latestToast.value = null;
-        toastQueue.value = [];
+        clearBackgroundToasts();
       } else {
-        mobileResumedAt = Date.now();
+        resetBackgroundToasts();
+        mobileResumedAt = mobileForegroundStartedAt;
       }
     };
     const onHostVisibility = (event: Event) => {
@@ -606,6 +625,27 @@ export const useNotificationStore = defineStore("notifications", () => {
       document.removeEventListener("visibilitychange", updateVisibility);
       window.removeEventListener("strideterm:host-visibility", onHostVisibility);
     });
+  }
+
+  const app = useAppStore();
+  const activeProfile = () => app.myActiveProfileId || app.activeProfile?.id || "default";
+  watch(
+    activeProfile,
+    () => {
+      if (isNativeNotificationClient()) resetBackgroundToasts();
+    },
+    { flush: "sync" },
+  );
+
+  /** Native overlays announce events from this foreground visit to this profile. */
+  function canPresentBackgroundToast(occurredAt: string | null | undefined): boolean {
+    return (
+      !isNativeNotificationClient() || (!mobileHidden && Date.parse(occurredAt ?? "") >= mobileForegroundStartedAt)
+    );
+  }
+
+  function canPresentBackgroundTransition(generation: number): boolean {
+    return !isNativeNotificationClient() || (!mobileHidden && generation === mobileForegroundGeneration.value);
   }
 
   function predatesMobileResume(occurredAt: number): boolean {
@@ -667,10 +707,6 @@ export const useNotificationStore = defineStore("notifications", () => {
     liveAlertIds.value = ids;
   }
 
-  // Stickier counterpart of latestToast: each entry stays until the user
-  // closes it. Rendered as a stack in App.vue so multiple background
-  // failures don't clobber each other.
-  const persistentToasts = ref<PersistentToast[]>([]);
   const notificationCenterView = ref({
     visible: false,
     alertsActive: false,
@@ -771,6 +807,7 @@ export const useNotificationStore = defineStore("notifications", () => {
   ]);
 
   function toastIsEligible(entry: ToastPayload): boolean {
+    if (entry.sourceAlertId && !canPresentBackgroundToast(entry.at)) return false;
     if (!THREADED_BACKGROUND_TOAST_CATEGORIES.has(entry.category)) return true;
     const session = sessionForToast(entry);
     if (!session) {
@@ -779,6 +816,8 @@ export const useNotificationStore = defineStore("notifications", () => {
       // source-backed background toasts must resolve to their own thread.
       return !entry.sourceAlertId && !entry.meta?.threadId && !entry.meta?.profileId;
     }
+    // Review trust and sandbox requests use the persisted alert identity for history only.
+    if (session.events[0]?.sourceAlertId && !canPresentBackgroundToast(entry.at)) return false;
     if (session.state === "resolved" || isNotificationSnoozed(session)) return false;
     const app = useAppStore();
     const activeProfileId = app.myActiveProfileId || app.activeProfile?.id || "default";
@@ -1596,7 +1635,14 @@ export const useNotificationStore = defineStore("notifications", () => {
       workspaceName = "",
       profileId = "",
       viewId = "",
-    }: { workspaceId?: string; workspaceName?: string; profileId?: string; viewId?: string } = {},
+      backgroundOccurredAt,
+    }: {
+      workspaceId?: string;
+      workspaceName?: string;
+      profileId?: string;
+      viewId?: string;
+      backgroundOccurredAt?: string | null;
+    } = {},
   ): NotificationEvent {
     const rawMessage = errorMessage(error, "Action failed");
     const body = readableGitHubFailure(userFacingMessage(rawMessage, "Action failed"));
@@ -1621,15 +1667,18 @@ export const useNotificationStore = defineStore("notifications", () => {
         meta: { profileId: effectiveProfileId },
         threadKey: dedupeKey,
       });
-    pushPersistentToast({
-      title,
-      body,
-      kind: "error",
-      profileId: effectiveProfileId,
-      workspaceId,
-      details: { rawError: rawMessage, ...(workspaceName ? { workspaceTitle: workspaceName } : {}) },
-      dedupeKey,
-    });
+    if (backgroundOccurredAt === undefined || canPresentBackgroundToast(backgroundOccurredAt)) {
+      pushPersistentToast({
+        title,
+        body,
+        kind: "error",
+        profileId: effectiveProfileId,
+        workspaceId,
+        details: { rawError: rawMessage, ...(workspaceName ? { workspaceTitle: workspaceName } : {}) },
+        dedupeKey,
+        background: backgroundOccurredAt !== undefined,
+      });
+    }
     return entry;
   }
 
@@ -1654,6 +1703,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     dedupeKey = "",
     workspaceId = "",
     action,
+    background = false,
   }: {
     title: string;
     body: string;
@@ -1664,6 +1714,7 @@ export const useNotificationStore = defineStore("notifications", () => {
     dedupeKey?: string;
     workspaceId?: string;
     action?: PersistentToast["action"];
+    background?: boolean;
   }): string {
     const eventDetails = details || (copyPath ? { path: copyPath } : undefined);
     if (kind === "error") {
@@ -1730,6 +1781,7 @@ export const useNotificationStore = defineStore("notifications", () => {
       details: eventDetails,
       profileId: toastProfileId,
       sessionId: toastSessionId,
+      ...(background ? { background } : {}),
       at,
     };
     persistentToasts.value = current
@@ -1822,6 +1874,9 @@ export const useNotificationStore = defineStore("notifications", () => {
     setLiveAlertIds,
     setNotificationCenterView,
     isNotificationSessionVisibleInAlerts,
+    canPresentBackgroundToast,
+    canPresentBackgroundTransition,
+    mobileForegroundGeneration,
     predatesMobileResume,
     shouldInterruptBackground,
     notificationSessionIdForEvent,

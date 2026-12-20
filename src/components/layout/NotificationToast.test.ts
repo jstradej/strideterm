@@ -131,6 +131,33 @@ describe("NotificationToast — sticky question lifecycle", () => {
     );
     expect(wrapper.get(".notification-toast").classes()).toContain("notification-toast--error");
     expect(wrapper.get(".notification-toast").classes()).not.toContain("notification-toast--completed");
+    expect(wrapper.find(".lucide-circle-check").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["terminal", true, {}, "Agent turn completed"],
+    ["terminal", false, { exitCode: 0 }, "Command succeeded"],
+    ["task", true, {}, "Task completed"],
+    ["operation", false, {}, "Operation completed"],
+    ["automation", false, { automationOutcome: "succeeded" }, "Automation succeeded"],
+  ] as const)("marks a confirmed %s result with a labelled check (%s)", async (category, reviewable, meta, label) => {
+    const wrapper = await mountWithToast({ kind: "completed", category, reviewable, meta });
+    expect(wrapper.get(".notification-toast").classes()).toContain("notification-toast--success");
+    expect(wrapper.get('[role="img"]').attributes("aria-label")).toBe(label);
+    expect(wrapper.find(".lucide-circle-check").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["terminal", {}],
+    ["task", { taskFailure: true }],
+    ["automation", { automationOutcome: "cancelled" }],
+    ["automation", { automationFailure: true }],
+  ] as const)("keeps a %s event without a confirmed result neutral or failed (%o)", async (category, meta) => {
+    const wrapper = await mountWithToast({ kind: "completed", category, meta });
+    expect(wrapper.get(".notification-toast").classes()).not.toContain("notification-toast--success");
+    expect(wrapper.find(".lucide-circle-check").exists()).toBe(false);
     wrapper.unmount();
   });
 

@@ -1,7 +1,12 @@
 <template>
   <Transition name="toast">
     <div v-if="visible" class="notification-toast" :class="toastClasses" @click="onClickToast">
-      <div class="notification-toast__icon">
+      <div
+        class="notification-toast__icon"
+        :role="resultLabel ? 'img' : undefined"
+        :aria-label="resultLabel"
+        :title="resultLabel"
+      >
         <svg
           v-if="isPullRequestToast"
           class="notification-toast__pr-icon"
@@ -74,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { Bell, CircleAlert, CircleCheck, CircleQuestionMark, Clock3, MessageSquare, Plug } from "@lucide/vue";
+import { Bell, CircleAlert, CircleCheck, CircleQuestionMark, Clock3, FileText, MessageSquare, Plug } from "@lucide/vue";
 import { ref, watch, computed, onUnmounted, inject } from "vue";
 import { needsNotificationReview, useNotificationStore } from "../../stores/notifications.js";
 import { useAppStore } from "../../stores/app.js";
@@ -85,6 +90,7 @@ import type { StatePayload } from "../../../electron/shared/types/state.js";
 import { isStartReviewTarget, usePullRequestReviewAction } from "../../composables/usePullRequestReviewAction.js";
 import { reviewNotificationText } from "../../lib/review-notification-text.js";
 import { questionNotificationBody, questionNotificationTitle } from "../../lib/notification-question-copy.js";
+import { completedResultLabel } from "../../lib/notification-result.js";
 import { reviewProviderInfo } from "../../../electron/shared/review-providers.js";
 
 interface Toast {
@@ -92,9 +98,13 @@ interface Toast {
   urgency?: string;
   kind?: string;
   category?: string;
+  reviewable?: boolean;
   meta?: {
     kind?: string;
     exitCode?: number | null;
+    taskFailure?: boolean;
+    automationOutcome?: string;
+    automationFailure?: boolean;
     reviewActionKind?: string;
     provider?: string;
     draftState?: string;
@@ -145,19 +155,30 @@ const titleText = computed(() => {
   return isQuestion.value ? questionNotificationTitle(title, props.toast?.body) : title;
 });
 
-const commandFailed = computed(() => {
-  const exitCode = props.toast?.meta?.exitCode;
-  return props.toast?.kind === "completed" && typeof exitCode === "number" && exitCode !== 0;
+const resultFailed = computed(() => {
+  const toast = props.toast;
+  const exitCode = toast?.meta?.exitCode;
+  return (
+    toast?.meta?.taskFailure ||
+    toast?.meta?.automationFailure ||
+    (toast?.kind === "completed" && typeof exitCode === "number" && exitCode !== 0)
+  );
+});
+
+const resultLabel = computed(() => {
+  const toast = props.toast;
+  if (toast?.urgency === "urgent" || resultFailed.value) return;
+  return completedResultLabel(toast, toast?.category, toast?.meta);
 });
 
 const kindIcon = computed(() => {
   const toast = props.toast;
   if (isQuestion.value) return CircleQuestionMark;
   if (toast?.meta?.kind === "connection-error") return Plug;
-  if (commandFailed.value || toast?.kind === "error" || toast?.urgency === "urgent") return CircleAlert;
+  if (resultFailed.value || toast?.kind === "error" || toast?.urgency === "urgent") return CircleAlert;
   if (toast?.kind === "review") return MessageSquare;
   if (toast?.kind === "waiting") return Clock3;
-  if (toast?.kind === "completed") return CircleCheck;
+  if (toast?.kind === "completed") return resultLabel.value ? CircleCheck : FileText;
   return Bell;
 });
 
@@ -217,8 +238,9 @@ const providerAriaLabel = computed(() => {
 });
 
 const toastClasses = computed(() => {
-  const kind = commandFailed.value ? "error" : props.toast?.kind || "info";
+  const kind = resultFailed.value ? "error" : props.toast?.kind || "info";
   const classes = [`notification-toast--${kind}`];
+  if (resultLabel.value) classes.push("notification-toast--success");
   if (props.toast?.urgency === "urgent") classes.push("notification-toast--urgent");
   // Review notifications may further carry a provider-specific class when the
   // session was tagged with meta.provider (added by useReviewNotifications).

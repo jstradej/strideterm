@@ -8,6 +8,7 @@ import GitLabIssueAttachmentUpload from "./GitLabIssueAttachmentUpload.vue";
 import CustomSelect from "../common/CustomSelect.vue";
 
 const peer = vi.hoisted(() => ({ value: false }));
+const mobile = vi.hoisted(() => ({ active: false, issueNotes: false }));
 type TestWorkspace = Pick<
   WorkspaceState,
   "id" | "name" | "kind" | "profileId" | "gitRoots" | "quickfix" | "review" | "gitlabIssueSource"
@@ -32,9 +33,11 @@ const api = vi.hoisted(() => ({
 vi.mock("../../window-backend.js", () => ({ isPeerWindow: () => peer.value }));
 vi.mock("../../stores/app.js", () => ({
   useAppStore: () => ({
-    getApi: () => api,
+    getApi: () => ({ ...api, isRemote: mobile.active }),
+    isMobileSession: () => mobile.active,
     myActiveProfileId: "profile-1",
     payload: {
+      meta: { capabilities: { mobileGitLabIssueNotes: mobile.issueNotes } },
       appState: {
         get workspaces() {
           return workspaceState.value;
@@ -102,6 +105,8 @@ function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
 beforeEach(() => {
   setActivePinia(createPinia());
   peer.value = false;
+  mobile.active = false;
+  mobile.issueNotes = false;
   openGitLabIssueDevelopment.mockReset();
   activateWorkspace.mockReset();
   workspaceState.value = [];
@@ -430,4 +435,36 @@ test("keeps remote browsing read-only", async () => {
   expect(wrapper.findAll("button").some((button) => button.text().trim() === "Edit issue")).toBe(false);
   expect(api.createGitLabIssue).not.toHaveBeenCalled();
   wrapper.unmount();
+});
+
+test.each([false, true])("shows the mobile issue note form only when the host supports it (%s)", async (supported) => {
+  mobile.active = true;
+  mobile.issueNotes = supported;
+  const wrapper = mount(GitLabIssuesPane, { props: { connections: [connection], headerQuery: "payments" } });
+  try {
+    await buttonByText(wrapper, "Search issues").trigger("submit");
+    await flushPromises();
+    await wrapper.get('button[title="Show details for acme/payments issue #1"]').trigger("click");
+    await flushPromises();
+    const form = wrapper.find('[aria-label="Issue notes"] form');
+    expect(form.exists()).toBe(supported);
+    expect(buttonByText(wrapper, "Edit issue")).toBeUndefined();
+    expect(buttonByText(wrapper, "Close issue…")).toBeUndefined();
+    if (supported) {
+      await form.get("textarea").setValue("Reviewed the report.");
+      await form.trigger("submit");
+      await flushPromises();
+      expect(api.commentGitLabIssue).toHaveBeenCalledExactlyOnceWith({
+        connectionId: "gl-1",
+        projectId: 42,
+        iid: 1,
+        body: "Reviewed the report.",
+        internal: false,
+      });
+    } else {
+      expect(api.commentGitLabIssue).not.toHaveBeenCalled();
+    }
+  } finally {
+    wrapper.unmount();
+  }
 });

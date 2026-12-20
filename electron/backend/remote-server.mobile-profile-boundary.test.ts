@@ -66,6 +66,12 @@ function makeRuntime(port: number, allowedMobileProfiles: string[] = ["home"]) {
               { id: "gl-work", profileId: "work", hostUrl: "https://gitlab.example", token: { scopes: ["api"] } },
             ],
           },
+          gitea: {
+            connections: [
+              { id: "gt-home", profileId: "home" },
+              { id: "gt-work", profileId: "work" },
+            ],
+          },
         },
       },
       profiles: [
@@ -366,6 +372,24 @@ describe("Telegram preference route", () => {
   });
 });
 
+test("Jira inbox creation takes a live grant and the authenticated phone's profile", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const capabilities: string[] = [];
+  f.runtime.getMobileAttachmentContext = () => ({ device: { capabilities } });
+  const route = "/api/jira/ensure-workspace";
+  const slots = structuredClone(f.payload.appState.windowSlots);
+  expect((await post(f, route, cookie, {})).status).toBe(403);
+  capabilities.push("remote.webSession");
+  expect((await post(f, route, cookie, { profileId: "work" })).status).toBe(403);
+  expect((await post(f, route, cookie, { profileId: "home" })).status).toBe(400);
+  expect((await post(f, route, cookie, { cwd: "unexpected" })).status).toBe(400);
+  expect((await post(f, route, cookie, {}, { "X-Strideterm-Profile-Id": "work" })).status).toBe(200);
+  expect(f.called("jiraMobileEnsureWorkspace").map((call) => call.args)).toEqual([["home", cookie.split("=")[1]]]);
+  expect(f.called("jiraRemoteEnsureWorkspace")).toEqual([]);
+  expect(f.payload.appState.windowSlots).toEqual(slots);
+});
+
 test("a phone can restart a terminal only in its current profile, even when paired for both", async () => {
   const f = await startFixture(["home", "work"]);
   const cookie = await f.mobileCookie();
@@ -421,6 +445,26 @@ test("mobile GitHub job logs and check details use the phone's viewer", async ()
   const viewerId = `remote:${cookie.split("=")[1]}`;
   expect(f.called("getGitHubActionsJobLog").map((call) => call.args.slice(0, 2))).toEqual([[job, viewerId]]);
   expect(f.called("getGitHubCheckDetail").map((call) => call.args.slice(0, 2))).toEqual([[check, viewerId]]);
+});
+
+test("GitHub issue comments are scoped to a paired phone and cannot edit or close issues", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const route = "/api/github/issues/comment";
+  const target = {
+    connectionId: "gh-home",
+    repository: "acme/widgets",
+    number: 42,
+    issueId: "100",
+    expectedUpdatedAt: "2026-03-03T09:00:00Z",
+  };
+  const request = { ...target, action: "comment", body: "Reviewed the report.", expectedCommentCount: 2 };
+  expect((await post(f, route, "", request, tokenClient("gh-browser", "home"))).status).toBe(403);
+  expect((await post(f, route, cookie, { ...request, connectionId: "gh-work" })).status).toBe(403);
+  expect((await post(f, route, cookie, { ...target, action: "close", reason: "completed" })).status).toBe(400);
+  expect((await post(f, route, cookie, request)).status).toBe(200);
+  const viewerId = `remote:${cookie.split("=")[1]}`;
+  expect(f.called("updateGitHubIssue").map((call) => call.args)).toEqual([[request, viewerId, "mobile"]]);
 });
 
 test("review setup requires review.start and a parent and connection in the phone's profile", async () => {
@@ -840,6 +884,34 @@ describe("GitLab over a mobile session", () => {
     expect(f.called("readGitLabJobLog")).toHaveLength(1);
   });
 
+  test("project pipeline logs are available through an existing profile connection", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    const route = "/api/gitlab/project-pipelines/job-log";
+    const request = { connectionId: "gl-home", projectId: 7, pipelineId: 50, jobId: 55 };
+    for (const connectionId of ["gl-work", "gl-unknown"]) {
+      expect((await post(f, route, cookie, { ...request, connectionId })).status).toBe(403);
+    }
+    expect((await post(f, route, cookie, { ...request, maxBytes: 4 * 1024 * 1024 + 1 })).status).toBe(400);
+    expect((await post(f, route, cookie, request)).status).toBe(200);
+    const viewerId = `remote:${cookie.split("=")[1]}`;
+    expect(f.called("readGitLabProjectJobLog").map((call) => call.args.slice(0, 2))).toEqual([[request, viewerId]]);
+  });
+
+  test("issue notes require a paired session and the phone's own profile connection", async () => {
+    const f = await startFixture();
+    const cookie = await f.mobileCookie();
+    const route = "/api/gitlab/issues/comment";
+    const request = { connectionId: "gl-home", projectId: 7, iid: 10, body: "Reviewed the report." };
+    expect((await post(f, route, "", request, tokenClient("gl-browser", "home"))).status).toBe(403);
+    expect((await post(f, route, cookie, { ...request, connectionId: "gl-work" })).status).toBe(403);
+    expect((await post(f, route, cookie, { ...request, connectionId: "gl-unknown" })).status).toBe(403);
+    expect((await post(f, route, cookie, { ...request, body: "" })).status).toBe(400);
+    expect((await post(f, route, cookie, request)).status).toBe(200);
+    const viewerId = `remote:${cookie.split("=")[1]}`;
+    expect(f.called("commentGitLabIssue").map((call) => call.args)).toEqual([[request, viewerId, "mobile"]]);
+  });
+
   test("the remote core a phone receives scopes the GitLab summary to its profile and carries no token", async () => {
     const f = await startFixture();
     const cookie = await f.mobileCookie();
@@ -856,4 +928,22 @@ describe("GitLab over a mobile session", () => {
     // provider summary is asserted for the profile here.
     expect(JSON.stringify(core.gitlab)).not.toContain("gl-work");
   });
+});
+
+test("Gitea Actions logs and issue notes use the phone's profile viewer", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const route = "/api/gitea/request";
+  const connectionId = "gt-home";
+  const repository = "acme/widgets";
+  const requests = [
+    { operation: "job-log", connectionId, repository, runId: 50, jobId: 55 },
+    { operation: "issue-comment", connectionId, repository, number: 10, body: "Reviewed the report." },
+  ];
+  for (const request of requests) {
+    expect((await post(f, route, cookie, { ...request, connectionId: "gt-work" })).status).toBe(403);
+    expect((await post(f, route, cookie, request)).status).toBe(200);
+  }
+  const viewerId = `remote:${cookie.split("=")[1]}`;
+  expect(f.called("giteaRequest").map((call) => call.args)).toEqual(requests.map((request) => [request, viewerId]));
 });

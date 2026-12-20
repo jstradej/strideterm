@@ -140,6 +140,7 @@
             <strong>{{ job.name }}</strong>
             <small>{{ job.stage }} · {{ label(job.status) }}</small>
             <button
+              v-if="canReadJobLog"
               type="button"
               class="button button--ghost button--xs"
               :disabled="locked || logLoading"
@@ -448,6 +449,11 @@ const refOptions = computed(() =>
 );
 const selectedRef = computed(() => refs.value.find((item) => `${item.kind}:${item.name}` === refKey.value));
 const localCommandApi = computed(() => !isPeerWindow() && typeof window.StridetermHost?.postMessage !== "function");
+const canReadJobLog = computed(
+  () =>
+    Boolean(api().readGitLabProjectJobLog) &&
+    (!appStore.isMobileSession() || appStore.payload?.meta?.capabilities?.mobileGitLabProjectJobLogs === true),
+);
 const canWrite = computed(() =>
   Boolean(localCommandApi.value && selectedProject.value?.canWrite && api().runGitLabProjectPipeline),
 );
@@ -626,7 +632,7 @@ async function loadRefs() {
 async function loadJobLog(pipeline: PipelineRow, job: JobRow) {
   const project = selectedProject.value;
   const connection = selectedConnection.value;
-  if (!project || !connection || locked.value) return;
+  if (!project || !connection || locked.value || !canReadJobLog.value) return;
   logLoading.value = true;
   logError.value = "";
   activeLog.value = { pipelineId: pipeline.id, jobId: job.id, name: String(job.name || `Job #${job.id}`) };

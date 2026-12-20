@@ -7,7 +7,7 @@
  * resolves the owning profile from the parent PR's connection /
  * workspace before pushing into the notification store.
  */
-import { describe, expect, test, beforeEach, vi } from "vitest";
+import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { defineComponent, nextTick } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
@@ -109,6 +109,46 @@ describe("usePipelineNotifications — profile scoping", () => {
     (window as AnyApi).strideterm = { startupFlags: { windowId: "slot1" } };
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2025-01-01T00:00:00Z"));
+  });
+
+  afterEach(() => {
+    delete window.StridetermHost;
+  });
+
+  test("keeps resumed check results in Alerts and announces later foreground transitions", async () => {
+    window.StridetermHost = { postMessage: vi.fn() };
+    const appStore = useAppStore();
+    const notifStore = useNotificationStore();
+    const withCheck = (state: string) =>
+      buildPayload({
+        azureDevops: {
+          pullRequests: makePr({
+            prKey: "pr-1",
+            title: "P1 PR",
+            connectionId: "conn-a",
+            checks: [{ id: "check-1", name: "build", state }],
+          }),
+        },
+      });
+    appStore.payload = withCheck("pending");
+    const wrapper = mountHarness();
+    const setHostVisible = (visible: boolean) =>
+      window.dispatchEvent(new CustomEvent("strideterm:host-visibility", { detail: { visible } }));
+    setHostVisible(false);
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+    setHostVisible(true);
+
+    appStore.payload = withCheck("failed");
+    await nextTick();
+    expect(notifStore.sessions[0].events[0].body).toBe("Pipeline failed");
+    expect(notifStore.latestToast).toBeNull();
+
+    appStore.payload = withCheck("pending");
+    await nextTick();
+    appStore.payload = withCheck("failed");
+    await nextTick();
+    expect(notifStore.latestToast?.body).toBe("Pipeline failed");
+    wrapper.unmount();
   });
 
   test("drops pipeline transitions whose PR belongs to a different profile", async () => {

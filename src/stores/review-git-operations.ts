@@ -210,7 +210,7 @@ export function createReviewGitOperations(ctx: ReviewGitOperationsCtx) {
       sourceAlertId: `review-git:${event.operationId}`,
       occurredAt: event.finishedAt || new Date().toISOString(),
     });
-    if (!inserted) return;
+    if (!inserted || !notifications.canPresentBackgroundToast(event.finishedAt)) return;
     if (!notifications.pinned) notifications.pushToast({ ...entry, category: "review-git" });
     fireNotificationAlert(entry.title, entry.body, {
       tier: 2,

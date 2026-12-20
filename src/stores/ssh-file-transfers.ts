@@ -11,7 +11,7 @@ import {
 } from "../../electron/shared/ssh-file-events.js";
 import type { CallableTransport, Transport } from "../transport.js";
 import { fireNotificationAlert } from "../composables/useNotificationSound.js";
-import { useNotificationStore } from "./notifications.js";
+import { isNativeNotificationClient, useNotificationStore } from "./notifications.js";
 
 /**
  * Transfers this client has already been told about, newest last. Per client (browser storage), bounded, and
@@ -147,7 +147,11 @@ export const useSshFileTransfersStore = defineStore("ssh-file-transfers", () => 
         : `${run.direction === "upload" ? "Upload" : "Download"} finished`;
     const body = describeTransfer(run);
     if (failed) {
-      notifications.showError(title, body, { workspaceId: run.workspaceId, profileId: run.profileId });
+      notifications.showError(title, body, {
+        workspaceId: run.workspaceId,
+        profileId: run.profileId,
+        ...(!mine && isNativeNotificationClient() ? { backgroundOccurredAt: run.finishedAt ?? null } : {}),
+      });
       return;
     }
     const { event, inserted } = notifications.addAlertEvent({

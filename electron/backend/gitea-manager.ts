@@ -550,6 +550,17 @@ export class GiteaManager extends BaseProviderManager {
         at: comment.created_at,
         title: "New Gitea review comment",
         body: truncateBody(comment.body),
+        // A review summary has its own review id. Its timeline entry id cannot locate the summary.
+        ...(Number.isSafeInteger(comment.id) &&
+        comment.id > 0 &&
+        (comment.type === "comment" || comment.type === "code")
+          ? {
+              commentTarget: {
+                kind: comment.type === "code" ? "gitea-review-comment" : "gitea-issue-comment",
+                commentId: String(comment.id),
+              },
+            }
+          : {}),
       });
       context.newActivityEvents.push({ ...event, id: `${summary.prKey}:pr-new-comment:${comment.id}` });
     }

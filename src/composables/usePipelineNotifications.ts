@@ -105,7 +105,7 @@ export function usePipelineNotifications() {
   const notifStore = useNotificationStore();
 
   // provider:prKey:checkId → last known state and owning connection
-  const seenStates = new Map<string, { state: string; connectionId: string }>();
+  const seenStates = new Map<string, { state: string; connectionId: string; foregroundGeneration: number }>();
   const startupAt = Date.now();
 
   const pullRequestsOf = (provider: ReviewProviderId): Record<string, unknown> =>
@@ -127,6 +127,7 @@ export function usePipelineNotifications() {
       seenStates.set(`${provider}:${check.prKey}:${check.checkId}`, {
         state: check.state,
         connectionId: check.connectionId,
+        foregroundGeneration: notifStore.mobileForegroundGeneration,
       });
     }
   }
@@ -147,15 +148,16 @@ export function usePipelineNotifications() {
     }
 
     const checks = extractChecks(prs, provider);
+    const foregroundGeneration = notifStore.mobileForegroundGeneration;
     for (const check of checks) {
       if (deniedConnections.has(check.connectionId)) continue;
       const key = `${provider}:${check.prKey}:${check.checkId}`;
-      const prev = seenStates.get(key)?.state;
-      seenStates.set(key, { state: check.state, connectionId: check.connectionId });
+      const previous = seenStates.get(key);
+      seenStates.set(key, { state: check.state, connectionId: check.connectionId, foregroundGeneration });
 
       if (inStartupGrace) continue;
-      if (prev === undefined) continue; // first time — don't notify
-      const wasRunning = prev === "pending" || prev === "";
+      if (!previous) continue;
+      const wasRunning = previous.state === "pending" || previous.state === "";
       const isTerminal = check.state === "succeeded" || check.state === "failed";
       if (!wasRunning || !isTerminal) continue;
 
@@ -208,7 +210,11 @@ export function usePipelineNotifications() {
         category: "review",
         meta,
       });
-      const interrupt = notifStore.shouldInterruptBackground(event.id);
+      // Check snapshots have no completion timestamp. Only announce a transition whose pending
+      // state was observed during this foreground visit to the profile.
+      const interrupt =
+        notifStore.canPresentBackgroundTransition(previous.foregroundGeneration) &&
+        notifStore.shouldInterruptBackground(event.id);
       if (!interrupt) continue;
 
       notifStore.pushToast({

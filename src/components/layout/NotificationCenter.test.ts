@@ -200,6 +200,24 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
     wrapper.unmount();
   });
 
+  it("mutes a zero Needs you count and gives pending reviews their own badge", async () => {
+    useAppStore().payload = makePayload();
+    const store = useNotificationStore();
+    store.panelOpen = true;
+    const wrapper = mount(NotificationCenter);
+    const needsYou = wrapper.get(".notification-inbox__section--attention .notification-inbox__heading");
+    expect(needsYou.get(".notification-inbox__count").text()).toBe("0");
+    expect(needsYou.find(".notification-center__title-badge").exists()).toBe(false);
+
+    store.add({ viewId: "build", workspaceId: "ws-a", title: "Build finished", kind: "completed", reviewable: true });
+    store.add({ viewId: "ws-a:sh", workspaceId: "ws-a", title: "Answer a question", kind: "question" });
+    await nextTick();
+
+    expect(needsYou.get(".notification-center__title-badge").text()).toBe("1");
+    expect(wrapper.get(".notification-inbox__section--review .notification-inbox__count--review").text()).toBe("1");
+    wrapper.unmount();
+  });
+
   it("puts unseen results before collapsed Activity and keeps them when Activity is cleared", async () => {
     useAppStore().payload = makePayload();
     const store = useNotificationStore();
@@ -2098,6 +2116,114 @@ describe("NotificationCenter — Snoozed reminders", () => {
     expect(document.activeElement).toBe(row.element);
     expect(notifStore.sessions[0].snoozedUntil).toBeGreaterThan(Date.now());
     expect(notifStore.sessions[0].state).toBe("waiting");
+    wrapper.unmount();
+  });
+});
+
+describe("NotificationCenter — work result status", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.removeItem("strideterm-notifications-v2");
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "slot1" } };
+    useAppStore().payload = makePayload();
+    useNotificationStore().panelOpen = true;
+  });
+
+  it("labels the agent turn, completed task, and exit-zero command, including after review", async () => {
+    const store = useNotificationStore();
+    const rows = [
+      { viewId: "agent-stop", category: "terminal", reviewable: true, label: "Agent turn completed" },
+      { viewId: "task-done", category: "task", reviewable: true, label: "Task completed" },
+      { viewId: "command-exit-zero", category: "terminal", exitCode: 0, label: "Command succeeded" },
+    ];
+    for (const { viewId, category, reviewable, exitCode } of rows) {
+      store.add({
+        viewId,
+        workspaceId: "ws-a",
+        category,
+        reviewable,
+        title: "Work finished",
+        kind: "completed",
+        meta: { profileId: "p1", exitCode },
+      });
+    }
+
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+    const review = wrapper.get(".notification-inbox__section--review");
+    const activity = wrapper.get(".notification-inbox__section--activity");
+    const showActivity = activity.get(".notification-inbox__disclosure");
+    if (showActivity.attributes("aria-expanded") === "false") await showActivity.trigger("click");
+    for (const { viewId, reviewable, label } of rows) {
+      const row = (reviewable ? review : activity).get(`[data-notification-session="ws-a:${viewId}"]`);
+      const icon = row.get(".notification-item__success-icon.lucide-circle-check");
+      expect(icon.attributes("role")).toBe("img");
+      expect(icon.attributes("aria-label")).toBe(label);
+      expect(icon.attributes("aria-hidden")).toBeUndefined();
+      expect(row.get(".notification-item__icon").attributes("title")).toBe(label);
+    }
+
+    const mark = review.get('[data-notification-session="ws-a:agent-stop"] [data-testid="notification-mark-reviewed"]');
+    expect(mark.get(".lucide-check-check").attributes("aria-hidden")).toBe("true");
+    expect(mark.attributes("aria-label")).toBe("Mark reviewed");
+    await mark.trigger("click");
+    expect(review.find('[data-notification-session="ws-a:agent-stop"]').exists()).toBe(false);
+    const archived = activity.get('[data-notification-session="ws-a:agent-stop"]');
+    expect(archived.classes()).toContain("notification-item--resolved");
+    expect(archived.isVisible()).toBe(true);
+    expect(archived.get(".notification-item__success-icon").attributes("aria-label")).toBe("Agent turn completed");
+    wrapper.unmount();
+  });
+
+  it("keeps decisions, quiet events, unknown results, failures, and provider events out of the green status", async () => {
+    const store = useNotificationStore();
+    store.add({
+      workspaceId: "ws-a",
+      title: "Earlier turn finished",
+      viewId: "question",
+      kind: "completed",
+      category: "terminal",
+      reviewable: true,
+    });
+    const events = [
+      { viewId: "question", kind: "question", category: "terminal" },
+      { viewId: "quiet", kind: "info", category: "terminal", exitCode: 0 },
+      { viewId: "unknown", kind: "completed", category: "terminal" },
+      { viewId: "failed-command", kind: "completed", category: "terminal", exitCode: 1, reviewable: true },
+      { viewId: "terminal-error", kind: "error", category: "terminal" },
+      { viewId: "failed-task", kind: "waiting", category: "task", taskFailure: true },
+      { viewId: "review", kind: "review", category: "review" },
+      { viewId: "pipeline", kind: "completed", category: "review", exitCode: 0, metaKind: "pipeline" },
+    ] as const;
+    for (const event of events) {
+      store.add({
+        workspaceId: "ws-a",
+        title: event.viewId,
+        viewId: event.viewId,
+        kind: event.kind,
+        category: event.category,
+        reviewable: "reviewable" in event ? event.reviewable : undefined,
+        meta: {
+          profileId: "p1",
+          exitCode: "exitCode" in event ? event.exitCode : undefined,
+          taskFailure: "taskFailure" in event ? event.taskFailure : undefined,
+          kind: "metaKind" in event ? event.metaKind : undefined,
+        },
+      });
+    }
+    store.setState("ws-a:quiet", "resolved");
+    const wrapper = mount(NotificationCenter);
+    await nextTick();
+    const row = (viewId: string) => wrapper.get(`[data-notification-session="ws-a:${viewId}"]`);
+    for (const { viewId } of events) {
+      expect(row(viewId).find(".notification-item__success-icon").exists()).toBe(false);
+    }
+    for (const viewId of ["failed-command", "failed-task", "terminal-error"]) {
+      expect(row(viewId).classes()).toContain("notification-item--failed");
+      expect(row(viewId).find(".notification-item__icon .lucide-circle-alert").exists()).toBe(true);
+    }
+    expect(row("question").find(".notification-item__icon .lucide-circle-question-mark").exists()).toBe(true);
+    expect(row("question").find('[aria-label="Mark handled"] .lucide-circle-check').exists()).toBe(true);
     wrapper.unmount();
   });
 });

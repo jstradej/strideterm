@@ -293,10 +293,10 @@ export interface MobileFirebaseRestClient {
   forgetSession(forgetCredential?: () => Promise<void>): Promise<void>;
 
   get<T>(path: string): Promise<T | null>;
-  set(path: string, value: unknown): Promise<void>;
+  set(path: string, value: unknown, options?: { silent?: boolean }): Promise<void>;
   remove(path: string): Promise<void>;
   /** Root-level multi-location update; keys are absolute paths. Atomic server-side. */
-  updateMulti(updates: Record<string, unknown>): Promise<void>;
+  updateMulti(updates: Record<string, unknown>, options?: { path?: string; silent?: boolean }): Promise<void>;
   /** Reads a node plus its ETag, for {@link setIfMatch}. */
   getWithEtag<T>(path: string): Promise<{ value: T | null; etag: string }>;
   /** Compare-and-set. Returns false when the node changed under us (HTTP 412). */
@@ -320,6 +320,7 @@ export interface MobileFirebaseRestClient {
    * header) — that is exactly the status quo it replaces, never worse.
    */
   serverNow(): Promise<number>;
+  cachedServerClockOffset?(): number;
 
   /** Invokes an `onCall` Cloud Function and returns its `result`. */
   callFunction<TResult>(name: string, data: unknown): Promise<TResult>;
@@ -626,19 +627,25 @@ export function createMobileFirebaseRestClient(deps: MobileFirebaseRestClientDep
       return (body ?? null) as T | null;
     },
 
-    async set(path: string, value: unknown): Promise<void> {
-      await rtdbRequest("PUT", path, { body: value });
+    async set(path: string, value: unknown, options?: { silent?: boolean }): Promise<void> {
+      await rtdbRequest("PUT", path, {
+        body: value,
+        params: options?.silent ? { print: "silent" } : undefined,
+      });
     },
 
     async remove(path: string): Promise<void> {
       await rtdbRequest("DELETE", path);
     },
 
-    async updateMulti(updates: Record<string, unknown>): Promise<void> {
+    async updateMulti(updates: Record<string, unknown>, options?: { path?: string; silent?: boolean }): Promise<void> {
       // A PATCH at the root with absolute path keys is RTDB's multi-location update: the server
       // applies all of them or none. This is how the two-phase quota bump writes its three
       // window nodes without an interleaved partial state.
-      await rtdbRequest("PATCH", "", { body: updates });
+      await rtdbRequest("PATCH", options?.path ?? "", {
+        body: updates,
+        params: options?.silent ? { print: "silent" } : undefined,
+      });
     },
 
     async getWithEtag<T>(path: string): Promise<{ value: T | null; etag: string }> {
@@ -748,6 +755,8 @@ export function createMobileFirebaseRestClient(deps: MobileFirebaseRestClientDep
         controller.abort();
       };
     },
+
+    cachedServerClockOffset: () => serverTimeOffsetMs ?? 0,
 
     async serverNow(): Promise<number> {
       if (serverTimeOffsetMs === null || now() - serverTimeSampledAt > SERVER_TIME_SAMPLE_TTL_MS) {

@@ -56,7 +56,10 @@ export type MobileReviewProvider = import("../review-providers.js").ReviewProvid
 export type MobilePullRequestDraftState = "draft" | "ready";
 export type MobileReviewLaunchStatus = "started" | "failed";
 export type MobileNotificationFeature =
-  "review-comment-target-v1" | "review-provider-gitlab-v1" | "review-provider-gitea-v1";
+  | "review-comment-target-v1"
+  | "review-provider-gitlab-v1"
+  | "review-provider-gitea-v1"
+  | "review-comment-target-gitea-v1";
 
 /**
  * Transport-neutral notification event (plan §10.1). Created once by the
@@ -79,6 +82,10 @@ export interface ExternalNotificationEvent {
   /** Alert/notification kind as classified elsewhere (e.g. "waiting", "completed", "info", "review", "pipeline"). */
   kind: string;
   priority: ExternalNotificationPriority;
+  /** The source explicitly marked this alert as time-critical. */
+  timeCritical?: boolean;
+  /** An idle prompt reports terminal state without asking the user to decide anything. */
+  passiveTerminalWait?: boolean;
   title: string;
   detail: string;
   /** Display context carried inside the encrypted mobile payload. */

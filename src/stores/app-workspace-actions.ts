@@ -727,6 +727,13 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
         ? run.reason || run.resultExcerpt || "Disabled after repeated failures."
         : run.resultExcerpt || run.reason || workspace?.name || "Automation run finished";
     const urgency = failed ? "urgent" : "normal";
+    const meta = {
+      profileId: run.profileId,
+      runId: run.runId,
+      automationFailure: failed,
+      automationOutcome: run.disabledReason === "failures" ? "disabled" : run.state,
+      ...(userRequested ? { triggerType: "manual" } : {}),
+    };
     const { event, inserted } = notifications.addAlertEvent({
       title,
       body,
@@ -737,13 +744,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       workspaceName: workspace?.name || "Automation",
       viewId: `automation:${run.workspaceId}`,
       category: "automation",
-      meta: {
-        profileId: run.profileId,
-        runId: run.runId,
-        automationFailure: failed,
-        automationOutcome: run.disabledReason === "failures" ? "disabled" : run.state,
-        ...(userRequested ? { triggerType: "manual" } : {}),
-      },
+      meta,
       sourceAlertId,
       occurredAt: finishedAt,
       historical: late,
@@ -758,6 +759,7 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     notifications.pushToast({
       ...event,
       category: "automation",
+      meta,
       sessionId: notifications.notificationSessionIdForEvent(event.id),
     });
     fireNotificationAlert(event.title, event.body, {
@@ -829,7 +831,12 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       if (late) continue;
       if (!notifications.shouldInterruptBackground(event.id, { actionable: autoDisabled })) continue;
       const sessionId = notifications.notificationSessionIdForEvent(event.id);
-      notifications.pushToast({ ...event, category: "automation", sessionId });
+      notifications.pushToast({
+        ...event,
+        category: "automation",
+        sessionId,
+        meta: { automationFailure: autoDisabled },
+      });
       fireNotificationAlert(event.title, event.body, {
         tier: 2,
         urgency: "normal",

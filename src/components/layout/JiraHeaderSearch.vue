@@ -786,7 +786,9 @@
               <p v-if="githubLinkNotice" role="status" class="jira-header-search__notice">{{ githubLinkNotice }}</p>
             </div>
             <!-- Editing lives in the Issues tab; quick search only previews and hands the issue over. -->
-            <div v-if="githubPane && store.getApi()?.updateGitHubIssue && !busy && !error">
+            <div
+              v-if="githubPane && (store.getApi()?.updateGitHubIssue || mobileGitHubIssueComments) && !busy && !error"
+            >
               <p
                 v-if="issueStateNotice"
                 :role="issueStateNoticeIsError ? 'alert' : 'status'"
@@ -853,7 +855,7 @@
                 </footer>
               </form>
               <form
-                v-else-if="issueEditDraft"
+                v-else-if="issueEditDraft && store.getApi()?.updateGitHubIssue"
                 class="jira-header-search__github-edit jira-header-search__github-card"
                 @submit.prevent="saveGitHubIssueEdit"
               >
@@ -958,7 +960,10 @@
                   </button>
                 </footer>
               </form>
-              <div v-else-if="confirmIssueStatus" class="jira-header-search__github-card">
+              <div
+                v-else-if="confirmIssueStatus && store.getApi()?.updateGitHubIssue"
+                class="jira-header-search__github-card"
+              >
                 <p>
                   Set the status of {{ selectedGitHubIssue.repository }}#{{ selectedGitHubIssue.number }} to "{{
                     confirmIssueStatus.name
@@ -984,7 +989,10 @@
                   </button>
                 </footer>
               </div>
-              <div v-else-if="confirmIssueState" class="jira-header-search__github-card">
+              <div
+                v-else-if="confirmIssueState && store.getApi()?.updateGitHubIssue"
+                class="jira-header-search__github-card"
+              >
                 <p>
                   {{ selectedGitHubIssue.state === "open" ? "Close" : "Reopen" }}
                   {{ selectedGitHubIssue.repository }}#{{ selectedGitHubIssue.number }}?
@@ -1024,7 +1032,7 @@
               </div>
               <div v-else class="jira-header-search__actions jira-header-search__issue-tools">
                 <button
-                  v-if="canEditGitHubIssue"
+                  v-if="store.getApi()?.updateGitHubIssue && canEditGitHubIssue"
                   type="button"
                   class="button button--ghost"
                   :disabled="savingIssueState"
@@ -1047,6 +1055,7 @@
                   Add comment
                 </button>
                 <details
+                  v-if="store.getApi()?.updateGitHubIssue"
                   ref="issueMoreMenu"
                   class="jira-header-search__more-menu"
                   @keydown.esc.stop.prevent="closeIssueMoreMenu"
@@ -2154,6 +2163,12 @@ const selectedGitHubAccount = computed(() => {
   const account = githubConnections.value.find(({ id }) => id === selectedGitHubIssue.value?.connectionId);
   return account?.currentUserLogin || account?.label || account?.id;
 });
+const mobileGitHubIssueComments = computed(
+  () =>
+    store.isMobileSession() &&
+    store.payload?.meta?.capabilities?.mobileGitHubIssueComments === true &&
+    Boolean(store.getApi()?.commentGitHubIssue),
+);
 const issueCreation = ref<(GitHubIssueCreate & { account: string; host: string }) | null>(null);
 const issueCreationResult = ref<GitHubIssueCreateResult | null>(null);
 const issueCreationNotice = ref("");
@@ -3411,7 +3426,7 @@ function jiraInboxId(): string {
 async function ensureJiraInbox(): Promise<string> {
   const existing = jiraInboxId();
   if (existing) return existing;
-  if (store.isMobileSession()) return "";
+  if (store.isMobileSession() && store.payload?.meta?.capabilities?.mobileJiraInboxCreation !== true) return "";
   const api = store.getApi() as { ensureJiraWorkspace?: () => Promise<unknown> };
   if (!api.ensureJiraWorkspace) return "";
   const result = (await api.ensureJiraWorkspace()) as { id?: string; workspaceId?: string };
@@ -3934,7 +3949,21 @@ async function saveGitHubIssueUpdate(
 ): Promise<boolean> {
   const issue = selectedGitHubIssue.value;
   const api = store.getApi();
-  if (!issue || !api?.updateGitHubIssue || busy.value || savingIssueState.value) return false;
+  if (!issue || !api || busy.value || savingIssueState.value) return false;
+  const request = {
+    connectionId: issue.connectionId,
+    repository: issue.repository,
+    number: issue.number,
+    issueId: issue.id,
+    ...(issue.nodeId && { expectedNodeId: issue.nodeId }),
+    expectedUpdatedAt: issue.updatedAt,
+    ...change,
+  };
+  const write =
+    request.action === "comment" && mobileGitHubIssueComments.value
+      ? () => api.commentGitHubIssue!(request)
+      : api.updateGitHubIssue && (() => api.updateGitHubIssue!(request));
+  if (!write) return false;
   const current = generation;
   // Whether this issue is still the one on screen; otherwise the outcome goes to a toast.
   const shownIssue = () => {
@@ -3946,15 +3975,7 @@ async function saveGitHubIssueUpdate(
   savingIssueState.value = true;
   let saved = false;
   try {
-    const result = await api.updateGitHubIssue({
-      connectionId: issue.connectionId,
-      repository: issue.repository,
-      number: issue.number,
-      issueId: issue.id,
-      ...(issue.nodeId && { expectedNodeId: issue.nodeId }),
-      expectedUpdatedAt: issue.updatedAt,
-      ...change,
-    });
+    const result = await write();
     const selected = shownIssue();
     if (!selected) {
       reportHiddenGitHubIssueWrite(issue, change.action, result);

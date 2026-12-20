@@ -994,6 +994,37 @@ describe("WorkspaceDialog", () => {
   });
 
   describe("browseCwd — rejection is caught and surfaced as a toast, not an unhandled rejection", () => {
+    test.each([true, false])(
+      "creates an empty-profile mobile workspace with or without Browse (%s)",
+      async (hasPicker) => {
+        vi.spyOn(useAppStore(), "isMobileSession").mockReturnValue(true);
+        const browseDirectory = vi.fn().mockResolvedValue("C:/Projects/First");
+        const onSubmit = vi.fn();
+        const wrapper = mountDialog({ onSubmit }, hasPicker ? { browseDirectory } : {});
+        try {
+          const cwd = wrapper.get<HTMLInputElement>('input[name="cwd"]');
+          const browse = wrapper.find('button[type="button"].input-with-action__btn');
+          expect(browse.exists()).toBe(hasPicker);
+          if (hasPicker) {
+            await browse.trigger("click");
+            await flushPromises();
+            expect(browseDirectory).toHaveBeenCalledExactlyOnceWith("");
+          } else {
+            expect(wrapper.get('[data-testid="cwd-mobile-hint"]').text()).toContain("on the desktop");
+            await cwd.setValue("C:/Projects/First");
+          }
+          expect(cwd.element.value).toBe("C:/Projects/First");
+          await wrapper.get('input[name="name"]').setValue("First");
+          await wrapper.get("form").trigger("submit");
+          expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ name: "First", cwd: "C:/Projects/First" }),
+          );
+        } finally {
+          wrapper.unmount();
+        }
+      },
+    );
+
     test("accepted browse result updates the working directory field", async () => {
       const browseDirectory = vi.fn().mockResolvedValueOnce("C:/picked");
       const wrapper = mount(WorkspaceDialog, {

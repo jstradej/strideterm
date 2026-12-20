@@ -351,6 +351,18 @@ describe("authorization: membership / capability / profile", () => {
 });
 
 describe("notification feature negotiation", () => {
+  test("catalog echoes only the requesting phone's existing feature registration", async () => {
+    const { dispatcher } = await createFixture();
+    const device = makeDevice({
+      profileAllowlist: ["default"],
+      notificationFeatures: ["review-comment-target-v1", "review-provider-gitea-v1"],
+    });
+    const result = await dispatcher.dispatch(makeCommand({ type: "profile.catalog.get", payload: {} }), device);
+    expect(result.data).toMatchObject({
+      registeredNotificationFeatures: ["review-comment-target-v1", "review-provider-gitea-v1"],
+    });
+  });
+
   test("advertises comment routing in the profile catalog and persists the authenticated device opt-in", async () => {
     const setNotificationFeatures = vi.fn(async () => {});
     const { dispatcher } = await createFixture({}, null, null, { setNotificationFeatures });
@@ -358,7 +370,12 @@ describe("notification feature negotiation", () => {
 
     const catalog = await dispatcher.dispatch(makeCommand({ type: "profile.catalog.get", payload: {} }), device);
     expect(catalog.data).toMatchObject({
-      notificationFeatures: ["review-comment-target-v1", "review-provider-gitlab-v1", "review-provider-gitea-v1"],
+      notificationFeatures: [
+        "review-comment-target-v1",
+        "review-provider-gitlab-v1",
+        "review-provider-gitea-v1",
+        "review-comment-target-gitea-v1",
+      ],
     });
 
     const result = await dispatcher.dispatch(
@@ -431,7 +448,12 @@ describe("profile catalog", () => {
 
     expect(result).toMatchObject({ status: "succeeded", errorCode: null });
     expect(result.data).toEqual({
-      notificationFeatures: ["review-comment-target-v1", "review-provider-gitlab-v1", "review-provider-gitea-v1"],
+      notificationFeatures: [
+        "review-comment-target-v1",
+        "review-provider-gitlab-v1",
+        "review-provider-gitea-v1",
+        "review-comment-target-gitea-v1",
+      ],
       profiles: [
         { id: "default", name: "Default 2", workspaceCount: 1, workspaceNames: ["Fix the parser #3"] },
         { id: "other", name: "asdf", workspaceCount: 1, workspaceNames: [] },
@@ -448,7 +470,12 @@ describe("profile catalog", () => {
       makeDevice({ capabilities: ["status.read"] }),
     );
     expect(result.data).toEqual({
-      notificationFeatures: ["review-comment-target-v1", "review-provider-gitlab-v1", "review-provider-gitea-v1"],
+      notificationFeatures: [
+        "review-comment-target-v1",
+        "review-provider-gitlab-v1",
+        "review-provider-gitea-v1",
+        "review-comment-target-gitea-v1",
+      ],
       profiles: [{ id: "default", name: "Default", workspaceCount: 1, workspaceNames: ["Fix the parser #3"] }],
     });
   });

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { WebSocket } from "ws";
+import { PEER_DESKTOP_ACTIVITY_PATH } from "./mobile/mobile-continuity.js";
 import { PEER_DENIED_ROUTES } from "./peer-session-route-policy.js";
 import { startRemoteServer } from "./remote-server.js";
 import type { RemoteClientRegistry } from "./remote-client-registry.js";
@@ -345,6 +346,60 @@ describe("peer origin: a paired desktop is an ordinary remote client", () => {
     expect(core.appState.workspaces.map((w) => w.id)).toEqual(["ws-home"]);
     expect(res.body).not.toContain("Work repo");
     expect(res.body).not.toContain(MASTER_UNUSED);
+  });
+
+  test("admits desktop input only on a bound TLS peer view of the same host profile", async () => {
+    const f = await startFixture();
+    await f.pair();
+    const phone = "a".repeat(43);
+    const at = Date.now();
+    const body = { at, ageMs: 0, phones: [phone] };
+    const route = `${PEER_DESKTOP_ACTIVITY_PATH}?profileId=home&privateQuery=audit-activity-private`;
+    const auditEntries = () => {
+      try {
+        return readFileSync(path.join(getLogDir(), "peer-origin-api-audit.log"), "utf8")
+          .split("\n")
+          .filter((line) => line.includes(`"path":"${PEER_DESKTOP_ACTIVITY_PATH}"`));
+      } catch {
+        return [];
+      }
+    };
+    const priorAuditEntries = auditEntries().length;
+
+    expect((await f.api(route, { method: "POST", body })).status).toBe(404);
+    expect((await f.api("/api/state?profileId=home", { method: "GET" })).status).toBe(200);
+    expect((await f.api(`${PEER_DESKTOP_ACTIVITY_PATH}?profileId=work`, { method: "POST", body })).status).toBe(204);
+    expect(f.runtime.called("recordPeerDesktopInput")).toHaveLength(0);
+
+    expect((await f.api(route, { method: "POST", body })).status).toBe(204);
+    expect(f.runtime.called("recordPeerDesktopInput")[0]?.args).toEqual([
+      f.deviceId,
+      expect.objectContaining({ profileId: "home", activeWorkspaceId: "ws-home" }),
+      at,
+      [phone],
+    ]);
+    const lockedAt = Date.now();
+    expect((await f.api(route, { method: "POST", body: { at: lockedAt, locked: true } })).status).toBe(204);
+    expect(f.runtime.called("lockPeerDesktopActivity")[0]?.args).toEqual([f.deviceId, lockedAt]);
+
+    await waitFor(() => auditEntries().length >= priorAuditEntries + 4, "peer activity audit");
+    const writes = auditEntries().slice(priorAuditEntries);
+    expect(writes.map((line) => JSON.parse(line.slice(line.indexOf("{"))))).toEqual([
+      {
+        method: "POST",
+        path: PEER_DESKTOP_ACTIVITY_PATH,
+        statusCode: 404,
+        durationMs: expect.any(Number),
+        remoteAddress: expect.any(String),
+      },
+      ...Array.from({ length: 3 }, () => ({
+        method: "POST",
+        path: PEER_DESKTOP_ACTIVITY_PATH,
+        statusCode: 204,
+        durationMs: expect.any(Number),
+        remoteAddress: expect.any(String),
+      })),
+    ]);
   });
 
   test("its session is peer:<device>:<client>, non-mobile, and the runtime sees that viewer id", async () => {

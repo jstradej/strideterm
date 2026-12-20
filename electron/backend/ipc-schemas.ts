@@ -3058,16 +3058,18 @@ const githubIssueReopen = githubIssueUpdateTarget.extend({ action: z.literal("re
 export const githubIssueStateChangeSchema = z.discriminatedUnion("action", [githubIssueClose, githubIssueReopen]);
 export type GitHubIssueStateChangeRequest = z.infer<typeof githubIssueStateChangeSchema>;
 
+export const githubIssueCommentSchema = githubIssueUpdateTarget
+  .extend({
+    action: z.literal("comment"),
+    body: z.string().trim().min(1).max(gitHubIssueCommentLimit),
+    expectedCommentCount: z.number().int().nonnegative(),
+  })
+  .strict();
+
 export const githubIssueUpdateSchema = z.discriminatedUnion("action", [
   githubIssueClose,
   githubIssueReopen,
-  githubIssueUpdateTarget
-    .extend({
-      action: z.literal("comment"),
-      body: z.string().trim().min(1).max(gitHubIssueCommentLimit),
-      expectedCommentCount: z.number().int().nonnegative(),
-    })
-    .strict(),
+  githubIssueCommentSchema,
   githubIssueUpdateTarget
     .extend({
       action: z.literal("edit"),

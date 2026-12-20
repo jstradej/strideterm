@@ -1196,9 +1196,14 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         gitlab.updateGitLabIssue(payload, options),
       );
     },
-    async commentGitLabIssue(payload: GitLabIssueComment, windowId?: string) {
-      if (windowId?.startsWith("remote:") || windowId?.startsWith("peer:"))
+    async commentGitLabIssue(payload: GitLabIssueComment, windowId?: string, source?: "mobile") {
+      if (source === "mobile") {
+        if (!windowId?.startsWith("remote:") || !callerProfileOf(windowId)) {
+          throw new Error("Posting GitLab issue notes requires a mobile session bound to a profile.");
+        }
+      } else if (windowId?.startsWith("remote:") || windowId?.startsWith("peer:")) {
         throw new Error("Comment on GitLab issues from the desktop.");
+      }
       return gitLabIssueCall(payload.connectionId, windowId, false, (options) =>
         gitlab.commentGitLabIssue(payload, options),
       );

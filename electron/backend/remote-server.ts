@@ -1,3 +1,4 @@
+import { DESKTOP_ACTIVITY_TTL_MS, PEER_DESKTOP_ACTIVITY_PATH } from "./mobile/mobile-continuity.js";
 import { cancelFileSearch } from "./file-search.js";
 import { giteaRequestSchema } from "../shared/gitea-requests.js";
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
@@ -144,6 +145,8 @@ import {
   gitLabIssueAssigneesSchema,
   gitLabIssueSearchSchema,
   gitLabIssueRefSchema,
+  gitLabIssueCommentSchema,
+  githubIssueCommentSchema,
   gitlabIdSchema,
   telegramPreferencesSchema,
   gitlabAuditLogQuerySchema,
@@ -644,6 +647,13 @@ interface Runtime {
     } | null,
   ): void;
   clearRemoteBrowserTickets?(): void;
+  recordPeerDesktopInput?(
+    deviceId: string,
+    view: { profileId: string; activeWorkspaceId: string; activeSessionId: string },
+    at: number,
+    phones: string[],
+  ): void;
+  lockPeerDesktopActivity?(deviceId: string, at?: number): void;
   issueRemoteBrowserTicket?(profileId: string, origin: string): string;
   consumeRemoteBrowserTicket?(ticket: string, origin: string): { profileId: string } | null;
   isCloudflareTunnelConnected?(): boolean;
@@ -734,6 +744,7 @@ interface Runtime {
   submitToSession(sessionId: string, text: string, viewerId?: string, originWorkspaceId?: string): unknown;
   resizeSession(sessionId: string, size: import("../shared/ipc-bridge.js").TerminalSize, viewerId?: string): void;
   jiraRemoteEnsureWorkspace(profileId: string): Promise<unknown>;
+  jiraMobileEnsureWorkspace?(profileId: string, sessionId: string): Promise<{ workspaceId: string }>;
   // getTerminalReplaySnapshot / getTerminalReplay and all other methods are
   // accessed dynamically via the string index signature below.
   // All other methods accessed dynamically via string keys
@@ -1733,13 +1744,13 @@ function readRequestBody(request: IncomingMessage): Promise<Record<string, unkno
   return parsed;
 }
 
-function readRequestBodyOnce(request: IncomingMessage): Promise<Record<string, unknown>> {
+function readRequestBodyOnce(request: IncomingMessage, maxBytes = MAX_BODY_SIZE): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     request.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_SIZE) {
+      if (size > maxBytes) {
         request.destroy();
         reject(new Error("Request body too large"));
         return;
@@ -2032,7 +2043,19 @@ type ApiRouteHandler = (
 const API_ROUTES: Record<string, ApiRouteHandler> = {
   // This only creates/returns the caller's local inbox workspace. The profile is resolved from
   // the authenticated remote client, never from request data.
-  "/api/jira/ensure-workspace": (runtime, _body, caller) => runtime.jiraRemoteEnsureWorkspace(caller?.profileId || ""),
+  "/api/jira/ensure-workspace": (runtime, body, caller) => {
+    if (!caller?.mobile) return runtime.jiraRemoteEnsureWorkspace(caller?.profileId || "");
+    if (!caller.profileId || !caller.sessionId) {
+      throw new ClientRequestError("Jira inbox creation requires a mobile session bound to a profile.", 403);
+    }
+    if (Object.keys(body).length > 0) {
+      throw new ClientRequestError("Jira inbox creation expects an empty request body.", 400);
+    }
+    if (!runtime.jiraMobileEnsureWorkspace) {
+      throw new ClientRequestError("Mobile Jira inbox creation is unavailable on this desktop.", 501);
+    }
+    return runtime.jiraMobileEnsureWorkspace(caller.profileId, caller.sessionId);
+  },
   "/api/jira/connections": (runtime, _body, caller) => runtime.jiraRemoteListConnections(caller?.profileId || ""),
   "/api/jira/polling/nudge": (runtime, _body, caller) => runtime.jiraRemoteNudgePolling(caller?.profileId || ""),
   "/api/jira/my-issues": (runtime, body, caller) =>
@@ -3489,6 +3512,25 @@ export async function startRemoteServer({
     });
   }
 
+  function auditApiRequest(
+    request: IncomingMessage,
+    response: ServerResponse,
+    pathname: string,
+    reportAborted = false,
+  ): void {
+    const startedAt = Date.now();
+    const remoteAddress = request.socket?.remoteAddress;
+    response.once(reportAborted ? "close" : "finish", () => {
+      audit.info("api request", {
+        method: request.method,
+        path: pathname,
+        statusCode: response.writableFinished ? response.statusCode : 499,
+        durationMs: Date.now() - startedAt,
+        remoteAddress,
+      });
+    });
+  }
+
   /** Constant-time compare of the connector guard header against this server's own secret. */
   function relayGuardPassed(headers: IncomingMessage["headers"]): boolean {
     const presented = headers[RELAY_ORIGIN_GUARD_HEADER];
@@ -3754,18 +3796,24 @@ export async function startRemoteServer({
   }
 
   /** Mints a session bound to a mobile device, from an already-consumed WebView ticket record (never from client-supplied fields). */
-  function mintMobileSession(ticket: {
-    deviceId: string;
-    pairId: string;
-    profileId: string;
-    workspaceId?: string;
-    sessionIdleTtlMs?: number;
-  }): string {
+  function mintMobileSession(
+    ticket: {
+      deviceId: string;
+      pairId: string;
+      profileId: string;
+      workspaceId?: string;
+      sessionIdleTtlMs?: number;
+    },
+    preferredPanelId?: string,
+  ): string {
     const id = randomBytes(32).toString("base64url");
     const appState = (runtime.getPayload() as Record<string, unknown>).appState;
     try {
       registry.getOrCreate(id, appState, ticket.profileId);
-      if (ticket.workspaceId) registry.activateWorkspace(id, ticket.workspaceId, appState);
+      if (ticket.workspaceId) {
+        registry.activateWorkspace(id, ticket.workspaceId, appState);
+        if (preferredPanelId) registry.seedPreferredPanel(id, ticket.workspaceId, preferredPanelId, appState);
+      }
     } catch (error) {
       registry.remove(id);
       throw error;
@@ -4125,6 +4173,35 @@ export async function startRemoteServer({
       }
     };
 
+  function requirePairedMobileViewer(windowId: string) {
+    const sessionId = parseRemoteViewerId(windowId);
+    const session = sessionId ? activeSessions.get(sessionId) : undefined;
+    const profileId = sessionId ? registry.get(sessionId)?.profileId : undefined;
+    if (
+      !session?.deviceId ||
+      !session.pairId ||
+      !profileId ||
+      !runtime.isMobileSessionStillAuthorized?.(session.deviceId, profileId)
+    ) {
+      throw new ClientRequestError("Posting issue comments here requires a paired mobile session.", 403);
+    }
+  }
+
+  function saveWorkspaceForViewer(body: Record<string, unknown>, windowId: string) {
+    const workspace = body.workspace || body.project;
+    const sessionId = parseRemoteViewerId(windowId);
+    if (sessionId && activeSessions.get(sessionId)?.deviceId) {
+      const profileId = registry.get(sessionId)?.profileId;
+      if (!profileId) throw new ClientRequestError("Workspace creation requires a mobile profile.", 403);
+      const asserted = (workspace as { profileId?: unknown } | null | undefined)?.profileId;
+      if (asserted && asserted !== profileId) {
+        throw new ClientRequestError("Profile does not match this mobile session", 403);
+      }
+      return runtime.saveWorkspace(workspace, windowId, { mobileCreation: { profileId } });
+    }
+    return runtime.saveWorkspace(workspace, windowId);
+  }
+
   const slotAwareRoute: Record<
     string,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -4255,8 +4332,15 @@ export async function startRemoteServer({
     "/api/github/project-board": (body, windowId, signal) => runtime.getGitHubProjectBoard(body, windowId, signal),
     "/api/github/issue-search": (body, windowId, signal) => runtime.searchGitHubIssues(body, windowId, signal),
     "/api/github/issue-filter-options": (body, windowId) => runtime.githubIssueFilterOptions(body, windowId),
-    // A read with the connection's token, like issue-search. The writes (status of `gh`, adding attachments) have no
-    // route: issue changes and the host's own `gh` login are desktop only.
+    "/api/github/issues/comment": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.updateGitHubIssue(
+        validateIpc(githubIssueCommentSchema, body, "POST /api/github/issues/comment"),
+        windowId,
+        "mobile",
+      );
+    },
+    // This read uses the connection's token. Attachment uploads and the host's `gh` login stay on the desktop.
     "/api/github/issue-attachment": (body, windowId) => runtime.getGitHubIssueAttachment(body, windowId),
     "/api/github/file-viewed": (body: GitHubFileViewed, windowId) => runtime.setGitHubFileViewed(body, windowId),
     "/api/github/comment-reaction": (body, windowId) => runtime.setGitHubCommentReaction(body, windowId),
@@ -4327,6 +4411,14 @@ export async function startRemoteServer({
       ),
     "/api/gitlab/issues/detail": (body, windowId) =>
       runtime.getGitLabIssueDetail(validateIpc(gitLabIssueRefSchema, body, "POST /api/gitlab/issues/detail"), windowId),
+    "/api/gitlab/issues/comment": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.commentGitLabIssue(
+        validateIpc(gitLabIssueCommentSchema, body, "POST /api/gitlab/issues/comment"),
+        windowId,
+        "mobile",
+      );
+    },
     "/api/gitlab/audit-log/query": (body, windowId) =>
       Promise.resolve(
         runtime.queryGitLabAuditLog(
@@ -4640,8 +4732,8 @@ export async function startRemoteServer({
     // saveWorkspace can change profileId or overwrite an existing
     // workspace; without slot-aware routing a remote on profile B
     // could create entries in profile A or hijack profile-A workspaces.
-    "/api/workspace/save": (body, windowId) => runtime.saveWorkspace(body.workspace || body.project, windowId),
-    "/api/project/save": (body, windowId) => runtime.saveWorkspace(body.workspace || body.project, windowId),
+    "/api/workspace/save": saveWorkspaceForViewer,
+    "/api/project/save": saveWorkspaceForViewer,
     "/api/workspace/set-ui-state": (body, windowId) =>
       runtime.setWorkspaceUIState(body.workspaceId, body.uiState, windowId),
     // Task lifecycle ops drive the runner against the workspace's cwd
@@ -5036,6 +5128,8 @@ export async function startRemoteServer({
     };
   }
 
+  const peerActivityRate = new Map<string, { startedAt: number; count: number }>();
+
   async function handleHttpRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
     try {
       // The relay origin answers only its own connector. This runs before routing, before the
@@ -5055,6 +5149,59 @@ export async function startRemoteServer({
       const requestUrl = request.url || "/";
       const url = new URL(requestUrl, "http://localhost");
       const isApiRoute = url.pathname.startsWith("/api/");
+
+      if (request.method === "POST" && url.pathname === PEER_DESKTOP_ACTIVITY_PATH) {
+        auditApiRequest(request, response, PEER_DESKTOP_ACTIVITY_PATH, true);
+        const sessionId = peerSessionFromHeaders(request.headers);
+        const view = registry.get(sessionId);
+        const deviceId = sessionId.split(":")[1];
+        if (!isPeerOrigin || !deviceId || !view || !activeSessions.has(sessionId)) {
+          writeHead(response, 404, { "Cache-Control": "no-store" });
+          response.end();
+          return;
+        }
+        const now = Date.now();
+        for (const [id, window] of peerActivityRate) {
+          if (now - window.startedAt >= 1_000) peerActivityRate.delete(id);
+        }
+        const window = peerActivityRate.get(deviceId) ?? { startedAt: now, count: 0 };
+        peerActivityRate.set(deviceId, window);
+        if (++window.count > 10) {
+          writeHead(response, 429, { "Cache-Control": "no-store" });
+          response.end();
+          return;
+        }
+        const body = await readRequestBodyOnce(request, 2_048).catch(() => null);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          if (!response.destroyed) {
+            writeHead(response, 400, { "Cache-Control": "no-store" });
+            response.end();
+          }
+          return;
+        }
+        const { at, ageMs, locked, phones } = body;
+        if (typeof at === "number" && Number.isSafeInteger(at)) {
+          if (locked === true && Math.abs(now - at) <= 5_000) runtime.lockPeerDesktopActivity?.(deviceId, at);
+          else if (
+            locked !== true &&
+            typeof ageMs === "number" &&
+            Number.isSafeInteger(ageMs) &&
+            ageMs >= 0 &&
+            ageMs < DESKTOP_ACTIVITY_TTL_MS &&
+            Math.abs(now - (at + ageMs)) <= 5_000 &&
+            url.searchParams.get("profileId") === view.profileId &&
+            Array.isArray(phones) &&
+            phones.length > 0 &&
+            phones.length <= 20 &&
+            phones.every((phone): phone is string => typeof phone === "string" && /^[A-Za-z0-9_-]{43}$/.test(phone))
+          ) {
+            runtime.recordPeerDesktopInput?.(deviceId, view, at, phones);
+          }
+        }
+        writeHead(response, 204, { "Cache-Control": "no-store" });
+        response.end();
+        return;
+      }
 
       // Unauthenticated-by-design (the ticket itself is the auth) — must be
       // handled before the generic isAuthorized() gate below, which would
@@ -5166,16 +5313,8 @@ export async function startRemoteServer({
       }
 
       if (isApiRoute) {
-        const startedAt = Date.now();
-        const remoteAddress = request.socket?.remoteAddress;
+        auditApiRequest(request, response, url.pathname);
         response.on("finish", () => {
-          audit.info("api request", {
-            method: request.method,
-            path: url.pathname,
-            statusCode: response.statusCode,
-            durationMs: Date.now() - startedAt,
-            remoteAddress,
-          });
           if (response.statusCode >= 400) {
             logFailedApiRequest({
               method: request.method,
@@ -5778,6 +5917,7 @@ export async function startRemoteServer({
     : runtime.addMobileRemoteSessionRevoker?.(revokeMobileSessionsForDevice);
 
   function revokePeerDevice(deviceId: string): void {
+    runtime.lockPeerDesktopActivity?.(deviceId);
     for (const [sessionId, record] of [...activeSessions]) {
       if (record.peerDeviceId === deviceId) endMobileSession(sessionId, "revoked");
     }
@@ -6009,9 +6149,18 @@ export async function startRemoteServer({
     for (const [existingId, existing] of [...activeSessions]) {
       if (existing.deviceId === ticket.deviceId) endMobileSession(existingId, "superseded");
     }
+    const encodedPanelId = request.headers["x-strideterm-preferred-panel-id"];
+    let preferredPanelId: string | undefined;
+    if (typeof encodedPanelId === "string" && encodedPanelId.length <= 2_400) {
+      try {
+        preferredPanelId = decodeURIComponent(encodedPanelId);
+      } catch {
+        // Ignore malformed optional navigation preferences.
+      }
+    }
     let sessionId: string;
     try {
-      sessionId = mintMobileSession(ticket);
+      sessionId = mintMobileSession(ticket, preferredPanelId);
     } catch {
       writeHead(response, 409, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       response.end("The requested workspace is no longer available. Choose a workspace and request a new session.");

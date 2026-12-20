@@ -133,38 +133,45 @@ describe("ReviewCommentsTab — notification comment focus", () => {
     wrapper.unmount();
   });
 
-  test("selects a GitHub review comment by kind and id despite issue ID collision and nested reply parent id", async () => {
-    const wrapper = mount(ReviewCommentsTab, {
-      props: baseProps({
-        provider: "github",
-        filteredThreads: [
-          {
-            id: 42,
-            commentKind: "github-issue-comment",
-            comments: [{ id: 42, content: "Issue comment" }],
+  test.each(["github", "gitea"] as const)(
+    "selects a %s review comment despite a colliding issue comment id",
+    async (provider) => {
+      const wrapper = mount(ReviewCommentsTab, {
+        props: baseProps({
+          provider,
+          filteredThreads: [
+            {
+              id: 42,
+              commentKind: `${provider}-issue-comment`,
+              comments: [{ id: 42, content: "Issue comment" }],
+            },
+            {
+              id: 42,
+              commentKind: `${provider}-review-comment`,
+              comments: [{ id: 42, content: "Review comment" }],
+            },
+          ],
+          focusRequest: {
+            requestId: "focus-review-1",
+            ts: 101,
+            expiresAt: Date.now() + 45_000,
+            target:
+              provider === "github"
+                ? { kind: "github-review-comment", commentId: "42", threadId: "41" }
+                : { kind: "gitea-review-comment", commentId: "42" },
           },
-          {
-            id: 42,
-            commentKind: "github-review-comment",
-            comments: [{ id: 42, content: "Review comment" }],
-          },
-        ],
-        focusRequest: {
-          requestId: "focus-review-1",
-          ts: 101,
-          expiresAt: Date.now() + 45_000,
-          target: { kind: "github-review-comment", commentId: "42", threadId: "41" },
-        },
-      }),
-    });
-    await flushPromises();
+        }),
+      });
+      await flushPromises();
 
-    const comments = wrapper.findAll('[data-comment-id="42"]');
-    expect(comments).toHaveLength(2);
-    expect(comments[0].attributes("data-comment-kind")).toBe("github-issue-comment");
-    expect(comments[1].classes()).toContain("review-comment--notification-focus");
-    expect(wrapper.emitted("focus-consumed")).toEqual([["focus-review-1"]]);
-  });
+      const comments = wrapper.findAll('[data-comment-id="42"]');
+      expect(comments).toHaveLength(2);
+      expect(comments[0].attributes("data-comment-kind")).toBe(`${provider}-issue-comment`);
+      expect(comments[1].classes()).toContain("review-comment--notification-focus");
+      expect(wrapper.emitted("focus-consumed")).toEqual([["focus-review-1"]]);
+      wrapper.unmount();
+    },
+  );
 
   test("reports when a loaded PR no longer contains the notified comment", async () => {
     vi.useFakeTimers();

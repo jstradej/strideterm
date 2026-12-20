@@ -172,6 +172,86 @@ test.describe("Notification inbox", () => {
     });
   }
 
+  test("keeps the completion check green when a result moves from review into Activity", async ({ page }, testInfo) => {
+    const turn: AttentionAlert = {
+      projectId: "ws-frontend",
+      panelId: "panel-claude",
+      sessionId: "ws-frontend:panel-claude",
+      alertId: "agent-result",
+      kind: "completed",
+      title: "Claude Code",
+      detail: "hook:Stop",
+      urgency: "normal",
+      tier: 1,
+      exitCode: null,
+      at: new Date().toISOString(),
+    };
+    mock.publishAttention("ws-frontend", [turn]);
+    mock.publishAttention("ws-backend", [
+      {
+        ...turn,
+        projectId: "ws-backend",
+        panelId: "panel-shell-2",
+        sessionId: "ws-backend:panel-shell-2",
+        alertId: "previous-result",
+        title: "Codex",
+        at: new Date(Date.now() - 300_000).toISOString(),
+      },
+    ]);
+    await page.addInitScript(() => {
+      localStorage.setItem("strideterm.notificationCenter.alertNotesVisible", "0");
+    });
+    await openApp(page, mock);
+    const bell = page.locator('[data-role="notification-bell"]:visible');
+    await expect(bell.locator(".notification-bell__badge")).toHaveText("2");
+    await bell.click();
+    const center = page.locator(".notification-center");
+    const results = center.getByRole("region", { name: "Results to review" });
+    await results
+      .locator(".notification-item")
+      .filter({ hasText: "Backend API" })
+      .getByRole("button", { name: "Mark reviewed" })
+      .click();
+    const check = center
+      .locator(".notification-item")
+      .filter({ hasText: "Frontend App" })
+      .getByRole("img", { name: "Agent turn completed" });
+    const count = center.locator(".notification-inbox__section--review .notification-inbox__count");
+    await expect(count).toHaveText("1");
+    await expect(center.locator(".notification-inbox__section--attention .notification-inbox__count")).toHaveText("0");
+    const activity = center.getByRole("button", { name: /^(Show|Hide) activity$/ });
+    const chevron = activity.locator("svg");
+    await expect(chevron).toHaveCSS("transform", "none");
+    await activity.click();
+    await page.mouse.move(0, 0);
+    await expect(chevron).toHaveCSS("transform", "matrix(0, 1, -1, 0, 0, 0)");
+    for (const theme of ["dark", "light"]) {
+      const colors = await page.evaluate((theme) => {
+        const root = document.documentElement;
+        root.dataset.palette = "autumn";
+        root.dataset.theme = theme;
+        const probe = document.createElement("span");
+        probe.style.cssText = "color:var(--success-fg);background:var(--danger-fg)";
+        root.append(probe);
+        const { color: success, backgroundColor: danger } = getComputedStyle(probe);
+        probe.remove();
+        return { success, danger };
+      }, theme);
+      await expect(check).toHaveCSS("color", colors.success);
+      await expect(count).toHaveCSS("background-color", colors.danger);
+      await center.locator(".notification-center__list").screenshot({
+        path: testInfo.outputPath(`completion-${theme}.png`),
+        animations: "disabled",
+      });
+    }
+    const green = await check.evaluate((icon) => getComputedStyle(icon).color);
+    await results.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(count).toHaveCount(0);
+    await expect(check).toHaveCSS("color", green);
+    await expect(check).toBeVisible();
+    assertNoErrors(page);
+  });
+
   test("returns after an hour to one decision and two results across ten terminals", async ({ page }, testInfo) => {
     const live = await startMockServer({
       fixture: "multi-workspace",
@@ -666,6 +746,7 @@ test.describe("Notification inbox", () => {
       await expect(center).toContainText("Nothing needs your attention.");
       await center.getByRole("button", { name: /show activity/i }).click();
       await expect(center).toContainText("Release verified");
+      await expect(center.getByRole("img", { name: "Automation succeeded" })).toBeVisible();
       assertNoErrors(page);
     } finally {
       await page.close();

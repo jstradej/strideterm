@@ -1231,6 +1231,35 @@ describe("remote transport endpoint routing", () => {
     });
   });
 
+  it("uses the mobile host picker before the profile has a workspace", async () => {
+    const postMessage = vi.fn();
+    (window as unknown as Record<string, unknown>).StridetermHost = { postMessage };
+    const payload = { remoteClient: { profileId: "empty-profile", activeWorkspaceId: "" } };
+    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => payload }) as Response);
+    const transport = makeRemoteTransport();
+    await transport.getState();
+
+    const pending = transport.browseDirectory!();
+    const request = JSON.parse(postMessage.mock.calls.at(-1)?.[0] as string);
+    expect(request).toMatchObject({
+      type: "workspace-browse",
+      profileId: "empty-profile",
+      workspaceId: null,
+      initialPath: "",
+    });
+    window.dispatchEvent(
+      new CustomEvent("strideterm:workspace-browse-result", {
+        detail: {
+          requestId: request.requestId,
+          profileId: "empty-profile",
+          workspaceId: null,
+          path: "C:/Projects/First",
+        },
+      }),
+    );
+    await expect(pending).resolves.toBe("C:/Projects/First");
+  });
+
   it("resolves mobile browsing cancellation and leaves ordinary browser transport without a picker", async () => {
     const plain = makeRemoteTransport();
     expect(plain.browseDirectory).toBeUndefined();
@@ -2973,7 +3002,6 @@ describe("remote transport API parity — no method silently missing its remote 
     // GitLab issue creation and edits affect the remote project account, like GitHub issue writes.
     "createGitLabIssue",
     "updateGitLabIssue",
-    "commentGitLabIssue",
     "setGitLabIssueStatus",
     // Project Markdown uploads are desktop-only and bind to the local viewer's connection.
     "uploadGitLabIssueAttachment",
@@ -3838,6 +3866,24 @@ describe("remote transport failure messages", () => {
     // A refusal is the desktop answering: the connection is fine, and saying otherwise cleared the
     // terminal's readiness proof and told the phone its transport had dropped.
     expect(states.filter((state) => !state.connected)).toEqual([]);
+  });
+
+  it("lets a pending detail retry silently without masking real errors or other requests", async () => {
+    const transport = makeRemoteTransport();
+    const issues: unknown[] = [];
+    transport.onRequestIssue!((issue) => issues.push(issue));
+    respondWith(404, '{"error":"Resource not available yet"}');
+    await expect(transport.fetchResourceDetail!("git:ws")).rejects.toMatchObject({ statusCode: 404 });
+    expect(issues).toEqual([]);
+
+    await transport.getState().catch(() => {});
+    expect(issues).toHaveLength(1);
+    respondWith(404, '{"error":"Workspace removed"}');
+    await expect(transport.fetchResourceDetail!("git:ws")).rejects.toThrow("Workspace removed");
+    expect(issues).toHaveLength(2);
+    respondWith(403, '{"error":"Not available to a mobile session"}');
+    await expect(transport.fetchResourceDetail!("git:ws")).rejects.toMatchObject({ statusCode: 403 });
+    expect(issues).toHaveLength(3);
   });
 
   it("a quiet repository list leaves its failure to the field, and the default still reports it", async () => {

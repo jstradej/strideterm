@@ -737,7 +737,11 @@ const canWrite = computed(() =>
   ),
 );
 const canEditIssue = computed(() => localCommandApi.value && Boolean(api().updateGitLabIssue));
-const canComment = computed(() => localCommandApi.value && Boolean(api().commentGitLabIssue));
+const canComment = computed(
+  () =>
+    Boolean(api().commentGitLabIssue) &&
+    (localCommandApi.value || (store.isMobileSession() && store.payload?.meta?.capabilities?.mobileGitLabIssueNotes)),
+);
 const canChangeIssueState = computed(() => localCommandApi.value && Boolean(api().setGitLabIssueStatus));
 const profileWorkspaces = computed(() => {
   const profileId = store.myActiveProfileId || "default";
@@ -1396,7 +1400,7 @@ async function postNote() {
     !body ||
     body.length > gitLabIssueCommentLimit ||
     writingIssue.value ||
-    !api().commentGitLabIssue
+    !canComment.value
   )
     return;
   busy.value = true;

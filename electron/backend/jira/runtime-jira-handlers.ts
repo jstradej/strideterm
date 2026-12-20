@@ -29,6 +29,7 @@ import type {
   JiraWorkspaceViewsSnapshot,
   JiraWorkspaceViewsState,
 } from "../../shared/types/jira-workspace-views.js";
+import type { AppState } from "../../shared/types/state.js";
 import { JiraWriteJournal, JiraWriteJournalError, type JiraWriteJournalEntry } from "./jira-write-journal.js";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -994,11 +995,21 @@ export function createJiraHandlers(ctx: any) {
       log.warn("Jira inbox directory could not be created", { cwd, err: (err as Error)?.message || String(err) });
     }
   };
-  const ensureWorkspaceForProfile = async (profileId: string | null | undefined) => {
-    const resolvedProfileId = profileId || "default";
+  const ensureWorkspaceForProfile = async (resolvedProfileId: string, mobileSessionId?: string) => {
+    const assertMobileProfile = (state: AppState) => {
+      if (
+        mobileSessionId &&
+        (!/^[a-z0-9][a-z0-9_-]*$/i.test(resolvedProfileId) ||
+          ctx.getRemoteClientRegistry?.(mobileSessionId)?.get(mobileSessionId)?.profileId !== resolvedProfileId ||
+          !state.profiles.some(({ id }) => id === resolvedProfileId))
+      ) {
+        throw new Error("The paired mobile session no longer has a Jira profile.");
+      }
+    };
+    assertMobileProfile(ctx.getState());
     const existing = findInbox(resolvedProfileId);
     if (existing) {
-      if (existing.cwd) await ensureInboxDir(existing.cwd);
+      if (!mobileSessionId && existing.cwd) await ensureInboxDir(existing.cwd);
       return existing;
     }
     const inboxCwd = path.join(strideDataDir(), "jira-inbox", resolvedProfileId);
@@ -1018,6 +1029,7 @@ export function createJiraHandlers(ctx: any) {
     // Checked again inside the mutator: two windows asking at once must end with one inbox.
     let added = false;
     await ctx.store.mutate((draft: any) => {
+      assertMobileProfile(draft);
       if (
         draft.workspaces.some(
           (item: any) => item.kind === "jira" && (item.profileId || "default") === resolvedProfileId,
@@ -1196,7 +1208,14 @@ export function createJiraHandlers(ctx: any) {
       return ensureWorkspaceForProfile(getViewerProfileId(windowId));
     },
     async jiraRemoteEnsureWorkspace(profileId: string) {
-      return ensureWorkspaceForProfile(profileId);
+      return ensureWorkspaceForProfile(profileId || "default");
+    },
+    async jiraMobileEnsureWorkspace(profileId: string, sessionId: string) {
+      if (!profileId || !sessionId) {
+        throw new Error("Jira inbox creation requires a paired mobile session bound to a profile.");
+      }
+      const workspace = await ensureWorkspaceForProfile(profileId, sessionId);
+      return { workspaceId: workspace.id };
     },
     async jiraGetTaskContext(workspaceId: string, windowId: string) {
       const profileId = getViewerProfileId(windowId);

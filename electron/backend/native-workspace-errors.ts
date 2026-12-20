@@ -4,7 +4,8 @@ export type NativeWorkspaceErrorCode =
   | "parent-directory-not-found"
   | "directory-access-denied"
   | "invalid-directory-name"
-  | "directory-already-exists";
+  | "directory-already-exists"
+  | "workspace-changed";
 
 export class NativeWorkspaceError extends Error {
   constructor(readonly code: NativeWorkspaceErrorCode) {

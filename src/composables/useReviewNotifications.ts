@@ -221,7 +221,7 @@ export function useReviewNotifications(latestToastRef: Ref<any> | null = null) {
         meta,
       });
 
-      const interrupt = notifStore.shouldInterruptBackground(entry.id);
+      const interrupt = notifStore.canPresentBackgroundToast(ev.at) && notifStore.shouldInterruptBackground(entry.id);
 
       // The store suppresses only a thread already displayed in the open
       // Alerts tab. A pinned dock on another tab still needs the toast.

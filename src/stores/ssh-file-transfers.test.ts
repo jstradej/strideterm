@@ -14,6 +14,7 @@ const addAlertEvent = vi.fn((payload: { sourceAlertId?: string; title: string; b
 }));
 const pushToast = vi.fn();
 vi.mock("./notifications.js", () => ({
+  isNativeNotificationClient: () => typeof window.StridetermHost?.postMessage === "function",
   useNotificationStore: () => ({ showError, addAlertEvent, pushToast, pinned: false }),
 }));
 vi.mock("../composables/useNotificationSound.js", () => ({ fireNotificationAlert: vi.fn() }));

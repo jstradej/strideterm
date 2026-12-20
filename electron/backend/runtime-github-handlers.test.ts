@@ -2344,6 +2344,48 @@ test("allows issue state changes only in the owning desktop profile with the ori
   expect(() => guard()).toThrow("connection changed");
 });
 
+test("mobile GitHub issue comments require a live profile and a repository in scope", async () => {
+  const account = {
+    id: "gh",
+    profileId: "default",
+    hostUrl: "https://github.com",
+    tokenRef: "ref",
+    repositoryFilters: ["team/client.app"],
+  };
+  const updateIssue = vi.fn().mockResolvedValue({ state: "uncertain" });
+  let profileId: string | null = null;
+  const handlers = createGitHubHandlers({
+    github: { updateIssue },
+    getState: () => ({}),
+    getViewerProfileId: () => profileId,
+    getGitHubConnections: () => [account],
+    credentialStore: { getSecret: () => "mock-token" },
+  } as unknown as Parameters<typeof createGitHubHandlers>[0]);
+  const target = {
+    connectionId: "gh",
+    repository: "team/client.app",
+    number: 42,
+    issueId: "900",
+    expectedUpdatedAt: "2026-03-01T04:20:00Z",
+  };
+  const note = { ...target, action: "comment", body: "Test", expectedCommentCount: 2 } as const;
+  await expect(handlers.updateGitHubIssue(note, "remote:one", "mobile")).rejects.toThrow("bound to a profile");
+  profileId = "default";
+  await expect(handlers.updateGitHubIssue({ ...target, action: "reopen" }, "remote:one", "mobile")).rejects.toThrow(
+    "Only posting a GitHub issue comment",
+  );
+  await expect(
+    handlers.updateGitHubIssue({ ...note, repository: "team/another" }, "remote:one", "mobile"),
+  ).rejects.toThrow("configured GitHub scope");
+  expect(updateIssue).not.toHaveBeenCalled();
+
+  await expect(handlers.updateGitHubIssue(note, "remote:one", "mobile")).resolves.toEqual({ state: "uncertain" });
+  expect(updateIssue).toHaveBeenCalledExactlyOnceWith(account, "mock-token", note, expect.any(Function));
+  const guard = updateIssue.mock.calls[0][3];
+  profileId = null;
+  expect(() => guard()).toThrow("The profile changed");
+});
+
 test("creates issues only on the owning desktop and inside the configured scope", async () => {
   const account = { id: "gh", profileId: "p1", tokenRef: "ref", repositoryFilters: ["Acme/Widgets"] };
   const createIssue = vi.fn().mockResolvedValue({ state: "rejected", message: "Issues disabled" });

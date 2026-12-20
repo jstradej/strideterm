@@ -5534,6 +5534,73 @@ describe("mobile session bootstrap (POST /api/mobile/session/bootstrap)", () => 
     };
   }
 
+  test("seeds an optional preferred panel only inside the ticket-bound workspace", async () => {
+    const port = await getFreePort();
+    const runtime = makeMobileRuntime(port, () => ({
+      deviceId: "dev-1",
+      pairId: "pair-1",
+      profileId: "default",
+      workspaceId: "workspace-1",
+      allowedOrigin: "https://example.trycloudflare.com",
+      transport: "legacy" as const,
+      requiredCapability: "remote.webSession" as const,
+      expiresAt: Date.now() + 60_000,
+    }));
+    runtime.getPayload().appState.workspaces.push(
+      {
+        id: "workspace-1",
+        profileId: "default",
+        panels: [
+          { id: "shell-ž", command: "" },
+          { id: "hosted", hostedBy: "files:files" },
+        ],
+      },
+      { id: "another-workspace", profileId: "default", panels: [{ id: "another-tab" }] },
+      { id: "another-profile", profileId: "other", panels: [{ id: "private-tab" }] },
+    );
+    const server = await startRemoteServer({
+      runtime: runtime as unknown as Parameters<typeof startRemoteServer>[0]["runtime"],
+      staticRoot: process.cwd(),
+    });
+    try {
+      const base = `http://127.0.0.1:${port}`;
+      const forgedPeer = await fetch(`${base}/api/desktop-activity?profileId=default`, {
+        method: "POST",
+        headers: {
+          "X-Strideterm-Peer-Session": "peer:forged-device:forged-client",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ at: Date.now(), ageMs: 0, phones: ["a".repeat(43)] }),
+      });
+      expect(forgedPeer.status).toBe(404);
+      for (const [panelId, expectedSessionId] of [
+        ["shell-ž", "workspace-1:shell-ž"],
+        ["hosted", ""],
+        ["another-tab", ""],
+        ["private-tab", ""],
+      ] as const) {
+        const boot = await fetch(`${base}/api/mobile/session/bootstrap`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Strideterm-Preferred-Panel-Id": encodeURIComponent(panelId),
+          },
+          body: JSON.stringify({ ticketId: "ticket", secret: "secret" }),
+        });
+        expect(boot.status).toBe(204);
+        const cookie = (boot.headers.get("set-cookie") || "").split(";")[0]!;
+        const res = await fetch(`${base}/api/state`, { headers: { Cookie: cookie } });
+        expect(res.status).toBe(200);
+        expect((await res.json()).remoteClient).toMatchObject({
+          activeWorkspaceId: "workspace-1",
+          activeSessionId: expectedSessionId,
+        });
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
   test("passes mobile provenance only from an authenticated mobile session", async () => {
     const port = await getFreePort();
     const runtime = makeMobileRuntime(port, () => ({

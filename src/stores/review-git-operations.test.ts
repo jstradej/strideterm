@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, shallowRef } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 
@@ -62,6 +62,26 @@ beforeEach(() => {
   setActivePinia(createPinia());
   window.localStorage.clear();
   vi.mocked(fireNotificationAlert).mockClear();
+});
+
+afterEach(() => {
+  delete window.StridetermHost;
+});
+
+it("keeps retained Git results in native history and announces a live result", () => {
+  window.StridetermHost = { postMessage: vi.fn() };
+  const notifications = useNotificationStore();
+  const { ops } = setup();
+  const startedAt = new Date(Date.now() - 70_000).toISOString();
+  const finishedAt = new Date(Date.now() - 60_000).toISOString();
+  ops.reconcilePayload({ lastRuns: [event({ startedAt, finishedAt })] });
+  expect(notifications.sessions[0].events[0].sourceAlertId).toBe("review-git:op-1");
+  expect(notifications.latestToast).toBeNull();
+  expect(fireNotificationAlert).not.toHaveBeenCalled();
+
+  ops.reportOperation(event({ operationId: "op-2", startedAt, finishedAt: new Date().toISOString() }));
+  expect(notifications.latestToast?.sourceAlertId).toBe("review-git:op-2");
+  expect(fireNotificationAlert).toHaveBeenCalledTimes(1);
 });
 
 describe("run", () => {

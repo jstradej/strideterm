@@ -458,6 +458,48 @@ describe("event admission through the enqueueEvent callable", () => {
     expect(stub.multiUpdates).toHaveLength(0);
   });
 
+  test.each(["INVALID_ARGUMENT", "invalid-argument"])(
+    "falls back once to the original callable payload after %s",
+    async (status) => {
+      const stub = makeStubClient();
+      const callFunction = stub.client.callFunction;
+      stub.client.callFunction = async <T>(name: string, data: unknown): Promise<T> => {
+        if (typeof data === "object" && data && "attention" in data) {
+          stub.callables.push({ name, data });
+          throw new MobileFirebaseCallableError("enqueueEvent", status);
+        }
+        return callFunction<T>(name, data);
+      };
+      const transport = makeTransport(stub);
+      const event = makeEvent();
+      const subsequent = makeEvent({ eventId: "next" });
+      await transport.sendEvent(PAIR_ID, event, "question");
+      await transport.sendEvent(PAIR_ID, subsequent, "result");
+      expect(stub.callables.map(({ data }) => data)).toEqual([
+        { pairId: PAIR_ID, event, attention: "question" },
+        { pairId: PAIR_ID, event },
+        { pairId: PAIR_ID, event: subsequent },
+      ]);
+    },
+  );
+
+  test("does not retry attention metadata after a different callable rejection", async () => {
+    const stub = makeStubClient();
+    const rejection = new MobileFirebaseCallableError("enqueueEvent", "PERMISSION_DENIED");
+    const callFunction = vi.fn(async () => {
+      throw rejection;
+    });
+    stub.client.callFunction = callFunction;
+    const transport = makeTransport(stub);
+    const event = makeEvent();
+    await expect(transport.sendEvent(PAIR_ID, event, "question")).rejects.toBe(rejection);
+    expect(callFunction).toHaveBeenCalledExactlyOnceWith("enqueueEvent", {
+      pairId: PAIR_ID,
+      event,
+      attention: "question",
+    });
+  });
+
   test("a resource-exhausted rejection maps to MobileQuotaExceededError", async () => {
     // The distinction upstream depends on: a quota answer is rolled into the once-a-day suppression
     // summary, while a real failure is logged as one (plan §7).

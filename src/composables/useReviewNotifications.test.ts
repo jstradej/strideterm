@@ -11,7 +11,7 @@
  * reviewActivity`, wait a tick, and assert what landed in the notification
  * store.
  */
-import { describe, expect, test, beforeEach, vi } from "vitest";
+import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { defineComponent, ref, nextTick } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
@@ -97,6 +97,34 @@ describe("useReviewNotifications — profile scoping", () => {
     // it before mount means every event we add lands as a real notification.
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2025-01-01T00:00:00Z"));
+  });
+
+  afterEach(() => {
+    delete window.StridetermHost;
+  });
+
+  test("displays current PR activity but keeps a delayed older snapshot quiet in the native client", async () => {
+    window.StridetermHost = { postMessage: vi.fn() };
+    const appStore = useAppStore();
+    const store = useNotificationStore();
+    const source = { provider: "github", profileId: "p1", connectionId: "gh", prKey: "gh:acme/widgets:42" };
+    const withReviewActivity = (id: string, title: string, at: string) => {
+      const payload = buildPayload({ github: { reviewActivity: [{ ...source, id, title, kind: "pr-new", at }] } });
+      payload.appState.settings.notifications = { notifyOnActivity: true };
+      return payload;
+    };
+    appStore.payload = buildPayload();
+    const { wrapper } = mountHarness();
+    vi.setSystemTime(new Date("2025-01-01T00:00:10Z"));
+    appStore.payload = withReviewActivity("old-pr", "Old pull request", "2024-12-31T23:59:00Z");
+    await nextTick();
+    expect(store.sessions[0].events[0].title).toBe("Old pull request");
+    expect(store.latestToast).toBeNull();
+
+    appStore.payload = withReviewActivity("live-pr", "New pull request", new Date().toISOString());
+    await nextTick();
+    expect(store.latestToast?.title).toBe("New pull request");
+    wrapper.unmount();
   });
 
   test("removes review history and toasts only for the revoked GitHub account", async () => {

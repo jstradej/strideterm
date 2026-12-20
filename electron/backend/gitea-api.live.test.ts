@@ -425,6 +425,7 @@ async function verifyRuntime(
         expect.objectContaining({
           id: `${prKey}:pr-new-comment:${note.id}`,
           body: note.body,
+          commentTarget: { kind: "gitea-issue-comment", commentId: String(note.id) },
         }),
       );
     }

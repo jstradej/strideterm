@@ -1429,7 +1429,7 @@ async function onOpenJiraInbox(): Promise<void> {
       await onActivate(existing.id);
       return;
     }
-    if (store.isMobileSession())
+    if (store.isMobileSession() && store.payload?.meta?.capabilities?.mobileJiraInboxCreation !== true)
       throw new Error("The Jira inbox does not exist in this profile yet. Create it on the desktop first.");
     const api = store.getApi() as { ensureJiraWorkspace?: () => Promise<unknown> };
     if (!api.ensureJiraWorkspace) throw new Error("Jira inbox is unavailable in this runtime.");

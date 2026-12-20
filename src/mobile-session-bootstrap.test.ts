@@ -76,6 +76,27 @@ describe("bootstrapMobileSessionFromFragment", () => {
     expect(result).toBe(true);
   });
 
+  test("passes a Unicode panel preference only as a bootstrap header", async () => {
+    const panelId = "panel-žluťoučký";
+    window.location.hash = `#mobileTicket=abc123&mobileSecret=s3cr3t&preferredPanelId=${encodeURIComponent(panelId)}`;
+    vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
+    stubLocationReplace();
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 204 });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    expect(await bootstrapMobileSessionFromFragment()).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/mobile/session/bootstrap",
+      expect.objectContaining({
+        headers: {
+          "Content-Type": "application/json",
+          "X-Strideterm-Preferred-Panel-Id": encodeURIComponent(panelId),
+        },
+        body: JSON.stringify({ ticketId: "abc123", secret: "s3cr3t" }),
+      }),
+    );
+  });
+
   test.each([401, 502])(
     "reports HTTP %i exchange failure with the open attempt and skips app mount",
     async (status) => {

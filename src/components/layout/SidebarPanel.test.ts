@@ -444,7 +444,27 @@ describe("SidebarPanel — ghost rendering for grid workspaces", () => {
     expect(activateWorkspace).toHaveBeenCalledWith("jira-inbox");
   });
 
-  it("tells a mobile session to create the Jira inbox on the desktop instead of calling the denied route", async () => {
+  it("initializes the Jira inbox on a mobile session when the host supports it", async () => {
+    const store = useAppStore();
+    store.payload = { ...makePayload(), meta: { capabilities: { mobileJiraInboxCreation: true } } } as AnyApi;
+    const ensureJiraWorkspace = vi.fn().mockResolvedValue({ workspaceId: "jira-profile-inbox" });
+    vi.spyOn(store, "getApi").mockReturnValue({ ensureJiraWorkspace } as AnyApi);
+    vi.spyOn(store, "isMobileSession").mockReturnValue(true);
+    const activateWorkspace = vi.spyOn(store, "activateWorkspace").mockResolvedValue();
+    const wrapper = mount(SidebarPanel);
+
+    try {
+      await wrapper.get(".workspace-new-tile--jira").trigger("click");
+      await flushPromises();
+
+      expect(ensureJiraWorkspace).toHaveBeenCalledExactlyOnceWith();
+      expect(activateWorkspace).toHaveBeenCalledExactlyOnceWith("jira-profile-inbox");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("gives a mobile session instructions when an older host cannot create its Jira inbox", async () => {
     const store = useAppStore();
     store.payload = makePayload();
     const ensureJiraWorkspace = vi.fn();

@@ -2868,7 +2868,12 @@ export function createRemoteTransport(
   async function fetchJson(
     pathname: string,
     payload?: unknown,
-    options: { signal?: AbortSignal; emitConnectionState?: boolean; capabilities?: string[] } = {},
+    options: {
+      signal?: AbortSignal;
+      emitConnectionState?: boolean;
+      capabilities?: string[];
+      backgroundDetail?: boolean;
+    } = {},
   ): Promise<unknown> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     headers["X-Strideterm-Client-Id"] = remoteClientId;
@@ -2977,6 +2982,12 @@ export function createRemoteTransport(
         statusCode: response.status,
         rawMessage,
       });
+      // The first snapshot may still be building when the renderer declares interest.
+      // Keep the rejection for the detail store's bounded retry, without an alert on
+      // desktop or a refusal toast on mobile. Older servers use the same error text.
+      if (options.backgroundDetail && response.status === 404 && error.rawMessage === "Resource not available yet") {
+        throw error;
+      }
       // 401 is the session ending, not a request failing. Everything else falls through to the
       // ordinary banner-and-throw below.
       if (response.status === 401) {
@@ -3477,6 +3488,8 @@ export function createRemoteTransport(
       fetchJson("/api/github/issue-filter-options", payload) as Promise<GitHubIssueFilterOptions>,
     getGitHubIssueAttachment: (payload) =>
       fetchJson("/api/github/issue-attachment", payload) as Promise<GitHubIssueAttachmentResult>,
+    commentGitHubIssue: (payload) =>
+      fetchJson("/api/github/issues/comment", payload) as ReturnType<NonNullable<StridetermAPI["commentGitHubIssue"]>>,
     setGitHubCommentReaction: (payload) => fetchJson("/api/github/comment-reaction", payload),
     setGitHubFileViewed: (payload) => fetchJson("/api/github/file-viewed", payload),
     setGitHubReviewThreadResolved: (payload) => fetchJson("/api/github/review-thread-resolution", payload),
@@ -3543,6 +3556,7 @@ export function createRemoteTransport(
     listGitLabIssueAssignees: (payload) => fetchJson("/api/gitlab/issues/assignees", payload),
     searchGitLabIssues: (payload) => fetchJson("/api/gitlab/issues/search", payload),
     getGitLabIssueDetail: (payload) => fetchJson("/api/gitlab/issues/detail", payload),
+    commentGitLabIssue: (payload) => fetchJson("/api/gitlab/issues/comment", payload),
     gitProviderForRemote: (payload) => fetchJson("/api/git/provider-for-remote", payload),
     verifyTelegramConnection: (connection) => fetchJson("/api/telegram/verify-connection", { connection }),
     detectTelegramChats: (connection) => fetchJson("/api/telegram/detect-chats", { connection }),
@@ -3859,7 +3873,7 @@ export function createRemoteTransport(
     fetchResourceDetail: async (resource: string): Promise<ResourceDetail | null> => {
       const path = detailEndpointFor(resource);
       if (!path) return null;
-      return (await fetchJson(path)) as ResourceDetail;
+      return (await fetchJson(path, undefined, { backgroundDetail: true })) as ResourceDetail;
     },
     onConnectionState: (handler: Handler<ConnectionStatePayload>) => listeners.connectionState.add(handler),
     onSshAuthPrompt: (handler: Handler<SshAuthRequest>) => listeners.sshAuthPrompt.add(handler),

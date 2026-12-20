@@ -1442,7 +1442,13 @@ export interface RecoveryDecisionReport {
 export interface MetaState {
   appVersion: string;
   /** Optional feature flags for remote clients talking to hosts that may predate a route. */
-  capabilities?: { telegramPreferencesAutosave?: boolean };
+  capabilities?: {
+    telegramPreferencesAutosave?: boolean;
+    mobileGitLabProjectJobLogs?: boolean;
+    mobileGitLabIssueNotes?: boolean;
+    mobileGitHubIssueComments?: boolean;
+    mobileJiraInboxCreation?: boolean;
+  };
   repositoryUrl: string;
   distribution: AppDistribution;
   microsoftStoreUrl: string;

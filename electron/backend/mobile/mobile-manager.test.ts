@@ -839,6 +839,36 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     };
   }
 
+  test("skips a passive wait only for a phone that advertises continuity", async () => {
+    const { manager, deviceStore, transport, externalNotificationEvents } = await createFixture();
+    await addMobileDevice(deviceStore, { deviceId: "modern" });
+    await addMobileDevice(deviceStore, { deviceId: "legacy" });
+    transport.getContinuityPrefs = async (_pairId, deviceId) => (deviceId === "modern" ? { v: 1, mute: true } : null);
+    manager.start();
+    try {
+      externalNotificationEvents.emit(
+        "event",
+        makeExternalEvent({ alertId: "passive-alert", passiveTerminalWait: true }),
+      );
+      await vi.waitFor(() => expect(transport.getSentEvents(OWN_DEVICE_ID)).toHaveLength(1));
+      expect(transport.getSentEvents(OWN_DEVICE_ID).map((event) => event.targetDeviceId)).toEqual(["legacy"]);
+
+      externalNotificationEvents.emit(
+        "event",
+        makeExternalEvent({ eventId: "question", alertId: "question-alert", detail: "explicit-input" }),
+      );
+      await vi.waitFor(() => expect(transport.getSentEvents(OWN_DEVICE_ID)).toHaveLength(3));
+      expect(
+        transport
+          .getSentEvents(OWN_DEVICE_ID)
+          .filter((event) => event.eventId === "question")
+          .map((event) => event.targetDeviceId),
+      ).toEqual(["modern", "legacy"]);
+    } finally {
+      await manager.stop();
+    }
+  });
+
   /**
    * Recorded on the way OUT so the acknowledgement can find its alert on the way back: the ack
    * payload is `{eventId}` only, and its schema is a mirrored `additionalProperties: false` copy, so
@@ -961,14 +991,31 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     });
   });
 
-  test("adds comment routing fields only for a device that negotiated the feature", async () => {
+  test.each([
+    { provider: "github", kind: "github-issue-comment" },
+    { provider: "gitea", kind: "gitea-issue-comment" },
+    { provider: "gitea", kind: "gitea-review-comment" },
+  ] as const)("sends $kind routing only to devices that negotiated the feature", async ({ provider, kind }) => {
     const { manager, transport, deviceStore, desktopKeyPair, externalNotificationEvents } = await createFixture();
     const legacy = await addMobileDevice(deviceStore, { deviceId: "legacy-device", profileAllowlist: ["default"] });
     const compatible = await addMobileDevice(deviceStore, {
       deviceId: "compatible-device",
       profileAllowlist: ["default"],
     });
-    await deviceStore.updateNotificationFeatures(compatible.deviceId, ["review-comment-target-v1"]);
+    if (provider === "gitea") {
+      // Gitea provider support originally allowed review activity without precise comment targets.
+      await deviceStore.updateNotificationFeatures(legacy.deviceId, [
+        "review-comment-target-v1",
+        "review-provider-gitea-v1",
+      ]);
+      await deviceStore.updateNotificationFeatures(compatible.deviceId, [
+        "review-comment-target-v1",
+        "review-provider-gitea-v1",
+        "review-comment-target-gitea-v1",
+      ]);
+    } else {
+      await deviceStore.updateNotificationFeatures(compatible.deviceId, ["review-comment-target-v1"]);
+    }
     const event = buildExternalNotificationEvent({
       eventId: "evt-comment-routing",
       profileId: "default",
@@ -976,11 +1023,11 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
       kind: "review",
       title: "New pull request comment",
       detail: "A comment was added",
-      provider: "github",
+      provider,
       connectionId: "gh-1",
       prKey: "owner/repo#42",
       reviewWorkspaceId: "review-ws",
-      commentTarget: { kind: "github-issue-comment", commentId: "9001" },
+      commentTarget: { kind, commentId: "9001" },
       createdAt: 11_000,
     });
 
@@ -1003,13 +1050,14 @@ describe("MobileManager outbox: ExternalNotificationEvent -> encrypted per-devic
     };
     const oldPayload = payloadFor(legacy.deviceId, legacy.keyPair.privateKey);
     const compatiblePayload = payloadFor(compatible.deviceId, compatible.keyPair.privateKey);
+    expect(oldPayload).toMatchObject({ provider, prKey: "owner/repo#42" });
     expect(oldPayload).not.toHaveProperty("connectionId");
     expect(oldPayload).not.toHaveProperty("reviewWorkspaceId");
     expect(oldPayload).not.toHaveProperty("commentTarget");
     expect(compatiblePayload).toMatchObject({
       connectionId: "gh-1",
       reviewWorkspaceId: "review-ws",
-      commentTarget: { kind: "github-issue-comment", commentId: "9001" },
+      commentTarget: { kind, commentId: "9001" },
     });
   });
 
@@ -2661,6 +2709,33 @@ describe("MobileManager presence: the desktop says it is reachable", () => {
 
     expect(manager.getConnectionHealth().pairAuthorization).toBe("unknown");
     manager.stop();
+  });
+
+  test("falls back to the ordinary heartbeat when rules reject its optional activity patch", async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, deviceStore, transport } = await createFixture();
+      await addMobileDevice(deviceStore, { profileAllowlist: ["work"] });
+      transport.getContinuityPrefs = async () => ({ v: 1, mute: true });
+      const update = vi.fn(async () => {
+        throw new MobileFirebasePermissionDeniedError("continuity activity");
+      });
+      transport.updateContinuity = update;
+      manager.start();
+      await vi.waitFor(() => expect(manager.getConnectionHealth().pairAuthorization).toBe("ok"));
+
+      manager.recordDesktopInput("local", { profileId: "work", workspaceId: "workspace-1" });
+      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      const initialPresenceCount = transport.getPresenceUpdates().length;
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(update).toHaveBeenLastCalledWith(OWN_DEVICE_ID, expect.any(Object), true);
+      expect(transport.getPresenceUpdates()).toHaveLength(initialPresenceCount + 1);
+      expect(manager.getConnectionHealth().pairAuthorization).toBe("ok");
+      await manager.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a presence write that fails does not take anything else down with it", async () => {

@@ -1,4 +1,10 @@
 /// <reference types="node" />
+import { isPassiveTerminalWait } from "../shared/attention-kinds.js";
+import {
+  continuityPhoneIdentity,
+  DESKTOP_ACTIVITY_TTL_MS,
+  PEER_DESKTOP_ACTIVITY_PATH,
+} from "./mobile/mobile-continuity.js";
 import { PROGRAM_MODES_OFF } from "../shared/terminal-modes.js";
 import { AUTOMATION_RUN_FINISHED_CHANNEL } from "../shared/automation-events-channel.js";
 import { SANDBOX_DENIED_CHANNEL, SANDBOX_DENIED_SETTLED_CHANNEL } from "../shared/sandbox-events.js";
@@ -5695,6 +5701,7 @@ export async function createRuntime({
     broadcastState,
     isKnownPluginProject,
     getRecoveryCandidateIds: () => new Set(_recoveryCandidates.map((c) => c.workspaceId)),
+    onAlertResolved: (alertId) => mobileManager.resolveDesktopAlert(alertId),
   });
 
   /**
@@ -5789,6 +5796,8 @@ export async function createRuntime({
           panelId: opts.panelId || null,
           kind: opts.kind || "info",
           urgency: opts.urgency === "urgent" ? "urgent" : "normal",
+          timeCritical: opts.timeCritical === true,
+          passiveTerminalWait: isPassiveTerminalWait({ kind, detail: opts.detail, tier: opts.tier }),
           title,
           detail: content.lead,
           prompt: content.prompt,
@@ -5881,7 +5890,13 @@ export async function createRuntime({
     return {
       meta: {
         appVersion: packageVersion,
-        capabilities: { telegramPreferencesAutosave: true },
+        capabilities: {
+          telegramPreferencesAutosave: true,
+          mobileGitLabProjectJobLogs: true,
+          mobileGitLabIssueNotes: true,
+          mobileGitHubIssueComments: true,
+          mobileJiraInboxCreation: true,
+        },
         repositoryUrl: APP_CONFIG.app.repositoryUrl,
         distribution,
         microsoftStoreUrl: APP_CONFIG.app.microsoftStoreUrl,
@@ -9996,6 +10011,7 @@ export async function createRuntime({
     getViewerProfileId: getWindowProfileId,
     getViewerActiveWorkspaceId,
     jiraCache,
+    getRemoteClientRegistry: (remoteSessionId: string) => registryOwning(remoteSessionId),
     jiraAttachmentCache,
     jiraManager,
     githubIssueReads,
@@ -12522,6 +12538,17 @@ export async function createRuntime({
     return getState().activeWorkspaceId || "";
   }
 
+  function assertMobileWorkspaceProfile(state: AppState, profileId: string, viewerId?: string): void {
+    const sessionId = parseRemoteViewerId(viewerId);
+    if (
+      !sessionId ||
+      registryOwning(sessionId)?.get(sessionId)?.profileId !== profileId ||
+      !state.profiles.some((profile) => profile.id === profileId)
+    ) {
+      throw new NativeWorkspaceError("workspace-changed");
+    }
+  }
+
   /**
    * Refuse an operation when its target workspace lives in a different
    * profile than the calling VIEWER (desktop window slot id or remote
@@ -13631,6 +13658,87 @@ export async function createRuntime({
     });
   }
 
+  const nativeDesktopInput = new Map<string, number>();
+  const peerActivitySent = new Map<string, { at: number; hostId: string; profileId: string }>();
+  const peerActivityHosts = new Map<string, { clientId: string; at: number }>();
+  const peerLockedAt = new Map<string, number>();
+  const peerInputAt = new Map<string, number>();
+  const peerActivityTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  let desktopActivityLocked = false;
+  const peerWindowNavigation = new Set([
+    "/api/workspace/activate",
+    "/api/project/activate",
+    "/api/session/activate",
+    "/api/session/activate-in-window",
+    "/api/profile/activate",
+    "/api/remote-client/profile/activate",
+    "/api/remote-client/session/activate",
+    "/api/remote-client/target/activate",
+    "/api/remote-client/workspace/activate",
+  ]);
+
+  function desktopActivityTarget(profileId: string, workspaceId: string, sessionId: string) {
+    const state = getState();
+    if (state.settings.remoteAccess.paused || !state.profiles.some((profile) => profile.id === profileId)) return null;
+    const workspace = state.workspaces.find((item) => item.id === workspaceId && item.kind !== "group");
+    if (!workspace || (workspace.profileId || "default") !== profileId) return null;
+    const descriptor = parseSessionId(sessionId);
+    const panel =
+      descriptor?.workspaceId === workspaceId
+        ? workspace.panels.find((item) => item.id === descriptor.panelId && !item.hostedBy)
+        : undefined;
+    return { profileId, workspaceId, ...(panel ? { panelId: panel.id } : {}) };
+  }
+
+  function publishPeerDesktopInput(windowId: string, at: number, navigated = false): void {
+    const backend = runtimePeers.getWindowBackend(windowId);
+    if (backend.kind !== "peer" || desktopActivityLocked || getState().settings.remoteAccess.paused) return;
+    const sent = peerActivitySent.get(windowId);
+    if (
+      sent?.hostId === backend.hostId &&
+      sent.profileId === backend.remoteProfileId &&
+      at - sent.at < 60_000 &&
+      !navigated
+    ) {
+      if (!peerActivityTimers.has(windowId)) {
+        const timer = setTimeout(
+          () => {
+            peerActivityTimers.delete(windowId);
+            const pendingAt = nativeDesktopInput.get(windowId);
+            const binding = runtimePeers.getWindowBackend(windowId);
+            if (
+              pendingAt &&
+              pendingAt > sent.at &&
+              binding.kind === "peer" &&
+              binding.hostId === sent.hostId &&
+              binding.remoteProfileId === sent.profileId
+            ) {
+              publishPeerDesktopInput(windowId, pendingAt, true);
+            }
+          },
+          Math.max(0, sent.at + 60_000 - Date.now()),
+        );
+        timer.unref?.();
+        peerActivityTimers.set(windowId, timer);
+      }
+      return;
+    }
+    clearTimeout(peerActivityTimers.get(windowId));
+    peerActivityTimers.delete(windowId);
+    const phones = mobileManager.desktopActivityRecipients(true).map(continuityPhoneIdentity);
+    if (!phones.length) return;
+    peerActivitySent.set(windowId, { at, hostId: backend.hostId, profileId: backend.remoteProfileId });
+    peerActivityHosts.set(backend.hostId, { clientId: backend.clientId, at });
+    void runtimePeers
+      .peerWindowRequest(windowId, {
+        method: "POST",
+        pathname: PEER_DESKTOP_ACTIVITY_PATH,
+        body: JSON.stringify({ at, ageMs: Date.now() - at, phones }),
+        headers: { "content-type": "application/json" },
+      })
+      .catch(() => undefined);
+  }
+
   const returnObj = {
     ...providerHandlers,
     ...giteaHandlers,
@@ -14518,6 +14626,8 @@ export async function createRuntime({
     async createWorkspaceFromDirectory(profileId: string, cwd: string, name?: string, viewerId?: string) {
       const state = getState();
       assertProfileExists(state, profileId);
+      const mobileCreation = parseRemoteViewerId(viewerId) ? { profileId, directoryChecked: true } : undefined;
+      if (mobileCreation) assertMobileWorkspaceProfile(state, profileId, viewerId);
       let resolved: string;
       try {
         resolved = assertNativePath(cwd);
@@ -14541,7 +14651,7 @@ export async function createRuntime({
         activePanelId: panelId,
         panels: [{ id: panelId, title: "Shell", command: "", shell: true, startup: "" }],
       };
-      await this.saveWorkspace(workspace, viewerId);
+      await this.saveWorkspace(workspace, viewerId, { mobileCreation });
       const saved = findWorkspace(getState(), workspace.id);
       return {
         workspaceId: workspace.id,
@@ -16151,6 +16261,7 @@ export async function createRuntime({
       options: {
         runtimeOwned?: boolean;
         automationTaskGuard?: { id: string; profileId: string; cwd: string; updatedAt: string };
+        mobileCreation?: { profileId: string; directoryChecked?: boolean };
       } = {},
     ) {
       log.debug("saveWorkspace: called", {
@@ -16187,6 +16298,8 @@ export async function createRuntime({
       // would silently orphan the loop — refuse the same way deleteWorkspace
       // does for the whole workspace.
       const priorWorkspace = workspace?.id ? findWorkspace(getState(), workspace.id) : null;
+      const mobileCreation = priorWorkspace ? undefined : options.mobileCreation;
+      if (mobileCreation) assertMobileWorkspaceProfile(getState(), mobileCreation.profileId, windowId);
       const orphanedCompanionIds: string[] = [];
       if (Array.isArray(priorWorkspace?.panels) && Array.isArray(workspace?.panels)) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -16228,8 +16341,8 @@ export async function createRuntime({
         if (problem) throw new Error(problem);
       }
 
-      // Ensure the working directory exists (create if needed)
-      if (workspace.cwd && workspace.kind !== "docker") {
+      // The phone's directory workflow already checked the folder. Directory creation is a separate action.
+      if (!mobileCreation?.directoryChecked && workspace.cwd && workspace.kind !== "docker") {
         await mkdir(workspace.cwd, { recursive: true }).catch(() => {});
       }
 
@@ -16244,8 +16357,12 @@ export async function createRuntime({
       );
 
       await store.mutate((draft: AppState) => {
+        if (mobileCreation) assertMobileWorkspaceProfile(draft, mobileCreation.profileId, windowId);
         const normalized = normalizeWorkspace(workspace);
         const storedWorkspace = draft.workspaces.find((item) => item.id === normalized.id);
+        if (mobileCreation && (storedWorkspace || normalized.profileId !== mobileCreation.profileId)) {
+          throw new NativeWorkspaceError("workspace-changed");
+        }
         const storedKind = storedWorkspace?.kind;
         // The destination rules change only through their own handlers: a saved copy of the workspace, from the
         // desktop too, is older than the last answer to a sandbox and must not write it back.
@@ -16554,7 +16671,7 @@ export async function createRuntime({
           }
         }
 
-        if (!draft.activeWorkspaceId && normalized.kind !== "group") {
+        if (!mobileCreation && !draft.activeWorkspaceId && normalized.kind !== "group") {
           draft.activeWorkspaceId = normalized.id;
         }
       });
@@ -16626,7 +16743,14 @@ export async function createRuntime({
 
       sessions.syncWithState(getState());
       syncSessionSignalsWithState();
-      await refreshGit(workspace.id || null);
+      if (!mobileCreation) {
+        await refreshGit(workspace.id || null);
+      } else if (savedWorkspaceId) {
+        // The workspace is committed. A slow or failed Git scan must not block opening it.
+        refreshGit(savedWorkspaceId).catch((err: unknown) => {
+          log.warn("saveWorkspace: Git discovery failed", { workspaceId: savedWorkspaceId, err });
+        });
+      }
       // Spawn default-startup panels for the workspace the CALLER is looking at,
       // not the global `activeWorkspaceId`. A remote/mobile viewer sits on its
       // own workspace; adding a tab there used to ensure sessions in whatever
@@ -16635,7 +16759,8 @@ export async function createRuntime({
       // activateSession → ensureSessionSafe). Falls back to the global id when
       // no viewer is supplied (in-process/legacy callers), so desktop behaviour
       // is unchanged.
-      ensureVisibleSession(getViewerActiveWorkspaceId(windowId) || undefined);
+      // The phone opens its new workspace in a separate viewer activation.
+      if (!mobileCreation) ensureVisibleSession(getViewerActiveWorkspaceId(windowId) || undefined);
       broadcastState();
       syncTreeDirWatchers(); // 6b: keep watcher set consistent after workspace add/edit
       refreshAzure().catch((err: unknown) => {
@@ -18440,7 +18565,7 @@ export async function createRuntime({
         for (const wsId of Array.from(projectAlerts.keys())) {
           const owning = profileByWs.get(wsId);
           if (owning === undefined || owning === scopeProfileId) {
-            projectAlerts.delete(wsId);
+            clearProjectAlerts(wsId);
           }
         }
 
@@ -18457,7 +18582,7 @@ export async function createRuntime({
           if (wasActive) signal.lastAlertAt = now;
         }
       } else {
-        projectAlerts.clear();
+        for (const wsId of projectAlerts.keys()) clearProjectAlerts(wsId);
         const now = Date.now();
         for (const [, signal] of sessionSignals) {
           cancelPromptTimer(signal);
@@ -19138,6 +19263,7 @@ export async function createRuntime({
           log.info("runtime stop step", { step: name, ms: Date.now() - stepStartedAt });
         }
       };
+      for (const timer of peerActivityTimers.values()) clearTimeout(timer);
       runtimePeers.dispose();
       unsubscribeSystemResume?.();
       automationScheduler.stop();
@@ -19348,6 +19474,80 @@ export async function createRuntime({
         return null;
       return { id: ws.id, cwd: ws.cwd, profileId: slot.profileId };
     },
+    hasNativeDesktopActivityRecipients(): boolean {
+      return !getState().settings.remoteAccess.paused && mobileManager.desktopActivityRecipients().length > 0;
+    },
+    recordNativeDesktopInput(windowId: string, at: number): void {
+      if (desktopActivityLocked) return;
+      const now = Date.now();
+      for (const [id, timestamp] of nativeDesktopInput) {
+        if (now - timestamp > DESKTOP_ACTIVITY_TTL_MS) nativeDesktopInput.delete(id);
+      }
+      for (const [id, sample] of peerActivitySent) {
+        if (now - sample.at > DESKTOP_ACTIVITY_TTL_MS) peerActivitySent.delete(id);
+      }
+      for (const [id, sample] of peerActivityHosts) {
+        if (now - sample.at > DESKTOP_ACTIVITY_TTL_MS) peerActivityHosts.delete(id);
+      }
+      const previous = nativeDesktopInput.get(windowId);
+      nativeDesktopInput.set(windowId, at);
+      if (runtimePeers.isPeerWindow(windowId)) {
+        publishPeerDesktopInput(windowId, at, previous === undefined || at - previous >= DESKTOP_ACTIVITY_TTL_MS);
+        return;
+      }
+      const slot = getState().windowSlots.find((item) => item.id === windowId);
+      if (!slot) return;
+      const target = desktopActivityTarget(slot.profileId, slot.activeWorkspaceId, slot.activeSessionId);
+      if (target) mobileManager.recordDesktopInput("local", target, at);
+    },
+    setNativeDesktopActivityLocked(locked: boolean): void {
+      desktopActivityLocked = locked;
+      if (!locked) return;
+      mobileManager.lockDesktopActivity("local");
+      const at = Date.now();
+      for (const [hostId, { clientId }] of peerActivityHosts) {
+        void runtimePeers.peerClient
+          .request(hostId, {
+            method: "POST",
+            pathname: PEER_DESKTOP_ACTIVITY_PATH,
+            body: JSON.stringify({ at, locked: true }),
+            headers: { "content-type": "application/json", "x-strideterm-client-id": clientId },
+          })
+          .catch(() => undefined);
+      }
+      for (const timer of peerActivityTimers.values()) clearTimeout(timer);
+      peerActivityTimers.clear();
+      nativeDesktopInput.clear();
+      peerActivitySent.clear();
+      peerActivityHosts.clear();
+    },
+    recordPeerDesktopInput(
+      deviceId: string,
+      view: { profileId: string; activeWorkspaceId: string; activeSessionId: string },
+      at: number,
+      phones: string[],
+    ): void {
+      if (!getState().settings.integrations.peers.devices.some((device) => device.id === deviceId)) return;
+      if (at <= (peerLockedAt.get(deviceId) ?? 0) || at < (peerInputAt.get(deviceId) ?? 0)) return;
+      peerLockedAt.delete(deviceId);
+      for (const [id, timestamp] of peerInputAt) {
+        if (Date.now() - timestamp > DESKTOP_ACTIVITY_TTL_MS) peerInputAt.delete(id);
+      }
+      peerInputAt.set(deviceId, at);
+      const target = desktopActivityTarget(view.profileId, view.activeWorkspaceId, view.activeSessionId);
+      if (target)
+        mobileManager.recordDesktopInput(`peer:${deviceId}`, target, Math.min(at, Date.now()), new Set(phones));
+    },
+    lockPeerDesktopActivity(deviceId: string, at = Date.now()): void {
+      if (at < (peerInputAt.get(deviceId) ?? 0)) return;
+      peerInputAt.delete(deviceId);
+      const now = Date.now();
+      for (const [id, timestamp] of peerLockedAt) {
+        if (now - timestamp > DESKTOP_ACTIVITY_TTL_MS) peerLockedAt.delete(id);
+      }
+      peerLockedAt.set(deviceId, Math.max(at, peerLockedAt.get(deviceId) ?? 0));
+      mobileManager.lockDesktopActivity(`peer:${deviceId}`);
+    },
     isPeerWindow: (windowId: string) => runtimePeers.isPeerWindow(windowId),
     getLocalProfilesOverview: () => runtimePeers.getLocalProfilesOverview(),
     createPeerWindowSlot: (input: { hostId: string; profileId: string; cloneFromWindowId?: string }) =>
@@ -19367,10 +19567,27 @@ export async function createRuntime({
     ) => runtimePeers.updatePeerWindowSlotBounds(windowId, bounds, displayId),
     setPeerWindowProfile: (windowId: string, profileId: string) =>
       runtimePeers.setPeerWindowProfile(windowId, profileId),
-    peerWindowRequest: (
+    async peerWindowRequest(
       windowId: string,
       request: { method: string; pathname: string; headers?: Record<string, string>; body?: string },
-    ) => runtimePeers.peerWindowRequest(windowId, request),
+    ) {
+      const pathname = new URL(request.pathname, "http://localhost").pathname;
+      if (pathname === PEER_DESKTOP_ACTIVITY_PATH) throw new Error("Desktop activity requires native input");
+      const startedAt = Date.now();
+      const result = await runtimePeers.peerWindowRequest(windowId, request);
+      const at = nativeDesktopInput.get(windowId);
+      if (
+        result.status === 200 &&
+        request.method === "POST" &&
+        peerWindowNavigation.has(pathname) &&
+        at !== undefined &&
+        Math.abs(startedAt - at) < 400 &&
+        Date.now() - at < 2_000
+      ) {
+        publishPeerDesktopInput(windowId, at, true);
+      }
+      return result;
+    },
     peerWindowOpenSocket: (windowId: string, query: Record<string, string>) =>
       runtimePeers.peerWindowOpenSocket(windowId, query),
 

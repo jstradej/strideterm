@@ -792,6 +792,38 @@ describe("Jira runtime profile ownership", () => {
     expect(state.workspaces.map((workspace) => workspace.profileId)).toEqual(["profile-a", "profile-b"]);
   });
 
+  it("creates only the bound profile's Jira inbox and skips an existing workspace's cwd", async () => {
+    const { state, context } = setup();
+    state.profiles = [{ id: "profile-a" }, { id: "profile-b" }, { id: "default" }] as AppState["profiles"];
+    state.activeWorkspaceId = "desktop-workspace";
+    let profileId = "profile-a";
+    const handlers = createJiraHandlers({
+      ...context,
+      getRemoteClientRegistry: () => ({ get: () => ({ profileId }) }),
+    });
+    await expect(handlers.jiraMobileEnsureWorkspace("profile-b", "mobile")).rejects.toThrow("no longer has");
+    await expect(handlers.jiraMobileEnsureWorkspace("", "mobile")).rejects.toThrow("bound to a profile");
+    expect(state.workspaces).toEqual([]);
+
+    const result = await handlers.jiraMobileEnsureWorkspace("profile-a", "mobile");
+    expect(result).toEqual({ workspaceId: expect.any(String) });
+    expect(state.workspaces).toMatchObject([
+      { id: result.workspaceId, profileId: "profile-a", kind: "jira", panels: [] },
+    ]);
+    expect(state.activeWorkspaceId).toBe("desktop-workspace");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-jira-mobile-test-"));
+    try {
+      state.workspaces[0]!.cwd = path.join(dir, "missing");
+      await expect(handlers.jiraMobileEnsureWorkspace("profile-a", "mobile")).resolves.toEqual(result);
+      expect(await fs.readdir(dir)).toEqual([]);
+      profileId = "";
+      await expect(handlers.jiraMobileEnsureWorkspace("default", "mobile")).rejects.toThrow("no longer has");
+      expect(state.workspaces).toHaveLength(1);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("passes cache options through profile-checked board/detail and lookup routes", async () => {
     const { context, state } = setup();
     const issueResult = {

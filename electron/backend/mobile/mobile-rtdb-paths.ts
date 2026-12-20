@@ -609,6 +609,44 @@ export function pairResultsPath(pairId: string): string {
   return `v2/pairs/${pairId}/results`;
 }
 
+export function pairContinuityPath(pairId: string): string {
+  return `v2/pairs/${pairId}/continuity`;
+}
+
+export function pairContinuityDevicePath(pairId: string, deviceId: string): string {
+  return `v2/pairs/${pairId}/continuity/${deviceId}`;
+}
+
+export function pairContinuityPrefsPath(pairId: string, deviceId: string): string {
+  return `v2/pairs/${pairId}/continuity/${deviceId}/prefs`;
+}
+
+export function pairContinuityActivityPath(pairId: string, deviceId: string): string {
+  return `v2/pairs/${pairId}/continuity/${deviceId}/activity`;
+}
+
+export function pairContinuityKindsPath(pairId: string, deviceId: string): string {
+  return `v2/pairs/${pairId}/continuity/${deviceId}/kinds`;
+}
+
+export function pairContinuityKindPath(pairId: string, deviceId: string, eventId: string): string {
+  return `v2/pairs/${pairId}/continuity/${deviceId}/kinds/${eventId}`;
+}
+
+export function pairContinuityResolvedPath(pairId: string, deviceId: string): string {
+  return `v2/pairs/${pairId}/continuity/${deviceId}/resolved`;
+}
+
+export function pairContinuityResolvedEventPath(pairId: string, deviceId: string, eventId: string): string {
+  return `v2/pairs/${pairId}/continuity/${deviceId}/resolved/${eventId}`;
+}
+
+export const CONTINUITY_REMINDERS_ROOT = "v2/continuityReminders" as const;
+
+export function continuityReminderGroupPath(groupId: string): string {
+  return `v2/continuityReminders/${groupId}`;
+}
+
 export function pairPresencePath(pairId: string, deviceId: string): string {
   return `v2/pairs/${pairId}/presence/${deviceId}`;
 }

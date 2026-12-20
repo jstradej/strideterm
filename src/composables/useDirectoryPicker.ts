@@ -5,8 +5,8 @@ import { useAppStore } from "../stores/app.js";
 import { isPeerWindow, windowBackend } from "../window-backend.js";
 
 /**
- * Folder picking for a folder that must exist on the machine running the backend: the native dialog in a local
- * desktop window, the in-app host browser in a window attached to another desktop, nothing on the web client.
+ * Folder picking on the machine running the backend: the local or phone-native picker when the transport offers
+ * one, and the in-app host browser in a window attached to another desktop.
  */
 export function useDirectoryPicker(api: Transport | undefined) {
   const app = useAppStore();

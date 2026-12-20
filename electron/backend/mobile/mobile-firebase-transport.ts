@@ -131,6 +131,14 @@ export class MobileRelayGrantDefinitiveRefusalError extends Error {
  * see that repo's rtdb-paths.ts for the exact branch shape each corresponds
  * to.
  */
+export type MobileAttention = "question" | "result" | "activity" | "urgent";
+
+export interface MobileContinuityActivity {
+  at: number;
+  locked: boolean;
+  hint: string;
+}
+
 export interface MobileFirebaseTransport {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -196,7 +204,15 @@ export interface MobileFirebaseTransport {
    * Still rejects with MobileQuotaExceededError (never a generic Error) when a quota refuses the event,
    * so `mobile-manager.ts` can keep telling "suppress this push" apart from "the send failed".
    */
-  sendEvent(pairId: string, event: NotificationEvent): Promise<void>;
+  sendEvent(pairId: string, event: NotificationEvent, attention?: MobileAttention): Promise<void>;
+  cachedServerClockOffset?(): number;
+  getContinuityPrefs?(pairId: string, deviceId: string): Promise<unknown>;
+  updateContinuity?(
+    pairId: string,
+    updates: Record<string, MobileContinuityActivity>,
+    refreshPresence?: boolean,
+  ): Promise<void>;
+  resolveContinuityEvent?(pairId: string, deviceId: string, eventId: string, at: number): Promise<void>;
   /** Subscribes to incoming command envelopes under v2/pairs/{pairId}/commands. Returns an unsubscribe function. */
   watchCommandEnvelopes(pairId: string, onEnvelope: (envelope: EncryptedEnvelope) => void): () => void;
   /** Atomically claims a queued command (RTDB transaction equivalent) so exactly one desktop instance executes it. */

@@ -505,6 +505,11 @@
   font-weight: 600;
 }
 
+.notification-inbox__count--review {
+  background: var(--danger-fg);
+  color: var(--base);
+}
+
 .notification-inbox__disclosure {
   display: inline-flex;
   align-items: center;
@@ -524,6 +529,16 @@
 .notification-inbox__disclosure:focus-visible {
   color: var(--text);
   background: rgba(var(--tint), 0.06);
+}
+
+.notification-inbox__disclosure[aria-expanded="true"] .notification-inbox__chevron {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .notification-inbox__chevron {
+    transition: transform 0.12s ease;
+  }
 }
 
 .notification-inbox__empty {
@@ -841,7 +856,8 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.notification-item--resolved {
+.notification-item--resolved:not(.notification-item--completed-result),
+.notification-item--resolved.notification-item--completed-result .notification-item__content {
   opacity: 0.65;
 }
 .notification-item--finished {
@@ -988,6 +1004,10 @@
 
 .notification-item--activity:not(.notification-item--failed) .notification-item__icon {
   color: var(--muted);
+}
+
+.notification-item__success-icon {
+  color: var(--success-fg);
 }
 
 .notification-item__pr-icon {
@@ -1356,8 +1376,12 @@
   border-left: 3px solid #ffb74d;
 }
 
-.notification-toast--completed {
-  border-left: 3px solid #6edfb6;
+.notification-toast--success {
+  border-left: 3px solid var(--success-fg);
+}
+
+.notification-toast--success .notification-toast__icon {
+  color: var(--success-fg);
 }
 
 .notification-toast--urgent {
@@ -1366,7 +1390,7 @@
 }
 
 .notification-toast--urgent .notification-toast__title {
-  color: #ff7a7a;
+  color: var(--danger-fg);
 }
 
 /* Use the same theme attention accent for terminal questions and their inbox actions. */
@@ -1383,12 +1407,17 @@
 }
 
 .notification-toast--error {
-  border-left: 3px solid #ff5a5a;
-  background: rgba(255, 90, 90, 0.08);
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface-card));
 }
 
-.notification-toast--error .notification-toast__title {
-  color: #ff7a7a;
+.notification-toast--error .notification-toast__title,
+.notification-toast--error .notification-toast__icon {
+  color: var(--danger-fg);
+}
+
+.notification-toast--error .notification-toast__body {
+  color: var(--text);
 }
 
 .notification-toast__icon {

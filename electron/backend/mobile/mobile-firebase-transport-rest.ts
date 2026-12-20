@@ -38,6 +38,7 @@ import {
   type CreateInvitationRequest,
   type CreateInvitationResponse,
   type MobileConnectionState,
+  type MobileAttention,
   type MobileFirebaseTransport,
   type RelayConnectorGrant,
 } from "./mobile-firebase-transport.js";
@@ -51,6 +52,10 @@ import {
 import { MobileFirebaseCallableError, type MobileFirebaseRestClient } from "./mobile-firebase-rest.js";
 import {
   pairCommandsPath,
+  pairContinuityActivityPath,
+  pairContinuityPrefsPath,
+  pairContinuityResolvedEventPath,
+  pairPath,
   pairDevicePath,
   pairDevicesPath,
   pairPresencePath,
@@ -136,6 +141,7 @@ export function createFirebaseMobileTransport(deps: FirebaseMobileTransportDeps)
   const connectionListeners = new Set<(state: MobileConnectionState) => void>();
   const unsubscribers = new Set<() => void>();
   const handledCommandIds = new Set<string>();
+  let acceptsAttention = true;
 
   function requireClient(): MobileFirebaseRestClient {
     if (!deps.config) throw new MobileFirebaseNotConfiguredError(deps.missingConfig, deps.configRefusal);
@@ -392,9 +398,26 @@ export function createFirebaseMobileTransport(deps: FirebaseMobileTransportDeps)
       });
     },
 
-    async sendEvent(pairId: string, event: NotificationEvent): Promise<void> {
+    async sendEvent(pairId: string, event: NotificationEvent, attention?: MobileAttention): Promise<void> {
+      const active = requireClient();
       try {
-        await requireClient().callFunction("enqueueEvent", { pairId, event });
+        if (attention && acceptsAttention) {
+          try {
+            await active.callFunction("enqueueEvent", { pairId, event, attention });
+            return;
+          } catch (err) {
+            if (
+              !(err instanceof MobileFirebaseCallableError) ||
+              (err.status !== "INVALID_ARGUMENT" && err.status !== "invalid-argument")
+            )
+              throw err;
+          }
+          // Older deployments reject unknown callable fields before reserving the event id.
+          await active.callFunction("enqueueEvent", { pairId, event });
+          acceptsAttention = false;
+          return;
+        }
+        await active.callFunction("enqueueEvent", { pairId, event });
       } catch (err) {
         if (isQuotaRejection(err)) {
           throw new MobileQuotaExceededError(`event admission rejected for pair ${pairId}`);
@@ -443,6 +466,32 @@ export function createFirebaseMobileTransport(deps: FirebaseMobileTransportDeps)
       // so a result naming workspaces, tunnel URLs or WebView ticket material is not readable by a
       // sibling phone in the same pair (review 2 §P0.1).
       await requireClient().set(pairResultPath(pairId, targetDeviceId, commandId), envelope);
+    },
+
+    cachedServerClockOffset: () => client?.cachedServerClockOffset?.() ?? 0,
+
+    async getContinuityPrefs(pairId, deviceId) {
+      return requireClient().get(pairContinuityPrefsPath(pairId, deviceId));
+    },
+
+    async updateContinuity(pairId, activities, refreshPresence = false) {
+      const active = requireClient();
+      const path = pairPath(pairId);
+      const updates: Record<string, unknown> = {};
+      for (const [deviceId, activity] of Object.entries(activities)) {
+        updates[pairContinuityActivityPath(pairId, deviceId).slice(path.length + 1)] = activity;
+      }
+      if (refreshPresence) {
+        const session = await active.currentSession();
+        updates[`presence/${pairId}`] = { deviceId: pairId, uid: session.uid, status: "online", lastSeenAt: now() };
+      }
+      await active.updateMulti(updates, { path, silent: true });
+    },
+
+    async resolveContinuityEvent(pairId, deviceId, eventId, at) {
+      await requireClient().set(pairContinuityResolvedEventPath(pairId, deviceId, eventId), at, {
+        silent: true,
+      });
     },
 
     async updatePresence(pairId: string, deviceId: string, status: "online" | "offline"): Promise<void> {

@@ -33,7 +33,7 @@ const TARGET_KINDS_BY_PROVIDER: Record<ReviewProviderId, ReadonlyArray<ReviewNot
   "azure-devops": ["azure-thread-comment"],
   github: ["github-issue-comment", "github-review-comment"],
   gitlab: ["gitlab-discussion-note", "gitlab-overview-note"],
-  gitea: [],
+  gitea: ["gitea-issue-comment", "gitea-review-comment"],
 };
 
 export function parseReviewCommentQuery(href: string): {
@@ -60,7 +60,11 @@ export function parseReviewCommentQuery(href: string): {
   let target: ReviewNotificationCommentTarget | null = null;
   if (kind === "azure-thread-comment" && numericId(commentId) && numericId(threadId)) {
     target = { kind, commentId, threadId };
-  } else if (kind === "github-issue-comment" && numericId(commentId) && !threadId) {
+  } else if (
+    (kind === "github-issue-comment" || kind === "gitea-issue-comment" || kind === "gitea-review-comment") &&
+    numericId(commentId) &&
+    !threadId
+  ) {
     target = { kind, commentId };
   } else if (kind === "github-review-comment" && numericId(commentId) && (!threadId || numericId(threadId))) {
     target = { kind, commentId, ...(threadId ? { threadId } : {}) };

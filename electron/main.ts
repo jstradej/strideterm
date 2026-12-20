@@ -665,6 +665,16 @@ interface RuntimeState {
   readonly window: BrowserWindow | null;
 }
 
+let desktopScreenLocked = false;
+let desktopSuspended = false;
+let desktopActivityLockGeneration = 0;
+
+function syncNativeDesktopActivityLock(): void {
+  const locked = desktopScreenLocked || desktopSuspended;
+  if (locked) desktopActivityLockGeneration += 1;
+  runtimeState.runtime?.setNativeDesktopActivityLocked?.(locked);
+}
+
 const runtimeState: RuntimeState = {
   runtime: null,
   runtimeReady: Promise.resolve(),
@@ -1463,9 +1473,33 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>, commander =
     );
   }
 
+  let nativeInputTimer: ReturnType<typeof setTimeout> | undefined;
+  let nativeInputAt = 0;
+  const noteNativeInput = (): void => {
+    if (!win.isFocused() || !win.isVisible() || desktopScreenLocked || desktopSuspended) return;
+    if (!runtimeState.runtime?.hasNativeDesktopActivityRecipients?.()) return;
+    nativeInputAt = Date.now();
+    if (nativeInputTimer) return;
+    // Give the click or shortcut time to settle on its new workspace or tab.
+    const lockGeneration = desktopActivityLockGeneration;
+    nativeInputTimer = setTimeout(() => {
+      nativeInputTimer = undefined;
+      if (win.isDestroyed() || lockGeneration !== desktopActivityLockGeneration) return;
+      runtimeState.runtime?.recordNativeDesktopInput?.(id, nativeInputAt);
+    }, 150);
+    nativeInputTimer.unref?.();
+  };
+  win.once("closed", () => {
+    if (nativeInputTimer) clearTimeout(nativeInputTimer);
+  });
+  win.webContents.on("before-mouse-event", (_event, input) => {
+    if (input.type === "mouseDown") noteNativeInput();
+  });
+
   // Intercept Ctrl+1-9 / Ctrl+Shift+N before Chromium/xterm can eat them
   win.webContents.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown") return;
+    if (!["Control", "Shift", "Alt", "Meta"].includes(input.key)) noteNativeInput();
 
     // Ctrl+1-9 — switch workspace in this window. A window attached to another desktop switches through its own
     // renderer: the workspaces of this machine are not what it shows.
@@ -2793,6 +2827,22 @@ if (mcpMode) {
   });
 
   app.whenReady().then(async () => {
+    powerMonitor.on("lock-screen", () => {
+      desktopScreenLocked = true;
+      syncNativeDesktopActivityLock();
+    });
+    powerMonitor.on("unlock-screen", () => {
+      desktopScreenLocked = false;
+      syncNativeDesktopActivityLock();
+    });
+    powerMonitor.on("suspend", () => {
+      desktopSuspended = true;
+      syncNativeDesktopActivityLock();
+    });
+    powerMonitor.on("resume", () => {
+      desktopSuspended = false;
+      syncNativeDesktopActivityLock();
+    });
     // Inherit PATH from the user's login shell on macOS/Linux so child
     // processes (Claude/Codex/Gemini/Copilot/OpenCode detection, Docker, git,
     // btm, etc.) see the same binaries the user has in Terminal. Without

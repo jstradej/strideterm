@@ -679,7 +679,15 @@ export function createMobileCommandDispatcher(deps: MobileCommandDispatcherDeps)
             };
           });
         if (!command.payload.includeWorkspaces) {
-          return succeeded({ profiles, notificationFeatures: MOBILE_NOTIFICATION_FEATURES });
+          // Echo this phone's registration on the existing encrypted response so
+          // an unchanged client can skip a second command on every cold start.
+          return succeeded({
+            profiles,
+            notificationFeatures: MOBILE_NOTIFICATION_FEATURES,
+            ...(device.notificationFeatures.length
+              ? { registeredNotificationFeatures: device.notificationFeatures }
+              : {}),
+          });
         }
 
         const profileId = command.profileId;

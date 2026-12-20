@@ -826,6 +826,7 @@ export function useNotificationCapture(
           const restoreQuietly =
             (inStartupGrace && !(occurredAt > startupAt)) ||
             notifStore.predatesMobileResume(occurredAt) ||
+            !notifStore.canPresentBackgroundToast(alert.at) ||
             (isMobileNotificationClient() &&
               alert.kind === "completed" &&
               (occurredAt < startupAt || Date.now() - occurredAt > MOBILE_COMPLETION_MAX_AGE_MS)) ||

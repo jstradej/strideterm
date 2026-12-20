@@ -105,6 +105,7 @@ describe("useNotificationCapture — one backend alert is exactly one event", ()
   });
 
   afterEach(() => {
+    delete window.StridetermHost;
     vi.useRealTimers();
   });
 
@@ -117,6 +118,76 @@ describe("useNotificationCapture — one backend alert is exactly one event", ()
     vi.advanceTimersByTime(16_000);
     return { appStore, notifStore };
   }
+
+  it("keeps an old decision from a delayed native startup snapshot in Alerts", async () => {
+    window.StridetermHost = { postMessage: vi.fn() };
+    const old = new Date(Date.now() - 60_000).toISOString();
+    const { appStore, notifStore } = primedCapture();
+
+    appStore.payload = makePayload(bucket({ alertId: "old-question", at: old, kind: "question" }));
+    await nextTick();
+    expect(notifStore.sessions[0].events[0].sourceAlertId).toBe("old-question");
+    expect(notifStore.latestToast).toBeNull();
+    expect(fireNotificationAlert).not.toHaveBeenCalled();
+
+    appStore.payload = makePayload(
+      bucket({ alertId: "live-question", at: new Date().toISOString(), kind: "question" }),
+    );
+    await nextTick();
+    expect(notifStore.latestToast?.sourceAlertId).toBe("live-question");
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops pre-resume overlays and collects a question that arrived while native was hidden", async () => {
+    window.StridetermHost = { postMessage: vi.fn() };
+    const { appStore, notifStore } = primedCapture();
+    const showQuestion = async (alertId: string, at = new Date().toISOString()) => {
+      appStore.payload = makePayload(bucket({ alertId, at, kind: "question" }));
+      await nextTick();
+    };
+
+    await showQuestion("before-background");
+    expect(notifStore.latestToast?.sourceAlertId).toBe("before-background");
+    const setHostVisible = (visible: boolean) =>
+      window.dispatchEvent(new CustomEvent("strideterm:host-visibility", { detail: { visible } }));
+    setHostVisible(false);
+    vi.advanceTimersByTime(1_000);
+    const whileHidden = new Date().toISOString();
+    vi.advanceTimersByTime(1_000);
+    setHostVisible(true);
+    await showQuestion("while-backgrounded", whileHidden);
+    expect(notifStore.latestToast).toBeNull();
+    expect(notifStore.sessions[0].events[0].sourceAlertId).toBe("while-backgrounded");
+
+    await showQuestion("after-resume");
+    expect(notifStore.latestToast?.sourceAlertId).toBe("after-resume");
+    expect(fireNotificationAlert).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the previous profile's native toast and keeps restored profile alerts quiet", async () => {
+    window.StridetermHost = { postMessage: vi.fn() };
+    const { appStore, notifStore } = primedCapture();
+    const at = new Date().toISOString();
+    const alpha = bucket({ alertId: "alpha-question", at, kind: "question" });
+    appStore.payload = makePayload(alpha);
+    await nextTick();
+    expect(notifStore.latestToast?.sourceAlertId).toBe("alpha-question");
+
+    const forBeta = (alertId: string, at: string) => {
+      const payload = makePayload({ ...alpha, ...bucket({ alertId, workspaceId: "ws-b", at, kind: "question" }) });
+      payload.appState.windowSlots[0].profileId = "profile-b";
+      return payload;
+    };
+    vi.advanceTimersByTime(1_000);
+    appStore.payload = forBeta("beta-restored", at);
+    await nextTick();
+    expect(notifStore.latestToast).toBeNull();
+    expect(notifStore.sessions[0].events[0].sourceAlertId).toBe("beta-restored");
+
+    appStore.payload = forBeta("beta-live", new Date().toISOString());
+    await nextTick();
+    expect(notifStore.latestToast?.sourceAlertId).toBe("beta-live");
+  });
 
   it("the OS popup is deduped by ALERT id, the ding by session", async () => {
     // Two different questions in one panel, 4 s apart, are two events the user

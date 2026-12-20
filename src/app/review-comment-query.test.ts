@@ -87,6 +87,24 @@ describe("native review-comment query", () => {
     expect(parsed.request?.target).toEqual({ kind: "github-issue-comment", commentId: "99" });
   });
 
+  test.each(["gitea-issue-comment", "gitea-review-comment"])("matches %s only in its Gitea workspace", (kind) => {
+    const href = `https://app.test/?profileId=p1&reviewWorkspaceId=ws1&reviewProvider=gitea&reviewConnectionId=g1&reviewPrKey=g1%3Aorg%2Frepo%3A7&reviewCommentKind=${kind}&reviewCommentId=91`;
+    const { request } = parseReviewCommentQuery(href);
+    expect(request?.target).toEqual({ kind, commentId: "91" });
+    const payload = {
+      appState: {
+        workspaces: [
+          { id: "ws1", profileId: "p1", review: { provider: "gitea", connectionId: "g1", prKey: "g1:org/repo:7" } },
+        ],
+        settings: { integrations: { gitea: { connections: [{ id: "g1", profileId: "p1" }] } } },
+      },
+    };
+    expect(validateReviewCommentQuery(request!, payload, "p1")).toBe(true);
+    expect(validateReviewCommentQuery(request!, payload, "p2")).toBe(false);
+    expect(parseReviewCommentQuery(href.replace("Provider=gitea", "Provider=github")).request).toBeNull();
+    expect(parseReviewCommentQuery(href + "&reviewThreadId=91").request).toBeNull();
+  });
+
   test("accepts GitLab discussion and overview note targets only for the gitlab provider", () => {
     const href = (kind: string, provider = "gitlab") =>
       `https://app.test/?profileId=p1&reviewWorkspaceId=ws1&reviewProvider=${provider}&reviewConnectionId=gl1&reviewPrKey=gl1%3A7%3A3&reviewCommentKind=${kind}&reviewCommentId=501&reviewThreadId=abc123def456`;

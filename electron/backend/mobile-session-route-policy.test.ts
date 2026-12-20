@@ -45,7 +45,7 @@ function decide(pathname: string, body: Record<string, unknown> = {}, capabiliti
  *   guarded    allowed, with the blanket profile guard over the targets its body names
  */
 const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
-  "/api/jira/ensure-workspace": "deny",
+  "/api/jira/ensure-workspace": "guarded",
   "/api/jira/connections": "own-check",
   "/api/jira/polling/nudge": "own-check",
   "/api/jira/my-issues": "own-check",
@@ -353,11 +353,12 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/gitlab/project-pipelines/list": "guarded",
   "/api/gitlab/project-pipelines/detail": "guarded",
   "/api/gitlab/project-pipelines/refs": "guarded",
-  "/api/gitlab/project-pipelines/job-log": "deny",
+  "/api/gitlab/project-pipelines/job-log": "guarded",
   "/api/gitlab/issues/projects": "guarded",
   "/api/gitlab/issues/assignees": "guarded",
   "/api/gitlab/issues/search": "guarded",
   "/api/gitlab/issues/detail": "guarded",
+  "/api/gitlab/issues/comment": "guarded",
   "/api/github/file-viewed": "guarded",
   "/api/github/comment-reaction": "guarded",
   "/api/github/review-thread-resolution": "guarded",
@@ -365,6 +366,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/github/check-detail": "guarded",
   "/api/github/issue-search": "guarded",
   "/api/github/issue-filter-options": "guarded",
+  "/api/github/issues/comment": "guarded",
   "/api/github/issue-attachment": "guarded",
   "/api/github/project-board": "guarded",
   "/api/github/pull-request-lookup": "guarded",
@@ -464,8 +466,14 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
 };
 
 describe("mobile session route policy", () => {
-  test("Jira inbox creation is unavailable to mobile sessions", () => {
-    expect(decide("/api/jira/ensure-workspace").allow).toBe(false);
+  test("Jira inbox creation requires the paired device's remote web session grant", () => {
+    const route = "/api/jira/ensure-workspace";
+    expect(decide(route)).toMatchObject({ allow: false, reason: "capability-missing" });
+    expect(decide(route, { profileId: "work" }, ["remote.webSession"])).toMatchObject({
+      allow: false,
+      reason: "target-outside-profile",
+    });
+    expect(decide(route, {}, ["remote.webSession"])).toEqual({ allow: true });
     expect(decide("/api/jira/own-identity/set").allow).toBe(false);
   });
 

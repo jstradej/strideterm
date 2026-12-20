@@ -17,7 +17,7 @@ import { AutomationJournal } from "./automations/automation-journal.js";
 import { AzureDevOpsManager } from "./azure-devops-manager.js";
 import { GitHubManager } from "./github-manager.js";
 import { execFileText } from "./process-utils.js";
-import { createSessionId, normalizeState } from "./default-state.js";
+import { createSessionId, normalizeState, normalizeWorkspace } from "./default-state.js";
 import { peerWindowClientId } from "./runtime-peers.js";
 import { readFileSync } from "node:fs";
 import { RemoteClientRegistry } from "./remote-client-registry.js";
@@ -202,6 +202,144 @@ describe("native workspace and scratchpad lifecycle", () => {
       path.normalize(path.join(movedPath, "repo")),
     ]);
     expect(path.normalize(movedWs.panels[0].cwd)).toBe(path.normalize(path.join(movedPath, "repo")));
+  });
+
+  test.each(["native", "editor"] as const)(
+    "creates the first mobile workspace via %s even if git discovery fails",
+    async (entry) => {
+      const port = await getFreePort();
+      const profileId = "mobile-profile";
+      const fixture = await createFixture({
+        initialState: {
+          profiles: [
+            { id: "default", name: "Desktop", workspaceIds: [] },
+            { id: profileId, name: "Mobile", workspaceIds: [] },
+          ],
+          workspaces: [],
+          activeWorkspaceId: "",
+          windowSlots: [{ id: "win-main", profileId: "default", activeWorkspaceId: "" }],
+          settings: { remoteAccess: { enabled: true, host: "127.0.0.1", port, token: "workspace-test-token" } },
+        },
+      });
+      fixtures.push(fixture);
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), "mobile-first-workspace-"));
+      tempPaths.push(directory);
+      vi.spyOn(fixture.runtime, "consumeMobileWebSessionTicket").mockReturnValueOnce({
+        pairId: "test-pair",
+        deviceId: "test-device",
+        profileId,
+        allowedOrigin: `http://127.0.0.1:${port}`,
+        transport: "legacy",
+        requiredCapability: "remote.webSession",
+        expiresAt: Date.now() + 60_000,
+      });
+      vi.spyOn(fixture.runtime, "isMobileSessionStillAuthorized").mockImplementation(
+        (deviceId, requestedProfile) => deviceId === "test-device" && requestedProfile === profileId,
+      );
+      const refreshWorkspaces = fixture.git.refreshWorkspaces.bind(fixture.git);
+      const refresh = vi.spyOn(fixture.git, "refreshWorkspaces").mockImplementation(async (workspaces, options) => {
+        if (workspaces?.some(({ name }) => name === "First")) throw new Error("Git discovery unavailable");
+        return refreshWorkspaces(workspaces, options);
+      });
+      const before = fixture.store.getState();
+      const desktopSlots = structuredClone(before.windowSlots);
+      const server = await startRemoteServer({
+        runtime: fixture.runtime as unknown as Parameters<typeof startRemoteServer>[0]["runtime"],
+        staticRoot: process.cwd(),
+      });
+      try {
+        const base = `http://127.0.0.1:${port}`;
+        const bootstrap = await fetch(`${base}/api/mobile/session/bootstrap`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ticketId: "mobile-test-ticket", secret: "mobile-test-secret" }),
+        });
+        expect(bootstrap.status).toBe(204);
+        const cookie = (bootstrap.headers.get("set-cookie") ?? "").split(";")[0];
+        const create = (desiredProfile: string) => {
+          const route = entry === "native" ? "/api/mobile/workspaces/create" : "/api/workspace/save";
+          const input =
+            entry === "native"
+              ? { profileId: desiredProfile, path: directory, name: "First" }
+              : {
+                  workspace: {
+                    id: "ws-remote-created",
+                    profileId: desiredProfile,
+                    cwd: directory,
+                    name: "First",
+                    kind: "terminal",
+                    activePanelId: "shell",
+                    panels: [{ id: "shell", command: "", shell: true }],
+                  },
+                };
+          return fetch(`${base}${route}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Cookie: cookie },
+            body: JSON.stringify(input),
+          });
+        };
+        expect((await create("default")).status).toBe(403);
+        const response = await create(profileId);
+        expect(response.status).toBe(200);
+        const created = (await response.json()) as { workspaceId?: string };
+        const workspaceId = entry === "native" ? created.workspaceId : "ws-remote-created";
+        expect(workspaceId).toEqual(expect.any(String));
+        expect(refresh).toHaveBeenCalledWith(
+          expect.arrayContaining([expect.objectContaining({ id: workspaceId })]),
+          expect.any(Object),
+        );
+        expect(fixture.store.getState().workspaces).toMatchObject([
+          { id: workspaceId, name: "First", cwd: directory, profileId, panels: [{ command: "" }] },
+        ]);
+        expect(fixture.store.getState().windowSlots).toEqual(desktopSlots);
+        expect(fixture.store.getState().activeWorkspaceId).toBe("");
+        const sessionId = `${workspaceId}:${fixture.store.getState().workspaces[0]?.activePanelId}`;
+        expect(fixture.sessionManager.hasSession(sessionId)).toBe(false);
+        const select = await fetch(`${base}/api/remote-client/target/activate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: cookie },
+          body: JSON.stringify({ profileId, workspaceId }),
+        });
+        expect(select.status).toBe(200);
+        expect((await select.json()).remoteClient).toMatchObject({ profileId, activeWorkspaceId: workspaceId });
+        expect(fixture.sessionManager.hasSession(sessionId)).toBe(true);
+        expect(fixture.store.getState().windowSlots).toEqual(desktopSlots);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
+  test("does not overwrite a workspace inserted while the mobile creation is being saved", async () => {
+    const profileId = "mobile-profile";
+    const fixture = await createFixture({
+      initialState: { profiles: [{ id: profileId, name: "Mobile" }], workspaces: [] },
+    });
+    fixtures.push(fixture);
+    const registry = new RemoteClientRegistry();
+    fixture.runtime.setRemoteClientRegistry(registry);
+    registry.getOrCreate("mobile-session", fixture.store.getState(), profileId);
+    const workspace = {
+      id: "ws-creating",
+      profileId,
+      name: "Earlier creation",
+      kind: "terminal",
+      cwd: os.tmpdir(),
+      panels: [],
+    };
+    const mutate = fixture.store.mutate.bind(fixture.store);
+    vi.spyOn(fixture.store, "mutate").mockImplementationOnce(async (commit) => {
+      await mutate((draft: AppState) => {
+        draft.workspaces.push(normalizeWorkspace(workspace));
+      });
+      return mutate(commit);
+    });
+    await expect(
+      fixture.runtime.saveWorkspace({ ...workspace, name: "Pending mobile create" }, "remote:mobile-session", {
+        mobileCreation: { profileId, directoryChecked: true },
+      }),
+    ).rejects.toMatchObject({ name: "NativeWorkspaceError", code: "workspace-changed" });
+    expect(fixture.store.getState().workspaces).toMatchObject([workspace]);
   });
 
   test("rejects unsafe names, existing destinations, and symlink replacement on discard", async () => {

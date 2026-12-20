@@ -1046,12 +1046,20 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     }
   }
 
-  function getCurrentGitHubIssueConnection(connectionId: string, windowId: string | undefined) {
-    if (windowId?.startsWith("remote:")) throw new Error("Update GitHub issues from the desktop.");
-    const profileId = getViewerProfileId(windowId) || "default";
+  function getCurrentGitHubIssueConnection(connectionId: string, windowId: string | undefined, source?: "mobile") {
+    const remote = windowId?.startsWith("remote:") === true;
+    if (remote && source !== "mobile") throw new Error("Update GitHub issues from the desktop.");
+    const viewerProfile = getViewerProfileId(windowId);
+    if (source === "mobile" && (!remote || !viewerProfile)) {
+      throw new Error("Posting GitHub issue comments requires a mobile session bound to a profile.");
+    }
+    const profileId = viewerProfile || "default";
     const { connection, token } = getViewerGitHubConnection(connectionId, windowId, profileId);
     const scope = gitHubLookupConnectionScope(connection);
     const assertCurrent = () => {
+      if (source === "mobile" && getViewerProfileId(windowId) !== profileId) {
+        throw new Error("The profile changed while accessing GitHub.");
+      }
       const current = getViewerGitHubConnection(connectionId, windowId, profileId);
       if (current.token !== token || gitHubLookupConnectionScope(current.connection) !== scope) {
         throw new Error("The GitHub connection changed while updating the issue.");
@@ -2082,9 +2090,16 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
       return result;
     },
 
-    async updateGitHubIssue(payload: GitHubIssueUpdateRequest, windowId?: string) {
+    async updateGitHubIssue(payload: GitHubIssueUpdateRequest, windowId?: string, source?: "mobile") {
       const request = githubIssueUpdateSchema.parse(payload);
-      const { connection, token, assertCurrent } = getCurrentGitHubIssueConnection(request.connectionId, windowId);
+      if (source === "mobile" && request.action !== "comment") {
+        throw new Error("Only posting a GitHub issue comment is available to this mobile session.");
+      }
+      const { connection, token, assertCurrent } = getCurrentGitHubIssueConnection(
+        request.connectionId,
+        windowId,
+        source,
+      );
       assertGitHubRepositoryScope(connection, request.repository);
       const result = await withIssueWrite(connection, token, () =>
         readGitHub({ connection, token }, () => github.updateIssue(connection, token, request, assertCurrent)),

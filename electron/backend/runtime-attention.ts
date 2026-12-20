@@ -106,6 +106,7 @@ interface CreateRuntimeAttentionManagerOptions {
   // and the runner handles the spawn itself. Returns an empty set when no
   // candidates are pending (the common case).
   getRecoveryCandidateIds?: () => Set<string>;
+  onAlertResolved?: (alertId: string) => void;
 }
 
 export function createRuntimeAttentionManager({
@@ -125,6 +126,7 @@ export function createRuntimeAttentionManager({
   broadcastState,
   isKnownPluginProject,
   getRecoveryCandidateIds,
+  onAlertResolved,
 }: CreateRuntimeAttentionManagerOptions) {
   const projectAlerts = new Map<string, ProjectAlertBucket>();
   const sessionSignals = new Map<string, SessionSignal>();
@@ -278,6 +280,12 @@ export function createRuntimeAttentionManager({
       latestAt: nextAlerts[0]?.at || null,
       alerts: nextAlerts,
     });
+    if (onAlertResolved) {
+      const retained = new Set(nextAlerts);
+      for (const alert of current.alerts) {
+        if (!retained.has(alert)) onAlertResolved(alert.alertId);
+      }
+    }
     log.debug("addProjectAlert", {
       alertId: nextAlerts[0]?.alertId,
       projectId,
@@ -298,6 +306,10 @@ export function createRuntimeAttentionManager({
       return;
     }
 
+    const current = projectAlerts.get(projectId)!;
+    for (const alert of current.alerts) {
+      if (!panelId || alert.panelId === panelId) onAlertResolved?.(alert.alertId);
+    }
     if (!panelId) {
       log.trace("clearing all alerts for project", { projectId });
       projectAlerts.delete(projectId);
@@ -305,7 +317,6 @@ export function createRuntimeAttentionManager({
     }
     log.trace("clearing alert", { projectId, panelId });
 
-    const current = projectAlerts.get(projectId)!;
     const nextAlerts = current.alerts.filter((alert) => alert.panelId !== panelId);
     if (!nextAlerts.length) {
       projectAlerts.delete(projectId);

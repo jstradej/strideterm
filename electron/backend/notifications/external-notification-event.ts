@@ -44,6 +44,9 @@ export interface BuildExternalNotificationEventInput {
   kind: string;
   /** Same urgency signal already computed for the Telegram payload — reused, not reclassified. */
   urgency?: "normal" | "urgent";
+  /** A known short deadline requires immediate mobile notification. */
+  timeCritical?: boolean;
+  passiveTerminalWait?: boolean;
   title: string;
   detail?: string;
   workspaceName?: string;
@@ -124,6 +127,9 @@ function normalizeCommentTarget(
   if (!("commentId" in target) || !boundedId(target.commentId)) return undefined;
   if (provider === "azure-devops" && target.kind === "azure-thread-comment" && boundedId(target.threadId)) {
     return { kind: target.kind, threadId: target.threadId, commentId: target.commentId };
+  }
+  if (provider === "gitea" && (target.kind === "gitea-issue-comment" || target.kind === "gitea-review-comment")) {
+    return { kind: target.kind, commentId: target.commentId };
   }
   if (provider === "github" && target.kind === "github-issue-comment") {
     return { kind: target.kind, commentId: target.commentId };
@@ -225,6 +231,8 @@ export function buildExternalNotificationEvent(input: BuildExternalNotificationE
     panelId,
     kind,
     priority,
+    ...(input.timeCritical ? { timeCritical: true } : {}),
+    ...(input.passiveTerminalWait ? { passiveTerminalWait: true } : {}),
     title: truncateUtf8Head(
       kind === "jira" ? (issueKey ? `${issueKey} changed` : "Jira issue changed") : displayText(input.title, 500) || "",
       500,
