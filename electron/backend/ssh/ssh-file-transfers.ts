@@ -127,6 +127,19 @@ export function isSafeLocalName(name: string, platform: NodeJS.Platform = proces
   );
 }
 
+/**
+ * The mode an uploaded item gets on the host. ssh2 applies it with fchmod, so the host's umask does not apply.
+ * Windows reports no real mode (0o666 for folders and writable files), which would leave folders unsearchable and
+ * files world-writable, so it uploads the usual defaults instead.
+ */
+export function uploadMode(
+  stats: { mode: number; isDirectory(): boolean },
+  platform: NodeJS.Platform = process.platform,
+): number {
+  if (platform !== "win32") return stats.mode & 0o777;
+  return stats.isDirectory() ? 0o755 : 0o644;
+}
+
 function partName(name: string): string {
   return `.${name}.strideterm-${randomBytes(4).toString("hex")}.part`;
 }
@@ -533,11 +546,11 @@ class TransferExecutor {
     if (stats.isSymbolicLink()) return this.skip(src, "symbolic link");
     await this.request.local.assertReadable(src);
     if (stats.isDirectory()) {
-      add({ kind: "dir", src, dst, size: 0, mode: stats.mode & 0o777, mtimeMs: stats.mtimeMs });
+      add({ kind: "dir", src, dst, size: 0, mode: uploadMode(stats), mtimeMs: stats.mtimeMs });
       const names = (await fs.readdir(src)).sort();
       for (const name of names) await this.walkLocal(path.join(src, name), path.posix.join(dst, name), add);
     } else if (stats.isFile()) {
-      add({ kind: "file", src, dst, size: stats.size, mode: stats.mode & 0o777, mtimeMs: stats.mtimeMs });
+      add({ kind: "file", src, dst, size: stats.size, mode: uploadMode(stats), mtimeMs: stats.mtimeMs });
     } else {
       this.skip(src, "not a regular file");
     }

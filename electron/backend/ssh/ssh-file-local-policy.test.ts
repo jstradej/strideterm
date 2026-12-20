@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { createCommanderLocalPolicy, createRootsLocalPolicy } from "./ssh-file-local-policy.js";
-import { isSafeLocalName } from "./ssh-file-transfers.js";
+import { isSafeLocalName, uploadMode } from "./ssh-file-transfers.js";
 
 const cleanups: string[] = [];
 afterEach(async () => {
@@ -24,6 +24,24 @@ describe("isSafeLocalName", () => {
     }
     expect(isSafeLocalName("a.txt:Zone.Identifier", "linux")).toBe(true);
     expect(isSafeLocalName("console.log", "win32")).toBe(true);
+  });
+});
+
+describe("uploadMode", () => {
+  const folder = (mode: number) => ({ mode: 0o040000 | mode, isDirectory: () => true });
+  const file = (mode: number) => ({ mode: 0o100000 | mode, isDirectory: () => false });
+
+  test("keeps the local mode on macOS and Linux", () => {
+    for (const platform of ["linux", "darwin"] as const) {
+      expect(uploadMode(file(0o750), platform)).toBe(0o750);
+      expect(uploadMode(folder(0o700), platform)).toBe(0o700);
+    }
+  });
+
+  test("on Windows uploads searchable folders and files only the owner can write", () => {
+    expect(uploadMode(folder(0o666), "win32")).toBe(0o755);
+    expect(uploadMode(file(0o666), "win32")).toBe(0o644);
+    expect(uploadMode(file(0o444), "win32")).toBe(0o644);
   });
 });
 
