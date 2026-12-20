@@ -99,6 +99,11 @@ test.describe("GitLab Inbox — mocked", () => {
     await auditMock?.close();
   });
 
+  test.beforeEach(async ({ page }) => {
+    // Keep the fixture's rows visible before the inbox folds 30-day-old activity.
+    await page.clock.setFixedTime(new Date("2026-12-07T10:00:00Z"));
+  });
+
   for (const viewport of viewports) {
     test.describe(viewport.name, () => {
       test.beforeEach(async ({ page }) => {
