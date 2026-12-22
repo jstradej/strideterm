@@ -1337,6 +1337,8 @@ interface RemoteAdaptContext {
   /** Mobile WebViews retain their HTTP cache across launches. State and API
    *  responses must never enter that persistent cache. */
   noStore?: boolean;
+  /** True for a paired phone, whose payload is narrowed to its profile where other viewers see all. */
+  confinedPhone?: boolean;
 }
 
 // Only compress JSON above this size — below it the framing/CPU overhead of
@@ -1607,6 +1609,18 @@ function composeAndSlim(payload: Record<string, unknown>, ctx: RemoteAdaptContex
           ([id, state]) => workspaceIds.has(id) && state.workspaceId === id && state.profileId === profileId,
         ),
       ),
+    };
+  }
+  const meta = composed.meta as { recoveryCandidates?: Array<{ profileId?: string }> } | undefined;
+  if (ctx.confinedPhone && meta?.recoveryCandidates) {
+    // A new object: the same payload is composed again for every other socket.
+    const profileId = ctx.registry.get(ctx.sessionId)?.profileId;
+    composed = {
+      ...composed,
+      meta: {
+        ...meta,
+        recoveryCandidates: meta.recoveryCandidates.filter((c) => (c.profileId || "default") === profileId),
+      },
     };
   }
   const reviewPrActions = composed.reviewPrActions as ReviewPrActionsState | undefined;
@@ -2033,6 +2047,10 @@ type ApiRouteHandler = (
   caller?: { sessionId: string; profileId: string; mobile: boolean },
 ) => unknown;
 
+/** The viewer id of a profile-confined paired phone, or undefined for every other caller. */
+const phoneViewerId = (caller?: { sessionId: string; mobile: boolean }) =>
+  caller?.mobile ? remoteViewerId(caller.sessionId) : undefined;
+
 /**
  * Plain POST routes: `json(response, 200, await handler(runtime, body))` is
  * the whole dispatch (handler may return a value directly or a Promise —
@@ -2197,8 +2215,8 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
       caller?.profileId || "",
     ),
   "/api/azure/refresh": (runtime) => runtime.refreshAzureState(),
-  "/api/azure/audit-log/query": (runtime, body) => runtime.queryAzureAuditLog(body),
-  "/api/azure/audit-log/stats": (runtime, body) => runtime.getAzureAuditStats(body),
+  "/api/azure/audit-log/query": (runtime, body, caller) => runtime.queryAzureAuditLog(body, phoneViewerId(caller)),
+  "/api/azure/audit-log/stats": (runtime, body, caller) => runtime.getAzureAuditStats(body, phoneViewerId(caller)),
   // /api/azure/pull-request/open, /seen, /comment, /thread-status and /vote are
   // all handled in the outer dispatch (slotAwareRoute) so they resolve the
   // bound viewer id from the remote-client registry and reject cross-profile
@@ -2234,8 +2252,8 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
 
   // --- GitHub ---
   "/api/github/refresh": (runtime) => runtime.refreshGitHubState(),
-  "/api/github/audit-log/query": (runtime, body) => runtime.queryGitHubAuditLog(body),
-  "/api/github/audit-log/stats": (runtime, body) => runtime.getGitHubAuditStats(body),
+  "/api/github/audit-log/query": (runtime, body, caller) => runtime.queryGitHubAuditLog(body, phoneViewerId(caller)),
+  "/api/github/audit-log/stats": (runtime, body, caller) => runtime.getGitHubAuditStats(body, phoneViewerId(caller)),
   // /api/github/pull-request/open, /seen, /comment and /review are handled in
   // the outer dispatch (slotAwareRoute) so they resolve the bound viewer id
   // from the remote-client registry and reject cross-profile PRs.
@@ -4190,6 +4208,25 @@ export async function startRemoteServer({
     }
   }
 
+  // A paired phone may decide only on its own profile's recovery candidates; other viewers are not confined.
+  function assertPhoneRecoveryTargets(decisions: unknown, windowId: string): void {
+    const sessionId = parseRemoteViewerId(windowId);
+    if (!sessionId || !activeSessions.get(sessionId)?.deviceId) return;
+    const profileId = registry.get(sessionId)?.profileId;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const candidates: any[] = (runtime.getPayload() as any)?.meta?.recoveryCandidates || [];
+    for (const workspaceId of Object.keys((decisions as object) || {})) {
+      const candidate = candidates.find((item) => item.workspaceId === workspaceId);
+      const owners = [
+        cachedWorkspaceProfiles.get(workspaceId),
+        candidate && String(candidate.profileId || "default"),
+      ].filter(Boolean);
+      if (!owners.length || owners.some((owner) => owner !== profileId)) {
+        throw new ClientRequestError("This task belongs to another profile", 403);
+      }
+    }
+  }
+
   function saveWorkspaceForViewer(body: Record<string, unknown>, windowId: string) {
     const workspace = body.workspace || body.project;
     const sessionId = parseRemoteViewerId(windowId);
@@ -4642,7 +4679,10 @@ export async function startRemoteServer({
     // dialog can list candidates from more than one profile, so the target is
     // taken from the authoritative candidate and the stamp is credited in the
     // deciding viewer's context (V5 review, Fáze 1).
-    "/api/task-recovery/resolve": (body, windowId) => runtime.resolveTaskRecovery(body.decisions, windowId),
+    "/api/task-recovery/resolve": (body, windowId) => {
+      assertPhoneRecoveryTargets(body.decisions, windowId);
+      return runtime.resolveTaskRecovery(body.decisions, windowId);
+    },
     "/api/azure/quickfix/create": (body, windowId) =>
       runtime.azureQuickFixCreate(validateIpc(quickFixCreateSchema, body, "POST /api/azure/quickfix/create"), windowId),
     "/api/github/quickfix/create": (body, windowId) =>
@@ -5397,6 +5437,7 @@ export async function startRemoteServer({
             : request.headers["if-none-match"],
           stripShareUrls: isAuxiliaryOrigin || apiIsMobile,
           noStore: isAuxiliaryOrigin || apiIsMobile,
+          confinedPhone: apiIsMobile,
         };
 
         if (request.method === "POST" && url.pathname === "/api/mobile/attachments") {
@@ -6468,6 +6509,7 @@ export async function startRemoteServer({
         sessionId: wsSessionId || "",
         registry,
         stripShareUrls: isAuxiliaryOrigin || Boolean(wsSessionId && activeSessions.get(wsSessionId)?.deviceId),
+        confinedPhone: phoneSockets.has(socket),
       });
       sendStateFrame(socket, JSON.stringify({ type: "state:updated", payload }));
     } catch (err) {
@@ -6866,6 +6908,7 @@ export async function startRemoteServer({
           sessionId: sessionId || "",
           registry,
           stripShareUrls: isAuxiliaryOrigin || Boolean(sessionId && activeSessions.get(sessionId)?.deviceId),
+          confinedPhone: phoneSockets.has(socket),
         });
         sendStateFrame(socket, JSON.stringify({ type: "state:updated", payload: adapted }));
         // Only protocol-2 sockets fetch details; a legacy socket carries the full

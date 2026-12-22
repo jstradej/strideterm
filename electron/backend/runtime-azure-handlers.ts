@@ -188,6 +188,25 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
     return { normalizedInput, connectionId, callerWindowProfileId, tokenRef, pat, verification };
   }
 
+  /** A paired phone reads only the audit rows of its own profile's connections; other callers pass no viewer. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function scopeAuditFilters(filters: any, phoneViewerId?: string): any {
+    if (!phoneViewerId) return filters;
+    const profileId = getViewerProfileId(phoneViewerId);
+    if (!profileId) throw new Error("The calling profile is no longer available.");
+    const ids: string[] = getAzureConnections(getState())
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .filter((c: any) => (c.profileId || "default") === profileId)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((c: any) => String(c.id));
+    if (filters?.connectionId && !ids.includes(String(filters.connectionId))) {
+      throw new Error(
+        `Cross-profile refused: Azure DevOps connection ${String(filters.connectionId)} is not in profile ${profileId}.`,
+      );
+    }
+    return { ...filters, connectionIds: ids };
+  }
+
   const handlers = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async verifyAzureConnection(connection: any, windowId?: string) {
@@ -316,12 +335,12 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
       }
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    queryAzureAuditLog(filters: any = {}) {
-      return auditLogStore.query(filters);
+    queryAzureAuditLog(filters: any = {}, phoneViewerId?: string) {
+      return auditLogStore.query(scopeAuditFilters(filters, phoneViewerId));
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    getAzureAuditStats(filters: any = {}) {
-      return auditLogStore.getStats(filters);
+    getAzureAuditStats(filters: any = {}, phoneViewerId?: string) {
+      return auditLogStore.getStats(scopeAuditFilters(filters, phoneViewerId));
     },
     async markAzurePullRequestSeen(prKey: string, windowId?: string) {
       assertPrInViewerProfile(prKey, windowId);

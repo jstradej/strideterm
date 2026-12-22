@@ -286,6 +286,74 @@ describe("a mobile session is always served the profile-scoped v2 core", () => {
   });
 });
 
+describe("a mobile session and another profile's recovery candidates and audit rows", () => {
+  const candidates = [
+    { workspaceId: "ws-home", profileId: "home" },
+    { workspaceId: "ws-work", profileId: "work" },
+  ];
+  async function fixtureWithCandidates() {
+    const f = await startFixture();
+    Object.assign(f.payload.meta, { recoveryCandidates: candidates });
+    return f;
+  }
+  const listed = async (res: Response) =>
+    (
+      (await res.json()) as { meta: { recoveryCandidates: Array<{ workspaceId: string }> } }
+    ).meta.recoveryCandidates.map((c) => c.workspaceId);
+
+  test("the phone is sent only its own candidates; another viewer still gets all", async () => {
+    const f = await fixtureWithCandidates();
+    const cookie = await f.mobileCookie();
+    const phone = await fetch(`${f.base}/api/state`, { headers: { Cookie: cookie } });
+    expect(await listed(phone)).toEqual(["ws-home"]);
+    const other = await fetch(`${f.base}/api/state`, { headers: tokenClient("home-tab", "home") });
+    expect(await listed(other)).toEqual(["ws-home", "ws-work"]);
+    expect(f.payload.meta).toHaveProperty("recoveryCandidates", candidates);
+  });
+
+  test("the phone cannot decide on another profile's candidate", async () => {
+    const f = await fixtureWithCandidates();
+    const cookie = await f.mobileCookie();
+    const refused = await post(f, "/api/task-recovery/resolve", cookie, {
+      decisions: { "ws-home": "skip", "ws-work": "skip" },
+    });
+    expect(refused.status).toBe(403);
+    expect(f.called("resolveTaskRecovery")).toEqual([]);
+    const own = await post(f, "/api/task-recovery/resolve", cookie, { decisions: { "ws-home": "skip" } });
+    expect(own.status).toBe(200);
+    expect(f.called("resolveTaskRecovery")).toHaveLength(1);
+  });
+
+  test("an unconfined viewer still decides across profiles", async () => {
+    const f = await fixtureWithCandidates();
+    const res = await fetch(`${f.base}/api/task-recovery/resolve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...tokenClient("home-tab", "home") },
+      body: JSON.stringify({ decisions: { "ws-work": "skip" } }),
+    });
+    expect(res.status).toBe(200);
+    expect(f.called("resolveTaskRecovery")).toHaveLength(1);
+  });
+
+  test.each([
+    ["/api/azure/audit-log/query", "queryAzureAuditLog"],
+    ["/api/azure/audit-log/stats", "getAzureAuditStats"],
+    ["/api/github/audit-log/query", "queryGitHubAuditLog"],
+    ["/api/github/audit-log/stats", "getGitHubAuditStats"],
+  ])("%s is scoped for the phone only", async (route, method) => {
+    const f = await startFixture();
+    await post(f, route, await f.mobileCookie(), {});
+    await fetch(`${f.base}${route}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...tokenClient("home-tab", "home") },
+      body: "{}",
+    });
+    const [phone, other] = f.called(method);
+    expect(phone.args[1]).toMatch(/^remote:/);
+    expect(other.args[1]).toBeUndefined();
+  });
+});
+
 describe("mobile remote target activation", () => {
   test("uses the mobile allowlist and remote-client registry without selecting a desktop window", async () => {
     const f = await startFixture(["home", "work"]);

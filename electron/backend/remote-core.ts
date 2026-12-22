@@ -822,7 +822,8 @@ export function buildRemoteCore(
     // test/e2e/task-recovery.spec.ts). Profiles are an organizational construct,
     // not a security boundary (CLAUDE.md), and each resume/skip goes through the
     // profile-guarded task routes, so surfacing the names here is intended, not a
-    // leak. The rest of meta (appVersion/versionCheck/platform) is profile-agnostic.
+    // leak. A paired phone's candidates are narrowed to its profile before this point.
+    // The rest of meta (appVersion/versionCheck/platform) is profile-agnostic.
     meta: composed.meta,
     appState: buildRemoteCoreAppState(appState, inProfile, viewer),
     workspace: scopeWorkspace(

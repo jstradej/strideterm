@@ -3541,3 +3541,24 @@ test("changes an issue status from the desktop only and keeps linked work items 
   expect(state.workspaces[1]!.githubWorkItems[0]!.status).toBe("open");
   expect(broadcastState).toHaveBeenCalledOnce();
 });
+
+describe("GitHub audit log scoping", () => {
+  const query = vi.fn((filters: unknown) => filters);
+  const handlers = createGitHubHandlers({
+    githubAuditLogStore: { query, getStats: query },
+    getState: () => ({}),
+    getGitHubConnections: () => [
+      { id: "a", profileId: "p1" },
+      { id: "b", profileId: "p2" },
+    ],
+    getViewerProfileId: () => "p1",
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+
+  test("a phone viewer reads only its profile's connections; other callers are not narrowed", () => {
+    expect(handlers.queryGitHubAuditLog({}, "remote:phone")).toEqual({ connectionIds: ["a"] });
+    expect(handlers.getGitHubAuditStats({}, "remote:phone")).toEqual({ connectionIds: ["a"] });
+    expect(() => handlers.queryGitHubAuditLog({ connectionId: "b" }, "remote:phone")).toThrow(/Cross-profile/);
+    expect(handlers.queryGitHubAuditLog({ connectionId: "b" })).toEqual({ connectionId: "b" });
+  });
+});

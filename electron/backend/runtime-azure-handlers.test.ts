@@ -73,6 +73,32 @@ describe("refreshAzureState — concurrent refresh coalescing", () => {
   });
 });
 
+describe("Azure audit log scoping", () => {
+  const query = vi.fn((filters: unknown) => filters);
+  const handlers = createAzureHandlers({
+    auditLogStore: { query, getStats: query },
+    getState: () => ({}),
+    getAzureConnections: () => [
+      { id: "a", profileId: "p1" },
+      { id: "b", profileId: "p2" },
+    ],
+    getViewerProfileId: () => "p1",
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+
+  test("a phone viewer reads only its profile's connections", () => {
+    const filters = { connectionIds: ["b"] };
+    expect(handlers.queryAzureAuditLog(filters, "remote:phone")).toEqual({ connectionIds: ["a"] });
+    expect(handlers.getAzureAuditStats({}, "remote:phone")).toEqual({ connectionIds: ["a"] });
+    expect(() => handlers.queryAzureAuditLog({ connectionId: "b" }, "remote:phone")).toThrow(/Cross-profile/);
+  });
+
+  test("a caller without a phone viewer is not narrowed", () => {
+    expect(handlers.queryAzureAuditLog({ connectionId: "b" })).toEqual({ connectionId: "b" });
+    expect(handlers.getAzureAuditStats()).toEqual({});
+  });
+});
+
 describe("markAzurePullRequestSeen — cross-profile viewer guard (#32/#63)", () => {
   function makeHandlers(callerProfileId: string | null) {
     const markPullRequestSeen = vi.fn(async () => {});

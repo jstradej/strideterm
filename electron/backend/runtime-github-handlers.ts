@@ -1232,6 +1232,25 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     };
   }
 
+  /** A paired phone reads only the audit rows of its own profile's connections; other callers pass no viewer. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function scopeAuditFilters(filters: any, phoneViewerId?: string): any {
+    if (!phoneViewerId) return filters;
+    const profileId = getViewerProfileId(phoneViewerId);
+    if (!profileId) throw new Error("The calling profile is no longer available.");
+    const ids: string[] = getGitHubConnections(getState())
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .filter((c: any) => (c.profileId || "default") === profileId)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((c: any) => String(c.id));
+    if (filters?.connectionId && !ids.includes(String(filters.connectionId))) {
+      throw new Error(
+        `Cross-profile refused: GitHub connection ${String(filters.connectionId)} is not in profile ${profileId}.`,
+      );
+    }
+    return { ...filters, connectionIds: ids };
+  }
+
   const handlers = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async verifyGitHubConnection(connection: any, windowId?: string) {
@@ -1368,12 +1387,12 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
       return getPayload();
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    queryGitHubAuditLog(filters: any = {}) {
-      return githubAuditLogStore.query(filters);
+    queryGitHubAuditLog(filters: any = {}, phoneViewerId?: string) {
+      return githubAuditLogStore.query(scopeAuditFilters(filters, phoneViewerId));
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    getGitHubAuditStats(filters: any = {}) {
-      return githubAuditLogStore.getStats(filters);
+    getGitHubAuditStats(filters: any = {}, phoneViewerId?: string) {
+      return githubAuditLogStore.getStats(scopeAuditFilters(filters, phoneViewerId));
     },
     async markGitHubPullRequestSeen(prKey: string, windowId?: string) {
       assertPrInViewerProfile(prKey, windowId);
