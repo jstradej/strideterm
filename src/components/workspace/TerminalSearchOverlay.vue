@@ -6,6 +6,7 @@
       class="term-search__input"
       :placeholder="placeholder"
       :value="query"
+      :aria-invalid="invalidRegex"
       autocomplete="off"
       autocorrect="off"
       autocapitalize="off"
@@ -13,7 +14,7 @@
       @input="onInput"
       @keydown="onKeydown"
     />
-    <span class="term-search__count" :class="{ 'term-search__count--empty': hasNoResults }">
+    <span class="term-search__count" role="status" :class="{ 'term-search__count--empty': hasNoResults }">
       {{ countLabel }}
     </span>
     <button
@@ -50,12 +51,12 @@
       type="button"
       class="term-search__nav"
       title="Previous match (Shift+Enter)"
-      :disabled="!query"
+      :disabled="!canSearch"
       @click="findPrev"
     >
       ▲
     </button>
-    <button type="button" class="term-search__nav" title="Next match (Enter)" :disabled="!query" @click="findNext">
+    <button type="button" class="term-search__nav" title="Next match (Enter)" :disabled="!canSearch" @click="findNext">
       ▼
     </button>
     <button type="button" class="term-search__close" title="Close (Esc)" @click="close">×</button>
@@ -95,10 +96,22 @@ const inputRef = ref<HTMLInputElement | null>(null);
 let prevQuery = "";
 let unsubscribeResults: { dispose: () => void } | null = null;
 
+// xterm compiles the expression during search, including while it is still being typed.
+const invalidRegex = computed(() => {
+  if (!regex.value || !query.value) return false;
+  try {
+    new RegExp(query.value, caseSensitive.value ? "g" : "gi");
+    return false;
+  } catch {
+    return true;
+  }
+});
+const canSearch = computed(() => query.value.length > 0 && !invalidRegex.value);
 const hasNoResults = computed(() => query.value.length > 0 && !lastFoundAny.value && resultCount.value === 0);
 const placeholder = computed(() => "Find");
 const countLabel = computed(() => {
   if (!query.value) return "";
+  if (invalidRegex.value) return "Invalid regex";
   if (!lastFoundAny.value && resultCount.value === 0) return "No results";
   // Prefer the event-driven "X of Y" position when the addon has emitted
   // a non-zero count. When the count is stale (zero) but the engine just
@@ -164,7 +177,7 @@ function clearDecorations(): void {
 function rerunFromTyping(): void {
   const addon = termStore.getSearchAddon(props.sessionId);
   if (!addon) return;
-  if (!query.value) {
+  if (!canSearch.value) {
     addon.clearDecorations();
     resultIndex.value = -1;
     resultCount.value = 0;
@@ -194,13 +207,13 @@ function rerunFromTyping(): void {
 
 function findNext(): void {
   const addon = termStore.getSearchAddon(props.sessionId);
-  if (!addon || !query.value) return;
+  if (!addon || !canSearch.value) return;
   lastFoundAny.value = addon.findNext(query.value, searchOptions());
 }
 
 function findPrev(): void {
   const addon = termStore.getSearchAddon(props.sessionId);
-  if (!addon || !query.value) return;
+  if (!addon || !canSearch.value) return;
   lastFoundAny.value = addon.findPrevious(query.value, searchOptions());
 }
 

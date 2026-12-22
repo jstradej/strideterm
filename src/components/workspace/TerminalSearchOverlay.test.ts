@@ -252,6 +252,66 @@ describe("TerminalSearchOverlay", () => {
     expect(stubAddon.findPrevious).toHaveBeenCalledTimes(1);
   });
 
+  test("blocks invalid regexes during typing and navigation, then resumes when corrected", async () => {
+    stubAddon.findPrevious.mockReturnValue(true);
+    const wrapper = mount(TerminalSearchOverlay, { props: { sessionId: SESSION_ID } });
+    openOverlay();
+    await nextTick();
+    const input = wrapper.get(".term-search__input");
+    const count = wrapper.get(".term-search__count");
+    await wrapper.get('button[title*="regular expression"]').trigger("click");
+    await input.setValue("foo");
+    lastResultsCallback()!({ resultIndex: 1, resultCount: 2 });
+    await nextTick();
+    expect(count.text()).toBe("2 of 2");
+    stubAddon.findPrevious.mockClear();
+    stubAddon.clearDecorations.mockClear();
+
+    await input.setValue("foo[");
+    expect(count.text()).toBe("Invalid regex");
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(stubAddon.clearDecorations).toHaveBeenCalled();
+    expect(wrapper.findAll(".term-search__nav:disabled")).toHaveLength(2);
+    await input.trigger("keydown", { key: "Enter" });
+    await input.trigger("keydown", { key: "Enter", shiftKey: true });
+    await wrapper.get('button[title*="case-sensitive"]').trigger("click");
+    expect(stubAddon.findNext).not.toHaveBeenCalled();
+    expect(stubAddon.findPrevious).not.toHaveBeenCalled();
+
+    await input.setValue("foo[ab]");
+    expect(stubAddon.findPrevious).toHaveBeenCalledWith(
+      "foo[ab]",
+      expect.objectContaining({ regex: true, caseSensitive: true }),
+    );
+    expect(count.text()).toBe("Match");
+    expect(input.attributes("aria-invalid")).not.toBe("true");
+    expect(wrapper.findAll(".term-search__nav:disabled")).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  test("toggling regex mode revalidates the same literal query", async () => {
+    stubAddon.findPrevious.mockReturnValue(true);
+    const wrapper = mount(TerminalSearchOverlay, { props: { sessionId: SESSION_ID } });
+    openOverlay();
+    await nextTick();
+    const input = wrapper.get(".term-search__input");
+    const toggle = wrapper.get('button[title*="regular expression"]');
+    const count = wrapper.get(".term-search__count");
+    await input.setValue("[");
+    expect(count.text()).toBe("Match");
+    await toggle.trigger("click");
+    expect(count.text()).toBe("Invalid regex");
+    expect(stubAddon.findNext).not.toHaveBeenCalled();
+    await toggle.trigger("click");
+    expect(stubAddon.findPrevious).toHaveBeenCalledTimes(2);
+    expect(stubAddon.findPrevious).toHaveBeenLastCalledWith("[", expect.objectContaining({ regex: false }));
+    expect(count.text()).toBe("Match");
+    await toggle.trigger("click");
+    await input.setValue("");
+    expect(count.text()).toBe("");
+    wrapper.unmount();
+  });
+
   test("Esc closes the overlay and clears decorations", async () => {
     stubAddon.findNext.mockReturnValue(true);
     const wrapper = mount(TerminalSearchOverlay, {
