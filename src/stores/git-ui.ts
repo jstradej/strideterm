@@ -1497,14 +1497,14 @@ export const useGitUiStore = defineStore("git-ui", () => {
         await runGitAction(
           workspaceId,
           "remove-worktree",
-          () => api.gitRemoveWorktree({ workspaceId, worktreePath: p!.worktreePath, deleteBranch: false }),
+          () => api.gitRemoveWorktree({ workspaceId, worktreePath: p!.worktreePath, deleteBranch: false, rootPath }),
           { requireRefreshBeforeRetry: true },
         );
       } else if (action === "removeWorktreeDeleteBranch") {
         await runGitAction(
           workspaceId,
           "remove-worktree",
-          () => api.gitRemoveWorktree({ workspaceId, worktreePath: p!.worktreePath, deleteBranch: true }),
+          () => api.gitRemoveWorktree({ workspaceId, worktreePath: p!.worktreePath, deleteBranch: true, rootPath }),
           { requireRefreshBeforeRetry: true },
         );
       } else if (action === "checkoutRemoteReset") {
@@ -1777,6 +1777,7 @@ export const useGitUiStore = defineStore("git-ui", () => {
   }
 
   async function gitRemoveWorktree(workspaceId: string, worktreePath: string, deleteBranch: boolean): Promise<void> {
+    const rootPath = getActiveRoot(workspaceId);
     await runGitAction(
       workspaceId,
       "remove-worktree",
@@ -1785,8 +1786,9 @@ export const useGitUiStore = defineStore("git-ui", () => {
           workspaceId,
           worktreePath,
           deleteBranch,
+          rootPath,
         }),
-      { requireRefreshBeforeRetry: true },
+      { rootPath, requireRefreshBeforeRetry: true },
     );
   }
 

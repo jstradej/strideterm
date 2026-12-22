@@ -2188,6 +2188,7 @@ export const removeWorktreeSchema = z.object({
   workspaceId: nonEmptyString,
   worktreePath: nonEmptyString,
   deleteBranch: z.boolean().optional(),
+  rootPath: z.string().optional(),
 });
 export type RemoveWorktree = z.infer<typeof removeWorktreeSchema>;
 

@@ -2750,6 +2750,8 @@ describe("GitManager", () => {
   });
 
   describe("removeWorktree fast path", () => {
+    const listing = (main: string, linked: string) => `worktree ${main}\n\nworktree ${linked}\n\n`;
+
     test("uses fs.rm + git worktree prune when directory removal succeeds", async () => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-rm-"));
       const wtPath = path.join(root, ".strideterm", "tree", "feature-rm");
@@ -2761,6 +2763,7 @@ describe("GitManager", () => {
       const auditEntries: Record<string, unknown>[] = [];
       const execGitImpl = vi.fn().mockImplementation(async (_cwd: string, args: string[]) => {
         calls.push(args);
+        if (args[1] === "list") return { stdout: listing(root, await fs.realpath(wtPath)), stderr: "" };
         return { stdout: "", stderr: "" };
       });
       const mgr = new GitManager({ execGitImpl, gitAuditLogStore: { logEntry: (entry) => auditEntries.push(entry) } });
@@ -2804,10 +2807,40 @@ describe("GitManager", () => {
       // node fs.rm with force handles missing gracefully.
       tempPaths.push(root);
 
-      const execGitImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+      const execGitImpl = vi.fn().mockResolvedValue({ stdout: listing(root, wtPath), stderr: "" });
       const mgr = new GitManager({ execGitImpl });
       const result = await mgr.removeWorktree({ id: "ws1", cwd: root }, { worktreePath: wtPath, rootPath: root });
       expect(result.ok).toBe(true);
+    });
+
+    test.skipIf(!GIT_AVAILABLE)("removes only a linked worktree of the repository", async () => {
+      const base = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-rm-guard-"));
+      tempPaths.push(base);
+      const repo = path.join(base, "repo");
+      const linked = path.join(base, "linked");
+      const unrelated = path.join(base, "unrelated");
+      await fs.mkdir(repo);
+      await fs.mkdir(unrelated);
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+      git("init");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--allow-empty", "-m", "init");
+      git("worktree", "add", "-b", "linked", linked);
+      const mgr = new GitManager({});
+      const remove = (cwd: string, worktreePath: string) =>
+        mgr.removeWorktree({ id: "ws1", cwd }, { worktreePath, rootPath: cwd });
+
+      const refused = await remove(repo, unrelated);
+      expect(refused.ok).toBe(false);
+      expect(refused.summary).toContain(unrelated);
+      await expect(fs.stat(unrelated)).resolves.toBeTruthy();
+
+      // The main worktree stays refused, also when asked from a linked one.
+      expect((await remove(repo, repo)).ok).toBe(false);
+      expect((await remove(linked, repo)).ok).toBe(false);
+      await expect(fs.stat(path.join(repo, ".git"))).resolves.toBeTruthy();
+
+      expect((await remove(repo, linked)).ok).toBe(true);
+      await expect(fs.stat(linked)).rejects.toThrow();
     });
   });
 

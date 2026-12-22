@@ -5102,16 +5102,20 @@ export class GitManager extends EventEmitter {
     }
 
     return this.runAuditedGitMutation(workspace, effectiveCwd, "remove-worktree", async (effectiveCwd) => {
-      let branchName = "";
-      if (deleteBranch) {
-        try {
-          const worktrees = parseWorktreeList(
-            (await this.execGit(effectiveCwd, ["worktree", "list", "--porcelain"])).stdout,
-          );
-          branchName = worktrees.find((entry) => path.resolve(entry.path) === resolvedPath)?.branch || "";
-        } catch {
-          // branch detection failed, skip branch deletion
+      // The directory is deleted below, so it must be a linked worktree git knows about. The first
+      // entry is the main worktree; a prunable entry has no real path left, so compare resolved ones.
+      const realOrResolved = async (value: string) => (await fsRealpath(value).catch(() => "")) || path.resolve(value);
+      const targetRealPath = await realOrResolved(resolvedPath);
+      const listed = parseWorktreeList((await this.execGit(effectiveCwd, ["worktree", "list", "--porcelain"])).stdout);
+      let branchName: string | undefined;
+      for (const entry of listed.slice(1)) {
+        if ((await realOrResolved(entry.path)) === targetRealPath) {
+          branchName = entry.branch || "";
+          break;
         }
+      }
+      if (branchName === undefined) {
+        throw new Error(`Not a linked worktree of this repository: ${resolvedPath}`);
       }
 
       // Fast path: delete the worktree directory ourselves, then ask git to
