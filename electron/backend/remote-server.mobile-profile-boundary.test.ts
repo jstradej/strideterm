@@ -703,6 +703,44 @@ describe("WebSocket writes are held to the caller's profile", () => {
     ws.close();
   });
 
+  async function framesAfterEmit(f: Fixture, ws: WebSocket): Promise<string[]> {
+    const seen: string[] = [];
+    ws.on("message", (raw: Buffer) => {
+      const frame = JSON.parse(raw.toString()) as { type: string; payload?: { sessionId?: string } };
+      if (frame.type === "terminal:data" || frame.type === "terminal:exit") {
+        seen.push(`${frame.type} ${frame.payload?.sessionId}`);
+      }
+    });
+    await settle();
+    for (const type of ["terminal:data", "terminal:exit"]) {
+      for (const handler of f.handlers[type]) {
+        handler({ sessionId: "ws-work:a", data: "w" });
+        handler({ sessionId: "ws-home:a", data: "h" });
+      }
+    }
+    await settle();
+    return seen;
+  }
+
+  test("a phone socket that never subscribes gets only its own profile's terminal frames", async () => {
+    const f = await startFixture();
+    const ws = await connect(f, { cookie: await f.mobileCookie() });
+    expect(await framesAfterEmit(f, ws)).toEqual(["terminal:data ws-home:a", "terminal:exit ws-home:a"]);
+    ws.close();
+  });
+
+  test("an unconfined socket that never subscribes still gets every profile's terminal frames", async () => {
+    const f = await startFixture();
+    const ws = await connect(f, { clientId: "home-tab", profileId: "home" });
+    expect(await framesAfterEmit(f, ws)).toEqual([
+      "terminal:data ws-work:a",
+      "terminal:data ws-home:a",
+      "terminal:exit ws-work:a",
+      "terminal:exit ws-home:a",
+    ]);
+    ws.close();
+  });
+
   test("remote clients cannot write to ephemeral SSH test sessions", async () => {
     const f = await startFixture();
     const ws = await connect(f, {});

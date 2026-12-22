@@ -5888,6 +5888,8 @@ export async function startRemoteServer({
   // Includes token-client identities that are not composed through activeSessions.
   // Used only to detect other sockets for the same auth session during cleanup.
   const socketIdentitySession = new WeakMap<import("ws").WebSocket, string>();
+  // Sockets of profile-confined paired phones; kept per socket so an ended session cannot widen one.
+  const phoneSockets = new WeakSet<import("ws").WebSocket>();
   // Sockets we've already debug-logged a raw (uncomposed) broadcast for, so the
   // diagnostic below fires at most once per socket instead of once per broadcast.
   const rawBroadcastLogged = new WeakSet<import("ws").WebSocket>();
@@ -6537,6 +6539,11 @@ export async function startRemoteServer({
         }
         checkedSend(socket, serialized);
       } else if (!runtime.isReviewAgentPreparationSessionId?.(sessionId)) {
+        // A phone is held to its profile here too; every other legacy viewer keeps the full broadcast.
+        if (phoneSockets.has(socket)) {
+          const client = registry.get(socketSession.get(socket) || "");
+          if (!client || !canAccessTerminalSession(client, cachedWorkspaceProfiles, sessionId)) continue;
+        }
         checkedSend(socket, serialized);
       }
     }
@@ -7145,6 +7152,7 @@ export async function startRemoteServer({
         if (unregister) ws.once("close", unregister);
       }
       const wsIsMobile = Boolean(wsSessionId && activeSessions.get(wsSessionId)?.deviceId);
+      if (wsIsMobile) phoneSockets.add(ws);
       const wsForcesCore = wsIsMobile || isPeerOrigin;
       const wsAdvertisedProtocol = wsForcesCore
         ? REMOTE_STATE_PROTOCOL
