@@ -191,7 +191,7 @@
                 class="pipeline-item__link"
                 :href="item.url"
                 title="Open this build / check in your default web browser to drill into logs and artifacts."
-                @click.stop="openUrl(item.url)"
+                @click.stop.prevent="openUrl(item.url)"
               >
                 ↗
               </a>

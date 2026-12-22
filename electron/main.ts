@@ -1099,6 +1099,8 @@ function isRendererOrigin(target: string): boolean {
     const bare = target.split("?")[0].split("#")[0];
     return bare === distIndexUrl || bare === distPopoutUrl || bare === distJiraPopoutUrl;
   }
+  // A packaged app never loads from the dev server, so whatever listens there is not our renderer.
+  if (!isDev) return false;
   try {
     const url = new URL(target);
     const allowed = new URL(rendererUrl);

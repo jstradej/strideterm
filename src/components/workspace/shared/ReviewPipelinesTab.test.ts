@@ -56,6 +56,20 @@ it("shows an unavailable state and offers refresh when no checks could be loaded
   expect(wrapper.emitted("refresh")).toHaveLength(1);
 });
 
+it("opens a check link through openExternal without navigating the window", () => {
+  const openExternal = vi.fn();
+  const url = "https://example.test/build/1";
+  const wrapper = mount(ReviewPipelinesTab, {
+    props: { checks: { items: [{ id: "a", name: "build", state: "succeeded", url }] } },
+    global: { provide: { [apiKey]: { openExternal } } },
+  });
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  wrapper.get("a.pipeline-item__link").element.dispatchEvent(click);
+  expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
+  expect(click.defaultPrevented).toBe(true);
+  wrapper.unmount();
+});
+
 describe("ReviewPipelinesTab — only the polling summary beats", () => {
   beforeEach(() => {
     resetHeartbeatForTests();
