@@ -1,7 +1,8 @@
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { access, readFile, rm, stat } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
+import { access, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildSshTmuxAttachCommand } from "../../shared/ssh-tmux.js";
@@ -47,7 +48,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => setImmediate(resolve));
   spawnCalls.length = 0;
   spawnError = null;
-  await Promise.all(tempFiles.splice(0).map((file) => rm(file, { force: true })));
+  await Promise.all(tempFiles.splice(0).map((file) => rm(file, { recursive: true, force: true })));
 });
 
 function createSetup({
@@ -73,7 +74,10 @@ function createSetup({
       getSecret: vi.fn((ref: string) => (ref === "ssh:key:test" ? "test private key material\n" : "")),
     },
   };
-  const manager = new SessionManager({ sshManager: sshManager as never });
+  // The space matters: the key path reaches `ssh -i` as one argument.
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), "strideterm data "));
+  tempFiles.push(dataDir);
+  const manager = new SessionManager({ sshManager: sshManager as never, dataDir });
   const sessionId = "workspace-ssh:remote";
   liveManagers.push({ manager, sessionId });
   const state = {
@@ -95,7 +99,7 @@ function createSetup({
       },
     ],
   };
-  return { manager, sshManager, state, sessionId };
+  return { manager, sshManager, state, sessionId, dataDir };
 }
 
 function identityFile(args: string[]): string {
@@ -250,7 +254,7 @@ describe("SessionManager real System SSH launch lifecycle", () => {
   });
 
   test("passes explicit SSH overrides and secures then removes a real temporary managed-key file", async () => {
-    const { manager, state, sessionId } = createSetup({
+    const { manager, state, sessionId, dataDir } = createSetup({
       hostPatch: {
         port: 22,
         auth: { methods: ["publickey"], keyRef: "ssh:key:test" },
@@ -267,7 +271,8 @@ describe("SessionManager real System SSH launch lifecycle", () => {
 
     const args = spawnCalls[0]!.args;
     const keyFile = identityFile(args);
-    tempFiles.push(keyFile);
+    expect(path.dirname(keyFile)).toBe(path.join(dataDir, "ssh-keys"));
+    if (process.platform !== "win32") expect((await stat(path.dirname(keyFile))).mode & 0o777).toBe(0o700);
     expect(args).toContain("-p");
     expect(args[args.indexOf("-p") + 1]).toBe("22");
     expect(args).toContain("-A");
@@ -281,6 +286,20 @@ describe("SessionManager real System SSH launch lifecycle", () => {
 
     manager.removeSession(sessionId);
     await expectPathRemoved(keyFile);
+  });
+
+  test("removes key files left by an earlier run, and nothing else", async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), "strideterm-sweep-"));
+    tempFiles.push(dataDir);
+    const keyDir = path.join(dataDir, "ssh-keys");
+    await mkdir(keyDir);
+    await writeFile(path.join(keyDir, "strideterm-ssh-0123456789abcdef"), "left behind");
+    await writeFile(path.join(keyDir, "strideterm-ssh-notes"), "foreign");
+    await writeFile(path.join(keyDir, "id_custom"), "foreign");
+
+    new SessionManager({ dataDir });
+
+    expect((await readdir(keyDir)).sort()).toEqual(["id_custom", "strideterm-ssh-notes"]);
   });
 
   test("removes a managed-key file when PTY spawning fails", async () => {

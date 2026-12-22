@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { EventEmitter } from "node:events";
 import os from "node:os";
-import { promises as fsp, existsSync } from "node:fs";
+import { promises as fsp, existsSync, readdirSync, unlinkSync } from "node:fs";
 import crypto from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -146,6 +146,8 @@ interface SessionManagerOpts {
   spawnPty?: typeof pty.spawn;
   /** The user's login shell for `viaLoginShell`; null starts programs directly. */
   loginShell?: (() => string) | null;
+  /** The app's data directory; managed SSH keys for system ssh are written under it. */
+  dataDir?: string;
 }
 
 function prepareBracketedPaste(text: string): string {
@@ -393,6 +395,7 @@ interface BuildSshArgsOpts {
   probeMarker?: string;
   terminalCommand?: string;
   nonInteractiveCommand?: string;
+  dataDir?: string;
 }
 
 interface BuildSshArgsResult {
@@ -400,10 +403,31 @@ interface BuildSshArgsResult {
   cleanupFn: () => Promise<void>;
 }
 
+// Not the OS temp directory: the agent sandbox may read that one, but not the app's data directory.
+function sshKeyDir(dataDir: string): string {
+  return path.join(dataDir, "ssh-keys");
+}
+
+// A crash leaves a decrypted key behind, and nothing else ever cleans this folder.
+function removeLeftoverSshKeys(dataDir: string): void {
+  try {
+    for (const name of readdirSync(sshKeyDir(dataDir))) {
+      if (!/^strideterm-ssh-[0-9a-f]{16}$/.test(name)) continue;
+      try {
+        unlinkSync(path.join(sshKeyDir(dataDir), name));
+      } catch {
+        // best effort
+      }
+    }
+  } catch {
+    // no folder yet
+  }
+}
+
 // Acquires a temporary SSH private-key file and releases (deletes) it when
 // the enclosing Effect Scope closes.  The returned object has the filesystem
 // path (for passing to ssh -i) and a POSIX alias when writing into WSL UNC.
-function acquireSshKeyFile(privKey: string, distro: string | null, wslUser?: string | null) {
+function acquireSshKeyFile(privKey: string, distro: string | null, wslUser?: string | null, dataDir?: string) {
   const randomId = crypto.randomBytes(8).toString("hex");
   if (distro) {
     const posixPath = `/tmp/strideterm-ssh-${randomId}`;
@@ -426,11 +450,15 @@ function acquireSshKeyFile(privKey: string, distro: string | null, wslUser?: str
         Effect.promise(() => runWslCommand(distro, ["rm", "-f", p], undefined, wslUser).catch(() => {})),
     );
   }
-  const tmpPath = path.join(os.tmpdir(), `strideterm-ssh-${randomId}`);
+  if (!dataDir) throw new Error("No data directory is available for the temporary SSH key");
+  const keyDir = sshKeyDir(dataDir);
+  const tmpPath = path.join(keyDir, `strideterm-ssh-${randomId}`);
   return Effect.acquireRelease(
     Effect.promise(async () => {
       let created = false;
       try {
+        await fsp.mkdir(keyDir, { recursive: true, mode: 0o700 });
+        if (process.platform !== "win32") await fsp.chmod(keyDir, 0o700);
         const handle = await fsp.open(tmpPath, "wx", 0o600);
         created = true;
         await handle.close();
@@ -510,6 +538,7 @@ async function buildSystemSshArgs(
     probeMarker,
     terminalCommand,
     nonInteractiveCommand,
+    dataDir,
   }: BuildSshArgsOpts = {},
 ): Promise<BuildSshArgsResult> {
   host = { ...host, auth: usableSshAuth(host.auth) };
@@ -638,6 +667,7 @@ async function buildSystemSshArgs(
             privKey,
             distro,
             wslUser || (host.advanced?.wsl?.user as string | null | undefined) || undefined,
+            dataDir,
           ).pipe(Effect.provideService(Scope.Scope, scope)),
           (error) => error,
         );
@@ -687,6 +717,7 @@ export async function prepareSystemSshProbe(
   settings: SshSettings | undefined,
   command: string,
   mode: "system-ssh" | "wsl",
+  dataDir?: string,
 ): Promise<BuildSshArgsResult & { file: string; env: Record<string, string> }> {
   const env = withoutSessionIdentity(process.env);
   if (mode === "wsl") {
@@ -713,6 +744,7 @@ export async function prepareSystemSshProbe(
   const result = await buildSystemSshArgs(host, sshManager.credentialStore, {
     sshManager,
     nonInteractiveCommand: command,
+    dataDir,
   });
   return {
     ...result,
@@ -781,6 +813,7 @@ export class SessionManager extends EventEmitter {
   spawnPty: typeof pty.spawn;
   sandbox: SessionSandboxHooks | null;
   loginShell: (() => string) | null;
+  private dataDir: string | undefined;
 
   constructor({
     getSessionEnv = null,
@@ -790,8 +823,11 @@ export class SessionManager extends EventEmitter {
     sshManager = null,
     spawnPty = pty.spawn,
     loginShell = resolveLoginShell,
+    dataDir,
   }: SessionManagerOpts = {}) {
     super();
+    this.dataDir = dataDir;
+    if (dataDir) removeLeftoverSshKeys(dataDir);
     this.sandbox = sandbox;
     this.sessions = new Map();
     this.startingSessions = new Map();
@@ -1617,6 +1653,7 @@ export class SessionManager extends EventEmitter {
       sshManager: this.sshManager,
       probeMarker,
       terminalCommand,
+      dataDir: this.dataDir,
     });
     if (!shouldContinue()) {
       await cleanupFn();

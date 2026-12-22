@@ -1347,7 +1347,7 @@ export async function createRuntime({
         APP_CONFIG.ssh.defaultLaunchVia,
       ),
     prepareExternalProbe: (host, command, mode) =>
-      prepareSystemSshProbe(host, sshManager, getState().settings?.ssh, command, mode),
+      prepareSystemSshProbe(host, sshManager, getState().settings?.ssh, command, mode, userDataPath),
   });
   const sshFile = createSshFileHandlers({
     sshManager,
@@ -1489,6 +1489,7 @@ export async function createRuntime({
     sandbox: runtimeSandbox.hooks,
     sshManager,
     spawnPty: dependencies.sshTestPtySpawn,
+    dataDir: userDataPath,
     isBracketedPasteEnabled: (sessionId: string) => terminalReplay.isBracketedPasteEnabled(sessionId),
     getSessionEnv: ({
       state,
