@@ -1,4 +1,5 @@
-import { nextTick, onBeforeUnmount, onMounted, watch, type Ref } from "vue";
+import type { IDisposable, Terminal } from "@xterm/xterm";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import { useTerminalStore } from "../stores/terminal.js";
 
 /**
@@ -15,6 +16,14 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
   const getId = typeof sessionId === "function" ? sessionId : () => sessionId;
   let attachRun = 0;
   let attachedId: string | null = null;
+  let attachedTerm: Terminal | undefined;
+  const subscriptions: IDisposable[] = [];
+  const canJumpToBottom = ref(false);
+
+  function updateJumpState(): void {
+    const active = attachedTerm?.buffer.active;
+    canJumpToBottom.value = !!active && active.type === "normal" && active.viewportY < active.baseY;
+  }
 
   async function attach(): Promise<void> {
     const run = ++attachRun;
@@ -25,13 +34,25 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
     }
     const paneBody = paneBodyRef.value;
     if (id && paneBody) {
-      termStore.attachTerminalPane(id, paneBody);
+      attachedTerm = termStore.attachTerminalPane(id, paneBody)?.term;
       attachedId = id;
+      if (attachedTerm) {
+        updateJumpState();
+        subscriptions.push(
+          attachedTerm.onScroll(updateJumpState),
+          attachedTerm.onResize(updateJumpState),
+          attachedTerm.buffer.onBufferChange(updateJumpState),
+        );
+      }
     }
   }
 
   function detach(): void {
     attachRun += 1;
+    for (const subscription of subscriptions) subscription.dispose();
+    subscriptions.length = 0;
+    attachedTerm = undefined;
+    canJumpToBottom.value = false;
     if (attachedId) {
       termStore.detachTerminalPane(attachedId, paneBodyRef.value);
       attachedId = null;
@@ -53,4 +74,10 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
     { flush: "post" },
   );
   onBeforeUnmount(detach);
+
+  function jumpToBottom(): void {
+    attachedTerm?.scrollToBottom();
+  }
+
+  return { canJumpToBottom, jumpToBottom };
 }

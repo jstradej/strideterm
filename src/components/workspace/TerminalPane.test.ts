@@ -1,6 +1,3 @@
-/**
- * Touch selection fallback for terminals without a tab menu.
- */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 const controllerOptions = vi.hoisted(() => ({ outputSessions: null as Set<string> | null }));
@@ -20,6 +17,7 @@ vi.mock("../../app/terminal-controller.js", () => ({
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { setActivePinia, createPinia } from "pinia";
+import type { TerminalView } from "../../app/terminal-controller.js";
 import TerminalPane from "./TerminalPane.vue";
 import { useTerminalStore } from "../../stores/terminal.js";
 
@@ -126,5 +124,86 @@ describe("TerminalPane starting indicator", () => {
     initStore();
     const wrapper = await mountStarting(false);
     expect(wrapper.find("[data-role='terminal-starting']").exists()).toBe(false);
+  });
+});
+
+describe("TerminalPane jump to bottom", () => {
+  const selector = 'button[aria-label="Jump to bottom"]';
+
+  function terminalEvent() {
+    const listeners = new Set<() => void>();
+    return {
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return { dispose: () => listeners.delete(listener) };
+      },
+      emit: () => listeners.forEach((listener) => listener()),
+      listeners,
+    };
+  }
+
+  function terminal(viewportY: number) {
+    const active = { type: "normal", baseY: 10, viewportY };
+    const scroll = terminalEvent();
+    const resize = terminalEvent();
+    const bufferChange = terminalEvent();
+    const scrollToBottom = vi.fn(() => {
+      active.viewportY = active.baseY;
+      scroll.emit();
+    });
+    const term = {
+      buffer: { active, onBufferChange: bufferChange.subscribe },
+      onScroll: scroll.subscribe,
+      onResize: resize.subscribe,
+      scrollToBottom,
+    };
+    return { view: { term } as unknown as TerminalView, active, scroll, resize, bufferChange, scrollToBottom };
+  }
+
+  it("tracks scrollback, buffer switches and resizes, jumping only on request", async () => {
+    const t = terminal(10);
+    vi.spyOn(useTerminalStore(), "attachTerminalPane").mockReturnValue(t.view);
+    const wrapper = await mountPane();
+    expect(wrapper.find(selector).exists()).toBe(false);
+
+    t.active.viewportY = 3;
+    t.scroll.emit();
+    await nextTick();
+    expect(wrapper.find(selector).exists()).toBe(true);
+    t.active.type = "alternate";
+    t.bufferChange.emit();
+    await nextTick();
+    expect(wrapper.find(selector).exists()).toBe(false);
+
+    t.active.type = "normal";
+    t.active.baseY = 3;
+    t.bufferChange.emit();
+    await nextTick();
+    expect(wrapper.find(selector).exists()).toBe(false);
+    t.active.baseY = 8;
+    t.resize.emit();
+    await nextTick();
+    expect(t.scrollToBottom).not.toHaveBeenCalled();
+    await wrapper.get(selector).trigger("click");
+    expect(t.scrollToBottom).toHaveBeenCalledOnce();
+    expect(wrapper.find(selector).exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("restores each session's scroll state and releases its listeners on detach", async () => {
+    const first = terminal(3);
+    const second = terminal(10);
+    vi.spyOn(useTerminalStore(), "attachTerminalPane").mockReturnValueOnce(first.view).mockReturnValueOnce(second.view);
+    const wrapper = await mountPane();
+    expect(wrapper.find(selector).exists()).toBe(true);
+    await wrapper.setProps({ sessionId: "ws-b:panel-shell" });
+    await nextTick();
+    expect(wrapper.find(selector).exists()).toBe(false);
+    wrapper.unmount();
+    for (const t of [first, second]) {
+      for (const event of [t.scroll, t.resize, t.bufferChange]) {
+        expect(event.listeners.size).toBe(0);
+      }
+    }
   });
 });

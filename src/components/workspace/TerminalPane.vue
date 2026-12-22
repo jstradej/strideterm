@@ -10,6 +10,17 @@
       Starting…
     </div>
     <button
+      v-if="canJumpToBottom"
+      type="button"
+      class="term-jump-btn"
+      title="Jump to bottom"
+      aria-label="Jump to bottom"
+      @mousedown.prevent
+      @click="jumpToBottom"
+    >
+      ↓
+    </button>
+    <button
       v-if="hasCoarsePointer && !textSelectionInMenu"
       type="button"
       class="term-select-btn"
@@ -36,7 +47,7 @@ import TerminalSearchOverlay from "./TerminalSearchOverlay.vue";
 const props = defineProps<{ sessionId: string; startingAllowed?: boolean; textSelectionInMenu?: boolean }>();
 
 const paneBodyRef = ref<HTMLDivElement | null>(null);
-useTerminal(() => props.sessionId, paneBodyRef);
+const { canJumpToBottom, jumpToBottom } = useTerminal(() => props.sessionId, paneBodyRef);
 useTerminalPathDrop(() => props.sessionId, paneBodyRef);
 
 const { hasCoarsePointer } = useIsNarrow();
@@ -67,10 +78,9 @@ function openTextSelection(): void {
   pointer-events: none;
 }
 
+.term-jump-btn,
 .term-select-btn {
   position: absolute;
-  top: 6px;
-  left: 6px;
   z-index: 4;
   /* 44 x 44 touch target, but visually quiet so it doesn't sit on top of the
      output it exists to help copy. */
@@ -86,9 +96,30 @@ function openTextSelection(): void {
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+}
+
+.term-jump-btn {
+  bottom: calc(10px + var(--terminal-bottom-inset, 0px));
+  right: 16px;
+  border-radius: 50%;
+  color: var(--text);
+}
+
+@media (pointer: fine) {
+  .term-jump-btn {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+.term-select-btn {
+  top: 6px;
+  left: 6px;
   opacity: 0.55;
 }
 
+.term-jump-btn:hover,
+.term-jump-btn:active,
 .term-select-btn:hover,
 .term-select-btn:active {
   opacity: 1;

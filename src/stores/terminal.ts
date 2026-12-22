@@ -377,7 +377,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     );
   }
 
-  function attachTerminalPane(sessionId: string, paneBody: HTMLDivElement): unknown {
+  function attachTerminalPane(sessionId: string, paneBody: HTMLDivElement): TerminalView | undefined {
     return controller?.attachTerminalPane(sessionId, paneBody);
   }
 
