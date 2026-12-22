@@ -60,13 +60,14 @@
     </button>
     <div class="file-toolbar__search">
       <input
+        ref="filterInput"
         type="search"
         :value="filterText"
         placeholder="Filter…"
         :title="
           layoutMode === 'commander'
-            ? 'Filter the active panel by name. Escape clears this filter.'
-            : 'Filter the file list and expanded folders by name. Escape clears this filter.'
+            ? `Filter the active panel by name (${fileShortcut('F')}). Escape clears this filter.`
+            : `Filter the file list and expanded folders by name (${fileShortcut('F')}). Escape clears this filter.`
         "
         class="file-toolbar__search-input"
         @input="$emit('filter', ($event.target as HTMLInputElement).value)"
@@ -150,7 +151,7 @@
 
 <script setup lang="ts">
 import { fileShortcut, newFolderKeys } from "./file-shortcuts.js";
-import { inject } from "vue";
+import { inject, ref } from "vue";
 import {
   Search,
   ExternalLink,
@@ -169,6 +170,13 @@ import { commanderWindowKey } from "../../../app/open-commander.js";
 import { quickOpenKey } from "../../../app/quick-open.js";
 const quickOpen = inject(quickOpenKey, null);
 const openWindow = inject(commanderWindowKey, null);
+const filterInput = ref<HTMLInputElement | null>(null);
+function focusFilter() {
+  filterInput.value?.focus();
+  filterInput.value?.select();
+}
+defineExpose({ focusFilter });
+
 type LayoutMode = "editor" | "browser" | "commander";
 
 const layoutOptions: { mode: LayoutMode; icon: typeof Columns2; label: string; title: string }[] = [

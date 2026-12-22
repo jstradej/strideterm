@@ -16,6 +16,7 @@
       @action="onHeaderAction"
     />
     <FileToolbar
+      ref="fileToolbarRef"
       :show-hidden="store.showHidden"
       :view-mode="store.viewMode"
       :filter-text="store.layoutMode === 'commander' ? commanderRef?.filterText : store.filterText"
@@ -660,6 +661,7 @@ const folderAgentTemplates = computed(() =>
 const store = useFileManagerStore();
 const paneRoot = ref<HTMLElement | null>(null);
 const commanderRef = ref<InstanceType<typeof FileCommander> | null>(null);
+const fileToolbarRef = ref<InstanceType<typeof FileToolbar> | null>(null);
 const paneWidth = ref(typeof window === "undefined" ? 1024 : window.innerWidth);
 const isNarrow = computed(() => paneWidth.value <= 680);
 const mobilePane = ref<"tree" | "editor" | "list" | "preview">("tree");
@@ -1382,6 +1384,20 @@ function onKeydownPane(event: KeyboardEvent) {
   // Let the diff viewer own keyboard navigation while focus is inside it.
   if (target?.closest?.(".fm-diff-inline")) return;
 
+  // List rows and Commander can leave focus on their keyboard navigation root.
+  if (
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.ctrlKey !== event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "f" &&
+    (target === paneRoot.value || target?.matches(".fc") || target?.closest(".file-tree, .file-list, .fcp__body"))
+  ) {
+    event.preventDefault();
+    fileToolbarRef.value?.focusFilter();
+    return;
+  }
   if (event.key === "F5" && store.layoutMode !== "commander") {
     event.preventDefault();
     store.refresh();

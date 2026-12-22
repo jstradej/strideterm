@@ -595,3 +595,72 @@ test("Copy Name copies only the clicked file or folder name", async ({ page }) =
     await mock.close();
   }
 });
+
+test("Files find shortcut selects the name filter in the tree, browser and active Commander panel", async ({
+  page,
+}) => {
+  const mock = await startMockServer({
+    fixture: "workspace-grid",
+    patchState: (payload) => {
+      payload.appState.workspaceGrid = null;
+    },
+  });
+  try {
+    await page.route("**/api/file/list", (route) => route.fulfill({ json: { path: "", entries: TREE[""] } }));
+    await page.route("**/api/file/git-status", (route) => route.fulfill({ json: { isRepo: false } }));
+    for (const endpoint of ["read", "preview"]) {
+      await page.route("**/api/file/" + endpoint, (route) =>
+        route.fulfill({ json: { kind: "text", content: README, mimeType: "text/plain" } }),
+      );
+    }
+    await openApp(page, mock);
+    await page.locator('.tab[data-view-id="files:panel-files"]').click();
+    const filter = page.locator(".file-toolbar__search-input");
+    const tree = page.getByRole("treeitem").filter({ hasText: "README.md" });
+    await tree.focus();
+    await page.keyboard.press("Control+Shift+f");
+    await expect(filter).not.toBeFocused();
+    await page.keyboard.press("Control+f");
+    await expect(filter).toBeFocused();
+    await filter.fill("read");
+    await tree.focus();
+    await page.keyboard.press("Meta+f");
+    await expect(filter).toBeFocused();
+    await page.keyboard.type("package");
+    await expect(filter).toHaveValue("package");
+    await filter.press("Escape");
+    await expect(filter).toHaveValue("");
+
+    await tree.click();
+    const editor = page.locator(".file-preview .monaco-editor");
+    await editor.locator(".view-line").first().click();
+    await page.keyboard.press("ControlOrMeta+f");
+    await expect(editor.locator(".find-widget")).toBeVisible();
+    await expect(filter).not.toBeFocused();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Browser layout" }).click();
+    await page.locator(".file-list .fli__fname").filter({ hasText: "README.md" }).click();
+    await page.keyboard.press("ControlOrMeta+f");
+    await expect(filter).toBeFocused();
+    await page.getByRole("button", { name: "Commander layout" }).click();
+    const panels = page.locator(".fcp");
+    await row(panels.last(), "README.md").click();
+    await page.keyboard.press("ControlOrMeta+f");
+    await expect(filter).toBeFocused();
+    await filter.fill("readme");
+    await expect(row(panels.last(), "package.json")).toHaveCount(0);
+    await expect(row(panels.first(), "package.json")).toBeVisible();
+
+    await filter.press("Escape");
+    await page.getByRole("button", { name: "Open a terminal in this folder" }).first().click();
+    await page.locator(".fct .terminal-host").click();
+    await page.keyboard.press("ControlOrMeta+f");
+    await expect(page.locator(".fct .term-search__input")).toBeFocused();
+    await expect(filter).not.toBeFocused();
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});
