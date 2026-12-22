@@ -5,7 +5,7 @@
       <div class="agent-usage__intro">
         <h2>Usage pace</h2>
         <p>{{ usageSourceText }}</p>
-        <p v-if="accountCheckedAt">Checked {{ formatTime(accountCheckedAt) }}</p>
+        <p v-if="accountCheckedAt" :title="formatTime(accountCheckedAt)">Checked {{ checkedAgo }}</p>
         <p v-else-if="!loading">Usage has not been checked yet.</p>
       </div>
       <button type="button" class="agent-usage__refresh" :disabled="loading" @click="() => refresh()">
@@ -78,6 +78,17 @@ const geminiSourceText = computed(() =>
     : "Rounded usage from the selected local Gemini terminal.",
 );
 const now = ref(Date.now());
+const checkedAgo = computed(() => {
+  const checkedAt = accountCheckedAt.value;
+  if (checkedAt == null) return "";
+  const minutes = Math.floor((now.value - checkedAt) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+});
 let countdownTimer: ReturnType<typeof setInterval> | undefined;
 const hasForecast = computed(() =>
   entries.value.some(

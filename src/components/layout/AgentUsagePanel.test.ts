@@ -46,6 +46,44 @@ describe("AgentUsagePanel", () => {
     wrapper.unmount();
   });
 
+  it("ages the shared check time without polling and keeps the local timestamp on hover", async () => {
+    const checkedAt = Date.now();
+    readAgentUsage.mockResolvedValue([
+      { provider: "claude", checkedAt: checkedAt - 60_000, windows: [] },
+      { provider: "codex", checkedAt, windows: [] },
+      { provider: "gemini", checkedAt: checkedAt + 60_000, windows: [] },
+    ]);
+    const wrapper = mount(AgentUsagePanel);
+    await flushPromises();
+    const label = wrapper.get(".agent-usage__intro p[title]");
+    expect(label.text()).toBe("Checked just now");
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(label.text()).toBe("Checked 3 min ago");
+    expect(label.attributes("title")).toBe(
+      new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(checkedAt),
+    );
+    expect(readAgentUsage).toHaveBeenCalledTimes(1);
+
+    readAgentUsage.mockResolvedValue([{ provider: "codex", checkedAt: Date.now(), windows: [] }]);
+    await wrapper.get(".agent-usage__refresh").trigger("click");
+    await flushPromises();
+    expect(label.text()).toBe("Checked just now");
+    wrapper.unmount();
+  });
+
+  it.each([
+    [-1, "just now"],
+    [60, "1 hr ago"],
+    [1440, "1 day ago"],
+    [2880, "2 days ago"],
+  ] as const)("formats a check from %i minutes ago", async (minutes, expected) => {
+    readAgentUsage.mockResolvedValue([{ provider: "codex", checkedAt: Date.now() - minutes * 60_000, windows: [] }]);
+    const wrapper = mount(AgentUsagePanel);
+    await flushPromises();
+    expect(wrapper.get(".agent-usage__intro").text()).toContain(`Checked ${expected}`);
+    wrapper.unmount();
+  });
+
   it("renders per-provider windows with whole percentages and local reset times", async () => {
     const checkedAt = Date.now();
     readAgentUsage.mockResolvedValue([
