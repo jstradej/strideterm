@@ -122,6 +122,7 @@ import {
   strideDataDir,
   JIRA_POLLING_STATE_FILE_MIGRATION,
 } from "./default-state.js";
+import { expandWorkspaceHome } from "./workspace-path.js";
 import { agentViewerId, parseAgentProfileViewerId, parseAgentViewerId, parseRemoteViewerId } from "./viewer-id.js";
 import {
   NOTIFICATION_TARGET_REMOVED_CHANNEL,
@@ -754,7 +755,8 @@ function assertContainedPath(root: string, candidate: string): string {
   return resolved;
 }
 
-function assertNativePath(value: string): string {
+function assertNativePath(input: string): string {
+  const value = expandWorkspaceHome(input);
   if (
     !value ||
     value.includes("\0") ||
@@ -16386,7 +16388,7 @@ export async function createRuntime({
 
       // The phone's directory workflow already checked the folder. Directory creation is a separate action.
       if (!mobileCreation?.directoryChecked && workspace.cwd && workspace.kind !== "docker") {
-        await mkdir(workspace.cwd, { recursive: true }).catch(() => {});
+        await mkdir(expandWorkspaceHome(workspace.cwd), { recursive: true }).catch(() => {});
       }
 
       // Panel removal is what a closed tab actually is, and this is the only

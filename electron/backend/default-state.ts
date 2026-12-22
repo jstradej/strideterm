@@ -30,6 +30,7 @@ import { normalizeGiteaRepositoryFilters, parseGiteaHost } from "../shared/gitea
 import { connectionSecretRef } from "./shared/connection-secret.js";
 import { isProviderInboxKind, providerFromWorkspaceKind, reviewProviderInfo } from "../shared/review-providers.js";
 import { normalizeRemoteCwd } from "../shared/ssh-remote-cwd.js";
+import { expandWorkspaceHome } from "./workspace-path.js";
 import { normalizeSshTmuxTarget } from "../shared/ssh-tmux.js";
 import { sanitizeJiraPollingState } from "./jira/jira-polling.js";
 import { normalizeSandboxDomains, normalizeSandboxHostCommands } from "../shared/sandbox.js";
@@ -253,7 +254,7 @@ function normalizePanel(panel: any, panelIndex = 0): any {
     launch: normalizeLaunch(panel.launch),
     shell: panel.shell !== false,
     startup: panel.startup || (panelIndex === 0 ? APP_CONFIG.ui.defaultPanelStartup : APP_CONFIG.ui.manualPanelStartup),
-    cwd: panel.cwd || "",
+    cwd: expandWorkspaceHome(panel.cwd || ""),
     alertsForceOn: panel.alertsForceOn === true,
     sshMcpEnabled: panel.sshMcpEnabled === true,
     ...(panel.sandboxShell === true ? { sandboxShell: true } : {}),
@@ -680,7 +681,9 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
     source: workspace.source === "plugin" ? "plugin" : "manual",
     pluginId: workspace.pluginId || "",
     cwd:
-      isJiraBoardWorkspace || isGroupWorkspace ? "" : workspace.cwd || (isProviderInboxWorkspace ? "" : defaultCwd()),
+      isJiraBoardWorkspace || isGroupWorkspace
+        ? ""
+        : expandWorkspaceHome(workspace.cwd || (isProviderInboxWorkspace ? "" : defaultCwd())),
     gitRoots: (function () {
       // Don't allow gitRoots on review workspaces or task workspaces that run in a worktree
       if (isProviderInboxWorkspace || isJiraBoardWorkspace || isGroupWorkspace) return [];
@@ -689,11 +692,11 @@ export function normalizeWorkspace(workspace: any, index = 0): WorkspaceState {
         ? (workspace.gitRoots as unknown[]).filter(Boolean)
         : [];
       return roots
-        .map((r) => String(r).replace(/\\/g, "/").replace(/\/+$/, ""))
+        .map((r) => expandWorkspaceHome(String(r)).replace(/\\/g, "/").replace(/\/+$/, ""))
         .filter(Boolean)
         .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "accent" }));
     })(),
-    activeRootPath: activeRootPath || "",
+    activeRootPath: expandWorkspaceHome(activeRootPath || ""),
     gitViewPreferences,
     notes: repairVisibleText(workspace.notes || ""),
     profileId: workspace.profileId || "default",

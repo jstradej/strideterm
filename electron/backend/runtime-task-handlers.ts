@@ -6,6 +6,7 @@ import { swapTaskAgent } from "./task-agent-swap.js";
 import type { TaskAgentRole } from "./task-agent-swap.js";
 import { PROVIDER_CHOICES } from "../shared/agent-provider-catalog.js";
 import { findWorkspace } from "./runtime-utils.js";
+import { expandWorkspaceHome } from "./workspace-path.js";
 import {
   buildRecoveryPrompt,
   buildAttachedPrimaryRecoveryPrompt,
@@ -1159,7 +1160,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
     // "not a repo" — the caller just wants a boolean to gate the checkbox.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async checkIsGitRepo(cwd: any) {
-      const trimmed = String(cwd || "").trim();
+      const trimmed = expandWorkspaceHome(String(cwd || "").trim());
       if (!trimmed) return { isGitRepo: false, reason: "empty" };
       try {
         const { stdout } = await execFileTextImpl("git", ["rev-parse", "--is-inside-work-tree"], { cwd: trimmed });
@@ -1174,7 +1175,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async probeDirectory(cwd: any) {
-      const trimmed = String(cwd || "").trim();
+      const trimmed = expandWorkspaceHome(String(cwd || "").trim());
       if (!trimmed) return { path: "", isGitRepo: false, childRepos: [], scannedDepth: 0, truncated: false };
       const { probeDirectory: probe } = await import("./fs-probe.js");
       return probe(trimmed);
@@ -1185,6 +1186,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
       let jiraCreatePromise: Promise<JiraTaskCreateResult | null> | undefined;
       let resolveJiraCreate: ((result: JiraTaskCreateResult | null) => void) | undefined;
       try {
+        config = { ...config, cwd: expandWorkspaceHome(config.cwd) };
         log.info("createTaskWorkspace", {
           cwd: config.cwd,
           hasDescription: !!config.description,

@@ -222,8 +222,12 @@ describe("native workspace and scratchpad lifecycle", () => {
         },
       });
       fixtures.push(fixture);
-      const directory = await fs.mkdtemp(path.join(os.tmpdir(), "mobile-first-workspace-"));
-      tempPaths.push(directory);
+      const home = await fs.mkdtemp(path.join(os.tmpdir(), "mobile-first-workspace-"));
+      tempPaths.push(home);
+      const directory = path.join(home, "works", "First");
+      // The native picker requires an existing folder. The editor creates it on save.
+      if (entry === "native") await fs.mkdir(directory, { recursive: true });
+      const inputPath = "~/works/First/";
       vi.spyOn(fixture.runtime, "consumeMobileWebSessionTicket").mockReturnValueOnce({
         pairId: "test-pair",
         deviceId: "test-device",
@@ -247,6 +251,7 @@ describe("native workspace and scratchpad lifecycle", () => {
         runtime: fixture.runtime as unknown as Parameters<typeof startRemoteServer>[0]["runtime"],
         staticRoot: process.cwd(),
       });
+      const hostHome = vi.spyOn(os, "homedir").mockReturnValue(home);
       try {
         const base = `http://127.0.0.1:${port}`;
         const bootstrap = await fetch(`${base}/api/mobile/session/bootstrap`, {
@@ -260,12 +265,12 @@ describe("native workspace and scratchpad lifecycle", () => {
           const route = entry === "native" ? "/api/mobile/workspaces/create" : "/api/workspace/save";
           const input =
             entry === "native"
-              ? { profileId: desiredProfile, path: directory, name: "First" }
+              ? { profileId: desiredProfile, path: inputPath, name: "First" }
               : {
                   workspace: {
                     id: "ws-remote-created",
                     profileId: desiredProfile,
-                    cwd: directory,
+                    cwd: inputPath,
                     name: "First",
                     kind: "terminal",
                     activePanelId: "shell",
@@ -291,6 +296,8 @@ describe("native workspace and scratchpad lifecycle", () => {
         expect(fixture.store.getState().workspaces).toMatchObject([
           { id: workspaceId, name: "First", cwd: directory, profileId, panels: [{ command: "" }] },
         ]);
+        expect((await fs.stat(directory)).isDirectory()).toBe(true);
+        expect(await fixture.runtime.probeDirectory(inputPath)).toMatchObject({ path: directory });
         expect(fixture.store.getState().windowSlots).toEqual(desktopSlots);
         expect(fixture.store.getState().activeWorkspaceId).toBe("");
         const sessionId = `${workspaceId}:${fixture.store.getState().workspaces[0]?.activePanelId}`;
@@ -305,6 +312,7 @@ describe("native workspace and scratchpad lifecycle", () => {
         expect(fixture.sessionManager.hasSession(sessionId)).toBe(true);
         expect(fixture.store.getState().windowSlots).toEqual(desktopSlots);
       } finally {
+        hostHome.mockRestore();
         await server.close();
       }
     },
