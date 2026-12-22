@@ -809,6 +809,22 @@ describe("WebSocket writes are held to the caller's profile", () => {
     ws.close();
   });
 
+  test("a message arriving after the server started closing is not dispatched", async () => {
+    const f = await startFixture();
+    const ws = await connect(f, { clientId: "home-tab", profileId: "home" });
+    await settle();
+    // A client that never reads the close frame keeps the server's socket in CLOSING.
+    const transport = (ws as unknown as { _socket: net.Socket })._socket;
+    transport.pause();
+    const closed = f.close();
+    send(ws, { type: "terminal:input", sessionId: "ws-home:a", data: "ls\n" });
+    await settle();
+    expect(f.called("writeToSession")).toEqual([]);
+    ws.terminate();
+    await closed;
+    open.splice(open.indexOf(f), 1);
+  });
+
   test("remote clients cannot write to ephemeral SSH test sessions", async () => {
     const f = await startFixture();
     const ws = await connect(f, {});

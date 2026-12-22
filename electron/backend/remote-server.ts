@@ -5934,6 +5934,8 @@ export async function startRemoteServer({
   const socketIdentitySession = new WeakMap<import("ws").WebSocket, string>();
   // Sockets of profile-confined paired phones; kept per socket so an ended session cannot widen one.
   const phoneSockets = new WeakSet<import("ws").WebSocket>();
+  // Set by close(): a CLOSING socket still delivers messages until the peer answers the close frame.
+  let closing = false;
   // Sockets we've already debug-logged a raw (uncomposed) broadcast for, so the
   // diagnostic below fires at most once per socket instead of once per broadcast.
   const rawBroadcastLogged = new WeakSet<import("ws").WebSocket>();
@@ -7248,6 +7250,7 @@ export async function startRemoteServer({
       // listener during that await — the subscribe would be silently dropped
       // and the socket stuck in legacy mode with no replay.
       ws.on("message", (raw: Buffer) => {
+        if (closing) return;
         // Every incoming message counts as activity — bump TTL.
         if (wsSessionId) registry.bumpLastSeen(wsSessionId);
         try {
@@ -7761,6 +7764,7 @@ export async function startRemoteServer({
     address: { host, port: boundPort },
     ...(isPeerOrigin ? { revokePeerDevice } : {}),
     async close() {
+      closing = true;
       unregisterMobileRemoteSessionRevoker?.();
       clearInterval(heartbeat);
       clearInterval(stallSweep);
