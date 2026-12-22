@@ -1,4 +1,5 @@
 import { cloneSandboxHostCommands } from "../../shared/sandbox.js";
+import { detectSandboxAgent } from "../../shared/sandbox-eligibility.js";
 import type { WorkspaceState } from "../../shared/types/state.js";
 
 /** What an isolated caller holds: the most a workspace it starts development in may hold. */
@@ -50,6 +51,13 @@ export function isolateForCaller(workspace: WorkspaceState, caller: CallerIsolat
   workspace.sshMcpEnabled = workspace.sshMcpEnabled === true && caller.sshMcpEnabled === true;
   workspace.internalMcpEnabled = workspace.internalMcpEnabled === true && caller.internalMcpEnabled === true;
   if (caller.sshMcpEnabled !== true) for (const panel of workspace.panels) delete panel.sshMcpEnabled;
+  // Other tabs would run on the host, in a checkout the isolated caller can write to.
+  for (const panel of workspace.panels) {
+    if (detectSandboxAgent(panel.command)) continue;
+    // A tab with its own launcher is never sandboxed, so it waits for the user.
+    if (panel.launch) panel.startup = "manual";
+    else panel.sandboxShell = true;
+  }
 }
 
 /** An existing workspace is the user's: it is not rewritten, so it has to be within the caller's limits as it is. */

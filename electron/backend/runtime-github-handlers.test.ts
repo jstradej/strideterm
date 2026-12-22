@@ -2676,6 +2676,13 @@ test("retries an issue checkout after persistence without creating or replacing 
   ]);
   expect(reconcile).not.toHaveBeenCalled();
   const restarted = makeHandlers(restartedRegistry);
+  const refuse = vi.fn(() => {
+    throw new Error("Looser than the caller.");
+  });
+  await expect(restarted.githubQuickFixCreateWorkspace(confirmed, "local", undefined, refuse)).rejects.toThrow(
+    "Looser than the caller.",
+  );
+  expect(refuse).toHaveBeenCalledWith(saved, true);
   await expect(restarted.githubQuickFixCreateWorkspace(confirmed, "local")).resolves.toEqual({
     workspaceId: "new",
     resumed: true,

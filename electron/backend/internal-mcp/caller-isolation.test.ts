@@ -44,6 +44,22 @@ describe("isolation inherited from an isolated caller", () => {
     expect(() => assertWithinCaller(created, caller)).not.toThrow();
   });
 
+  it("leaves no tab that would start on the host by itself", () => {
+    const created = workspace({
+      panels: [
+        { id: "a", command: "claude", startup: "default" },
+        { id: "s", command: "npm run dev", startup: "default" },
+        { id: "l", command: "", startup: "default", launch: { file: "tool", args: [] } },
+      ] as never,
+    });
+    isolateForCaller(created, caller);
+    expect(created.panels.map((panel) => [panel.sandboxShell, panel.startup])).toEqual([
+      [undefined, "default"],
+      [true, "default"],
+      [undefined, "manual"],
+    ]);
+  });
+
   it("keeps only what both hold when the new workspace is already isolated", () => {
     const created = workspace({ sandboxEnabled: true, sandboxAllowedDomains: ["b.test", "wide.test"] });
     isolateForCaller(created, caller);
