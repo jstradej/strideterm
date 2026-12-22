@@ -16,6 +16,8 @@
       @click="onClick"
       @keydown.enter="onRowKeydown"
       @keydown.space="onRowKeydown"
+      @keydown.arrow-up.self.exact.prevent="moveFocus(-1)"
+      @keydown.arrow-down.self.exact.prevent="moveFocus(1)"
       @contextmenu="contextMenuEnabled && onContextMenu($event)"
     >
       <TreeEntryIcon
@@ -219,6 +221,15 @@ function onRowKeydown(event: KeyboardEvent) {
   onClick();
 }
 
+function moveFocus(direction: -1 | 1) {
+  const row = rowEl.value;
+  const tree = row?.closest('[role="tree"]');
+  if (!row || !tree) return;
+  // Collapsed folders unmount their children, so DOM order matches the visible rows.
+  const rows = Array.from(tree.querySelectorAll<HTMLElement>(".gct-node__row"));
+  rows[rows.indexOf(row) + direction]?.focus();
+}
+
 function onContextMenu(e: MouseEvent) {
   // Directories in this tree are synthetic groupings, but their path maps to
   // a real directory on disk, so delete / add-to-.gitignore work on them too.
@@ -250,6 +261,11 @@ function onContextMenu(e: MouseEvent) {
   border-radius: 3px;
   margin: 0 2px;
   position: relative;
+}
+
+.gct-node__row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .gct-node__row:hover {

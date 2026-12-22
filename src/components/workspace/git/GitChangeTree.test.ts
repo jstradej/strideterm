@@ -85,3 +85,66 @@ describe("GitChangeTree grouped mobile mode", () => {
     expect(wrapper.emitted("select")).toBeUndefined();
   });
 });
+
+describe("GitChangeTree keyboard navigation", () => {
+  function mountTree() {
+    return mount(GitChangeTree, {
+      attachTo: document.body,
+      props: {
+        selectable: true,
+        files: [
+          { path: "lib/a.ts", code: "M", scope: "unstaged" },
+          { path: "lib/b.ts", code: "M", scope: "staged" },
+          { path: "readme.md", code: "??", scope: "untracked" },
+        ],
+      },
+    });
+  }
+
+  test("arrows focus visible rows, leaving activation to Enter", async () => {
+    const tree = mountTree();
+    try {
+      const [folder, first, second, last] = tree.findAll<HTMLElement>(".gct-node__row");
+      folder.element.focus();
+      await folder.trigger("keydown", { key: "ArrowUp" });
+      expect(document.activeElement).toBe(folder.element);
+      await folder.trigger("keydown", { key: "ArrowDown" });
+      expect(document.activeElement).toBe(first.element);
+      await first.trigger("keydown", { key: "ArrowDown" });
+      expect(document.activeElement).toBe(second.element);
+      expect(tree.emitted("select")).toBeUndefined();
+      await second.trigger("keydown", { key: "Enter" });
+      expect(tree.emitted("select")).toEqual([["lib/b.ts", "staged"]]);
+
+      folder.element.focus();
+      await folder.trigger("keydown", { key: "Enter" });
+      await folder.trigger("keydown", { key: "ArrowDown" });
+      expect(document.activeElement).toBe(last.element);
+      await last.trigger("keydown", { key: "ArrowDown" });
+      expect(document.activeElement).toBe(last.element);
+      await last.trigger("keydown", { key: "ArrowUp" });
+      expect(document.activeElement).toBe(folder.element);
+      expect(tree.emitted("select")).toHaveLength(1);
+    } finally {
+      tree.unmount();
+    }
+  });
+
+  test("leaves modified arrows and nested controls alone", async () => {
+    const tree = mountTree();
+    try {
+      const row = tree.get<HTMLElement>(".gct-node__row:not(.gct-node__row--folder)");
+      row.element.focus();
+      await row.trigger("keydown", { key: "ArrowDown", shiftKey: true });
+      expect(document.activeElement).toBe(row.element);
+      const checkbox = row.get<HTMLInputElement>("input");
+      checkbox.element.focus();
+      await checkbox.trigger("keydown", { key: "ArrowDown" });
+      expect(document.activeElement).toBe(checkbox.element);
+      expect(tree.emitted("toggle-select")).toBeUndefined();
+      expect(tree.emitted("select")).toBeUndefined();
+    } finally {
+      tree.unmount();
+    }
+  });
+});

@@ -223,7 +223,14 @@ test.describe("mobile Git Changes responsive renderer", () => {
         el.scrollTop = el.scrollHeight;
       });
       if (mobile) await page.getByRole("button", { name: "Open src/legacy/old-mobile.css staged diff" }).click();
-      else await page.locator(".gct-node__row").filter({ hasText: "old-mobile.css" }).first().click();
+      else {
+        const file = scroller.locator(".gct-node__row").filter({ hasText: "old-mobile.css" }).first();
+        await file.press("ArrowUp");
+        await expect(file).not.toBeFocused();
+        await page.keyboard.press("ArrowDown");
+        await expect(file).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
       if (mobile) {
         await expect(root).toHaveAttribute("data-mode", "diff");
         await expect(page.locator(".git-changes__mobile-path")).toContainText("old-mobile.css");
