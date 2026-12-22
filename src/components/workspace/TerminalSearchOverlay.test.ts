@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import TerminalSearchOverlay from "./TerminalSearchOverlay.vue";
 
-// The overlay only talks to the store via three methods. Mocking the store
-// module lets us hand it a fake SearchAddon stub and inspect calls without
-// standing up the full terminal-controller pipeline.
+enableAutoUnmount(afterEach);
+
+const term = {
+  getSelection: vi.fn(() => ""),
+  hasSelection: vi.fn(() => false),
+  onSelectionChange: vi.fn((_listener: () => void) => ({ dispose: vi.fn() })),
+};
 const stubAddon = {
   findNext: vi.fn(),
   findPrevious: vi.fn(),
@@ -18,6 +22,7 @@ const getSearchAddonMock = vi.fn(() => stubAddon);
 
 vi.mock("../../stores/terminal.js", () => ({
   useTerminalStore: () => ({
+    views: new Map([[SESSION_ID, { term }]]),
     getSearchAddon: getSearchAddonMock,
     focusActiveTerminal: focusActiveTerminalMock,
     requestSearch: (sessionId: string) =>
@@ -45,6 +50,9 @@ function lastResultsCallback(): ((event: { resultIndex: number; resultCount: num
 describe("TerminalSearchOverlay", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    term.getSelection.mockReset();
+    term.hasSelection.mockReset();
+    term.onSelectionChange.mockClear();
     stubAddon.findNext.mockReset();
     stubAddon.findPrevious.mockReset();
     stubAddon.clearDecorations.mockReset();
@@ -81,6 +89,59 @@ describe("TerminalSearchOverlay", () => {
     openOverlay(OTHER_SESSION_ID);
     await nextTick();
     expect(wrapper.find(".term-search").exists()).toBe(false);
+  });
+
+  test.each(["x", " Error[1] ", "😃".repeat(80)])("prefills a short selection verbatim on open (%#)", async (text) => {
+    term.getSelection.mockReturnValue(text);
+    const wrapper = mount(TerminalSearchOverlay, { props: { sessionId: SESSION_ID } });
+    openOverlay();
+    await nextTick();
+    const input = wrapper.get<HTMLInputElement>(".term-search__input");
+    expect(input.element.value).toBe(text);
+    expect(stubAddon.findPrevious).toHaveBeenCalledWith(text, expect.objectContaining({ regex: false }));
+
+    await input.setValue("edited");
+    openOverlay();
+    expect(term.getSelection).toHaveBeenCalledOnce();
+    expect(input.element.value).toBe("edited");
+  });
+
+  test.each(["", "  \t", "a\nb", "a\rb", "a\r\n", "x".repeat(81), "😃".repeat(81)])(
+    "keeps the previous query for an unsuitable selection (%#)",
+    async (selection) => {
+      const wrapper = mount(TerminalSearchOverlay, { props: { sessionId: SESSION_ID } });
+      openOverlay();
+      await nextTick();
+      const input = wrapper.get(".term-search__input");
+      await input.setValue("saved");
+      await input.trigger("keydown", { key: "Escape" });
+      term.getSelection.mockReturnValue(selection);
+      openOverlay();
+      await nextTick();
+      expect(wrapper.get<HTMLInputElement>(".term-search__input").element.value).toBe("saved");
+    },
+  );
+
+  test("preserves a regex when reopening on its match, then treats a fresh selection literally", async () => {
+    stubAddon.findPrevious.mockReturnValue(true);
+    const wrapper = mount(TerminalSearchOverlay, { props: { sessionId: SESSION_ID } });
+    openOverlay();
+    await nextTick();
+    await wrapper.get('[title*="regular expression"]').trigger("click");
+    await wrapper.get(".term-search__input").setValue("Error[0-9]+");
+    term.getSelection.mockReturnValue("Error123");
+    term.hasSelection.mockReturnValue(true);
+    await wrapper.get(".term-search__close").trigger("click");
+    openOverlay();
+    await nextTick();
+    expect(stubAddon.findPrevious).toHaveBeenLastCalledWith("Error[0-9]+", expect.objectContaining({ regex: true }));
+
+    await wrapper.get(".term-search__close").trigger("click");
+    term.getSelection.mockReturnValue("[warning]");
+    term.onSelectionChange.mock.calls.at(-1)![0]();
+    openOverlay();
+    await nextTick();
+    expect(stubAddon.findPrevious).toHaveBeenLastCalledWith("[warning]", expect.objectContaining({ regex: false }));
   });
 
   test("fresh typing anchors at the bottom via findPrevious (most-recent match first)", async () => {

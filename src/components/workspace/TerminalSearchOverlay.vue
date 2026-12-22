@@ -238,11 +238,27 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+// xterm leaves the last match selected after Escape. Keep the original query
+// (including a regex) until the selection actually changes.
+let pendingMatch: { dispose: () => void } | undefined;
+
+function forgetMatch(): void {
+  pendingMatch?.dispose();
+  pendingMatch = undefined;
+}
+
 function openOverlay(): void {
   if (open.value) {
     inputRef.value?.focus();
     inputRef.value?.select();
     return;
+  }
+  const selection = pendingMatch ? "" : (termStore.views.get(props.sessionId)?.term.getSelection() ?? "");
+  forgetMatch();
+  // Count Unicode code points and reject line breaks without truncating the selection.
+  if (/^.{1,80}$/u.test(selection) && selection.trim()) {
+    query.value = selection;
+    regex.value = false;
   }
   open.value = true;
   attachAddonListener();
@@ -263,6 +279,8 @@ function close(): void {
   prevQuery = "";
   clearDecorations();
   detachAddonListener();
+  const term = termStore.views.get(props.sessionId)?.term;
+  if (lastFoundAny.value && term?.hasSelection()) pendingMatch = term.onSelectionChange(forgetMatch);
   // Hand focus back to the terminal so the user can keep typing without
   // a manual click. termStore.focusActiveTerminal does the right thing
   // even when an overlay is up (it checks getOverlay() — but that's the
@@ -281,6 +299,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  forgetMatch();
   window.removeEventListener("strideterm:terminal-search", onWindowSearchRequest);
   detachAddonListener();
   clearDecorations();
@@ -294,6 +313,7 @@ onBeforeUnmount(() => {
 watch(
   () => props.sessionId,
   () => {
+    forgetMatch();
     open.value = false;
     query.value = "";
     resultIndex.value = -1;
