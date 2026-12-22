@@ -51,6 +51,16 @@
         </div>
         <div class="git-sibling__actions">
           <button
+            v-if="getFilesWorkspace(entry)"
+            :disabled="openingFiles"
+            type="button"
+            class="button button--ghost button--small"
+            :title="`Open the Files tab at ${entry.path}.`"
+            @click="onOpenFiles(entry)"
+          >
+            Files
+          </button>
+          <button
             v-if="!entry.isCurrent && getWorkspaceId(entry)"
             type="button"
             class="button button--ghost button--small"
@@ -115,6 +125,8 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from "vue";
 import { isProviderInboxKind } from "../../../../electron/shared/review-providers.js";
+import { ensureFilesTab } from "../../../app/ensure-files-tab.js";
+import { openPathInFilesTab } from "../../../app/open-in-files-tab.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useGitUiStore } from "../../../stores/git-ui.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
@@ -180,6 +192,7 @@ const siblings = computed(() => {
     return String(a.branch || "").localeCompare(String(b.branch || ""));
   });
 });
+
 const workspaceIdsByPath = computed(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   () => new Map(props.workspaces.map((ws: any) => [String(ws.cwd || "").toLowerCase(), ws.id])),
@@ -188,6 +201,50 @@ const workspaceIdsByPath = computed(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function getWorkspaceId(entry: any) {
   return workspaceIdsByPath.value.get(String(entry.path || "").toLowerCase()) || "";
+}
+
+function pathKey(path: string) {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^(?:[a-z]:|\/\/)/i.test(normalized) ? normalized.toLowerCase() : normalized;
+}
+
+const filesWorkspacesByPath = computed(() => {
+  const byPath = new Map<string, { id: string; cwd: string }>();
+  for (const ws of props.workspaces) {
+    if (!ws.id || !ws.cwd || ws.kind === "group" || ws.kind === "docker" || isProviderInboxKind(ws.kind)) continue;
+    const key = pathKey(ws.cwd);
+    if (!byPath.has(key) || ws.id === props.workspaceId) byPath.set(key, ws);
+  }
+  return byPath;
+});
+
+interface WorktreeEntry {
+  path: string;
+  bare?: boolean;
+  prunable?: boolean;
+}
+
+function getFilesWorkspace(entry: WorktreeEntry) {
+  if (!entry.path || entry.bare || entry.prunable) return;
+  return filesWorkspacesByPath.value.get(pathKey(entry.path));
+}
+
+const openingFiles = ref(false);
+
+async function onOpenFiles(entry: WorktreeEntry) {
+  const workspace = getFilesWorkspace(entry);
+  if (!workspace || openingFiles.value) return;
+  openingFiles.value = true;
+  try {
+    if (appStore.activeWorkspace?.id !== workspace.id) await appStore.activateWorkspaceInGrid(workspace.id);
+    await ensureFilesTab(workspace.id);
+    const result = await openPathInFilesTab(workspace.id, workspace.cwd);
+    if (result !== "opened") throw new Error("Could not load the worktree folder.");
+  } catch (error) {
+    notifications.showError("Could not open worktree in Files", error, { workspaceId: workspace.id });
+  } finally {
+    openingFiles.value = false;
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

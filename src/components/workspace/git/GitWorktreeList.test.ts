@@ -193,3 +193,31 @@ describe("GitWorktreeList path copying", () => {
     wrapper.unmount();
   });
 });
+
+describe("GitWorktreeList Files", () => {
+  test("offers Files for the current and linked workspaces, including a workspace without a Files tab", () => {
+    const wrapper = mountList({
+      snapshot: makeSnapshot([
+        { path: "/wt/active", isCurrent: true },
+        { path: "C:/wt/fix" },
+        { path: "/wt/ACTIVE" },
+        { path: "/wt/orphan" },
+        { path: "/wt/removed", prunable: true },
+        { path: "/wt/bare", bare: true },
+        { path: "/wt/docker" },
+      ]),
+      workspaces: [
+        { id: "ws-1", cwd: "/wt/active", panels: [] },
+        { id: "ws-2", cwd: "c:\\wt\\fix\\", panels: [{ id: "p", command: "__files__" }] },
+        { id: "ws-3", cwd: "/wt/removed" },
+        { id: "ws-4", cwd: "/wt/bare" },
+        { id: "ws-5", cwd: "/wt/docker", kind: "docker" },
+      ],
+    });
+    const files = wrapper.findAll("button").filter((button) => button.text() === "Files");
+    expect(files.map((button) => button.attributes("title"))).toEqual([
+      "Open the Files tab at /wt/active.",
+      "Open the Files tab at C:/wt/fix.",
+    ]);
+  });
+});
