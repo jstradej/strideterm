@@ -534,3 +534,64 @@ async function rootName(panel: Locator): Promise<string> {
   const text = (await panel.locator(".fcp__drive-btn").first().innerText()).trim();
   return text.replace(/^▣\s*/, "");
 }
+
+test("Copy Name copies only the clicked file or folder name", async ({ page }) => {
+  const mock = await startMockServer({
+    fixture: "workspace-grid",
+    patchState: (payload) => {
+      payload.appState.workspaceGrid = null;
+    },
+  });
+  try {
+    await page.route("**/api/file/list", (route) => {
+      const path = route.request().postDataJSON()?.relativePath || "";
+      return route.fulfill({ json: { path, entries: path === "src" ? TREE.src : TREE[""] } });
+    });
+    await page.route("**/api/file/git-status", (route) => route.fulfill({ json: { isRepo: false } }));
+    const copied: string[] = [];
+    await page.exposeFunction("recordCopy", (text: string) => copied.push(text));
+    await page.addInitScript(() => {
+      const { recordCopy } = window as Window & { recordCopy?: (_text: string) => Promise<void> };
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: recordCopy }, configurable: true });
+    });
+    await openApp(page, mock);
+    await page.locator('.tab[data-view-id="files:panel-files"]').click();
+    await page.getByRole("button", { name: "Commander layout" }).click();
+    const left = page.locator(".fcp").first();
+    await row(left, "[src]").click();
+    await page.keyboard.press("Enter");
+    const menu = page.locator(".context-menu");
+    const copyName = menu.getByRole("button", { name: "Copy Name", exact: true });
+    for (const [label, expected] of [
+      ["App.vue", "App.vue"],
+      ["[components]", "components"],
+    ]) {
+      await row(left, label).click({ button: "right" });
+      await copyName.click();
+      await expect(menu).toHaveCount(0);
+      await expect(page.locator(".fm-toast")).toHaveText(`Copied: ${expected}`);
+      expect(copied.at(-1)).toBe(expected);
+    }
+    await left.locator(".fcp__body").dispatchEvent("contextmenu", { bubbles: true });
+    await expect(menu).toBeVisible();
+    await expect(copyName).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async () => {
+            throw new Error("Denied");
+          },
+        },
+      });
+      document.execCommand = () => false;
+    });
+    await row(left, "App.vue").click({ button: "right" });
+    await copyName.click();
+    await expect(page.locator(".fm-toast")).toHaveText("Could not copy name");
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});

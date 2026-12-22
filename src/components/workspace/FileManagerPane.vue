@@ -381,6 +381,15 @@
         >
           <span class="context-menu__icon" aria-hidden="true"><Link :size="15" /></span><span>Copy Relative Path</span>
         </button>
+        <button
+          v-if="!fileContextMenu.background"
+          type="button"
+          class="context-menu__item"
+          title="Copy the file or folder name"
+          @click="onCtxCopyName(fileContextMenu.entry.name)"
+        >
+          <span class="context-menu__icon" aria-hidden="true"><Copy :size="15" /></span><span>Copy Name</span>
+        </button>
         <div class="context-menu__divider"></div>
         <button
           v-if="!fileContextMenu.background"
@@ -888,6 +897,7 @@ const remoteActions = computed(() => {
       : []),
     { label: "Upload files here…", icon: Upload, run: commander.remoteUpload },
     { label: "Copy Remote Path", icon: ClipboardCopy, run: () => copyText("/" + menu.entry.relativePath) },
+    ...(!menu.background ? [{ label: "Copy Name", icon: Copy, run: () => onCtxCopyName(menu.entry.name) }] : []),
     { label: "New File…", icon: FilePlus, run: commander.remoteCreateFile },
     { label: "New Folder…", icon: FolderPlus, run: commander.createFolder },
     { label: "Refresh", icon: RefreshCw, run: commander.refreshRemote },
@@ -1012,7 +1022,7 @@ function onCtxCopyPath() {
   dismissMenu();
   if (!entry) return;
   const path = absolutePathFor(entry);
-  copyText(path).then(() => showToast(`Copied: ${path}`));
+  copyText(path).then((ok) => showToast(ok ? `Copied: ${path}` : "Could not copy path"));
 }
 
 function onCtxCopyRelativePath() {
@@ -1020,7 +1030,13 @@ function onCtxCopyRelativePath() {
   dismissMenu();
   if (!entry) return;
   const rel = entry.relativePath as string;
-  copyText(rel).then(() => showToast(`Copied: ${rel}`));
+  copyText(rel).then((ok) => showToast(ok ? `Copied: ${rel}` : "Could not copy path"));
+}
+
+async function onCtxCopyName(name: string) {
+  dismissMenu();
+  if (!name) return;
+  showToast((await copyText(name)) ? `Copied: ${name}` : "Could not copy name");
 }
 
 async function onCtxOpenTerminal() {
@@ -1459,11 +1475,11 @@ function onKeydownPane(event: KeyboardEvent) {
   }
 }
 
-async function copyText(text: string) {
+async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
-      return;
+      return true;
     }
   } catch {
     // fall through to legacy path
@@ -1476,11 +1492,12 @@ async function copyText(text: string) {
   document.body.appendChild(el);
   el.select();
   try {
-    document.execCommand("copy");
+    return document.execCommand("copy");
   } catch {
-    /* noop */
+    return false;
+  } finally {
+    el.remove();
   }
-  document.body.removeChild(el);
 }
 
 // The active Files tab can retain focus on a toolbar button after a click,
