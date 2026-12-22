@@ -218,6 +218,15 @@ test.describe("mobile Git Changes responsive renderer", () => {
       const scroller = page.locator(
         mobile ? ".git-changes__mobile-list > .gct" : ".git-section__files--split > .git-card > .gct",
       );
+      const filter = page.getByRole("searchbox", { name: "Filter changed files" });
+      await filter.fill("SRC/legacy/");
+      const files = scroller.locator(".gct-node__row:not(.gct-node__row--folder)");
+      await expect(files).toHaveCount(1);
+      await expect(files).toContainText("old-mobile.css");
+      await filter.press("Escape");
+      await expect(filter).toHaveValue("");
+      await expect(scroller.getByText("conflict-resolver.ts", { exact: true })).toBeVisible();
+
       const listBox = await scroller.boundingBox();
       await scroller.evaluate((el) => {
         el.scrollTop = el.scrollHeight;

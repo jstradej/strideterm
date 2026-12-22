@@ -1,6 +1,6 @@
 <template>
   <div class="gct" :class="{ 'gct--grouped': grouped }">
-    <div v-if="!totalCount" class="gct__empty">No local changes.</div>
+    <div v-if="!totalCount" class="gct__empty">{{ emptyMessage }}</div>
     <ul v-else class="gct__list" role="tree">
       <GitChangeTreeNode
         v-for="(child, idx) in tree.children"
@@ -75,6 +75,7 @@ const props = withDefaults(
   defineProps<{
     // [{ path, status, scope, code }]
     files?: Array<Record<string, unknown>>;
+    emptyMessage?: string;
     selectedPath?: string;
     selectedScope?: string;
     selectable?: boolean;
@@ -88,6 +89,7 @@ const props = withDefaults(
   }>(),
   {
     files: () => [],
+    emptyMessage: "No local changes.",
     selectedPath: "",
     selectedScope: "",
     selectable: false,

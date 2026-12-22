@@ -125,9 +125,11 @@
                   </button>
                 </div>
                 <GitDiffStat v-if="!compactChanges" :stat="snapshot.diffStat" />
+                <GitChangesPathFilter v-if="allChangedFiles.length" v-model="pathFilter" />
                 <GitChangeTree
                   ref="desktopTree"
-                  :files="allChangedFiles"
+                  :empty-message="emptyMessage"
+                  :files="filteredFiles"
                   :selected-path="gitUi.selectedDiff?.path || ''"
                   :selected-scope="gitUi.selectedDiff?.scope || ''"
                   :selectable="snapshot.dirty"
@@ -353,10 +355,12 @@
                 Create branch
               </button>
             </div>
+            <GitChangesPathFilter v-if="compactChanges && allChangedFiles.length" v-model="pathFilter" />
             <GitChangeTree
               :key="`${workspaceId}:${activeRootPath}`"
               v-model:expanded-set="mobileExpandedDirectories"
-              :files="allChangedFiles"
+              :empty-message="emptyMessage"
+              :files="filteredFiles"
               :selected-path="gitUi.selectedDiff?.path || ''"
               :selected-scope="gitUi.selectedDiff?.scope || ''"
               :selectable="snapshot.dirty"
@@ -595,6 +599,7 @@ import { userFacingMessage } from "../../../lib/error-message.js";
 import { useContextMenu } from "../../../composables/useContextMenu.js";
 import GitDiffStat from "./GitDiffStat.vue";
 import GitChangeTree from "./GitChangeTree.vue";
+import GitChangesPathFilter from "./GitChangesPathFilter.vue";
 import GitOperationCard from "./GitOperationCard.vue";
 import { useIsNarrow } from "../../../composables/useIsNarrow.js";
 import { useMonacoDiffLoader } from "../../../composables/useMonacoDiffLoader.js";
@@ -634,6 +639,7 @@ const desktopTree = ref<InstanceType<typeof GitChangeTree> | null>(null);
 const mobileMode = ref<"list" | "diff" | "commit" | "">("");
 const mobileLayout = ref<"single" | "split">("single");
 const activeFilter = ref("all");
+const pathFilter = ref("");
 const commitBusy = ref(false);
 const commitMessageId = useId();
 const stagedCommitMessage = computed({
@@ -938,6 +944,7 @@ watch(
   () => {
     mobileExpandedDirectories.value = new Set();
     activeFilter.value = "all";
+    pathFilter.value = "";
     mobileMode.value = compactChanges.value ? "list" : "";
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   },
@@ -1063,11 +1070,18 @@ const distinctPaths = computed(() => {
   return s;
 });
 
-const filteredFiles = computed(() =>
-  !compactChanges.value || activeFilter.value === "all"
-    ? allChangedFiles.value
-    : allChangedFiles.value.filter((file) => file.scope === activeFilter.value),
+// Filtering affects only the list and diff navigation, not commit or stash selection.
+const emptyMessage = computed(() =>
+  allChangedFiles.value.length ? "No files match the filters." : "No local changes.",
 );
+const filteredFiles = computed(() => {
+  const query = pathFilter.value.trim().toLowerCase();
+  const scope = compactChanges.value ? activeFilter.value : "all";
+  if (!query && scope === "all") return allChangedFiles.value;
+  return allChangedFiles.value.filter(
+    (file) => (scope === "all" || file.scope === scope) && (!query || file.path.toLowerCase().includes(query)),
+  );
+});
 
 const renameSelection = computed(() => buildCommitSelection(allChangedFiles.value, selectedPaths.value));
 const selectedPathPrefix = computed(() => {

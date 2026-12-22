@@ -490,6 +490,68 @@ describe("GitChangesTab", () => {
     expect(fakeApi.gitDiffPreview).toHaveBeenCalledTimes(2);
   });
 
+  test("filters desktop files by path and extension and steps through matching diffs", async () => {
+    observedWidth = 900;
+    const wrapper = mountTab({
+      snapshot: {
+        dirty: true,
+        staged: [{ path: "backend/app.ts", code: "M" }],
+        unstaged: [{ path: "backend/index.vue", code: "M" }],
+        untracked: [{ path: "ui/App.vue", code: "??" }],
+      },
+      gitUi: { selectedDiff: { path: "backend/app.ts", scope: "staged" } },
+    });
+    await flushPromises();
+    const list = wrapper.get(".git-section__files--split");
+    const names = () => list.findAll(".gct-node__name").map((row) => row.text());
+    const filter = list.get<HTMLInputElement>('input[type="search"]');
+    await filter.setValue("BACKEND/");
+    expect(names()).toContain("app.ts");
+    expect(names()).not.toContain("App.vue");
+    await filter.setValue(".vue");
+    expect(names()).not.toContain("app.ts");
+    expect(names()).toContain("App.vue");
+    await filter.setValue("app.");
+    await wrapper.get('[aria-label="Next file"]').trigger("click");
+    expect(gitSelectDiff).toHaveBeenLastCalledWith("ws1", "ui/App.vue", "untracked");
+    await filter.setValue("missing");
+    expect(names()).toHaveLength(0);
+    expect(list.text()).toContain("No files match the filters.");
+    await filter.trigger("keydown", { key: "Escape" });
+    expect(names()).toContain("index.vue");
+    expect(filter.element.value).toBe("");
+    await filter.setValue("ui/");
+    await wrapper.setProps({ activeRootPath: "/another" });
+    expect(filter.element.value).toBe("");
+  });
+
+  test("intersects mobile scope and path filters without changing the commit selection", async () => {
+    const wrapper = mountTab({
+      snapshot: {
+        dirty: true,
+        staged: [{ path: "lib/a.ts", code: "M" }],
+        unstaged: [
+          { path: "lib/b.ts", code: "M" },
+          { path: "config.json", code: "M" },
+        ],
+        untracked: [],
+      },
+    });
+    await flushPromises();
+    const list = wrapper.get(".git-changes__mobile-list");
+    const filters = wrapper.findAll(".git-changes__filters button");
+    await list.get('[aria-label="Select lib/a.ts for commit and stash"]').setValue(true);
+    await list.get('input[type="search"]').setValue("lib/");
+    await filters.find((btn) => btn.text().startsWith("Unstaged"))!.trigger("click");
+    expect(list.findAll(".gct-node__name").map((row) => row.text())).toEqual(["b.ts"]);
+    expect(wrapper.get(".git-changes__mobile-dock").text()).toContain("1 selected");
+    await wrapper.get(".git-changes__mobile-dock .button").trigger("click");
+    await wrapper.get(".git-changes__commit-screen textarea").setValue("selected only");
+    await wrapper.findAll(".git-changes__mobile-dock .button").at(-1)!.trigger("click");
+    await flushPromises();
+    expect(gitCommitAll).toHaveBeenCalledWith("ws1", "selected only", ["lib/a.ts"], undefined);
+  });
+
   test("desktop previous/next steps through files in tree order and wraps", async () => {
     observedWidth = 900;
     const wrapper = mountTab({
