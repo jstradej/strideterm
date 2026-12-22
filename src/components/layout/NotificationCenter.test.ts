@@ -282,6 +282,7 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
     const wrapper = mount(NotificationCenter);
     const panel = wrapper.get("aside");
     expect(wrapper.text()).not.toContain("Snooze 10 min");
+    expect(wrapper.find('select[aria-label="More snooze options"]').exists()).toBe(false);
     await panel.trigger("keydown", { key: "s" });
     expect(store.sessions[0].snoozedUntil).toBe(0);
     wrapper.unmount();
@@ -2055,7 +2056,7 @@ describe("NotificationCenter — Snoozed reminders", () => {
     (window as AnyApi).strideterm = { startupFlags: { windowId: "slot1" } };
   });
 
-  function addSnoozedQuestion() {
+  function addQuestion() {
     const appStore = useAppStore();
     const notifStore = useNotificationStore();
     appStore.payload = makePayload() as AnyApi;
@@ -2070,10 +2071,42 @@ describe("NotificationCenter — Snoozed reminders", () => {
       viewId: "ws-a:sh",
       meta: { profileId: "p1" },
     });
-    const session = notifStore.sessions[0];
-    notifStore.snooze(session.id, 600_000);
+    return { notifStore, session: notifStore.sessions[0] };
+  }
+
+  function addSnoozedQuestion() {
+    const { notifStore, session } = addQuestion();
+    notifStore.snooze(session.id);
     return { notifStore, session };
   }
+
+  it.each([30, 60])("snoozes a pending request for %i minutes using the arrow", async (minutes) => {
+    const { notifStore, session } = addQuestion();
+    const snooze = vi.spyOn(notifStore, "snooze");
+    const wrapper = mount(NotificationCenter);
+    const select = wrapper.get('select[aria-label="More snooze options"]');
+    await select.trigger("click");
+    expect(snooze).not.toHaveBeenCalled();
+    expect(notifStore.panelOpen).toBe(true);
+    await select.setValue(String(minutes));
+    expect(snooze).toHaveBeenCalledExactlyOnceWith(session.id, minutes * 60_000);
+    expect(wrapper.find("#notification-snoozed-items").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it.each(["button", "shortcut"])("keeps the ten-minute default for the %s", async (action) => {
+    const { notifStore, session } = addQuestion();
+    const snooze = vi.spyOn(notifStore, "snooze");
+    const wrapper = mount(NotificationCenter);
+    if (action === "shortcut") await wrapper.get("aside").trigger("keydown", { key: "s" });
+    else
+      await wrapper
+        .findAll("button")
+        .find((button) => button.text() === "Snooze 10 min")!
+        .trigger("click");
+    expect(snooze).toHaveBeenCalledExactlyOnceWith(session.id, 600_000);
+    wrapper.unmount();
+  });
 
   it("shows a collapsed reminder and brings it back without resolving it", async () => {
     const { notifStore, session } = addSnoozedQuestion();

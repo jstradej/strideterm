@@ -656,6 +656,15 @@ test.describe("Notification inbox", () => {
       expect((await restore.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await restore.tap();
       await expect(snooze).toBeVisible();
+
+      const options = center
+        .getByRole("group", { name: /Answer a question/ })
+        .getByRole("combobox", { name: "More snooze options" });
+      const bounds = (await options.boundingBox())!;
+      expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(44);
+      await options.selectOption({ label: "Snooze 60 min" });
+      await center.getByRole("button", { name: /show snoozed/i }).tap();
+      await expect(restore).toBeVisible();
       assertNoErrors(page);
     });
 

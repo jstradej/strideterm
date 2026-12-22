@@ -914,9 +914,32 @@
   cursor: pointer;
 }
 .quick-action:hover,
-.quick-action:focus-visible {
+.quick-action:focus-visible,
+.notification-snooze-more:focus-within {
   background: rgba(var(--tint), 0.06);
   border-color: var(--accent);
+}
+.notification-snooze {
+  display: inline-flex;
+}
+.notification-snooze > button {
+  border-radius: 3px 0 0 3px;
+}
+.notification-snooze-more {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  margin-left: -1px;
+  border-radius: 0 3px 3px 0;
+}
+.notification-snooze-more select {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  opacity: 0;
+  cursor: pointer;
 }
 .notification-item--failed .notification-item__icon,
 .notification-item__failure {
@@ -1089,6 +1112,10 @@
     ) {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .notification-snooze-more {
+    min-width: 44px;
   }
 
   .notification-inbox__section .quick-action,

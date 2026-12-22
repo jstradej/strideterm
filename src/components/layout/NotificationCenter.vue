@@ -850,14 +850,27 @@
                         </button>
                         <button class="quick-action" @click.stop="acknowledge(row.session)">Acknowledge</button>
                       </template>
-                      <button
-                        v-if="row.session.category !== 'sandbox'"
-                        class="quick-action"
-                        title="Hide this reminder for ten minutes. The request keeps its original deadline. Shortcut: s."
-                        @click.stop="snooze(row.session)"
-                      >
-                        Snooze 10 min
-                      </button>
+                      <span v-if="row.session.category !== 'sandbox'" class="notification-snooze" @click.stop>
+                        <button
+                          class="quick-action"
+                          title="Hide this reminder for ten minutes. The request keeps its original deadline. Shortcut: s."
+                          @click="snooze(row.session)"
+                        >
+                          Snooze 10 min
+                        </button>
+                        <span class="quick-action notification-snooze-more">
+                          <ChevronDown :size="14" aria-hidden="true" />
+                          <select
+                            aria-label="More snooze options"
+                            title="Choose a longer snooze duration"
+                            @change="onSnoozeDurationChange(row.session, $event)"
+                          >
+                            <option value="" disabled selected>More snooze options</option>
+                            <option value="30">Snooze 30 min</option>
+                            <option value="60">Snooze 60 min</option>
+                          </select>
+                        </span>
+                      </span>
                       <button
                         v-if="
                           isActionableTerminalWait(row.session) &&
@@ -1093,6 +1106,7 @@ import {
   Bookmark,
   Bot,
   CheckCheck,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -2625,8 +2639,13 @@ async function dismiss(s: NotificationSession): Promise<void> {
   }
 }
 
-function snooze(s: NotificationSession): void {
-  notifStore.snooze(s.id, 600_000);
+function snooze(s: NotificationSession, minutes = 10): void {
+  notifStore.snooze(s.id, minutes * 60_000);
+}
+
+function onSnoozeDurationChange(s: NotificationSession, event: Event): void {
+  const minutes = Number((event.target as HTMLSelectElement).value);
+  if (minutes === 30 || minutes === 60) snooze(s, minutes);
 }
 
 function onClickSession(s: NotificationSession): void {
