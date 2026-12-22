@@ -376,6 +376,7 @@ import {
   type GitHubDevelopmentFinish,
   type GitHubMcpConnection,
 } from "./internal-mcp/github-mcp-api.js";
+import { assertWithinCaller, callerIsolationOf, isolateForCaller } from "./internal-mcp/caller-isolation.js";
 import { createGitLabInternalMcpApi } from "./internal-mcp/gitlab-mcp-api.js";
 import { normalizeJiraAgentAttachmentLimits } from "../shared/jira-agent-attachments.js";
 import type { CredentialStore } from "./shared/credential-store.js";
@@ -10412,6 +10413,7 @@ export async function createRuntime({
         githubMcpEnabled: workspace?.githubMcpEnabled === true,
         jiraMcpEnabled: workspace?.jiraMcpEnabled === true,
         unattended: Boolean(workspace?.automation || parent?.automation),
+        isolation: callerIsolationOf(workspace),
       };
     },
     finishDevelopment: finishGitHubMcpDevelopment,
@@ -11446,6 +11448,8 @@ export async function createRuntime({
         (item) => item.id === input.workspaceId && (item.profileId || "default") === input.profileId,
       );
       if (!workspace) throw new Error("The development workspace is unavailable.");
+      // The caller may have been isolated only after the workspace was saved.
+      if (input.isolation) (input.resumed ? assertWithinCaller : isolateForCaller)(workspace, input.isolation);
       // A workspace this operation created starts from what the caller holds. One that already existed is the user's:
       // its flags may only be narrowed here (stored && requested), never switched on.
       workspace.githubMcpEnabled =

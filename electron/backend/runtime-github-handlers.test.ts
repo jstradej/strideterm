@@ -3562,3 +3562,39 @@ describe("GitHub audit log scoping", () => {
     expect(handlers.queryGitHubAuditLog({ connectionId: "b" })).toEqual({ connectionId: "b" });
   });
 });
+
+test("applies the runtime's limit to a new development workspace before it is saved", async () => {
+  const state = { workspaces: [] as Array<Record<string, unknown>>, windowSlots: [] };
+  const handlers = createGitHubHandlers({
+    github: {
+      openQuickFixWorkspace: vi.fn(async () => ({
+        workspace: { id: "new", profileId: "p1", kind: "terminal", name: "feat/x", cwd: "/tmp/checkout" },
+      })),
+    },
+    getState: () => state,
+    store: { mutate: vi.fn(async (apply: (draft: typeof state) => void) => apply(state)) },
+    getViewerProfileId: () => "p1",
+    getViewerActiveWorkspaceId: () => "",
+    mirrorRemoteViewerWorkspace: vi.fn(),
+    registerGitWorkspaces: vi.fn(),
+    refreshGit: vi.fn(),
+    sessions: { syncWithState: vi.fn() },
+    ensureVisibleSession: vi.fn(),
+    broadcastState: vi.fn(),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+  const limit = vi.fn((workspace: { sandboxEnabled?: boolean }) => {
+    expect(state.workspaces).toHaveLength(0);
+    workspace.sandboxEnabled = true;
+  });
+
+  await handlers.githubQuickFixCreateWorkspace(
+    { connectionId: "gh", owner: "acme", repo: "widgets", newBranchName: "feat/x", deferActivation: true },
+    "local",
+    undefined,
+    limit,
+  );
+
+  expect(limit).toHaveBeenCalledWith(expect.anything(), false);
+  expect(state.workspaces).toMatchObject([{ id: "new", sandboxEnabled: true }]);
+});

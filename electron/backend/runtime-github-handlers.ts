@@ -23,6 +23,7 @@ import { normalizeWorkspace } from "./default-state.js";
 import { holdAgentTabs, type JiraDevelopmentAgent } from "../shared/jira-development.js";
 import { carryOverPrePrBaseline, isFullSha } from "../shared/review-source-identity.js";
 import { writeGitHubIssueContext } from "./github-issue-context.js";
+import type { DevelopmentWorkspaceLimit } from "./internal-mcp/github-mcp-api.js";
 import type { GitHubIssueLoaded, GitHubIssueReads } from "./github-issue-reads.js";
 import { insertWorkspace } from "./workspace-order.js";
 import { ClientRequestError } from "./shared/client-request-error.js";
@@ -3427,8 +3428,14 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     async githubQuickFixListBranches(payload: any) {
       return { branches: await github.listQuickFixBranches(payload.connectionId, payload.owner, payload.repo) };
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async githubQuickFixCreateWorkspace(payload: any, windowId?: string, accepted?: AcceptedQuickFixContext) {
+    async githubQuickFixCreateWorkspace(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      payload: any,
+      windowId?: string,
+      accepted?: AcceptedQuickFixContext,
+      // A separate argument, never part of the payload: it comes from the runtime, not from a client.
+      limit?: DevelopmentWorkspaceLimit,
+    ) {
       const state = getState();
       const callerProfileId = accepted?.profileId ?? (getViewerProfileId(windowId) || "");
       const workItem =
@@ -3599,6 +3606,7 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
               "This workspace was created without the issue context. Choose a new branch to save a copy.",
             );
           }
+          limit?.(existing, true);
           existingWorkspaceId = existing.id;
         }
         if (issue) {
@@ -3714,6 +3722,7 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
             if (draftRef && workspace.quickfix) workspace.quickfix.githubProjectDraftSource = draftRef;
             if (payload.holdAgentTabs === true || issue || pullRequestRef || draftRef)
               workspace.panels = holdAgentTabs(workspace.panels);
+            limit?.(workspace, false);
             insertWorkspace(draft.workspaces, workspace, getViewerActiveWorkspaceId(windowId));
             // Creating a quickfix workspace IS work (V2 plan allowlist).
             markWorkspaceWorked(draft, workspace.id);

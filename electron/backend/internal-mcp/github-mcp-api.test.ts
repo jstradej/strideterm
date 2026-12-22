@@ -886,6 +886,8 @@ describe("github_start_development", () => {
         deferActivation: true,
       }),
       PINNED_VIEWER,
+      undefined,
+      expect.any(Function),
     );
     const view = h.api.operationGet({ profileId: "p1", workspaceId: "ws-1" }, "op-1");
     expect(view).toMatchObject({
@@ -980,6 +982,52 @@ describe("github_start_development", () => {
       githubMcpEnabled: true,
       jiraMcpEnabled: false,
     });
+  });
+
+  it("limits the workspace of an isolated caller, and leaves others alone", async () => {
+    const isolation = { sandboxAllowedDomains: ["a.test"], sandboxHostCommands: [] };
+    const flags = { githubMcpEnabled: true, jiraMcpEnabled: false, unattended: false };
+    const start = async (callerIsolation?: typeof isolation) => {
+      const h = harness({
+        callerFlags: () => ({ ...flags, ...(callerIsolation ? { isolation: callerIsolation } : {}) }),
+      });
+      const created: any = { id: "ws-new", name: "New", panels: [] };
+      h.handlers.agentResolveDevelopmentTarget = vi.fn(async () => target);
+      h.handlers.githubQuickFixCreateWorkspace = vi.fn(
+        async (_request: unknown, _viewer: unknown, _accepted: unknown, limit: any) => {
+          limit(created, false);
+          return { workspaceId: "ws-new" };
+        },
+      );
+      await h.run("github_start_development", input);
+      await h.settle();
+      return { created, finish: h.finishDevelopment.mock.calls[0][0] };
+    };
+
+    const isolated = await start(isolation);
+    expect(isolated.created).toMatchObject({ sandboxEnabled: true, sandboxAllowedDomains: ["a.test"] });
+    expect(isolated.finish.isolation).toEqual(isolation);
+
+    const plain = await start();
+    expect(plain.created).toEqual({ id: "ws-new", name: "New", panels: [] });
+    expect(plain.finish).not.toHaveProperty("isolation");
+  });
+
+  it("refuses an isolated caller an existing workspace that is not isolated", async () => {
+    const h = harness({
+      callerFlags: () => ({ githubMcpEnabled: true, jiraMcpEnabled: false, unattended: false, isolation: {} }),
+    });
+    h.handlers.agentResolveDevelopmentTarget = vi.fn(async () => target);
+    h.handlers.githubQuickFixCreateWorkspace = vi.fn(
+      async (_request: unknown, _viewer: unknown, _accepted: unknown, limit: any) => {
+        limit({ id: "ws-old", name: "Old", panels: [] }, true);
+        return { workspaceId: "ws-old", resumed: true };
+      },
+    );
+    await h.run("github_start_development", { ...input, agent: "claude", prompt: "Go" });
+    await h.settle();
+    expect(h.finishDevelopment).not.toHaveBeenCalled();
+    expect(h.records.get("op-1").error.message).toContain("is isolated");
   });
 
   it("stops before starting an agent when GitHub tools were turned off for the caller meanwhile", async () => {

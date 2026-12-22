@@ -31,6 +31,8 @@ import {
 } from "../../shared/internal-mcp.js";
 import type { z } from "zod";
 import { InternalMcpError } from "./errors.js";
+import { assertWithinCaller, isolateForCaller, type CallerIsolation } from "./caller-isolation.js";
+import type { WorkspaceState } from "../../shared/types/state.js";
 import { attachmentDirectory, writeManagedAttachment } from "./jira-mcp-api.js";
 import type { GitHubInternalMcpApi, InternalMcpGrantContext } from "./internal-mcp-broker.js";
 import type { InternalMcpScope } from "./task-service.js";
@@ -73,10 +75,20 @@ export interface GitHubMcpHandlers {
   getGitHubActionsJobLog(request: Loose, viewer: Viewer): Promise<Loose>;
   getGitHubProjectBoard(request: Loose, viewer: Viewer): Promise<Loose>;
   setGitHubProjectCardField(request: Loose, viewer: Viewer): Promise<Loose>;
-  githubQuickFixCreateWorkspace(request: Loose, viewer: Viewer): Promise<{ workspaceId: string; resumed?: boolean }>;
+  githubQuickFixCreateWorkspace(
+    request: Loose,
+    viewer: Viewer,
+    accepted?: undefined,
+    limit?: DevelopmentWorkspaceLimit,
+  ): Promise<{ workspaceId: string; resumed?: boolean }>;
 }
 
+/** Applies an isolated caller's limits to the development workspace; `existing` ones are only checked. */
+export type DevelopmentWorkspaceLimit = (workspace: WorkspaceState, existing: boolean) => void;
+
 export interface GitHubDevelopmentFinish {
+  /** Set when the caller is isolated. */
+  isolation?: CallerIsolation;
   profileId: string;
   workspaceId: string;
   /**
@@ -106,7 +118,12 @@ export interface GitHubMcpApiOptions {
   /** The folders of the grant's workspace; the first one is where a relative path starts. */
   workspaceRoots(scope: InternalMcpScope): string[];
   /** What the grant's workspace has now, and whether it runs unattended (an automation or one of its tasks). */
-  callerFlags(scope: InternalMcpScope): { githubMcpEnabled: boolean; jiraMcpEnabled: boolean; unattended: boolean };
+  callerFlags(scope: InternalMcpScope): {
+    githubMcpEnabled: boolean;
+    jiraMcpEnabled: boolean;
+    unattended: boolean;
+    isolation?: CallerIsolation | null;
+  };
   /** Applies the narrowed flags to the new workspace and starts the agent, if one was asked for. */
   finishDevelopment(input: GitHubDevelopmentFinish): Promise<{ path: string; agentRunId?: string }>;
 }
@@ -476,6 +493,12 @@ export function createGitHubInternalMcpApi(options: GitHubMcpApiOptions): GitHub
           );
           await handle.update({ step: "checkout" });
           const baseBranch = input.baseBranch ?? target.defaultBranch;
+          // Isolation only narrows: an isolated caller's workspace is limited before it is saved or reused.
+          const isolation = () => options.callerFlags(grant).isolation ?? caller.isolation;
+          const limit: DevelopmentWorkspaceLimit = (workspace, existing) => {
+            const limits = isolation();
+            if (limits) (existing ? assertWithinCaller : isolateForCaller)(workspace, limits);
+          };
           const created = await h.githubQuickFixCreateWorkspace(
             {
               connectionId: connection.id,
@@ -492,6 +515,8 @@ export function createGitHubInternalMcpApi(options: GitHubMcpApiOptions): GitHub
               holdAgentTabs: Boolean(input.agent),
             },
             operationViewer,
+            undefined,
+            limit,
           );
           await handle.update({ step: "workspace-saved", workspaceId: created.workspaceId });
           // The operation can run for minutes: the caller's tools may have been turned off meanwhile. Nothing more is
@@ -510,6 +535,7 @@ export function createGitHubInternalMcpApi(options: GitHubMcpApiOptions): GitHub
             ...(input.agent ? { agent: input.agent } : {}),
             ...(prompt ? { prompt } : {}),
             unattended: caller.unattended,
+            ...(isolation() ? { isolation: isolation()! } : {}),
             githubMcpEnabled: githubMcpEnabled && now.githubMcpEnabled,
             jiraMcpEnabled: jiraMcpEnabled && now.jiraMcpEnabled,
           });
