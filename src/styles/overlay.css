@@ -501,6 +501,14 @@ select option:checked {
     align-items: stretch;
   }
 
+  .git-sibling__meta {
+    flex-basis: auto;
+  }
+
+  .git-sibling__path {
+    min-height: 32px;
+  }
+
   .project,
   .workspace-card {
     padding: 4px 6px;

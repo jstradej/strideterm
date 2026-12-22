@@ -891,12 +891,31 @@
   font-weight: 600;
 }
 
-.git-sibling__meta small {
+.git-sibling__path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
   font-size: 11px;
+  justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.git-sibling__path:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.git-sibling__path:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .git-sibling__meta {

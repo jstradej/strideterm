@@ -1,6 +1,7 @@
-import { describe, expect, test } from "vitest";
-import { mount } from "@vue/test-utils";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import { setActivePinia, createPinia } from "pinia";
+import { useNotificationStore } from "../../../stores/notifications.js";
 import GitWorktreeList from "./GitWorktreeList.vue";
 
 function makeSnapshot(siblings: Array<Record<string, unknown>>) {
@@ -94,5 +95,47 @@ describe("GitWorktreeList ordering", () => {
     expect(unknown).toContain("Unknown status");
     expect(unknown).not.toContain("0 clean");
     expect(stale).toContain("Last known dirty · stale");
+  });
+});
+
+describe("GitWorktreeList path copying", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  test("copies the clicked worktree's full path and briefly confirms it only on that row", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const path = "C:\\Work trees\\příliš dlouhá cesta\\feature";
+    const wrapper = mountList({
+      snapshot: makeSnapshot([
+        { path: "/wt/active", branch: "active", isCurrent: true },
+        { path, branch: "feature", isCurrent: false },
+      ]),
+    });
+    const [active, sibling] = wrapper.findAll(".git-sibling__meta button");
+    await sibling.trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(path);
+    expect(sibling.text()).toBe("Copied!");
+    expect(active.text()).toBe("/wt/active");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sibling.text()).toBe(path);
+    wrapper.unmount();
+  });
+
+  test.each(["missing", "denied"])("reports a %s clipboard without claiming success", async (failure) => {
+    const clipboard = failure === "missing" ? undefined : { writeText: vi.fn().mockRejectedValue(new Error("denied")) };
+    vi.stubGlobal("navigator", { clipboard });
+    const wrapper = mountList();
+    const showError = vi.spyOn(useNotificationStore(), "showError");
+    await wrapper.get(".git-sibling__meta button").trigger("click");
+    await flushPromises();
+    expect(showError).toHaveBeenCalledOnce();
+    expect(wrapper.text()).not.toContain("Copied!");
+    wrapper.unmount();
   });
 });

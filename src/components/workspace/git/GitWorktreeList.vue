@@ -8,7 +8,15 @@
       <li v-for="entry in siblings" :key="entry.path" :class="{ 'git-sibling--current': entry.isCurrent }">
         <div class="git-sibling__meta">
           <strong :title="entry.branch || 'detached'">{{ entry.branch || "detached" }}</strong>
-          <small :title="entry.path">{{ entry.path }}</small>
+          <button
+            type="button"
+            class="git-sibling__path"
+            :aria-label="`Copy worktree path: ${entry.path}`"
+            :title="`${entry.path}\nClick to copy this path to the clipboard.`"
+            @click="copyPath(entry.path)"
+          >
+            {{ copiedPath === entry.path ? "Copied!" : entry.path }}
+          </button>
         </div>
         <div class="git-sibling__badges">
           <span class="workspace-chip">
@@ -95,9 +103,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onUnmounted, ref } from "vue";
 import { useAppStore } from "../../../stores/app.js";
 import { useGitUiStore } from "../../../stores/git-ui.js";
+import { useNotificationStore } from "../../../stores/notifications.js";
 
 const props = withDefaults(
   defineProps<{
@@ -115,6 +124,29 @@ const props = withDefaults(
 
 const appStore = useAppStore();
 const gitUiStore = useGitUiStore();
+const notifications = useNotificationStore();
+const copiedPath = ref("");
+let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function copyPath(path: string) {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
+    await navigator.clipboard.writeText(path);
+    copiedPath.value = path;
+    if (copiedTimer !== null) clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      copiedPath.value = "";
+      copiedTimer = null;
+    }, 1200);
+  } catch (error) {
+    copiedPath.value = "";
+    notifications.showError("Copy to clipboard failed", error, { workspaceId: props.workspaceId });
+  }
+}
+
+onUnmounted(() => {
+  if (copiedTimer !== null) clearTimeout(copiedTimer);
+});
 
 const siblings = computed(() => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
