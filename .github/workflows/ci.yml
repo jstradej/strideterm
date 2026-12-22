@@ -30,7 +30,13 @@ jobs:
       - name: Security audit
         run: npx tsx scripts/audit-gate.mts
       - name: Check package publish age
-        run: npx tsx scripts/check-package-age.mts --allow=follow-redirects@1.16.0,tmp@0.2.6
+        # The checkout is clean and shallow, so compare against the revision this change started from.
+        shell: bash
+        env:
+          PACKAGE_AGE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$PACKAGE_AGE_BASE" || true
+          npx tsx scripts/check-package-age.mts --allow=follow-redirects@1.16.0,tmp@0.2.6
       - name: Verify package signatures
         run: npm audit signatures
         continue-on-error: true

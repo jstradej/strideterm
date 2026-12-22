@@ -8,6 +8,9 @@
  * date. Exits with code 1 if any package was published less than
  * MIN_AGE_DAYS days ago.
  *
+ * With PACKAGE_AGE_BASE set (CI, where the checkout is clean), the comparison is
+ * against the lockfile of that revision instead.
+ *
  * Usage:
  *   node scripts/check-package-age.mjs [--min-age-days=N] [--allow=pkg@version,...]
  *
@@ -46,6 +49,8 @@ try {
   process.exit(0);
 }
 
+const baseRev = process.env.PACKAGE_AGE_BASE || "";
+
 const dirty = ["HEAD --", "--cached --"].some((ref) => {
   try {
     return execSync(`git diff --name-only ${ref} package-lock.json`, { cwd, encoding: "utf8" })
@@ -56,7 +61,7 @@ const dirty = ["HEAD --", "--cached --"].some((ref) => {
   }
 });
 
-if (!dirty) {
+if (!baseRev && !dirty) {
   // Lockfile unchanged — nothing to check
   process.exit(0);
 }
@@ -73,8 +78,22 @@ interface LockFile {
 
 let oldLock: LockFile;
 try {
-  oldLock = JSON.parse(execSync("git show HEAD:package-lock.json", { cwd, encoding: "utf8" })) as LockFile;
+  if (baseRev.startsWith("-")) throw new Error("not a revision");
+  const oldText = baseRev
+    ? execFileSync("git", ["show", `${baseRev}:package-lock.json`], {
+        cwd,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      })
+    : execSync("git show HEAD:package-lock.json", { cwd, encoding: "utf8" });
+  oldLock = JSON.parse(oldText) as LockFile;
 } catch {
+  if (baseRev) {
+    // An unreachable base (new branch, rewritten history) must not fail CI, but has to be visible.
+    const prefix = process.env.GITHUB_ACTIONS ? "::warning::" : "Warning: ";
+    console.log(`${prefix}Cannot read package-lock.json at ${baseRev} — package age check skipped.`);
+    process.exit(0);
+  }
   // No prior lockfile (first install) — skip
   console.log("No prior lockfile in git — skipping age check.");
   process.exit(0);
