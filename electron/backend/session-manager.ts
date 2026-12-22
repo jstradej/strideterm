@@ -15,6 +15,7 @@ import { createSessionId, parseSessionId } from "./default-state.js";
 import type { AppState, WorkspaceState, PanelState } from "../shared/types/state.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { getLogger } from "./logger.js";
+import { usableSshAuth } from "./ssh/ssh-secret-refs.js";
 import { waitForPtyExits } from "./pty-exit-wait.js";
 import { runEffect } from "./effect/runtime.js";
 import { PtySpawnError } from "./effect/errors/session-errors.js";
@@ -511,6 +512,7 @@ async function buildSystemSshArgs(
     nonInteractiveCommand,
   }: BuildSshArgsOpts = {},
 ): Promise<BuildSshArgsResult> {
+  host = { ...host, auth: usableSshAuth(host.auth) };
   const args: string[] = [];
   if (terminalCommand || nonInteractiveCommand) {
     // These invocations own their remote command and need a foreground session.

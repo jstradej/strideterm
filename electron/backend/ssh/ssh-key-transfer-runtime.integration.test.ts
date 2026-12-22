@@ -248,7 +248,7 @@ async function createRuntimeFixture() {
     },
     async flush() {},
   };
-  const secrets = new Map<string, string>([["saved-password", "must-not-be-sent"]]);
+  const secrets = new Map<string, string>([["ssh:password:saved", "must-not-be-sent"]]);
   const credentialStore: CredentialStore = {
     getSecret: (ref) => secrets.get(ref) || "",
     hasSecret: (ref) => secrets.has(ref),
@@ -313,7 +313,7 @@ async function prepareTransfer(fixture: Awaited<ReturnType<typeof createRuntimeF
     host: "127.0.0.1",
     port,
     username: "alice",
-    auth: { methods: ["publickey"], passwordRef: "saved-password" },
+    auth: { methods: ["publickey"], passwordRef: "ssh:password:saved" },
     hostKeyPolicy: "accept-new",
     advanced: { launchVia: "ssh2" },
   });
@@ -376,7 +376,7 @@ describe("managed SSH key transfer runtime over loopback SSH/SFTP", () => {
     expect(server.shellRequests()).toBe(0);
     expect(server.execRequests()).toBe(0);
     expect(fixture.credentialStore.listRefs().sort()).toEqual(referencesBefore);
-    expect(fixture.credentialStore.getSecret("saved-password")).toBe("must-not-be-sent");
+    expect(fixture.credentialStore.getSecret("ssh:password:saved")).toBe("must-not-be-sent");
     expect(fixture.store.getState().ssh.hosts.find((entry) => entry.id === host.id)?.lastConnectedAt).toBeNull();
     expect(fixture.store.getState().workspaces).toEqual(workspacesBefore);
     expect(fixture.runtime.sshTestSessionOwner(start.operationId)).toBe(windowId);
@@ -407,7 +407,7 @@ describe("managed SSH key transfer runtime over loopback SSH/SFTP", () => {
       host: "127.0.0.1",
       port: server.port,
       username: "alice",
-      auth: { methods: ["publickey"], keyRef: "stale-selection", passwordRef: "saved-password" },
+      auth: { methods: ["publickey"], keyRef: "stale-selection", passwordRef: "ssh:password:saved" },
       hostKeyPolicy: "accept-new",
       advanced: { launchVia: "ssh2" },
     };
@@ -428,7 +428,7 @@ describe("managed SSH key transfer runtime over loopback SSH/SFTP", () => {
     expect(server.execRequests()).toBe(0);
     expect(fixture.store.getState().ssh.hosts).toEqual(hostsBefore);
     expect(fixture.credentialStore.listRefs().sort()).toEqual(referencesBefore);
-    expect(fixture.credentialStore.getSecret("saved-password")).toBe("must-not-be-sent");
+    expect(fixture.credentialStore.getSecret("ssh:password:saved")).toBe("must-not-be-sent");
     expect(fixture.store.getState().workspaces).toEqual(workspacesBefore);
     expect(fixture.runtime.sshTestSessionOwner(start.operationId)).toBe(windowId);
     await fixture.runtime.sshKeysTransferStop({ operationId: start.operationId }, windowId);

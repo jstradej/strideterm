@@ -1509,6 +1509,15 @@ describe("SessionManager", () => {
       expect(sshManager.credentialStore.getSecret).not.toHaveBeenCalled();
     });
 
+    test("system-ssh never reads a key ref that is not an SSH key", async () => {
+      const { state, sshManager, host } = keyHostState("system-ssh");
+      host.auth.keyRef = "cred:token";
+      const manager = new SessionManager({ sshManager: sshManager as never });
+      await manager.ensureSession(state, "workspace-a:ssh");
+      expect(spawnCalls[0].args).not.toContain("-i");
+      expect(sshManager.credentialStore.getSecret).not.toHaveBeenCalled();
+    });
+
     test("restartSession forwards the option to the new connect", async () => {
       const { state, sshManager } = keyHostState("ssh2");
       const manager = new SessionManager({ sshManager: sshManager as never });

@@ -63,7 +63,7 @@ function fixture(port: number, options: Partial<Parameters<typeof createSshTmuxS
     hasSecret: () => true,
     setSecret: async () => {},
     deleteSecret: async () => {},
-    listRefs: () => ["test-password"],
+    listRefs: () => ["ssh:password:test"],
     isEncryptionAvailable: () => true,
   };
   const host = {
@@ -72,7 +72,7 @@ function fixture(port: number, options: Partial<Parameters<typeof createSshTmuxS
     port,
     username: "tester",
     hostKeyPolicy: "accept-new",
-    auth: { methods: ["password"], ...(password ? { passwordRef: "test-password" } : {}) },
+    auth: { methods: ["password"], ...(password ? { passwordRef: "ssh:password:test" } : {}) },
   };
   const state = { ssh: { hosts: [host], keys: [], certificates: [], knownHosts: {} as Record<string, unknown> } };
   const store = { getState: () => state, mutate: async (mutate: (_draft: typeof state) => void) => mutate(state) };

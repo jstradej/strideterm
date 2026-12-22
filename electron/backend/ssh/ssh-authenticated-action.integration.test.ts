@@ -45,7 +45,7 @@ async function startServer() {
 }
 
 function createManager() {
-  const secrets = new Map([["account-password", "secret"]]);
+  const secrets = new Map([["ssh:password:account", "secret"]]);
   const credentialStore: CredentialStore = {
     getSecret: (ref) => secrets.get(ref) || "",
     hasSecret: (ref) => secrets.has(ref),
@@ -87,7 +87,7 @@ function connect(
       port,
       username: "tester",
       hostKeyPolicy: "accept-new",
-      auth: { methods: ["password"], passwordRef: "account-password" },
+      auth: { methods: ["password"], passwordRef: "ssh:password:account" },
     },
     cols: 80,
     rows: 24,

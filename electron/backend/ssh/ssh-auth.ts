@@ -1,4 +1,5 @@
 import { resolveAgent } from "./ssh-agent.js";
+import { usableSshAuth } from "./ssh-secret-refs.js";
 import type { AuthenticationType } from "ssh2";
 import type { SshConnectionSettings } from "../../shared/ssh-connection.js";
 import type { CredentialStore } from "../shared/credential-store.js";
@@ -37,6 +38,7 @@ export async function buildAuth(
   credentialStore: CredentialStore,
   settings?: Partial<SshConnectionSettings>,
 ): Promise<AuthConfig> {
+  host = { ...host, auth: usableSshAuth(host.auth) };
   const methods = host.auth?.methods || ["publickey"];
   const methodOrder = methods.filter((method): method is AuthenticationType =>
     ["publickey", "agent", "password", "keyboard-interactive"].includes(method),
