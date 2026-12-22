@@ -215,6 +215,23 @@ describe("logger secret redaction", () => {
   });
 });
 
+describe("redaction cost on long input", () => {
+  test.each([
+    ["a run of letters", "a".repeat(100_000)],
+    ["a run of JWT-like blocks", "eyJaaaaaaaa-".repeat(8_334)],
+  ])("stays fast on %s", (_name, input) => {
+    const started = performance.now();
+    expect(redact(input)).toBe(input);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test("still redacts URL credentials after a long scheme-like run and a JWT with a large payload", () => {
+    const run = "a".repeat(100);
+    expect(redact(`${run}://user:pw@host/x`)).toBe(`${run}://[REDACTED]@host/x`);
+    expect(redact(`jwt eyJhbGciOiJSUzI1NiJ9.${"b".repeat(20_000)}.sig_nature`)).toBe("jwt [REDACTED]");
+  });
+});
+
 describe("OAuth value redaction", () => {
   test("OAuth callback query values are redacted but the path survives", () => {
     const out = redact(

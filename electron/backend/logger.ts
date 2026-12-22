@@ -82,7 +82,8 @@ const TOKEN_PATTERNS: Array<[RegExp, string]> = [
   [/(\bbearer\s+)[A-Za-z0-9._\-+/=]{16,}/gi, `$1${REDACTED}`],
   // Embedded URL credentials, including username-only auth. Git command errors and audit rows can
   // contain the remote URL verbatim.
-  [/([a-z][a-z\d+.-]*:\/\/)[^/\s?#"<>]+@/gi, `$1${REDACTED}@`],
+  // The scheme is bounded: an unbounded one is retried from every letter of a long run (quadratic).
+  [/([a-z][a-z\d+.-]{0,31}:\/\/)[^/\s?#"<>]+@/gi, `$1${REDACTED}@`],
   // Azure PAT / generic ?token=... or &pat=... query strings.
   //
   // `auth` and `key` are here because of the mobile Firebase REST client: the RTDB REST API takes
@@ -128,7 +129,8 @@ const TOKEN_PATTERNS: Array<[RegExp, string]> = [
   // like `TypeError: fetch failed (https://…?auth=eyJhbGciOi…)` has no field name at all. Firebase
   // ID tokens and App Check tokens are JWTs, so matching the shape catches them in a message body,
   // a query string, a header dump or a nested payload, no matter how they got there.
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g, REDACTED],
+  // The header segment is bounded for the same quadratic reason; headers are far shorter than this.
+  [/\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g, REDACTED],
 ];
 
 /**

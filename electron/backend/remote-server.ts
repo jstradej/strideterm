@@ -2041,6 +2041,9 @@ function approvalAuditLogFilters(url: URL, profileId: string): Record<string, un
   };
 }
 
+/** An unauthenticated caller chooses the path, so what reaches the logs is cut. */
+const loggedPath = (path: string) => (path.length > 200 ? `${path.slice(0, 200)}…[truncated]` : path);
+
 type ApiRouteHandler = (
   runtime: Runtime,
   body: Record<string, unknown>,
@@ -3418,7 +3421,7 @@ export async function startRemoteServer({
     const now = Date.now();
     const { address, scope } = authOrigin(request);
     const entryKey = address;
-    audit.warn("auth failed", { kind, addr: address, ...(path ? { path } : {}) });
+    audit.warn("auth failed", { kind, addr: address, ...(path ? { path: loggedPath(path) } : {}) });
     const liveSessionId = liveCookieSessionId(request.headers);
     if (liveSessionId) {
       let sessionEntry = sessionAuthFailures.get(liveSessionId);
@@ -5354,7 +5357,7 @@ export async function startRemoteServer({
         // successfully and then got 401 on every call took a packet-level guess without them.
         audit.warn("api request rejected", {
           method: request.method,
-          path: url.pathname,
+          path: loggedPath(url.pathname),
           statusCode,
           remoteAddress: request.socket?.remoteAddress,
           hasCookie: Boolean(rejectedCookie),
@@ -7118,7 +7121,7 @@ export async function startRemoteServer({
       const temporarilyPaused = url.pathname === "/ws" && isTemporarilyPausedSession(rejectedCookie);
       const blocked = url.pathname === "/ws" && !temporarilyPaused ? failedAuthentication(request, "ws") : false;
       log.warn("WebSocket upgrade rejected: unauthorized", {
-        path: url.pathname,
+        path: loggedPath(url.pathname),
         remoteAddress: request.socket?.remoteAddress,
         ...(temporarilyPaused ? { reason: "temporarily-paused" } : {}),
       });

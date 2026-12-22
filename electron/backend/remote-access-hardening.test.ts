@@ -284,6 +284,32 @@ describe("remote browser session hardening", () => {
     }
   });
 
+  test("a long unauthenticated path is cut before it is logged", async () => {
+    const port = await getFreePort();
+    const auditRows: { message: string; meta?: unknown }[] = [];
+    vi.spyOn(logger, "createAuditLogger").mockImplementation(() => ({
+      info: (message, meta) => auditRows.push({ message, meta }),
+      warn: (message, meta) => auditRows.push({ message, meta }),
+      close: () => undefined,
+    }));
+    const server = await startRemoteServer({
+      runtime: makeRuntime(port, () => undefined) as unknown as Parameters<typeof startRemoteServer>[0]["runtime"],
+      staticRoot: process.cwd(),
+    });
+    try {
+      const long = `/api/${"a".repeat(2000)}`;
+      expect((await fetch(`http://127.0.0.1:${port}${long}`)).status).toBe(401);
+      const paths = auditRows
+        .filter((row) => row.message === "auth failed" || row.message === "api request rejected")
+        .map((row) => (row.meta as { path: string }).path);
+      const cut = `${long.slice(0, 200)}…[truncated]`;
+      expect(paths).toEqual([cut, cut]);
+    } finally {
+      await server.close();
+      vi.restoreAllMocks();
+    }
+  });
+
   test("an unrecognized cookie cannot authenticate the API and is counted toward the address limit", async () => {
     const port = await getFreePort();
     const runtime = makeRuntime(port, () => undefined);
