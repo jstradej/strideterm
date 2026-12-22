@@ -60,6 +60,16 @@
             Open
           </button>
           <button
+            v-if="canOpenTerminal && entry.path && !entry.bare && !entry.prunable"
+            type="button"
+            class="button button--ghost button--small"
+            :disabled="openingTerminal"
+            :title="`Open a new terminal tab in this workspace at ${entry.path}`"
+            @click="onOpenTerminal(entry.path)"
+          >
+            Open terminal
+          </button>
+          <button
             v-if="entry.isCurrent"
             type="button"
             class="button button--ghost button--small"
@@ -104,6 +114,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from "vue";
+import { isProviderInboxKind } from "../../../../electron/shared/review-providers.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useGitUiStore } from "../../../stores/git-ui.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
@@ -125,6 +136,12 @@ const props = withDefaults(
 const appStore = useAppStore();
 const gitUiStore = useGitUiStore();
 const notifications = useNotificationStore();
+const openingTerminal = ref(false);
+const canOpenTerminal = computed(() => {
+  const active = appStore.activeWorkspace;
+  return active && active.id === props.workspaceId && active.kind !== "docker" && !isProviderInboxKind(active.kind);
+});
+
 const copiedPath = ref("");
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -186,6 +203,18 @@ function onPushWorktree(entry: any) {
   const wsId = getWorkspaceId(entry);
   if (wsId) {
     gitUiStore.gitPush(wsId);
+  }
+}
+
+async function onOpenTerminal(path: string) {
+  if (!canOpenTerminal.value || openingTerminal.value) return;
+  openingTerminal.value = true;
+  try {
+    await appStore.quickAddTab(path);
+  } catch (error) {
+    notifications.showError("Could not open a terminal for this worktree", error, { workspaceId: props.workspaceId });
+  } finally {
+    openingTerminal.value = false;
   }
 }
 

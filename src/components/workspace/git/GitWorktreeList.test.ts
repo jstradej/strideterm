@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { setActivePinia, createPinia } from "pinia";
+import type { StatePayload } from "../../../../electron/shared/types/state.js";
+import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
 import GitWorktreeList from "./GitWorktreeList.vue";
 
@@ -30,6 +32,58 @@ function mountList(props: Record<string, unknown> = {}) {
     },
   });
 }
+
+describe("GitWorktreeList terminals", () => {
+  const path = "/work/feature & test/změna";
+
+  async function mountActiveList(workspaceId = "ws-1") {
+    const wrapper = mountList({
+      workspaceId,
+      snapshot: makeSnapshot([
+        { path: "/work/main", branch: "main", isCurrent: true },
+        { path, branch: "feature" },
+        { path: "/work/gone", prunable: true },
+        { path: "/work/bare", bare: true },
+      ]),
+    });
+    const app = useAppStore();
+    const workspace = { id: "ws-1", kind: "terminal", cwd: "/work/main", panels: [] };
+    app.payload = {
+      appState: { workspaces: [workspace], activeWorkspaceId: workspace.id },
+      workspace: { workspace, sessions: [] },
+    } as unknown as StatePayload;
+    await flushPromises();
+    const actions = () => wrapper.findAll("button").filter((button) => button.text() === "Open terminal");
+    return { wrapper, app, actions };
+  }
+
+  test("opens the clicked checkout in the active workspace without a linked workspace", async () => {
+    const { wrapper, app, actions } = await mountActiveList();
+    const open = vi.spyOn(app, "quickAddTab").mockResolvedValue(undefined);
+    expect(actions()).toHaveLength(2);
+    await actions()[1].trigger("click");
+    expect(open).toHaveBeenCalledExactlyOnceWith(path);
+    wrapper.unmount();
+  });
+
+  test("does not offer to launch a shell on a different workspace", async () => {
+    const { wrapper, actions } = await mountActiveList("ws-other");
+    expect(actions()).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  test("reports a failed terminal launch and allows retry", async () => {
+    const { wrapper, app, actions } = await mountActiveList();
+    const error = new Error("Save failed");
+    vi.spyOn(app, "quickAddTab").mockRejectedValue(error);
+    const report = vi.spyOn(useNotificationStore(), "showError");
+    await actions()[0].trigger("click");
+    await flushPromises();
+    expect(report).toHaveBeenCalledWith(expect.any(String), error, { workspaceId: "ws-1" });
+    expect(actions()[0].attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+});
 
 describe("GitWorktreeList ordering", () => {
   test("active worktree appears first, then by lastActivity desc", () => {
