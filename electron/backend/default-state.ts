@@ -905,6 +905,7 @@ export function createDefaultState(): AppState & { activeProjectId: string; proj
       logLevel: APP_CONFIG.logging.level as "error" | "warn" | "info" | "debug" | "trace",
       notifications: {
         programStatus: true,
+        agentTopic: true,
         promptQuietMs: APP_CONFIG.notifications.promptQuietMs,
         notifyOnActivity: false,
         agentQuietMs: APP_CONFIG.notifications.agentQuietMs,
@@ -1895,6 +1896,10 @@ export function normalizeState(
         typeof rawNotifications.programStatus === "boolean"
           ? rawNotifications.programStatus
           : defaults.settings.notifications.programStatus,
+      agentTopic:
+        typeof rawNotifications.agentTopic === "boolean"
+          ? rawNotifications.agentTopic
+          : defaults.settings.notifications.agentTopic,
       notifyOnActivity: rawNotifications.notifyOnActivity === true,
       promptQuietMs:
         Number(rawNotifications.promptQuietMs) > 0

@@ -41,7 +41,10 @@
         })
       "
     >
-      <span>{{ tab.title }}</span>
+      <span
+        >{{ tab.titleParts?.primary ?? tab.title
+        }}<span v-if="tab.titleParts" class="tab__title-suffix"> ({{ tab.titleParts.suffix }})</span></span
+      >
       <small class="tab__status">
         <span v-if="tab.tmuxLabel" class="tab__tmux" :title="tab.tmuxLabel" :aria-label="tab.tmuxLabel">tmux</span>
         <TabIsolationBadge :isolation="tab.isolation" />
@@ -110,7 +113,8 @@
           @click="activateTabFromCompactPicker(tab.id)"
         >
           <span class="tab-strip-compact-picker__item-title">
-            {{ tab.title }}
+            {{ tab.titleParts?.primary ?? tab.title
+            }}<span v-if="tab.titleParts" class="tab__title-suffix"> ({{ tab.titleParts.suffix }})</span>
             <small v-if="tab.tmuxLabel" :title="tab.tmuxLabel" :aria-label="tab.tmuxLabel">tmux</small>
           </span>
           <small
@@ -150,6 +154,7 @@ import { useGitUiStore } from "../../stores/git-ui.js";
 import { useTabDragDrop } from "../../composables/useDragDrop.js";
 import { isFreshAlert, isGitViewId, tabAttentionTitle } from "../../app/helpers.js";
 import { hostedPanelIds, tabSessionId, type TabIsolation } from "../../app/selectors.js";
+import { joinTabTitle, type TabTitleParts } from "../../../electron/shared/agent-topic.js";
 import TabIsolationBadge from "./TabIsolationBadge.vue";
 import TabNoteMarker from "./TabNoteMarker.vue";
 import type { PanelLaunch } from "../../../electron/shared/types/state.js";
@@ -185,6 +190,7 @@ type AnyApi = any;
 interface TabStripTabModel {
   id: string;
   title: string;
+  titleParts?: TabTitleParts;
   status: string;
   sessionId?: string;
   tone?: string;
@@ -288,11 +294,14 @@ const compactTabModels = computed(() => {
       const automationDashboard = p.command === "__automation-dashboard__";
       const viewId = automationDashboard ? `automation-dashboard:${p.id}` : `${wsId}:${p.id}`;
       const tmuxLabel = describeTmuxLaunch(p.launch);
+      const titleParts = (store.payload as AnyApi)?.attention?.sessions?.[viewId]?.tabTitle as
+        TabTitleParts | undefined;
       return {
         id: viewId,
         sessionId: automationDashboard ? undefined : viewId,
         type: automationDashboard ? "automation-dashboard" : "terminal",
-        title: p.title || p.id,
+        title: titleParts ? joinTabTitle(titleParts) : p.title || p.id,
+        ...(titleParts && { titleParts }),
         status: "",
         tone: "idle",
         loading: false,
@@ -312,7 +321,9 @@ const compactTabModels = computed(() => {
         companionRoleLabel: "",
         notes: (p.notes as string) || "",
         tmuxLabel,
-        titleTooltip: tmuxLabel || p.title || p.id,
+        titleTooltip: titleParts
+          ? `${joinTabTitle(titleParts)}${tmuxLabel ? `\n${tmuxLabel}` : ""}`
+          : tmuxLabel || p.title || p.id,
       };
     });
 
@@ -438,11 +449,20 @@ const tabModels = computed<TabStripTabModel[]>(() => {
     const panel = (store.getPanelByViewId(tab.id) as { panel?: { notes?: string; launch?: PanelLaunch } } | undefined)
       ?.panel;
     const tmuxLabel = describeTmuxLaunch(panel?.launch);
+    const hint =
+      taskTooltip ||
+      attentionTooltip ||
+      tmuxLabel ||
+      tab.tooltip ||
+      (tab.persistent || (tab.type === "jira" && workspace?.kind === "jira" && jiraViewId !== "issues")
+        ? "Double click to edit. Drag to reorder."
+        : `${tab.title}${tab.status ? `\n${tab.status}` : ""}`);
     return {
       id: tab.id,
       sessionId,
       type: tab.type,
       title: tab.title,
+      titleParts: tab.titleParts,
       status: suppressStatus ? "" : tab.status,
       tone: suppressStatus ? "idle" : tab.tone,
       loading: !!tab.loading,
@@ -472,14 +492,8 @@ const tabModels = computed<TabStripTabModel[]>(() => {
       // without opening each one.
       notes: panel?.notes || "",
       tmuxLabel,
-      titleTooltip:
-        taskTooltip ||
-        attentionTooltip ||
-        tmuxLabel ||
-        tab.tooltip ||
-        (tab.persistent || (tab.type === "jira" && workspace?.kind === "jira" && jiraViewId !== "issues")
-          ? "Double click to edit. Drag to reorder."
-          : `${tab.title}${tab.status ? `\n${tab.status}` : ""}`),
+      // The strip cuts a long name, so the full one leads the tooltip.
+      titleTooltip: tab.titleParts && tab.persistent ? `${tab.title}\n${hint}` : hint,
     };
   });
 });

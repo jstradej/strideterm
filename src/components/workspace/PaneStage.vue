@@ -445,7 +445,11 @@ function onPaneAction(
       store.editTabWithDialog(action.viewId);
       break;
     case "export-terminal-transcript":
-      termStore.exportTerminalTranscript(action.sessionId, { title: tab.title });
+      // The stored name, not the displayed one: the agent's topic has no place in a file name.
+      termStore.exportTerminalTranscript(action.sessionId, {
+        title:
+          (store.getPanelByViewId(tab.id) as { panel?: { title?: string } } | undefined)?.panel?.title || tab.title,
+      });
       break;
     case "find-in-terminal":
       termStore.requestSearch(action.sessionId);

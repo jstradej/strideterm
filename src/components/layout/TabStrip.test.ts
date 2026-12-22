@@ -56,6 +56,22 @@ function makePayload(sessions: SessionInput[]): StatePayload {
 }
 
 describe("TabStrip", () => {
+  test("mutes the agent topic suffix and leads the tooltip with the full title", async () => {
+    const store = useAppStore();
+    const payload = makePayload([{ id: "ws1:a", panelId: "a", title: "Backend", status: "running" }]);
+    payload.attention = {
+      sessions: { "ws1:a": { tabTitle: { primary: "Backend", suffix: "Oprava loginu" } } },
+    } as unknown as StatePayload["attention"];
+    store.payload = payload;
+    const wrapper = mount(TabStrip);
+    await flushPromises();
+    const tab = wrapper.get('[data-view-id="ws1:a"]');
+    expect(tab.get("span").text()).toBe("Backend (Oprava loginu)");
+    expect(tab.get(".tab__title-suffix").text()).toBe("(Oprava loginu)");
+    expect(tab.attributes("title")).toBe("Backend (Oprava loginu)\nDouble click to edit. Drag to reorder.");
+    wrapper.unmount();
+  });
+
   test("hovering a dragged Files path switches to the destination terminal without submitting", async () => {
     vi.useFakeTimers();
     const store = useAppStore();

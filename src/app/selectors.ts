@@ -28,6 +28,7 @@ import {
   type ReviewProviderId,
   type ReviewWorkspaceKind,
 } from "../../electron/shared/review-providers.js";
+import { joinTabTitle, type TabTitleParts } from "../../electron/shared/agent-topic.js";
 
 // ---------------------------------------------------------------------------
 // Local structural types used by selectors
@@ -74,6 +75,8 @@ export interface WorkspaceTab {
   id: string;
   type: string;
   title: string;
+  /** Set when `title` carries the agent's topic: the two halves, drawn apart. Never save `title` back. */
+  titleParts?: TabTitleParts;
   status: string;
   tone: string;
   /** Terminal tab only: the PTY exists (as opposed to a tab nobody started). */
@@ -667,7 +670,8 @@ export function getWorkspaceTabs({
         return {
           id: session.sessionId,
           type: headlessJudge?.type || "terminal",
-          title: session.title,
+          title: signal?.tabTitle ? joinTabTitle(signal.tabTitle) : session.title,
+          ...(signal?.tabTitle && { titleParts: signal.tabTitle }),
           status: headlessJudge?.status ?? disp.status,
           tone: headlessJudge?.tone ?? disp.tone,
           processRunning: session.status === "running",
@@ -947,6 +951,7 @@ export interface RunningAgentSessionLike {
   agentLike?: boolean;
   hasUserInput?: boolean;
   activityStartedAt?: number;
+  tabTitle?: TabTitleParts;
 }
 
 /** Live task record as published in `payload.taskRunner`. */
@@ -1177,7 +1182,7 @@ export function collectRunningAgents({
       hostWorkspaceId: workspaceId,
       viewId: sessionId,
       ...hostFields(workspaceId),
-      label: panelTitle(workspaceId, panelId) || panelId || "Agent",
+      label: session.tabTitle ? joinTabTitle(session.tabTitle) : panelTitle(workspaceId, panelId) || panelId || "Agent",
       state: "running",
       startedAtMs: Number(session.activityStartedAt || 0) || 0,
       pausedAtMs: 0,

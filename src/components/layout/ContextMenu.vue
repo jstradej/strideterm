@@ -729,7 +729,9 @@ function onDisconnectSsh() {
 
 function onSaveTranscript() {
   const id = viewId.value;
-  const title = currentTab.value?.title || "";
+  // The stored name, not the displayed one: the agent's topic has no place in a file name.
+  const stored = (store.getPanelByViewId(id) as { panel?: { title?: string } } | undefined)?.panel?.title;
+  const title = stored || currentTab.value?.title || "";
   store.hideContextMenu();
   termStore.exportTerminalTranscript(id, { title });
 }

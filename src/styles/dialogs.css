@@ -428,6 +428,10 @@ button.workspace-chip--alert:hover {
   min-height: 16px;
 }
 
+.tab__title-suffix {
+  color: var(--muted);
+}
+
 .tab__status-text {
   min-width: 0;
   overflow: hidden;

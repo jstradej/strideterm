@@ -327,6 +327,8 @@ import { getProvider } from "./providers/provider-registry.js";
 import { swapTaskAgent } from "./task-agent-swap.js";
 import { classifyHookEvent } from "./notifications/classifier.js";
 import { ProgramStatusStream } from "./notifications/terminal-program-status.js";
+import { TerminalTitleStream } from "./notifications/terminal-title.js";
+import { parseAgentTopic } from "../shared/agent-topic.js";
 import { CodexTerminalNotifications, isCodexApproval } from "./notifications/codex-terminal-notifications.js";
 import { decideAutoApprove, summarizePermissionRequestParts } from "./notifications/auto-approve.js";
 import type { RemoteClientRegistry } from "./remote-client-registry.js";
@@ -5036,12 +5038,14 @@ export async function createRuntime({
       summary: record.summary,
     });
 
+    // The audit row above is persisted and keeps the stored name.
+    const displayedPanelTitle = displayTabTitle(sessionId, panelTitle);
     const approvalEvent: ApprovalRecorded = {
       requestId,
       workspaceId: descriptor?.workspaceId || "",
       viewId: sessionId,
       workspaceName,
-      panelTitle,
+      panelTitle: displayedPanelTitle,
       profileId,
       toolName: record.toolName,
       summary: record.summary,
@@ -5056,7 +5060,7 @@ export async function createRuntime({
         workspaceId: descriptor?.workspaceId || "",
         panelId: descriptor?.panelId || "",
         workspaceName,
-        panelTitle,
+        panelTitle: displayedPanelTitle,
         kind: "auto_approved",
         urgency: "normal",
         title: "Approval sent",
@@ -5666,6 +5670,7 @@ export async function createRuntime({
     projectAlerts,
     sessionSignals,
     getAttentionSnapshot,
+    displayTabTitle,
     cancelPromptTimer,
     resetSessionSignal,
     deleteSessionSignal,
@@ -5753,9 +5758,10 @@ export async function createRuntime({
       const taskId = workspace?.kind === "task" ? workspace.task?.taskId : undefined;
       const durationMs = signal?.activityStartedAt ? Math.max(0, Date.now() - signal.activityStartedAt) : undefined;
       const workspaceName = formatWorkspaceDisplayName(workspace) || "";
+      const tab = panel?.title ? displayTabTitle(opts.sessionId, panel.title) : undefined;
       const title = mobileNotificationTitle({
         workspaceName,
-        tab: panel?.title || undefined,
+        tab,
         profileLabel: resolveProfileDisplayName(profileId),
       });
       telegramManager
@@ -5764,10 +5770,10 @@ export async function createRuntime({
           workspaceId: opts.projectId || "",
           panelId: opts.panelId || "",
           workspaceName: formatWorkspaceDisplayName(workspace) || undefined,
-          panelTitle: panel?.title || opts.panelId || "",
+          panelTitle: tab || opts.panelId || "",
           kind: opts.kind || "info",
           urgency: opts.urgency || "normal",
-          title: opts.title || "",
+          title: displayTabTitle(opts.sessionId, opts.title || ""),
           detail: opts.detail || "",
           message: opts.message || "",
           workspaceProfileId: profileId,
@@ -5803,7 +5809,7 @@ export async function createRuntime({
           prompt: content.prompt,
           workspaceName,
           taskId,
-          tab: panel?.title || undefined,
+          tab,
           activity: activity || undefined,
           exitCode: typeof opts.exitCode === "number" ? opts.exitCode : undefined,
           durationMs,
@@ -7715,7 +7721,36 @@ export async function createRuntime({
 
   const codexTerminalNotifications = new Map<string, CodexTerminalNotifications>();
 
+  const terminalTitles = new Map<string, TerminalTitleStream>();
+
   type LiveSignal = ReturnType<typeof createSessionSignal>;
+
+  function clearAgentTopic(signal: LiveSignal): void {
+    if (signal.agentTopic) {
+      signal.agentTopic = undefined;
+      broadcastState();
+    }
+  }
+
+  // Parsed whatever the setting says; runtime-attention gates the output.
+  function readAgentTopic(sessionId: string, project: WorkspaceState, panel: PanelState, chunk: string): void {
+    let stream = terminalTitles.get(sessionId);
+    if (!stream) {
+      stream = new TerminalTitleStream();
+      terminalTitles.set(sessionId, stream);
+    }
+    const title = stream.feed(chunk);
+    if (title === undefined) return;
+    const previous = sessionSignals.get(sessionId)?.agentTopic;
+    const topic =
+      parseAgentTopic(title, { previous, codexPanel: parseAgentCommand(panel.command)?.provider === "codex" }) ??
+      undefined;
+    const signal = topic ? getSessionSignal(sessionId, project, panel) : sessionSignals.get(sessionId);
+    if (!signal) return;
+    signal.agentTopic = topic;
+    // Spinner frames repeat the same topic many times a second.
+    if (topic?.agent !== previous?.agent || topic?.text !== previous?.text) broadcastState();
+  }
 
   function clearProgramStatus(signal: LiveSignal): void {
     signal.programStatusStream?.forget();
@@ -7761,8 +7796,10 @@ export async function createRuntime({
     taskRunner.cancelPendingInput(sessionId);
     geminiUsage.clearGeminiUsageObservation(sessionId);
     codexTerminalNotifications.delete(sessionId);
+    terminalTitles.delete(sessionId);
     const signal = sessionSignals.get(sessionId);
     if (signal) {
+      clearAgentTopic(signal);
       clearProgramStatus(signal);
       signal.programStatusStream?.dispose();
       signal.programStatusStream = undefined;
@@ -7792,6 +7829,7 @@ export async function createRuntime({
     retireSession(sessionId);
     geminiUsage.clearGeminiUsageObservation(sessionId);
     codexTerminalNotifications.delete(sessionId);
+    terminalTitles.delete(sessionId);
     destroyTerminalReplay(sessionId);
     // A removed panel's attention alert has nothing left to point at. Workspace
     // deletion clears alerts wholesale via cleanupWorkspaceRuntimeState, but a
@@ -7835,6 +7873,8 @@ export async function createRuntime({
       if (frames) frames.latest = payload.seq;
       else replyFrames.set(emittingSession, { first: payload.seq, latest: payload.seq, owners: new Map() });
     }
+    // Before the status parser, which may consume the whole chunk and return early.
+    if (descriptor && project && panel) readAgentTopic(payload.sessionId, project, panel, original);
     let rawText = original;
     if (
       descriptor &&
@@ -7984,7 +8024,10 @@ export async function createRuntime({
         // owns the terminal again. AGENT_OUTPUT_RE re-promotes on the next
         // agent launch, and getSessionSignal re-promotes panels whose command
         // itself is an agent.
-        if (shellPrompt) clearProgramStatus(signal);
+        if (shellPrompt) {
+          clearProgramStatus(signal);
+          clearAgentTopic(signal);
+        }
         if (signal.agentLike && shellPrompt) {
           log.debug("agent session demoted to shell (shell prompt after OSC 133;D)", {
             sessionId: payload.sessionId,
@@ -19297,6 +19340,7 @@ export async function createRuntime({
       sessionSignals.clear();
       disposeDeferredSpawns();
       codexTerminalNotifications.clear();
+      terminalTitles.clear();
       dockerLogManager.closeAll();
       dockerShellManager.closeAll();
       if (dockerPoll) {

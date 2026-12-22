@@ -26,6 +26,7 @@ export interface SettingsObj {
   isolateNewWorkspaces?: boolean;
   notifications?: {
     programStatus?: boolean;
+    agentTopic?: boolean;
     notifyOnActivity?: boolean;
     promptQuietMs?: number;
     agentQuietMs?: number;
@@ -83,6 +84,7 @@ export function createSettingsForm(settings: SettingsObj, mobileSession: boolean
     isolateNewWorkspaces: settings.isolateNewWorkspaces === true,
     notifications: {
       programStatus: settings.notifications?.programStatus ?? true,
+      agentTopic: settings.notifications?.agentTopic ?? true,
       notifyOnActivity: settings.notifications?.notifyOnActivity === true,
       promptQuietMs: settings.notifications?.promptQuietMs ?? 2500,
       agentQuietMs: settings.notifications?.agentQuietMs ?? 45000,

@@ -89,6 +89,16 @@ describe("SettingsDialog — notifications.agentsOnly", () => {
     wrapper.unmount();
   });
 
+  test.each([undefined, true, false])("the agent topic setting defaults on and persists %s", async (initial) => {
+    const wrapper = await mountNotificationSettings({ notifications: { agentTopic: initial } });
+    const checkbox = wrapper.get<HTMLInputElement>('input[aria-describedby="agent-topic-help"]');
+    expect(checkbox.element.checked).toBe(initial !== false);
+    await checkbox.setValue(initial === false);
+    await waitForSave();
+    expect(lastSavedNotifications().agentTopic).toBe(initial === false);
+    wrapper.unmount();
+  });
+
   test("invalid timers name the field without offering a pointless retry and cooldown accepts zero", async () => {
     const wrapper = await mountNotificationSettings({});
     const fields = wrapper.findAll('input[type="number"]');

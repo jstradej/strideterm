@@ -26,6 +26,8 @@ export type { Alert };
 export interface NotificationSettings {
   /** Show the active program detected from OSC 7501 in terminal visual state. */
   programStatus: boolean;
+  /** Show the topic an agent announces in its window title in tab names and notifications. */
+  agentTopic: boolean;
   /** Show desktop/browser interruptions for passive background events as well as requests. */
   notifyOnActivity?: boolean;
   promptQuietMs: number;
@@ -1025,6 +1027,8 @@ export interface AttentionState {
       alertKind: string | null;
       alertedAt: string | null;
       programStatus?: TerminalProgramStatus;
+      /** The tab's name with the agent's topic; absent when the stored name applies. Runtime-only. */
+      tabTitle?: import("../agent-topic.js").TabTitleParts;
       activity?: "idle" | "running" | "done" | string;
       /**
        * Epoch ms when the current "running" stretch began; 0 (or absent) when

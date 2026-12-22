@@ -8,6 +8,7 @@ import {
   REVIEW_PROVIDERS,
   reviewProviderInfo,
 } from "../../electron/shared/review-providers.js";
+import { joinTabTitle, type TabTitleParts } from "../../electron/shared/agent-topic.js";
 
 // ---------------------------------------------------------------------------
 // Local structural types
@@ -48,6 +49,7 @@ interface SessionActivityLike {
   hasUserInput?: boolean;
   lastCommandFinishedAt?: number;
   lastExitCode?: number | null;
+  tabTitle?: TabTitleParts;
 }
 
 interface WorkspaceAgentActivity {
@@ -144,8 +146,9 @@ export function buildWorkspaceCards({
     if (!session?.workspaceId || !session.agentLike || !session.hasUserInput) continue;
     if (session.activity !== "running" && session.activity !== "done") continue;
     const workspace = byId.get(session.workspaceId);
-    const panelTitle =
-      workspace?.panels?.find((panel) => panel.id === session.panelId)?.title || session.panelId || "Agent";
+    const panelTitle = session.tabTitle
+      ? joinTabTitle(session.tabTitle)
+      : workspace?.panels?.find((panel) => panel.id === session.panelId)?.title || session.panelId || "Agent";
     const current = agentActivityByWorkspace.get(session.workspaceId);
     if (session.activity === "running") {
       agentActivityByWorkspace.set(session.workspaceId, {

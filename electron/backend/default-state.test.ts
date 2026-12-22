@@ -10,6 +10,14 @@ import {
 import { resolveRemoteBindHost } from "../../config/app-config.js";
 
 describe("default state", () => {
+  test("the agent topic setting defaults on and preserves an explicit opt-out", () => {
+    expect(createDefaultState().settings.notifications.agentTopic).toBe(true);
+    expect(normalizeState({ settings: { notifications: {} } }).settings.notifications.agentTopic).toBe(true);
+    const optedOut = normalizeState({ settings: { notifications: { agentTopic: false } } });
+    expect(optedOut.settings.notifications.agentTopic).toBe(false);
+    expect(normalizeState(normalizeState(optedOut)).settings.notifications.agentTopic).toBe(false);
+  });
+
   test("OSC 7501 program status defaults on and preserves an explicit opt-out", () => {
     expect(createDefaultState().settings.notifications.programStatus).toBe(true);
     expect(normalizeState({ settings: { notifications: {} } }).settings.notifications.programStatus).toBe(true);

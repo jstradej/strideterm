@@ -2,6 +2,7 @@ import type { AttentionState, AppState, WorkspaceState, PanelState } from "../sh
 import type { Logger } from "./logger.js";
 import { isInputBlockingKind, isPassiveTerminalWait } from "../shared/attention-kinds.js";
 import { isProviderInboxKind } from "../shared/review-providers.js";
+import { agentTabTitle, joinTabTitle, type TabTitleParts } from "../shared/agent-topic.js";
 
 // Type returned by createSessionSignal in runtime-utils.ts
 type SessionSignal = ReturnType<typeof import("./runtime-utils.js").createSessionSignal>;
@@ -143,6 +144,32 @@ export function createRuntimeAttentionManager({
     return `${alertIdPrefix}-${alertIdCounter}`;
   }
 
+  // Gated here, on output, so that toggling the setting takes effect at once.
+  function tabTitleParts(sessionId: string): TabTitleParts | null {
+    const topic = sessionSignals.get(sessionId)?.agentTopic;
+    if (!topic) return null;
+    const state = getState();
+    if (state.settings?.notifications?.agentTopic === false) return null;
+    const descriptor = parseSessionId(sessionId);
+    const workspace = state.workspaces.find((item) => item.id === descriptor?.workspaceId);
+    const panel = workspace?.panels.find((item) => item.id === descriptor?.panelId);
+    if (!panel?.title) return null;
+    // The task runner's own tabs are named by their role.
+    if (panel.id === workspace?.task?.workerPanelId || panel.id === workspace?.task?.judgePanelId) return null;
+    return agentTabTitle(panel.title, topic, state.tabTemplates || []);
+  }
+
+  /** `title` with the topic, only when it is the tab's own name: an alert with its own headline stays as it is. */
+  function displayTabTitle(sessionId: string | null | undefined, title: string): string {
+    if (!sessionId) return title;
+    const parts = tabTitleParts(sessionId);
+    if (!parts) return title;
+    const descriptor = parseSessionId(sessionId);
+    const workspace = getState().workspaces.find((item) => item.id === descriptor?.workspaceId);
+    const panel = workspace?.panels.find((item) => item.id === descriptor?.panelId);
+    return panel?.title === title ? joinTabTitle(parts) : title;
+  }
+
   function getAttentionSnapshot() {
     const sessionsSnapshot: AttentionState["sessions"] = {};
     for (const [sessionId, signal] of sessionSignals) {
@@ -156,6 +183,7 @@ export function createRuntimeAttentionManager({
         signal.lastCommandFinishedAt || 0,
         signal.lastUserInteractionAt || 0,
       );
+      const parts = tabTitleParts(sessionId);
       sessionsSnapshot[sessionId] = {
         sessionId,
         workspaceId: descriptor.workspaceId,
@@ -164,6 +192,7 @@ export function createRuntimeAttentionManager({
         alertKind: panelAlert?.kind ?? null,
         alertedAt: panelAlert?.at ?? null,
         ...(signal.programStatus && { programStatus: signal.programStatus }),
+        ...(parts && { tabTitle: parts }),
         activity: signal.activity || "idle",
         // Epoch ms, 0 when not running — same numeric shape as
         // lastCommandFinishedAt below. Runtime-only, never persisted.
@@ -255,7 +284,8 @@ export function createRuntimeAttentionManager({
         projectId,
         panelId,
         sessionId,
-        title,
+        // The logs below keep the raw title: the topic is conversation content.
+        title: displayTabTitle(sessionId, title),
         exitCode,
         kind,
         tier,
@@ -712,6 +742,8 @@ export function createRuntimeAttentionManager({
     projectAlerts,
     sessionSignals,
     getAttentionSnapshot,
+    tabTitleParts,
+    displayTabTitle,
     cancelPromptTimer,
     resetSessionSignal,
     deleteSessionSignal,

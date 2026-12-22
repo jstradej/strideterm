@@ -843,6 +843,8 @@ describe("remote transport endpoint routing", () => {
         appState: {
           workspaces: [{ id: "ws1", name: "Project renamed", panels: [{ id: "panel-b", title: "Shell" }] }],
         },
+        // The native app names the tab as the strip does, agent topic included.
+        attention: { sessions: { "ws1:panel-b": { tabTitle: { primary: "Shell", suffix: "Fix login" } } } },
       },
     ];
     globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => payloads.shift() }) as Response);
@@ -869,7 +871,7 @@ describe("remote transport endpoint routing", () => {
       workspaceId: "ws1",
       workspaceName: "Project renamed",
       panelId: "panel-b",
-      panelName: "Shell",
+      panelName: "Shell (Fix login)",
     });
   });
 

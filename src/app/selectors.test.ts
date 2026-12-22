@@ -1497,6 +1497,40 @@ describe("OSC program status tab display", () => {
   });
 });
 
+describe("agent topic in tab and agent names", () => {
+  const workspace = {
+    id: "ws",
+    name: "Workspace",
+    panels: [{ id: "p", title: "Backend", command: "claude" }],
+  } as unknown as WorkspaceState;
+  const tabTitle = { primary: "Backend", suffix: "Oprava loginu" };
+  const tab = (signal: Record<string, unknown>) =>
+    getWorkspaceTabs({
+      workspace: {
+        workspace,
+        sessions: [{ sessionId: "ws:p", panelId: "p", title: "Backend", status: "running" }],
+      } as never,
+      payload: { attention: { sessions: { "ws:p": signal } } } as unknown as StatePayload,
+      hiddenViewIds: new Set(),
+      isContainerRunning: () => false,
+    })[0];
+
+  test("a tab carries the composed title and its halves", () => {
+    expect(tab({ tabTitle })).toMatchObject({ title: "Backend (Oprava loginu)", titleParts: tabTitle });
+    expect(tab({}).title).toBe("Backend");
+    expect(tab({}).titleParts).toBeUndefined();
+  });
+
+  test("a running agent row is named the same way", () => {
+    const session = { workspaceId: "ws", panelId: "p", activity: "running", agentLike: true, hasUserInput: true };
+    const label = (extra: Record<string, unknown>) =>
+      collectRunningAgents({ workspaces: [workspace], sessionActivities: { "ws:p": { ...session, ...extra } } })[0]
+        .label;
+    expect(label({ tabTitle })).toBe("Backend (Oprava loginu)");
+    expect(label({})).toBe("Backend");
+  });
+});
+
 describe("resolveSshPasteTarget", () => {
   const workspaces = [
     {

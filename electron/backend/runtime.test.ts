@@ -6482,6 +6482,136 @@ describe("runtime integration", () => {
       expect(current()).toBeUndefined();
     });
 
+    describe("agent topic in the window title", () => {
+      const windowTitle = (text: string) => `\x1b]0;${text}\x07`;
+      const emitTo = (fixture: Awaited<ReturnType<typeof createFixture>>, text: string) =>
+        fixture.sessionManager.emit("terminal:data", { sessionId, data: windowTitle(text) });
+      const tabTitle = (fixture: Awaited<ReturnType<typeof createFixture>>) =>
+        fixture.runtime.getPayload().attention.sessions[sessionId]?.tabTitle;
+      const shown = { primary: "Oprava loginu", suffix: "Claude Code" };
+      async function agentFixture(patch: Record<string, unknown> = {}) {
+        const initialState = questionFixtureState({ agent: true });
+        Object.assign(initialState.projects[1], patch);
+        const fixture = await createFixture({ initialState });
+        fixtures.push(fixture);
+        return fixture;
+      }
+
+      test("follows the title, broadcasting only visible changes, and never stores it", async () => {
+        const fixture = await agentFixture();
+        const states = vi.fn();
+        const settle = () => new Promise((resolve) => setImmediate(resolve));
+        await settle();
+        fixture.runtime.on("state:updated", states);
+        emitTo(fixture, "◐ Oprava loginu");
+        await settle();
+        expect(tabTitle(fixture)).toEqual(shown);
+        const broadcasts = states.mock.calls.length;
+        expect(broadcasts).toBeGreaterThan(0);
+        for (const frame of ["◑", "◐", "✳"]) {
+          emitTo(fixture, `${frame} Oprava loginu`);
+          await settle();
+        }
+        expect(states.mock.calls.length).toBe(broadcasts);
+        emitTo(fixture, "◐ Nový úkol");
+        expect(tabTitle(fixture)?.primary).toBe("Nový úkol");
+        emitTo(fixture, "✳ Claude Code");
+        expect(tabTitle(fixture)).toBeUndefined();
+        expect(fixture.runtime.getPayload().appState.workspaces[1].panels[0].title).toBe("Claude Code");
+      });
+
+      test("names the tab in alerts, Telegram and the phone event but not in the log", async () => {
+        const logged = captureLogCalls();
+        try {
+          const { fixture, send, current, telegram, mobile } = await setupHooks();
+          emitTo(fixture, "◐ Oprava loginu");
+          send("Stop");
+          // The fixture's tab is a "Shell" running Claude, so the agent is named instead.
+          const expected = "Oprava loginu (Claude Code)";
+          expect(current()?.title).toBe(expected);
+          expect(telegram).toHaveBeenLastCalledWith(expect.objectContaining({ panelTitle: expected, title: expected }));
+          const event = mobile.mock.lastCall?.[0];
+          expect(event.tab).toBe(expected);
+          expect(event.title).toContain(expected);
+          // The capture saw the alert line, with the stored name.
+          expect(logged.find((call) => call.message === "ALERT raised")?.meta?.title).toBe("Shell");
+          expect(JSON.stringify(logged)).not.toContain("Oprava loginu");
+        } finally {
+          logCallCapture.current = null;
+        }
+      });
+
+      test("outlives the agent's hooks and the user's typing: an idle agent does not repeat its title", async () => {
+        const { fixture, send, notify } = await setupHooks();
+        emitTo(fixture, "✳ Oprava loginu");
+        const steps: Array<[string, () => unknown]> = [
+          ["SessionStart", () => send("SessionStart")],
+          ["UserPromptSubmit", () => send("UserPromptSubmit")],
+          ["PostToolUse", () => send("PostToolUse", { tool_name: "Bash" })],
+          ["permission_prompt", () => notify("permission_prompt")],
+          ["typing", () => fixture.runtime.writeToSession(sessionId, "x")],
+          ["Stop", () => send("Stop")],
+          ["idle_prompt", () => notify("idle_prompt")],
+        ];
+        for (const [name, step] of steps) {
+          step();
+          await vi.advanceTimersByTimeAsync(3100);
+          expect(tabTitle(fixture), name).toEqual(shown);
+        }
+      });
+
+      test("never reads a Codex approval marker as the topic", async () => {
+        const fixture = await agentFixture({
+          panels: [{ id: "shell", title: "Codex", command: "codex", shell: true, startup: "default" }],
+        });
+        emitTo(fixture, "[ ! ] Action Required | empty");
+        expect(tabTitle(fixture)).toBeUndefined();
+        emitTo(fixture, "[ . ] Action Required | Zápis souboru | empty");
+        expect(tabTitle(fixture)).toEqual({ primary: "Zápis souboru", suffix: "Codex" });
+      });
+
+      test("the setting only gates the output", async () => {
+        const { fixture, send, current, telegram } = await setupHooks();
+        await fixture.runtime.updateSettings({ notifications: { agentTopic: false } });
+        emitTo(fixture, "◐ Oprava loginu");
+        expect(tabTitle(fixture)).toBeUndefined();
+        send("Stop");
+        expect(current()?.title).toBe("Shell");
+        expect(telegram).toHaveBeenLastCalledWith(expect.objectContaining({ panelTitle: "Shell" }));
+        await fixture.runtime.updateSettings({ notifications: { agentTopic: true } });
+        expect(tabTitle(fixture)).toEqual(shown);
+      });
+
+      test("leaves the task runner's tabs alone", async () => {
+        for (const role of ["workerPanelId", "judgePanelId"]) {
+          const fixture = await agentFixture({ kind: "task", task: { [role]: "shell", state: "paused" } });
+          emitTo(fixture, "◐ Oprava loginu");
+          expect(tabTitle(fixture)).toBeUndefined();
+          // The topic was read; only the output is withheld.
+          expect(fixture.runtime._sessionSignalsForTest().get(sessionId)?.agentTopic?.text).toBe("Oprava loginu");
+        }
+      });
+
+      test("returning to the host shell drops the topic of an agent that did not clear its title", async () => {
+        const fixture = await agentFixture();
+        emitTo(fixture, "◐ Oprava loginu");
+        expect(tabTitle(fixture)).toEqual(shown);
+        fixture.sessionManager.emit("terminal:data", { sessionId, data: "\x1b]133;D;0\x07PS C:\\backend> " });
+        expect(tabTitle(fixture)).toBeUndefined();
+      });
+
+      test("a new process or an exit drops the topic", async () => {
+        const fixture = await agentFixture();
+        emitTo(fixture, "◐ Oprava loginu");
+        fixture.sessionManager.emit("terminal:spawned", { sessionId });
+        expect(tabTitle(fixture)).toBeUndefined();
+        emitTo(fixture, "◐ Oprava loginu");
+        expect(tabTitle(fixture)).toEqual(shown);
+        fixture.sessionManager.emit("terminal:exit", { sessionId, exitCode: 0, intentional: false });
+        expect(tabTitle(fixture)).toBeUndefined();
+      });
+    });
+
     describe("OSC 7501", () => {
       const status = (data: string) => "\x1b]7501;" + data + "\x1b\\";
       test("a live Codex sequence without hooks is visual only, including the startup trust dialog", async () => {
@@ -7151,6 +7281,7 @@ describe("runtime integration", () => {
       };
 
       await startTurn(fixture);
+      fixture.sessionManager.emit("terminal:data", { sessionId: "backend:shell", data: "\x1b]0;◐ Deploy\x07" });
       const decision = fixture.runtime._handlePermissionRequestForTest({
         sessionId: "backend:shell",
         payload: ownedPayload(fixture, {
@@ -7207,6 +7338,8 @@ describe("runtime integration", () => {
         detail: "chmod +x deploy.sh",
         profileId: "default",
         requestId: audit.entries[0].resourceId,
+        // The live entry names the topic; the persisted audit row above does not.
+        panelTitle: "Deploy (Claude Code)",
       });
 
       // Telegram gets its own kind so a chat can filter approvals separately.
@@ -7217,6 +7350,7 @@ describe("runtime integration", () => {
         message: "Bash: chmod +x deploy.sh",
         workspaceId: "backend",
         panelId: "shell",
+        panelTitle: "Deploy (Claude Code)",
       });
     } finally {
       vi.useRealTimers();

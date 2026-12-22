@@ -26,6 +26,17 @@
 
       <div class="settings-check">
         <label class="settings-check__row">
+          <input v-model="form.notifications.agentTopic" type="checkbox" aria-describedby="agent-topic-help" />
+          <span>Show the agent's topic in tab names and notifications</span>
+        </label>
+        <small id="agent-topic-help" class="settings-check__help">
+          Claude Code, Codex and OpenCode announce what the conversation is about. Tabs you named yourself keep their
+          name and show the topic in brackets. Topics also appear in Telegram messages and phone notifications.
+        </small>
+      </div>
+
+      <div class="settings-check">
+        <label class="settings-check__row">
           <input v-model="form.notifications.agentsOnly" type="checkbox" />
           <span>Notify only from AI agents</span>
         </label>

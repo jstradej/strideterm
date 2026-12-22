@@ -590,6 +590,7 @@ export function createSessionSignal(sessionId: string): {
   lastAnimationAt: number;
   programStatusStream?: import("./notifications/terminal-program-status.js").ProgramStatusStream;
   programStatus?: import("../shared/types/state.js").TerminalProgramStatus;
+  agentTopic?: import("../shared/agent-topic.js").AgentTopic;
   activity: string;
   activityStartedAt: number;
   lastExitCode: number | null;

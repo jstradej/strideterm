@@ -42,7 +42,8 @@ import type {
   UndoInstallationNote,
 } from "../electron/shared/sidebar-notes.js";
 import type { SshFileListing, SshFileTransferStarted } from "../electron/shared/ssh-file-events.js";
-import type { RemoteStateV2, RecoveryResult } from "../electron/shared/types/state.js";
+import type { AttentionState, RemoteStateV2, RecoveryResult } from "../electron/shared/types/state.js";
+import { joinTabTitle } from "../electron/shared/agent-topic.js";
 import type { JiraWorkspaceViewsState } from "../electron/shared/types/jira-workspace-views.js";
 import type {
   AzureClosedPrCleanupStarted,
@@ -337,8 +338,13 @@ export function resolveRemoteSelection(state: unknown): {
     : undefined;
   const workspaceName =
     typeof activeWorkspace?.name === "string" && activeWorkspace.name.trim() ? activeWorkspace.name.trim() : undefined;
+  const tabTitle = (state as { attention?: AttentionState }).attention?.sessions?.[sessionId]?.tabTitle;
   const panelName =
-    typeof activePanel?.title === "string" && activePanel.title.trim() ? activePanel.title.trim() : undefined;
+    typeof activePanel?.title === "string" && activePanel.title.trim()
+      ? tabTitle
+        ? joinTabTitle(tabTitle)
+        : activePanel.title.trim()
+      : undefined;
   return {
     target: { profileId, workspaceId, panelId: activePanel ? candidatePanelId : null },
     ...(workspaceName ? { workspaceName } : {}),
