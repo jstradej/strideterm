@@ -2844,6 +2844,51 @@ describe("GitManager", () => {
     });
   });
 
+  describe("option-shaped revision and name arguments", () => {
+    const option = "--output=never-written";
+    const ws = { id: "ws1", cwd: "/repo" };
+    const calls: [string, (mgr: GitManager, value: string) => Promise<unknown>][] = [
+      ["commitInfo", (mgr, hash) => mgr.commitInfo(ws, { hash })],
+      ["commitDiff", (mgr, hash) => mgr.commitDiff(ws, { hash })],
+      ["diffPreview", (mgr, baseBranch) => mgr.diffPreview(ws, { path: "a", scope: "branch", baseBranch })],
+      ["logPage", (mgr, baseBranch) => mgr.logPage(ws, { baseBranch })],
+      ["createTag name", (mgr, tagName) => mgr.createTag(ws, { tagName })],
+      ["createTag commit", (mgr, commit) => mgr.createTag(ws, { tagName: "v1", commit })],
+      ["deleteTag", (mgr, tagName) => mgr.deleteTag(ws, { tagName })],
+      ["stashPop", (mgr, ref) => mgr.stashPop(ws, { ref })],
+    ];
+
+    test.each(calls)("%s refuses them without running git", async (_name, call) => {
+      const execGitImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+      await expect(call(new GitManager({ execGitImpl }), option)).rejects.toThrow(/^Invalid /);
+      expect(execGitImpl).not.toHaveBeenCalled();
+    });
+
+    test("an empty hash or tag name still returns a failure without running git", async () => {
+      const execGitImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+      const mgr = new GitManager({ execGitImpl });
+      for (const result of [
+        await mgr.commitInfo(ws, { hash: "" }),
+        await mgr.commitDiff(ws, { hash: "" }),
+        await mgr.createTag(ws, { tagName: "" }),
+        await mgr.deleteTag(ws, { tagName: "" }),
+      ]) {
+        expect(result.ok).toBe(false);
+      }
+      expect(execGitImpl).not.toHaveBeenCalled();
+    });
+
+    test("ordinary revisions reach git unchanged", async () => {
+      const execGitImpl = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
+      const mgr = new GitManager({ execGitImpl });
+      await mgr.commitDiff(ws, { hash: "HEAD~1" });
+      await mgr.logPage(ws, { baseBranch: "origin/main" });
+      const passed = execGitImpl.mock.calls.flatMap((call) => call[1] as string[]);
+      expect(passed).toContain("HEAD~1");
+      expect(passed).toContain("origin/main..HEAD");
+    });
+  });
+
   // ─── logGraph filter args ──────────────────────────────────────────
   describe("logGraph filter wiring", () => {
     function captureLogArgs(): { mgr: GitManager; calls: string[][] } {

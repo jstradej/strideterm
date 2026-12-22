@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { execFileText } from "./process-utils.js";
+import { assertNotGitOption, execFileText } from "./process-utils.js";
 import { errorMessage } from "../shared/error-message.js";
 import { fileChangedOnDiskMessage } from "../shared/file-conflict.js";
 import { FILE_DOWNLOAD_MAX_BYTES, type FileReadChunkResult } from "../shared/file-download.js";
@@ -1466,6 +1466,8 @@ export async function readFileAtRevision(
   relativePath: string,
   revision: string | null | undefined,
 ): Promise<FileRevisionResult> {
+  // "" and null stand for the index.
+  if (revision) assertNotGitOption(revision, "revision");
   const absFile = safePath(rootPath, relativePath);
   await assertRealPathInside(rootPath, absFile);
   const top = await resolveGitToplevel(path.resolve(rootPath));
@@ -1713,6 +1715,7 @@ const COMMIT_STATUS_MAP: Record<string, string> = {
  * Returns: { isRepo, hash, parentHash, files: [{ path, code, status }] }
  */
 export async function getCommitFiles(rootPath: string, hash: string): Promise<CommitFilesResult> {
+  if (hash) assertNotGitOption(hash, "commit hash");
   const root = path.resolve(rootPath);
   const top = await resolveGitToplevel(root);
   if (!top) return { isRepo: false, hash, parentHash: "", files: [] };

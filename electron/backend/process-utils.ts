@@ -31,6 +31,13 @@ function processExitCode(error: unknown): number | null {
   return typeof code === "number" ? code : null;
 }
 
+/** Git reads a positional argument starting with "-" as an option, so refuse one where a revision or name belongs. */
+export function assertNotGitOption(value: unknown, kind: string): void {
+  if (typeof value !== "string" || !value || value.startsWith("-")) {
+    throw new Error(`Invalid ${kind}: it must not be empty or start with "-".`);
+  }
+}
+
 export function quotePosixArg(value: unknown): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }

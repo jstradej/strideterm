@@ -14,7 +14,13 @@ import {
   stat as fsStat,
 } from "node:fs/promises";
 import { Effect } from "effect";
-import { execFileText, ProcessCommandError, quotePosixArg, spawnTextStreaming } from "./process-utils.js";
+import {
+  assertNotGitOption,
+  execFileText,
+  ProcessCommandError,
+  quotePosixArg,
+  spawnTextStreaming,
+} from "./process-utils.js";
 import { integrateWorktrees, resolveIntegrationTarget } from "./worktree-integration.js";
 import type { GitWorktreeIntegratePayload } from "./ipc-schemas.js";
 import { reportGitReadProgress, timedGitRead } from "./git-read-progress.js";
@@ -3807,6 +3813,7 @@ export class GitManager extends EventEmitter {
     const normalizedScope = ["staged", "unstaged", "branch", "conflict", "untracked"].includes(scope)
       ? scope
       : "unstaged";
+    if (normalizedScope === "branch" && baseBranch) assertNotGitOption(baseBranch, "base branch");
     if (normalizedScope === "untracked") {
       const preview = await renderUntrackedDiffPreview(this.execGit.bind(this), effectiveCwd, targetPath);
       return {
@@ -4041,6 +4048,7 @@ export class GitManager extends EventEmitter {
     if (!cwd) return { ok: false, commits: [], hasMore: false, error: "Missing rootPath" };
     const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
     const safeSkip = Math.max(0, Math.floor(skip));
+    if (baseBranch) assertNotGitOption(baseBranch, "base branch");
     const range = baseBranch ? `${baseBranch}..HEAD` : "HEAD";
     try {
       // Fetch one extra to detect if more remain.
@@ -4098,6 +4106,8 @@ export class GitManager extends EventEmitter {
     if (!effectiveCwd || !hash) {
       return { ok: false, hash: hash || "", error: "Workspace cwd and commit hash are required." };
     }
+
+    assertNotGitOption(hash, "commit hash");
 
     // %x1f is unit-separator (rare in commit messages); we use it as a hard
     // delimiter so we don't have to deal with tab/newline collisions inside
@@ -4173,6 +4183,7 @@ export class GitManager extends EventEmitter {
     if (!effectiveCwd || !hash) {
       return { ok: false, hash: hash || "", diff: "", summary: "Workspace cwd and commit hash are required." };
     }
+    assertNotGitOption(hash, "commit hash");
 
     try {
       const result = await this.execGit(effectiveCwd, ["show", "--stat", "--patch", hash]);
@@ -5615,6 +5626,7 @@ export class GitManager extends EventEmitter {
     if (!effectiveCwd) {
       return createStructuredResult({ ok: false, summary: "Workspace has no working directory." });
     }
+    if (ref) assertNotGitOption(ref, "stash ref");
     const args = ["stash", "pop"];
     if (ref) args.push(ref);
     return this.runAuditedGitMutation(workspace, effectiveCwd, "stash-pop", (cwd) =>
@@ -5909,7 +5921,7 @@ export class GitManager extends EventEmitter {
       return createStructuredResult({ ok: false, summary: "Workspace has no working directory." });
     }
     const name = String(branchName || "").trim();
-    if (!name || !/^[A-Za-z0-9._/-]+$/.test(name)) {
+    if (!name || name.startsWith("-") || !/^[A-Za-z0-9._/-]+$/.test(name)) {
       return createStructuredResult({ ok: false, summary: "Invalid branch name." });
     }
     return this.runAuditedGitMutation(workspace, effectiveCwd, "stash-branch", async (effectiveCwd) => {
@@ -6250,6 +6262,8 @@ export class GitManager extends EventEmitter {
     if (!workspace || !(rootPath || workspace.cwd)) {
       return createStructuredResult({ ok: false, summary: "Workspace has no working directory." });
     }
+    assertNotGitOption(name, "tag name");
+    if (commit) assertNotGitOption(commit, "commit");
     const args = message ? ["tag", "-a", name, "-m", message] : ["tag", name];
     if (commit) args.push(commit);
     return this.runWriteAction(workspace, {
@@ -6273,6 +6287,7 @@ export class GitManager extends EventEmitter {
     if (!workspace || !(rootPath || workspace.cwd)) {
       return createStructuredResult({ ok: false, summary: "Workspace has no working directory." });
     }
+    assertNotGitOption(name, "tag name");
     return this.runWriteAction(workspace, {
       type: "delete-tag",
       label: `Delete tag ${name}`,

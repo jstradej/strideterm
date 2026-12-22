@@ -3,7 +3,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs/promises";
 import { execFile, spawnSync } from "node:child_process";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { execFileText } from "./process-utils.js";
+
+// Passthrough spy, so tests can assert what did not reach git.
+vi.mock("./process-utils.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./process-utils.js")>();
+  return { ...actual, execFileText: vi.fn(actual.execFileText) };
+});
 
 import {
   listDirectory,
@@ -864,6 +871,22 @@ describe("file-manager commit history", () => {
     const result = await computeCommitFileDiff(repo, "alpha.txt", "");
     expect(result.ok).toBe(false);
     expect(result.leftError).toMatch(/missing commit hash/i);
+  });
+
+  test("refuses option-shaped revisions before git sees them", async () => {
+    const option = `--output=${path.join(repo, "written-by-git")}`;
+    vi.mocked(execFileText).mockClear();
+    await expect(getCommitFiles(repo, option)).rejects.toThrow(/commit hash/);
+    await expect(computeCommitFileDiff(repo, "alpha.txt", option)).rejects.toThrow(/revision/);
+    await expect(readFileAtRevision(repo, "alpha.txt", option)).rejects.toThrow(/revision/);
+    await expect(computeFileDiff(repo, "alpha.txt", { source: "branch", revisionRef: option })).rejects.toThrow(
+      /revision/,
+    );
+    const passed = vi.mocked(execFileText).mock.calls.flatMap((call) => call[1] as string[]);
+    expect(passed.filter((arg) => arg.includes("written-by-git"))).toEqual([]);
+
+    const parent = await readFileAtRevision(repo, "alpha.txt", "HEAD~1");
+    expect(parent.content).toBe("alpha v1\n");
   });
 });
 
