@@ -556,6 +556,9 @@
         <button v-if="canOpenMenuFile" type="button" class="context-menu__item" @click="onMenuOpenInFiles">
           <span class="context-menu__icon">↗</span><span>Open in Files</span>
         </button>
+        <button type="button" class="context-menu__item" @click="onMenuCopyPath">
+          <span class="context-menu__icon">&#x2398;</span><span>Copy Relative Path</span>
+        </button>
         <button
           type="button"
           class="context-menu__item"
@@ -1358,6 +1361,20 @@ async function onMenuIgnore() {
   // Newly ignored untracked entries vanish from the status; the modified
   // .gitignore itself shows up instead.
   await gitUiStore.refreshGit(props.workspaceId);
+}
+
+async function onMenuCopyPath() {
+  const target = fileMenu.value;
+  fileMenu.value = null;
+  if (!target) return;
+  try {
+    await navigator.clipboard.writeText(target.path);
+    notifications.pushEphemeralToast({ title: "Path copied", body: target.path, kind: "success" });
+  } catch (e) {
+    notifications.showError("Could not copy the path", userFacingMessage(e, "Clipboard access was blocked."), {
+      workspaceId: props.workspaceId,
+    });
+  }
 }
 
 useContextMenu({

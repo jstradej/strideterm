@@ -48,6 +48,7 @@ const classicPaths = new Map<string, string[]>();
 const stagedMessages = new Map<string, string>();
 const classicStateRevision = ref(0);
 const showError = vi.fn();
+const pushEphemeralToast = vi.fn();
 let observedWidth = 390;
 
 class ResizeObserverMock {
@@ -115,7 +116,7 @@ vi.mock("../../../stores/git-stash.js", () => ({
   }),
 }));
 vi.mock("../../../stores/notifications.js", () => ({
-  useNotificationStore: () => ({ showError }),
+  useNotificationStore: () => ({ showError, pushEphemeralToast }),
 }));
 vi.mock("../../../composables/useIsNarrow.js", () => ({
   useIsNarrow: () => ({ isNarrow: ref(false), isMobile: ref(false) }),
@@ -866,5 +867,33 @@ describe("GitChangesTab", () => {
       expect(showError.mock.calls[0][0]).toBe("Failed to update .gitignore");
       expect(refreshGit).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("Git Changes path copying", () => {
+  test.each([true, false])("copies only the clicked relative path with clipboard access %s", async (allowed) => {
+    const writeText = vi.fn();
+    if (!allowed) writeText.mockRejectedValue(new Error("Access denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const path = "src/český název.ts";
+    const wrapper = mountTab({ snapshot: { staged: [{ path, previousPath: "src/old.ts", code: "R" }] } });
+    wrapper
+      .findComponent(GitChangeTree)
+      .vm.$emit("context-menu", { path, name: "český název.ts", kind: "file", x: 10, y: 10 });
+    await flushPromises();
+    const copy = Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu__item")).find((button) =>
+      button.textContent?.includes("Copy Relative Path"),
+    );
+    expect(copy).toBeTruthy();
+    copy!.click();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(path);
+    expect(document.querySelector(".context-menu")).toBeNull();
+    if (allowed) {
+      expect(pushEphemeralToast).toHaveBeenCalledWith(expect.objectContaining({ body: path, kind: "success" }));
+      expect(showError).not.toHaveBeenCalled();
+    } else {
+      expect(showError).toHaveBeenCalledOnce();
+    }
   });
 });
