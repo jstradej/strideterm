@@ -16,6 +16,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app.js";
+import { getWorkspaceTabs } from "../../app/selectors.js";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -28,15 +29,28 @@ const rows = computed<Row[]>(() => {
   const q = query.value.trim().toLowerCase();
   return store.filteredWorkspaces.flatMap((ws: any) => {
     if (ws.kind === "group") return [];
-    const branch = ws.gitBranch || ws.branch || "";
-    const base = [ws.name, ws.title, ws.cwd, branch].filter(Boolean).join(" ").toLowerCase();
-    const workspace: Row = { key: `ws:${ws.id}`, workspaceId: ws.id, title: ws.name || ws.title || ws.cwd || "Workspace", detail: [ws.cwd, branch].filter(Boolean).join(" · ") || "Workspace" };
+    const git = (store.payload as any)?.gitSummaries?.[ws.id] || (store.payload as any)?.git?.snapshots?.[ws.id] || {};
+    const branch = git.branch || ws.gitBranch || ws.branch || "";
+    const workspaceTitle = ws.name || ws.title || ws.cwd || "Workspace";
+    const workspace: Row = { key: `ws:${ws.id}`, workspaceId: ws.id, title: workspaceTitle, detail: [ws.cwd, branch, ws.lastWorkedAt ? `Active ${new Date(ws.lastWorkedAt).toLocaleString()}` : ""].filter(Boolean).join(" · ") || "Workspace" };
+    const sessions = (ws.panels || []).map((panel: any) => ({ sessionId: `${ws.id}:${panel.id}`, panelId: panel.id, title: panel.title || panel.name || "Terminal", status: "running" }));
+    const tabs = getWorkspaceTabs({
+      workspace: { workspace: { ...ws, sessions } } as any,
+      payload: store.payload as any,
+      hiddenViewIds: new Set(),
+      isContainerRunning: (container: any) => container?.state === "running",
+    });
+    const agentText = (ws.panels || []).map((panel: any) => [panel.agent, panel.agentName, panel.provider, panel.command].filter(Boolean).join(" ")).join(" ");
+    const base = [workspaceTitle, ws.cwd, branch, agentText].filter(Boolean).join(" ").toLowerCase();
     const results: Row[] = [];
     if (!q || base.includes(q)) results.push(workspace);
-    if (ws.id === store.myActiveWorkspaceId) {
-      for (const tab of store.workspaceTabs) {
-        const search = `${tab.title} ${tab.status || ""} ${tab.type || ""}`.toLowerCase();
-        if (!q || search.includes(q) || base.includes(q)) results.push({ key: `tab:${tab.id}`, workspaceId: ws.id, viewId: tab.id, title: tab.title, detail: `${workspace.title} · ${tab.status || tab.type || "Tab"}` });
+    for (const tab of tabs) {
+      const panel = (ws.panels || []).find((entry: any) => tab.id === `${ws.id}:${entry.id}` || tab.id.endsWith(`:${entry.id}`));
+      const agent = panel?.agent || panel?.agentName || panel?.provider || "";
+      const lastActivity = panel?.lastActivityAt || ws.lastWorkedAt;
+      const search = `${tab.title} ${tab.status || ""} ${tab.type || ""} ${agent}`.toLowerCase();
+      if (!q || search.includes(q) || base.includes(q)) {
+        results.push({ key: `tab:${tab.id}`, workspaceId: ws.id, viewId: tab.id, title: tab.title, detail: [workspaceTitle, agent, tab.status || tab.type || "Tab", lastActivity ? `Active ${new Date(lastActivity).toLocaleString()}` : ""].filter(Boolean).join(" · ") });
       }
     }
     return results;
