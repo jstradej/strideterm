@@ -3,7 +3,17 @@
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ isCreatingTask ? "Agent Task Runner" : "Workspace" }}</p>
-        <h2>{{ isCreatingTask ? "Create task workspace" : props.templateDraft ? "Create workspace from template" : workspace ? "Edit workspace" : "Add workspace" }}</h2>
+        <h2>
+          {{
+            isCreatingTask
+              ? "Create task workspace"
+              : props.templateDraft
+                ? "Create workspace from template"
+                : workspace
+                  ? "Edit workspace"
+                  : "Add workspace"
+          }}
+        </h2>
       </div>
     </div>
     <form class="form" @submit.prevent="handleSubmit">
@@ -18,14 +28,15 @@
               : isCreatingTask && draft.useWorktree
                 ? "Base repository"
                 : "Working directory"
-          }}{{ isCreatingTask ? " *" : "" }} <HelpTooltip v-if="cwdHelp" :text="cwdHelp" label="Working directory help"
+          }}{{ isCreatingTask || props.templateDraft ? " *" : "" }}
+          <HelpTooltip v-if="cwdHelp" :text="cwdHelp" label="Working directory help"
         /></span>
         <div class="input-with-action">
           <input
             v-model="draft.cwd"
             name="cwd"
             :placeholder="isCreatingTask && draft.useWorktree ? 'Path to git repository root' : cwdPlaceholder"
-            :required="isCreatingTask"
+            :required="isCreatingTask || props.templateDraft"
             data-validation-required="Choose the base repository directory for this task workspace."
             maxlength="500"
             @change="onCwdChange"
@@ -932,7 +943,7 @@ const store = useAppStore();
 // A new workspace starts from the desktop's default for isolation. A remote client never applies it: the
 // runtime starts what a remote client creates off, whatever this box says.
 if (
-  !props.workspace &&
+  (!props.workspace || props.templateDraft) &&
   !props.creating &&
   rawDraft.kind !== "docker" &&
   !store.isRemoteTransport &&
@@ -1433,6 +1444,7 @@ const worktreePreviewPath = computed(() => {
 });
 
 const canSubmit = computed(() => {
+  if (props.templateDraft && !draft.cwd.trim()) return false;
   if (isCreatingTask.value) {
     if (!(draft.cwd || "").trim()) return false;
     if (draft.useWorktree && !(draft.worktreeBranch || "").trim()) return false;
@@ -1762,6 +1774,7 @@ async function prepareReviewAgent() {
 }
 
 async function handleSubmit() {
+  if (props.templateDraft && !canSubmit.value) return;
   const result = {
     ...draft,
     name: draft.name.trim(),
@@ -1791,11 +1804,17 @@ async function handleSubmit() {
   }
 
   if (!isDocker.value && !isTask.value) {
+    // Existing manual tabs (including imported commands and resumed conversations) stay opt-in on edit.
+    const manualTabs = new Set(
+      ((props.workspace?.panels as PanelEntry[] | undefined) ?? [])
+        .filter((panel) => panel.startup === APP_CONFIG.ui.manualPanelStartup)
+        .map((panel) => panel.id),
+    );
     result.panels = draft.panels.map((panel) => ({
       ...panel,
       title: panel.title.trim() || APP_CONFIG.ui.defaultPanelTitle,
       command: panel.command.trim() || "",
-      startup: APP_CONFIG.ui.defaultPanelStartup,
+      startup: manualTabs.has(panel.id) ? APP_CONFIG.ui.manualPanelStartup : APP_CONFIG.ui.defaultPanelStartup,
     }));
     if (result.panels.length === 0) {
       const panelId = `panel-${crypto.randomUUID()}`;

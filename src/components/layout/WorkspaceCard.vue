@@ -16,6 +16,7 @@
     :title="workspace.title"
     draggable="true"
     @click="$emit('activate')"
+    @contextmenu.prevent.stop="$emit('open-menu', $event)"
     @dragstart="$emit('dragstart', $event)"
     @dragover.prevent="$emit('dragover', $event)"
     @drop="$emit('drop', $event)"

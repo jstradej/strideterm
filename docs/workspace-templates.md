@@ -1,7 +1,7 @@
 # Workspace templates
 
-Workspace templates are intended for regular terminal workspaces. They preserve the workspace name, icon, color, tab labels, commands, and split layout. Choose the destination directory when creating a workspace from a template.
+Right-click a terminal workspace on the desktop, or open its actions menu. Select **Save as template** and review the tab names and commands. Saving under an existing name requires confirmation. Templates stay on this computer in the current profile.
 
-Templates must not contain credentials, environment variables, account or connection identifiers, or local directory paths. A command may still contain private project details, so review every command before creating a workspace. Imported commands must never start until the user has reviewed and confirmed them.
+Under **New workspace**, pick a saved template or import a JSON file. Edit the commands, choose whether to start them automatically, and select a new folder. The original workspace remains unchanged. The new tabs get fresh IDs and keep supported split layouts.
 
-If a workspace uses fields the template format cannot represent, show those fields in the preview as unsupported and let the user edit supported values before saving. Keep portable JSON exports credential-free and scrub common inline credentials again when importing.
+Templates omit directories, connection settings, environment variables, permissions and custom launch configurations. Commands with recognizable credentials, session IDs or unsupported syntax are cleared. Review names and custom command arguments for private information before saving or exporting. Only start imported commands you trust.

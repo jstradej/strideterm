@@ -333,7 +333,7 @@
       <button
         type="button"
         class="context-menu__item"
-        v-if="!store.isRemoteTransport && ['terminal', 'manual'].includes(String(wsMenu.ws.kind))"
+        v-if="!store.isRemoteTransport && !isPeerWindow() && wsMenu.ws.kind === 'terminal'"
         title="Save tab names, commands, layout, icon and color as a reusable template."
         @click="onMenuAction('save-template')"
       >
@@ -400,6 +400,7 @@
 </template>
 
 <script setup lang="ts">
+import { isPeerWindow } from "../../window-backend.js";
 import { computed, ref, inject, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";

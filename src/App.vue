@@ -479,7 +479,11 @@ import MobileInputBar from "./components/layout/MobileInputBar.vue";
 import WorkspaceHero from "./components/workspace/WorkspaceHero.vue";
 import WelcomeScreen from "./components/workspace/WelcomeScreen.vue";
 import WorkspaceStage from "./components/workspace/WorkspaceStage.vue";
-import { createWorkspaceTemplate, readWorkspaceTemplates, writeWorkspaceTemplates } from "../electron/shared/workspace-template.js";
+import {
+  createWorkspaceTemplate,
+  readWorkspaceTemplates,
+  writeWorkspaceTemplates,
+} from "../electron/shared/workspace-template.js";
 import DialogOverlay from "./components/dialogs/DialogOverlay.vue";
 import RemoteAccessPanel from "./components/layout/RemoteAccessPanel.vue";
 import BootstrapError from "./components/layout/BootstrapError.vue";
@@ -902,17 +906,38 @@ function onEditWorkspace(workspaceId: string): void {
   if (ws) store.openWorkspaceDialog(ws);
 }
 
-function saveWorkspaceTemplate(workspaceId: string): void {
+async function saveWorkspaceTemplate(workspaceId: string): Promise<void> {
   const workspace = store.payload?.appState?.workspaces.find((item) => item.id === workspaceId);
-  if (!workspace) return;
+  if (!workspace || peerWindow || store.isRemoteTransport || workspace.kind !== "terminal") return;
   const profileId = workspace.profileId || "default";
-  const template = createWorkspaceTemplate(workspace as unknown as Record<string, unknown>);
+  if (profileId !== (store.myActiveProfileId || "default")) return;
   try {
+    const template = createWorkspaceTemplate(workspace as unknown as Record<string, unknown>);
     const saved = readWorkspaceTemplates(localStorage, profileId, "local");
-    writeWorkspaceTemplates(localStorage, profileId, "local", [...saved.filter((item) => item.name !== template.name), template]);
-    notifStore.add({ title: "Template saved", body: `“${template.name}” is available in New Workspace.`, kind: "success" });
+    const replace = saved.some((item) => item.name === template.name);
+    const commands = template.panels.map((panel) => panel.title + " — " + (panel.command || "Shell")).join("\n");
+    const accepted = await store.confirmInApp({
+      title: (replace ? "Replace" : "Save") + " template “" + template.name + "”?",
+      message: [
+        "Check these tab names and commands for private information before saving.",
+        commands,
+        ...template.unsupported.map((item) => "Omitted — " + item),
+      ].join("\n"),
+      confirmLabel: replace ? "Replace template" : "Save template",
+    });
+    if (!accepted || profileId !== (store.myActiveProfileId || "default")) return;
+    const latest = readWorkspaceTemplates(localStorage, profileId, "local");
+    writeWorkspaceTemplates(localStorage, profileId, "local", [
+      ...latest.filter((item) => item.name !== template.name),
+      template,
+    ]);
+    notifStore.add({
+      title: "Template saved",
+      body: `“${template.name}” is available in New Workspace.`,
+      kind: "success",
+    });
   } catch (error) {
-    notifStore.add({ title: "Could not save template", body: error instanceof Error ? error.message : String(error), kind: "error" });
+    notifStore.showError("Could not save template", error);
   }
 }
 

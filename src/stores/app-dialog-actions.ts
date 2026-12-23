@@ -1,3 +1,5 @@
+import { readWorkspaceTemplates, type WorkspaceTemplate } from "../../electron/shared/workspace-template.js";
+import { isPeerWindow } from "../window-backend.js";
 import { cloneWorkspace } from "../workspace-state.js";
 import type { Ref, ShallowRef } from "vue";
 import {
@@ -672,7 +674,11 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       templateDraft: createFromTemplate,
       tabTemplates,
       onCancel: closeDialog,
-      onSubmit: async (draft: AnyApi) => saveWorkspaceDialogDraft(draft, createFromTemplate ? null : workspace, true),
+      onSubmit: async (draft: AnyApi) => {
+        if (createFromTemplate && workspace.profileId !== currentProfileId())
+          throw new Error("The template belongs to a different profile.");
+        return saveWorkspaceDialogDraft(draft, createFromTemplate ? null : workspace, true);
+      },
       onSubmitMany: async (drafts: AnyApi[], onCreated: (draft: AnyApi) => void) =>
         saveWorkspaceDialogDrafts(drafts, onCreated),
       onPrepareAgent: async (request: {
@@ -766,7 +772,8 @@ export function createDialogActions(ctx: DialogActionsCtx) {
 
   function openNewWorkspaceFlow(): void {
     const profileId = currentProfileId();
-    const workspaceTemplates = readWorkspaceTemplates(localStorage, profileId, "local");
+    const templatesEnabled = !ctx.getApi()?.isRemote && !isPeerWindow();
+    const workspaceTemplates = templatesEnabled ? readWorkspaceTemplates(localStorage, profileId, "local") : [];
     const plugins = ((ctx.payload.value as AnyApi)?.plugins || []).filter((p: AnyApi) =>
       isPluginTemplateAvailable(p, ctx.payload.value),
     );
@@ -775,6 +782,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       plugins,
       profileId,
       workspaceTemplates,
+      templatesEnabled,
       onCancel: closeDialog,
       onPickEmpty: () => {
         closeDialog();
@@ -784,24 +792,51 @@ export function createDialogActions(ctx: DialogActionsCtx) {
         closeDialog();
         openTaskWorkspaceDialog();
       },
-      onPickTemplate: (template: AnyApi) => {
+      onPickTemplate: (template: WorkspaceTemplate) => {
+        if (!templatesEnabled || currentProfileId() !== profileId) {
+          void reportFailure("Cannot create workspace", "Reopen the template in its original profile.");
+          return;
+        }
         closeDialog();
-        const panels = template.panels.map((panel: AnyApi) => ({
-          id: `panel-${crypto.randomUUID()}`, title: panel.title, command: panel.command,
-          shell: panel.shell ?? true, startup: panel.startup ?? "",
+        const panels = template.panels.map((panel) => ({
+          id: `panel-${crypto.randomUUID()}`,
+          title: panel.title,
+          command: panel.command,
+          shell: panel.shell ?? true,
+          startup: panel.startup ?? "",
         }));
         const workspaceId = `workspace-${crypto.randomUUID()}`;
-        openWorkspaceDialog({
-          id: workspaceId, name: template.name, icon: template.icon, color: template.color,
-          kind: "terminal", source: "manual", pluginId: "", cwd: "", notes: "",
-          panels,
-          activePanelId: panels[0]?.id ?? null,
-          splitLayout: template.splitLayout,
-          splitViewIds: template.splitViewIds.map((id: string) => {
-            const index = Number(id.slice("tab:".length));
-            return Number.isInteger(index) && panels[index] ? `${workspaceId}:${panels[index].id}` : "";
-          }).filter(Boolean),
-        }, true);
+        openWorkspaceDialog(
+          {
+            id: workspaceId,
+            profileId,
+            name: template.name,
+            icon: template.icon,
+            color: template.color,
+            kind: "terminal",
+            source: "manual",
+            pluginId: "",
+            cwd: "",
+            notes: "",
+            panels,
+            activePanelId: panels[0]?.id ?? null,
+            splitLayout: template.splitLayout,
+            splitViewIds: template.splitViewIds
+              .map((id: string) => {
+                const index = Number(id.slice("tab:".length));
+                const panel = panels[index];
+                if (!panel) return "";
+                const prefix = isBrowserPanel(panel)
+                  ? "browser"
+                  : panel.command === "__files__"
+                    ? "files"
+                    : workspaceId;
+                return prefix + ":" + panel.id;
+              })
+              .filter(Boolean),
+          },
+          true,
+        );
       },
       onPickPlugin: (pluginId: string) => {
         closeDialog();
@@ -1783,4 +1818,3 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openSshCertImportDialog,
   };
 }
-import { readWorkspaceTemplates } from "../../electron/shared/workspace-template.js";

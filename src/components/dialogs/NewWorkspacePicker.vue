@@ -7,31 +7,43 @@
       </div>
       <button type="button" class="button button--ghost" @click="emit('cancel')">Close</button>
     </div>
-    <section v-if="reviewTemplate" class="template-review">
+    <section v-if="templatesEnabled && reviewTemplate" class="template-review">
       <h3>Review {{ reviewTemplate.name }}</h3>
       <p>Choose a project folder next. Review and edit every command before creating this workspace.</p>
       <label v-for="(panel, index) in reviewTemplate.panels" :key="index" class="template-review__command">
         {{ panel.title }} command
         <textarea v-model="panel.command" rows="2" spellcheck="false"></textarea>
       </label>
-      <p v-if="reviewTemplate.unsupported.length">Not included: {{ reviewTemplate.unsupported.join(", ") }}.</p>
+      <p v-if="reviewTemplate.unsupported.length">
+        Omitted settings include {{ reviewTemplate.unsupported.join(", ") }}.
+      </p>
+      <label
+        ><input v-model="allowStartup" type="checkbox" /> Start reviewed commands automatically when the workspace
+        opens</label
+      >
       <div class="dialog__actions">
         <button class="button button--ghost" @click="reviewTemplate = null">Back</button>
-        <button class="button button--primary" @click="emit('pick-template', reviewTemplate)">Choose directory…</button>
+        <button class="button button--primary" @click="chooseTemplate">Choose directory…</button>
       </div>
     </section>
-    <section v-else-if="workspaceTemplates.length" class="saved-templates">
+    <section v-else-if="templatesEnabled && savedTemplates.length" class="saved-templates">
       <h3>Saved templates</h3>
-      <div v-for="(template, index) in workspaceTemplates" :key="`${template.name}-${index}`" class="saved-template">
-        <button class="saved-template__open" @click="reviewTemplate = cloneTemplate(template)">
-          <span>{{ template.icon || '▣' }}</span><strong>{{ template.name }}</strong><small>{{ template.panels.length }} tabs</small>
+      <div v-for="(template, index) in savedTemplates" :key="`${template.name}-${index}`" class="saved-template">
+        <button class="saved-template__open" @click="review(template)">
+          <span>{{ template.icon || "▣" }}</span><strong>{{ template.name }}</strong
+          ><small>{{ template.panels.length }} tabs</small>
         </button>
-        <button class="button button--ghost" :aria-label="`Export ${template.name}`" @click="exportTemplate(template)">Export</button>
-        <button class="button button--ghost" :aria-label="`Delete ${template.name}`" @click="deleteTemplate(index)">Delete</button>
+        <button class="button button--ghost" :aria-label="`Export ${template.name}`" @click="exportTemplate(template)">
+          Export
+        </button>
+        <button class="button button--ghost" :aria-label="`Delete ${template.name}`" @click="deleteTemplate(index)">
+          Delete
+        </button>
       </div>
     </section>
-    <div class="template-tools">
-      <label class="button button--ghost">Import JSON<input type="file" accept="application/json,.json" hidden @change="importTemplate" /></label>
+    <div v-if="templatesEnabled && !reviewTemplate" class="template-tools">
+      <button type="button" class="button button--ghost" @click="fileInput?.click()">Import JSON</button>
+      <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="importTemplate" />
       <small>Imported commands are reviewed before workspace creation.</small>
       <p v-if="importError" role="alert">{{ importError }}</p>
     </div>
@@ -39,6 +51,7 @@
          (native button focus order); ↑/↓/Home/End move within the list, Enter
          activates whatever is currently focused. -->
     <div
+      v-show="!reviewTemplate"
       ref="listRef"
       class="new-workspace-picker__list"
       role="listbox"
@@ -99,7 +112,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { parseWorkspaceTemplate, writeWorkspaceTemplates, type WorkspaceTemplate } from "../../../electron/shared/workspace-template.js";
+import {
+  parseWorkspaceTemplate,
+  writeWorkspaceTemplates,
+  type WorkspaceTemplate,
+} from "../../../electron/shared/workspace-template.js";
 
 interface PluginEntry {
   id: string;
@@ -114,12 +131,14 @@ interface PluginEntry {
 interface Props {
   plugins?: PluginEntry[];
   profileId?: string;
+  templatesEnabled?: boolean;
   workspaceTemplates?: WorkspaceTemplate[];
 }
 
 const props = withDefaults(defineProps<Props>(), {
   plugins: () => [],
   profileId: "default",
+  templatesEnabled: true,
   workspaceTemplates: () => [],
 });
 
@@ -131,29 +150,59 @@ const emit = defineEmits<{
   "pick-template": [template: WorkspaceTemplate];
 }>();
 
-const workspaceTemplates = ref<WorkspaceTemplate[]>([]);
+const savedTemplates = ref<WorkspaceTemplate[]>([]);
 const reviewTemplate = ref<WorkspaceTemplate | null>(null);
 const importError = ref("");
-function cloneTemplate(template: WorkspaceTemplate): WorkspaceTemplate { return JSON.parse(JSON.stringify(template)) as WorkspaceTemplate; }
+const fileInput = ref<HTMLInputElement | null>(null);
+const allowStartup = ref(false);
+function review(template: WorkspaceTemplate) {
+  allowStartup.value = false;
+  reviewTemplate.value = parseWorkspaceTemplate(template);
+}
+function chooseTemplate() {
+  const template = reviewTemplate.value;
+  if (!template) return;
+  emit("pick-template", {
+    ...template,
+    panels: template.panels.map((panel) => ({
+      ...panel,
+      startup: allowStartup.value ? panel.startup || "default" : "manual",
+    })),
+  });
+}
 onMounted(() => {
-  workspaceTemplates.value = props.workspaceTemplates.flatMap((template) => {
-    try { return [parseWorkspaceTemplate(template)]; } catch { return []; }
+  savedTemplates.value = props.workspaceTemplates.flatMap((template) => {
+    try {
+      return [parseWorkspaceTemplate(template)];
+    } catch {
+      return [];
+    }
   });
 });
-function saveTemplates(): void {
-  writeWorkspaceTemplates(localStorage, props.profileId, "local", workspaceTemplates.value);
+function saveTemplates(next: WorkspaceTemplate[]): boolean {
+  try {
+    writeWorkspaceTemplates(localStorage, props.profileId, "local", next);
+    savedTemplates.value = next;
+    importError.value = "";
+    return true;
+  } catch (error) {
+    importError.value = error instanceof Error ? error.message : "Could not update templates.";
+    window.strideterm?.logRenderer?.("error", "[templates] storage update failed");
+    return false;
+  }
 }
 function deleteTemplate(index: number): void {
-  workspaceTemplates.value.splice(index, 1);
-  saveTemplates();
+  saveTemplates(savedTemplates.value.filter((_, i) => i !== index));
 }
 function exportTemplate(template: WorkspaceTemplate): void {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(template, null, 2)], { type: "application/json" }));
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(parseWorkspaceTemplate(template), null, 2)], { type: "application/json" }),
+  );
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = `${template.name.replace(/[^\w.-]+/g, "-") || "workspace-template"}.json`;
   anchor.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function importTemplate(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
@@ -161,12 +210,19 @@ async function importTemplate(event: Event): Promise<void> {
   if (!file) return;
   importError.value = "";
   try {
+    if (file.size > 512 * 1024) throw new Error("Template files must be smaller than 512 KB.");
     const template = parseWorkspaceTemplate(await file.text());
-    workspaceTemplates.value.push(template);
-    saveTemplates();
-    reviewTemplate.value = cloneTemplate(template);
+    if (savedTemplates.value.some((item) => item.name === template.name))
+      throw new Error("A template with this name already exists.");
+    if (saveTemplates([...savedTemplates.value, template])) review(template);
   } catch (error) {
-    importError.value = error instanceof Error ? error.message : "Invalid template file";
+    importError.value =
+      error instanceof SyntaxError
+        ? "Invalid template JSON."
+        : error instanceof Error
+          ? error.message
+          : "Invalid template file";
+    window.strideterm?.logRenderer?.("warn", "[templates] invalid import");
   }
   input.value = "";
 }
@@ -229,13 +285,59 @@ onMounted(() => {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent), transparent 65%);
 }
-.saved-templates, .template-review { margin-top: 16px; }
-.saved-templates h3, .template-review h3 { margin: 0 0 8px; font-size: 14px; }
-.saved-template { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding: 6px 0; }
-.saved-template__open { display: flex; align-items: center; gap: 8px; flex: 1; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.saved-template__open small { margin-left: auto; color: var(--muted); }
-.template-review__command { display: grid; gap: 4px; margin: 10px 0; }
-.template-review__command textarea { width: 100%; resize: vertical; font: 12px var(--font-mono, monospace); }
-.template-tools { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
-.template-tools small { color: var(--muted); }
+.saved-templates,
+.template-review {
+  margin-top: 16px;
+  max-height: 48vh;
+  overflow: auto;
+}
+.saved-template__open strong {
+  overflow-wrap: anywhere;
+}
+.saved-templates h3,
+.template-review h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.saved-template {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding: 6px 0;
+}
+.saved-template__open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.saved-template__open small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.template-review__command {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0;
+}
+.template-review__command textarea {
+  width: 100%;
+  resize: vertical;
+  font: 12px var(--font-mono, monospace);
+}
+.template-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.template-tools small {
+  color: var(--muted);
+}
 </style>

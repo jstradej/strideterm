@@ -23,16 +23,26 @@ export function workspaceTemplateStorageKey(profileId: string, hostId: string): 
   return `strideterm.workspaceTemplates.v1.${encodeURIComponent(hostId)}.${encodeURIComponent(profileId || "default")}`;
 }
 
-export function readWorkspaceTemplates(storage: Pick<Storage, "getItem">, profileId: string, hostId: string): WorkspaceTemplate[] {
-  const raw = storage.getItem(workspaceTemplateStorageKey(profileId, hostId));
-  if (!raw) return [];
+export function readWorkspaceTemplates(
+  storage: Pick<Storage, "getItem">,
+  profileId: string,
+  hostId: string,
+): WorkspaceTemplate[] {
   try {
+    const raw = storage.getItem(workspaceTemplateStorageKey(profileId, hostId));
+    if (!raw) return [];
     const values: unknown = JSON.parse(raw);
     if (!Array.isArray(values)) return [];
     return values.slice(0, 100).flatMap((value) => {
-      try { return [parseWorkspaceTemplate(value)]; } catch { return []; }
+      try {
+        return [parseWorkspaceTemplate(value)];
+      } catch {
+        return [];
+      }
     });
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 
 export function writeWorkspaceTemplates(
@@ -41,79 +51,127 @@ export function writeWorkspaceTemplates(
   hostId: string,
   templates: WorkspaceTemplate[],
 ): void {
-  storage.setItem(workspaceTemplateStorageKey(profileId, hostId), JSON.stringify(templates.slice(0, 100).map(parseWorkspaceTemplate)));
+  if (templates.length > 100) throw new Error("Delete a template before saving another one. The limit is 100.");
+  storage.setItem(
+    workspaceTemplateStorageKey(profileId, hostId),
+    JSON.stringify(templates.map(parseWorkspaceTemplate)),
+  );
 }
 
-const SECRET_ASSIGNMENT = /\b((?:export\s+)?(?:[A-Z0-9_]*(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*))\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi;
-const URL_CREDENTIALS = /(https?:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi;
-const SSH_PATH = /(?:^|\s)(?:ssh|scp|sftp)\s+(?:-[^\s]+\s+)*[^\s]+@[^\s]+/gi;
-const SECRET_FLAG = /((?:--?)(?:token|password|passwd|secret|api[-_]?key|private[-_]?key|credential)(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi;
-const SECRET_QUERY = /([?&](?:access_token|refresh_token|api_key|token|password|secret)=)[^&#\s]+/gi;
+const omitted = {
+  cwd: "Starting directory (choose one when creating the workspace)",
+  panel: "Tab starting directories",
+  env: "Environment variables",
+  connection: "Remote connection",
+  special: "SSH, hosted or custom launch settings",
+  command: "Private or unsupported commands (re-enter them if needed)",
+  layout: "Unsupported split layout",
+};
+const layouts = new Map([
+  ["cols", 2],
+  ["rows", 2],
+  ["grid", 4],
+  ["left-split", 3],
+  ["top-split", 3],
+]);
+const sensitive =
+  /(?:password|passwd|token|secret|private[-_ ]?key|api[-_ ]?key|credentials?|authorization|bearer\s|cookie\s*[:=]|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)|-----BEGIN|[a-z]+:\/\/[^\s/]*@)/i;
+function label(value: unknown, fallback: string) {
+  if (typeof value !== "string" || sensitive.test(value)) return fallback;
+  return (
+    value
+      .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, " ")
+      .trim()
+      .slice(0, 120) || fallback
+  );
+}
 
-/** Redacts common inline credentials while preserving the command for editing. */
+/** Omit a risky command in full. Partial replacement can turn it into a different shell command. */
 export function sanitizeTemplateCommand(value: unknown): string {
-  if (typeof value !== "string") return "";
-  return value
-    .replace(SECRET_ASSIGNMENT, "$1=<EDIT_ME>")
-    .replace(SECRET_FLAG, "$1<EDIT_ME>")
-    .replace(SECRET_QUERY, "$1<EDIT_ME>")
-    .replace(URL_CREDENTIALS, "$1<EDIT_ME>@")
-    .replace(SSH_PATH, "<EDIT_ME>")
-    .slice(0, 4000);
+  if (typeof value !== "string" || value.length > 4000 || /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(value)) return "";
+  const command = value.trim();
+  if (
+    !command ||
+    sensitive.test(command) ||
+    /(?:^|\s)(?:ssh|scp|sftp|sshpass|curl|wget|env|export|set|setx|login|--resume|resume|--auth|--user|-[up])(?:\s|=|$)/i.test(
+      command,
+    ) ||
+    /(?:^|\s)[\w.-]+=|(?:^|\s)(?:~?\/|[a-z]:\\)|[?&#]|[\w.-]+@[\w.-]+:|\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b/i.test(
+      command,
+    )
+  )
+    return "";
+  if (command.startsWith("__") && command !== "__files__") return "";
+  if (/^https?:\/\//i.test(command)) {
+    try {
+      const url = new URL(command);
+      if (url.username || url.password || url.search || url.hash) return "";
+    } catch {
+      return "";
+    }
+  }
+  return command;
 }
 
-/** Pick safe, ordinary terminal settings only; never carry cwd, env, URLs or account IDs. */
-export function createWorkspaceTemplate(workspace: Record<string, unknown>, name = ""): WorkspaceTemplate {
-  const panels = Array.isArray(workspace.panels) ? workspace.panels : [];
-  const supportedPanels = panels.filter((panel): panel is Record<string, unknown> => !!panel && typeof panel === "object");
-  const unsupported: string[] = [];
-  if (workspace.kind !== "terminal" && workspace.kind !== "manual") unsupported.push("Workspace type");
-  if (workspace.cwd) unsupported.push("Starting directory (choose one when creating the workspace)");
-  if (workspace.connectionId) unsupported.push("Remote connection");
-  if (workspace.environment || workspace.env) unsupported.push("Environment variables");
-  if (supportedPanels.some((panel) => panel.cwd)) unsupported.push("Tab starting directories");
-  if (supportedPanels.some((panel) => panel.launch || panel.sftp)) unsupported.push("Special tab settings");
-  if (supportedPanels.some((panel) => typeof panel.command === "string" && /\b(?:ssh|scp|sftp)\s+.*@/i.test(panel.command))) {
-    unsupported.push("SSH commands (edit after import)");
-  }
+function cleanTemplate(record: Record<string, unknown>, portable: boolean): WorkspaceTemplate {
+  if (!Array.isArray(record.panels) || record.panels.length > 32)
+    throw new Error("Unsupported workspace template format");
+  const warnings = new Set<string>();
+  if (portable && Array.isArray(record.unsupported))
+    for (const item of Object.values(omitted)) if (record.unsupported.includes(item)) warnings.add(item);
+  if (record.cwd) warnings.add(omitted.cwd);
+  if (record.connectionId) warnings.add(omitted.connection);
+  if (record.environment || record.env) warnings.add(omitted.env);
+  const references = new Map<string, string>();
+  const panels = record.panels.map((raw: unknown, index: number) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid template tab.");
+    const panel = raw as Record<string, unknown>;
+    if (typeof panel.command !== "string") throw new Error("Invalid template tab command.");
+    if (panel.cwd) warnings.add(omitted.panel);
+    const special = panel.launch || panel.sftp || panel.hostedBy;
+    if (special) warnings.add(omitted.special);
+    const command = special ? "" : sanitizeTemplateCommand(panel.command);
+    if (panel.command && !command) warnings.add(omitted.command);
+    const ref = "tab:" + index;
+    if (portable) references.set(ref, ref);
+    else if (typeof panel.id === "string") {
+      const prefix = command === "__files__" ? "files" : /^https?:\/\//i.test(command) ? "browser" : record.id;
+      references.set(prefix + ":" + panel.id, ref);
+    }
+    return {
+      title: label(panel.title, "Terminal"),
+      command,
+      ...(typeof panel.shell === "boolean" ? { shell: panel.shell } : {}),
+      ...(panel.startup === "default" || panel.startup === "manual" ? { startup: panel.startup } : {}),
+    };
+  });
+  const split = Array.isArray(record.splitViewIds)
+    ? [...new Set(record.splitViewIds.flatMap((id) => references.get(id) ?? []))]
+    : [];
+  const layout =
+    typeof record.splitLayout === "string" && layouts.get(record.splitLayout) === split.length
+      ? record.splitLayout
+      : null;
+  if (record.splitLayout && !layout) warnings.add(omitted.layout);
   return {
     version: WORKSPACE_TEMPLATE_VERSION,
-    name: (name || (typeof workspace.name === "string" ? workspace.name : "Workspace template")).slice(0, 120),
-    icon: typeof workspace.icon === "string" ? workspace.icon.slice(0, 16) : "",
-    color: typeof workspace.color === "string" && /^#[\da-f]{6}$/i.test(workspace.color) ? workspace.color : "#6b7280",
-    panels: supportedPanels.map((panel) => ({
-      title: (typeof panel.title === "string" ? panel.title : "Terminal").slice(0, 120),
-      command: sanitizeTemplateCommand(panel.command),
-      ...(typeof panel.shell === "boolean" ? { shell: panel.shell } : {}),
-      ...(typeof panel.startup === "string" ? { startup: sanitizeTemplateCommand(panel.startup) } : {}),
-    })),
-    splitLayout: typeof workspace.splitLayout === "string" ? workspace.splitLayout : null,
-    splitViewIds: Array.isArray(workspace.splitViewIds)
-      ? workspace.splitViewIds.flatMap((id) => {
-          if (typeof id !== "string") return [];
-          const panelIndex = supportedPanels.findIndex((panel) => id.endsWith(`:${String(panel.id)}`));
-          return panelIndex < 0 ? [] : [`tab:${panelIndex}`];
-        }).slice(0, 8)
-      : [],
-    unsupported,
+    name: label(record.name, "Workspace template"),
+    icon: label(record.icon, "").slice(0, 16),
+    color: typeof record.color === "string" && /^#[\da-f]{6}$/i.test(record.color) ? record.color : "#6b7280",
+    panels,
+    splitLayout: layout,
+    splitViewIds: layout ? split : [],
+    unsupported: [...warnings],
   };
 }
 
-/** Reject malformed imports and re-run the credential scrubber at the trust boundary. */
+export function createWorkspaceTemplate(workspace: Record<string, unknown>, name = ""): WorkspaceTemplate {
+  return cleanTemplate({ ...workspace, name: name || workspace.name }, false);
+}
+
 export function parseWorkspaceTemplate(input: unknown): WorkspaceTemplate {
   const value = typeof input === "string" ? JSON.parse(input) : input;
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid workspace template");
-  const record = value as Record<string, unknown>;
-  if (record.version !== WORKSPACE_TEMPLATE_VERSION || !Array.isArray(record.panels) || record.panels.length > 32) {
+  if (!value || typeof value !== "object" || value.version !== WORKSPACE_TEMPLATE_VERSION)
     throw new Error("Unsupported workspace template format");
-  }
-  const safe = createWorkspaceTemplate({
-    name: record.name,
-    icon: record.icon,
-    color: record.color,
-    panels: record.panels,
-    splitLayout: record.splitLayout,
-    splitViewIds: record.splitViewIds,
-  });
-  return { ...safe, unsupported: Array.isArray(record.unsupported) ? record.unsupported.filter((item): item is string => typeof item === "string").slice(0, 20) : [] };
+  return cleanTemplate(value, true);
 }
