@@ -100,10 +100,15 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       );
     }
     await openApp(page, mock);
-    await page.setViewportSize({ width: 390, height: 844 });
+    // The app heading appears before the lazy Files pane has loaded. Exercise
+    // the resize with a populated tree and wait for its mobile view to mount.
     const treeFile = (name: string) => page.locator(".tree-node__label").filter({ hasText: name });
+    const explorer = page.getByRole("button", { name: "Explorer", exact: true });
+    await expect(treeFile("package.json")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(explorer).toHaveAttribute("aria-pressed", "true");
     await treeFile("package.json").click();
-    await page.getByRole("button", { name: "Explorer", exact: true }).click();
+    await explorer.click();
     await treeFile(longName).click();
     const tabs = page.locator(".file-manager__editor-tab");
     const longTab = tabs.filter({ hasText: longName });
@@ -128,7 +133,7 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       await expectContained(page.locator(".workspace-pane__body--files"));
       await expectContained(page.locator(".file-preview__header"));
       if (size.width < 680) {
-        await page.getByRole("button", { name: "Explorer", exact: true }).click();
+        await explorer.click();
         await expectContained(page.locator(".file-manager__tree"));
         await page.screenshot({ path: testInfo.outputPath(size.name + "-tree.png") });
         await treeFile(longName).click();
