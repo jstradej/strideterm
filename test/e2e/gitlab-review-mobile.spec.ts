@@ -79,10 +79,9 @@ test.describe("GitLab Review pane — mocked", () => {
       test("saves local progress and keeps every file visible when GitLab revision continuity is unknown", async ({
         page,
       }, testInfo) => {
-        test.skip(!narrow, "Responsive checkpoint coverage runs at phone widths.");
         await openApp(page, mock);
         await expect(page.getByText(TITLE).first()).toBeVisible({ timeout: 10_000 });
-        await openTab(page, /^Files/, true);
+        await openTab(page, /^Files/, narrow);
         const files = page.getByRole("region", { name: "Local review progress" });
         await expect(files.getByRole("button", { name: "Mark revision reviewed locally" })).toBeVisible();
         await files.getByRole("button", { name: "Mark revision reviewed locally" }).click();
@@ -100,7 +99,7 @@ test.describe("GitLab Review pane — mocked", () => {
         });
         await page.reload();
         await expect(page.getByText(TITLE).first()).toBeVisible({ timeout: 10_000 });
-        await openTab(page, /^Files/, true);
+        await openTab(page, /^Files/, narrow);
         const progress = page.getByRole("region", { name: "Local review progress" });
         await progress.getByRole("button", { name: "Changes since my review" }).click();
         // The mock answers at once, so the transient "Verifying…" state is not asserted; the verified result is.
@@ -117,7 +116,7 @@ test.describe("GitLab Review pane — mocked", () => {
         });
         await page.reload();
         await expect(page.getByText(TITLE).first()).toBeVisible({ timeout: 10_000 });
-        await openTab(page, /^Files/, true);
+        await openTab(page, /^Files/, narrow);
         const afterRewrite = page.getByRole("region", { name: "Local review progress" });
         await afterRewrite.getByRole("button", { name: "Changes since my review" }).click();
         await expect(afterRewrite).toContainText("The current revision does not build on the one you marked reviewed");
