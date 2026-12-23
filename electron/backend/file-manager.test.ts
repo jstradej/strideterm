@@ -2,12 +2,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs/promises";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
   listDirectory,
   searchWorkspaceFiles,
+  searchWorkspaceFileContents,
   readFilePreview,
   readFileContent,
   readFileChunk,
@@ -56,6 +57,65 @@ beforeAll(async () => {
   // safePath now requires roots to be on a runtime-supplied allowlist.
   // The runtime isn't booted in unit tests — register the temp dir directly.
   setAllowedRootsResolver(() => [tmpRoot]);
+});
+
+const ripgrepAvailable = spawnSync("rg", ["--version"], { stdio: "ignore" }).status === 0;
+test.skipIf(!ripgrepAvailable)(
+  "full text search finds previews, respects ignores with glob, and handles regex",
+  async () => {
+    const folder = path.join(tmpRoot, "content-search-test");
+    await fs.mkdir(folder, { recursive: true });
+    await execGit(folder, ["init", "-q"]);
+    await fs.writeFile(path.join(folder, "wanted.ts"), "first\nNeedle value\nlast\n");
+    await fs.writeFile(path.join(folder, "ignored.md"), "Needle value\n");
+    await fs.writeFile(path.join(folder, ".gitignore"), "ignored.ts\n");
+    await fs.writeFile(path.join(folder, "ignored.ts"), "Needle value\n");
+    await fs.mkdir(path.join(folder, "node_modules"), { recursive: true });
+    await fs.writeFile(path.join(folder, "node_modules", "generated.ts"), "Needle value\n");
+    await fs.writeFile(path.join(tmpRoot, "external.ts"), "Needle value\n");
+    try {
+      await fs.symlink(path.join(tmpRoot, "external.ts"), path.join(folder, "linked.ts"));
+    } catch {
+      // Creating symlinks can require extra privileges on Windows; the rest of the test still runs.
+    }
+    const result = await searchWorkspaceFileContents("test-owner", {
+      rootPath: folder,
+      query: "needle",
+      regex: false,
+      caseSensitive: false,
+      glob: "*.ts",
+    });
+    expect(result.matches).toContainEqual({
+      path: "wanted.ts",
+      line: 2,
+      preview: "Needle value",
+    });
+    expect(result.matches.map((match) => match.path)).toEqual(["wanted.ts"]);
+    await expect(
+      searchWorkspaceFileContents("test-owner", {
+        rootPath: tmpRoot,
+        query: "[",
+        regex: true,
+        caseSensitive: false,
+        glob: "",
+      }),
+    ).rejects.toThrow("Invalid regular expression");
+  },
+);
+
+test.skipIf(!ripgrepAvailable)("full text search marks capped results as partial", async () => {
+  const folder = path.join(tmpRoot, "content-search-cap-test");
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, "many.txt"), Array.from({ length: 510 }, (_, i) => `needle ${i}`).join("\n"));
+  const result = await searchWorkspaceFileContents("cap-owner", {
+    rootPath: folder,
+    query: "needle",
+    regex: false,
+    caseSensitive: false,
+    glob: "",
+  });
+  expect(result.matches).toHaveLength(500);
+  expect(result.partial).toBe(true);
 });
 
 afterAll(async () => {

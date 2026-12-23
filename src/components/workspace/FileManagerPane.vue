@@ -35,7 +35,9 @@
       @filter-focus="rememberFilterOrigin"
       @filter-escape="restoreListFocus"
       @filter="store.layoutMode === 'commander' ? commanderRef?.setFilter($event) : store.setFilter($event)"
-    />
+    >
+      <template #content-search><FileContentSearch /></template>
+    </FileToolbar>
     <input ref="uploadPicker" type="file" multiple hidden @change="onUploadPicked" />
     <div v-if="store.uploadStatus" class="file-manager__upload-status" role="status">{{ store.uploadStatus }}</div>
     <FileBreadcrumb v-if="store.layoutMode !== 'commander'" :items="store.breadcrumbs" @navigate="store.navigate" />
@@ -646,6 +648,7 @@ import FileToolbar from "./file-manager/FileToolbar.vue";
 import FileBreadcrumb from "./file-manager/FileBreadcrumb.vue";
 import FileTree from "./file-manager/FileTree.vue";
 import FileList from "./file-manager/FileList.vue";
+import FileContentSearch from "./file-manager/FileContentSearch.vue";
 import FileCommander from "./file-manager/FileCommander.vue";
 import type { CommanderEntry } from "./file-manager/commander-helpers.js";
 import FilePreview from "./file-manager/FilePreview.vue";

@@ -621,6 +621,7 @@ contextBridge.exposeInMainWorld("strideterm", {
   commanderSftpCopy: (payload) => invokeSshFile("ssh-file:commander-copy", payload),
   commanderForgetFolders: () => ipcRenderer.invoke("commander:forget-folders"),
   fileSearch: (p) => ipcRenderer.invoke("file:search", p),
+  fileContentSearch: (p) => ipcRenderer.invoke("file:content-search", p),
   fileList: (p) => ipcRenderer.invoke("file:list", p),
   fileTree: (p) => ipcRenderer.invoke("file:tree", p),
   filePreview: (p) => ipcRenderer.invoke("file:preview", p),

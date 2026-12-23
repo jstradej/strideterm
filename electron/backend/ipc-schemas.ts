@@ -3438,6 +3438,15 @@ export const fileSearchSchema = z.object({
 });
 export type FileSearch = z.input<typeof fileSearchSchema>;
 
+export const fileContentSearchSchema = z.object({
+  rootPath: z.string().min(1),
+  query: z.string().min(1).max(512),
+  regex: z.boolean().default(false),
+  caseSensitive: z.boolean().default(false),
+  glob: z.string().max(256).default(""),
+});
+export type FileContentSearch = z.input<typeof fileContentSearchSchema>;
+
 export const fileListSchema = z.object({
   rootPath: z.string().min(1),
   relativePath: z.string(),

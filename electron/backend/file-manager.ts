@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { searchFiles } from "./file-search.js";
-import type { FileSearch } from "./ipc-schemas.js";
+import type { FileContentSearch, FileSearch } from "./ipc-schemas.js";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -547,6 +548,139 @@ function guessMimeType(ext: string): string {
 export async function searchWorkspaceFiles(owner: string, request: FileSearch) {
   const root = safePath(request.rootPath, "");
   return searchFiles(owner, root, request, (folder) => assertRealPathInside(root, folder));
+}
+
+const contentSearches = new Map<string, AbortController>();
+const CONTENT_SEARCH_TIMEOUT_MS = 30_000;
+const CONTENT_SEARCH_LIMIT = 500;
+export function cancelFileContentSearch(owner: string) {
+  contentSearches.get(owner)?.abort();
+}
+
+export async function searchWorkspaceFileContents(owner: string, request: FileContentSearch) {
+  const root = safePath(request.rootPath, "");
+  contentSearches.get(owner)?.abort();
+  const controller = new AbortController();
+  contentSearches.set(owner, controller);
+  try {
+    await assertRealPathInside(root, root);
+  } catch (error) {
+    if (contentSearches.get(owner) === controller) contentSearches.delete(owner);
+    throw error;
+  }
+  const glob = request.glob?.trim().replace(/\\/g, "/") || "";
+  const args = [
+    "--json",
+    "--no-heading",
+    "--color",
+    "never",
+    "--no-config",
+    "--hidden",
+    "--no-follow",
+    "--max-columns",
+    "4096",
+    "--max-columns-preview",
+    ...[".git", "node_modules", ".venv", "dist", "build", "target", "coverage", ".next"].flatMap((name) => [
+      "-g",
+      `!${name}/**`,
+      "-g",
+      `!**/${name}/**`,
+    ]),
+  ];
+  if (request.caseSensitive) args.push("--case-sensitive");
+  else args.push("--ignore-case");
+  if (!request.regex) args.push("--fixed-strings");
+  args.push("--", request.query, root);
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn("rg", args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    contentSearches.delete(owner);
+    throw new Error("Could not start ripgrep for file content search.");
+  }
+  if (!child.stdout) {
+    contentSearches.delete(owner);
+    child.kill();
+    throw new Error("Ripgrep could not start the file content search.");
+  }
+  const results: Array<{ path: string; line: number; preview: string }> = [];
+  let partial = false;
+  let rest = "";
+  child.stdout.setEncoding("utf8");
+  const timer = setTimeout(() => {
+    partial = true;
+    child.kill();
+  }, CONTENT_SEARCH_TIMEOUT_MS);
+  const onAbort = () => child.kill();
+  controller.signal.addEventListener("abort", onAbort, { once: true });
+  const closed = new Promise<{ code: number | null; error?: Error }>((resolve) => {
+    child.once("error", (error) => resolve({ code: null, error }));
+    child.once("close", (code) => resolve({ code }));
+  });
+  if (controller.signal.aborted) child.kill();
+  try {
+    for await (const part of child.stdout) {
+      if (controller.signal.aborted) break;
+      rest += part;
+      if (rest.length > 64 * 1024 && !rest.includes("\n")) {
+        child.kill();
+        throw new Error("Ripgrep returned an oversized search result.");
+      }
+      let newline: number;
+      while ((newline = rest.indexOf("\n")) >= 0) {
+        const line = rest.slice(0, newline);
+        rest = rest.slice(newline + 1);
+        if (!line) continue;
+        if (line.length > 64 * 1024) throw new Error("Ripgrep returned an oversized search result.");
+        let record: {
+          type?: string;
+          data?: { path?: { text?: string }; line_number?: number; lines?: { text?: string } };
+        };
+        try {
+          record = JSON.parse(line);
+        } catch {
+          throw new Error("Ripgrep returned an invalid search result.");
+        }
+        if (record.type !== "match" || !record.data?.path?.text || !record.data.line_number) continue;
+        const relative = path.relative(root, record.data.path.text).split(path.sep).join("/");
+        const globPath = glob.includes("/") ? relative : path.posix.basename(relative);
+        if (
+          !relative ||
+          relative.startsWith("../") ||
+          relative === ".." ||
+          relative.startsWith("/") ||
+          (glob && !path.posix.matchesGlob(globPath, glob))
+        )
+          continue;
+        if (results.length === CONTENT_SEARCH_LIMIT) {
+          partial = true;
+          child.kill();
+          break;
+        }
+        results.push({
+          path: relative,
+          line: record.data.line_number,
+          preview: (record.data.lines?.text ?? "").trimEnd().slice(0, 500),
+        });
+      }
+      if (partial) break;
+    }
+    const outcome = await closed;
+    if (outcome.error?.message.includes("ENOENT"))
+      throw new Error("Ripgrep is not installed or is unavailable on PATH.");
+    if (outcome.error) throw new Error("Could not start ripgrep for file content search.");
+    if (controller.signal.aborted) return { matches: [], partial: false };
+    if (!partial && outcome.code === 2)
+      throw new Error("Invalid regular expression or ripgrep could not complete the file content search.");
+    if (!partial && outcome.code !== 0 && outcome.code !== 1)
+      throw new Error("Ripgrep could not complete the file content search.");
+    return { matches: results, partial };
+  } finally {
+    clearTimeout(timer);
+    controller.signal.removeEventListener("abort", onAbort);
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    if (contentSearches.get(owner) === controller) contentSearches.delete(owner);
+  }
 }
 
 export async function listDirectory(

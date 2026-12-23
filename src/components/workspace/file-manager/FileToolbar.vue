@@ -58,6 +58,7 @@
     >
       <Search :size="14" aria-hidden="true" />
     </button>
+    <slot name="content-search" />
     <div class="file-toolbar__search">
       <input
         ref="filterInput"

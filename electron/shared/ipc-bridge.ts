@@ -260,6 +260,7 @@ import type {
   SshKeyTransferStart,
   SshKeyTransferStop,
   FileSearch,
+  FileContentSearch,
   FileList,
   FileRead,
   FileWrite,
@@ -1474,6 +1475,9 @@ export interface StridetermAPI {
   commanderSftpCopy?: (payload: CommanderSftpCopy) => Promise<SshFileTransferStarted>;
   commanderForgetFolders?: () => Promise<void>;
   fileSearch: (p: FileSearch) => Promise<import("./file-search.js").FileSearchResult>;
+  fileContentSearch: (
+    p: FileContentSearch,
+  ) => Promise<{ matches: Array<{ path: string; line: number; preview: string }>; partial: boolean }>;
   fileList: (p: FileList) => Promise<unknown>;
   fileTree: (p: FileList) => Promise<unknown>;
   filePreview: (p: FileRead & { quickView?: boolean }) => Promise<unknown>;

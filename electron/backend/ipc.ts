@@ -151,6 +151,7 @@ import {
   agentPromptDeleteSchema,
   commanderSftpCopySchema,
   fileSearchSchema,
+  fileContentSearchSchema,
   fileListSchema,
   attachmentWorkspaceSchema,
   attachmentWorkspaceDeleteSchema,
@@ -4399,6 +4400,19 @@ export function registerIpc(
       event.sender.once("destroyed", () => cancelFileSearch(owner));
     }
     return fm.searchWorkspaceFiles(owner, p);
+  });
+  const contentSearchSenders = new WeakSet<Electron.WebContents>();
+  handle("file:content-search", async ({ sender }, payload) => {
+    const owner = "desktop:" + sender.id;
+    if (!contentSearchSenders.has(sender)) {
+      contentSearchSenders.add(sender);
+      sender.once("destroyed", () => fm.cancelFileContentSearch(owner));
+    }
+    const ws = localWorkspace(sender);
+    if (!ws) throw new Error("File content search is available only in a local Files workspace.");
+    return fm.withCallerProfile(ws.profileId || "default", () =>
+      fm.searchWorkspaceFileContents(owner, validateIpc(fileContentSearchSchema, payload, "file:content-search")),
+    );
   });
   handle("file:list", async (_event, payload) =>
     withOperationPromise({ opId: "file:list" }, async () => {
