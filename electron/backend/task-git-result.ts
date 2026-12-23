@@ -1,5 +1,6 @@
 import type { TaskGitResult } from "../shared/worktree-integration.js";
 import type { TaskState } from "../shared/types/task.js";
+import { captureGitHead } from "./agent-task-git.js";
 import { execFileText } from "./process-utils.js";
 import { sanitizeGitEnvironment } from "./shared/git-auth-utils.js";
 
@@ -21,7 +22,8 @@ export async function readTaskGitResult(cwd: string, task: TaskState): Promise<T
     return { ...empty, error: "No Git baseline was captured for this task run." };
   const options = { cwd, timeout: TIMEOUT_MS, encoding: "utf8" as const, env: sanitizeGitEnvironment() };
   try {
-    const currentHead = (await execFileText("git", ["rev-parse", "HEAD"], options)).stdout.trim();
+    const currentHead = await captureGitHead(cwd);
+    if (!currentHead) return { ...empty, error: "The task repository is no longer available." };
     const [names, status, diff] = await Promise.all([
       execFileText(
         "git",

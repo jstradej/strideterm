@@ -25,12 +25,16 @@ export interface GitContext {
 // A failed Git read must not stop an agent. Never treat a missing SHA as evidence.
 export async function captureGitHead(cwd: string): Promise<string> {
   try {
+    // Match getGitContext: Git would otherwise walk up to an unrelated parent
+    // checkout when a task has no repository of its own.
+    await access(path.join(cwd, ".git"));
     const { stdout } = await execFileText("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
       cwd,
       env: sanitizeGitEnvironment(),
       timeout: 10_000,
     });
-    return stdout.trim();
+    const head = stdout.trim();
+    return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ? head : "";
   } catch {
     return "";
   }

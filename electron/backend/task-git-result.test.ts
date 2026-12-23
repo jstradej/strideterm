@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -28,6 +28,18 @@ afterEach(async () => {
 });
 
 describe("readTaskGitResult", () => {
+  it("never reports a parent checkout when a task lacks its own repository", async () => {
+    const { cwd, baseline } = await repo();
+    const child = path.join(cwd, "child");
+    await mkdir(child);
+    await writeFile(path.join(cwd, "file.txt"), "not part of this task");
+    expect(await captureGitHead(child)).toBe("");
+    const result = await readTaskGitResult(child, { taskId: "child", baselineHead: baseline } as TaskState);
+    expect(result.error).toContain("repository");
+    expect(result.files).toEqual([]);
+    expect(result.diff).toBe("");
+  });
+
   it("returns baseline changes and includes untracked files in the dirty warning", async () => {
     const { cwd, baseline } = await repo();
     await writeFile(path.join(cwd, "file.txt"), "after\n");
