@@ -1,14 +1,17 @@
 version: 2
 updates:
-  # npm dependencies — security updates only (no version bumps)
+  # Group routine npm updates separately from security fixes and major upgrades.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: daily
     open-pull-requests-limit: 10
-    # Only create PRs for security advisories, not routine version bumps.
-    # This prevents noise while catching CVEs within hours of disclosure.
     groups:
+      routine-updates:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types: [minor, patch]
       security-patches:
         applies-to: security-updates
         patterns:

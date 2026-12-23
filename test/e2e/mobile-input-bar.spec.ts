@@ -127,6 +127,51 @@ test.describe("Mobile composer input bar", () => {
     assertNoErrors(page);
   });
 
+  test("editing a multi-line command requires a fresh confirmation before sending", async ({ page }) => {
+    await page.setViewportSize(MOBILE_VIEWPORT);
+    await openApp(page, mock);
+
+    const input = page.locator(INPUT);
+    const send = page.locator(".mobile-input-bar__send");
+    const notice = page.locator("[data-role='mobile-input-bar-multiline-notice']");
+    await input.fill("pwd\nls");
+    await send.click();
+    await expect(notice).toBeVisible();
+
+    const edited = "pwd\nls -la";
+    await input.fill(edited);
+    await expect(notice).toBeHidden();
+    await send.click();
+    await expect(notice).toBeVisible();
+    await expect(input).toHaveValue(edited);
+    expect(mock.terminalSubmits).toEqual([]);
+
+    await send.click();
+    await expect.poll(() => mock.terminalSubmits).toEqual([{ sessionId: ACTIVE_SESSION_ID, text: edited }]);
+    expect(mock.terminalInputs).toEqual([]);
+    await expect(input).toHaveValue("");
+    await expect(notice).toBeHidden();
+    assertNoErrors(page);
+  });
+
+  test("bracketed paste sends a multi-line draft intact on the first submit", async ({ page }) => {
+    await page.setViewportSize(MOBILE_VIEWPORT);
+    await openApp(page, mock);
+
+    const rows = page.locator('.terminal-host[data-session-id="ws-frontend:panel-shell"] .xterm-rows');
+    await expect(rows).toContainText("shell-ready");
+    mock.sendTerminalData(ACTIVE_SESSION_ID, "\x1b[?2004hpaste-enabled\r\n");
+    await expect(rows).toContainText("paste-enabled");
+
+    const text = "first line\n  indented line";
+    await page.locator(INPUT).fill(text);
+    await page.locator(".mobile-input-bar__send").click();
+    await expect.poll(() => mock.terminalSubmits).toEqual([{ sessionId: ACTIVE_SESSION_ID, text }]);
+    expect(mock.terminalInputs).toEqual([]);
+    await expect(page.locator(INPUT)).toHaveValue("");
+    assertNoErrors(page);
+  });
+
   test("empty submit sends a bare Enter for confirming TUI prompts", async ({ page }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);
     await openApp(page, mock);
