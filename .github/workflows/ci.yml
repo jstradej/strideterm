@@ -16,3 +16,7 @@ jobs:
       - run: npm ci
         id: install
       - run: npm run test:backend -- electron/backend/runtime.test.ts -t "native workspace and scratchpad lifecycle|automation runtime wiring|Git interest owner union|Git refresh acknowledgement" --reporter=default --hideSkippedTests
+      - run: npm run test:backend -- electron/backend/runtime.test.ts -t "native workspace and scratchpad lifecycle|automation runtime wiring|Git interest owner union|Git refresh acknowledgement" --reporter=default --hideSkippedTests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
