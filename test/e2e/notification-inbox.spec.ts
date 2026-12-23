@@ -137,7 +137,7 @@ test.describe("Notification inbox", () => {
       await expect(rows).toHaveCount(2);
       await rows
         .filter({ hasText: "Frontend App" })
-        .getByRole("button", { name: /Snooze/i })
+        .getByRole("button", { name: "Snooze 10 min", exact: true })
         .click();
       await expect(rows).toHaveCount(1);
       const deferred = center.getByRole("button", { name: /show snoozed/i });
@@ -659,10 +659,11 @@ test.describe("Notification inbox", () => {
 
       const options = center
         .getByRole("group", { name: /Answer a question/ })
-        .getByRole("combobox", { name: "More snooze options" });
+        .getByRole("button", { name: "More snooze options" });
       const bounds = (await options.boundingBox())!;
       expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(44);
-      await options.selectOption({ label: "Snooze 60 min" });
+      await options.tap();
+      await page.getByRole("option", { name: "Snooze 60 min" }).tap();
       await center.getByRole("button", { name: /show snoozed/i }).tap();
       await expect(restore).toBeVisible();
       assertNoErrors(page);

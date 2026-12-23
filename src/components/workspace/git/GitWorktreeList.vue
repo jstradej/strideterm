@@ -158,9 +158,12 @@
         <template v-else-if="plan">
           <label class="worktree-integrate__target"
             >Target branch
-            <select v-model="targetBranch" :disabled="integrating || confirming">
-              <option v-for="branch in targetBranches" :key="branch" :value="branch">{{ branch }}</option>
-            </select>
+            <CustomSelect
+              v-model="targetBranch"
+              aria-label="Target branch"
+              :disabled="integrating || confirming"
+              :options="targetBranches.map((branch) => ({ value: branch, label: branch }))"
+            />
             <button
               type="button"
               class="button button--ghost button--small"
@@ -270,6 +273,7 @@
 </template>
 
 <script setup lang="ts">
+import CustomSelect from "../../common/CustomSelect.vue";
 import { computed, onUnmounted, ref, watch } from "vue";
 import type { WorktreePlan, WorktreeRow } from "../../../../electron/shared/worktree-integration.js";
 import { isProviderInboxKind } from "../../../../electron/shared/review-providers.js";
@@ -643,13 +647,8 @@ function onDeleteWorktree(entry: any) {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
-.worktree-integrate__target select {
-  background: var(--input-bg, transparent);
-  border: 1px solid var(--border-color, #888);
-  border-radius: 4px;
-  color: inherit;
-  min-width: 10rem;
-  padding: 0.35rem;
+.worktree-integrate__target .custom-select {
+  --cs-width: min(16rem, 100%);
 }
 .worktree-integrate__rows {
   list-style: none;

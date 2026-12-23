@@ -871,16 +871,16 @@
                           Snooze 10 min
                         </button>
                         <span class="quick-action notification-snooze-more">
-                          <ChevronDown :size="14" aria-hidden="true" />
-                          <select
+                          <CustomSelect
                             aria-label="More snooze options"
+                            placeholder=""
                             title="Choose a longer snooze duration"
-                            @change="onSnoozeDurationChange(row.session, $event)"
-                          >
-                            <option value="" disabled selected>More snooze options</option>
-                            <option value="30">Snooze 30 min</option>
-                            <option value="60">Snooze 60 min</option>
-                          </select>
+                            :options="[
+                              { value: 30, label: 'Snooze 30 min' },
+                              { value: 60, label: 'Snooze 60 min' },
+                            ]"
+                            @update:model-value="onSnoozeDurationChange(row.session, $event)"
+                          />
                         </span>
                       </span>
                       <button
@@ -1078,6 +1078,7 @@
 </template>
 
 <script setup lang="ts">
+import CustomSelect from "../common/CustomSelect.vue";
 import { ref, computed, inject, onMounted, onUnmounted, nextTick, watch, type Component } from "vue";
 import {
   isPendingNotificationQuestion,
@@ -1121,7 +1122,6 @@ import {
   Bookmark,
   Bot,
   CheckCheck,
-  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -2674,8 +2674,7 @@ function snooze(s: NotificationSession, minutes = 10): void {
   notifStore.snooze(s.id, minutes * 60_000);
 }
 
-function onSnoozeDurationChange(s: NotificationSession, event: Event): void {
-  const minutes = Number((event.target as HTMLSelectElement).value);
+function onSnoozeDurationChange(s: NotificationSession, minutes: string | number): void {
   if (minutes === 30 || minutes === 60) snooze(s, minutes);
 }
 

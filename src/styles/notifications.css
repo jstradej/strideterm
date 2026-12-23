@@ -933,13 +933,20 @@
   margin-left: -1px;
   border-radius: 0 3px 3px 0;
 }
-.notification-snooze-more select {
+.notification-snooze .notification-snooze-more .custom-select {
   position: absolute;
   inset: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
-  opacity: 0;
-  cursor: pointer;
+  --cs-width: calc(100% + 2px);
+}
+.notification-snooze .notification-snooze-more .custom-select__button {
+  justify-content: center;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.notification-snooze-more .custom-select__value {
+  display: none;
 }
 .notification-item--failed .notification-item__icon,
 .notification-item__failure {
@@ -1114,7 +1121,9 @@
     min-height: 44px;
   }
 
-  .notification-snooze-more {
+  .notification-snooze-more,
+  .notification-snooze-more .custom-select__button {
+    min-height: 44px;
     min-width: 44px;
   }
 

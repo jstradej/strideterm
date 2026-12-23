@@ -282,7 +282,7 @@ describe("NotificationCenter — sessionProfileLabel render", () => {
     const wrapper = mount(NotificationCenter);
     const panel = wrapper.get("aside");
     expect(wrapper.text()).not.toContain("Snooze 10 min");
-    expect(wrapper.find('select[aria-label="More snooze options"]').exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="More snooze options"]').exists()).toBe(false);
     await panel.trigger("keydown", { key: "s" });
     expect(store.sessions[0].snoozedUntil).toBe(0);
     wrapper.unmount();
@@ -2143,11 +2143,16 @@ describe("NotificationCenter — Snoozed reminders", () => {
     const { notifStore, session } = addQuestion();
     const snooze = vi.spyOn(notifStore, "snooze");
     const wrapper = mount(NotificationCenter);
-    const select = wrapper.get('select[aria-label="More snooze options"]');
+    const select = wrapper.get('button[aria-label="More snooze options"]');
     await select.trigger("click");
     expect(snooze).not.toHaveBeenCalled();
     expect(notifStore.panelOpen).toBe(true);
-    await select.setValue(String(minutes));
+    const option = Array.from(document.querySelectorAll('[role="option"]')).find(
+      (el) => el.textContent?.trim() === `Snooze ${minutes} min`,
+    );
+    expect(option).toBeTruthy();
+    option!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    await nextTick();
     expect(snooze).toHaveBeenCalledExactlyOnceWith(session.id, minutes * 60_000);
     expect(wrapper.find("#notification-snoozed-items").exists()).toBe(true);
     wrapper.unmount();
