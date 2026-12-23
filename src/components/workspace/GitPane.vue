@@ -438,6 +438,7 @@
                 :snapshot="snapshot"
                 :workspaces="workspaces"
                 :workspace-id="workspaceId"
+                :active-root-path="activeRootPath"
                 :git-ui="gitUi"
                 :push-remote="pushRemote"
               />

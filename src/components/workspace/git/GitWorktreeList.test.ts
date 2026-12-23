@@ -152,6 +152,55 @@ describe("GitWorktreeList ordering", () => {
   });
 });
 
+describe("GitWorktreeList branch integration", () => {
+  const plan = {
+    targetBranch: "main", targetHead: "target-head", targetPath: "/wt/main", targetBlocked: "",
+    rows: [
+      { branch: "main", head: "target-head", path: "/wt/main", files: [], overlap: [], ahead: 0, behind: 0, blocked: "", merged: false },
+      { branch: "feature-slow", head: "slow-head", path: "/wt/slow", files: ["z"], overlap: [], ahead: 4, behind: 0, blocked: "", merged: false },
+      { branch: "feature-fast", head: "fast-head", path: "/wt/fast", files: ["a", "b"], overlap: ["a"], ahead: 1, behind: 0, blocked: "", merged: false },
+      { branch: "blocked", head: "blocked-head", path: "/wt/blocked", files: [], overlap: [], ahead: 2, behind: 0, blocked: "Working tree is dirty", merged: false },
+    ],
+  };
+
+  test("loads only after expansion and displays blocked and overlap details", async () => {
+    const wrapper = mountList({ activeRootPath: "/repo" });
+    const app = useAppStore();
+    const gitWorktreePlan = vi.fn().mockResolvedValue(plan);
+    vi.spyOn(app, "getApi").mockReturnValue({ gitWorktreePlan } as never);
+    expect(gitWorktreePlan).not.toHaveBeenCalled();
+    await wrapper.get(".worktree-integrate__toggle").trigger("click");
+    await flushPromises();
+    expect(gitWorktreePlan).toHaveBeenCalledExactlyOnceWith({ workspaceId: "ws-1", rootPath: "/repo" });
+    expect(wrapper.text()).toContain("Working tree is dirty");
+    expect(wrapper.text()).toContain("overlapping file: a");
+    expect(wrapper.findAll('.worktree-integrate__rows input[type="checkbox"]')).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  test("reviews selected branches in ascending ahead order before integration", async () => {
+    const wrapper = mountList({ activeRootPath: "/repo" });
+    const app = useAppStore();
+    const gitWorktreePlan = vi.fn().mockResolvedValue(plan);
+    const gitWorktreeIntegrate = vi.fn().mockResolvedValue({ merged: ["feature-fast", "feature-slow"], error: "" });
+    vi.spyOn(app, "getApi").mockReturnValue({ gitWorktreePlan, gitWorktreeIntegrate } as never);
+    await wrapper.get(".worktree-integrate__toggle").trigger("click");
+    await flushPromises();
+    const checkboxes = wrapper.findAll('.worktree-integrate__rows input[type="checkbox"]');
+    await checkboxes[0].setValue(true);
+    await checkboxes[1].setValue(true);
+    await wrapper.findAll("button").find(button => button.text().includes("Review 2"))!.trigger("click");
+    expect(wrapper.text()).toContain("feature-fast → feature-slow");
+    await wrapper.findAll("button").find(button => button.text() === "Confirm integration")!.trigger("click");
+    await flushPromises();
+    expect(gitWorktreeIntegrate).toHaveBeenCalledWith({
+      workspaceId: "ws-1", rootPath: "/repo", targetBranch: "main", targetHead: "target-head",
+      sources: [{ branch: "feature-fast", head: "fast-head" }, { branch: "feature-slow", head: "slow-head" }],
+    });
+    wrapper.unmount();
+  });
+});
+
 describe("GitWorktreeList clipboard", () => {
   afterEach(() => {
     vi.useRealTimers();
