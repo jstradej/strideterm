@@ -517,6 +517,12 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     }
   }
 
+  function collapseAllFolders(): void {
+    for (const [path, node] of treeNodes.value) {
+      if (path && node.expanded) node.expanded = false;
+    }
+  }
+
   function collapseTreeNode(relativePath: string): void {
     const next = new Map(treeNodes.value);
     const node = next.get(relativePath);
@@ -1670,6 +1676,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     expandTreeNode,
     revealTreeFile,
     collapseTreeNode,
+    collapseAllFolders,
     selectEntry,
     activateTab,
     closeTab,

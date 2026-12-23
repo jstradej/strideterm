@@ -108,6 +108,24 @@ describe("FileTree name filter", () => {
 
   const labels = (wrapper: ReturnType<typeof mount>) => wrapper.findAll(".tree-node__name").map((node) => node.text());
 
+  it.each([true, false])(
+    "collapses all branches without navigating or discarding loaded children (editor=%s)",
+    async (editorLayout) => {
+      const store = seedTree();
+      store.currentPath = "src/lib";
+      const wrapper = mount(FileTree, { props: { editorLayout } });
+      expect(labels(wrapper)).toContain("distro");
+      await wrapper.get('button[aria-label="Collapse all folders"]').trigger("click");
+      expect(labels(wrapper)).toContain("src");
+      expect(labels(wrapper)).not.toContain("lib");
+      expect(store.treeNodes.get("")?.expanded).toBe(true);
+      for (const path of ["dist", "src", "src/lib"]) expect(store.treeNodes.get(path)?.expanded).toBe(false);
+      expect(store.treeNodes.get("src/lib")?.children?.length).toBe(1);
+      expect(store.currentPath).toBe("src/lib");
+      wrapper.unmount();
+    },
+  );
+
   it("hides folders whose name and loaded contents do not match, and lists a matching folder in full", () => {
     const store = seedTree();
     store.filterText = " DIST ";

@@ -4,6 +4,15 @@
       <span class="file-tree__root-icon">▣</span>
       <strong>{{ rootName }}</strong>
       <span class="file-tree__root-path" :title="store.rootPath">{{ store.rootPath }}</span>
+      <button
+        class="file-tree__collapse"
+        type="button"
+        aria-label="Collapse all folders"
+        title="Collapse all folders"
+        @click="store.collapseAllFolders()"
+      >
+        <ChevronsDownUp :size="15" aria-hidden="true" />
+      </button>
     </div>
     <FileTreeNode
       v-for="child in visibleChildren"
@@ -21,6 +30,7 @@
 </template>
 
 <script setup lang="ts">
+import { ChevronsDownUp } from "@lucide/vue";
 import { computed, watch, ref, nextTick } from "vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import FileTreeNode from "./FileTreeNode.vue";
@@ -87,6 +97,13 @@ const emptyMessage = computed(() => {
   border-bottom: 1px solid color-mix(in srgb, var(--border), transparent 25%);
 }
 
+.file-tree__root strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .file-tree__root-icon {
   color: var(--accent);
   font-size: 13px;
@@ -100,7 +117,30 @@ const emptyMessage = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
+.file-tree__collapse {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+.file-tree__collapse:hover,
+.file-tree__collapse:focus-visible {
+  color: var(--text);
+  background: var(--surface-hover, color-mix(in srgb, var(--text), transparent 92%));
+}
+@media (any-pointer: coarse) {
+  .file-tree__collapse {
+    width: 40px;
+    height: 40px;
+  }
+}
 .file-tree__empty {
   padding: 12px;
   color: var(--muted);
