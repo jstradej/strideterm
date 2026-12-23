@@ -5,7 +5,7 @@
     type="search"
     aria-label="Filter changed files"
     placeholder="Filter files by name or path"
-    title="Filter the list by name or path. Commit and stash still include checked files hidden by the filter."
+    title="Filter the list by name or path (Ctrl+F / Cmd+F). Commit and stash still include checked files hidden by the filter."
     autocomplete="off"
     spellcheck="false"
     @keydown.esc.stop.prevent="query = ''"

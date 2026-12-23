@@ -139,6 +139,7 @@
                   :staging-enabled="newView"
                   :staging-busy="!!gitUi.busyAction || operation.inProgress"
                   @select="onFileSelect"
+                  @keydown="onChangesKeydown"
                   @toggle-select="toggleSelect"
                   @context-menu="onFileContextMenu"
                   @stage-file="onStageFile"
@@ -370,6 +371,7 @@
               :staging-enabled="newView"
               :staging-busy="!!gitUi.busyAction || operation.inProgress"
               @select="onFileSelect"
+              @keydown="onChangesKeydown"
               @toggle-select="toggleSelect"
               @context-menu="onFileContextMenu"
               @stage-file="onStageFile"
@@ -759,6 +761,23 @@ function updateMobileLayout() {
   compactChanges.value = mobileViewport || changesWidth < 640 || mobileMode.value === "commit";
   mobileMode.value = compactChanges.value ? mobileMode.value || "list" : "";
   mobileLayout.value = compactChanges.value && changesWidth >= 640 ? "split" : "single";
+}
+
+function onChangesKeydown(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.shiftKey ||
+    event.altKey ||
+    event.ctrlKey === event.metaKey ||
+    event.key.toLowerCase() !== "f"
+  )
+    return;
+  const filter = changesRoot.value?.querySelector<HTMLInputElement>(".git-changes__path-filter");
+  if (!filter) return;
+  event.preventDefault();
+  filter.focus();
+  filter.select();
 }
 
 onMounted(() => {

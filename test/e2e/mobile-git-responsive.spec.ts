@@ -219,7 +219,16 @@ test.describe("mobile Git Changes responsive renderer", () => {
         mobile ? ".git-changes__mobile-list > .gct" : ".git-section__files--split > .git-card > .gct",
       );
       const filter = page.getByRole("searchbox", { name: "Filter changed files" });
-      await filter.fill("SRC/legacy/");
+      const firstRow = scroller.locator(".gct-node__row").first();
+      await firstRow.press("Control+Shift+f");
+      await expect(filter).not.toBeFocused();
+      await firstRow.press("Control+f");
+      await expect(filter).toBeFocused();
+      await filter.fill("src/");
+      await firstRow.press("Meta+f");
+      await expect(filter).toBeFocused();
+      await page.keyboard.type("SRC/legacy/");
+      await expect(filter).toHaveValue("SRC/legacy/");
       const files = scroller.locator(".gct-node__row:not(.gct-node__row--folder)");
       await expect(files).toHaveCount(1);
       await expect(files).toContainText("old-mobile.css");
