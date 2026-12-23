@@ -235,6 +235,20 @@ test.describe("mobile Git Changes responsive renderer", () => {
       await filter.press("Escape");
       await expect(filter).toHaveValue("");
       await expect(scroller.getByText("conflict-resolver.ts", { exact: true })).toBeVisible();
+      const checked = scroller
+        .getByRole("checkbox", {
+          name: "Select src/components/workspace/git/GitPane.vue for commit and stash",
+        })
+        .first();
+      await checked.check();
+      await filter.fill("old-mobile.css");
+      const warning = root.getByText("1 selected · 1 hidden by filter", { exact: true });
+      await expect(warning).toBeVisible();
+      if (mobile) await expect(warning).toBeInViewport();
+      await filter.press("Escape");
+      await expect(warning).toHaveCount(0);
+      await expect(checked).toBeChecked();
+      await checked.uncheck();
 
       const listBox = await scroller.boundingBox();
       await scroller.evaluate((el) => {

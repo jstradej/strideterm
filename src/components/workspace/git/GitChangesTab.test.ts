@@ -525,6 +525,33 @@ describe("GitChangesTab", () => {
     expect(filter.element.value).toBe("");
   });
 
+  test("counts a checked path once even when both staged and unstaged entries are filtered out", async () => {
+    observedWidth = 900;
+    const wrapper = mountTab({
+      snapshot: {
+        dirty: true,
+        staged: [{ path: "lib/a.ts", code: "M" }],
+        unstaged: [
+          { path: "lib/a.ts", code: "M" },
+          { path: "lib/b.ts", code: "M" },
+        ],
+        untracked: [],
+      },
+    });
+    await flushPromises();
+    const list = wrapper.get(".git-section__files--split");
+    const filter = list.get('input[type="search"]');
+    for (const path of ["lib/a.ts", "lib/b.ts"]) {
+      await list.get(`[aria-label="Select ${path} for commit and stash"]`).setValue(true);
+    }
+    await filter.setValue("b.ts");
+    expect(list.get(".git-changes__hidden-selection").text()).toBe("2 selected · 1 hidden by filter");
+    await filter.setValue("missing");
+    expect(list.get(".git-changes__hidden-selection").text()).toBe("2 selected · 2 hidden by filter");
+    await filter.setValue("");
+    expect(list.find(".git-changes__hidden-selection").exists()).toBe(false);
+  });
+
   test("intersects mobile scope and path filters without changing the commit selection", async () => {
     const wrapper = mountTab({
       snapshot: {
@@ -544,8 +571,9 @@ describe("GitChangesTab", () => {
     await list.get('input[type="search"]').setValue("lib/");
     await filters.find((btn) => btn.text().startsWith("Unstaged"))!.trigger("click");
     expect(list.findAll(".gct-node__name").map((row) => row.text())).toEqual(["b.ts"]);
-    expect(wrapper.get(".git-changes__mobile-dock").text()).toContain("1 selected");
+    expect(wrapper.get(".git-changes__mobile-dock").text()).toContain("1 selected · 1 hidden by filter");
     await wrapper.get(".git-changes__mobile-dock .button").trigger("click");
+    expect(wrapper.get(".git-changes__commit-screen").text()).toContain("1 selected · 1 hidden by filter");
     await wrapper.get(".git-changes__commit-screen textarea").setValue("selected only");
     await wrapper.findAll(".git-changes__mobile-dock .button").at(-1)!.trigger("click");
     await flushPromises();

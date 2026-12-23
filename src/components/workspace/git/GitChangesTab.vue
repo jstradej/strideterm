@@ -126,6 +126,9 @@
                 </div>
                 <GitDiffStat v-if="!compactChanges" :stat="snapshot.diffStat" />
                 <GitChangesPathFilter v-if="allChangedFiles.length" v-model="pathFilter" />
+                <span v-if="hiddenSelection" role="status" class="git-changes__hidden-selection">{{
+                  hiddenSelection
+                }}</span>
                 <GitChangeTree
                   ref="desktopTree"
                   :empty-message="emptyMessage"
@@ -508,7 +511,8 @@
             placeholder="Describe the change…"
             :disabled="commitBusy || !!gitUi.busyAction || operation.inProgress"
           />
-          <strong>{{
+          <strong v-if="hiddenSelection" class="git-changes__hidden-selection">{{ hiddenSelection }}</strong>
+          <strong v-else>{{
             selectedPaths.size ? `Selected paths (${selectedPaths.size})` : `All changes (${distinctPaths.size} files)`
           }}</strong>
           <p>Selection is by path. Staged and unstaged changes to the same file are committed together.</p>
@@ -519,7 +523,8 @@
 
     <footer v-if="mobileMode" class="git-changes__mobile-dock">
       <template v-if="mobileMode === 'list' || (mobileLayout === 'split' && mobileMode === 'diff')">
-        <span>{{ selectedPaths.size ? `${selectedPaths.size} selected` : `${distinctPaths.size} files` }}</span>
+        <span v-if="hiddenSelection" role="status" class="git-changes__hidden-selection">{{ hiddenSelection }}</span>
+        <span v-else>{{ selectedPaths.size ? `${selectedPaths.size} selected` : `${distinctPaths.size} files` }}</span>
         <button v-if="snapshot.dirty" type="button" class="button" @click="openMobileCommit">
           {{ selectedPaths.size ? `Commit ${selectedPaths.size}…` : "Commit all…" }}
         </button>
@@ -1102,6 +1107,15 @@ const filteredFiles = computed(() => {
   );
 });
 
+const hiddenSelection = computed(() => {
+  const selected = selectedPaths.value;
+  if (!selected.size || filteredFiles.value === allChangedFiles.value) return "";
+  // A path is visible if either its staged or unstaged entry is still in the list.
+  const hidden = new Set(selected);
+  for (const file of filteredFiles.value) hidden.delete(file.path);
+  return hidden.size ? `${selected.size} selected · ${hidden.size} hidden by filter` : "";
+});
+
 const renameSelection = computed(() => buildCommitSelection(allChangedFiles.value, selectedPaths.value));
 const selectedPathPrefix = computed(() => {
   const path = String(props.gitUi.selectedDiff?.path || "");
@@ -1560,6 +1574,12 @@ useContextMenu({
   color: var(--text);
   font: inherit;
   font-size: 16px;
+}
+
+.git-changes__hidden-selection {
+  color: var(--warning, var(--accent));
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .git-changes__mobile-dock {
