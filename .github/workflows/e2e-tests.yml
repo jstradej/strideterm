@@ -12,13 +12,13 @@ permissions:
 
 jobs:
   # ci.yml already runs ESLint and Prettier on every platform.
-  # Split the full suite across the two Linux browser runners. This also
+  # Split the full suite across three Linux browser runners. This also
   # covers the layout specs that run separately on Windows and macOS.
   e2e:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -29,7 +29,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps --only-shell chromium
       - name: Run E2E tests
         run: npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload HTML report
