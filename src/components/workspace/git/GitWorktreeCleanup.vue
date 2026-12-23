@@ -86,13 +86,7 @@ const notifications = useNotificationStore();
 const emit = defineEmits<{ finished: [] }>();
 const available = computed(() => {
   const api = app.getApi();
-  return (
-    !api?.isRemote &&
-    !app.isRemoteTransport &&
-    !isPeerWindow() &&
-    !!api?.gitWorktreeCleanupPlan &&
-    !!api?.gitWorktreeCleanup
-  );
+  return !api?.isRemote && !isPeerWindow() && !!api?.gitWorktreeCleanupPlan && !!api?.gitWorktreeCleanup;
 });
 const plan = ref<WorktreeCleanupPlan | null>(null);
 const selected = ref<string[]>([]);

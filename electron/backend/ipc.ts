@@ -4410,9 +4410,15 @@ export function registerIpc(
     }
     const ws = localWorkspace(sender);
     if (!ws) throw new Error("File content search is available only in a local Files workspace.");
-    return fm.withCallerProfile(ws.profileId || "default", () =>
-      fm.searchWorkspaceFileContents(owner, validateIpc(fileContentSearchSchema, payload, "file:content-search")),
+    const request = validateIpc(fileContentSearchSchema, payload, "file:content-search");
+    if (path.resolve(request.rootPath) !== path.resolve(ws.cwd)) throw new Error("The Files workspace changed.");
+    const result = await fm.withCallerProfile(ws.profileId || "default", () =>
+      fm.searchWorkspaceFileContents(owner, request),
     );
+    const current = localWorkspace(sender);
+    if (!current || current.id !== ws.id || current.profileId !== ws.profileId || current.cwd !== ws.cwd)
+      throw new Error("The Files workspace changed.");
+    return result;
   });
   handle("file:list", async (_event, payload) =>
     withOperationPromise({ opId: "file:list" }, async () => {

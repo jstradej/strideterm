@@ -41,14 +41,16 @@
     </form>
     <p v-if="contentError" role="alert">{{ contentError }}</p>
     <p v-else-if="contentSearching" role="status">Searching…</p>
-    <p v-else-if="contentMatches.length === 0 && contentSearched">No matches found.</p>
+    <p v-else-if="contentMatches.length === 0 && contentSearched && !contentPartial">No matches found.</p>
     <div v-for="[file, matches] in contentGroups" :key="file" class="fc__content-file">
       <strong>{{ file }}</strong>
       <button v-for="match in matches" :key="match.line" type="button" @click="openContentMatch(match)">
         <span>{{ match.line }}</span> {{ match.preview }}
       </button>
     </div>
-    <small v-if="contentPartial">Showing partial results (up to 500 matches).</small>
+    <small v-if="contentPartial"
+      >Partial results. Search stops after 500 matches or 30 seconds and skips oversized lines.</small
+    >
   </dialog>
 </template>
 <script setup lang="ts">

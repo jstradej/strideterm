@@ -605,6 +605,9 @@ export async function searchWorkspaceFileContents(owner: string, request: FileCo
   }
   const results: Array<{ path: string; line: number; preview: string }> = [];
   let partial = false;
+  let skippedLargeLine = false;
+  let discarding = false;
+  const maxRecord = 64 * 1024;
   let rest = "";
   child.stdout.setEncoding("utf8");
   const timer = setTimeout(() => {
@@ -621,17 +624,24 @@ export async function searchWorkspaceFileContents(owner: string, request: FileCo
   try {
     for await (const part of child.stdout) {
       if (controller.signal.aborted) break;
-      rest += part;
-      if (rest.length > 64 * 1024 && !rest.includes("\n")) {
-        child.kill();
-        throw new Error("Ripgrep returned an oversized search result.");
-      }
+      // rg --json can emit entire minified lines regardless of --max-columns.
+      // Discard one oversized record and keep later matches usable.
+      const chunk = String(part);
+      if (discarding) {
+        const end = chunk.indexOf("\n");
+        if (end < 0) continue;
+        rest = chunk.slice(end + 1);
+        discarding = false;
+      } else rest += chunk;
       let newline: number;
       while ((newline = rest.indexOf("\n")) >= 0) {
         const line = rest.slice(0, newline);
         rest = rest.slice(newline + 1);
         if (!line) continue;
-        if (line.length > 64 * 1024) throw new Error("Ripgrep returned an oversized search result.");
+        if (line.length > maxRecord) {
+          skippedLargeLine = true;
+          continue;
+        }
         let record: {
           type?: string;
           data?: { path?: { text?: string }; line_number?: number; lines?: { text?: string } };
@@ -663,6 +673,11 @@ export async function searchWorkspaceFileContents(owner: string, request: FileCo
           preview: (record.data.lines?.text ?? "").trimEnd().slice(0, 500),
         });
       }
+      if (rest.length > maxRecord) {
+        discarding = true;
+        skippedLargeLine = true;
+        rest = "";
+      }
       if (partial) break;
     }
     const outcome = await closed;
@@ -674,7 +689,7 @@ export async function searchWorkspaceFileContents(owner: string, request: FileCo
       throw new Error("Invalid regular expression or ripgrep could not complete the file content search.");
     if (!partial && outcome.code !== 0 && outcome.code !== 1)
       throw new Error("Ripgrep could not complete the file content search.");
-    return { matches: results, partial };
+    return { matches: results, partial: partial || skippedLargeLine };
   } finally {
     clearTimeout(timer);
     controller.signal.removeEventListener("abort", onAbort);

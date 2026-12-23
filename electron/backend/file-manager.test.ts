@@ -103,6 +103,22 @@ test.skipIf(!ripgrepAvailable)(
   },
 );
 
+test.skipIf(!ripgrepAvailable)(
+  "search continues after an oversized result and preserves case-sensitive regex semantics",
+  async () => {
+    const folder = path.join(tmpRoot, "large-search");
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, "data.ts"), "Needle " + "x".repeat(150000) + "\nneedle small\nNeedle small\n");
+    const result = await searchWorkspaceFileContents("large", {
+      rootPath: folder,
+      query: "^Needle",
+      regex: true,
+      caseSensitive: true,
+    });
+    expect(result).toEqual({ matches: [{ path: "data.ts", line: 3, preview: "Needle small" }], partial: true });
+  },
+);
+
 test.skipIf(!ripgrepAvailable)("full text search marks capped results as partial", async () => {
   const folder = path.join(tmpRoot, "content-search-cap-test");
   await fs.mkdir(folder, { recursive: true });

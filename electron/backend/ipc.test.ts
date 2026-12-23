@@ -816,6 +816,26 @@ describe("agent usage profile IPC", () => {
     }
   });
 
+  test("desktop discovery takes its window from IPC and Files rejects other roots", async () => {
+    const runtime = makeUsageRuntime();
+    runtime.listLocalDevServers = vi.fn(async () => []);
+    runtime.commanderWorkspace = vi.fn(() => ({ id: "ws", profileId: "default", cwd: "/current" }));
+    const dispose = registerIpc(runtime, () => {}, {
+      getWindowIdByWebContentsId: (id) => (id === 123 ? "owner" : undefined),
+    });
+    try {
+      const event = { sender: { id: 123, once: vi.fn() } };
+      const servers = handleRegistry.get("terminal:local-dev-ports") as (e: unknown, spoof: string) => Promise<unknown>;
+      await servers(event, "other-window");
+      expect(runtime.listLocalDevServers).toHaveBeenCalledExactlyOnceWith("owner");
+      await expect(servers({ sender: { id: 789 } }, "owner")).rejects.toThrow("owning window");
+      const search = handleRegistry.get("file:content-search") as (e: unknown, p: unknown) => Promise<unknown>;
+      await expect(search(event, { rootPath: "/other", query: "test" })).rejects.toThrow("workspace changed");
+    } finally {
+      dispose();
+    }
+  });
+
   test("worktree cleanup requires an owning window and validates preview and removal payloads", async () => {
     const runtime = makeUsageRuntime();
     runtime.gitWorktreeCleanupPlan = vi.fn(async () => ({
