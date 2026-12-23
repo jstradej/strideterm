@@ -1,6 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+// Keep the real SQLite databases and file fixtures on the runner's scratch
+// disk. On hosted Windows the default user temp directory is on the OS disk.
+const runnerTemp = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_TEMP;
+
 export default defineConfig({
   test: {
     environment: "node",
@@ -37,6 +41,7 @@ export default defineConfig({
     // there, so point both sides of the hook — runtime.ts and notify.mjs — at
     // a scratch directory instead.
     env: {
+      ...(runnerTemp ? { TEMP: runnerTemp, TMP: runnerTemp } : {}),
       STRIDETERM_HOOKS_DIR: fileURLToPath(new URL("./node_modules/.tmp/strideterm-hooks-test", import.meta.url)),
     },
   },
