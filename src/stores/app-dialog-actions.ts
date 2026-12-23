@@ -70,7 +70,13 @@ interface DialogActionsCtx {
   withSuppressedBroadcast: (fn: () => Promise<void>) => Promise<void>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getPanelByViewId: (viewId: string, workspace?: any) => any;
-  createWorktree: (workspaceId: string, name: string, rootPath?: string) => Promise<void>;
+  createWorktree: (
+    workspaceId: string,
+    name: string,
+    rootPath?: string,
+    baseCommit?: string,
+    baseRef?: string,
+  ) => Promise<void>;
   activateWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspaceGroup: (input: { name: string; icon: string; color: string }) => Promise<string>;
   setWorkspaceGroup: (workspaceId: string, groupId: string) => Promise<void>;
@@ -1345,8 +1351,20 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       onCancel: closeDialog,
       onPreview: async ({ name, rootPath }: { name: string; rootPath: string }) =>
         (await (ctx.getApi() as CallableTransport).previewWorktreePath({ workspaceId, name, rootPath })) as string,
-      onSubmit: async ({ name, rootPath }: { name: string; rootPath: string }) => {
-        await ctx.createWorktree(workspaceId, name, rootPath);
+      onBranches: async ({ rootPath }: { rootPath: string }) =>
+        (await (ctx.getApi() as CallableTransport).gitListBranches({ workspaceId, rootPath })) as unknown,
+      onSubmit: async ({
+        name,
+        rootPath,
+        baseCommit,
+        baseRef,
+      }: {
+        name: string;
+        rootPath: string;
+        baseCommit?: string;
+        baseRef?: string;
+      }) => {
+        await ctx.createWorktree(workspaceId, name, rootPath, baseCommit, baseRef);
         closeDialog();
       },
     });

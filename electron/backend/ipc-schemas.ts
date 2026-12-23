@@ -2158,6 +2158,14 @@ export const worktreeSchema = z.object({
   workspaceId: nonEmptyString,
   name: nonEmptyString,
   rootPath: z.string().optional(),
+  baseCommit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/i)
+    .optional(),
+  baseRef: z
+    .string()
+    .regex(/^refs\/(heads|remotes)\/[A-Za-z0-9._/-]+$/)
+    .optional(),
 });
 export type WorktreePayload = z.infer<typeof worktreeSchema>;
 

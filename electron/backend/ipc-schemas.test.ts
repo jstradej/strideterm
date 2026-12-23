@@ -1248,6 +1248,15 @@ describe("ipc-schemas", () => {
         ),
       ).toThrow();
     });
+
+    test("accepts a short starting commit and rejects ref injection", () => {
+      expect(
+        validateIpc(worktreeSchema, { workspaceId: "ws-1", name: "feature", baseCommit: "abc1234" }, "test").baseCommit,
+      ).toBe("abc1234");
+      expect(() =>
+        validateIpc(worktreeSchema, { workspaceId: "ws-1", name: "feature", baseCommit: "HEAD~1" }, "test"),
+      ).toThrow();
+    });
   });
 
   describe("removeWorktreeSchema", () => {

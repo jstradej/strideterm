@@ -38,6 +38,33 @@ describe("WorktreeDialog", () => {
     expect(wrapper.find(".worktree-destination code").text()).toBe("/repo/.strideterm/tree/feature-my-branch");
   });
 
+  test("lists local and remote starting branches and submits the selected commit", async () => {
+    const onBranches = vi.fn().mockResolvedValue({
+      current: "master",
+      local: [{ name: "master", lastCommit: "1111111", lastSubject: "local subject" }],
+      remotes: [{ name: "origin/master", lastCommit: "2222222", lastSubject: "remote subject" }],
+    });
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mountDialog({ onBranches, onSubmit, preselectedRootPath: "/repo" });
+    await flushPromises();
+    await wrapper.findAll(".custom-select__button")[0]!.trigger("click");
+    expect(document.body.textContent).toContain("origin/master");
+    const remoteOption = [...document.querySelectorAll<HTMLElement>(".custom-select__option")].find(
+      (item) => item.textContent === "origin/master",
+    );
+    expect(remoteOption).toBeTruthy();
+    remoteOption!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await wrapper.find('input[name="name"]').setValue("feature");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(onSubmit).toHaveBeenCalledWith({
+      name: "feature",
+      rootPath: "/repo",
+      baseCommit: "2222222",
+      baseRef: "refs/remotes/origin/master",
+    });
+  });
+
   test("keeps the latest preview when an earlier request resolves late", async () => {
     let resolveOld!: (value: string) => void;
     const onPreview = vi.fn(({ name }: { name: string }) => {

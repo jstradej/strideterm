@@ -15,6 +15,14 @@
         </small>
       </label>
       <label>
+        <span>Starting branch</span>
+        <CustomSelect v-model="startingRef" :options="branchOptions" :loading="branchesLoading" searchable />
+        <small v-if="branchError" class="form__hint form__hint--error">{{ branchError }}</small>
+        <small v-else-if="selectedBranch" class="form__hint worktree-commit" aria-live="polite">
+          {{ selectedBranch.lastCommit }} · {{ selectedBranch.lastSubject || "No commit subject" }}
+        </small>
+      </label>
+      <label>
         <span>Branch name</span>
         <input
           ref="inputRef"
@@ -59,6 +67,12 @@ interface Props {
   preselectedRootPath?: string;
 }
 
+interface BranchList {
+  current?: string;
+  local?: Array<{ name: string; lastCommit: string; lastSubject: string }>;
+  remotes?: Array<{ name: string; lastCommit: string; lastSubject: string }>;
+}
+
 const props = withDefaults(defineProps<Props>(), {
   repoChoices: () => [],
   preselectedRootPath: "",
@@ -81,7 +95,14 @@ const selectedRoot = ref(props.preselectedRootPath || props.repoChoices[0]?.valu
 const submitting = ref(false);
 const errorMessage = ref("");
 const destinationPath = ref("");
+const startingRef = ref("current");
+const branchOptions = ref([{ value: "current", label: "Current HEAD" }]);
+const selectedBranch = ref<{ lastCommit: string; lastSubject: string; ref?: string } | null>(null);
+const branchDetails = ref(new Map<string, { lastCommit: string; lastSubject: string; ref: string }>());
+const branchesLoading = ref(false);
+const branchError = ref("");
 let previewRequestId = 0;
+let branchRequestId = 0;
 
 const repoOptions = computed(() => props.repoChoices.map((r) => ({ value: r.value, label: r.label })));
 
@@ -115,6 +136,56 @@ watch(
   { immediate: true },
 );
 
+watch(
+  selectedRoot,
+  async (root) => {
+    const requestId = ++branchRequestId;
+    branchesLoading.value = true;
+    branchError.value = "";
+    startingRef.value = "current";
+    selectedBranch.value = null;
+    try {
+      const list = (await (attrs.onBranches as ((payload: { rootPath: string }) => Promise<BranchList>) | undefined)?.({
+        rootPath: root || "",
+      })) as BranchList | undefined;
+      if (requestId !== branchRequestId) return;
+      const current = list?.current || "HEAD";
+      const currentDetails = (list?.local || []).find((branch) => branch.name === current);
+      selectedBranch.value = currentDetails || null;
+      const options = [{ value: "current", label: `Current (${current})` }];
+      const details = new Map<string, { lastCommit: string; lastSubject: string; ref: string }>();
+      for (const branch of list?.local || []) {
+        const value = `ref:refs/heads/${branch.name}`;
+        options.push({ value, label: branch.name });
+        details.set(value, { ...branch, ref: `refs/heads/${branch.name}` });
+      }
+      for (const branch of list?.remotes || []) {
+        const value = `ref:refs/remotes/${branch.name}`;
+        options.push({ value, label: branch.name });
+        details.set(value, { ...branch, ref: `refs/remotes/${branch.name}` });
+      }
+      branchOptions.value = options.filter(
+        (option, index, all) => all.findIndex((item) => item.value === option.value) === index,
+      );
+      branchDetails.value = details;
+      branchOptions.value[0]!.value = "current";
+    } catch (error) {
+      if (requestId === branchRequestId) branchError.value = extractErrorMessage(error);
+    } finally {
+      if (requestId === branchRequestId) branchesLoading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+watch(startingRef, (value) => {
+  if (value === "current") {
+    selectedBranch.value = null;
+    return;
+  }
+  selectedBranch.value = branchDetails.value.get(value) || null;
+});
+
 async function handleSubmit() {
   const name = branchName.value.trim();
   if (!name || submitting.value) return;
@@ -122,9 +193,16 @@ async function handleSubmit() {
   submitting.value = true;
   errorMessage.value = "";
   try {
-    await (attrs.onSubmit as ((payload: { name: string; rootPath: string }) => Promise<void>) | undefined)?.({
+    await (
+      attrs.onSubmit as
+        | ((payload: { name: string; rootPath: string; baseCommit?: string; baseRef?: string }) => Promise<void>)
+        | undefined
+    )?.({
       name,
       rootPath: selectedRoot.value || "",
+      ...(startingRef.value !== "current"
+        ? { baseCommit: selectedBranch.value?.lastCommit, baseRef: selectedBranch.value?.ref }
+        : {}),
     });
   } catch (err) {
     errorMessage.value = extractErrorMessage(err);
@@ -145,6 +223,13 @@ function extractErrorMessage(err: unknown): string {
   color: var(--muted);
   font-size: 11px;
   margin-top: 4px;
+}
+
+.form__hint--error {
+  color: var(--danger, #d55);
+}
+.worktree-commit {
+  overflow-wrap: anywhere;
 }
 
 .worktree-destination {

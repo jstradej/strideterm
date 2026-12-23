@@ -1939,13 +1939,21 @@ Its workspaces are kept and become ungrouped.`
     if (state) mergeJiraViewState(current.workspaceId, state);
   }
 
-  async function createWorktree(workspaceId: string, name: string, rootPath = ""): Promise<void> {
+  async function createWorktree(
+    workspaceId: string,
+    name: string,
+    rootPath = "",
+    baseCommit = "",
+    baseRef = "",
+  ): Promise<void> {
     if (!workspaceId || !name) return;
     ctx.adoptPayload(
       (await (ctx.getApi() as CallableTransport).createWorktree({
         workspaceId,
         name,
         rootPath,
+        ...(baseCommit ? { baseCommit } : {}),
+        ...(baseRef ? { baseRef } : {}),
       })) as StatePayload,
     );
     ctx.splitGroup.value = null;
