@@ -34,7 +34,7 @@ if [[ -z "$__strideterm_prompt_installed" ]]; then
 
   # Bash 5.1+ supports PS0 for preexec-like behavior
   if [[ "${BASH_VERSINFO[0]}" -ge 5 ]] && [[ "${BASH_VERSINFO[1]}" -ge 1 || "${BASH_VERSINFO[0]}" -ge 6 ]]; then
-    PS0='$(__strideterm_preexec)\'"${PS0:-}"
+    PS0='$(__strideterm_preexec)'"${PS0:-}"
   fi
 
   # Emit initial prompt-start on first load

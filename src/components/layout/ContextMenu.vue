@@ -66,6 +66,28 @@
         <button
           type="button"
           class="context-menu__item"
+          :disabled="!hasCommandOutput"
+          :title="
+            hasCommandOutput
+              ? 'Copy the last completed shell command’s output without the prompt.'
+              : 'Requires a completed command with shell integration and output still available.'
+          "
+          @click="copyCommandOutput"
+        >
+          <span class="context-menu__icon" aria-hidden="true">⧉</span><span>Copy last command output</span>
+        </button>
+        <button
+          v-if="hasCommandOutput && hasAgentTarget"
+          type="button"
+          class="context-menu__item"
+          title="Review and edit the output before pasting it into a running agent tab."
+          @click="reviewCommandOutput"
+        >
+          <span class="context-menu__icon" aria-hidden="true">↗</span><span>Review output for agent…</span>
+        </button>
+        <button
+          type="button"
+          class="context-menu__item"
           title="Export the last 500 lines of this terminal's scrollback to a text file via the system save dialog."
           @click="onSaveTranscript"
         >
@@ -282,6 +304,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, type CSSProperties } from "vue";
 import { useAppStore } from "../../stores/app.js";
+import { commandOutputTargets } from "../dialogs/command-output-targets.js";
 import { useTerminalStore } from "../../stores/terminal.js";
 import { useContextMenu } from "../../composables/useContextMenu.js";
 import { LAYOUTS } from "../../app/layout-geometry.js";
@@ -740,6 +763,41 @@ function onFind() {
   const id = viewId.value;
   store.hideContextMenu();
   termStore.requestSearch(id);
+}
+
+const outputSessionId = computed(() => tabSessionId(currentTab.value) || viewId.value);
+const hasCommandOutput = computed(
+  () => !!store.contextMenu && !!termStore.readLastCommandOutput(outputSessionId.value),
+);
+const hasAgentTarget = computed(
+  () => commandOutputTargets(store, outputSessionId.value, store.myActiveWorkspaceId || "").length > 0,
+);
+
+async function copyCommandOutput() {
+  const text = termStore.readLastCommandOutput(outputSessionId.value);
+  store.hideContextMenu();
+  const notifications = useNotificationStore();
+  try {
+    if (!text) throw new Error("No completed command output is available.");
+    if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
+    await navigator.clipboard.writeText(text);
+    notifications.pushEphemeralToast({ title: "Copied last command output", body: "", durationMs: 1800 });
+  } catch (error) {
+    notifications.showError("Could not copy command output", error);
+  }
+}
+function reviewCommandOutput() {
+  const sessionId = outputSessionId.value;
+  const workspaceId = store.myActiveWorkspaceId;
+  store.hideContextMenu();
+  if (!workspaceId || !termStore.readLastCommandOutput(sessionId)) {
+    useNotificationStore().showError(
+      "Output unavailable",
+      "The command output changed. Try again after the command finishes.",
+    );
+    return;
+  }
+  store.openDialog("CommandOutputDialog", { sessionId, workspaceId, onCancel: () => store.closeDialog() });
 }
 
 function onSelectText() {

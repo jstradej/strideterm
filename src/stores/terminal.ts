@@ -418,6 +418,10 @@ export const useTerminalStore = defineStore("terminal", () => {
     controller?.exportTerminalTranscript(sessionId, options as any);
   }
 
+  function readLastCommandOutput(sessionId: string): string {
+    return views.value.get(sessionId)?.lastCommand?.read() ?? "";
+  }
+
   function clearTerminalViewport(sessionId: string): void {
     controller?.clearTerminalViewport(sessionId);
   }
@@ -542,6 +546,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     releaseTestSession,
     exportTerminalTranscript,
     clearTerminalViewport,
+    readLastCommandOutput,
     writeToTerminal,
     disconnectHiddenPaneObservers,
     syncTheme,

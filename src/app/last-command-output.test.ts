@@ -6,7 +6,7 @@ import { trackLastCommandOutput } from "./last-command-output.js";
 const OSC = "\x1b]133;";
 
 function makeTerm(cols = 20): Terminal {
-  const term = new Terminal({ cols, rows: 8, allowProposedApi:true,scrollback: 100 });
+  const term = new Terminal({ cols, rows: 8, allowProposedApi: true, scrollback: 100 });
   const host = document.createElement("div");
   document.body.append(host);
   term.open(host);
@@ -49,6 +49,14 @@ describe("trackLastCommandOutput", () => {
     expect(output.read()).toBe("first\nsecond");
   });
 
+  test("skips the Enter echoed after an inline command marker", async () => {
+    const term = makeTerm();
+    terms.push(term);
+    const output = trackLastCommandOutput(term);
+    await write(term, "PS> echo ok" + marker("C") + "\r\nok\r\n" + marker("D;0"));
+    expect(output.read()).toBe("ok");
+  });
+
   test("handles BEL and ST terminators split across writes", async () => {
     const term = makeTerm();
     terms.push(term);
@@ -85,7 +93,10 @@ describe("trackLastCommandOutput", () => {
     await write(term, `${marker("C")}old${marker("D;0")}`);
     expect(output.read()).toBe("old");
 
-    await write(term, `${marker("C")}${Array.from({ length: 150 }, (_, i) => `line-${i}\r\n`).join("")}${marker("D;0")}`);
+    await write(
+      term,
+      `${marker("C")}${Array.from({ length: 150 }, (_, i) => `line-${i}\r\n`).join("")}${marker("D;0")}`,
+    );
     expect(output.read()).toBe("");
 
     await write(term, `${marker("C")}unfinished`);
@@ -105,6 +116,19 @@ describe("trackLastCommandOutput", () => {
 
     await write(term, `${marker("A")}prompt only\r\nplain terminal text`);
 
+    expect(output.read()).toBe("");
+  });
+  test("does not copy truncated scrollback or the prompt attached to output without a newline", async () => {
+    const term = makeTerm();
+    terms.push(term);
+    const output = trackLastCommandOutput(term);
+    await write(term, marker("C") + "error" + marker("D;1") + marker("A") + "prompt> ");
+    expect(output.read()).toBe("error");
+    await write(term, marker("C") + "line\r\n".repeat(130) + marker("D;1"));
+    expect(output.read()).toBe("");
+    await write(term, marker("C") + "test\r\n" + marker("D") + marker("A") + "$ ");
+    expect(output.read()).toBe("test");
+    await write(term, marker("C") + marker("D;0"));
     expect(output.read()).toBe("");
   });
 });

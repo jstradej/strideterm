@@ -81,7 +81,7 @@ export interface TerminalTextSnapshot {
  * A cell of width 0 is the second half of a wide glyph and is never trailing
  * padding, so the scan stops there.
  */
-function contentEndColumn(line: IBufferLine, cols: number): number {
+export function contentEndColumn(line: IBufferLine, cols: number): number {
   let end = Math.min(line.length, cols);
   while (end > 0) {
     const cell = line.getCell(end - 1);

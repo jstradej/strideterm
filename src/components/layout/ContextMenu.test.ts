@@ -619,3 +619,42 @@ describe("ContextMenu", () => {
     wrapper.unmount();
   });
 });
+
+test("copies the clicked terminal's completed output only and reports clipboard failures", async () => {
+  const app = useAppStore();
+  const terminal = useTerminalStore();
+  const read = vi
+    .spyOn(terminal, "readLastCommandOutput")
+    .mockImplementation((id) => (id === "ws:other" ? "line 1\nline 2" : ""));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const prior = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  app.activeSessionId = "ws:shell";
+  app.contextMenu = { viewId: "ws:other", x: 0, y: 0 };
+  const wrapper = mount(ContextMenu, { attachTo: document.body });
+  const button = () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu__item")).find((item) =>
+      item.textContent?.includes("Copy last command output"),
+    )!;
+  try {
+    button().click();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("line 1\nline 2");
+    expect(app.contextMenu).toBeNull();
+    app.contextMenu = { viewId: "ws:shell", x: 0, y: 0 };
+    await flushPromises();
+    expect(button().disabled).toBe(true);
+    app.contextMenu = { viewId: "ws:other", x: 0, y: 0 };
+    await flushPromises();
+    const notify = vi.spyOn(useNotificationStore(), "showError");
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    button().click();
+    await flushPromises();
+    expect(notify).toHaveBeenCalledWith("Could not copy command output", expect.any(Error));
+  } finally {
+    wrapper.unmount();
+    read.mockRestore();
+    if (prior) Object.defineProperty(navigator, "clipboard", prior);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});

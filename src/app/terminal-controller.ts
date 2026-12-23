@@ -12,6 +12,7 @@ import type { APP_CONFIG } from "../../config/app-config.js";
 import type { StatePayload, WorkspaceState } from "../../electron/shared/types/state.js";
 import { detectPaths } from "./path-detector.js";
 import { userFacingMessage } from "../lib/error-message.js";
+import { trackLastCommandOutput } from "./last-command-output.js";
 import { buildTerminalTextSnapshot } from "./terminal-text-snapshot.js";
 import { isLightAppTheme } from "./app-theme.js";
 import { terminalVtExtensions } from "./terminal-options.js";
@@ -30,6 +31,7 @@ import type { TerminalTextSnapshot, TerminalTextSnapshotOptions } from "./termin
 // ---------------------------------------------------------------------------
 
 export interface TerminalView {
+  lastCommand?: ReturnType<typeof trackLastCommandOutput>;
   kitty?: ReturnType<typeof attachKittyImages>;
   mount: HTMLDivElement;
   term: Terminal;
@@ -734,6 +736,7 @@ export function createTerminalController({
     if (view.webglAddon) disposeWebglAddon(view, view.webglAddon);
     parsingReplay.delete(view.term);
     view.kitty?.dispose();
+    view.lastCommand?.dispose();
     view.term.dispose();
     view.mount.remove();
     views.value.delete(sessionId);
@@ -1902,6 +1905,7 @@ export function createTerminalController({
       sessionCounter(sessionId).renderEvents++;
     });
     views.value.set(sessionId, {
+      lastCommand: trackLastCommandOutput(term),
       mount,
       term,
       fitAddon,
@@ -2196,6 +2200,7 @@ export function createTerminalController({
   function clearTerminalViewport(sessionId: string): void {
     const view = views.value.get(sessionId);
     view?.kitty?.reset();
+    view?.lastCommand?.reset();
     view?.term?.clear();
   }
 
@@ -2364,6 +2369,7 @@ export function createTerminalController({
     const replay = { length: payload.length, onParsed };
     if (view?.opened) {
       view.kitty?.reset();
+      view.lastCommand?.reset();
       view.term.reset();
       writeReplay(view, payload, replay);
       sessionsWithRendererData.add(sessionId);
@@ -2390,6 +2396,7 @@ export function createTerminalController({
     intentional?: boolean;
   }): void {
     const view = views.value.get(sessionId);
+    view?.lastCommand?.reset();
     // A full-screen program that ends without undoing its modes (killed, crashed, restarted) leaves mouse reporting
     // on: every mouse move then reaches the next shell as text and corrupts the command typed into it. Only the
     // terminal's own modes are reset; the screen and scrollback stay.
