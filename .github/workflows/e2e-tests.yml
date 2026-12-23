@@ -1,44 +1,93 @@
-name: Check shared E2E actions
+name: CI
 
 on:
   push:
-    branches: [ci-playwright-benchmark-20261223]
+    branches: [master]
+  pull_request:
+    branches: [master]
 
+# Read-only: this workflow only runs tests, never writes to the repo.
 permissions:
   contents: read
 
+# Only supersede earlier revisions of the same PR. Every push keeps its own
+# checks. The two workflows share a display name, so use distinct group keys.
+concurrency:
+  group: browser-e2e-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
-  layout:
+  # ci.yml already runs ESLint and Prettier on every platform.
+  # Split the full suite across three Linux browser runners. This also
+  # covers the layout specs that run separately on Windows and macOS.
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
-      - id: install
-        run: npm ci
-      - run: npx playwright install-deps chromium
-      - name: Check layout action
-        uses: ./.github/actions/layout-tests
-        timeout-minutes: 15
+      - run: npm ci
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Run E2E tests
+        run: npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          os: ubuntu-latest
-  electron:
-    runs-on: ubuntu-latest
+          name: playwright-report-${{ matrix.shard }}
+          path: playwright-report/
+          retention-days: 14
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-results-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7
+
+  # The macOS CI job runs both actions against its existing checkout and build.
+  e2e-layout-cross-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
-      - id: install
-        run: npm ci
-      - id: build
+      - run: npm ci
+      - uses: ./.github/actions/layout-tests
+        with:
+          os: ${{ matrix.os }}
+
+  e2e-electron:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build app (renderer + electron + backend)
         run: npm run build
-      - name: Check Electron action
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: ./.github/actions/electron-tests
-        timeout-minutes: 25
+      - uses: ./.github/actions/electron-tests
         with:
-          os: ubuntu-latest
+          os: ${{ matrix.os }}

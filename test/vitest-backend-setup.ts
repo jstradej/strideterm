@@ -40,3 +40,32 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   return realFetch(input, init);
 }) as typeof fetch;
+
+import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import path from "node:path";
+const seen = new Set<string>();
+for (const method of ["execFileSync", "spawnSync", "execSync", "spawn", "execFile", "exec"] as const) {
+  const fn = cp[method];
+  Object.assign(cp, {
+    [method]: new Proxy(fn, {
+      apply(target, self, args) {
+        const name = method + " " + path.basename(String(args[0]).split(" ")[0]);
+        if (!seen.has(name)) {
+          seen.add(name);
+          console.log("PROFILE stack", name, new Error().stack?.split("\n").slice(2, 7).join(" "));
+        }
+        const now = process.hrtime.bigint();
+        const done = () => console.log("PROFILE proc", name, Number(process.hrtime.bigint() - now) / 1e6);
+        try {
+          const result = Reflect.apply(target, self, args);
+          if (result?.once) result.once("close", done);
+          return result;
+        } finally {
+          if (method.endsWith("Sync")) done();
+        }
+      },
+    }),
+  });
+}
+syncBuiltinESMExports();
