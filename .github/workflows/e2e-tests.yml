@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [ci-playwright-benchmark-20261223]
   pull_request:
-    branches: [master]
+    branches: [ci-playwright-benchmark-20261223]
 
 # Read-only: this workflow only runs tests, never writes to the repo.
 permissions:
