@@ -1249,13 +1249,20 @@ describe("ipc-schemas", () => {
       ).toThrow();
     });
 
-    test("accepts a short starting commit and rejects ref injection", () => {
-      expect(
-        validateIpc(worktreeSchema, { workspaceId: "ws-1", name: "feature", baseCommit: "abc1234" }, "test").baseCommit,
-      ).toBe("abc1234");
-      expect(() =>
-        validateIpc(worktreeSchema, { workspaceId: "ws-1", name: "feature", baseCommit: "HEAD~1" }, "test"),
-      ).toThrow();
+    test("accepts only a paired branch ref and complete starting commit", () => {
+      const input = { workspaceId: "ws-1", name: "feature" };
+      const baseCommit = "a".repeat(40);
+      const baseRef = "refs/remotes/origin/část";
+      expect(validateIpc(worktreeSchema, { ...input, baseCommit, baseRef }, "test").baseCommit).toBe(baseCommit);
+      for (const fields of [
+        { baseRef },
+        { baseCommit },
+        { baseRef, baseCommit: "HEAD~1" },
+        { baseCommit, baseRef: "refs/tags/a" },
+        { baseCommit, baseRef: "--help" },
+      ]) {
+        expect(() => validateIpc(worktreeSchema, { ...input, ...fields }, "test")).toThrow();
+      }
     });
   });
 

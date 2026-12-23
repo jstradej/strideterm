@@ -41,12 +41,15 @@ describe("WorktreeDialog", () => {
   test("lists local and remote starting branches and submits the selected commit", async () => {
     const onBranches = vi.fn().mockResolvedValue({
       current: "master",
-      local: [{ name: "master", lastCommit: "1111111", lastSubject: "local subject" }],
-      remotes: [{ name: "origin/master", lastCommit: "2222222", lastSubject: "remote subject" }],
+      local: [{ name: "master", lastCommit: "2222222", fullCommit: "2".repeat(40), lastSubject: "local subject" }],
+      remotes: [
+        { name: "origin/master", lastCommit: "2222222", fullCommit: "2".repeat(40), lastSubject: "remote subject" },
+      ],
     });
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const wrapper = mountDialog({ onBranches, onSubmit, preselectedRootPath: "/repo" });
     await flushPromises();
+    expect(wrapper.find(".worktree-commit").text()).toContain("local subject");
     await wrapper.findAll(".custom-select__button")[0]!.trigger("click");
     expect(document.body.textContent).toContain("origin/master");
     const remoteOption = [...document.querySelectorAll<HTMLElement>(".custom-select__option")].find(
@@ -57,12 +60,47 @@ describe("WorktreeDialog", () => {
     await wrapper.find('input[name="name"]').setValue("feature");
     await wrapper.find("form").trigger("submit");
     await flushPromises();
+    expect(wrapper.find(".worktree-commit").text()).toContain("remote subject");
     expect(onSubmit).toHaveBeenCalledWith({
       name: "feature",
       rootPath: "/repo",
-      baseCommit: "2222222",
+      baseCommit: "2".repeat(40),
       baseRef: "refs/remotes/origin/master",
     });
+  });
+
+  test("drops stale branches when changing repositories and lets the user retry a failed list", async () => {
+    let finish!: (value: unknown) => void;
+    const onBranches = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ ok: false, error: "List unavailable" })
+      .mockResolvedValueOnce({
+        current: "main",
+        local: [{ name: "main", lastCommit: "abcdef0", fullCommit: "a".repeat(40), lastSubject: "New root" }],
+      });
+    const wrapper = mountDialog({
+      onBranches,
+      repoChoices: [
+        { value: "/one", label: "One" },
+        { value: "/two", label: "Two" },
+      ],
+    });
+    wrapper.findAllComponents({ name: "CustomSelect" })[0]!.vm.$emit("update:modelValue", "/two");
+    await flushPromises();
+    finish({ current: "old", local: [{ name: "old", lastSubject: "Stale" }] });
+    await flushPromises();
+    expect(wrapper.text()).toContain("List unavailable");
+    expect(wrapper.text()).not.toContain("Stale");
+    await wrapper.get('[aria-label="Refresh branches"]').trigger("click");
+    await flushPromises();
+    expect(onBranches).toHaveBeenLastCalledWith({ rootPath: "/two" });
+    expect(wrapper.text()).toContain("New root");
   });
 
   test("keeps the latest preview when an earlier request resolves late", async () => {

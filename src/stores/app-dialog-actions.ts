@@ -1364,7 +1364,8 @@ export function createDialogActions(ctx: DialogActionsCtx) {
         baseCommit?: string;
         baseRef?: string;
       }) => {
-        await ctx.createWorktree(workspaceId, name, rootPath, baseCommit, baseRef);
+        if (baseRef) await ctx.createWorktree(workspaceId, name, rootPath, baseCommit, baseRef);
+        else await ctx.createWorktree(workspaceId, name, rootPath);
         closeDialog();
       },
     });

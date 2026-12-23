@@ -2154,19 +2154,27 @@ export const profileSchema = z
   .passthrough();
 export type ProfilePayload = z.infer<typeof profileSchema>;
 
-export const worktreeSchema = z.object({
-  workspaceId: nonEmptyString,
-  name: nonEmptyString,
-  rootPath: z.string().optional(),
-  baseCommit: z
-    .string()
-    .regex(/^[0-9a-f]{7,64}$/i)
-    .optional(),
-  baseRef: z
-    .string()
-    .regex(/^refs\/(heads|remotes)\/[A-Za-z0-9._/-]+$/)
-    .optional(),
-});
+export const worktreeBaseSchema = z
+  .object({
+    baseCommit: z
+      .string()
+      .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i)
+      .optional(),
+    baseRef: z
+      .string()
+      .max(1024)
+      .regex(/^refs\/(heads|remotes)\/[^\s]+$/u)
+      .optional(),
+  })
+  .refine(({ baseCommit, baseRef }) => !!baseCommit === !!baseRef, "Select a starting branch and its commit together.");
+
+export const worktreeSchema = z
+  .object({
+    workspaceId: nonEmptyString,
+    name: nonEmptyString,
+    rootPath: z.string().optional(),
+  })
+  .and(worktreeBaseSchema);
 export type WorktreePayload = z.infer<typeof worktreeSchema>;
 
 export const worktreePathPreviewSchema = z.object({

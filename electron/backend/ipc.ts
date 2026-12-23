@@ -3904,9 +3904,12 @@ export function registerIpc(
       runtime.gitForcePushWithLease(p),
     );
   });
-  handle("git:list-branches", async (_event, payload) =>
+  handle("git:list-branches", async (event, payload) =>
     withOperationPromise({ opId: "git:list-branches" }, () =>
-      runtime.gitListBranches(validateIpc(gitBranchListSchema, payload, "git:list-branches")),
+      runtime.gitListBranches(
+        validateIpc(gitBranchListSchema, payload, "git:list-branches"),
+        getWindowIdByWebContentsId?.(event.sender.id) ?? "",
+      ),
     ),
   );
   handle("git:delete-branch", async (_event, payload) => {

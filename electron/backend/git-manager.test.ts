@@ -2980,6 +2980,7 @@ describe("GitManager", () => {
       "%(authorname)",
       "%(committerdate:relative)",
       "%(committerdate:unix)",
+      "%(objectname)",
     ].join("%09");
 
     test("parses local + remote branches with ahead/behind from upstream:track", async () => {

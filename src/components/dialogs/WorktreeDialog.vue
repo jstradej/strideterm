@@ -9,14 +9,33 @@
     <form class="form" @submit.prevent="handleSubmit">
       <label v-if="repoChoices.length > 1">
         <span>Repository</span>
-        <CustomSelect v-model="selectedRoot" :options="repoOptions" />
+        <CustomSelect v-model="selectedRoot" :options="repoOptions" :disabled="submitting" />
         <small class="form__hint">
           The worktree is created inside the selected repository. Each repo has its own branches.
         </small>
       </label>
       <label>
         <span>Starting branch</span>
-        <CustomSelect v-model="startingRef" :options="branchOptions" :loading="branchesLoading" searchable />
+        <div class="branch-row">
+          <CustomSelect
+            v-model="startingRef"
+            :options="branchOptions"
+            :loading="branchesLoading"
+            :disabled="submitting"
+            aria-label="Starting branch"
+            searchable
+          />
+          <button
+            type="button"
+            class="button button--ghost"
+            :disabled="branchesLoading || submitting"
+            title="Refresh branches"
+            aria-label="Refresh branches"
+            @click="loadBranches"
+          >
+            <RefreshCw :size="14" aria-hidden="true" />
+          </button>
+        </div>
         <small v-if="branchError" class="form__hint form__hint--error">{{ branchError }}</small>
         <small v-else-if="selectedBranch" class="form__hint worktree-commit" aria-live="polite">
           {{ selectedBranch.lastCommit }} · {{ selectedBranch.lastSubject || "No commit subject" }}
@@ -55,6 +74,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, useAttrs, watch } from "vue";
+import { RefreshCw } from "@lucide/vue";
 import CustomSelect from "../common/CustomSelect.vue";
 
 interface RepoChoice {
@@ -67,10 +87,19 @@ interface Props {
   preselectedRootPath?: string;
 }
 
+interface Branch {
+  name: string;
+  lastCommit: string;
+  fullCommit?: string;
+  lastSubject: string;
+}
+
 interface BranchList {
+  ok?: boolean;
+  error?: string;
   current?: string;
-  local?: Array<{ name: string; lastCommit: string; lastSubject: string }>;
-  remotes?: Array<{ name: string; lastCommit: string; lastSubject: string }>;
+  local?: Branch[];
+  remotes?: Branch[];
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -96,9 +125,26 @@ const submitting = ref(false);
 const errorMessage = ref("");
 const destinationPath = ref("");
 const startingRef = ref("current");
-const branchOptions = ref([{ value: "current", label: "Current HEAD" }]);
-const selectedBranch = ref<{ lastCommit: string; lastSubject: string; ref?: string } | null>(null);
-const branchDetails = ref(new Map<string, { lastCommit: string; lastSubject: string; ref: string }>());
+const branches = ref<BranchList | null>(null);
+const branchDetails = computed(() => {
+  const details = new Map<string, Branch>();
+  for (const branch of branches.value?.local || []) details.set("refs/heads/" + branch.name, branch);
+  for (const branch of branches.value?.remotes || []) details.set("refs/remotes/" + branch.name, branch);
+  return details;
+});
+const branchOptions = computed(() => [
+  { value: "current", label: branches.value?.current ? `Current (${branches.value.current})` : "Current HEAD" },
+  ...Array.from(branchDetails.value, ([value, branch]) => ({
+    value,
+    label: branch.name,
+    disabled: !branch.fullCommit,
+  })),
+]);
+const selectedBranch = computed(() =>
+  branchDetails.value.get(
+    startingRef.value === "current" ? "refs/heads/" + branches.value?.current : startingRef.value,
+  ),
+);
 const branchesLoading = ref(false);
 const branchError = ref("");
 let previewRequestId = 0;
@@ -107,7 +153,7 @@ let branchRequestId = 0;
 const repoOptions = computed(() => props.repoChoices.map((r) => ({ value: r.value, label: r.label })));
 
 const canSubmit = computed(() => {
-  if (!branchName.value.trim()) return false;
+  if (!branchName.value.trim() || (startingRef.value !== "current" && !selectedBranch.value?.fullCommit)) return false;
   if (props.repoChoices.length > 1 && !selectedRoot.value) return false;
   return true;
 });
@@ -136,60 +182,31 @@ watch(
   { immediate: true },
 );
 
-watch(
-  selectedRoot,
-  async (root) => {
-    const requestId = ++branchRequestId;
-    branchesLoading.value = true;
-    branchError.value = "";
-    startingRef.value = "current";
-    selectedBranch.value = null;
-    try {
-      const list = (await (attrs.onBranches as ((payload: { rootPath: string }) => Promise<BranchList>) | undefined)?.({
-        rootPath: root || "",
-      })) as BranchList | undefined;
-      if (requestId !== branchRequestId) return;
-      const current = list?.current || "HEAD";
-      const currentDetails = (list?.local || []).find((branch) => branch.name === current);
-      selectedBranch.value = currentDetails || null;
-      const options = [{ value: "current", label: `Current (${current})` }];
-      const details = new Map<string, { lastCommit: string; lastSubject: string; ref: string }>();
-      for (const branch of list?.local || []) {
-        const value = `ref:refs/heads/${branch.name}`;
-        options.push({ value, label: branch.name });
-        details.set(value, { ...branch, ref: `refs/heads/${branch.name}` });
-      }
-      for (const branch of list?.remotes || []) {
-        const value = `ref:refs/remotes/${branch.name}`;
-        options.push({ value, label: branch.name });
-        details.set(value, { ...branch, ref: `refs/remotes/${branch.name}` });
-      }
-      branchOptions.value = options.filter(
-        (option, index, all) => all.findIndex((item) => item.value === option.value) === index,
-      );
-      branchDetails.value = details;
-      branchOptions.value[0]!.value = "current";
-    } catch (error) {
-      if (requestId === branchRequestId) branchError.value = extractErrorMessage(error);
-    } finally {
-      if (requestId === branchRequestId) branchesLoading.value = false;
-    }
-  },
-  { immediate: true },
-);
+watch(selectedRoot, () => loadBranches(), { immediate: true });
 
-watch(startingRef, (value) => {
-  if (value === "current") {
-    selectedBranch.value = null;
-    return;
+async function loadBranches() {
+  const requestId = ++branchRequestId;
+  branchesLoading.value = true;
+  branchError.value = "";
+  errorMessage.value = "";
+  startingRef.value = "current";
+  branches.value = null;
+  try {
+    const load = attrs.onBranches as ((payload: { rootPath: string }) => Promise<BranchList>) | undefined;
+    const list = await load?.({ rootPath: selectedRoot.value });
+    if (requestId !== branchRequestId) return;
+    if (list?.ok === false) throw new Error(list.error || "Could not load branches.");
+    branches.value = list || null;
+  } catch (error) {
+    if (requestId === branchRequestId) branchError.value = extractErrorMessage(error);
+  } finally {
+    if (requestId === branchRequestId) branchesLoading.value = false;
   }
-  selectedBranch.value = branchDetails.value.get(value) || null;
-});
+}
 
 async function handleSubmit() {
   const name = branchName.value.trim();
-  if (!name || submitting.value) return;
-  if (props.repoChoices.length > 1 && !selectedRoot.value) return;
+  if (!canSubmit.value || submitting.value) return;
   submitting.value = true;
   errorMessage.value = "";
   try {
@@ -201,7 +218,7 @@ async function handleSubmit() {
       name,
       rootPath: selectedRoot.value || "",
       ...(startingRef.value !== "current"
-        ? { baseCommit: selectedBranch.value?.lastCommit, baseRef: selectedBranch.value?.ref }
+        ? { baseCommit: selectedBranch.value?.fullCommit, baseRef: startingRef.value }
         : {}),
     });
   } catch (err) {
@@ -218,6 +235,11 @@ function extractErrorMessage(err: unknown): string {
 </script>
 
 <style scoped>
+.branch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
 .form__hint {
   display: block;
   color: var(--muted);

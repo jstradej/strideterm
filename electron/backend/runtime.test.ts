@@ -9814,6 +9814,63 @@ describe("runtime integration", () => {
     expect(fixture.sessionManager.syncedStates).not.toHaveLength(0);
   });
 
+  test("uses the selected starting branch and rejects a moved or missing ref before creation", async () => {
+    const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "stride-base-")));
+    tempPaths.push(cwd);
+    const git = async (...args: string[]) => (await execFileText("git", args, { cwd })).stdout.trim();
+    await git("init", "-b", "main");
+    const commit = (subject: string) =>
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        subject,
+      );
+    await commit("initial");
+    const baseCommit = await git("rev-parse", "HEAD");
+    const baseRef = "refs/remotes/origin/master";
+    await git("update-ref", baseRef, baseCommit);
+    await commit("next");
+    const head = await git("rev-parse", "HEAD");
+    const fixture = await createFixture({
+      dependencies: { GitManager: (await import("./git-manager.js")).GitManager },
+      execFileTextImpl: execFileText,
+      initialState: {
+        activeProjectId: "frontend",
+        projects: [
+          {
+            id: "frontend",
+            name: "Frontend",
+            kind: "terminal",
+            cwd,
+            activePanelId: "dev",
+            panels: [{ id: "dev", title: "Dev", command: "", shell: true, startup: "manual" }],
+          },
+        ],
+      },
+    });
+    fixtures.push(fixture);
+    const branches = await fixture.runtime.gitListBranches({ workspaceId: "frontend", rootPath: cwd });
+    expect(branches.remotes).toContainEqual(expect.objectContaining({ name: "origin/master", fullCommit: baseCommit }));
+    const input = { projectId: "frontend", name: "feature-x", baseRef, baseCommit };
+    await fixture.runtime.createWorktree(input);
+    expect(await git("-C", path.join(cwd, ".strideterm", "tree", "feature-x"), "rev-parse", "HEAD")).toBe(baseCommit);
+    expect(await git("rev-parse", "HEAD")).toBe(head);
+    await git("update-ref", baseRef, head);
+    for (const ref of [baseRef, "refs/heads/gone", "--help", undefined]) {
+      await expect(fixture.runtime.createWorktree({ ...input, name: "unexpected", baseRef: ref })).rejects.toThrow(
+        /starting branch/i,
+      );
+    }
+    expect(await git("branch", "--list", "unexpected")).toBe("");
+  });
+
   test("creates git worktree, updates gitignore, and adds a cloned project", async () => {
     const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-project-"));
     tempPaths.push(projectRoot);

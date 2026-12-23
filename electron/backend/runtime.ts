@@ -526,7 +526,7 @@ import {
   normalizeRemoteIdentity,
   prePrSourceIdentityKey,
 } from "../shared/review-source-identity.js";
-import { reviewAgentPreparationStopSchema } from "./ipc-schemas.js";
+import { reviewAgentPreparationStopSchema, worktreeBaseSchema } from "./ipc-schemas.js";
 import type {
   TelegramPreferences,
   ReviewGitStart,
@@ -19056,8 +19056,8 @@ export async function createRuntime({
         projectId: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
         name: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
         rootPath?: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
-        baseCommit?: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
-        baseRef?: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
+        baseCommit?: string;
+        baseRef?: string;
       },
       windowId?: string,
     ) {
@@ -19104,27 +19104,20 @@ export async function createRuntime({
           const auditStartedAt = Date.now();
           let treePath: string;
           try {
-            let resolvedBaseCommit = "";
-            if (baseCommit) {
-              try {
-                const refResult = baseRef
-                  ? await execFileTextImpl("git", ["rev-parse", "--verify", `${baseRef}^{commit}`], { cwd: repoPath })
-                  : null;
-                const resolved = await execFileTextImpl("git", ["rev-parse", "--verify", `${baseCommit}^{commit}`], {
-                  cwd: repoPath,
-                });
-                resolvedBaseCommit = resolved.stdout.trim();
-                if (refResult && refResult.stdout.trim() !== resolvedBaseCommit)
-                  throw new Error("The selected branch changed while the worktree was being created.");
-              } catch {
-                throw new Error("The selected starting branch or commit changed and is no longer available.");
+            // The remote transport also calls this method directly.
+            if (!worktreeBaseSchema.safeParse({ baseRef, baseCommit }).success)
+              throw new Error("Invalid starting branch or commit.");
+            treePath = await sharedReviewGitLocks.withWorktree(repoPath, async () => {
+              if (!baseRef || !baseCommit) return ensureWorktree(repoPath, name);
+              // Verify the exact ref, then pass the immutable commit to git even if the ref moves again.
+              const tip = await execFileTextImpl("git", ["show-ref", "--verify", "--hash", baseRef], {
+                cwd: repoPath,
+              }).catch(() => null);
+              if (tip?.stdout.trim() !== baseCommit.toLowerCase()) {
+                throw new Error("The starting branch changed or was removed. Refresh the branch list and try again.");
               }
-              if (!/^[0-9a-f]{40}$/i.test(resolvedBaseCommit))
-                throw new Error("The selected starting commit is invalid.");
-            }
-            treePath = await sharedReviewGitLocks.withWorktree(repoPath, () =>
-              ensureWorktree(repoPath, name, resolvedBaseCommit ? { baseCommit: resolvedBaseCommit } : {}),
-            );
+              return ensureWorktree(repoPath, name, { baseCommit, requireNewBranch: true });
+            });
             git._logGitAudit({
               type: "create-worktree",
               connection: null,

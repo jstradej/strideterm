@@ -6362,6 +6362,7 @@ export class GitManager extends EventEmitter {
       ahead: number;
       behind: number;
       lastCommit: string;
+      fullCommit?: string;
       lastSubject: string;
       lastAuthor: string;
       lastRelativeDate: string;
@@ -6374,6 +6375,7 @@ export class GitManager extends EventEmitter {
       remote: string;
       shortName: string;
       lastCommit: string;
+      fullCommit?: string;
       lastSubject: string;
       lastAuthor: string;
       lastRelativeDate: string;
@@ -6409,6 +6411,7 @@ export class GitManager extends EventEmitter {
         "%(authorname)", // 7 author
         "%(committerdate:relative)", // 8 relative date
         "%(committerdate:unix)", // 9 epoch seconds (for date-range filter + sort)
+        "%(objectname)", // 10 exact starting point for a new worktree
       ].join("%09");
 
       const commonDir = await this.sharedCommonDir(cwd);
@@ -6470,6 +6473,7 @@ export class GitManager extends EventEmitter {
           ahead,
           behind,
           lastCommit: parts[5] || "",
+          ...(parts[10] ? { fullCommit: parts[10] } : {}),
           lastSubject: parts[6] || "",
           lastAuthor: parts[7] || "",
           lastRelativeDate: parts[8] || "",
@@ -6532,6 +6536,7 @@ export class GitManager extends EventEmitter {
             remote,
             shortName: branchShort,
             lastCommit: parts[5] || "",
+            ...(parts[10] ? { fullCommit: parts[10] } : {}),
             lastSubject: parts[6] || "",
             lastAuthor: parts[7] || "",
             lastRelativeDate: parts[8] || "",
