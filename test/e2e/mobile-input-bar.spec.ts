@@ -127,6 +127,38 @@ test.describe("Mobile composer input bar", () => {
     assertNoErrors(page);
   });
 
+  test("switching tabs restores each draft and submits only to its own session", async ({ page }) => {
+    await page.setViewportSize(MOBILE_VIEWPORT);
+    await openApp(page, mock);
+
+    const input = page.locator(INPUT);
+    const selectTab = async (name: string) => {
+      await page.locator(".mobile-tab-picker__trigger").click();
+      await page.locator(".mobile-tab-picker__item", { hasText: name }).click();
+    };
+    await input.fill("git status");
+    await selectTab("Claude Code");
+    await expect(input).toHaveValue("");
+    await input.fill("explain the changes");
+    await selectTab("Shell");
+    await expect(input).toHaveValue("git status");
+    expect(mock.terminalSubmits).toEqual([]);
+
+    await input.press("Enter");
+    const shell = { sessionId: ACTIVE_SESSION_ID, text: "git status" };
+    await expect.poll(() => mock.terminalSubmits).toEqual([shell]);
+    await selectTab("Claude Code");
+    await expect(input).toHaveValue("explain the changes");
+    await input.press("Enter");
+    await expect
+      .poll(() => mock.terminalSubmits)
+      .toEqual([shell, { sessionId: "ws-frontend:panel-claude", text: "explain the changes" }]);
+    await selectTab("Shell");
+    await expect(input).toHaveValue("");
+    expect(mock.terminalInputs).toEqual([]);
+    assertNoErrors(page);
+  });
+
   test("editing a multi-line command requires a fresh confirmation before sending", async ({ page }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);
     await openApp(page, mock);
@@ -151,6 +183,37 @@ test.describe("Mobile composer input bar", () => {
     expect(mock.terminalInputs).toEqual([]);
     await expect(input).toHaveValue("");
     await expect(notice).toBeHidden();
+    assertNoErrors(page);
+  });
+
+  test("a reload restores the draft but never its send confirmation or a sent command", async ({ page }) => {
+    await page.setViewportSize(MOBILE_VIEWPORT);
+    await openApp(page, mock);
+
+    const input = page.locator(INPUT);
+    const send = page.locator(".mobile-input-bar__send");
+    const notice = page.locator("[data-role='mobile-input-bar-multiline-notice']");
+    const command = "pwd\necho příliš";
+    await input.fill(command);
+    await send.click();
+    await expect(notice).toBeVisible();
+
+    await page.reload();
+    await expect(input).toHaveValue(command);
+    await expect(notice).toBeHidden();
+    await send.click();
+    await expect(notice).toBeVisible();
+    expect(mock.terminalSubmits).toEqual([]);
+
+    await send.click();
+    const expected = [{ sessionId: ACTIVE_SESSION_ID, text: command }];
+    await expect.poll(() => mock.terminalSubmits).toEqual(expected);
+    await expect(input).toHaveValue("");
+    await page.reload();
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue("");
+    expect(mock.terminalSubmits).toEqual(expected);
+    expect(mock.terminalInputs).toEqual([]);
     assertNoErrors(page);
   });
 
