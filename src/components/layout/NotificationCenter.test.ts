@@ -2108,6 +2108,23 @@ describe("NotificationCenter — Snoozed reminders", () => {
     wrapper.unmount();
   });
 
+  it("updates the countdown without changing the exact reminder time", async () => {
+    vi.useFakeTimers();
+    try {
+      addSnoozedQuestion();
+      const wrapper = mount(NotificationCenter);
+      const time = wrapper.get(".notification-snoozed-item__reminder");
+      const exact = time.attributes("datetime");
+      expect(time.text()).toContain("in 10 min");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(time.text()).toContain("in 8 min");
+      expect(time.attributes("datetime")).toBe(exact);
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a collapsed reminder and brings it back without resolving it", async () => {
     const { notifStore, session } = addSnoozedQuestion();
     const wrapper = mount(NotificationCenter, { attachTo: document.body });

@@ -598,7 +598,7 @@
                   }"
                   :data-notification-session="row.session.id"
                   tabindex="-1"
-                  :aria-label="`${snoozedHeadline(row.session)}. ${snoozedSource(row.session)}. ${snoozedState(row.session)}. Reminder at ${localReminderTime(row.session.snoozedUntil)}.`"
+                  :aria-label="`${snoozedHeadline(row.session)}. ${snoozedSource(row.session)}. ${snoozedState(row.session)}. Reminder ${relativeReminderTime(row.session.snoozedUntil)} at ${localReminderTime(row.session.snoozedUntil)}.`"
                   @focusin="selectNotification(row.session.id)"
                 >
                   <div class="notification-snoozed-item__content">
@@ -610,7 +610,8 @@
                       :datetime="new Date(row.session.snoozedUntil).toISOString()"
                       :aria-label="`Reminder at ${localReminderTime(row.session.snoozedUntil)}`"
                     >
-                      Reminder {{ localReminderTime(row.session.snoozedUntil) }}
+                      Reminder {{ relativeReminderTime(row.session.snoozedUntil) }} ·
+                      {{ localReminderTime(row.session.snoozedUntil) }}
                     </time>
                   </div>
                   <button
@@ -2129,6 +2130,11 @@ function snoozedState(s: NotificationSession): string {
 
 function localReminderTime(timestamp: number): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(timestamp));
+}
+
+function relativeReminderTime(timestamp: number): string {
+  const minutes = Math.max(0, Math.ceil((timestamp - now.value) / 60_000));
+  return minutes ? `in ${minutes} min` : "now";
 }
 
 async function restoreSnoozed(sessionId: string): Promise<void> {
