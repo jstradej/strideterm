@@ -1,0 +1,39 @@
+name: layout-tests
+description: Exercise the cross-platform layout suite in Chromium
+inputs:
+  os:
+    description: Runner label used in the report name
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install Chromium
+      shell: bash
+      run: npx playwright install --only-shell chromium
+    - name: Run cross-OS layout regression tests
+      shell: bash
+      run: >
+        npx playwright test
+        test/e2e/mobile-pane-stage.spec.ts
+        test/e2e/settings-mobile-webview.spec.ts
+        test/e2e/workspace-grid-layout.spec.ts
+        test/e2e/azure-inbox-mobile.spec.ts
+        test/e2e/azure-review-mobile.spec.ts
+        test/e2e/github-inbox-mobile.spec.ts
+        test/e2e/github-review-mobile.spec.ts
+        test/e2e/gitlab-inbox-mobile.spec.ts
+        test/e2e/gitlab-review-mobile.spec.ts
+    - name: Upload HTML report
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: playwright-layout-report-${{ inputs.os }}
+        path: playwright-report/
+        retention-days: 14
+    - name: Upload failure screenshots
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: test-results-layout-${{ inputs.os }}
+        path: test-results/
+        retention-days: 7
