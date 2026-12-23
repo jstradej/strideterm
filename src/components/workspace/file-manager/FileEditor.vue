@@ -9,6 +9,7 @@
       @update:model-value="onChange"
       @save="store.saveEdit()"
       @ready="onEditorReady"
+      @position-change="store.setActiveEditorCursor"
       @revealed="store.editorRevealPosition = null"
     />
   </div>

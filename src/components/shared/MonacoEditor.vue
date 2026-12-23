@@ -32,6 +32,7 @@ const emit = defineEmits<{
   save: [];
   ready: [];
   revealed: [];
+  "position-change": [position: { line: number; column: number }];
 }>();
 
 const container = ref<HTMLDivElement | null>(null);
@@ -97,6 +98,9 @@ onMounted(() => {
   // Emit changes
   editor.onDidChangeModelContent(() => {
     emit("update:modelValue", editor!.getValue());
+  });
+  editor.onDidChangeCursorPosition(({ position }) => {
+    emit("position-change", { line: position.lineNumber, column: position.column });
   });
 
   // Ctrl+S to save

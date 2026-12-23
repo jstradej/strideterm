@@ -47,6 +47,14 @@ interface EditorTab {
   diffRefsLoading: boolean;
   diffSession: number;
   diffRun: number;
+  pinned: boolean;
+  cursorPosition: { line: number; column: number } | null;
+}
+
+interface ClosedEditorTab {
+  rootPath: string;
+  entry: FileEntry;
+  cursorPosition: { line: number; column: number } | null;
 }
 
 interface TreeNode {
@@ -127,6 +135,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     editorTabs.value.find((tab) => tab.rootPath === rootPath.value && tab.entry.relativePath === activeTabPath.value),
   );
   const rootTabs = ref(new Map<string, { tabs: EditorTab[]; activePath: string | null }>());
+  const closedTabs = ref(new Map<string, ClosedEditorTab[]>());
   let restoringTabState = false;
   let rootChangeSequence = 0;
 
@@ -164,6 +173,8 @@ export const useFileManagerStore = defineStore("fileManager", () => {
       diffRefsLoading: false,
       diffSession: 0,
       diffRun: 0,
+      pinned: false,
+      cursorPosition: null,
     };
   }
 
@@ -566,6 +577,38 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     return true;
   }
 
+  function setActiveEditorCursor(position: { line: number; column: number }): void {
+    const tab = activeEditorTab.value;
+    if (tab) tab.cursorPosition = { line: position.line, column: position.column };
+  }
+
+  function toggleTabPinned(relativePath: string): boolean {
+    const tab = editorTabs.value.find((item) => item.entry.relativePath === relativePath);
+    if (!tab) return false;
+    tab.pinned = !tab.pinned;
+    editorTabs.value = [...editorTabs.value].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    return tab.pinned;
+  }
+
+  function pushClosedTab(tab: EditorTab): void {
+    // Closed-tab history deliberately contains no editor buffer. Reopening reads
+    // the current file, while retaining the useful navigation position.
+    const history = closedTabs.value.get(rootPath.value) || [];
+    history.push({ rootPath: rootPath.value, entry: tab.entry, cursorPosition: tab.cursorPosition });
+    closedTabs.value.set(rootPath.value, history.slice(-20));
+  }
+
+  async function reopenLastClosedTab(): Promise<boolean> {
+    const history = closedTabs.value.get(rootPath.value);
+    const closed = history?.pop();
+    if (!closed) return false;
+    if (history?.length) closedTabs.value.set(rootPath.value, history);
+    else closedTabs.value.delete(rootPath.value);
+    const opened = await selectEntry(closed.entry);
+    if (opened) editorRevealPosition.value = closed.cursorPosition;
+    return opened;
+  }
+
   async function activateTab(relativePath: string): Promise<void> {
     const tab = editorTabs.value.find((item) => item.entry.relativePath === relativePath);
     if (!tab) return;
@@ -626,6 +669,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
         return false;
       }
     }
+    if (!tab.editDirty) pushClosedTab(tab);
     retireTab(tab);
     const index = editorTabs.value.indexOf(tab);
     editorTabs.value = editorTabs.value.filter((item) => item !== tab);
@@ -661,7 +705,10 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     const previousActivePath = activeTabPath.value;
     const previousIndex = editorTabs.value.findIndex((tab) => tab.entry.relativePath === previousActivePath);
     const closing = new Set(tabsToClose);
-    for (const tab of tabsToClose) retireTab(tab);
+    for (const tab of tabsToClose) {
+      if (!tab.editDirty) pushClosedTab(tab);
+      retireTab(tab);
+    }
     editorTabs.value = editorTabs.value.filter((tab) => !closing.has(tab));
 
     if (previousActivePath && !editorTabs.value.some((tab) => tab.entry.relativePath === previousActivePath)) {
@@ -680,9 +727,43 @@ export const useFileManagerStore = defineStore("fileManager", () => {
 
   function closeUnmodifiedTabs(): number {
     syncActiveTab();
-    const unmodified = editorTabs.value.filter((tab) => !tab.editDirty);
+    const unmodified = editorTabs.value.filter((tab) => !tab.pinned && !tab.editDirty);
     removeTabs(unmodified);
     return unmodified.length;
+  }
+
+  async function closeOtherTabs(): Promise<boolean> {
+    syncActiveTab();
+    const keep = editorTabs.value.filter((tab) => tab.pinned || tab.entry.relativePath === activeTabPath.value);
+    const closing = editorTabs.value.filter((tab) => !keep.includes(tab));
+    if (!closing.length) return true;
+    const dirty = closing.filter((tab) => tab.editDirty);
+    const requestRoot = rootPath.value;
+    const requestSequence = rootChangeSequence;
+    const drafts = closing.map((tab) => ({ tab, content: tab.editContent, dirty: tab.editDirty }));
+    if (dirty.length) {
+      const confirmed = await confirmInApp({
+        title: "Close other files?",
+        message: `Close ${closing.length} other open tab${closing.length === 1 ? "" : "s"} and discard unsaved changes in ${dirty.length} ${dirty.length === 1 ? "file" : "files"}?\n\n${dirty.map((tab) => tab.entry.relativePath).join("\n")}`,
+        confirmLabel: "Discard and close",
+        cancelLabel: "Cancel",
+        danger: true,
+      });
+      if (
+        !confirmed ||
+        requestRoot !== rootPath.value ||
+        requestSequence !== rootChangeSequence ||
+        closing.some(
+          (tab, i) =>
+            !editorTabs.value.includes(tab) ||
+            tab.editContent !== drafts[i]?.content ||
+            tab.editDirty !== drafts[i]?.dirty,
+        )
+      )
+        return false;
+    }
+    removeTabs(closing);
+    return true;
   }
 
   async function closeAllTabs(): Promise<boolean> {
@@ -690,14 +771,14 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     const requestRoot = rootPath.value;
     const requestRootSequence = rootChangeSequence;
     const activePath = activeTabPath.value;
-    const tabs = [...editorTabs.value];
+    const tabs = editorTabs.value.filter((tab) => !tab.pinned);
     if (!tabs.length) return true;
     const dirty = tabs.filter((tab) => tab.editDirty);
     const drafts = tabs.map((tab) => ({ tab, content: tab.editContent, dirty: tab.editDirty }));
     if (dirty.length) {
       const confirmed = await confirmInApp({
-        title: "Close all files?",
-        message: `Close all ${tabs.length} open tab${tabs.length === 1 ? "" : "s"} and discard unsaved changes in ${dirty.length} ${dirty.length === 1 ? "file" : "files"}?\n\n${dirty.map((tab) => tab.entry.relativePath).join("\n")}`,
+        title: "Close unpinned files?",
+        message: `Close ${tabs.length} open tab${tabs.length === 1 ? "" : "s"} and discard unsaved changes in ${dirty.length} ${dirty.length === 1 ? "file" : "files"}?${editorTabs.value.length > tabs.length ? " Pinned tabs will stay open." : ""}\n\n${dirty.map((tab) => tab.entry.relativePath).join("\n")}`,
         confirmLabel: "Discard and close",
         cancelLabel: "Cancel",
         danger: true,
@@ -707,10 +788,9 @@ export const useFileManagerStore = defineStore("fileManager", () => {
         rootChangeSequence !== requestRootSequence ||
         rootPath.value !== requestRoot ||
         activeTabPath.value !== activePath ||
-        editorTabs.value.length !== tabs.length ||
         tabs.some(
           (tab, index) =>
-            editorTabs.value[index] !== tab ||
+            !editorTabs.value.includes(tab) ||
             tab.editContent !== drafts[index]?.content ||
             tab.editDirty !== drafts[index]?.dirty,
         )
@@ -1679,8 +1759,12 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     collapseAllFolders,
     selectEntry,
     activateTab,
+    setActiveEditorCursor,
+    toggleTabPinned,
+    reopenLastClosedTab,
     closeTab,
     closeUnmodifiedTabs,
+    closeOtherTabs,
     closeAllTabs,
     loadPreview,
     openFileAbsPath,

@@ -132,13 +132,24 @@
                   class="file-manager__editor-tab"
                   :class="{ 'file-manager__editor-tab--active': store.activeTabPath === tab.entry.relativePath }"
                   :aria-selected="store.activeTabPath === tab.entry.relativePath"
-                  :title="tab.entry.relativePath"
+                  :title="`${tab.entry.relativePath}${tab.pinned ? ' (pinned)' : ''}`"
                   @click="store.activateTab(tab.entry.relativePath)"
                   @keydown.enter.prevent="store.activateTab(tab.entry.relativePath)"
                   @keydown.space.prevent="store.activateTab(tab.entry.relativePath)"
                   @keydown.delete.prevent="store.closeTab(tab.entry.relativePath)"
                 >
                   <span class="file-manager__editor-tab-name">{{ tab.entry.name }}</span>
+                  <button
+                    type="button"
+                    class="file-manager__editor-tab-pin"
+                    :title="tab.pinned ? `Unpin ${tab.entry.name}` : `Pin ${tab.entry.name}`"
+                    :aria-label="tab.pinned ? `Unpin ${tab.entry.name}` : `Pin ${tab.entry.name}`"
+                    :aria-pressed="tab.pinned"
+                    @click.stop="store.toggleTabPinned(tab.entry.relativePath)"
+                    @keydown.stop
+                  >
+                    {{ tab.pinned ? "📌" : "○" }}
+                  </button>
                   <span v-if="tab.editDirty" class="file-manager__editor-tab-dirty" aria-label="Unsaved changes"
                     >●</span
                   >
@@ -164,6 +175,12 @@
                 </button>
                 <button type="button" title="Close all file tabs in this workspace" @click="store.closeAllTabs()">
                   Close all
+                </button>
+                <button type="button" title="Close other unpinned file tabs" @click="store.closeOtherTabs()">
+                  Close others
+                </button>
+                <button type="button" title="Reopen the last closed file tab" @click="store.reopenLastClosedTab()">
+                  Reopen closed
                 </button>
               </div>
             </div>
