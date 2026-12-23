@@ -1202,6 +1202,71 @@ describe("file-manager store", () => {
     await Promise.resolve();
     expect(store2.clipboard?.op).toBe("copy");
   });
+  it("pins tabs and keeps pinned tabs at the front", async () => {
+    const files = ["a.ts", "b.ts", "c.ts"].map((name) => ({ name, relativePath: name, kind: "file" as const }));
+    const { api } = makeFakeApi();
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/repo");
+    for (const file of files) await store.selectEntry(file);
+
+    expect(store.toggleTabPinned("b.ts")).toBe(true);
+    expect(store.editorTabs.map((tab) => tab.entry.relativePath)).toEqual(["b.ts", "a.ts", "c.ts"]);
+    expect(store.toggleTabPinned("b.ts")).toBe(false);
+    expect(store.editorTabs.map((tab) => tab.entry.relativePath)).toEqual(["b.ts", "a.ts", "c.ts"]);
+  });
+
+  it("protects pinned tabs during bulk close and preserves cancel atomicity", async () => {
+    const files = ["a.ts", "b.ts", "c.ts"].map((name) => ({ name, relativePath: name, kind: "file" as const }));
+    const { api } = makeFakeApi();
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/repo");
+    for (const file of files) await store.selectEntry(file);
+    store.toggleTabPinned("a.ts");
+    const b = store.editorTabs.find((tab) => tab.entry.relativePath === "b.ts")!;
+    b.editContent = "draft";
+    b.editDirty = true;
+    vi.spyOn(useAppStore(), "confirmInApp").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    expect(await store.closeOtherTabs()).toBe(false);
+    expect(store.editorTabs.map((tab) => tab.entry.relativePath).sort()).toEqual(["a.ts", "b.ts", "c.ts"]);
+    expect(await store.closeOtherTabs()).toBe(true);
+    expect(store.editorTabs.map((tab) => tab.entry.relativePath)).toEqual(["a.ts", "c.ts"]);
+    expect(await store.closeAllTabs()).toBe(true);
+    expect(store.editorTabs.map((tab) => tab.entry.relativePath)).toEqual(["a.ts"]);
+  });
+
+  it("reopens a clean tab with its Monaco cursor position and scopes history by root", async () => {
+    const file = { name: "a.ts", relativePath: "a.ts", kind: "file" as const };
+    const { api } = makeFakeApi();
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/repo-a");
+    await store.selectEntry(file);
+    store.setActiveEditorCursor({ line: 7, column: 4 });
+    expect(await store.closeTab(file.relativePath)).toBe(true);
+    await store.init("/repo-b");
+    expect(await store.reopenLastClosedTab()).toBe(false);
+    await store.init("/repo-a");
+    expect(await store.reopenLastClosedTab()).toBe(true);
+    expect(store.editorRevealPosition).toEqual({ line: 7, column: 4 });
+  });
+
+  it("does not retain discarded dirty content in closed-tab history", async () => {
+    const file = { name: "a.ts", relativePath: "a.ts", kind: "file" as const };
+    const { api } = makeFakeApi({ fileRead: async () => ({ content: "saved" }) });
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/repo");
+    await store.selectEntry(file);
+    store.editContent = "discarded draft";
+    store.editDirty = true;
+    vi.spyOn(useAppStore(), "confirmInApp").mockResolvedValue(true);
+    expect(await store.closeTab(file.relativePath)).toBe(true);
+    expect(await store.reopenLastClosedTab()).toBe(false);
+  });
+
   describe("commander helpers", () => {
     it("listDirectory and fetchPreview do not change store state", async () => {
       const { api, calls } = makeFakeApi({
