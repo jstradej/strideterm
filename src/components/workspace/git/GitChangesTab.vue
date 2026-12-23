@@ -553,6 +553,9 @@
         :style="{ position: 'fixed', left: fileMenu.x + 'px', top: fileMenu.y + 'px', zIndex: 9999 }"
         @click.stop
       >
+        <button v-if="canOpenMenuFile" type="button" class="context-menu__item" @click="onMenuOpenInFiles">
+          <span class="context-menu__icon">↗</span><span>Open in Files</span>
+        </button>
         <button
           type="button"
           class="context-menu__item"
@@ -698,11 +701,14 @@ const diffLayerLabel = computed(() => {
   return "Index → Working tree";
 });
 
-async function openSelectedDiffFile(line: number) {
-  const path = String(props.gitUi.selectedDiff?.path || "");
+function openSelectedDiffFile(line: number) {
+  if (!monacoDiffLoading.value) return openWorkingFile(String(props.gitUi.selectedDiff?.path || ""), line);
+}
+
+async function openWorkingFile(path: string, line = 1) {
   const root = String(props.activeRootPath || "");
   const workspaceId = props.workspaceId;
-  if (!path || !root || monacoDiffLoading.value) return;
+  if (!path || !root) return;
   const absPath = `${root.replace(/[\\/]+$/, "")}/${path.replace(/^[\\/]+/, "")}`;
   try {
     await ensureFilesTab(workspaceId);
@@ -1232,7 +1238,7 @@ async function onStashAll() {
   await runAllStash(false);
 }
 
-// --- Right-click actions (delete / add to .gitignore) ---
+// --- Right-click actions ---
 // `batch` holds the checked-file selection when the right-clicked entry is one
 // of several selected files — the delete action then targets the whole set.
 const fileMenu = ref<{
@@ -1245,6 +1251,22 @@ const fileMenu = ref<{
 } | null>(null);
 const fileMenuRef = ref<HTMLElement | null>(null);
 const deleteDialog = ref<{ paths: string[]; name: string; kind: "file" | "dir" } | null>(null);
+
+const canOpenMenuFile = computed(() => {
+  const target = fileMenu.value;
+  if (!props.activeRootPath || target?.kind !== "file") return false;
+  const entries = allChangedFiles.value.filter((file) => file.path === target.path);
+  // A file can be deleted in the index and recreated in the working tree.
+  if (entries.some((file) => file.scope === "untracked")) return true;
+  return !entries.some((file) => file.unstagedStatus === "D" || file.stagedStatus === "D");
+});
+
+function onMenuOpenInFiles() {
+  const target = fileMenu.value;
+  if (!target || !canOpenMenuFile.value) return;
+  fileMenu.value = null;
+  return openWorkingFile(target.path);
+}
 
 const deleteMenuLabel = computed(() => {
   const m = fileMenu.value;

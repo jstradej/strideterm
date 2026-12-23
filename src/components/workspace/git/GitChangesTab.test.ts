@@ -3,6 +3,13 @@ import { reactive, ref, type ComponentPublicInstance } from "vue";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { setActivePinia, createPinia } from "pinia";
 
+const { ensureFilesTab, openPathInFilesTab } = vi.hoisted(() => ({
+  ensureFilesTab: vi.fn(),
+  openPathInFilesTab: vi.fn().mockResolvedValue("opened"),
+}));
+vi.mock("../../../app/ensure-files-tab.js", () => ({ ensureFilesTab }));
+vi.mock("../../../app/open-in-files-tab.js", () => ({ openPathInFilesTab }));
+
 const { monacoPayloads } = vi.hoisted(() => ({ monacoPayloads: vi.fn() }));
 
 vi.mock("../../shared/MonacoDiffPanel.vue", async () => {
@@ -800,6 +807,42 @@ describe("GitChangesTab", () => {
     });
   });
 
+  test("opens the clicked rename destination in the Files editor under the active root", async () => {
+    const path = "src/new name.ts";
+    const wrapper = mountTab({
+      activeRootPath: "/repo/sub/",
+      snapshot: {
+        staged: [{ path, previousPath: "src/old.ts", code: "R" }],
+      },
+    });
+    wrapper
+      .findComponent(GitChangeTree)
+      .vm.$emit("context-menu", { path, name: "new name.ts", kind: "file", x: 10, y: 10 });
+    await flushPromises();
+    const open = Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu__item")).find((button) =>
+      button.textContent?.includes("Open in Files"),
+    );
+    expect(open).toBeTruthy();
+    open!.click();
+    await flushPromises();
+    expect(ensureFilesTab).toHaveBeenCalledWith("ws1");
+    expect(openPathInFilesTab).toHaveBeenCalledWith("ws1", "/repo/sub/src/new name.ts", { line: 1 });
+    expect(document.querySelector(".context-menu")).toBeNull();
+  });
+
+  test.each(["file", "dir"])("omits Open in Files for a missing %s", async (kind) => {
+    const wrapper = mountTab({
+      snapshot: {
+        staged: [{ path: "a.txt", code: "M" }],
+        unstaged: [{ path: "a.txt", code: "D" }],
+      },
+    });
+    const path = kind === "file" ? "a.txt" : "src";
+    wrapper.findComponent(GitChangeTree).vm.$emit("context-menu", { path, name: path, kind, x: 10, y: 10 });
+    await flushPromises();
+    expect(document.querySelector(".context-menu")!.textContent).not.toContain("Open in Files");
+  });
+
   describe("onMenuIgnore", () => {
     test("a failing gitignore update fires an error notification instead of throwing silently", async () => {
       const wrapper = mountTab();
@@ -813,9 +856,7 @@ describe("GitChangesTab", () => {
         throw new Error("EACCES: permission denied");
       });
 
-      const ignoreBtn = document.body.querySelector(
-        ".context-menu__item:not(.context-menu__item--danger)",
-      ) as HTMLButtonElement;
+      const ignoreBtn = document.body.querySelector('.context-menu__item[title*=".gitignore"]') as HTMLButtonElement;
       expect(ignoreBtn).toBeTruthy();
       ignoreBtn.click();
       await flushPromises();
