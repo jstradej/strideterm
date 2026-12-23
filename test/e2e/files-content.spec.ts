@@ -1,17 +1,63 @@
-import { test, expect } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  listDirectory,
+  readFileContent,
+  readFilePreview,
+  searchWorkspaceFileContents,
+  setAllowedRootsResolver,
+} from "../../electron/backend/file-manager.js";
+import { test, expect, type Page } from "@playwright/test";
 import { startMockServer } from "../mock-server.js";
 import { openApp, assertNoErrors } from "./helpers.js";
 
-test("Files content search groups matches and reveals a line in the real editor", async ({ page }) => {
-  const mock = await startMockServer({
+function startFiles(rootPath?: string) {
+  return startMockServer({
     fixture: "workspace-grid",
     patchState(payload) {
       payload.appState.workspaceGrid = null;
       payload.workspace.workspace.activeViewId = "files:panel-files";
       payload.workspace.workspace.activePanelId = "panel-files";
-      payload.appState.workspaces.find((ws: { id: string }) => ws.id === "ws-pr").activeViewId = "files:panel-files";
+      const workspace = payload.appState.workspaces.find((ws: { id: string }) => ws.id === "ws-pr");
+      workspace.activeViewId = "files:panel-files";
+      if (rootPath) workspace.cwd = payload.workspace.workspace.cwd = rootPath;
     },
   });
+}
+
+async function openSearch(
+  page: Page,
+  mock: Awaited<ReturnType<typeof startFiles>>,
+  search: (request: Parameters<typeof searchWorkspaceFileContents>[1]) => unknown,
+) {
+  await page.exposeFunction("searchContents", search);
+  await openApp(page, mock);
+  await expect(page.locator(".workspace-pane__body--files")).toBeVisible();
+  const button = page.getByRole("button", { name: "Search contents", exact: true });
+  await expect(button).toHaveCount(0);
+  await page.evaluate(() => {
+    const store = (
+      document.querySelector("#app") as unknown as {
+        __vue_app__: {
+          config: {
+            globalProperties: {
+              $pinia: { _s: Map<string, { isRemoteTransport: boolean; getApi: () => Record<string, unknown> }> };
+            };
+          };
+        };
+      }
+    ).__vue_app__.config.globalProperties.$pinia._s.get("app")!;
+    const api = store.getApi();
+    api.isRemote = false;
+    api.fileContentSearch = (window as Window & { searchContents?: typeof search }).searchContents;
+    store.isRemoteTransport = false;
+  });
+  await button.click();
+}
+
+test("Files content search groups matches and reveals a line in the real editor", async ({ page }) => {
+  const mock = await startFiles();
   try {
     const content = Array.from({ length: 140 }, (_, i) =>
       i === 107 ? "// needle on line 108" : "// line " + (i + 1),
@@ -31,31 +77,10 @@ test("Files content search groups matches and reveals a line in the real editor"
     await page.route("**/api/file/git-status", (route) =>
       route.fulfill({ json: { isRepo: false, entries: {}, directories: {} } }),
     );
-    await openApp(page, mock);
-    await expect(page.locator(".workspace-pane__body--files")).toBeVisible();
-    const button = page.getByRole("button", { name: "Search contents", exact: true });
-    await expect(button).toHaveCount(0);
-    await page.evaluate(() => {
-      const store = (
-        document.querySelector("#app") as unknown as {
-          __vue_app__: {
-            config: {
-              globalProperties: {
-                $pinia: { _s: Map<string, { isRemoteTransport: boolean; getApi: () => Record<string, unknown> }> };
-              };
-            };
-          };
-        }
-      ).__vue_app__.config.globalProperties.$pinia._s.get("app")!;
-      const api = store.getApi();
-      api.isRemote = false;
-      api.fileContentSearch = async ({ query }: { query: string }) => ({
-        matches: query === "needle" ? [12, 108].map((line) => ({ path: "sample.ts", line, preview: "needle" })) : [],
-        partial: false,
-      });
-      store.isRemoteTransport = false;
-    });
-    await button.click();
+    await openSearch(page, mock, ({ query }) => ({
+      matches: query === "needle" ? [12, 108].map((line) => ({ path: "sample.ts", line, preview: "needle" })) : [],
+      partial: false,
+    }));
     const input = page.getByRole("textbox", { name: "Text to find" });
     await expect(input).toBeFocused();
     await input.fill("needle");
@@ -106,6 +131,60 @@ test("Files content search groups matches and reveals a line in the real editor"
     await expect(page.locator("body")).toHaveAttribute("data-copied", "sample.ts#L42");
     assertNoErrors(page);
   } finally {
+    await page.close();
+    await mock.close();
+  }
+});
+
+test("Files recovers from an invalid regex and opens a case-sensitive ripgrep hit from disk", async ({
+  page,
+}, testInfo) => {
+  test.skip(spawnSync("rg", ["--version"], { stdio: "ignore" }).status !== 0, "Requires ripgrep on PATH");
+  const root = testInfo.outputPath("search workspace");
+  await mkdir(path.join(root, "node_modules"), { recursive: true });
+  await writeFile(path.join(root, "source.ts"), "// ticket-1\n// Ticket-42\n// loaded from disk\n");
+  await writeFile(path.join(root, "notes.md"), "Ticket-13\n");
+  await writeFile(path.join(root, "node_modules", "lib.ts"), "Ticket-24\n");
+  const mock = await startFiles(root);
+  setAllowedRootsResolver(() => [root]);
+  try {
+    for (const [endpoint, handler] of [
+      ["list", listDirectory],
+      ["preview", readFilePreview],
+      ["read", readFileContent],
+    ] as const) {
+      await page.route("**/api/file/" + endpoint, async (route) => {
+        const { relativePath } = route.request().postDataJSON();
+        await route.fulfill({ json: await handler(root, relativePath || "") });
+      });
+    }
+    await page.route("**/api/file/git-status", (route) =>
+      route.fulfill({ json: { isRepo: false, entries: {}, directories: {} } }),
+    );
+    await openSearch(page, mock, (request) => {
+      if (request.rootPath !== root) throw new Error("Unexpected search root");
+      return searchWorkspaceFileContents(testInfo.testId, request);
+    });
+    const dialog = page.getByRole("dialog", { name: "Search file contents" });
+    await dialog.getByLabel("Regex").check();
+    await dialog.getByLabel("Match case").check();
+    await dialog.getByLabel("Filename or glob filter").fill("*.ts");
+    const query = dialog.getByLabel("Text to find");
+    await query.fill("[");
+    await query.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("Invalid regular expression");
+    await query.fill("Ticket-\\d+");
+    await query.press("Enter");
+    const results = dialog.locator(".fc__content-file");
+    await expect(results).toHaveCount(1);
+    await expect(results.locator("strong")).toHaveText("source.ts");
+    await expect(results.getByRole("button")).toHaveCount(1);
+    await results.getByRole("button", { name: /2.*Ticket-42/ }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".file-editor .view-lines")).toContainText("loaded from disk");
+    assertNoErrors(page);
+  } finally {
+    setAllowedRootsResolver(() => []);
     await page.close();
     await mock.close();
   }
