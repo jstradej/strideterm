@@ -9987,6 +9987,18 @@ describe("runtime integration", () => {
     }
   });
 
+  test("a stale repository is rejected even when only one checkout remains", async () => {
+    const { fixture, projectRoot } = await createWorktreeFixture();
+    const input = { projectId: "frontend", name: "feature", rootPath: path.join(projectRoot, "old-repo") };
+    expect(() => fixture.runtime.previewWorktreePath(input)).toThrow(/not part of this workspace/);
+    await expect(fixture.runtime.createWorktree(input)).rejects.toThrow(/not part of this workspace/);
+    expect(fixture.execFileText).not.toHaveBeenCalledWith(
+      "git",
+      expect.arrayContaining(["worktree", "add"]),
+      expect.anything(),
+    );
+  });
+
   test("previewWorktreePath matches the created worktree path and folds branch slashes", async () => {
     const { fixture, projectRoot } = await createWorktreeFixture();
     expect(fixture.runtime.previewWorktreePath({ projectId: "frontend", name: "feature/my-branch" })).toBe(

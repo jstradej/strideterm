@@ -3740,22 +3740,28 @@ export function registerIpc(
       runtime.gitWorktreeCleanup(p, windowId),
     );
   });
-  handle("git:worktree-plan", async (_event, payload) => {
+  handle("git:worktree-plan", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("This Git operation requires an owning window.");
     const p = validateIpc(gitWorktreePlanSchema, payload, "git:worktree-plan");
     return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-plan" }, () =>
-      runtime.gitWorktreePlan(p),
+      runtime.gitWorktreePlan(p, windowId),
     );
   });
-  handle("git:worktree-integrate", async (_event, payload) => {
+  handle("git:worktree-integrate", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("This Git operation requires an owning window.");
     const p = validateIpc(gitWorktreeIntegrateSchema, payload, "git:worktree-integrate");
     return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-integrate" }, () =>
-      runtime.gitWorktreeIntegrate(p),
+      runtime.gitWorktreeIntegrate(p, windowId),
     );
   });
-  handle("git:task-result", async (_event, payload) => {
+  handle("git:task-result", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("This Git operation requires an owning window.");
     const p = validateIpc(gitTaskResultSchema, payload, "git:task-result");
     return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:task-result" }, () =>
-      runtime.gitTaskResult(p),
+      runtime.gitTaskResult(p, windowId),
     );
   });
   handle("git:compare-branch", async (_event, payload) => {

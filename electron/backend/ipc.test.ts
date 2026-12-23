@@ -836,6 +836,34 @@ describe("agent usage profile IPC", () => {
     }
   });
 
+  test("task results and worktree integration use the requesting window's profile", async () => {
+    const runtime = makeUsageRuntime();
+    const plan = { workspaceId: "ws", targetBranch: "main" };
+    const operations = [
+      ["git:worktree-plan", "gitWorktreePlan", plan],
+      [
+        "git:worktree-integrate",
+        "gitWorktreeIntegrate",
+        { ...plan, targetHead: "a".repeat(40), sources: [{ branch: "one", head: "b".repeat(40) }] },
+      ],
+      ["git:task-result", "gitTaskResult", { workspaceId: "ws", taskId: "t" }],
+    ] as const;
+    for (const [, method] of operations) runtime[method] = vi.fn();
+    const dispose = registerIpc(runtime, () => {}, {
+      getWindowIdByWebContentsId: (id) => (id === 123 ? "owner" : undefined),
+    });
+    try {
+      for (const [channel, method, input] of operations) {
+        const invoke = handleRegistry.get(channel) as (event: unknown, input: unknown) => Promise<unknown>;
+        await expect(invoke({ sender: { id: 999 } }, input)).rejects.toThrow("owning window");
+        await invoke({ sender: { id: 123 } }, input);
+        expect(runtime[method]).toHaveBeenCalledExactlyOnceWith(input, "owner");
+      }
+    } finally {
+      dispose();
+    }
+  });
+
   test("worktree cleanup requires an owning window and validates preview and removal payloads", async () => {
     const runtime = makeUsageRuntime();
     runtime.gitWorktreeCleanupPlan = vi.fn(async () => ({

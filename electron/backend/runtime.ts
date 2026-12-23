@@ -13287,23 +13287,18 @@ export async function createRuntime({
   }
 
   function resolveWorktreeRepoPath(project: { cwd?: string; gitRoots?: string[] }, rootPath?: string): string {
-    const normalizePath = (value: string) =>
-      String(value || "")
-        .replace(/\\/g, "/")
-        .replace(/\/+$/, "");
     const gitRoots = Array.isArray(project.gitRoots) ? project.gitRoots.filter(Boolean) : [];
-    let repoPath = rootPath || "";
-    if (gitRoots.length >= 2) {
-      if (!repoPath) throw new Error("Multi-repo workspace requires a repository to be selected for the worktree.");
-      const normalizedRepo = normalizePath(repoPath);
-      const normalizedRoots = gitRoots.map(normalizePath);
-      if (!normalizedRoots.includes(normalizedRepo) && normalizedRepo !== normalizePath(project.cwd || "")) {
-        throw new Error(`Selected repository ${repoPath} is not part of this workspace.`);
-      }
-    } else if (!repoPath) {
-      repoPath = project.cwd || "";
+    if (!rootPath) {
+      if (gitRoots.length >= 2)
+        throw new Error("Multi-repo workspace requires a repository to be selected for the worktree.");
+      return project.cwd || "";
     }
-    return repoPath;
+    // A branch preview may outlive a workspace edit. Always use a stored
+    // path, even if the workspace now has just one repository.
+    const selected = path.resolve(rootPath);
+    const root = [project.cwd, ...gitRoots].find((item) => item && path.resolve(item) === selected);
+    if (!root) throw new Error(`Selected repository ${rootPath} is not part of this workspace.`);
+    return root;
   }
 
   /**
@@ -19079,10 +19074,6 @@ export async function createRuntime({
         // a worktree on disk in another profile just by passing its ID.
         assertWorkspaceInViewerProfile(targetWorkspaceId, windowId);
 
-        const normalizePath = (p: string) =>
-          String(p || "")
-            .replace(/\\/g, "/")
-            .replace(/\/+$/, "");
         const repoPath = resolveWorktreeRepoPath(project, rootPath);
 
         const newProject = await withWorktreeMutationLock(async () => {
@@ -19091,16 +19082,7 @@ export async function createRuntime({
             throw new Error("Workspace changed while worktree creation was waiting.");
           }
           assertWorkspaceInViewerProfile(targetWorkspaceId, windowId);
-          const liveGitRoots = Array.isArray(liveProject.gitRoots) ? liveProject.gitRoots.filter(Boolean) : [];
-          if (liveGitRoots.length >= 2) {
-            const liveRoots = liveGitRoots.map(normalizePath);
-            if (
-              !liveRoots.includes(normalizePath(repoPath)) &&
-              normalizePath(repoPath) !== normalizePath(liveProject.cwd)
-            ) {
-              throw new Error(`Selected repository ${repoPath} is no longer part of this workspace.`);
-            }
-          }
+          resolveWorktreeRepoPath(liveProject, repoPath);
           const auditStartedAt = Date.now();
           let treePath: string;
           try {
