@@ -33,24 +33,31 @@ const rows = computed<Row[]>(() => {
     const branch = git.branch || ws.gitBranch || ws.branch || "";
     const workspaceTitle = ws.name || ws.title || ws.cwd || "Workspace";
     const workspace: Row = { key: `ws:${ws.id}`, workspaceId: ws.id, title: workspaceTitle, detail: [ws.cwd, branch, ws.lastWorkedAt ? `Active ${new Date(ws.lastWorkedAt).toLocaleString()}` : ""].filter(Boolean).join(" · ") || "Workspace" };
-    const sessions = (ws.panels || []).map((panel: any) => ({ sessionId: `${ws.id}:${panel.id}`, panelId: panel.id, title: panel.title || panel.name || "Terminal", status: "running" }));
+    const sessions = (ws.panels || []).map((panel: any) => {
+      const sessionId = `${ws.id}:${panel.id}`;
+      const signal = (store.payload as any)?.attention?.sessions?.[sessionId];
+      return { sessionId, panelId: panel.id, title: panel.title || panel.name || "Terminal", status: signal?.programStatus || signal?.activity || "idle" };
+    });
     const tabs = getWorkspaceTabs({
-      workspace: { workspace: { ...ws, sessions } } as any,
+      workspace: { workspace: { ...ws, sessions }, sessions } as any,
       payload: store.payload as any,
       hiddenViewIds: new Set(),
       isContainerRunning: (container: any) => container?.state === "running",
     });
-    const agentText = (ws.panels || []).map((panel: any) => [panel.agent, panel.agentName, panel.provider, panel.command].filter(Boolean).join(" ")).join(" ");
+    const agentText = (ws.panels || []).map((panel: any) => [panel.agent, panel.agentName, panel.provider, panel.launch?.command, panel.command].filter(Boolean).join(" ")).join(" ");
     const base = [workspaceTitle, ws.cwd, branch, agentText].filter(Boolean).join(" ").toLowerCase();
     const results: Row[] = [];
     if (!q || base.includes(q)) results.push(workspace);
     for (const tab of tabs) {
       const panel = (ws.panels || []).find((entry: any) => tab.id === `${ws.id}:${entry.id}` || tab.id.endsWith(`:${entry.id}`));
-      const agent = panel?.agent || panel?.agentName || panel?.provider || "";
-      const lastActivity = panel?.lastActivityAt || ws.lastWorkedAt;
-      const search = `${tab.title} ${tab.status || ""} ${tab.type || ""} ${agent}`.toLowerCase();
+      const agent = panel?.agent || panel?.agentName || panel?.provider || panel?.launch?.command || "";
+      const sessionId = `${ws.id}:${panel?.id || ""}`;
+      const signal = (store.payload as any)?.attention?.sessions?.[sessionId];
+      const lastActivity = signal?.lastActivityAt || signal?.lastChangeAt || panel?.lastActivityAt || ws.lastWorkedAt;
+      const status = signal?.programStatus || signal?.activity || tab.status || tab.type || "Tab";
+      const search = `${tab.title} ${status} ${tab.type || ""} ${agent}`.toLowerCase();
       if (!q || search.includes(q) || base.includes(q)) {
-        results.push({ key: `tab:${tab.id}`, workspaceId: ws.id, viewId: tab.id, title: tab.title, detail: [workspaceTitle, agent, tab.status || tab.type || "Tab", lastActivity ? `Active ${new Date(lastActivity).toLocaleString()}` : ""].filter(Boolean).join(" · ") });
+        results.push({ key: `tab:${tab.id}`, workspaceId: ws.id, viewId: tab.id, title: tab.title, detail: [workspaceTitle, agent, status, lastActivity ? `Active ${new Date(lastActivity).toLocaleString()}` : ""].filter(Boolean).join(" · ") });
       }
     }
     return results;
