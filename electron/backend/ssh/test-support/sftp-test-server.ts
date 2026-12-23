@@ -127,12 +127,17 @@ function serveSftp(
     handle.writeUInt32BE(id);
     return { id, handle };
   };
-  const fail = (requestId: number, error: unknown) => sftp.status(requestId, statusFor(error));
+  let closed = false;
   const run = (requestId: number, work: () => Promise<void>) => {
-    work().catch((error) => fail(requestId, error));
+    void work().catch((error) => {
+      // Pending file operations can finish after the client disconnects.
+      // ssh2 2.x rejects replies on a closed channel, including error replies.
+      if (!closed) sftp.status(requestId, statusFor(error));
+    });
   };
 
   const closeAll = () => {
+    closed = true;
     for (const [id, file] of files) {
       files.delete(id);
       stats.openHandles -= 1;
@@ -190,6 +195,7 @@ function serveSftp(
       const flagString = flagsToString(flags) ?? "r";
       const file = await fs.open(target, flagString);
       if (!existed && typeof requested.mode === "number") await file.chmod(requested.mode & 0o7777).catch(() => {});
+      if (closed) return file.close();
       const { id, handle } = newHandle();
       files.set(id, file);
       stats.openHandles += 1;
