@@ -32,6 +32,8 @@
       @toggle-hidden="toggleHidden"
       @toggle-view="store.viewMode = store.viewMode === 'list' ? 'grid' : 'list'"
       @set-layout="setLayout"
+      @filter-focus="rememberFilterOrigin"
+      @filter-escape="restoreListFocus"
       @filter="store.layoutMode === 'commander' ? commanderRef?.setFilter($event) : store.setFilter($event)"
     />
     <input ref="uploadPicker" type="file" multiple hidden @change="onUploadPicked" />
@@ -1375,6 +1377,35 @@ function onTreeRootDrop() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   store.moveEntryTo(dragged as any, "");
   fmDragState.value = null;
+}
+
+// A filter can unmount its originating row. Keep its path until Vue renders the unfiltered tree.
+let filterTreePath: string | undefined;
+function rememberFilterOrigin(previous: EventTarget | null) {
+  filterTreePath =
+    previous instanceof HTMLElement && paneRoot.value?.contains(previous) ? previous.dataset.treePath : undefined;
+}
+
+async function restoreListFocus() {
+  await nextTick();
+  const pane = paneRoot.value;
+  if (!pane) return;
+  if (commanderRef.value) {
+    commanderRef.value.focusList();
+    return;
+  }
+  if (filterTreePath || store.layoutMode === "editor") {
+    const row = filterTreePath && pane.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(filterTreePath)}"]`);
+    const fallback =
+      row ||
+      pane.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]') ||
+      pane.querySelector<HTMLElement>('[role="treeitem"]');
+    if (fallback) {
+      fallback.focus();
+      return;
+    }
+  }
+  pane.focus({ preventScroll: true });
 }
 
 // Pane-level keyboard navigation: arrows, Enter, Backspace, Delete, F2, Ctrl+N, etc.

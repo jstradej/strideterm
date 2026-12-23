@@ -628,8 +628,16 @@ test("Files find shortcut selects the name filter in the tree, browser and activ
     await expect(filter).toBeFocused();
     await page.keyboard.type("package");
     await expect(filter).toHaveValue("package");
+    await expect(tree).toHaveCount(0);
+    await filter.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveValue("package");
     await filter.press("Escape");
     await expect(filter).toHaveValue("");
+    await expect(tree).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(tree).not.toBeFocused();
+    await expect(page.locator('[role="treeitem"]:focus')).toHaveCount(1);
 
     await tree.click();
     const editor = page.locator(".file-preview .monaco-editor");
@@ -643,6 +651,12 @@ test("Files find shortcut selects the name filter in the tree, browser and activ
     await page.locator(".file-list .fli__fname").filter({ hasText: "README.md" }).click();
     await page.keyboard.press("ControlOrMeta+f");
     await expect(filter).toBeFocused();
+    await filter.fill("nothing-matches");
+    await filter.press("Escape");
+    await expect(filter).toHaveValue("");
+    await expect(page.locator(".workspace-pane__body--files")).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(page.locator(".file-list .fli--selected")).not.toContainText("README.md");
     await page.getByRole("button", { name: "Commander layout" }).click();
     const panels = page.locator(".fcp");
     await row(panels.last(), "README.md").click();
@@ -653,6 +667,11 @@ test("Files find shortcut selects the name filter in the tree, browser and activ
     await expect(row(panels.first(), "package.json")).toBeVisible();
 
     await filter.press("Escape");
+    await expect(filter).toHaveValue("");
+    await expect(page.locator(".fc")).toBeFocused();
+    await expect(panels.last()).toHaveClass(/fcp--active/);
+    await page.keyboard.press("ArrowUp");
+    await expect(panels.last().locator(".fcp__row--cursor")).not.toContainText("README.md");
     await page.getByRole("button", { name: "Open a terminal in this folder" }).first().click();
     await page.locator(".fct .terminal-host").click();
     await page.keyboard.press("ControlOrMeta+f");

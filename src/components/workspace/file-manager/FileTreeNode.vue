@@ -4,6 +4,7 @@
       class="tree-node__label"
       :data-upload-folder="node.entry.kind === 'directory' ? node.entry.relativePath : undefined"
       role="treeitem"
+      :data-tree-path="node.entry.relativePath"
       :aria-selected="isSelected"
       :tabindex="0"
       :aria-expanded="node.entry.kind === 'directory' ? isExpanded : undefined"

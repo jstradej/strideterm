@@ -2275,6 +2275,12 @@ function panelListeners(index: number) {
   };
 }
 
+function focusList() {
+  terminalWantsFocus.value = false;
+  releaseTerminalSession();
+  root.value?.focus({ preventScroll: true });
+}
+
 function focus() {
   nextTick(() => {
     if (terminalWantsFocus.value && terminalShown.value) void focusTerminal();
@@ -2307,6 +2313,7 @@ defineExpose({
   remoteCreateFile,
   refreshRemote,
   focus,
+  focusList,
   createFolder,
   uploadPath,
   onKeydown,

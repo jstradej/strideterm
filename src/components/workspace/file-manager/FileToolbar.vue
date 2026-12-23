@@ -66,12 +66,13 @@
         placeholder="Filter…"
         :title="
           layoutMode === 'commander'
-            ? `Filter the active panel by name (${fileShortcut('F')}). Escape clears this filter.`
-            : `Filter the file list and expanded folders by name (${fileShortcut('F')}). Escape clears this filter.`
+            ? `Filter the active panel by name (${fileShortcut('F')}). Escape clears the filter and returns focus to the list.`
+            : `Filter the file list and expanded folders by name (${fileShortcut('F')}). Escape clears the filter and returns focus to the list.`
         "
         class="file-toolbar__search-input"
         @input="$emit('filter', ($event.target as HTMLInputElement).value)"
-        @keydown.escape="$emit('filter', '')"
+        @focus="$emit('filter-focus', $event.relatedTarget)"
+        @keydown.escape="onFilterEscape"
       />
     </div>
 
@@ -213,7 +214,7 @@ withDefaults(
   }>(),
   { showHidden: false, viewMode: "list", filterText: "", gitIsRepo: false, dirtyCount: 0 },
 );
-defineEmits<{
+const emit = defineEmits<{
   (e: "create-file"): void;
   (e: "upload"): void;
   (e: "create-dir"): void;
@@ -222,7 +223,17 @@ defineEmits<{
   (e: "toggle-view"): void;
   (e: "set-layout", mode: LayoutMode): void;
   (e: "filter", value: string): void;
+  (e: "filter-focus", previous: EventTarget | null): void;
+  (e: "filter-escape"): void;
 }>();
+
+function onFilterEscape(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  emit("filter", "");
+  emit("filter-escape");
+}
 </script>
 
 <style scoped>
