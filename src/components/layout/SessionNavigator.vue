@@ -1,5 +1,5 @@
 <template>
-  <div v-if="open" class="navigator-backdrop" @mousedown.self="close">
+  <div v-if="open" v-show="!confirming" class="navigator-backdrop" @mousedown.self="close">
     <section
       class="navigator"
       @keydown.esc.stop.prevent="close"
@@ -96,9 +96,11 @@ type Row = {
 };
 const resultsEl = ref<HTMLElement | null>(null);
 const opening = ref(false);
+const confirming = ref(false);
 const notifications = useNotificationStore();
 const agentConversations = ref<AgentConversation[]>([]);
 const agentLoading = ref(false);
+let generation = 0;
 const profileAtLoad = ref("");
 const agentRows = computed<Row[]>(() => {
   if (!props.open || store.getApi()?.isRemote || profileAtLoad.value !== (store.myActiveProfileId || "default"))
@@ -107,13 +109,24 @@ const agentRows = computed<Row[]>(() => {
   return agentConversations.value
     .filter((item) => {
       const workspace = store.filteredWorkspaces.find((ws) => ws.id === item.workspaceId);
-      const text = [item.provider, item.cwd, item.sessionId, workspace?.name, item.updatedAt].join(" ").toLowerCase();
+      if (!workspace) return false;
+      const text = [
+        "recent agent conversations",
+        item.liveViewId ? "switch to open" : "resume",
+        item.provider,
+        item.cwd,
+        item.sessionId,
+        workspace?.name,
+        item.updatedAt,
+      ]
+        .join(" ")
+        .toLowerCase();
       return words.every((word) => text.includes(word));
     })
     .map((item) => {
       const workspace = store.filteredWorkspaces.find((ws) => ws.id === item.workspaceId);
       return {
-        key: `agent:${item.workspaceId}:${item.sessionId}`,
+        key: `agent:${item.provider}:${item.workspaceId}:${item.sessionId}`,
         workspaceId: item.workspaceId,
         conversation: item,
         title: `${item.liveViewId ? "Switch to open" : "Resume"} ${item.provider} · ${workspace?.name || item.cwd}`,
@@ -124,6 +137,8 @@ const agentRows = computed<Row[]>(() => {
 const allRows = computed(() => [...rows.value, ...agentRows.value]);
 
 async function loadAgentConversations() {
+  const current = ++generation;
+  agentLoading.value = false;
   const api = store.getApi();
   const list = api?.listAgentConversations;
   agentConversations.value = [];
@@ -131,11 +146,12 @@ async function loadAgentConversations() {
   if (!list || api?.isRemote) return;
   agentLoading.value = true;
   try {
-    agentConversations.value = await list();
+    const recent = await list();
+    if (generation === current) agentConversations.value = recent;
   } catch (error) {
     notifications.showError("Could not load recent agent conversations", error);
   } finally {
-    agentLoading.value = false;
+    if (generation === current) agentLoading.value = false;
   }
 }
 
@@ -219,12 +235,13 @@ const rows = computed<Row[]>(() => {
   return results;
 });
 watch(
-  () => props.open,
-  async (open) => {
+  () => [props.open, store.myActiveProfileId] as const,
+  async ([open]) => {
+    generation++;
     if (open) {
       query.value = "";
       selected.value = 0;
-      await loadAgentConversations();
+      void loadAgentConversations();
       await nextTick();
       input.value?.focus();
     }
@@ -257,29 +274,53 @@ async function choose(row: Row) {
     if (row.conversation) {
       const profile = store.myActiveProfileId || "default";
       const api = store.getApi();
-      const fresh = await api?.listAgentConversations?.();
-      if (!fresh || profile !== (store.myActiveProfileId || "default")) return;
-      const item = fresh.find(
-        (entry) =>
-          entry.workspaceId === row.conversation!.workspaceId && entry.sessionId === row.conversation!.sessionId,
-      );
-      if (!item || !store.filteredWorkspaces.some((ws) => ws.id === item.workspaceId)) return;
-      if (item.liveViewId) {
-        if (item.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(item.workspaceId);
-        await store.activateView(item.liveViewId);
-      } else {
+      const original = row.conversation;
+      const current = generation;
+      const lookup = async () => {
+        const list = await api?.listAgentConversations?.();
+        if (!props.open || current !== generation || profile !== (store.myActiveProfileId || "default") || api.isRemote)
+          return;
+        return list?.find(
+          (entry) =>
+            entry.workspaceId === original.workspaceId &&
+            entry.provider === original.provider &&
+            entry.sessionId === original.sessionId &&
+            entry.cwd === original.cwd &&
+            store.filteredWorkspaces.some((ws) => ws.id === entry.workspaceId),
+        );
+      };
+      let item = await lookup();
+      if (!item) {
+        void loadAgentConversations();
+        return;
+      }
+      if (!item.liveViewId) {
+        confirming.value = true;
         const confirmed = await store.confirmInApp({
           title: `Resume ${item.provider} conversation?`,
-          message: `This will start a new ${item.provider} session in ${item.cwd} using this conversation's session ID.`,
+          message: `Open ${item.sessionId} in ${item.cwd} in a new terminal tab?`,
           confirmLabel: "Resume",
         });
-        if (!confirmed || profile !== (store.myActiveProfileId || "default")) return;
-        if (item.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(item.workspaceId);
+        confirming.value = false;
+        if (!confirmed) {
+          await nextTick();
+          input.value?.focus();
+          return;
+        }
+        item = await lookup();
+        if (!item) {
+          void loadAgentConversations();
+          return;
+        }
+      }
+      if (item.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(item.workspaceId);
+      if (current !== generation || !props.open || profile !== (store.myActiveProfileId || "default")) return;
+      if (item.liveViewId) await store.activateView(item.liveViewId);
+      else
         await store.quickAddTemplateTab(agentResumeCommand(item), `Resume ${item.provider}`, item.cwd, {
           workspaceId: item.workspaceId,
           agentResume: true,
         });
-      }
       emit("close", true);
       return;
     }
@@ -289,6 +330,7 @@ async function choose(row: Row) {
   } catch (error) {
     notifications.showError("Could not open session", error, { workspaceId: row.workspaceId });
   } finally {
+    confirming.value = false;
     opening.value = false;
   }
 }

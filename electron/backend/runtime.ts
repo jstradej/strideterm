@@ -510,6 +510,7 @@ import type {
 import { createGeminiUsageObserver } from "./agent-usage/gemini.js";
 import { createUsageAccountStore } from "./agent-usage/account-store.js";
 import { createAgentUsageReader } from "./agent-usage/read.js";
+import { createConversationHistory } from "./agent-conversations.js";
 import { createUsageHistoryStore } from "./agent-usage/history-store.js";
 import {
   DEFAULT_AGENT_USAGE_SETTINGS,
@@ -1094,6 +1095,8 @@ export async function createRuntime({
 
   const checkRemoteOriginImpl = dependencies.checkRemoteOrigin || checkRemoteOrigin;
   const getTerminalEnvironmentImpl = dependencies.getTerminalEnvironment || detectTerminalEnvironmentImpl;
+  const liveConversations = new Map<string, string>();
+  const conversationHistory = await createConversationHistory(userDataPath);
   const statePath = path.join(userDataPath, "strideterm-state.json");
   const credentialsPath = path.join(userDataPath, "credentials.json");
   const azureReviewPath = path.join(userDataPath, "azure-review.json");
@@ -4051,6 +4054,12 @@ export async function createRuntime({
     const providerSession = String(payload.session_id || "");
     const turn = String(payload.prompt_id || payload.turn_id || "");
     const sessionStart = hook === "SessionStart";
+    if ((sessionStart || hook === "UserPromptSubmit") && project && panel && !payload.agent_id) {
+      conversationHistory.record(project, panel, payload.session_id);
+      liveConversations.set(sessionId, providerSession);
+    } else if (hook === "SessionEnd" && !payload.agent_id && liveConversations.get(sessionId) === providerSession) {
+      liveConversations.delete(sessionId);
+    }
     const abnormalEnd = hook === "Interrupt" || hook === "StopFailure" || hook === "SessionEnd";
     const codexPermission = hook === "CodexPermissionRequest";
     const quotaResumed = hook === "Notification" && subtype === "quota_auto_resume_fired";
@@ -7793,6 +7802,7 @@ export async function createRuntime({
   // dispatch async after the spawn).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sessions.on("terminal:spawned", (payload: any) => {
+    liveConversations.delete(payload.sessionId);
     if (isSshMcpSessionId(payload.sessionId)) return;
     const sessionId = String(payload.sessionId || "");
     taskRunner.cancelPendingInput(sessionId);
@@ -7826,6 +7836,7 @@ export async function createRuntime({
   // destroy drops it entirely.)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sessions.on("terminal:removed", (payload: any) => {
+    liveConversations.delete(payload.sessionId);
     const sessionId = String(payload.sessionId || "");
     if (isSshMcpSessionId(sessionId)) return;
     retireSession(sessionId);
@@ -8464,6 +8475,7 @@ export async function createRuntime({
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sessions.on("terminal:exit", (payload: any) => {
+    liveConversations.delete(payload.sessionId);
     if (isSshMcpSessionId(payload.sessionId)) return;
     if (isSshTestSessionId(payload.sessionId)) {
       events.emit("terminal:exit", payload);
@@ -14990,6 +15002,15 @@ export async function createRuntime({
       armUsageHistoryTimer(0);
       return agentUsageSettings();
     },
+    async listAgentConversations(windowId: string) {
+      const profile = getWindowProfileId(windowId);
+      if (!profile) throw new Error("The calling profile is no longer available.");
+      const result = await conversationHistory.list(profile, getState().workspaces, (viewId) =>
+        sessions.hasSession(viewId) ? liveConversations.get(viewId) : undefined,
+      );
+      if (getWindowProfileId(windowId) !== profile) return [];
+      return result;
+    },
     listUsageHistorySeries() {
       return usageHistory.listSeries();
     },
@@ -19413,6 +19434,7 @@ export async function createRuntime({
       mobileIdempotencyStore.close?.();
       clearInterval(usageHistoryTimer);
       clearTimeout(usageHistoryKick);
+      await conversationHistory.flush();
       usageHistory.close();
       // State is already persisted on each mutate/replace operation.
       // Avoid rewriting the file on shutdown, which can overwrite newer

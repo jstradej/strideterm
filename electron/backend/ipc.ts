@@ -985,6 +985,11 @@ export function registerIpc(
   handle("agent-usage:settings:update", (_event, patch: unknown) =>
     runtime.updateAgentUsageSettings(validateIpc(agentUsageSettingsPatchSchema, patch, "agent-usage:settings:update")),
   );
+  handle("agent-conversations:list", (event) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("Conversation history requires an owning window.");
+    return runtime.listAgentConversations(windowId);
+  });
   handle("agent-usage:history:series", () => runtime.listUsageHistorySeries());
   handle("agent-usage:history:query", (_event, query: unknown) =>
     runtime.queryUsageHistory(validateIpc(usageHistoryQuerySchema, query, "agent-usage:history:query")),

@@ -5898,6 +5898,45 @@ describe("runtime integration", () => {
     expect(second.fixture.runtime.getPayload().attention.sessions["proj:owner"]).toBeUndefined();
   });
 
+  test("agent conversation history follows native hooks, caller profile and live PTY generation", async () => {
+    const fixture = await createFixture({
+      initialState: {
+        activeProjectId: "backend",
+        windowSlots: [{ id: "win-main", profileId: "default", activeWorkspaceId: "backend" }],
+        projects: [
+          {
+            id: "backend",
+            name: "Backend",
+            kind: "terminal",
+            cwd: os.tmpdir(),
+            activePanelId: "agent",
+            panels: [{ id: "agent", title: "Codex", command: "codex", shell: true, startup: "default" }],
+          },
+        ],
+      },
+    });
+    fixtures.push(fixture);
+    const api = fixture.runtime;
+    await api.activateSessionInWindow("backend:agent", "win-main");
+    const id = "12345678-1234-1234-1234-123456789abc";
+    const second = "12345678-1234-1234-1234-123456789def";
+    const send = (hook: string, session_id: string, agent_id?: string) =>
+      api.notifyAgentHook("backend:agent", "", hook, { session_id, agent_id, prompt: "do not store" });
+    send("SessionStart", id);
+    send("SessionStart", second, "subagent");
+    expect(await api.listAgentConversations("win-main")).toMatchObject([
+      { sessionId: id, liveViewId: "backend:agent" },
+    ]);
+    send("UserPromptSubmit", second);
+    send("SessionEnd", id);
+    const rows = await api.listAgentConversations("win-main");
+    expect(rows.map((row) => row.sessionId)).toEqual([second, id]);
+    expect(rows.map((row) => row.liveViewId)).toEqual(["backend:agent", undefined]);
+    send("SessionEnd", second);
+    expect((await api.listAgentConversations("win-main"))[0].liveViewId).toBeUndefined();
+    await expect(api.listAgentConversations("missing")).rejects.toThrow("profile");
+  });
+
   test("UserPromptSubmit marks agent session activity in attention snapshot", async () => {
     const fixture = await createFixture({
       initialState: {

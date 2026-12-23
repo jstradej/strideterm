@@ -965,6 +965,7 @@ function bindElectronTransport(): Transport {
     addUsageAccountProfile: window.strideterm.addUsageAccountProfile,
     removeUsageAccountProfile: window.strideterm.removeUsageAccountProfile,
     updateAgentUsageSettings: window.strideterm.updateAgentUsageSettings,
+    listAgentConversations: window.strideterm.listAgentConversations,
     listUsageHistorySeries: window.strideterm.listUsageHistorySeries,
     queryUsageHistory: window.strideterm.queryUsageHistory,
     openUsageHistory: window.strideterm.openUsageHistory,

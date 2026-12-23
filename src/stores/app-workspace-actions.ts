@@ -1565,6 +1565,14 @@ Its workspaces are kept and become ungrouped.`
       return;
     }
 
+    if (
+      options.agentResume &&
+      (ctx.getApi().isRemote ||
+        activeWs.kind !== "terminal" ||
+        (activeWs.profileId || "default") !== (ctx.myActiveProfileId.value || "default"))
+    ) {
+      throw new Error("Select the original local workspace to resume this conversation.");
+    }
     const nextWorkspace = cloneWorkspace(activeWs as AnyApi);
     const panelId = `panel-${crypto.randomUUID()}`;
     const isBrowser = /^https?:\/\//i.test(command || "");
@@ -1576,7 +1584,11 @@ Its workspaces are kept and become ungrouped.`
       title: title || "Shell",
       command: command || "",
       shell: !isVirtual,
-      startup: isVirtual ? "none" : APP_CONFIG.ui.defaultPanelStartup,
+      startup: isVirtual
+        ? "none"
+        : options.agentResume
+          ? APP_CONFIG.ui.manualPanelStartup
+          : APP_CONFIG.ui.defaultPanelStartup,
     };
     if (isBrowser && options.isolatedBrowserSession === true) panel.isolatedBrowserSession = true;
     if (options.sshMcpEnabled === true && options.kind !== "ssh") panel.sshMcpEnabled = true;
@@ -1604,6 +1616,10 @@ Its workspaces are kept and become ungrouped.`
     await ctx.withSuppressedBroadcast(async () => {
       ctx.adoptPayload((await (ctx.getApi() as CallableTransport).saveWorkspace(nextWorkspace)) as StatePayload);
     });
+    if (options.agentResume) {
+      // Start only on this explicit request. A manual tab stays dormant on subsequent workspace startup.
+      ctx.adoptPayload((await (ctx.getApi() as CallableTransport).activateSession(nextViewId)) as StatePayload);
+    }
     ctx.activeViewId.value = nextViewId;
   }
 

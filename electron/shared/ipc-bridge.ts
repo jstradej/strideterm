@@ -1198,6 +1198,7 @@ export interface StridetermAPI {
   addUsageAccountProfile: (provider: "claude" | "codex", candidateId?: string) => Promise<boolean>;
   removeUsageAccountProfile: (id: string) => Promise<void>;
   updateAgentUsageSettings: (patch: Partial<AgentUsageSettings>) => Promise<AgentUsageSettings>;
+  listAgentConversations: () => Promise<import("./agent-conversations.js").AgentConversation[]>;
   listUsageHistorySeries: () => Promise<UsageHistorySeries[]>;
   queryUsageHistory: (query: UsageHistoryQuery) => Promise<UsageHistoryPoint[]>;
   // The history in its own window, one for the app (desktop only: the remote transport has no method).

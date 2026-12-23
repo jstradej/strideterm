@@ -678,6 +678,7 @@ contextBridge.exposeInMainWorld("strideterm", {
     ipcRenderer.invoke("agent-usage:add-profile", provider, candidateId),
   removeUsageAccountProfile: (id) => ipcRenderer.invoke("agent-usage:remove-profile", id),
   updateAgentUsageSettings: (patch) => ipcRenderer.invoke("agent-usage:settings:update", patch),
+  listAgentConversations: () => ipcRenderer.invoke("agent-conversations:list"),
   listUsageHistorySeries: () => ipcRenderer.invoke("agent-usage:history:series"),
   queryUsageHistory: (query) => ipcRenderer.invoke("agent-usage:history:query", query),
   openUsageHistory: () => ipcRenderer.invoke("agent-usage:history:open"),

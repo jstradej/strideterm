@@ -123,8 +123,8 @@ describe("SessionNavigator", () => {
     const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
     await vi.waitFor(() => expect(wrapper.text()).toContain("12345678"));
     await wrapper.findAll('[role="option"]').at(-1)!.trigger("click");
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    expect(list).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
+    expect(list).toHaveBeenCalledTimes(3);
     expect(confirm).toHaveBeenCalled();
     expect(add).toHaveBeenCalledWith("codex resume " + conversation.sessionId, "Resume codex", "/repo", {
       workspaceId: "here",
@@ -158,13 +158,13 @@ describe("SessionNavigator", () => {
   it("ignores a conversation that disappeared before selection", async () => {
     const store = useAppStore();
     seedWorkspace(store);
-    const list = vi.fn().mockResolvedValueOnce([conversation]).mockResolvedValueOnce([]);
+    const list = vi.fn().mockResolvedValueOnce([conversation]).mockResolvedValue([]);
     vi.spyOn(store, "getApi").mockReturnValue({ listAgentConversations: list } as never);
     const confirm = vi.spyOn(store, "confirmInApp").mockResolvedValue(true);
     const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
     await vi.waitFor(() => expect(wrapper.text()).toContain("12345678"));
     await wrapper.findAll('[role="option"]').at(-1)!.trigger("click");
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3));
     expect(confirm).not.toHaveBeenCalled();
     wrapper.unmount();
   });

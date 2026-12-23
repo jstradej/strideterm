@@ -1605,3 +1605,21 @@ describe("GitLab in the workspace actions", () => {
     expect(saveWorkspace).not.toHaveBeenCalled();
   });
 });
+
+it("starts a confirmed resume once and keeps the new panel manual on restart", async () => {
+  const workspace = { id: "ws-a", kind: "terminal", profileId: "profile-a", panels: [] };
+  const saveWorkspace = vi.fn(async (next: AnyApi) => ({ workspace: { workspace: next } }));
+  const activateSession = vi.fn(async () => ({}));
+  const { ctx } = makeCtx({ workspace: { workspace } }, { saveWorkspace, activateSession });
+  const command = "codex resume 12345678-1234-1234-1234-123456789abc";
+  const options = { workspaceId: "ws-a", agentResume: true };
+  const actions = createWorkspaceActions(ctx);
+  ctx.myActiveProfileId.value = "different";
+  await expect(actions.quickAddTemplateTab(command, "Codex", "/repo", options)).rejects.toThrow("original local");
+  expect(saveWorkspace).not.toHaveBeenCalled();
+  ctx.myActiveProfileId.value = "profile-a";
+  await actions.quickAddTemplateTab(command, "Codex", "/repo", options);
+  const [panel] = saveWorkspace.mock.calls[0][0].panels;
+  expect(panel).toMatchObject({ command, cwd: "/repo", startup: "manual" });
+  expect(activateSession).toHaveBeenCalledExactlyOnceWith("ws-a:" + panel.id);
+});
