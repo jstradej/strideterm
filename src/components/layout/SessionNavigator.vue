@@ -1,9 +1,46 @@
 <template>
   <div v-if="open" class="navigator-backdrop" @mousedown.self="close">
-    <section class="navigator" role="dialog" aria-modal="true" aria-label="Session navigator">
-      <input ref="input" v-model="query" aria-label="Search workspaces and tabs" placeholder="Search workspaces, tabs, folders, branches, agents…" @keydown="onKeydown" />
-      <div class="navigator__results" role="listbox" aria-label="Search results">
-        <button v-for="(row, index) in rows" :key="row.key" type="button" role="option" :aria-selected="index === selected" :class="{ 'navigator__row--selected': index === selected }" @mouseenter="selected = index" @click="choose(row)">
+    <section
+      class="navigator"
+      @keydown.esc.stop.prevent="close"
+      @keydown.tab.prevent="input?.focus()"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Session navigator"
+    >
+      <header>
+        <strong>Sessions</strong><button type="button" aria-label="Close session navigator" @click="close">×</button>
+      </header>
+      <input
+        ref="input"
+        role="combobox"
+        aria-controls="session-navigator-results"
+        aria-expanded="true"
+        :aria-activedescendant="rows.length ? 'session-option-' + selected : undefined"
+        v-model="query"
+        aria-label="Search workspaces and tabs"
+        placeholder="Search workspaces, tabs, folders, branches, agents…"
+        @keydown="onKeydown"
+      />
+      <div
+        id="session-navigator-results"
+        ref="resultsEl"
+        class="navigator__results"
+        role="listbox"
+        aria-label="Search results"
+      >
+        <button
+          v-for="(row, index) in rows"
+          :key="row.key"
+          :id="'session-option-' + index"
+          tabindex="-1"
+          type="button"
+          role="option"
+          :aria-selected="index === selected"
+          :class="{ 'navigator__row--selected': index === selected }"
+          @mouseenter="selected = index"
+          @click="choose(row)"
+        >
           <span>{{ row.title }}</span><small>{{ row.detail }}</small>
         </button>
         <p v-if="!rows.length">No matching sessions</p>
@@ -16,77 +53,233 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app.js";
+import { completedTaskForAlert } from "../../app/completed-task.js";
+import { needsNotificationReview, useNotificationStore } from "../../stores/notifications.js";
+import type { WorkspaceState } from "../../../electron/shared/types/state.js";
+import { detectSandboxAgent } from "../../../electron/shared/sandbox-eligibility.js";
 import { getWorkspaceTabs } from "../../app/selectors.js";
 
 const props = defineProps<{ open: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: [opened?: boolean] }>();
 const store = useAppStore();
 const input = ref<HTMLInputElement | null>(null);
 const query = ref("");
 const selected = ref(0);
-type Row = { key: string; workspaceId: string; viewId?: string; title: string; detail: string };
-const rows = computed<Row[]>(() => {
-  const q = query.value.trim().toLowerCase();
-  return store.filteredWorkspaces.flatMap((ws: any) => {
-    if (ws.kind === "group") return [];
-    const git = (store.payload as any)?.gitSummaries?.[ws.id] || (store.payload as any)?.git?.snapshots?.[ws.id] || {};
-    const branch = git.branch || ws.gitBranch || ws.branch || "";
-    const workspaceTitle = ws.name || ws.title || ws.cwd || "Workspace";
-    const workspace: Row = { key: `ws:${ws.id}`, workspaceId: ws.id, title: workspaceTitle, detail: [ws.cwd, branch, ws.lastWorkedAt ? `Active ${new Date(ws.lastWorkedAt).toLocaleString()}` : ""].filter(Boolean).join(" · ") || "Workspace" };
-    const sessions = (ws.panels || []).map((panel: any) => {
-      const sessionId = `${ws.id}:${panel.id}`;
-      const signal = (store.payload as any)?.attention?.sessions?.[sessionId];
-      return { sessionId, panelId: panel.id, title: panel.title || panel.name || "Terminal", status: signal?.programStatus || signal?.activity || "idle" };
-    });
-    const tabs = getWorkspaceTabs({
-      workspace: { workspace: { ...ws, sessions }, sessions } as any,
-      payload: store.payload as any,
-      hiddenViewIds: new Set(),
-      isContainerRunning: (container: any) => container?.state === "running",
-    });
-    const agentText = (ws.panels || []).map((panel: any) => [panel.agent, panel.agentName, panel.provider, panel.launch?.command, panel.command].filter(Boolean).join(" ")).join(" ");
-    const base = [workspaceTitle, ws.cwd, branch, agentText].filter(Boolean).join(" ").toLowerCase();
-    const results: Row[] = [];
-    if (!q || base.includes(q)) results.push(workspace);
-    for (const tab of tabs) {
-      const panel = (ws.panels || []).find((entry: any) => tab.id === `${ws.id}:${entry.id}` || tab.id.endsWith(`:${entry.id}`));
-      const agent = panel?.agent || panel?.agentName || panel?.provider || panel?.launch?.command || "";
-      const sessionId = `${ws.id}:${panel?.id || ""}`;
-      const signal = (store.payload as any)?.attention?.sessions?.[sessionId];
-      const lastActivity = signal?.lastActivityAt || signal?.lastChangeAt || panel?.lastActivityAt || ws.lastWorkedAt;
-      const status = signal?.programStatus || signal?.activity || tab.status || tab.type || "Tab";
-      const search = `${tab.title} ${status} ${tab.type || ""} ${agent}`.toLowerCase();
-      if (!q || search.includes(q) || base.includes(q)) {
-        results.push({ key: `tab:${tab.id}`, workspaceId: ws.id, viewId: tab.id, title: tab.title, detail: [workspaceTitle, agent, status, lastActivity ? `Active ${new Date(lastActivity).toLocaleString()}` : ""].filter(Boolean).join(" · ") });
-      }
-    }
-    return results;
-  }).slice(0, 40);
-});
-watch(() => props.open, async (open) => { if (open) { query.value = ""; selected.value = 0; await nextTick(); input.value?.focus(); } });
-watch(rows, () => { selected.value = Math.min(selected.value, Math.max(0, rows.value.length - 1)); });
-function close() { emit("close"); }
-async function choose(row: Row) {
-  if (row.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspace(row.workspaceId);
-  if (row.viewId) await store.activateView(row.viewId);
-  close();
+type Row = { key: string; workspaceId: string; viewId?: string; resultId?: string; title: string; detail: string };
+const resultsEl = ref<HTMLElement | null>(null);
+const opening = ref(false);
+const notifications = useNotificationStore();
+
+function activityLabel(value?: string) {
+  if (!value || !Number.isFinite(Date.parse(value))) return "";
+  return `Active ${new Date(value).toLocaleString()}`;
 }
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape") { event.preventDefault(); close(); }
-  else if (event.key === "ArrowDown" && rows.value.length) { event.preventDefault(); selected.value = (selected.value + 1) % rows.value.length; }
-  else if (event.key === "ArrowUp" && rows.value.length) { event.preventDefault(); selected.value = (selected.value - 1 + rows.value.length) % rows.value.length; }
-  else if (event.key === "Enter" && rows.value[selected.value]) { event.preventDefault(); void choose(rows.value[selected.value]); }
+
+const rows = computed<Row[]>(() => {
+  if (!props.open) return [];
+  const words = query.value.trim().toLowerCase().split(/\s+/);
+  const matches = (text: string) => words.every((word) => text.includes(word));
+  const results: Row[] = [];
+  const payload = store.payload;
+  const pending = new Map(
+    notifications.sessions
+      .filter((session) => needsNotificationReview(session) && completedTaskForAlert(session, payload?.taskRunner))
+      .map((session) => [session.workspaceId, session]),
+  );
+  for (const ws of store.filteredWorkspaces as WorkspaceState[]) {
+    if (ws.kind === "group") continue;
+    const branch = store.getGitSummary(ws.id)?.branch || ws.task?.worktreeBranch || "";
+    const title = ws.name || ws.cwd || "Workspace";
+    const base = [title, ws.cwd, branch].join(" ").toLowerCase();
+    if (matches(base))
+      results.push({
+        key: "ws:" + ws.id,
+        workspaceId: ws.id,
+        title,
+        detail: [ws.cwd, branch, activityLabel(ws.lastWorkedAt)].filter(Boolean).join(" · ") || "Workspace",
+      });
+    const alert = pending.get(ws.id);
+    if (alert && matches([base, alert.tabName, "review task result", alert.events[0].body].join(" ").toLowerCase())) {
+      results.push({
+        key: "result:" + alert.id,
+        workspaceId: ws.id,
+        resultId: alert.id,
+        title: "Review task result",
+        detail: [title, branch, alert.tabName, activityLabel(alert.latestAt)].filter(Boolean).join(" · "),
+      });
+    }
+    const panels = ws.panels || [];
+    const sessions = panels.map((panel) => ({
+      sessionId: ws.id + ":" + panel.id,
+      panelId: panel.id,
+      title: panel.title || "Terminal",
+      status: "",
+    }));
+    const tabs = getWorkspaceTabs({
+      workspace: { workspace: ws, sessions },
+      payload,
+      hiddenViewIds: store.hiddenViewIds,
+      isContainerRunning: (container) => container?.state === "running",
+      accessors: { gitSummary: store.getGitSummary },
+    });
+    for (const tab of tabs) {
+      const panel = panels.find((item) => tab.id === ws.id + ":" + item.id);
+      const signal = payload?.attention?.sessions?.[tab.id];
+      const task = ws.task;
+      const agent =
+        (panel && task && panel.id === task.workerPanelId
+          ? task.workerProviderConfig?.providerId
+          : panel && task && panel.id === task.judgePanelId
+            ? task.judgeProviderConfig?.providerId
+            : "") ||
+        detectSandboxAgent(panel?.launch?.command) ||
+        detectSandboxAgent(panel?.command) ||
+        "";
+      const status = signal?.programStatus || signal?.activity || tab.status || tab.type;
+      if (!matches([base, tab.title, agent, status, tab.type, panel?.cwd].join(" ").toLowerCase())) continue;
+      const activity = activityLabel(signal?.lastActivity || ws.lastWorkedAt);
+      results.push({
+        key: `tab:${ws.id}:${tab.id}`,
+        workspaceId: ws.id,
+        viewId: tab.id,
+        title: tab.title,
+        detail: [title, branch, agent, status, activity].filter(Boolean).join(" · "),
+      });
+    }
+  }
+  return results;
+});
+watch(
+  () => props.open,
+  async (open) => {
+    if (open) {
+      query.value = "";
+      selected.value = 0;
+      await nextTick();
+      input.value?.focus();
+    }
+  },
+  { immediate: true },
+);
+watch(query, () => {
+  selected.value = 0;
+  if (resultsEl.value) resultsEl.value.scrollTop = 0;
+});
+watch(rows, () => {
+  selected.value = Math.min(selected.value, Math.max(0, rows.value.length - 1));
+});
+watch(selected, async () => {
+  await nextTick();
+  resultsEl.value?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+});
+function close() {
+  emit("close");
+}
+async function choose(row: Row) {
+  if (opening.value) return;
+  if (row.resultId) {
+    notifications.openPanelOnSession(row.resultId);
+    emit("close", true);
+    return;
+  }
+  opening.value = true;
+  try {
+    if (row.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(row.workspaceId);
+    if (row.viewId) await store.activateView(row.viewId);
+    emit("close", true);
+  } catch (error) {
+    notifications.showError("Could not open session", error, { workspaceId: row.workspaceId });
+  } finally {
+    opening.value = false;
+  }
+}
+async function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || !rows.value.length) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    selected.value = (selected.value + (event.key === "ArrowDown" ? 1 : -1) + rows.value.length) % rows.value.length;
+  } else if (event.key === "Enter" && rows.value[selected.value]) {
+    event.preventDefault();
+    await choose(rows.value[selected.value]);
+  }
 }
 </script>
 
 <style scoped>
-.navigator-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: start center; padding: 12vh 1rem 1rem; background: #0008; }
-.navigator { width: min(42rem, 100%); overflow: hidden; border: 1px solid var(--border-color, #555); border-radius: 10px; background: var(--surface, #222); box-shadow: 0 16px 48px #0008; }
-.navigator input { box-sizing: border-box; width: 100%; padding: 1rem; border: 0; border-bottom: 1px solid var(--border-color, #555); color: inherit; background: transparent; font: inherit; outline: none; }
-.navigator__results { max-height: 55vh; overflow: auto; padding: .35rem; }
-.navigator__results button { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: .2rem; padding: .65rem .75rem; border: 0; border-radius: 6px; color: inherit; background: transparent; text-align: left; }
-.navigator__results button.navigator__row--selected { background: var(--hover-bg, #ffffff18); }
-.navigator__results small, .navigator footer { opacity: .7; }
-.navigator__results p, .navigator footer { padding: .5rem .75rem; }
-.navigator footer { border-top: 1px solid var(--border-color, #555); font-size: .8rem; }
+.navigator-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: start center;
+  padding: 12vh 1rem 1rem;
+  background: #0008;
+}
+.navigator {
+  width: min(42rem, 100%);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-elevated, var(--bg));
+  box-shadow: 0 16px 48px #0008;
+}
+.navigator header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem 0;
+}
+.navigator header button {
+  font-size: 1.2rem;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+.navigator input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 1rem;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  outline: none;
+}
+.navigator__results {
+  max-height: 55vh;
+  overflow: auto;
+  padding: 0.35rem;
+}
+.navigator__results button {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  padding: 0.65rem 0.75rem;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.navigator__results button.navigator__row--selected {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.navigator__results small,
+.navigator footer {
+  opacity: 0.7;
+}
+.navigator__results p,
+.navigator footer {
+  padding: 0.5rem 0.75rem;
+}
+.navigator footer {
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+}
 </style>

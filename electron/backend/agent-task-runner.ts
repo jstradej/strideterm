@@ -1121,7 +1121,7 @@ export class AgentTaskRunner {
     // This is read-only from the perspective of the user's work — we never push.
     await ensureGitRepo(workspace.cwd, { execCommand, gitInitLocks: this.#gitInitLocks, log });
     if (!refresh()) return false;
-    const baselineHead = await captureGitHead(workspace.cwd, execCommand);
+    const baselineHead = await captureGitHead(workspace.cwd);
     if (!refresh()) return false;
     task.baselineHead = baselineHead || undefined;
     task.verificationHead = undefined;
@@ -4007,6 +4007,7 @@ export class AgentTaskRunner {
       result[workspace.id] = {
         taskId: task.taskId,
         description: task.description,
+        verifiedHead: task.verifiedHead,
         state: task.state,
         currentRound: task.currentRound,
         maxRounds: task.maxRounds,
@@ -4188,7 +4189,7 @@ export class AgentTaskRunner {
     // Built-in checks: WORK_LOCK + TODO.md sections (always run, cheap)
     const [builtInChecks, verificationHead] = await Promise.all([
       runBuiltInChecks(workspace.cwd, task.taskId, { execCommand, log }),
-      captureGitHead(workspace.cwd,execCommand),
+      captureGitHead(workspace.cwd),
     ]);
     if (!refresh(new Set(["evaluating"]))) return;
     task.verificationHead = verificationHead || undefined;
@@ -4937,7 +4938,7 @@ export class AgentTaskRunner {
     const workspaceId = workspace.id;
 
     if (task.state === "idle") {
-      const baselineHead = await captureGitHead(workspace.cwd, execCommand);
+      const baselineHead = await captureGitHead(workspace.cwd);
       if (!refresh(new Set(["idle"]))) return false;
       task.baselineHead = baselineHead || undefined;
       task.verificationHead = undefined;
@@ -5409,7 +5410,7 @@ export class AgentTaskRunner {
     // clarifications only ever land on disk. A cached copy would quote an
     // empty brief to the evaluator.
     const [verificationHead, gitContext, captured, taskMd] = await Promise.all([
-      captureGitHead(current.cwd,execCommand),
+      captureGitHead(current.cwd),
       getGitContext(current.cwd, { execCommand, log }),
       readCaptureFiles(current.cwd, task.taskId),
       readTaskMd(current.cwd, task.taskId),

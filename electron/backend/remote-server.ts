@@ -102,7 +102,6 @@ import {
   gitWorktreePlanSchema,
   gitWorktreeIntegrateSchema,
   gitTaskResultSchema,
-
   rerunCheckSchema,
   gitRefreshSchema,
   gitInterestSchema,
@@ -4902,9 +4901,15 @@ export async function startRemoteServer({
     "/api/git/continue": (body, windowId) => runtime.gitContinueOperation(body, windowId),
     "/api/git/abort": (body, windowId) => runtime.gitAbortOperation(body, windowId),
     "/api/git/diff-preview": (body, windowId) => runtime.gitDiffPreview(body, windowId),
-    "/api/git/worktree-plan": (body, windowId) => runtime.gitWorktreePlan(validateIpc(gitWorktreePlanSchema, body, "POST /api/git/worktree-plan"), windowId),
-    "/api/git/worktree-integrate": (body, windowId) => runtime.gitWorktreeIntegrate(validateIpc(gitWorktreeIntegrateSchema, body, "POST /api/git/worktree-integrate"), windowId),
-    "/api/git/task-result": (body, windowId) => runtime.gitTaskResult(validateIpc(gitTaskResultSchema, body, "POST /api/git/task-result"), windowId),
+    "/api/git/worktree-plan": (body, windowId) =>
+      runtime.gitWorktreePlan(validateIpc(gitWorktreePlanSchema, body, "POST /api/git/worktree-plan"), windowId),
+    "/api/git/worktree-integrate": (body, windowId) =>
+      runtime.gitWorktreeIntegrate(
+        validateIpc(gitWorktreeIntegrateSchema, body, "POST /api/git/worktree-integrate"),
+        windowId,
+      ),
+    "/api/git/task-result": (body, windowId) =>
+      runtime.gitTaskResult(validateIpc(gitTaskResultSchema, body, "POST /api/git/task-result"), windowId),
     "/api/git/compare-branch": (body, windowId) => runtime.gitCompareBranch(body, windowId),
     "/api/git/merge-into-base": (body, windowId) => runtime.gitMergeCurrentIntoBase(body, windowId),
     "/api/git/remove-worktree": (body, windowId) => runtime.gitRemoveWorktree(body, windowId),

@@ -709,44 +709,17 @@
                     <p v-if="sessionContext(row.session)" class="notification-item__context">
                       {{ sessionContext(row.session) }}
                     </p>
-                    <details
+                    <TaskResultDetails
                       v-if="taskResultState(row.session)"
-                      class="notification-item__details notification-item__task-result"
-                      @toggle="onTaskResultToggle($event, row.session)"
-                      @click.stop
-                      @keydown.stop
-                    >
-                      <summary>Task result details</summary>
-                      <p><strong>Assignment</strong></p>
-                      <p class="notification-item__body">{{ taskResultState(row.session)?.description }}</p>
-                      <p><strong>Result</strong></p>
-                      <p class="notification-item__body">{{ sessionBody(row.session) || sessionHeadline(row.session) }}</p>
-                      <p v-if="taskResultDiff(row.session)?.error" role="alert">{{ taskResultDiff(row.session)?.error }}</p>
-                      <template v-else-if="taskResultDiff(row.session)">
-                        <p v-if="taskResultIsStale(row.session)" class="notification-item__stale" role="status">
-                          The workspace has changed since this task was verified. Review the current changes before integrating.
-                        </p>
-                        <h4>Changed files</h4>
-                        <ul v-if="taskResultDiff(row.session)?.files.length">
-                          <li v-for="file in taskResultDiff(row.session)?.files" :key="file.path">{{ file.status }} · {{ file.path }}</li>
-                        </ul>
-                        <p v-else>No changed files.</p>
-                        <details v-if="taskResultDiff(row.session)?.diff" class="notification-item__details">
-                          <summary>Show diff{{ taskResultDiff(row.session)?.truncated ? ' (truncated)' : '' }}</summary>
-                          <pre class="notification-item__task-diff">{{ taskResultDiff(row.session)?.diff }}</pre>
-                        </details>
-                      </template>
-                      <div class="notification-item__quick-actions">
-                        <button type="button" class="quick-action" @click.stop="jump(row.session)">Continue working</button>
-                        <button type="button" class="quick-action" @click.stop="openTaskWorktrees(row.session)">Open Worktrees</button>
-                        <button
-                          type="button"
-                          class="quick-action quick-action--reviewed"
-                          data-testid="task-result-mark-reviewed"
-                          @click.stop="notifStore.reviewResult(row.session.viewId, row.session.events[0].id)"
-                        >Mark reviewed</button>
-                      </div>
-                    </details>
+                      :key="row.session.events[0].id"
+                      :task="taskResultState(row.session)!"
+                      :workspace-id="row.session.workspaceId"
+                      :summary="sessionBody(row.session) || sessionHeadline(row.session)"
+                      :reviewable="needsNotificationReview(row.session)"
+                      @continue="jump(row.session)"
+                      @integrate="openTaskWorktrees(row.session)"
+                      @review="notifStore.reviewResult(row.session.viewId, row.session.events[0].id)"
+                    />
                     <template v-if="pullRequestText(row.session)">
                       <p class="notification-item__pr-title" :title="pullRequestText(row.session)?.prTitle">
                         {{ pullRequestText(row.session)?.prTitle }}
@@ -1105,7 +1078,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, inject, onMounted, onUnmounted, nextTick, watch, type Component } from "vue";
+import { ref, computed, inject, onMounted, onUnmounted, nextTick, watch, type Component } from "vue";
 import {
   isPendingNotificationQuestion,
   isNotificationSnoozed,
@@ -1115,6 +1088,8 @@ import {
   type NotificationInboxSession as NotificationSession,
 } from "../../stores/notifications.js";
 import { useAppStore } from "../../stores/app.js";
+import TaskResultDetails from "./TaskResultDetails.vue";
+import { completedTaskForAlert } from "../../app/completed-task.js";
 import { useGitUiStore } from "../../stores/git-ui.js";
 import { useNotificationProfileScope } from "../../composables/useNotificationProfileScope.js";
 import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
@@ -1462,68 +1437,14 @@ async function probeApprovalCount(): Promise<void> {
 // away just like the panel itself.
 const tabMenuOpen = ref(false);
 const tabMenuRef = ref<HTMLElement | null>(null);
-type TaskResultDiff = {
-  files: Array<{ path: string; status: string }>;
-  diff: string;
-  baselineHead: string;
-  currentHead: string;
-  verifiedHead: string;
-  dirty: boolean;
-  truncated: boolean;
-  error?: string;
-};
-const taskResultDiffs = reactive(new Map<string, TaskResultDiff | null>());
-const taskResultLoads = new Set<string>();
-
-function taskResultState(session: NotificationSession): Record<string, any> | null {
-  if (session.category !== "task" || session.events?.[0]?.kind !== "completed") return null;
-  const task = (appStore.payload as any)?.taskRunner?.[session.workspaceId];
-  if (!task || !task.taskId || task.state !== "completed") return null;
-  const eventAt = Date.parse(session.latestAt);
-  const startedAt = Date.parse(task.startedAt || "");
-  // Alerts can outlive a reset/retry. Never attach a newer task's assignment to an older result.
-  if (Number.isFinite(eventAt) && Number.isFinite(startedAt) && startedAt > eventAt) return null;
-  return task;
-}
-
-function taskResultKey(session: NotificationSession): string {
-  return `${session.workspaceId}:${taskResultState(session)?.taskId || ""}`;
-}
-
-function taskResultDiff(session: NotificationSession): TaskResultDiff | null | undefined {
-  const task = taskResultState(session);
-  return task ? taskResultDiffs.get(taskResultKey(session)) : undefined;
-}
-
-function taskResultIsStale(session: NotificationSession): boolean {
-  const result = taskResultDiff(session);
-  return Boolean(result && (result.dirty || !result.verifiedHead || result.currentHead !== result.verifiedHead));
-}
-
-async function onTaskResultToggle(event: Event, session: NotificationSession): Promise<void> {
-  if (!(event.currentTarget as HTMLDetailsElement).open) return;
-  const task = taskResultState(session);
-  const key = taskResultKey(session);
-  if (!task || taskResultDiffs.has(key) || taskResultLoads.has(key)) return;
-  const apiMethod = (appStore.getApi() as any)?.gitTaskResult;
-  if (typeof apiMethod !== "function") {
-    taskResultDiffs.set(key, { files: [], diff: "", baselineHead: "", currentHead: "", verifiedHead: "", dirty: false, truncated: false, error: "Task change details are unavailable in this app version." });
-    return;
-  }
-  taskResultLoads.add(key);
-  try {
-    taskResultDiffs.set(key, await apiMethod({ workspaceId: session.workspaceId, taskId: task.taskId }));
-  } catch (error) {
-    taskResultDiffs.set(key, { files: [], diff: "", baselineHead: "", currentHead: "", verifiedHead: "", dirty: false, truncated: false, error: (error as Error)?.message || "Could not load task changes." });
-  } finally {
-    taskResultLoads.delete(key);
-  }
+function taskResultState(session: NotificationSession) {
+  return completedTaskForAlert(session, appStore.payload?.taskRunner);
 }
 
 async function openTaskWorktrees(session: NotificationSession): Promise<void> {
   gitUiStore.gitSwitchTab(session.workspaceId, "worktrees");
   const opened = await navigateToTarget({ workspaceId: session.workspaceId, viewId: `git:${session.workspaceId}` });
-  if (opened) activeTab.value = "alerts";
+  if (opened && !notifStore.pinned) notifStore.closePanel();
 }
 
 type MenuTab = { id: TabId; label: string; icon?: Component };

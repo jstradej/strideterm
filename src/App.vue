@@ -40,7 +40,14 @@
       <div class="sidebar__head">
         <h1 class="brand">str<em>IDE</em>term</h1>
         <div class="sidebar__tools">
-          <button ref="navigatorTrigger" type="button" class="sidebar__icon-btn" aria-label="Search sessions" title="Search workspaces and terminal tabs" @click="sessionNavigatorOpen = true">
+          <button
+            ref="navigatorTrigger"
+            type="button"
+            class="sidebar__icon-btn"
+            aria-label="Search sessions"
+            title="Search workspaces and terminal tabs"
+            @click="sessionNavigatorOpen = true"
+          >
             <Search :size="15" aria-hidden="true" />
           </button>
           <button
@@ -655,8 +662,12 @@ const settingsTrigger = ref<HTMLButtonElement | null>(null);
 const drawerTrigger = ref<HTMLButtonElement | null>(null);
 const navigatorTrigger = ref<HTMLButtonElement | null>(null);
 const sessionNavigatorOpen = ref(false);
-async function closeSessionNavigator() {
+async function closeSessionNavigator(opened = false) {
   sessionNavigatorOpen.value = false;
+  if (opened) {
+    closeSidebar();
+    return;
+  }
   await nextTick();
   navigatorTrigger.value?.focus({ preventScroll: true });
 }

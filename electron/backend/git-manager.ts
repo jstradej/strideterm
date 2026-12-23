@@ -4572,10 +4572,12 @@ export class GitManager extends EventEmitter {
     const root = request.rootPath || workspace.cwd;
     if (!root) throw new Error("Missing workspace directory.");
     const target = await resolveIntegrationTarget(this, root, request);
-    return this.runAuditedGitMutation(workspace,target.path,"merge-into-base",async () => {
-      const {merged,error} = await integrateWorktrees(this,root,target,request);
-      const summary = merged.length ? `Fast-forwarded ${target.branch} through ${merged.join(" → ")}.` : "No branches merged.";
-      return {ok:!error, summary: error ? `${summary} Stopped at ${error}` : summary};
+    return this.runAuditedGitMutation(workspace, target.path, "merge-into-base", async () => {
+      const { merged, error } = await integrateWorktrees(this, root, target, request);
+      const summary = merged.length
+        ? `Fast-forwarded ${target.branch} through ${merged.join(" → ")}.`
+        : "No branches merged.";
+      return { ok: !error, summary: error ? `${summary} Stopped at ${error}` : summary };
     });
   }
 

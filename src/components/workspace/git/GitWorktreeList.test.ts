@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { setActivePinia, createPinia } from "pinia";
 import type { StatePayload } from "../../../../electron/shared/types/state.js";
+import { useGitUiStore } from "../../../stores/git-ui.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
 import GitWorktreeList from "./GitWorktreeList.vue";
@@ -154,12 +155,44 @@ describe("GitWorktreeList ordering", () => {
 
 describe("GitWorktreeList branch integration", () => {
   const plan = {
-    targetBranch: "main", targetHead: "target-head", targetPath: "/wt/main", targetBlocked: "",
+    targetBranch: "main",
+    targetHead: "target-head",
+    targetPath: "/wt/main",
+    targetBlocked: "",
     rows: [
-      { branch: "main", head: "target-head", path: "/wt/main", files: [], overlap: [], ahead: 0, behind: 0, blocked: "", merged: false },
-      { branch: "feature-slow", head: "slow-head", path: "/wt/slow", files: ["z"], overlap: [], ahead: 4, behind: 0, blocked: "", merged: false },
-      { branch: "feature-fast", head: "fast-head", path: "/wt/fast", files: ["a", "b"], overlap: ["a"], ahead: 1, behind: 0, blocked: "", merged: false },
-      { branch: "blocked", head: "blocked-head", path: "/wt/blocked", files: [], overlap: [], ahead: 2, behind: 0, blocked: "Working tree is dirty", merged: false },
+      {
+        branch: "feature-slow",
+        head: "slow-head",
+        path: "/wt/slow",
+        files: ["z"],
+        overlap: [],
+        ahead: 4,
+        behind: 0,
+        blocked: "",
+        merged: false,
+      },
+      {
+        branch: "feature-fast",
+        head: "fast-head",
+        path: "/wt/fast",
+        files: ["a", "b"],
+        overlap: ["a"],
+        ahead: 1,
+        behind: 0,
+        blocked: "",
+        merged: false,
+      },
+      {
+        branch: "blocked",
+        head: "blocked-head",
+        path: "/wt/blocked",
+        files: [],
+        overlap: [],
+        ahead: 2,
+        behind: 0,
+        blocked: "Working tree is dirty",
+        merged: false,
+      },
     ],
   };
 
@@ -178,25 +211,117 @@ describe("GitWorktreeList branch integration", () => {
     wrapper.unmount();
   });
 
+  test("shows partial progress and offers individual cleanup for a clean, integrated sibling", async () => {
+    const wrapper = mountList({
+      activeRootPath: "/repo",
+      snapshot: makeSnapshot([
+        { path: "/wt/main", branch: "main", isMainWorktree: true, isCurrent: true },
+        { path: "/wt/fast", branch: "feature-fast" },
+        { path: "/wt/slow", branch: "feature-slow" },
+      ]),
+      workspaces: [{ id: "task", cwd: "/wt/fast", name: "Parser" }],
+    });
+    const app = useAppStore();
+    const message = "Fast-forwarded main through feature-fast. Stopped at feature-slow.";
+    app.payload = {
+      taskRunner: { task: { state: "completed", verifiedHead: "earlier" } },
+      operations: {
+        lastResults: [
+          {
+            kind: "git.integrate",
+            profileId: "default",
+            operationId: "integration-2",
+            finishedAt: new Date().toISOString(),
+            error: { code: "FAILED", message },
+          },
+        ],
+      },
+    } as unknown as StatePayload;
+    const updated = {
+      ...plan,
+      rows: plan.rows.map((row) => ({
+        ...row,
+        merged: row.branch === "feature-fast",
+        blocked: row.branch === "feature-slow" ? "Diverged" : row.blocked,
+      })),
+    };
+    const gitWorktreePlan = vi.fn().mockResolvedValueOnce(plan).mockResolvedValue(updated);
+    const gitWorktreeIntegrate = vi.fn().mockResolvedValue({ started: true, operationId: "integration-2" });
+    vi.spyOn(app, "getApi").mockReturnValue({ gitWorktreePlan, gitWorktreeIntegrate } as never);
+    const remove = vi.spyOn(useGitUiStore(), "confirmRemoveWorktree");
+    const notify = vi.spyOn(useNotificationStore(), "showError");
+    await wrapper.get(".worktree-integrate__toggle").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Changed since evaluation at earlier");
+    for (const checkbox of wrapper.findAll(".worktree-integrate__rows input")) await checkbox.setValue(true);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Review 2"))!
+      .trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Confirm integration")!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain(message);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(remove).not.toHaveBeenCalled();
+    const cleanup = wrapper.findAll("button").filter((button) => button.text() === "Remove worktree…");
+    expect(cleanup).toHaveLength(1);
+    await cleanup[0].trigger("click");
+    expect(remove).toHaveBeenCalledWith("ws-1", {
+      worktreePath: "/wt/fast",
+      branch: "feature-fast",
+      branchMerged: true,
+    });
+    wrapper.unmount();
+  });
+
   test("reviews selected branches in ascending ahead order before integration", async () => {
     const wrapper = mountList({ activeRootPath: "/repo" });
     const app = useAppStore();
     const gitWorktreePlan = vi.fn().mockResolvedValue(plan);
-    const gitWorktreeIntegrate = vi.fn().mockResolvedValue({ result: {ok:true,summary:"Fast-forwarded both."} });
+    app.payload = {
+      operations: {
+        lastResults: [
+          {
+            kind: "git.integrate",
+            profileId: "default",
+            workspaceId: "ws-1",
+            operationId: "integration-1",
+            finishedAt: new Date().toISOString(),
+            result: { ok: true, summary: "Fast-forwarded both." },
+          },
+        ],
+      },
+    } as unknown as StatePayload;
+    const gitWorktreeIntegrate = vi.fn().mockResolvedValue({ started: true, operationId: "integration-1" });
     vi.spyOn(app, "getApi").mockReturnValue({ gitWorktreePlan, gitWorktreeIntegrate } as never);
     await wrapper.get(".worktree-integrate__toggle").trigger("click");
     await flushPromises();
     const checkboxes = wrapper.findAll('.worktree-integrate__rows input[type="checkbox"]');
     await checkboxes[0].setValue(true);
     await checkboxes[1].setValue(true);
-    await wrapper.findAll("button").find(button => button.text().includes("Review 2"))!.trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Review 2"))!
+      .trigger("click");
     expect(wrapper.text()).toContain("feature-fast → feature-slow");
-    await wrapper.findAll("button").find(button => button.text() === "Confirm integration")!.trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Confirm integration")!
+      .trigger("click");
     await flushPromises();
     expect(wrapper.text()).toContain("Fast-forwarded both.");
     expect(gitWorktreeIntegrate).toHaveBeenCalledWith({
-      workspaceId: "ws-1", rootPath: "/repo", targetBranch: "main", targetHead: "target-head",
-      sources: [{ branch: "feature-fast", head: "fast-head" }, { branch: "feature-slow", head: "slow-head" }],
+      workspaceId: "ws-1",
+      rootPath: "/repo",
+      targetBranch: "main",
+      targetHead: "target-head",
+      sources: [
+        { branch: "feature-fast", head: "fast-head" },
+        { branch: "feature-slow", head: "slow-head" },
+      ],
     });
     wrapper.unmount();
   });

@@ -13,18 +13,24 @@ async function checkouts(git: Runner, root: string): Promise<Checkout[]> {
   const rows: Checkout[] = [];
   for (const record of list.split("\0\0")) {
     const fields = record.split("\0");
-    const branch = fields.find(f => f.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length);
-    const head = fields.find(f => f.startsWith("HEAD "))?.slice(5);
+    const branch = fields.find((f) => f.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length);
+    const head = fields.find((f) => f.startsWith("HEAD "))?.slice(5);
     const cwd = fields[0]?.slice("worktree ".length);
-    if (branch && head && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(head) && cwd && !fields.some(f => f.startsWith("prunable"))) {
-      rows.push({branch, head, path: cwd});
+    if (
+      branch &&
+      head &&
+      /^(?:[\da-f]{40}|[\da-f]{64})$/.test(head) &&
+      cwd &&
+      !fields.some((f) => f.startsWith("prunable"))
+    ) {
+      rows.push({ branch, head, path: cwd });
     }
   }
   return rows;
 }
 
 function uniqueBranch(rows: Checkout[], branch: string) {
-  const found = rows.filter(row => row.branch === branch);
+  const found = rows.filter((row) => row.branch === branch);
   if (found.length !== 1) throw new Error(`Expected one checkout of ${branch}. Refresh the worktree list.`);
   return found[0];
 }
@@ -36,19 +42,52 @@ async function repository(git: Runner, cwd: string) {
 // Never take a checkout path from the renderer. Revalidate after confirmation.
 async function inspect(git: Runner, checkout: Checkout, repo: string) {
   const cwd = checkout.path;
-  if (await repository(git, cwd) !== repo) throw new Error("Checkout no longer belongs to this repository.");
+  if ((await repository(git, cwd)) !== repo) throw new Error("Checkout no longer belongs to this repository.");
   const dir = (await text(git, cwd, "rev-parse", "--absolute-git-dir")).trimEnd();
-  const markers = ["rebase-apply","rebase-merge","MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","BISECT_LOG","sequencer","index.lock"];
-  const active = await Promise.all(markers.map(async marker => {
-    try { await stat(path.join(dir,marker)); return true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; return false; }
-  }));
-  const status = await text(git, cwd, "--no-optional-locks", "status", "--porcelain=v1", "--no-renames", "-z", "--untracked-files=all", "--ignore-submodules=none");
-  const dirty = status.split("\0").filter(Boolean).map(s => s.slice(3));
+  const markers = [
+    "rebase-apply",
+    "rebase-merge",
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "BISECT_LOG",
+    "sequencer",
+    "index.lock",
+  ];
+  const active = await Promise.all(
+    markers.map(async (marker) => {
+      try {
+        await stat(path.join(dir, marker));
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        return false;
+      }
+    }),
+  );
+  const status = await text(
+    git,
+    cwd,
+    "--no-optional-locks",
+    "status",
+    "--porcelain=v1",
+    "--no-renames",
+    "-z",
+    "--untracked-files=all",
+    "--ignore-submodules=none",
+  );
+  const dirty = status
+    .split("\0")
+    .filter(Boolean)
+    .map((s) => s.slice(3));
   const branch = (await text(git, cwd, "symbolic-ref", "HEAD")).trim();
   const head = (await text(git, cwd, "rev-parse", "HEAD")).trim();
-  if (branch !== "refs/heads/"+checkout.branch || checkout.head !== head) throw new Error(`${checkout.branch} changed. Refresh the plan.`);
-  return {dirty, blocked: active.some(Boolean) ? "Git operation in progress" : dirty.length ? "Uncommitted changes" : ""};
+  if (branch !== "refs/heads/" + checkout.branch || checkout.head !== head)
+    throw new Error(`${checkout.branch} changed. Refresh the plan.`);
+  return {
+    dirty,
+    blocked: active.some(Boolean) ? "Git operation in progress" : dirty.length ? "Uncommitted changes" : "",
+  };
 }
 
 export async function planWorktrees(git: Runner, root: string, branch?: string): Promise<WorktreePlan> {
@@ -61,59 +100,90 @@ export async function planWorktrees(git: Runner, root: string, branch?: string):
   const counts = new Map<string, number>();
   for (const entry of entries) {
     if (entry === target) continue;
-    const row: WorktreeRow = {...entry, files: [], overlap: [], ahead: 0, behind: 0, blocked:"", merged:false};
+    const row: WorktreeRow = { ...entry, files: [], overlap: [], ahead: 0, behind: 0, blocked: "", merged: false };
     rows.push(row);
     try {
       const state = await inspect(git, entry, repo);
       const range = `${target.head}...${entry.head}`;
-      const numbers = (await text(git,root,"rev-list","--left-right","--count",range)).trim().split(/\s+/).map(Number);
-      [row.behind,row.ahead] = numbers;
+      const numbers = (await text(git, root, "rev-list", "--left-right", "--count", range))
+        .trim()
+        .split(/\s+/)
+        .map(Number);
+      [row.behind, row.ahead] = numbers;
       row.merged = row.ahead === 0;
       row.blocked = state.blocked || (row.merged ? "" : row.behind ? "Diverged · fast-forward unavailable" : "");
-      const diff = await text(git,root,"diff","--no-ext-diff","--no-renames","--name-only","-z",range,"--");
+      const diff = await text(git, root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", range, "--");
       row.files = [...new Set([...diff.split("\0").filter(Boolean), ...state.dirty])];
-      for(const file of row.files) counts.set(file,(counts.get(file) || 0)+1);
+      for (const file of row.files) counts.set(file, (counts.get(file) || 0) + 1);
     } catch (error) {
       row.blocked = error instanceof Error ? error.message : "Cannot inspect this worktree.";
     }
   }
-  for(const row of rows) row.overlap = row.files.filter(file => (counts.get(file) || 0)>1);
-  return {targetBranch:target.branch, targetPath:target.path, targetHead:target.head, targetBlocked:targetState.blocked,rows};
+  for (const row of rows) row.overlap = row.files.filter((file) => (counts.get(file) || 0) > 1);
+  return {
+    targetBranch: target.branch,
+    targetPath: target.path,
+    targetHead: target.head,
+    targetBlocked: targetState.blocked,
+    rows,
+  };
 }
 
 export async function resolveIntegrationTarget(git: Runner, root: string, request: GitWorktreeIntegratePayload) {
-  const target = uniqueBranch(await checkouts(git,root), request.targetBranch);
+  const target = uniqueBranch(await checkouts(git, root), request.targetBranch);
   if (target.head !== request.targetHead) throw new Error("Target changed. Refresh the plan.");
   return target;
 }
 
 // Caller holds the destination worktree lock. Compare the next source to
 // the last successful HEAD, not just to the initial target of the batch.
-export async function integrateWorktrees(git: Runner, root:string, target:Checkout, request: GitWorktreeIntegratePayload) {
+export async function integrateWorktrees(
+  git: Runner,
+  root: string,
+  target: Checkout,
+  request: GitWorktreeIntegratePayload,
+) {
   const merged: string[] = [];
-  const repo = await repository(git,root);
+  const repo = await repository(git, root);
   let head = target.head;
   for (const expected of request.sources) {
     try {
-      const entries = await checkouts(git,root);
-      const source = uniqueBranch(entries,expected.branch);
-      const current = uniqueBranch(entries,target.branch);
-      if(source.branch===target.branch || source.head !== expected.head || current.head!==head || current.path!==target.path) {
+      const entries = await checkouts(git, root);
+      const source = uniqueBranch(entries, expected.branch);
+      const current = uniqueBranch(entries, target.branch);
+      if (
+        source.branch === target.branch ||
+        source.head !== expected.head ||
+        current.head !== head ||
+        current.path !== target.path
+      ) {
         throw new Error("Checkout changed. Refresh the plan.");
       }
-      const state = await inspect(git,source,repo);
-      if(state.blocked) throw new Error(state.blocked);
-      const base = (await text(git,root,"merge-base",head,source.head)).trim();
-      if(base!==head || head===source.head) throw new Error(`Cannot fast-forward ${target.branch} to this commit.`);
-      const destination = await inspect(git,current,repo);
-      if(destination.blocked) throw new Error(`${target.branch}: ${destination.blocked}`);
-      await text(git,current.path,"merge","--ff-only","--no-edit","--no-autostash","--no-overwrite-ignore","--no-squash",source.head);
+      const state = await inspect(git, source, repo);
+      if (state.blocked) throw new Error(state.blocked);
+      const base = (await text(git, root, "merge-base", head, source.head)).trim();
+      if (base !== head || head === source.head)
+        throw new Error(`Cannot fast-forward ${target.branch} to this commit.`);
+      const destination = await inspect(git, current, repo);
+      if (destination.blocked) throw new Error(`${target.branch}: ${destination.blocked}`);
+      await text(
+        git,
+        current.path,
+        "merge",
+        "--ff-only",
+        "--no-edit",
+        "--no-autostash",
+        "--no-overwrite-ignore",
+        "--no-squash",
+        source.head,
+      );
       head = source.head;
-      if ((await text(git,current.path,"rev-parse","HEAD")).trim()!==head) throw new Error("Unexpected target HEAD. Inspect the worktree.");
+      if ((await text(git, current.path, "rev-parse", "HEAD")).trim() !== head)
+        throw new Error("Unexpected target HEAD. Inspect the worktree.");
       merged.push(source.branch);
     } catch (error) {
-      return {merged, error: `${expected.branch}: ${error instanceof Error ? error.message : "Integration failed."}`};
+      return { merged, error: `${expected.branch}: ${error instanceof Error ? error.message : "Integration failed."}` };
     }
   }
-  return {merged,error:""};
+  return { merged, error: "" };
 }

@@ -48,6 +48,20 @@ Task files and changes stay in the selected project or task worktree. The Worker
 
 When using a Git worktree, the task has its own branch and checkout so it can run beside your main workspace. Deleting the task workspace asks whether to remove its worktree from disk. If you keep the worktree, you can inspect or continue working with its branch later.
 
+### Find a session and check its result
+
+Select **Search sessions** in the sidebar. Search by workspace, branch, folder, tab title or agent in the current profile. Use ↑ and ↓ to choose a result, Enter to open it and Escape to return. **Review task result** opens an outstanding result directly in Alerts.
+
+For a completed task, expand **Review changes** in Alerts. Check the assignment, verdict and recorded checks. An older task may have no recorded starting commit. When available, the diff compares the starting commit with the checkout now, so it can include unrelated changes. Untracked files appear by name. Use **Refresh** to check for edits or a new commit since evaluation.
+
+### Fast-forward worktree branches
+
+1. Select **Open Worktrees** in the result or go to **Git → Worktrees → Integrate branches**.
+2. Check the target branch and checkout path. Inspect the changed files, shared paths and any warning that a branch has moved since evaluation. Two branches touching the same file can still be part of a valid chain.
+3. Select clean branches and review their order. Each commit must contain the preceding one. Branches developed independently from the same starting commit usually need manual preparation.
+4. Choose **Confirm integration**. The app checks the selected commits again and runs local fast-forwards only. If a step fails, the earlier fast-forwards stay in place and the remaining branches are skipped.
+5. For each integrated sibling you no longer need, choose **Remove worktree…** and confirm. This keeps the local branch.
+
 ## Start a task from an AI planning terminal
 
 You can optionally enable **Allow internal MCP for agents** in a workspace's settings. New local terminal sessions launched directly as Claude Code, Codex, GitHub Copilot, or OpenCode agents can then use the strIDEterm MCP tools. Restart an open agent terminal after changing this setting. The agent can prepare and monitor a task, but it must show you the proposed brief, project, Worker and Judge choices before you approve task creation and start. Review the summary carefully: starting creates an ordinary child task workspace with its own agents. The same MCP connection can create a Companion for the live conversation that owns the connection, then start it after you approve. `companion_start` starts or resumes that attached review, `companion_pause` pauses it, and `companion_answer` sends your answer to its pending questions; `task_get` reports those questions. This option is off by default and is not available to remote sessions or SSH-hosted agent sessions. Task Worker and Judge agents do not inherit this access.

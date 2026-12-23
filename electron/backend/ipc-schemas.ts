@@ -1635,17 +1635,23 @@ export const gitPayloadSchema = z
   .passthrough();
 export type GitPayload = z.infer<typeof gitPayloadSchema>;
 
-const worktreeBranch = safeGitRef.refine(value => value.length > 0 && value.length <= 1024);
+const worktreeBranch = safeGitRef.refine((value) => value.length > 0 && value.length <= 1024);
 const worktreeHead = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export const gitWorktreePlanSchema = z.strictObject({
-  workspaceId: nonEmptyString, rootPath: z.string().optional(), targetBranch: worktreeBranch.optional(),
+  workspaceId: nonEmptyString,
+  rootPath: z.string().optional(),
+  targetBranch: worktreeBranch.optional(),
 });
 export const gitWorktreeIntegrateSchema = gitWorktreePlanSchema.extend({
-  targetBranch: worktreeBranch, targetHead: worktreeHead,
-  sources: z.array(z.strictObject({branch: worktreeBranch, head: worktreeHead})).min(1).max(100),
+  targetBranch: worktreeBranch,
+  targetHead: worktreeHead,
+  sources: z
+    .array(z.strictObject({ branch: worktreeBranch, head: worktreeHead }))
+    .min(1)
+    .max(100),
   idempotencyKey: z.string().min(1).max(200).optional(),
 });
-export const gitTaskResultSchema = z.strictObject({workspaceId:nonEmptyString, taskId:nonEmptyString});
+export const gitTaskResultSchema = z.strictObject({ workspaceId: nonEmptyString, taskId: nonEmptyString });
 export type GitWorktreeIntegratePayload = z.infer<typeof gitWorktreeIntegrateSchema>;
 export type GitWorktreePlanPayload = z.infer<typeof gitWorktreePlanSchema>;
 export type GitTaskResultPayload = z.infer<typeof gitTaskResultSchema>;

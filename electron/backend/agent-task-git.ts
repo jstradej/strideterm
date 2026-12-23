@@ -1,3 +1,5 @@
+import { execFileText } from "./process-utils.js";
+import { sanitizeGitEnvironment } from "./shared/git-auth-utils.js";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import type { Logger } from "./logger.js";
@@ -20,10 +22,15 @@ export interface GitContext {
   diffNames: string;
 }
 
-export async function captureGitHead(cwd: string, execCommand: GitContextDeps["execCommand"]): Promise<string> {
+// A failed Git read must not stop an agent. Never treat a missing SHA as evidence.
+export async function captureGitHead(cwd: string): Promise<string> {
   try {
-    const result = await execCommand("git rev-parse HEAD", cwd, 10_000);
-    return result.exitCode === 0 ? result.stdout.trim() : "";
+    const { stdout } = await execFileText("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
+      cwd,
+      env: sanitizeGitEnvironment(),
+      timeout: 10_000,
+    });
+    return stdout.trim();
   } catch {
     return "";
   }

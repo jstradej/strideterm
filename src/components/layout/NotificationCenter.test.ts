@@ -1310,22 +1310,45 @@ describe("NotificationCenter — supervised task result details", () => {
     const app = useAppStore();
     app.payload = {
       ...makePayload(),
-      taskRunner: { "ws-a": { taskId: "task-1", state: "completed", startedAt: "2026-01-01T00:00:00Z", description: "Fix the parser" } },
+      taskRunner: {
+        "ws-a": {
+          taskId: "task-1",
+          state: "completed",
+          startedAt: "2026-01-01T00:00:00Z",
+          description: "Fix the parser",
+          rounds: [{ judgeReason: "Parser fixed", checks: [{ label: "Parser tests", passed: true }] }],
+        },
+      },
     } as AnyApi;
     vi.spyOn(app, "getApi").mockReturnValue({
       gitTaskResult: vi.fn().mockResolvedValue({
         files: [{ path: "src/parser.ts", status: "modified" }],
-        diff: "+fixed", baselineHead: "base", currentHead: "head-2", verifiedHead: "head-1", dirty: false, truncated: false,
+        diff: "+fixed",
+        baselineHead: "base",
+        currentHead: "head-2",
+        verifiedHead: "head-1",
+        dirty: false,
+        truncated: false,
       }),
     } as AnyApi);
     const notifications = useNotificationStore();
     notifications.panelOpen = true;
-    notifications.add({ workspaceId: "ws-a", viewId: "ws-a:worker", category: "task", title: "Task completed", body: "Judge: Looks good", kind: "completed" });
+    notifications.add({
+      workspaceId: "ws-a",
+      viewId: "ws-a:worker",
+      category: "task",
+      title: "Task completed",
+      body: "Judge: Looks good",
+      kind: "completed",
+      reviewable: true,
+    });
     const wrapper = mount(NotificationCenter);
     const details = wrapper.get(".notification-item__task-result");
     await details.get("summary").trigger("click");
     await flushPromises();
     expect(details.text()).toContain("Fix the parser");
+    expect(details.text()).toContain("Parser fixed");
+    expect(details.text()).toContain("Passed · Parser tests");
     expect(details.text()).toContain("src/parser.ts");
     expect(details.text()).toContain("changed since this task was verified");
     expect(details.text()).toContain("Continue working");

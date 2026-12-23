@@ -210,7 +210,9 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
       kind,
       workspaceId: workspace.id,
       rootPath,
-      ...(kind === "integrate" ? {targetBranch:input.targetBranch,targetHead:input.targetHead,sources:input.sources}:{}),
+      ...(kind === "integrate"
+        ? { targetBranch: input.targetBranch, targetHead: input.targetHead, sources: input.sources }
+        : {}),
       ...(kind === "pull" ? { stashDirty: input.stashDirty === true } : {}),
       ...(kind === "merge" || kind === "rebase"
         ? { baseBranch: String(input.baseBranch || ""), fetchFirst: input.fetchFirst === true }
@@ -260,7 +262,12 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
         let result;
         let priorWarnings: string[] = [];
         if (kind === "integrate") {
-          result = await runGitWorkspaceMutation(workspace,git.integrateBranches(workspace,{...input,rootPath}),windowId,{rootPath,cacheScope:"all"});
+          result = await runGitWorkspaceMutation(
+            workspace,
+            git.integrateBranches(workspace, { ...input, rootPath }),
+            windowId,
+            { rootPath, cacheScope: "all" },
+          );
         } else if (kind === "fetch") {
           result = await runGitWorkspaceAction(workspace, git.fetch(workspace, { connection, rootPath }), {
             cacheScope: "refs",
@@ -514,7 +521,7 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
       const workspace = resolveGitWorkspace(payload.workspaceId, undefined, windowId);
       const root = resolveRootPath(workspace, payload.rootPath || "") || workspace.cwd;
       if (!root) throw new Error("Missing Git directory.");
-      return planWorktrees(git,root,payload.targetBranch);
+      return planWorktrees(git, root, payload.targetBranch);
     },
     async gitWorktreeIntegrate(payload: GitWorktreeIntegratePayload, windowId?: string) {
       const workspace = resolveGitWorkspace(payload.workspaceId, undefined, windowId);
@@ -523,10 +530,11 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
     },
     async gitTaskResult(payload: GitTaskResultPayload, windowId?: string) {
       const resolve = () => resolveGitWorkspace(payload.workspaceId, undefined, windowId);
-      const {task,cwd} = resolve();
-      if (!cwd || !task || task.taskId !== payload.taskId) throw new Error("The requested task is no longer available.");
+      const { task, cwd } = resolve();
+      if (!cwd || !task || task.taskId !== payload.taskId)
+        throw new Error("The requested task is no longer available.");
       const started = task.startedAt;
-      const result = await readTaskGitResult(cwd,task);
+      const result = await readTaskGitResult(cwd, task);
       const current = resolve();
       if (current.task?.taskId !== payload.taskId || current.cwd !== cwd || current.task.startedAt !== started)
         throw new Error("Task changed while loading the result.");

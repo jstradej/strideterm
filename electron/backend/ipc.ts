@@ -171,7 +171,6 @@ import {
   gitWorktreePlanSchema,
   gitWorktreeIntegrateSchema,
   gitTaskResultSchema,
-
   gitRefreshSchema,
   gitInterestSchema,
   azurePipelinePayloadSchema,
@@ -3714,15 +3713,21 @@ export function registerIpc(
   );
   handle("git:worktree-plan", async (_event, payload) => {
     const p = validateIpc(gitWorktreePlanSchema, payload, "git:worktree-plan");
-    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-plan" }, () => runtime.gitWorktreePlan(p));
+    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-plan" }, () =>
+      runtime.gitWorktreePlan(p),
+    );
   });
   handle("git:worktree-integrate", async (_event, payload) => {
     const p = validateIpc(gitWorktreeIntegrateSchema, payload, "git:worktree-integrate");
-    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-integrate" }, () => runtime.gitWorktreeIntegrate(p));
+    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-integrate" }, () =>
+      runtime.gitWorktreeIntegrate(p),
+    );
   });
   handle("git:task-result", async (_event, payload) => {
     const p = validateIpc(gitTaskResultSchema, payload, "git:task-result");
-    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:task-result" }, () => runtime.gitTaskResult(p));
+    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:task-result" }, () =>
+      runtime.gitTaskResult(p),
+    );
   });
   handle("git:compare-branch", async (_event, payload) => {
     const p = validateIpc(gitPayloadSchema, payload, "git:compare-branch");
