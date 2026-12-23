@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ci-playwright-benchmark-20261223]
+    branches: [master]
+  pull_request:
+    branches: [master]
 
 # Read-only: this workflow only runs tests, never writes to the repo.
 permissions:
@@ -35,7 +37,7 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps --only-shell chromium
       - name: Run E2E tests
-        run: npx playwright test --workers=3 --retries=0 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload HTML report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -50,3 +52,42 @@ jobs:
           name: test-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 7
+
+  # The macOS CI job runs both actions against its existing checkout and build.
+  e2e-layout-cross-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/layout-tests
+        with:
+          os: ${{ matrix.os }}
+
+  e2e-electron:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build app (renderer + electron + backend)
+        run: npm run build
+      - uses: ./.github/actions/electron-tests
+        with:
+          os: ${{ matrix.os }}
