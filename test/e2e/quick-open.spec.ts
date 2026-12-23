@@ -98,6 +98,13 @@ test("live results keep the chosen path, fit small screens and stop on Escape", 
       release = resolve;
     });
     const actions: string[] = [];
+    const copied: string[] = [];
+    await page.exposeFunction("recordPath", (path: string) => copied.push(path));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: (window as Window & { recordPath?: (_path: string) => Promise<void> }).recordPath },
+      });
+    });
     const first = "apps/frontend/src/components/dialogs/QuickOpenDialog.vue";
     const second = "apps/backend/src/components/dialogs/QuickOpenDialog.vue";
     const later = "ui/QuickOpenDialog.vue";
@@ -123,6 +130,14 @@ test("live results keep the chosen path, fit small screens and stop on Escape", 
     await expect(dialog.getByRole("option")).toHaveCount(2);
     await input.press("ArrowDown");
     await expect(dialog.locator(".selected-path")).toHaveText(second);
+    const copy = dialog.getByRole("button", { name: "Copy selected path" });
+    await copy.click();
+    await expect(dialog.getByRole("button", { name: "Path copied" })).toBeVisible();
+    expect(copied).toEqual([second]);
+    await expect(input).toBeFocused();
+    await input.press("ArrowUp");
+    await expect(copy).toBeVisible();
+    await input.press("ArrowDown");
     release();
     await expect(dialog.getByRole("option")).toHaveCount(3);
     await expect(dialog.getByRole("option", { selected: true })).toHaveAttribute("title", second);

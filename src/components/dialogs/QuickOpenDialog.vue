@@ -114,9 +114,21 @@
               : "Type to search or press ↓ to browse all files."
         }}
       </p>
-      <div v-if="matches[selected]" class="selected-path" :title="matches[selected].path">
-        {{ matches[selected].path }}
+      <div v-if="matches[selected]" class="selected-path-row">
+        <div class="selected-path" :title="matches[selected].path">{{ matches[selected].path }}</div>
+        <button
+          type="button"
+          class="copy-path"
+          :aria-label="copied ? 'Path copied' : 'Copy selected path'"
+          :title="copied ? 'Copied' : 'Copy selected path'"
+          @mousedown.prevent
+          @click="copySelectedPath"
+        >
+          <Check v-if="copied" :size="15" aria-hidden="true" />
+          <ClipboardCopy v-else :size="15" aria-hidden="true" />
+        </button>
       </div>
+      <p v-if="copyError" class="copy-error" role="alert">{{ copyError }}</p>
       <footer>
         <span v-if="issues?.sources.length" class="source-hint">Shift+Tab Next source</span>
         <span v-if="matches.length">↑ ↓ Navigate</span>
@@ -134,7 +146,17 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { FILE_SEARCH_PAGE_SIZE as pageSize } from "../../../electron/shared/file-search.js";
-import { ChevronLeft, ChevronRight, CornerDownLeft, File, RefreshCw, Search, X } from "@lucide/vue";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCopy,
+  CornerDownLeft,
+  File,
+  RefreshCw,
+  Search,
+  X,
+} from "@lucide/vue";
 import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
 import SearchSources from "../common/SearchSources.vue";
@@ -177,12 +199,54 @@ const loading = ref(false),
   partial = ref(false),
   opening = ref(false);
 const error = ref("");
+const copied = ref(false);
+const copyError = ref("");
 let session = "";
 let pinned = "";
 let id = 0;
 let disposed = false;
 let openFirst = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+const selectedPath = computed(() => matches.value[selected.value]?.path);
+watch(selectedPath, () => {
+  copied.value = false;
+  copyError.value = "";
+});
+
+async function copySelectedPath() {
+  const path = selectedPath.value;
+  if (!path) return;
+  copyError.value = "";
+  input.value?.focus();
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(path);
+    } else {
+      // The remote HTTP client can lack the Clipboard API. Keep the selection inside the modal.
+      const field = document.createElement("textarea");
+      field.value = path;
+      field.style.cssText = "position:fixed;opacity:0";
+      dialog.value?.append(field);
+      try {
+        field.select();
+        if (!document.execCommand("copy")) throw new Error("Could not copy the path.");
+      } finally {
+        field.remove();
+        input.value?.focus();
+      }
+    }
+    if (disposed || selectedPath.value !== path) return;
+    copied.value = true;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied.value = false), 1800);
+  } catch (reason) {
+    if (disposed || selectedPath.value !== path) return;
+    copied.value = false;
+    copyError.value = userFacingMessage(reason, "Could not copy the path.");
+  }
+}
 
 function parts(path: string, hits: Set<number>, from: number, end: number) {
   const result: { text: string; hit: boolean }[] = [];
@@ -450,6 +514,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("pagehide", close);
   disposed = true;
+  clearTimeout(copyTimer);
   cancelSearch();
   dialog.value?.close();
 });
@@ -601,13 +666,29 @@ mark {
   font-weight: 700;
   background: transparent;
 }
+.selected-path-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 .selected-path {
-  padding: 7px 14px 2px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0 2px 14px;
   color: var(--muted);
   font: 12px/1.45 monospace;
   overflow-wrap: anywhere;
   max-height: 5em;
   overflow: auto;
+}
+.copy-path {
+  flex: 0 0 auto;
+  margin: 0 8px;
+}
+.copy-error {
+  margin: 2px 14px 4px;
+  color: var(--danger, #e66);
+  font-size: 12px;
 }
 @media (max-width: 540px) {
   .source-hint {
@@ -652,8 +733,7 @@ p {
   font-size: 14px;
 }
 @media (pointer: coarse), (max-height: 440px) {
-  footer,
-  .selected-path {
+  footer {
     display: none;
   }
   input {
@@ -667,6 +747,9 @@ p {
   }
 }
 @media (max-height: 440px) {
+  .selected-path-row {
+    display: none;
+  }
   header {
     min-height: 40px;
   }
