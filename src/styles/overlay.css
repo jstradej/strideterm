@@ -505,6 +505,7 @@ select option:checked {
     flex-basis: auto;
   }
 
+  .git-sibling__branch,
   .git-sibling__path {
     min-height: 32px;
   }

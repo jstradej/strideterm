@@ -883,12 +883,17 @@
   overflow: hidden;
 }
 
-.git-sibling__meta strong {
+.git-sibling__meta strong,
+.git-sibling__branch {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: inherit;
   font-weight: 600;
+}
+
+.git-sibling__branch {
+  color: inherit;
 }
 
 .git-sibling__path {
@@ -897,6 +902,10 @@
   white-space: nowrap;
   color: var(--muted);
   font-size: 11px;
+}
+
+.git-sibling__branch,
+.git-sibling__path {
   justify-self: start;
   max-width: 100%;
   min-width: 0;
@@ -908,11 +917,13 @@
   cursor: pointer;
 }
 
+.git-sibling__branch:hover,
 .git-sibling__path:hover {
   color: var(--text);
   text-decoration: underline;
 }
 
+.git-sibling__branch:focus-visible,
 .git-sibling__path:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;

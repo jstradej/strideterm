@@ -7,15 +7,25 @@
     <ul v-else-if="siblings.length" class="git-sibling-list">
       <li v-for="entry in siblings" :key="entry.path" :class="{ 'git-sibling--current': entry.isCurrent }">
         <div class="git-sibling__meta">
-          <strong :title="entry.branch || 'detached'">{{ entry.branch || "detached" }}</strong>
+          <button
+            v-if="entry.branch && !entry.detached"
+            type="button"
+            class="git-sibling__branch"
+            :aria-label="`Copy branch name: ${entry.branch}`"
+            :title="`${entry.branch}\nClick to copy this branch name to the clipboard.`"
+            @click="copyValue(entry.branch, 'branch:' + entry.path)"
+          >
+            {{ copiedKey === "branch:" + entry.path ? "Copied!" : entry.branch }}
+          </button>
+          <strong v-else title="detached">detached</strong>
           <button
             type="button"
             class="git-sibling__path"
             :aria-label="`Copy worktree path: ${entry.path}`"
             :title="`${entry.path}\nClick to copy this path to the clipboard.`"
-            @click="copyPath(entry.path)"
+            @click="copyValue(entry.path, entry.path)"
           >
-            {{ copiedPath === entry.path ? "Copied!" : entry.path }}
+            {{ copiedKey === entry.path ? "Copied!" : entry.path }}
           </button>
         </div>
         <div class="git-sibling__badges">
@@ -154,21 +164,21 @@ const canOpenTerminal = computed(() => {
   return active && active.id === props.workspaceId && active.kind !== "docker" && !isProviderInboxKind(active.kind);
 });
 
-const copiedPath = ref("");
+const copiedKey = ref("");
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function copyPath(path: string) {
+async function copyValue(value: string, key: string) {
   try {
     if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable.");
-    await navigator.clipboard.writeText(path);
-    copiedPath.value = path;
+    await navigator.clipboard.writeText(value);
+    copiedKey.value = key;
     if (copiedTimer !== null) clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => {
-      copiedPath.value = "";
+      copiedKey.value = "";
       copiedTimer = null;
     }, 1200);
   } catch (error) {
-    copiedPath.value = "";
+    copiedKey.value = "";
     notifications.showError("Copy to clipboard failed", error, { workspaceId: props.workspaceId });
   }
 }

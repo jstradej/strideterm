@@ -90,7 +90,7 @@ describe("GitWorktreeList ordering", () => {
     const wrapper = mountList();
     const items = wrapper.findAll(".git-sibling-list > li");
     expect(items.length).toBe(4);
-    const branches = items.map((li) => li.find("strong").text());
+    const branches = items.map((li) => li.find(".git-sibling__branch").text());
     // Active first regardless of activity, then recent > old > main by ts.
     expect(branches[0]).toBe("active");
     expect(branches[1]).toBe("recent");
@@ -152,7 +152,7 @@ describe("GitWorktreeList ordering", () => {
   });
 });
 
-describe("GitWorktreeList path copying", () => {
+describe("GitWorktreeList clipboard", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -170,7 +170,7 @@ describe("GitWorktreeList path copying", () => {
         { path, branch: "feature", isCurrent: false },
       ]),
     });
-    const [active, sibling] = wrapper.findAll(".git-sibling__meta button");
+    const [active, sibling] = wrapper.findAll(".git-sibling__path");
     await sibling.trigger("click");
     await flushPromises();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(path);
@@ -186,10 +186,31 @@ describe("GitWorktreeList path copying", () => {
     vi.stubGlobal("navigator", { clipboard });
     const wrapper = mountList();
     const showError = vi.spyOn(useNotificationStore(), "showError");
-    await wrapper.get(".git-sibling__meta button").trigger("click");
+    await wrapper.get(".git-sibling__path").trigger("click");
     await flushPromises();
     expect(showError).toHaveBeenCalledOnce();
     expect(wrapper.text()).not.toContain("Copied!");
+    wrapper.unmount();
+  });
+
+  test("copies the exact branch name and keeps detached labels as text", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const branch = "feature/žluťoučký-fix";
+    const wrapper = mountList({
+      snapshot: makeSnapshot([
+        { path: "/wt/feature", branch },
+        { path: "/wt/detached", branch: "detached", detached: true },
+      ]),
+    });
+    const button = wrapper.get("button.git-sibling__branch");
+    expect(button.attributes("aria-label")).toBe(`Copy branch name: ${branch}`);
+    await button.trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(branch);
+    expect(button.text()).toBe("Copied!");
+    expect(wrapper.findAll("button.git-sibling__branch")).toHaveLength(1);
+    expect(wrapper.text()).toContain("detached");
     wrapper.unmount();
   });
 });
