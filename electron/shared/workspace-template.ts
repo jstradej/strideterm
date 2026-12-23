@@ -19,6 +19,31 @@ export interface WorkspaceTemplate {
   unsupported: string[];
 }
 
+export function workspaceTemplateStorageKey(profileId: string, hostId: string): string {
+  return `strideterm.workspaceTemplates.v1.${encodeURIComponent(hostId)}.${encodeURIComponent(profileId || "default")}`;
+}
+
+export function readWorkspaceTemplates(storage: Pick<Storage, "getItem">, profileId: string, hostId: string): WorkspaceTemplate[] {
+  const raw = storage.getItem(workspaceTemplateStorageKey(profileId, hostId));
+  if (!raw) return [];
+  try {
+    const values: unknown = JSON.parse(raw);
+    if (!Array.isArray(values)) return [];
+    return values.slice(0, 100).flatMap((value) => {
+      try { return [parseWorkspaceTemplate(value)]; } catch { return []; }
+    });
+  } catch { return []; }
+}
+
+export function writeWorkspaceTemplates(
+  storage: Pick<Storage, "setItem">,
+  profileId: string,
+  hostId: string,
+  templates: WorkspaceTemplate[],
+): void {
+  storage.setItem(workspaceTemplateStorageKey(profileId, hostId), JSON.stringify(templates.slice(0, 100).map(parseWorkspaceTemplate)));
+}
+
 const SECRET_ASSIGNMENT = /\b((?:export\s+)?(?:[A-Z0-9_]*(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*))\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi;
 const URL_CREDENTIALS = /(https?:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi;
 const SSH_PATH = /(?:^|\s)(?:ssh|scp|sftp)\s+(?:-[^\s]+\s+)*[^\s]+@[^\s]+/gi;

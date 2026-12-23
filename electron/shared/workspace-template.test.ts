@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceTemplate, parseWorkspaceTemplate, sanitizeTemplateCommand } from "./workspace-template.js";
+import { createWorkspaceTemplate, parseWorkspaceTemplate, readWorkspaceTemplates, sanitizeTemplateCommand, workspaceTemplateStorageKey, writeWorkspaceTemplates } from "./workspace-template.js";
 
 describe("workspace templates", () => {
   it("keeps tab labels, commands, layout, icon and color, but drops paths and integration fields", () => {
@@ -28,5 +28,18 @@ describe("workspace templates", () => {
     expect(() => parseWorkspaceTemplate({ version: 9, panels: [] })).toThrow("Unsupported");
     expect(sanitizeTemplateCommand("x".repeat(5000))).toHaveLength(4000);
     expect(() => parseWorkspaceTemplate({ version: 1, panels: Array(33).fill({}) })).toThrow("Unsupported");
+  });
+
+  it("keeps local templates scoped to both profile and host and ignores corrupt entries", () => {
+    const records = new Map<string, string>();
+    const storage = { getItem: (key: string) => records.get(key) ?? null, setItem: (key: string, value: string) => records.set(key, value) };
+    const template = createWorkspaceTemplate({ name: "Local", panels: [] });
+    writeWorkspaceTemplates(storage, "profile-a", "host-a", [template]);
+    expect(readWorkspaceTemplates(storage, "profile-a", "host-a")).toHaveLength(1);
+    expect(readWorkspaceTemplates(storage, "profile-b", "host-a")).toEqual([]);
+    expect(readWorkspaceTemplates(storage, "profile-a", "host-b")).toEqual([]);
+    expect(workspaceTemplateStorageKey("profile/a", "host/a")).toContain("host%2Fa");
+    records.set(workspaceTemplateStorageKey("profile-a", "host-a"), '[{"version":99}]');
+    expect(readWorkspaceTemplates(storage, "profile-a", "host-a")).toEqual([]);
   });
 });
