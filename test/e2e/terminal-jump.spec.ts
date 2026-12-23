@@ -70,3 +70,26 @@ test.describe("Mobile terminal", () => {
     assertNoErrors(page);
   });
 });
+
+test("the tab menu copies only a completed shell result without the prompt", async ({ page }) => {
+  const { rows } = await openTerminal(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          document.body.dataset.copied = value;
+        },
+      },
+    });
+  });
+  mock.sendTerminalData(
+    SESSION_ID,
+    "\r\n$ echo ok\r\n\x1b]133;C\x07\x1b[32mresult-ok\x1b[0m\r\n\x1b]133;D;0\x07\x1b]133;A\x07prompt> ",
+  );
+  await expect(rows).toContainText("result-ok");
+  await page.locator(`button.tab[data-view-id="${SESSION_ID}"]`).click({ button: "right" });
+  await page.getByRole("button", { name: /Copy last command output/ }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", "result-ok");
+  assertNoErrors(page);
+});

@@ -4,7 +4,6 @@ import { expect, test, vi } from "vitest";
 import CommandOutputDialog from "./CommandOutputDialog.vue";
 import { useAppStore } from "../../stores/app.js";
 import { useTerminalStore } from "../../stores/terminal.js";
-import { useNotificationStore } from "../../stores/notifications.js";
 
 function setup() {
   setActivePinia(createPinia());
@@ -26,7 +25,6 @@ function setup() {
     },
   } as never;
   vi.spyOn(app, "getApi").mockReturnValue({ isRemote: false } as never);
-  vi.spyOn(useNotificationStore(), "showError").mockImplementation(() => {});
   const activate = vi.spyOn(app, "activateView").mockResolvedValue(undefined);
   const terminal = useTerminalStore();
   const read = vi.spyOn(terminal, "readLastCommandOutput").mockReturnValue("failure private");
@@ -48,7 +46,7 @@ test("pastes only edited text into a running local agent without pressing Enter"
   wrapper.unmount();
 });
 
-test("refuses a stale result, unsafe paste mode or a changed workspace", async () => {
+test("refuses a stale result, unsafe paste mode or a remote connection", async () => {
   const { app, read, ready, paste, wrapper } = setup();
   ready.mockReturnValue(false);
   await wrapper.get("form").trigger("submit");
