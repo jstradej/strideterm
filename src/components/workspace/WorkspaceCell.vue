@@ -62,7 +62,13 @@
         <!-- :compact tells panes (TaskDashboardPane today, others later) to
              switch to mobile-density chrome — grid cells are quarter-viewport,
              so the dashboard's default 80 px header+tabs eats too much. -->
-        <component :is="paneComponent" :key="activeViewType" v-bind="paneProps" :show-header="false" :compact="true" />
+        <component
+          :is="paneComponent"
+          :key="activeViewType === 'browser' ? activeViewId || activeViewType : activeViewType"
+          v-bind="paneProps"
+          :show-header="false"
+          :compact="true"
+        />
       </template>
       <div v-else class="workspace-cell__no-content">
         <span>Select a tab</span>

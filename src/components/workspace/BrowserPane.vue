@@ -56,17 +56,29 @@
       >
         &#x2197;
       </button>
+      <button
+        v-if="canPick"
+        type="button"
+        class="button button--ghost button--sm"
+        data-browser-action="feedback"
+        :disabled="feedbackOpen"
+        title="Select a page element and send feedback to a local agent tab"
+        @click="feedbackOpen = true"
+      >
+        Give feedback
+      </button>
     </form>
     <div
       ref="embedContainerRef"
       class="browser-embed-container"
       style="flex: 1; min-height: 0; display: flex; flex-direction: column"
     >
-      <button v-if="isElectron && !feedbackOpen" type="button" class="browser-feedback-launch button button--sm" @click="feedbackOpen = true">Give feedback</button>
       <BrowserFeedbackPicker
         v-if="feedbackOpen && embedElement"
         :webview="embedElement"
-        @cancelled="feedbackOpen = false"
+        :targets="targets"
+        :busy="sending"
+        @cancelled="closeFeedback"
         @confirmed="onFeedbackConfirmed"
       />
     </div>
@@ -74,20 +86,52 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from "vue";
-import BrowserFeedbackPicker, { type BrowserFeedbackPayload } from "./BrowserFeedbackPicker.vue";
-const props = withDefaults(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  defineProps<{ tab: Record<string, any>; showHeader?: boolean }>(),
-  { showHeader: false },
+import { ref, onMounted, computed, onBeforeUnmount, shallowRef } from "vue";
+import BrowserFeedbackPicker from "./BrowserFeedbackPicker.vue";
+import { feedbackTargets, insertBrowserFeedback, type BrowserFeedbackPayload } from "./browser-feedback.js";
+import { useAppStore } from "../../stores/app.js";
+import { useNotificationStore } from "../../stores/notifications.js";
+import { hasAttachmentUpload } from "../../composables/useAttachmentUpload.js";
+import { isPeerWindow } from "../../window-backend.js";
+
+const props = defineProps<{ workspaceId: string; panelId: string; showHeader?: boolean }>();
+const store = useAppStore();
+const notifications = useNotificationStore();
+const panel = computed(() =>
+  store.payload?.appState?.workspaces
+    .find((ws) => ws.id === props.workspaceId)
+    ?.panels.find((p) => p.id === props.panelId),
 );
-
+const homeUrl = computed(() => panel.value?.command || "about:blank");
 const embedContainerRef = ref<HTMLDivElement | null>(null);
-const embedElement = ref<any>(null);
+const embedElement = shallowRef<InstanceType<typeof BrowserFeedbackPicker>["$props"]["webview"] | null>(null);
 const feedbackOpen = ref(false);
-const emit = defineEmits<{ feedbackConfirmed: [payload: BrowserFeedbackPayload] }>();
-
-const homeUrl = computed(() => props.tab.url || "about:blank");
+const sending = ref(false);
+let generation = 0;
+function closeFeedback() {
+  generation++;
+  feedbackOpen.value = false;
+}
+onBeforeUnmount(closeFeedback);
+const canPick = computed(
+  () =>
+    isElectron &&
+    !isPeerWindow() &&
+    !store.getApi()?.isRemote &&
+    hasAttachmentUpload(store.getApi()) &&
+    store.myActiveWorkspaceId === props.workspaceId &&
+    !!panel.value,
+);
+const targets = computed(() =>
+  canPick.value && store.activeWorkspace?.id === props.workspaceId
+    ? feedbackTargets(
+        store.activeWorkspace,
+        store.myActiveProfileId || "default",
+        store.workspaceTabs,
+        store.payload?.attention?.isolation,
+      )
+    : [],
+);
 const isElectron = !!window.strideterm;
 const isDark = document.documentElement.dataset.theme !== "light";
 const embedBg = isDark ? "#1c1c20" : "#fff";
@@ -98,9 +142,27 @@ const urlValue = ref(isValidUrl.value ? homeUrl.value : "");
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let embed: any = null;
 
-function onFeedbackConfirmed(payload: BrowserFeedbackPayload) {
-  feedbackOpen.value = false;
-  emit("feedbackConfirmed", payload);
+async function onFeedbackConfirmed(payload: BrowserFeedbackPayload) {
+  if (sending.value) return;
+  const token = generation;
+  const target = targets.value.find((t) => t.id === payload.targetId);
+  const workspaceId = props.workspaceId;
+  const valid = () =>
+    token === generation &&
+    feedbackOpen.value &&
+    !!target &&
+    workspaceId === props.workspaceId &&
+    targets.value.some((t) => t.id === target.id && t.provider === target.provider);
+  sending.value = true;
+  try {
+    await insertBrowserFeedback(store.getApi(), workspaceId, payload, valid);
+    closeFeedback();
+    await store.activateView(payload.targetId);
+  } catch (error) {
+    notifications.showError("Could not insert page feedback", error, { workspaceId });
+  } finally {
+    sending.value = false;
+  }
 }
 
 function navigateTo(target: string) {
@@ -148,8 +210,8 @@ onMounted(() => {
 
   if (isElectron) {
     embed = document.createElement("webview");
-    if (props.tab.isolatedBrowserSession === true) {
-      embed.setAttribute("partition", `browser-tab-${props.tab.id}`);
+    if (panel.value?.isolatedBrowserSession === true) {
+      embed.setAttribute("partition", `browser-tab-browser:${props.panelId}`);
     }
     embed.setAttribute("src", isValidUrl.value ? homeUrl.value : "about:blank");
     embed.setAttribute("allowpopups", "");
@@ -179,6 +241,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.browser-embed-container { position: relative; }
-.browser-feedback-launch { position: absolute; z-index: 3; right: 10px; top: 10px; }
+.browser-embed-container {
+  position: relative;
+}
 </style>

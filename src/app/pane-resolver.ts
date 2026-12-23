@@ -51,6 +51,7 @@ export function resolvePaneComponent(type: string): unknown {
 }
 
 export function resolvePaneProps(type: string, viewId: string, workspaceId: string): Record<string, unknown> {
+  if (type === "browser") return { workspaceId, panelId: viewId.replace(/^browser:/, "") };
   if (type === "git") return { workspaceId: viewId.replace(/^git:/, "") };
   if (type === "docker") return { workspaceId: viewId.replace(/^docker:/, "") };
   const provider = providerFromWorkspaceKind(type);

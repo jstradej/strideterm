@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { sanitizeFeedbackText, browserPickerScript, pickerScriptSource, type BrowserFeedbackSelection } from "./browser-feedback-picker.js";
+import { sanitizeFeedbackText, browserPickerScript, pickerScriptSource } from "./browser-feedback-picker.js";
 
 describe("browser feedback picker helpers", () => {
   it("flattens controls and bounds instruction text", () => {
@@ -8,15 +8,16 @@ describe("browser feedback picker helpers", () => {
   });
 
   it("returns a guest script that installs a cancellable element picker", () => {
-    const source = `(${browserPickerScript.toString()})()`;
+    const source = pickerScriptSource();
     expect(source).toContain("preventDefault");
     expect(source).toContain("Escape");
     expect(source).toContain("input,textarea,select");
   });
 
   it("cancels the page click and returns sanitized element context", async () => {
-    document.body.innerHTML = '<main><button class="primary">Save</button><form><input type="password" value="private"></form></main>';
-    const pending = (0, eval)(pickerScriptSource()) as Promise<BrowserFeedbackSelection | null>;
+    document.body.innerHTML =
+      '<main><button class="primary">Save</button><form><input type="password" value="private"></form></main>';
+    const pending = browserPickerScript();
     const button = document.querySelector("button")!;
     const pageAction = vi.fn();
     button.addEventListener("click", pageAction);
@@ -31,12 +32,17 @@ describe("browser feedback picker helpers", () => {
     expect(picked?.html).not.toContain("private");
   });
 
-  it("keeps the typed selection contract small", () => {
-    const selected: BrowserFeedbackSelection = {
-      selector: "main > button.primary",
-      html: '<button class="primary">Save</button>',
-      rect: { x: 1, y: 2, width: 30, height: 20 },
-    };
-    expect(selected.rect.width).toBe(30);
+  it("rejects editable content, disambiguates siblings and strips secrets, comments and handlers", async () => {
+    document.body.innerHTML =
+      '<section><span contenteditable>private</span></section><button class="edit">A</button><button class="edit" onclick="alert(1)">token=private<!-- private --></button>';
+    const pending = browserPickerScript();
+    document.querySelector("span")!.click();
+    expect(document.querySelector("[data-strideterm-feedback-overlay]")).not.toBeNull();
+    const target = document.querySelectorAll("button")[1];
+    target.click();
+    const result = await pending;
+    expect(document.querySelector(result!.selector)).toBe(target);
+    expect(result!.html).not.toMatch(/onclick|private/);
+    expect(document.querySelector("[data-strideterm-feedback-overlay]")).toBeNull();
   });
 });
