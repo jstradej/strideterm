@@ -42,10 +42,6 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
     fixture: "workspace-grid",
     patchState: (payload) => {
       payload.appState.workspaceGrid = null;
-      payload.workspace.workspace.activeViewId = "files:panel-files";
-      payload.workspace.workspace.activePanelId = "panel-files";
-      payload.appState.workspaces.find((workspace: { id: string }) => workspace.id === "ws-pr").activeViewId =
-        "files:panel-files";
     },
   });
   try {
@@ -100,8 +96,9 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       );
     }
     await openApp(page, mock);
-    // The app heading appears before the lazy Files pane has loaded. Exercise
-    // the resize with a populated tree and wait for its mobile view to mount.
+    // Select Files through the UI so a terminal restored at startup cannot
+    // leave the test waiting for a tree in an inactive tab.
+    await page.locator('.tab[data-view-id="files:panel-files"]').click();
     const treeFile = (name: string) => page.locator(".tree-node__label").filter({ hasText: name });
     const explorer = page.getByRole("button", { name: "Explorer", exact: true });
     await expect(treeFile("package.json")).toBeVisible();
