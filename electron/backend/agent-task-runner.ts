@@ -73,7 +73,7 @@ import {
   writeVerificationTemplateReversibly,
 } from "./agent-task-files.js";
 import type { VerificationRecord } from "./agent-task-files.js";
-import { ensureGitRepo, getGitContext } from "./agent-task-git.js";
+import { captureGitHead, ensureGitRepo, getGitContext } from "./agent-task-git.js";
 import type { AppState, WorkspaceState, RecoveryCandidate } from "../shared/types/state.js";
 import type { CompanionRole, TaskState } from "../shared/types/task.js";
 import { formatWorkspaceDisplayName } from "../shared/workspace-display.js";
@@ -1121,6 +1121,11 @@ export class AgentTaskRunner {
     // This is read-only from the perspective of the user's work — we never push.
     await ensureGitRepo(workspace.cwd, { execCommand, gitInitLocks: this.#gitInitLocks, log });
     if (!refresh()) return false;
+    const baselineHead = await captureGitHead(workspace.cwd, execCommand);
+    if (!refresh()) return false;
+    task.baselineHead = baselineHead || undefined;
+    task.verificationHead = undefined;
+    task.verifiedHead = undefined;
 
     // Provider-specific setup (e.g. Gemini writes yolo policy file)
     try {
@@ -1878,6 +1883,9 @@ export class AgentTaskRunner {
     if (!refresh()) return false;
 
     this.#setTaskState(task, "idle");
+    task.baselineHead = undefined;
+    task.verificationHead = undefined;
+    task.verifiedHead = undefined;
     task.currentRound = 0;
     task.rounds = [];
     task.promptSent = false;
@@ -4153,6 +4161,9 @@ export class AgentTaskRunner {
     };
 
     const evalStart = Date.now();
+    const verificationHead = await captureGitHead(workspace.cwd, execCommand);
+    if (!refresh(new Set(["evaluating"]))) return;
+    task.verificationHead = verificationHead || undefined;
     const initial = this.#getCurrentStandardTask(
       workspaceId,
       taskId,
@@ -4546,6 +4557,7 @@ export class AgentTaskRunner {
       }
 
       if (verdict.verdict === "complete") {
+        liveTask.verifiedHead = liveTask.verificationHead;
         this.#setTaskState(liveTask, "completed");
         if (lastRound) lastRound.action = "completed";
         log.info("task completed by judge verdict", { workspaceId, rounds: task.currentRound });
@@ -4924,6 +4936,11 @@ export class AgentTaskRunner {
     const workspaceId = workspace.id;
 
     if (task.state === "idle") {
+      const baselineHead = await captureGitHead(workspace.cwd, execCommand);
+      if (!refresh(new Set(["idle"]))) return false;
+      task.baselineHead = baselineHead || undefined;
+      task.verificationHead = undefined;
+      task.verifiedHead = undefined;
       const sessionId = sessionIdFor(workspace, "worker");
       this.#setTaskState(task, "capturing-context");
       // Stamped BEFORE the prompt goes out: nothing ever deletes CONTEXT.md /
@@ -5378,6 +5395,9 @@ export class AgentTaskRunner {
     const allowedStartStates = phase === "recovery" ? new Set(["running", "evaluating"]) : new Set(["evaluating"]);
     if (!allowedStartStates.has(initialState)) return;
     const round = task.currentRound || 1;
+    const verificationHead = await captureGitHead(current.cwd, execCommand);
+    if (!refresh(new Set([initialState])) || task.companionEvaluationAttempt !== evaluationAttempt) return;
+    task.verificationHead = verificationHead || undefined;
     // New evaluation identity. Bumped before the prompt is built so the number
     // the Companion is told to echo is the one every later read expects, and
     // the previous attempt's handled marker no longer matches.
@@ -5685,6 +5705,7 @@ Write the corrected file, then stop.`;
       }
 
       if (verdict.verdict === "complete") {
+        task.verifiedHead = task.verificationHead;
         this.#setTaskState(task, "completed");
         if (lastRound) lastRound.action = "completed";
         log.info("attached task completed by companion verdict", { workspaceId, rounds: task.currentRound });

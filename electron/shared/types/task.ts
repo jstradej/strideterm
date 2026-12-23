@@ -164,6 +164,12 @@ export interface CompanionVerdictSnapshot {
 
 export interface TaskState {
   taskId: string;
+  /** HEAD pinned before this task run began; used only to present its result diff. */
+  baselineHead?: string;
+  /** HEAD captured at the start of the latest verification evaluation. */
+  verificationHead?: string;
+  /** HEAD verified when the task was completed. */
+  verifiedHead?: string;
   /** Optional Jira context attached to this task, stable by connection and immutable issue id. */
   jiraIssueRefs?: JiraIssueRef[];
   /** Prepare-time fields used to detect Jira changes before the task is started. */

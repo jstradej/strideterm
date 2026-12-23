@@ -20,6 +20,15 @@ export interface GitContext {
   diffNames: string;
 }
 
+export async function captureGitHead(cwd: string, execCommand: GitContextDeps["execCommand"]): Promise<string> {
+  try {
+    const result = await execCommand("git rev-parse HEAD", cwd, 10_000);
+    return result.exitCode === 0 ? result.stdout.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 export async function ensureGitRepo(cwd: string, { execCommand, gitInitLocks, log }: GitDeps): Promise<boolean> {
   const gitDir = path.join(cwd, ".git");
   try {
