@@ -68,6 +68,10 @@ onMounted(() => {
     },
   });
   stopThemeSync = onAppThemeChange(() => monaco.editor.setTheme(monacoThemeName()));
+  editor.onDidChangeCursorPosition(({ position }) => {
+    emit("position-change", { line: position.lineNumber, column: position.column });
+  });
+
   if (props.autoFocus) editor.focus();
   emit("ready");
   if (props.revealPosition) applyEditorPosition(props.revealPosition);
@@ -99,10 +103,6 @@ onMounted(() => {
   editor.onDidChangeModelContent(() => {
     emit("update:modelValue", editor!.getValue());
   });
-  editor.onDidChangeCursorPosition(({ position }) => {
-    emit("position-change", { line: position.lineNumber, column: position.column });
-  });
-
   // Ctrl+S to save
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
     emit("save");

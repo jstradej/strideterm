@@ -64,6 +64,13 @@ test("Files content search groups matches and reveals a line in the real editor"
     await dialog.getByRole("button", { name: /108.*needle/ }).click();
     await expect(dialog).toBeHidden();
     await expect(page.locator(".file-editor .view-lines")).toContainText("needle on line 108");
+    const tabs = page.locator(".file-manager__editor-tabs");
+    await tabs.getByRole("button", { name: "Pin sample.ts", exact: true }).click();
+    await expect(tabs.getByRole("button", { name: "Close all", exact: true })).toBeDisabled();
+    await tabs.getByRole("button", { name: "Close sample.ts", exact: true }).click();
+    await expect(page.locator(".file-editor .view-lines")).toHaveCount(0);
+    await tabs.getByRole("button", { name: "Reopen closed" }).click();
+    await expect(page.locator(".file-editor .view-lines")).toContainText("needle on line 108");
     assertNoErrors(page);
   } finally {
     await page.close();

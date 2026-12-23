@@ -122,7 +122,7 @@
         </Pane>
         <Pane v-if="!isNarrow || mobilePane === 'editor'" :size="isNarrow ? 100 : 76">
           <div class="file-manager__editor-area">
-            <div v-if="store.editorTabs.length" class="file-manager__editor-tabs">
+            <div v-if="store.editorTabs.length || store.canReopenClosedTab" class="file-manager__editor-tabs">
               <div class="file-manager__editor-tabs-scroll" role="tablist" aria-label="Open files">
                 <div
                   v-for="tab in store.editorTabs"
@@ -148,7 +148,11 @@
                     @click.stop="store.toggleTabPinned(tab.entry.relativePath)"
                     @keydown.stop
                   >
-                    {{ tab.pinned ? "📌" : "○" }}
+                    <Pin v-if="tab.pinned" :size="13" fill="currentColor" aria-hidden="true" /><Pin
+                      v-else
+                      :size="13"
+                      aria-hidden="true"
+                    />
                   </button>
                   <span v-if="tab.editDirty" class="file-manager__editor-tab-dirty" aria-label="Unsaved changes"
                     >●</span
@@ -167,21 +171,45 @@
               </div>
               <div class="file-manager__editor-tab-actions" aria-label="Tab actions">
                 <button
+                  v-if="store.canReopenClosedTab"
                   type="button"
-                  title="Close tabs without unsaved editor changes"
-                  @click="store.closeUnmodifiedTabs()"
+                  aria-label="Reopen closed"
+                  title="Reopen the last closed file at its previous position"
+                  @click="store.reopenLastClosedTab()"
                 >
-                  Close unmodified
+                  <Undo2 :size="14" aria-hidden="true" /><span>Reopen closed</span>
                 </button>
-                <button type="button" title="Close all file tabs in this workspace" @click="store.closeAllTabs()">
-                  Close all
-                </button>
-                <button type="button" title="Close other unpinned file tabs" @click="store.closeOtherTabs()">
-                  Close others
-                </button>
-                <button type="button" title="Reopen the last closed file tab" @click="store.reopenLastClosedTab()">
-                  Reopen closed
-                </button>
+                <template v-if="store.editorTabs.length">
+                  <button
+                    type="button"
+                    title="Close other unpinned file tabs"
+                    aria-label="Close others"
+                    :disabled="
+                      !store.editorTabs.some((tab) => !tab.pinned && tab.entry.relativePath !== store.activeTabPath)
+                    "
+                    @click="store.closeOtherTabs()"
+                  >
+                    <CopyMinus :size="14" aria-hidden="true" /><span>Close others</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Close unpinned files without unsaved changes"
+                    aria-label="Close unmodified"
+                    :disabled="!store.editorTabs.some((tab) => !tab.pinned && !tab.editDirty)"
+                    @click="store.closeUnmodifiedTabs()"
+                  >
+                    <CheckCheck :size="14" aria-hidden="true" /><span>Close unmodified</span>
+                  </button>
+                  <button
+                    type="button"
+                    title="Close all unpinned file tabs in this workspace"
+                    aria-label="Close all"
+                    :disabled="!store.editorTabs.some((tab) => !tab.pinned)"
+                    @click="store.closeAllTabs()"
+                  >
+                    <ListX :size="14" aria-hidden="true" /><span>Close all</span>
+                  </button>
+                </template>
               </div>
             </div>
             <FileDiff v-if="store.diffOpen" :key="store.activeTabPath || 'active-file'" />
@@ -641,6 +669,11 @@ import {
   FolderPlus,
   Link,
   Pencil,
+  Pin,
+  Undo2,
+  CopyMinus,
+  ListX,
+  CheckCheck,
   RefreshCw,
   ShieldOff,
   Scissors,
@@ -1771,6 +1804,9 @@ onBeforeUnmount(() => {
 }
 
 .file-manager__editor-tab-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: 0 0 auto;
   padding: 3px 5px;
   border: 0;
@@ -1783,7 +1819,25 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.file-manager__editor-tab-actions button:hover {
+.file-manager__editor-tab-actions button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+@container file-tabs (min-width: 801px) {
+  .file-manager__editor-tab-actions button svg {
+    display: none;
+  }
+}
+@container file-tabs (max-width: 800px) {
+  .file-manager__editor-tab-actions button span {
+    display: none;
+  }
+  .file-manager__editor-tab-actions button {
+    width: 32px;
+    justify-content: center;
+  }
+}
+.file-manager__editor-tab-actions button:not(:disabled):hover {
   background: color-mix(in srgb, var(--text), transparent 90%);
   color: var(--text);
 }
@@ -1819,6 +1873,7 @@ onBeforeUnmount(() => {
     min-height: 40px;
   }
 
+  .file-manager__editor-tabs .file-manager__editor-tab-pin,
   .file-manager__editor-tabs .file-manager__editor-tab-close {
     width: 30px;
     height: 30px;
@@ -1878,6 +1933,7 @@ onBeforeUnmount(() => {
   font-size: 8px;
 }
 
+.file-manager__editor-tab-pin,
 .file-manager__editor-tab-close {
   display: inline-flex;
   align-items: center;
@@ -1899,6 +1955,10 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.file-manager__editor-tab-pin[aria-pressed="true"] {
+  color: var(--accent);
+}
+.file-manager__editor-tab-pin:hover,
 .file-manager__editor-tab-close:hover {
   background: color-mix(in srgb, var(--text), transparent 90%);
   color: var(--text);

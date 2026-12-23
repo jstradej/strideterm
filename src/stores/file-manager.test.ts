@@ -1237,6 +1237,24 @@ describe("file-manager store", () => {
     expect(store.editorTabs.map((tab) => tab.entry.relativePath)).toEqual(["a.ts"]);
   });
 
+  it("keeps a draft pinned while Close others is waiting for confirmation", async () => {
+    const { api } = makeFakeApi();
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/repo");
+    await store.selectEntry({ name: "a", relativePath: "a", kind: "file" });
+    store.editContent = "unsaved";
+    store.editDirty = true;
+    await store.selectEntry({ name: "b", relativePath: "b", kind: "file" });
+    vi.spyOn(useAppStore(), "confirmInApp").mockImplementationOnce(async () => {
+      store.toggleTabPinned("a");
+      return true;
+    });
+    expect(await store.closeOtherTabs()).toBe(false);
+    expect(store.editorTabs[0]).toMatchObject({ pinned: true, editContent: "unsaved", editDirty: true });
+    expect(store.editorTabs).toHaveLength(2);
+  });
+
   it("reopens a clean tab with its Monaco cursor position and scopes history by root", async () => {
     const file = { name: "a.ts", relativePath: "a.ts", kind: "file" as const };
     const { api } = makeFakeApi();
