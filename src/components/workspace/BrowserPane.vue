@@ -61,12 +61,21 @@
       ref="embedContainerRef"
       class="browser-embed-container"
       style="flex: 1; min-height: 0; display: flex; flex-direction: column"
-    ></div>
+    >
+      <button v-if="isElectron && !feedbackOpen" type="button" class="browser-feedback-launch button button--sm" @click="feedbackOpen = true">Give feedback</button>
+      <BrowserFeedbackPicker
+        v-if="feedbackOpen && embedElement"
+        :webview="embedElement"
+        @cancelled="feedbackOpen = false"
+        @confirmed="onFeedbackConfirmed"
+      />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from "vue";
+import BrowserFeedbackPicker, { type BrowserFeedbackPayload } from "./BrowserFeedbackPicker.vue";
 const props = withDefaults(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   defineProps<{ tab: Record<string, any>; showHeader?: boolean }>(),
@@ -74,6 +83,9 @@ const props = withDefaults(
 );
 
 const embedContainerRef = ref<HTMLDivElement | null>(null);
+const embedElement = ref<any>(null);
+const feedbackOpen = ref(false);
+const emit = defineEmits<{ feedbackConfirmed: [payload: BrowserFeedbackPayload] }>();
 
 const homeUrl = computed(() => props.tab.url || "about:blank");
 const isElectron = !!window.strideterm;
@@ -85,6 +97,11 @@ const urlValue = ref(isValidUrl.value ? homeUrl.value : "");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let embed: any = null;
+
+function onFeedbackConfirmed(payload: BrowserFeedbackPayload) {
+  feedbackOpen.value = false;
+  emit("feedbackConfirmed", payload);
+}
 
 function navigateTo(target: string) {
   if (!target) return;
@@ -156,6 +173,12 @@ onMounted(() => {
   }
 
   embed.style.cssText = `flex:1;min-height:0;border:none;background:${embedBg};border-radius:0 0 3px 3px;width:100%;`;
+  embedElement.value = embed;
   embedContainerRef.value.appendChild(embed);
 });
 </script>
+
+<style scoped>
+.browser-embed-container { position: relative; }
+.browser-feedback-launch { position: absolute; z-index: 3; right: 10px; top: 10px; }
+</style>
