@@ -74,4 +74,98 @@ describe("SessionNavigator", () => {
     expect(wrapper.text()).toContain("Review worker");
     wrapper.unmount();
   });
+
+  function seedWorkspace(store: ReturnType<typeof useAppStore>) {
+    store.payload = {
+      appState: {
+        profiles: [{ id: "profile-a", name: "A" }],
+        windowSlots: [{ id: "window-1", profileId: "profile-a", activeWorkspaceId: "here" }],
+        workspaces: [{ id: "here", name: "Here", profileId: "profile-a", kind: "terminal", cwd: "/repo", panels: [] }],
+      },
+      workspace: null,
+      attention: { sessions: {}, alerts: [] },
+      git: { workspaces: {} },
+    } as unknown as NonNullable<typeof store.payload>;
+  }
+
+  const conversation = {
+    workspaceId: "here",
+    provider: "codex" as const,
+    sessionId: "12345678-1234-1234-1234-123456789abc",
+    cwd: "/repo",
+    updatedAt: "2026-12-22T12:00:00.000Z",
+  };
+
+  it("loads recent conversations on open and supports searchable keyboard navigation", async () => {
+    const store = useAppStore();
+    seedWorkspace(store);
+    const list = vi.fn().mockResolvedValue([conversation]);
+    vi.spyOn(store, "getApi").mockReturnValue({ listAgentConversations: list } as never);
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: false } });
+    await wrapper.setProps({ open: true });
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    await wrapper.get("input").setValue("12345678");
+    expect(wrapper.text()).toContain("Recent agent conversations");
+    expect(wrapper.text()).toContain("codex");
+    await wrapper.get("input").trigger("keydown", { key: "ArrowDown" });
+    expect(wrapper.findAll('[role="option"]')[0].attributes("aria-selected")).toBe("true");
+    wrapper.unmount();
+  });
+
+  it("re-fetches before resuming and asks for confirmation", async () => {
+    const store = useAppStore();
+    seedWorkspace(store);
+    const list = vi.fn().mockResolvedValue([conversation]);
+    vi.spyOn(store, "getApi").mockReturnValue({ listAgentConversations: list } as never);
+    const confirm = vi.spyOn(store, "confirmInApp").mockResolvedValue(true);
+    vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue();
+    const add = vi.spyOn(store, "quickAddTemplateTab").mockResolvedValue();
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
+    await vi.waitFor(() => expect(wrapper.text()).toContain("12345678"));
+    await wrapper.findAll('[role="option"]').at(-1)!.trigger("click");
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenCalled();
+    expect(add).toHaveBeenCalledWith("codex resume " + conversation.sessionId, "Resume codex", "/repo", {
+      workspaceId: "here",
+      agentResume: true,
+    });
+    wrapper.unmount();
+  });
+
+  it("activates live conversations and hides the feature remotely", async () => {
+    const store = useAppStore();
+    seedWorkspace(store);
+    const live = { ...conversation, liveViewId: "here:agent" };
+    const list = vi.fn().mockResolvedValue([live]);
+    vi.spyOn(store, "getApi").mockReturnValue({ listAgentConversations: list } as never);
+    vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue();
+    const activate = vi.spyOn(store, "activateView").mockResolvedValue();
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
+    await vi.waitFor(() => expect(wrapper.text()).toContain("12345678"));
+    await wrapper.findAll('[role="option"]').at(-1)!.trigger("click");
+    await vi.waitFor(() => expect(activate).toHaveBeenCalled());
+    expect(activate).toHaveBeenCalledWith("here:agent");
+    wrapper.unmount();
+
+    const remote = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
+    vi.spyOn(store, "getApi").mockReturnValue({ isRemote: true, listAgentConversations: list } as never);
+    await remote.vm.$nextTick();
+    expect(remote.text()).not.toContain("Recent agent conversations");
+    remote.unmount();
+  });
+
+  it("ignores a conversation that disappeared before selection", async () => {
+    const store = useAppStore();
+    seedWorkspace(store);
+    const list = vi.fn().mockResolvedValueOnce([conversation]).mockResolvedValueOnce([]);
+    vi.spyOn(store, "getApi").mockReturnValue({ listAgentConversations: list } as never);
+    const confirm = vi.spyOn(store, "confirmInApp").mockResolvedValue(true);
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
+    await vi.waitFor(() => expect(wrapper.text()).toContain("12345678"));
+    await wrapper.findAll('[role="option"]').at(-1)!.trigger("click");
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(confirm).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
 });

@@ -16,7 +16,7 @@
         role="combobox"
         aria-controls="session-navigator-results"
         aria-expanded="true"
-        :aria-activedescendant="rows.length ? 'session-option-' + selected : undefined"
+        :aria-activedescendant="allRows.length ? 'session-option-' + selected : undefined"
         v-model="query"
         aria-label="Search workspaces and tabs"
         placeholder="Search workspaces, tabs, folders, branches, agents…"
@@ -43,7 +43,26 @@
         >
           <span>{{ row.title }}</span><small>{{ row.detail }}</small>
         </button>
-        <p v-if="!rows.length">No matching sessions</p>
+        <template v-if="agentRows.length">
+          <strong class="navigator__section">Recent agent conversations</strong>
+          <button
+            v-for="(row, index) in agentRows"
+            :key="row.key"
+            :id="'session-option-' + (rows.length + index)"
+            tabindex="-1"
+            type="button"
+            role="option"
+            :aria-selected="rows.length + index === selected"
+            :class="{ 'navigator__row--selected': rows.length + index === selected }"
+            @mouseenter="selected = rows.length + index"
+            @click="choose(row)"
+          >
+            <span>{{ row.title }}</span><small>{{ row.detail }}</small>
+          </button>
+        </template>
+        <p v-if="!allRows.length">
+          {{ agentLoading ? "Loading recent agent conversations…" : "No matching sessions" }}
+        </p>
       </div>
       <footer>↑ ↓ Navigate · Enter Open · Esc Close</footer>
     </section>
@@ -58,6 +77,7 @@ import { needsNotificationReview, useNotificationStore } from "../../stores/noti
 import type { WorkspaceState } from "../../../electron/shared/types/state.js";
 import { detectSandboxAgent } from "../../../electron/shared/sandbox-eligibility.js";
 import { getWorkspaceTabs } from "../../app/selectors.js";
+import { agentResumeCommand, type AgentConversation } from "../../../electron/shared/agent-conversations.js";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [opened?: boolean] }>();
@@ -65,10 +85,59 @@ const store = useAppStore();
 const input = ref<HTMLInputElement | null>(null);
 const query = ref("");
 const selected = ref(0);
-type Row = { key: string; workspaceId: string; viewId?: string; resultId?: string; title: string; detail: string };
+type Row = {
+  key: string;
+  workspaceId: string;
+  viewId?: string;
+  resultId?: string;
+  conversation?: AgentConversation;
+  title: string;
+  detail: string;
+};
 const resultsEl = ref<HTMLElement | null>(null);
 const opening = ref(false);
 const notifications = useNotificationStore();
+const agentConversations = ref<AgentConversation[]>([]);
+const agentLoading = ref(false);
+const profileAtLoad = ref("");
+const agentRows = computed<Row[]>(() => {
+  if (!props.open || store.getApi()?.isRemote || profileAtLoad.value !== (store.myActiveProfileId || "default"))
+    return [];
+  const words = query.value.trim().toLowerCase().split(/\s+/);
+  return agentConversations.value
+    .filter((item) => {
+      const workspace = store.filteredWorkspaces.find((ws) => ws.id === item.workspaceId);
+      const text = [item.provider, item.cwd, item.sessionId, workspace?.name, item.updatedAt].join(" ").toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .map((item) => {
+      const workspace = store.filteredWorkspaces.find((ws) => ws.id === item.workspaceId);
+      return {
+        key: `agent:${item.workspaceId}:${item.sessionId}`,
+        workspaceId: item.workspaceId,
+        conversation: item,
+        title: `${item.liveViewId ? "Switch to open" : "Resume"} ${item.provider} · ${workspace?.name || item.cwd}`,
+        detail: `${item.cwd} · ${activityLabel(item.updatedAt)} · ${item.sessionId}`,
+      };
+    });
+});
+const allRows = computed(() => [...rows.value, ...agentRows.value]);
+
+async function loadAgentConversations() {
+  const api = store.getApi();
+  const list = api?.listAgentConversations;
+  agentConversations.value = [];
+  profileAtLoad.value = store.myActiveProfileId || "default";
+  if (!list || api?.isRemote) return;
+  agentLoading.value = true;
+  try {
+    agentConversations.value = await list();
+  } catch (error) {
+    notifications.showError("Could not load recent agent conversations", error);
+  } finally {
+    agentLoading.value = false;
+  }
+}
 
 function activityLabel(value?: string) {
   if (!value || !Number.isFinite(Date.parse(value))) return "";
@@ -155,6 +224,7 @@ watch(
     if (open) {
       query.value = "";
       selected.value = 0;
+      await loadAgentConversations();
       await nextTick();
       input.value?.focus();
     }
@@ -165,8 +235,8 @@ watch(query, () => {
   selected.value = 0;
   if (resultsEl.value) resultsEl.value.scrollTop = 0;
 });
-watch(rows, () => {
-  selected.value = Math.min(selected.value, Math.max(0, rows.value.length - 1));
+watch(allRows, () => {
+  selected.value = Math.min(selected.value, Math.max(0, allRows.value.length - 1));
 });
 watch(selected, async () => {
   await nextTick();
@@ -184,6 +254,35 @@ async function choose(row: Row) {
   }
   opening.value = true;
   try {
+    if (row.conversation) {
+      const profile = store.myActiveProfileId || "default";
+      const api = store.getApi();
+      const fresh = await api?.listAgentConversations?.();
+      if (!fresh || profile !== (store.myActiveProfileId || "default")) return;
+      const item = fresh.find(
+        (entry) =>
+          entry.workspaceId === row.conversation!.workspaceId && entry.sessionId === row.conversation!.sessionId,
+      );
+      if (!item || !store.filteredWorkspaces.some((ws) => ws.id === item.workspaceId)) return;
+      if (item.liveViewId) {
+        if (item.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(item.workspaceId);
+        await store.activateView(item.liveViewId);
+      } else {
+        const confirmed = await store.confirmInApp({
+          title: `Resume ${item.provider} conversation?`,
+          message: `This will start a new ${item.provider} session in ${item.cwd} using this conversation's session ID.`,
+          confirmLabel: "Resume",
+        });
+        if (!confirmed || profile !== (store.myActiveProfileId || "default")) return;
+        if (item.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(item.workspaceId);
+        await store.quickAddTemplateTab(agentResumeCommand(item), `Resume ${item.provider}`, item.cwd, {
+          workspaceId: item.workspaceId,
+          agentResume: true,
+        });
+      }
+      emit("close", true);
+      return;
+    }
     if (row.workspaceId !== store.myActiveWorkspaceId) await store.activateWorkspaceInGrid(row.workspaceId);
     if (row.viewId) await store.activateView(row.viewId);
     emit("close", true);
@@ -194,13 +293,14 @@ async function choose(row: Row) {
   }
 }
 async function onKeydown(event: KeyboardEvent) {
-  if (event.isComposing || !rows.value.length) return;
+  if (event.isComposing || !allRows.value.length) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
-    selected.value = (selected.value + (event.key === "ArrowDown" ? 1 : -1) + rows.value.length) % rows.value.length;
-  } else if (event.key === "Enter" && rows.value[selected.value]) {
+    selected.value =
+      (selected.value + (event.key === "ArrowDown" ? 1 : -1) + allRows.value.length) % allRows.value.length;
+  } else if (event.key === "Enter" && allRows.value[selected.value]) {
     event.preventDefault();
-    await choose(rows.value[selected.value]);
+    await choose(allRows.value[selected.value]);
   }
 }
 </script>
