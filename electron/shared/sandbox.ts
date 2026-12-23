@@ -1,7 +1,7 @@
 // Dependency-free pieces of the agent sandbox shared by the runtime and the renderer.
 
 /** The `@anthropic-ai/sandbox-runtime` release strIDEterm was built and checked against. */
-export const SANDBOX_SRT_VERSION = "0.0.83";
+export const SANDBOX_SRT_VERSION = "0.0.84";
 
 /** Hostname the sandbox uses for the strIDEterm gateway; the sandbox proxy routes it to the host. */
 export const SANDBOX_GATEWAY_HOST = "gateway.strideterm.internal";
