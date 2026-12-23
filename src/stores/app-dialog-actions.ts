@@ -1347,7 +1347,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       repoChoices: isMultiRepo
         ? gitRoots.map((root) => ({ value: root, label: formatRootBasename(root, gitRoots) }))
         : [],
-      preselectedRootPath: preselectedRootPath || (isMultiRepo ? gitRoots[0] : ""),
+      preselectedRootPath: preselectedRootPath || gitRoots[0] || "",
       onCancel: closeDialog,
       onPreview: async ({ name, rootPath }: { name: string; rootPath: string }) =>
         (await (ctx.getApi() as CallableTransport).previewWorktreePath({ workspaceId, name, rootPath })) as string,

@@ -1000,6 +1000,13 @@ describe("createDialogActions.createWorktreeWithDialog", () => {
     expect(ctx.overlay.value).toBe("WorktreeDialog");
   });
 
+  it("uses the only nested Git root for both the branch list and the worktree destination", () => {
+    const ctx = makeCtx({ appState: { workspaces: [{ id: "ws-1", cwd: "/stack", gitRoots: ["/stack/a"] }] } });
+    createDialogActions(ctx).createWorktreeWithDialog("ws-1");
+    expect(ctx.overlayProps.value.repoChoices).toEqual([]);
+    expect(ctx.overlayProps.value.preselectedRootPath).toBe("/stack/a");
+  });
+
   it("multi-repo workspace offers every git root and preselects the requested one", () => {
     const ctx = makeCtx({
       appState: { workspaces: [{ id: "ws-1", cwd: "/stack", gitRoots: ["/stack/a", "/stack/b"] }] },

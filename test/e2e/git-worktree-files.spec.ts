@@ -79,3 +79,55 @@ for (const grid of [false, true]) {
     },
   );
 }
+
+test("New worktree previews and submits the exact remote starting branch", async ({ page }) => {
+  let state: unknown;
+  const mock = await startMockServer({
+    fixture: "mobile-git",
+    patchState(payload) {
+      payload.workspace.workspace = payload.appState.workspaces[0];
+      payload.git.workspaces["ws-app"].commitCount = 2;
+      state = payload;
+    },
+  });
+  try {
+    await page.setViewportSize({ width: 1780, height: 940 });
+    const fullCommit = "b".repeat(40);
+    await page.route("**/api/git/list-branches", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          current: "main",
+          local: [{ name: "main", lastCommit: "aaaaaaa", fullCommit: "a".repeat(40), lastSubject: "Local change" }],
+          remotes: [{ name: "origin/master", lastCommit: "bbbbbbb", fullCommit, lastSubject: "Remote change" }],
+        },
+      }),
+    );
+    await page.route("**/api/git/preview-worktree-path", (route) =>
+      route.fulfill({ json: "/repo/.strideterm/tree/feature" }),
+    );
+    await page.route("**/api/git/create-worktree", (route) => route.fulfill({ json: state }));
+    await openApp(page, mock);
+    await page.locator('button.tab[data-view-id="git:ws-app"]').click();
+    await page.getByTestId("new-worktree-button").click();
+    await expect(page.locator(".worktree-commit")).toContainText("Local change");
+    await page.getByRole("button", { name: "Starting branch" }).click();
+    await page.locator(".custom-select__search").fill("origin/");
+    await page.getByRole("option", { name: "origin/master" }).click();
+    await expect(page.locator(".worktree-commit")).toContainText("Remote change");
+    await page.locator('.dialog input[name="name"]').fill("feature");
+    const request = page.waitForRequest("**/api/git/create-worktree");
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    expect((await request).postDataJSON()).toMatchObject({
+      name: "feature",
+      workspaceId: "ws-app",
+      baseRef: "refs/remotes/origin/master",
+      baseCommit: fullCommit,
+    });
+    await expect(page.getByRole("heading", { name: "New worktree" })).toBeHidden();
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});
