@@ -233,6 +233,7 @@
             :workspace-id="workspaceId"
             :root-path="activeRootPath"
             :target-branch="plan.targetBranch"
+            @finished="loadPlan"
           />
           <div
             v-if="confirming"

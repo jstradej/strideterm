@@ -1,5 +1,8 @@
 <template>
   <section v-if="available" class="worktree-cleanup" aria-label="Clean up merged worktrees">
+    <p class="worktree-cleanup__intro">
+      Remove inactive, clean worktrees whose branches are integrated into this target.
+    </p>
     <button type="button" class="button button--ghost button--small" :disabled="loading || running" @click="loadPlan">
       {{ plan ? "Refresh cleanup plan" : "Review merged worktrees for cleanup" }}
     </button>
@@ -8,11 +11,17 @@
     <template v-if="plan">
       <p>
         Target: <strong>{{ plan.targetBranch }}</strong> · estimated reclaimable space: {{ formatBytes(totalBytes) }}
+        <template v-if="unknownEligibleSizes"> · {{ unknownEligibleSizes }} eligible size(s) unknown</template>
       </p>
       <ul>
         <li v-for="row in plan.rows" :key="row.path">
           <label v-if="!row.blocked">
-            <input v-model="selected" type="checkbox" :value="row.branch" :disabled="running || confirming" />
+            <input
+              v-model="selected"
+              type="checkbox"
+              :value="row.branch"
+              :disabled="running || confirming || (!selected.includes(row.branch) && selected.length >= 100)"
+            />
             <strong>{{ row.branch }}</strong> · {{ row.path }} · {{ formatBytes(row.bytes) }} ·
             {{ activity(row.lastActivityMs) }}
           </label>
@@ -51,15 +60,15 @@
       >
         Review {{ selected.length }} selected
       </button>
-      <ul v-if="results.length" aria-label="Cleanup results">
-        <li v-for="item in results" :key="item.branch">
-          {{ item.branch }}: {{ item.removed ? "removed" : `failed: ${item.error}`
-          }}<template v-if="item.removed && deleteBranches">
-            · branch {{ item.branchDeleted ? "deleted" : "kept" }}</template
-          >
-        </li>
-      </ul>
     </template>
+    <ul v-if="results.length" aria-label="Cleanup results">
+      <li v-for="item in results" :key="item.branch">
+        {{ item.branch }}: {{ item.removed ? "removed" : `failed: ${item.error}`
+        }}<template v-if="item.removed && deleteBranches">
+          · branch {{ item.branchDeleted ? "deleted" : `kept (${item.error || "branch deletion failed"})` }}</template
+        >
+      </li>
+    </ul>
   </section>
 </template>
 
@@ -68,13 +77,21 @@ import { computed, ref, watch } from "vue";
 import type { WorktreeCleanupPlan, WorktreeCleanupResult } from "../../../../electron/shared/worktree-integration.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
+import { isPeerWindow } from "../../../window-backend.js";
 
 const props = defineProps<{ workspaceId: string; rootPath: string; targetBranch: string }>();
 const app = useAppStore();
 const notifications = useNotificationStore();
+const emit = defineEmits<{ finished: [] }>();
 const available = computed(() => {
   const api = app.getApi();
-  return !!api?.gitWorktreeCleanupPlan && !!api?.gitWorktreeCleanup;
+  return (
+    !api?.isRemote &&
+    !app.isRemoteTransport &&
+    !isPeerWindow() &&
+    !!api?.gitWorktreeCleanupPlan &&
+    !!api?.gitWorktreeCleanup
+  );
 });
 const plan = ref<WorktreeCleanupPlan | null>(null);
 const selected = ref<string[]>([]);
@@ -93,6 +110,9 @@ const selectedBytes = computed(() =>
 const totalBytes = computed(() =>
   (plan.value?.rows || []).filter((row) => !row.blocked).reduce((sum, row) => sum + (row.bytes || 0), 0),
 );
+const unknownEligibleSizes = computed(
+  () => (plan.value?.rows || []).filter((row) => !row.blocked && row.bytes === null).length,
+);
 watch(
   () => [props.workspaceId, props.rootPath, props.targetBranch],
   () => {
@@ -100,15 +120,20 @@ watch(
     plan.value = null;
     selected.value = [];
     confirming.value = false;
+    loading.value = false;
+    running.value = false;
+    deleteBranches.value = false;
     results.value = [];
     error.value = "";
   },
 );
 async function loadPlan() {
+  if (!available.value) return;
   const request = ++generation;
   loading.value = true;
   error.value = "";
   confirming.value = false;
+  selected.value = [];
   results.value = [];
   try {
     const api = app.getApi();
@@ -141,16 +166,30 @@ async function cleanup() {
     const result = await api.gitWorktreeCleanup({
       workspaceId: props.workspaceId,
       token: plan.value.token,
-      branches: [...selected.value],
+      branches: [...selected.value].slice(0, 100),
       deleteBranches: deleteBranches.value,
     });
     if (request !== generation) return;
     results.value = result.results;
+    plan.value = null;
+    selected.value = [];
     confirming.value = false;
+    if (result.results.some((item) => !item.removed || (deleteBranches.value && !item.branchDeleted))) {
+      notifications.showError(
+        "Some worktree cleanup steps failed",
+        new Error("Review the per-branch cleanup results."),
+        { workspaceId: props.workspaceId },
+      );
+    }
+    emit("finished");
   } catch (cause) {
     if (request === generation) {
       error.value = cause instanceof Error ? cause.message : String(cause);
+      plan.value = null;
+      selected.value = [];
+      confirming.value = false;
       notifications.showError("Could not clean up worktrees", cause, { workspaceId: props.workspaceId });
+      emit("finished");
     }
   } finally {
     if (request === generation) running.value = false;
@@ -167,3 +206,24 @@ function activity(ms: number | null) {
   return ms ? `last active ${new Date(ms).toLocaleString()}` : "last activity unknown";
 }
 </script>
+
+<style scoped>
+.worktree-cleanup {
+  border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+  margin-top: 0.75rem;
+  padding-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.worktree-cleanup__intro {
+  color: var(--text-muted, inherit);
+  margin: 0.25rem 0 0.5rem;
+}
+.worktree-cleanup ul {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+.worktree-cleanup li {
+  margin: 0.35rem 0;
+}
+</style>
