@@ -40,6 +40,9 @@
       <div class="sidebar__head">
         <h1 class="brand">str<em>IDE</em>term</h1>
         <div class="sidebar__tools">
+          <button ref="navigatorTrigger" type="button" class="sidebar__icon-btn" aria-label="Search sessions" title="Search workspaces and terminal tabs" @click="sessionNavigatorOpen = true">
+            <Search :size="15" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="sidebar__icon-btn sidebar__icon-btn--primary"
@@ -353,6 +356,7 @@
         @usage-status-bar-visibility="setUsageStatusBarVisible"
       />
     </div>
+    <SessionNavigator :open="sessionNavigatorOpen" @close="closeSessionNavigator" />
     <SettingsPage v-if="settingsLayer" :key="settingsLayer.id" v-bind="settingsLayer.props" />
   </div>
 
@@ -481,6 +485,7 @@ import ContextMenu from "./components/layout/ContextMenu.vue";
 import LayoutPicker from "./components/layout/LayoutPicker.vue";
 import TabPickerDropdown from "./components/layout/TabPickerDropdown.vue";
 import NotificationCenter from "./components/layout/NotificationCenter.vue";
+import SessionNavigator from "./components/layout/SessionNavigator.vue";
 import UsageStatusBar from "./components/layout/UsageStatusBar.vue";
 import ReviewPrActionApprovals from "./components/layout/ReviewPrActionApprovals.vue";
 import NotificationToast from "./components/layout/NotificationToast.vue";
@@ -648,6 +653,13 @@ const frameRef = ref<HTMLElement | null>(null);
 const sidebarRef = ref<HTMLElement | null>(null);
 const settingsTrigger = ref<HTMLButtonElement | null>(null);
 const drawerTrigger = ref<HTMLButtonElement | null>(null);
+const navigatorTrigger = ref<HTMLButtonElement | null>(null);
+const sessionNavigatorOpen = ref(false);
+async function closeSessionNavigator() {
+  sessionNavigatorOpen.value = false;
+  await nextTick();
+  navigatorTrigger.value?.focus({ preventScroll: true });
+}
 const sidebarOpen = ref(false);
 const settingsLayer = computed(() => store.dialogLayers.find((layer) => layer.name === "SettingsDialog"));
 let settingsOpener: HTMLElement | null = null;
