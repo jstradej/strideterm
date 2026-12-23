@@ -25,10 +25,13 @@
       </label>
       <label v-if="targets.length" class="browser-feedback__field"
         >Agent tab
-        <select v-model="targetId" :disabled="busy">
-          <option disabled value="">Choose an agent tab</option>
-          <option v-for="target in targets" :key="target.id" :value="target.id">{{ target.label }}</option>
-        </select>
+        <CustomSelect
+          v-model="targetId"
+          :disabled="busy"
+          aria-label="Agent tab"
+          placeholder="Choose an agent tab"
+          :options="targets.map((t) => ({ value: t.id, label: t.label }))"
+        />
       </label>
       <p v-else>Start a local agent tab in this workspace outside the sandbox to insert feedback.</p>
       <small
@@ -48,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import CustomSelect from "../common/CustomSelect.vue";
 import { onBeforeUnmount, onMounted, ref, computed } from "vue";
 import { pickerScriptSource, sanitizeFeedbackText, type BrowserFeedbackSelection } from "./browser-feedback-picker.js";
 
@@ -139,9 +143,9 @@ onBeforeUnmount(() => {
   max-height: calc(100% - 24px);
   overflow: auto;
   padding: 12px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-color, #202126);
+  background: var(--surface-dialog);
   box-shadow: 0 8px 32px #0005;
   display: grid;
   gap: 8px;
@@ -157,7 +161,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 .browser-feedback__error {
-  color: var(--danger-color, #e66);
+  color: var(--danger, #e66);
 }
 .browser-feedback__preview {
   width: 100%;

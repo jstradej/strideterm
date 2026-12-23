@@ -816,6 +816,22 @@ describe("agent usage profile IPC", () => {
     }
   });
 
+  test("conversation history derives the profile from the owning window and rejects detached senders", async () => {
+    const runtime = makeUsageRuntime();
+    runtime.listAgentConversations = vi.fn(async () => []);
+    const dispose = registerIpc(runtime, () => {}, {
+      getWindowIdByWebContentsId: (id) => (id === 123 ? "owner" : undefined),
+    });
+    const list = handleRegistry.get("agent-conversations:list") as (e: unknown, spoof?: string) => Promise<unknown>;
+    try {
+      await expect(list({ sender: { id: 123 } }, "other")).resolves.toEqual([]);
+      await expect(list({ sender: { id: 912 } })).rejects.toThrow("owning window");
+      expect(runtime.listAgentConversations).toHaveBeenCalledExactlyOnceWith("owner");
+    } finally {
+      dispose();
+    }
+  });
+
   test("usage settings and history channels validate before reaching the runtime", async () => {
     const runtime = makeUsageRuntime();
     runtime.updateAgentUsageSettings = vi.fn(async (patch: Partial<AgentUsageSettings>) => patch as AgentUsageSettings);

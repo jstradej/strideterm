@@ -71,6 +71,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { isPeerWindow } from "../../window-backend.js";
 import { useAppStore } from "../../stores/app.js";
 import { completedTaskForAlert } from "../../app/completed-task.js";
 import { needsNotificationReview, useNotificationStore } from "../../stores/notifications.js";
@@ -143,7 +144,7 @@ async function loadAgentConversations() {
   const list = api?.listAgentConversations;
   agentConversations.value = [];
   profileAtLoad.value = store.myActiveProfileId || "default";
-  if (!list || api?.isRemote) return;
+  if (!list || api?.isRemote || isPeerWindow()) return;
   agentLoading.value = true;
   try {
     const recent = await list();

@@ -135,7 +135,7 @@ const targets = computed(() =>
 const isElectron = !!window.strideterm;
 const isDark = document.documentElement.dataset.theme !== "light";
 const embedBg = isDark ? "#1c1c20" : "#fff";
-const isValidUrl = computed(() => homeUrl.value.length > 10);
+const isValidUrl = computed(() => /^https?:\/\//i.test(homeUrl.value));
 
 const urlValue = ref(isValidUrl.value ? homeUrl.value : "");
 
