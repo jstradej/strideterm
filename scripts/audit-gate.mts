@@ -32,16 +32,7 @@ interface AcceptedAdvisory {
   expires: string;
 }
 
-const ACCEPTED: AcceptedAdvisory[] = [
-  {
-    id: "GHSA-rwwr-mcmf-whxp",
-    package: "plist",
-    reason:
-      "Build tooling only (electron-builder, @electron/osx-sign, @electron/universal). They are CommonJS and pin " +
-      "plist 3.x; the fixed plist 5.x is ESM-only. The build parses only property lists from this repository.",
-    expires: "2027-01-31",
-  },
-];
+const ACCEPTED: AcceptedAdvisory[] = [];
 
 const BLOCKING = new Set(["high", "critical"]);
 
