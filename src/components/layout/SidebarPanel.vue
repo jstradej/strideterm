@@ -28,6 +28,7 @@
       :badges="workspaceBadges"
       @activate="onActivateAgentRow"
     />
+    <SidebarDevServers v-if="!store.sidebarCollapsed && !searchActive && !store.isRemoteTransport && !isPeerWindow()" />
     <!-- "In split" group: workspaces currently displayed in the workspace grid.
          SUSPENDED during a search, exactly like RUNNING and RECENT above: an
          unfiltered third shortcut surface would put workspaces that do not
@@ -400,6 +401,7 @@
 </template>
 
 <script setup lang="ts">
+import SidebarDevServers from "./SidebarDevServers.vue";
 import { isPeerWindow } from "../../window-backend.js";
 import { computed, ref, inject, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { apiKey } from "../../types/keys.js";

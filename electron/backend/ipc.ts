@@ -3400,6 +3400,11 @@ export function registerIpc(
       return runtime.getTerminalReplay(parsed.sessionId);
     }),
   );
+  handle("terminal:local-dev-ports", (event) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("Local server discovery requires an owning window.");
+    return runtime.listLocalDevServers(windowId);
+  });
   handle("remote:token:regenerate", async () =>
     withOperationPromise({ opId: "remote:token:regenerate" }, () => runtime.regenerateRemoteToken()),
   );

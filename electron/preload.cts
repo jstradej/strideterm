@@ -486,6 +486,7 @@ contextBridge.exposeInMainWorld("strideterm", {
   restartTerminal: (sessionId, options) => ipcRenderer.invoke("terminal:restart", sessionId, options),
   closeTerminal: (sessionId) => ipcRenderer.invoke("terminal:close", sessionId),
   getTerminalReplay: (sessionId) => ipcRenderer.invoke("terminal:replay", { sessionId }),
+  listLocalDevServers: () => ipcRenderer.invoke("terminal:local-dev-ports"),
   refreshDocker: () => ipcRenderer.invoke("docker:refresh"),
   dockerLogsOpen: (payload) => ipcRenderer.invoke("docker:logs:open", payload),
   dockerLogsUpdate: (payload) => ipcRenderer.invoke("docker:logs:update", payload),

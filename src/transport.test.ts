@@ -3177,6 +3177,7 @@ describe("remote transport API parity — no method silently missing its remote 
     "updateAgentUsageSettings",
     "gitWorktreeCleanupPlan",
     "gitWorktreeCleanup",
+    "listLocalDevServers",
     "listAgentConversations",
     "listUsageHistorySeries",
     "queryUsageHistory",

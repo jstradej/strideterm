@@ -150,6 +150,7 @@ import {
 } from "./shared/connection-secret.js";
 import { execFileText } from "./process-utils.js";
 import { errorMessage } from "../shared/error-message.js";
+import { LocalDevServers } from "./local-dev-port-listener.js";
 import { getDefaultReviewRoot as getDefaultAzureReviewRoot, shortPathKey } from "./azure-devops-utils.js";
 import { DockerManager } from "./docker-manager.js";
 import { DockerLogManager } from "./docker-log-streamer.js";
@@ -1797,6 +1798,7 @@ export async function createRuntime({
       return null;
     },
   });
+  const localDevServers = new LocalDevServers();
   sessionsForSshMcp = sessions;
 
   // sessions.ensureSession(...) is fire-and-forget at several call sites
@@ -7838,6 +7840,7 @@ export async function createRuntime({
   // destroy drops it entirely.)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sessions.on("terminal:removed", (payload: any) => {
+    localDevServers.remove(payload.sessionId);
     liveConversations.delete(payload.sessionId);
     const sessionId = String(payload.sessionId || "");
     if (isSshMcpSessionId(sessionId)) return;
@@ -7908,6 +7911,18 @@ export async function createRuntime({
       }
     }
     const cleanText = rawText ? stripAnsi(rawText) : "";
+    if (
+      emittingSession?.processHandle &&
+      !emittingSession.sshHostId &&
+      !emittingSession.wslDistro &&
+      !emittingSession.sandboxed &&
+      !project?.sandboxEnabled &&
+      panel &&
+      panel.launch?.kind !== "ssh" &&
+      project?.kind === "terminal"
+    ) {
+      localDevServers.append(payload.sessionId, cleanText);
+    }
     if (
       cleanText.includes("Resets:") &&
       cleanText.includes("▬") &&
@@ -8477,6 +8492,7 @@ export async function createRuntime({
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sessions.on("terminal:exit", (payload: any) => {
+    localDevServers.remove(payload.sessionId);
     liveConversations.delete(payload.sessionId);
     if (isSshMcpSessionId(payload.sessionId)) return;
     if (isSshTestSessionId(payload.sessionId)) {
@@ -15165,6 +15181,19 @@ export async function createRuntime({
     },
     getTerminalReplay(sessionId: string) {
       return { data: terminalReplay.snapshot(String(sessionId || "")).data };
+    },
+    async listLocalDevServers(windowId: string) {
+      const profileId = getWindowProfileId(windowId);
+      if (!profileId) return [];
+      return localDevServers.list((id) => {
+        const session = sessions.sessions.get(id);
+        if (!session?.processHandle || session.status !== "running" || getWindowProfileId(windowId) !== profileId)
+          return null;
+        const ws = getState().workspaces.find((item) => item.id === session.workspaceId);
+        if (!ws || ws.sandboxEnabled || (ws.profileId || "default") !== profileId) return null;
+        const panel = ws.panels.find((item) => item.id === session.panelId);
+        return panel ? { workspaceId: ws.id, title: panel.title || "Terminal" } : null;
+      });
     },
     /**
      * Sequence-aware snapshot for the remote subscribe handshake: returns the

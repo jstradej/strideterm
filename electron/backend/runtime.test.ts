@@ -5898,6 +5898,42 @@ describe("runtime integration", () => {
     expect(second.fixture.runtime.getPayload().attention.sessions["proj:owner"]).toBeUndefined();
   });
 
+  test("local server announcements follow the PTY, profile and terminal lifetime", async () => {
+    const fixture = await createFixture({
+      initialState: {
+        activeProjectId: "backend",
+        windowSlots: [{ id: "win-main", profileId: "default", activeWorkspaceId: "backend" }],
+        projects: [
+          {
+            id: "backend",
+            name: "Backend",
+            kind: "terminal",
+            cwd: os.tmpdir(),
+            activePanelId: "shell",
+            panels: [{ id: "shell", title: "Vite", command: "", shell: true, startup: "default" }],
+          },
+        ],
+      },
+    });
+    fixtures.push(fixture);
+    const { runtime, sessionManager } = fixture;
+    const sessionId = "backend:shell";
+    await runtime.activateSessionInWindow(sessionId, "win-main");
+    const session = sessionManager.sessions.get(sessionId)!;
+    Object.assign(session, { workspaceId: "backend", processHandle: {}, sshHostId: "remote" });
+    const emit = () => sessionManager.emit("terminal:data", { sessionId, data: "Port 5173 is already in use\r\n" });
+    emit();
+    expect(await runtime.listLocalDevServers("win-main")).toEqual([]);
+    Object.assign(session, { sshHostId: undefined });
+    emit();
+    expect(await runtime.listLocalDevServers("unknown")).toEqual([]);
+    expect(await runtime.listLocalDevServers("win-main")).toMatchObject([
+      { sessionId, workspaceId: "backend", title: "Vite", port: 5173, conflict: true },
+    ]);
+    sessionManager.emit("terminal:exit", { sessionId, exitCode: 0, intentional: true });
+    expect(await runtime.listLocalDevServers("win-main")).toEqual([]);
+  });
+
   test("agent conversation history follows native hooks, caller profile and live PTY generation", async () => {
     const fixture = await createFixture({
       initialState: {

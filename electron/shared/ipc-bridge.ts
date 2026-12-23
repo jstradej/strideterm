@@ -1176,6 +1176,7 @@ export interface StridetermAPI {
   ) => Promise<unknown>;
   closeTerminal: (sessionId: string) => Promise<unknown>;
   getTerminalReplay: (sessionId: string) => Promise<TerminalReplayPayload>;
+  listLocalDevServers: () => Promise<import("./dev-server-detection.js").LocalDevServer[]>;
   resizeTerminal: (sessionId: string, size: TerminalSize) => void;
   /**
    * `originWorkspaceId` names the workspace whose UI the user typed in. It is
