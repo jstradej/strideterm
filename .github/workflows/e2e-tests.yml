@@ -3,8 +3,6 @@ name: CI
 on:
   push:
     branches: [ci-playwright-benchmark-20261223]
-  pull_request:
-    branches: [ci-playwright-benchmark-20261223]
 
 # Read-only: this workflow only runs tests, never writes to the repo.
 permissions:
@@ -31,3 +29,5 @@ jobs:
         run: npx playwright install --with-deps --only-shell chromium
       - name: Test live Gitea on loopback
         run: bash .github/scripts/gitea-e2e.sh
+      - if: failure()
+        run: grep -E 'Search |Gitea|gitea|Issues|Repository' test-results/*/error-context.md | cut -c1-150 | head -40 || true

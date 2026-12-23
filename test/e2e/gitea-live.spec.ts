@@ -108,7 +108,12 @@ test("searches private issues, uploads files and starts a branch through the rea
     const inbox = runtime.getPayload().appState.workspaces.find((workspace) => workspace.kind === "gitea");
     expect(inbox).toBeDefined();
     await page.locator(`[data-workspace-id="${inbox!.id}"]`).click();
-    const headerSearch = page.getByRole("combobox", { name: "Search Gitea", exact: true });
+    await page.getByRole("button", { name: "Search files and issues", exact: true }).click();
+    await page
+      .getByRole("group", { name: "Search in", exact: true })
+      .getByRole("button", { name: "Gitea", exact: true })
+      .click();
+    const headerSearch = page.getByRole("searchbox", { name: "Search Gitea", exact: true });
     await headerSearch.fill("Browser issue");
     await headerSearch.press("Enter");
     await expect(page.getByRole("button", { name: /Browser issue fixture/ })).toBeVisible();
