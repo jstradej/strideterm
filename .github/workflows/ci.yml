@@ -50,7 +50,10 @@ jobs:
         # headroom on every OS.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+      # Share compiled dependencies between isolated test processes for this job only.
       - run: npm test
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
       # Reuse the Mac for both E2E suites. Keep them independent of lint,
       # unit test and sibling suite failures, as in the separate jobs.
       - run: npm run build
