@@ -140,10 +140,20 @@ async function onClick() {
 
 async function onKeydown(event: KeyboardEvent) {
   const row = event.currentTarget as HTMLElement;
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  const jump = event.key === "Home" || event.key === "End";
+  if (
+    jump &&
+    (event.defaultPrevented || event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)
+  )
+    return;
+  if (jump || event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     event.stopPropagation();
     const rows = [...(row.closest(".file-tree")?.querySelectorAll<HTMLElement>(".tree-node__label") || [])];
+    if (jump) {
+      rows.at(event.key === "Home" ? 0 : -1)?.focus();
+      return;
+    }
     const index = rows.indexOf(row);
     const next = rows[index + (event.key === "ArrowDown" ? 1 : -1)];
     next?.focus();

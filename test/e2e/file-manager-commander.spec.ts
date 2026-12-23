@@ -618,6 +618,12 @@ test("Files find shortcut selects the name filter in the tree, browser and activ
     const filter = page.locator(".file-toolbar__search-input");
     const tree = page.getByRole("treeitem").filter({ hasText: "README.md" });
     await tree.focus();
+    const rows = page.getByRole("treeitem");
+    await page.keyboard.press("End");
+    await expect(rows.last()).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(rows.first()).toBeFocused();
+    await tree.focus();
     await page.keyboard.press("Control+Shift+f");
     await expect(filter).not.toBeFocused();
     await page.keyboard.press("Control+f");
@@ -657,6 +663,13 @@ test("Files find shortcut selects the name filter in the tree, browser and activ
     await expect(page.locator(".workspace-pane__body--files")).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await expect(page.locator(".file-list .fli--selected")).not.toContainText("README.md");
+    const items = page.locator(".file-list .fli");
+    await page.keyboard.press("End");
+    await expect(items.last()).toHaveClass(/fli--selected/);
+    await expect(items.last()).toBeInViewport();
+    await page.keyboard.press("Home");
+    await expect(items.first()).toHaveClass(/fli--selected/);
+    await expect(items.first()).toBeInViewport();
     await page.getByRole("button", { name: "Commander layout" }).click();
     const panels = page.locator(".fcp");
     await row(panels.last(), "README.md").click();

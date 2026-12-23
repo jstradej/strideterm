@@ -155,6 +155,21 @@ describe("FileTree name filter", () => {
     wrapper.unmount();
   });
 
+  it("uses Home and End within the filtered, expanded tree", async () => {
+    const store = seedTree();
+    store.filterText = "dist";
+    const wrapper = mount(FileTree, { props: { editorLayout: true }, attachTo: document.body });
+    const rows = wrapper.findAll<HTMLElement>('[role="treeitem"]');
+    rows[1].element.focus();
+    await rows[1].trigger("keydown", { key: "End", shiftKey: true });
+    expect(document.activeElement).toBe(rows[1].element);
+    await rows[1].trigger("keydown", { key: "End" });
+    expect(document.activeElement).toBe(rows.at(-1)!.element);
+    await rows.at(-1)!.trigger("keydown", { key: "Home" });
+    expect(document.activeElement).toBe(rows[0].element);
+    wrapper.unmount();
+  });
+
   it("shows the empty message when nothing loaded matches", () => {
     const store = seedTree();
     store.filterText = "nothing-like-this";

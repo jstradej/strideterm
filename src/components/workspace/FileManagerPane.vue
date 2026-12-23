@@ -1492,6 +1492,28 @@ function onKeydownPane(event: KeyboardEvent) {
     return;
   }
 
+  if (
+    (event.key === "Home" || event.key === "End") &&
+    store.layoutMode === "browser" &&
+    target === paneRoot.value &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    target?.querySelector(".file-list")
+  ) {
+    const entry = store.sortedEntries.at(event.key === "Home" ? 0 : -1);
+    if (!entry) return;
+    event.preventDefault();
+    void store.selectEntry(entry);
+    void nextTick(() =>
+      target.querySelector(".file-list .fli--selected")?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+    return;
+  }
+
   // Arrow key navigation through visible entries
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
