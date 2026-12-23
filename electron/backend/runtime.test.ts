@@ -3061,7 +3061,6 @@ async function createFixture({
   const execFileText = execFileTextImpl || vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
   const checkRemoteOrigin = vi.fn().mockResolvedValue(undefined);
 
-  const startStamp = process.hrtime.bigint();
   const runtime = await createRuntime({
     userDataPath,
     builtinPluginsDir: null as unknown as string,
@@ -3105,7 +3104,6 @@ async function createFixture({
     },
   });
 
-  console.log("PROFILE create", Number(process.hrtime.bigint() - startStamp) / 1e6);
   return {
     runtime,
     store,
@@ -3178,11 +3176,8 @@ function configureInMemoryMobileRuntime(): void {
 afterEach(async () => {
   await Promise.all(
     fixtures.splice(0).map(async (fixture) => {
-      const t0 = process.hrtime.bigint();
       await fixture.runtime.stop();
-      const t1 = process.hrtime.bigint();
       await fs.rm(fixture.userDataPath, RM_OPTS);
-      console.log("PROFILE stop rm", Number(t1 - t0) / 1e6, Number(process.hrtime.bigint() - t1) / 1e6);
     }),
   );
   await Promise.all(tempPaths.splice(0).map((targetPath) => fs.rm(targetPath, RM_OPTS)));

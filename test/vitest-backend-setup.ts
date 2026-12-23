@@ -40,23 +40,3 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   return realFetch(input, init);
 }) as typeof fetch;
-
-import { DatabaseSync } from "node:sqlite";
-import os from "node:os";
-console.log("PROFILE tmpdir", os.tmpdir());
-for (const method of ["exec", "close", "prepare"] as const) {
-  const fn = DatabaseSync.prototype[method];
-  Object.assign(DatabaseSync.prototype, {
-    [method]: new Proxy(fn, {
-      apply(target, self, args) {
-        const now = process.hrtime.bigint();
-        try {
-          return Reflect.apply(target, self, args);
-        } finally {
-          const ms = Number(process.hrtime.bigint() - now) / 1e6;
-          if (ms > 3) console.log("PROFILE db", method, ms);
-        }
-      },
-    }),
-  });
-}

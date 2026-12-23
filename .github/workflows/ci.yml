@@ -1,11 +1,11 @@
-name: Windows runtime profile
+name: Windows backend verification
 on:
   push:
     branches: [ci-playwright-benchmark-20261223]
 permissions:
   contents: read
 jobs:
-  profile:
+  backend:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -15,8 +15,19 @@ jobs:
           cache: npm
       - run: npm ci
         id: install
-      - run: npm run test:backend -- electron/backend/runtime.test.ts -t "native workspace and scratchpad lifecycle|automation runtime wiring|Git interest owner union|Git refresh acknowledgement" --reporter=default --hideSkippedTests
-      - run: npm run test:backend -- electron/backend/runtime.test.ts -t "native workspace and scratchpad lifecycle|automation runtime wiring|Git interest owner union|Git refresh acknowledgement" --reporter=default --hideSkippedTests
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
+      - run: npm run test:backend
+  repeat:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        id: install
+      - run: npm run test:backend -- electron/backend/runtime.test.ts -t "native workspace and scratchpad lifecycle|automation runtime wiring|Git interest owner union|Git refresh acknowledgement" --hideSkippedTests
+      - run: git restore --source HEAD^ -- vitest.backend.config.ts
+      - run: npm run test:backend -- electron/backend/runtime.test.ts -t "native workspace and scratchpad lifecycle|automation runtime wiring|Git interest owner union|Git refresh acknowledgement" --hideSkippedTests
