@@ -1,3 +1,6 @@
+import type { GitWorktreeIntegratePayload, GitWorktreePlanPayload, GitTaskResultPayload } from "./ipc-schemas.js";
+import { planWorktrees } from "./worktree-integration.js";
+import { readTaskGitResult } from "./task-git-result.js";
 import { resolveRootPath as resolveRootPathShared } from "./shared/runtime-provider-guards.js";
 import type { WorkspaceState } from "../shared/types/state.js";
 import type { OperationRegistry } from "./operation-registry.js";
@@ -185,6 +188,7 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
 
   async function startLongGitAction(
     kind:
+      | "integrate"
       | "fetch"
       | "pull"
       | "push"
@@ -206,6 +210,7 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
       kind,
       workspaceId: workspace.id,
       rootPath,
+      ...(kind === "integrate" ? {targetBranch:input.targetBranch,targetHead:input.targetHead,sources:input.sources}:{}),
       ...(kind === "pull" ? { stashDirty: input.stashDirty === true } : {}),
       ...(kind === "merge" || kind === "rebase"
         ? { baseBranch: String(input.baseBranch || ""), fetchFirst: input.fetchFirst === true }
@@ -254,7 +259,9 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
         });
         let result;
         let priorWarnings: string[] = [];
-        if (kind === "fetch") {
+        if (kind === "integrate") {
+          result = await runGitWorkspaceMutation(workspace,git.integrateBranches(workspace,{...input,rootPath}),windowId,{rootPath,cacheScope:"all"});
+        } else if (kind === "fetch") {
           result = await runGitWorkspaceAction(workspace, git.fetch(workspace, { connection, rootPath }), {
             cacheScope: "refs",
             rootPath,
@@ -502,6 +509,28 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
       const workspace = resolveGitWorkspace(payload.workspaceId, payload.projectId, windowId);
       const rootPath = resolveRootPath(workspace, payload.rootPath);
       return git.diffPreview(workspace, { ...payload, rootPath });
+    },
+    async gitWorktreePlan(payload: GitWorktreePlanPayload, windowId?: string) {
+      const workspace = resolveGitWorkspace(payload.workspaceId, undefined, windowId);
+      const root = resolveRootPath(workspace, payload.rootPath || "") || workspace.cwd;
+      if (!root) throw new Error("Missing Git directory.");
+      return planWorktrees(git,root,payload.targetBranch);
+    },
+    async gitWorktreeIntegrate(payload: GitWorktreeIntegratePayload, windowId?: string) {
+      const workspace = resolveGitWorkspace(payload.workspaceId, undefined, windowId);
+      const rootPath = resolveRootPath(workspace, payload.rootPath || "");
+      return startLongGitAction("integrate", workspace, rootPath, payload, windowId);
+    },
+    async gitTaskResult(payload: GitTaskResultPayload, windowId?: string) {
+      const resolve = () => resolveGitWorkspace(payload.workspaceId, undefined, windowId);
+      const {task,cwd} = resolve();
+      if (!cwd || !task || task.taskId !== payload.taskId) throw new Error("The requested task is no longer available.");
+      const started = task.startedAt;
+      const result = await readTaskGitResult(cwd,task);
+      const current = resolve();
+      if (current.task?.taskId !== payload.taskId || current.cwd !== cwd || current.task.startedAt !== started)
+        throw new Error("Task changed while loading the result.");
+      return result;
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async gitCompareBranch(payload: any = {}, windowId?: string) {

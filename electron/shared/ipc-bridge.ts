@@ -155,6 +155,10 @@ import type {
   AgentPromptSave,
   AgentPromptDelete,
   GitPayload,
+  GitWorktreePlanPayload,
+  GitWorktreeIntegratePayload,
+  GitTaskResultPayload,
+
   GitDiffPreview,
   GitCommit,
   GitTag,
@@ -1321,6 +1325,9 @@ export interface StridetermAPI {
   gitContinueOperation: (payload: GitPayload) => Promise<unknown>;
   gitAbortOperation: (payload: GitPayload) => Promise<unknown>;
   gitDiffPreview: (payload: GitDiffPreview) => Promise<unknown>;
+  gitWorktreePlan: (payload: GitWorktreePlanPayload) => Promise<import("./worktree-integration.js").WorktreePlan>;
+  gitWorktreeIntegrate: (payload: GitWorktreeIntegratePayload) => Promise<{started:boolean,operationId:string}>;
+  gitTaskResult: (payload: GitTaskResultPayload) => Promise<import("./worktree-integration.js").TaskGitResult>;
   gitCompareBranch: (payload: GitPayload) => Promise<unknown>;
   gitMergeCurrentIntoBase: (payload: GitPayload) => Promise<unknown>;
   gitRemoveWorktree: (payload: RemoveWorktree) => Promise<unknown>;

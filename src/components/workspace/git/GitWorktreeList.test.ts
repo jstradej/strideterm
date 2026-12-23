@@ -182,7 +182,7 @@ describe("GitWorktreeList branch integration", () => {
     const wrapper = mountList({ activeRootPath: "/repo" });
     const app = useAppStore();
     const gitWorktreePlan = vi.fn().mockResolvedValue(plan);
-    const gitWorktreeIntegrate = vi.fn().mockResolvedValue({ merged: ["feature-fast", "feature-slow"], error: "" });
+    const gitWorktreeIntegrate = vi.fn().mockResolvedValue({ result: {ok:true,summary:"Fast-forwarded both."} });
     vi.spyOn(app, "getApi").mockReturnValue({ gitWorktreePlan, gitWorktreeIntegrate } as never);
     await wrapper.get(".worktree-integrate__toggle").trigger("click");
     await flushPromises();
@@ -193,6 +193,7 @@ describe("GitWorktreeList branch integration", () => {
     expect(wrapper.text()).toContain("feature-fast → feature-slow");
     await wrapper.findAll("button").find(button => button.text() === "Confirm integration")!.trigger("click");
     await flushPromises();
+    expect(wrapper.text()).toContain("Fast-forwarded both.");
     expect(gitWorktreeIntegrate).toHaveBeenCalledWith({
       workspaceId: "ws-1", rootPath: "/repo", targetBranch: "main", targetHead: "target-head",
       sources: [{ branch: "feature-fast", head: "fast-head" }, { branch: "feature-slow", head: "slow-head" }],

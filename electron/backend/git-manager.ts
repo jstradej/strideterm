@@ -15,6 +15,8 @@ import {
 } from "node:fs/promises";
 import { Effect } from "effect";
 import { execFileText, ProcessCommandError, quotePosixArg, spawnTextStreaming } from "./process-utils.js";
+import { integrateWorktrees, resolveIntegrationTarget } from "./worktree-integration.js";
+import type { GitWorktreeIntegratePayload } from "./ipc-schemas.js";
 import { reportGitReadProgress, timedGitRead } from "./git-read-progress.js";
 import {
   authHeaderConfigKeys,
@@ -4564,6 +4566,17 @@ export class GitManager extends EventEmitter {
       // entry may or may not be gone; report the output and let the user look.
       return { output: joinRawOutput(err.stdout, err.stderr), restored: true };
     }
+  }
+
+  async integrateBranches(workspace: WorkspaceRef, request: GitWorktreeIntegratePayload) {
+    const root = request.rootPath || workspace.cwd;
+    if (!root) throw new Error("Missing workspace directory.");
+    const target = await resolveIntegrationTarget(this, root, request);
+    return this.runAuditedGitMutation(workspace,target.path,"merge-into-base",async () => {
+      const {merged,error} = await integrateWorktrees(this,root,target,request);
+      const summary = merged.length ? `Fast-forwarded ${target.branch} through ${merged.join(" → ")}.` : "No branches merged.";
+      return {ok:!error, summary: error ? `${summary} Stopped at ${error}` : summary};
+    });
   }
 
   async mergeCurrentIntoBase(

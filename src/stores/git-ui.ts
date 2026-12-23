@@ -2785,6 +2785,7 @@ export const useGitUiStore = defineStore("git-ui", () => {
   }
 
   return {
+    resolveLongGitAction,
     // Read accessor
     get,
     getStagedCommitMessage,
