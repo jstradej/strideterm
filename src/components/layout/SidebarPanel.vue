@@ -333,6 +333,15 @@
       <button
         type="button"
         class="context-menu__item"
+        v-if="!store.isRemoteTransport && ['terminal', 'manual'].includes(String(wsMenu.ws.kind))"
+        title="Save tab names, commands, layout, icon and color as a reusable template."
+        @click="onMenuAction('save-template')"
+      >
+        &#x2606; Save as template
+      </button>
+      <button
+        type="button"
+        class="context-menu__item"
         :title="
           wsMenu.ws.kind === 'group'
             ? 'Rename the group and change its icon or colour.'
@@ -1352,6 +1361,7 @@ const emit = defineEmits<{
   (e: "add-plugin-workspace", id: string): void;
   (e: "activate", id: string): void;
   (e: "create-task", id: string): void;
+  (e: "save-template", id: string): void;
 }>();
 
 function onCreateEmptyWorkspace(): void {
@@ -1856,6 +1866,8 @@ function onMenuAction(action: string, argument = ""): void {
     emit("create-task", ws.id as string);
   } else if (action === "edit") {
     emit("edit-workspace", ws.id as string);
+  } else if (action === "save-template") {
+    emit("save-template", ws.id as string);
   } else if (action === "delete") {
     emit("delete-workspace", ws.id as string);
   } else if (action === "force-remove") {

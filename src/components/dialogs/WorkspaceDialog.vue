@@ -3,7 +3,7 @@
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ isCreatingTask ? "Agent Task Runner" : "Workspace" }}</p>
-        <h2>{{ isCreatingTask ? "Create task workspace" : workspace ? "Edit workspace" : "Add workspace" }}</h2>
+        <h2>{{ isCreatingTask ? "Create task workspace" : props.templateDraft ? "Create workspace from template" : workspace ? "Edit workspace" : "Add workspace" }}</h2>
       </div>
     </div>
     <form class="form" @submit.prevent="handleSubmit">
@@ -849,11 +849,13 @@ interface Props {
   workspace?: Record<string, unknown> | null;
   tabTemplates?: TabTemplate[];
   creating?: boolean;
+  templateDraft?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
   workspace: null,
   creating: false,
+  templateDraft: false,
 });
 
 // Intentionally NOT declaring "submit" in defineEmits — Vue strips declared

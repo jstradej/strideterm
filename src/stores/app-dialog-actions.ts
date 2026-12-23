@@ -661,7 +661,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     });
   }
 
-  function openWorkspaceDialog(workspace: AnyApi = null): void {
+  function openWorkspaceDialog(workspace: AnyApi = null, createFromTemplate = false): void {
     if (workspace?.kind === "group") {
       openGroupDialog({ group: workspace });
       return;
@@ -669,9 +669,10 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     const tabTemplates = ctx.payload.value?.appState?.tabTemplates;
     openDialog("WorkspaceDialog", {
       workspace,
+      templateDraft: createFromTemplate,
       tabTemplates,
       onCancel: closeDialog,
-      onSubmit: async (draft: AnyApi) => saveWorkspaceDialogDraft(draft, workspace, true),
+      onSubmit: async (draft: AnyApi) => saveWorkspaceDialogDraft(draft, createFromTemplate ? null : workspace, true),
       onSubmitMany: async (drafts: AnyApi[], onCreated: (draft: AnyApi) => void) =>
         saveWorkspaceDialogDrafts(drafts, onCreated),
       onPrepareAgent: async (request: {
@@ -764,12 +765,16 @@ export function createDialogActions(ctx: DialogActionsCtx) {
   }
 
   function openNewWorkspaceFlow(): void {
+    const profileId = currentProfileId();
+    const workspaceTemplates = readWorkspaceTemplates(localStorage, profileId, "local");
     const plugins = ((ctx.payload.value as AnyApi)?.plugins || []).filter((p: AnyApi) =>
       isPluginTemplateAvailable(p, ctx.payload.value),
     );
     // Always show picker — it includes the Task Runner option alongside plugins and empty workspace
     openDialog("NewWorkspacePicker", {
       plugins,
+      profileId,
+      workspaceTemplates,
       onCancel: closeDialog,
       onPickEmpty: () => {
         closeDialog();
@@ -778,6 +783,25 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       onPickTask: () => {
         closeDialog();
         openTaskWorkspaceDialog();
+      },
+      onPickTemplate: (template: AnyApi) => {
+        closeDialog();
+        const panels = template.panels.map((panel: AnyApi) => ({
+          id: `panel-${crypto.randomUUID()}`, title: panel.title, command: panel.command,
+          shell: panel.shell ?? true, startup: panel.startup ?? "",
+        }));
+        const workspaceId = `workspace-${crypto.randomUUID()}`;
+        openWorkspaceDialog({
+          id: workspaceId, name: template.name, icon: template.icon, color: template.color,
+          kind: "terminal", source: "manual", pluginId: "", cwd: "", notes: "",
+          panels,
+          activePanelId: panels[0]?.id ?? null,
+          splitLayout: template.splitLayout,
+          splitViewIds: template.splitViewIds.map((id: string) => {
+            const index = Number(id.slice("tab:".length));
+            return Number.isInteger(index) && panels[index] ? `${workspaceId}:${panels[index].id}` : "";
+          }).filter(Boolean),
+        }, true);
       },
       onPickPlugin: (pluginId: string) => {
         closeDialog();
@@ -1759,3 +1783,4 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openSshCertImportDialog,
   };
 }
+import { readWorkspaceTemplates } from "../../electron/shared/workspace-template.js";

@@ -47,12 +47,16 @@ export function writeWorkspaceTemplates(
 const SECRET_ASSIGNMENT = /\b((?:export\s+)?(?:[A-Z0-9_]*(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*))\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi;
 const URL_CREDENTIALS = /(https?:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi;
 const SSH_PATH = /(?:^|\s)(?:ssh|scp|sftp)\s+(?:-[^\s]+\s+)*[^\s]+@[^\s]+/gi;
+const SECRET_FLAG = /((?:--?)(?:token|password|passwd|secret|api[-_]?key|private[-_]?key|credential)(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi;
+const SECRET_QUERY = /([?&](?:access_token|refresh_token|api_key|token|password|secret)=)[^&#\s]+/gi;
 
 /** Redacts common inline credentials while preserving the command for editing. */
 export function sanitizeTemplateCommand(value: unknown): string {
   if (typeof value !== "string") return "";
   return value
     .replace(SECRET_ASSIGNMENT, "$1=<EDIT_ME>")
+    .replace(SECRET_FLAG, "$1<EDIT_ME>")
+    .replace(SECRET_QUERY, "$1<EDIT_ME>")
     .replace(URL_CREDENTIALS, "$1<EDIT_ME>@")
     .replace(SSH_PATH, "<EDIT_ME>")
     .slice(0, 4000);
@@ -69,6 +73,9 @@ export function createWorkspaceTemplate(workspace: Record<string, unknown>, name
   if (workspace.environment || workspace.env) unsupported.push("Environment variables");
   if (supportedPanels.some((panel) => panel.cwd)) unsupported.push("Tab starting directories");
   if (supportedPanels.some((panel) => panel.launch || panel.sftp)) unsupported.push("Special tab settings");
+  if (supportedPanels.some((panel) => typeof panel.command === "string" && /\b(?:ssh|scp|sftp)\s+.*@/i.test(panel.command))) {
+    unsupported.push("SSH commands (edit after import)");
+  }
   return {
     version: WORKSPACE_TEMPLATE_VERSION,
     name: (name || (typeof workspace.name === "string" ? workspace.name : "Workspace template")).slice(0, 120),
@@ -81,7 +88,13 @@ export function createWorkspaceTemplate(workspace: Record<string, unknown>, name
       ...(typeof panel.startup === "string" ? { startup: sanitizeTemplateCommand(panel.startup) } : {}),
     })),
     splitLayout: typeof workspace.splitLayout === "string" ? workspace.splitLayout : null,
-    splitViewIds: Array.isArray(workspace.splitViewIds) ? workspace.splitViewIds.filter((id): id is string => typeof id === "string").slice(0, 8) : [],
+    splitViewIds: Array.isArray(workspace.splitViewIds)
+      ? workspace.splitViewIds.flatMap((id) => {
+          if (typeof id !== "string") return [];
+          const panelIndex = supportedPanels.findIndex((panel) => id.endsWith(`:${String(panel.id)}`));
+          return panelIndex < 0 ? [] : [`tab:${panelIndex}`];
+        }).slice(0, 8)
+      : [],
     unsupported,
   };
 }

@@ -7,6 +7,34 @@
       </div>
       <button type="button" class="button button--ghost" @click="emit('cancel')">Close</button>
     </div>
+    <section v-if="reviewTemplate" class="template-review">
+      <h3>Review {{ reviewTemplate.name }}</h3>
+      <p>Choose a project folder next. Review and edit every command before creating this workspace.</p>
+      <label v-for="(panel, index) in reviewTemplate.panels" :key="index" class="template-review__command">
+        {{ panel.title }} command
+        <textarea v-model="panel.command" rows="2" spellcheck="false"></textarea>
+      </label>
+      <p v-if="reviewTemplate.unsupported.length">Not included: {{ reviewTemplate.unsupported.join(", ") }}.</p>
+      <div class="dialog__actions">
+        <button class="button button--ghost" @click="reviewTemplate = null">Back</button>
+        <button class="button button--primary" @click="emit('pick-template', reviewTemplate)">Choose directory…</button>
+      </div>
+    </section>
+    <section v-else-if="workspaceTemplates.length" class="saved-templates">
+      <h3>Saved templates</h3>
+      <div v-for="(template, index) in workspaceTemplates" :key="`${template.name}-${index}`" class="saved-template">
+        <button class="saved-template__open" @click="reviewTemplate = cloneTemplate(template)">
+          <span>{{ template.icon || '▣' }}</span><strong>{{ template.name }}</strong><small>{{ template.panels.length }} tabs</small>
+        </button>
+        <button class="button button--ghost" :aria-label="`Export ${template.name}`" @click="exportTemplate(template)">Export</button>
+        <button class="button button--ghost" :aria-label="`Delete ${template.name}`" @click="deleteTemplate(index)">Delete</button>
+      </div>
+    </section>
+    <div class="template-tools">
+      <label class="button button--ghost">Import JSON<input type="file" accept="application/json,.json" hidden @change="importTemplate" /></label>
+      <small>Imported commands are reviewed before workspace creation.</small>
+      <p v-if="importError" role="alert">{{ importError }}</p>
+    </div>
     <!-- Arrow-key navigation between the template buttons. Tab still works
          (native button focus order); ↑/↓/Home/End move within the list, Enter
          activates whatever is currently focused. -->
@@ -71,6 +99,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { parseWorkspaceTemplate, writeWorkspaceTemplates, type WorkspaceTemplate } from "../../../electron/shared/workspace-template.js";
 
 interface PluginEntry {
   id: string;
@@ -84,10 +113,14 @@ interface PluginEntry {
 
 interface Props {
   plugins?: PluginEntry[];
+  profileId?: string;
+  workspaceTemplates?: WorkspaceTemplate[];
 }
 
 const props = withDefaults(defineProps<Props>(), {
   plugins: () => [],
+  profileId: "default",
+  workspaceTemplates: () => [],
 });
 
 const emit = defineEmits<{
@@ -95,7 +128,48 @@ const emit = defineEmits<{
   "pick-plugin": [id: string];
   "pick-task": [];
   cancel: [];
+  "pick-template": [template: WorkspaceTemplate];
 }>();
+
+const workspaceTemplates = ref<WorkspaceTemplate[]>([]);
+const reviewTemplate = ref<WorkspaceTemplate | null>(null);
+const importError = ref("");
+function cloneTemplate(template: WorkspaceTemplate): WorkspaceTemplate { return JSON.parse(JSON.stringify(template)) as WorkspaceTemplate; }
+onMounted(() => {
+  workspaceTemplates.value = props.workspaceTemplates.flatMap((template) => {
+    try { return [parseWorkspaceTemplate(template)]; } catch { return []; }
+  });
+});
+function saveTemplates(): void {
+  writeWorkspaceTemplates(localStorage, props.profileId, "local", workspaceTemplates.value);
+}
+function deleteTemplate(index: number): void {
+  workspaceTemplates.value.splice(index, 1);
+  saveTemplates();
+}
+function exportTemplate(template: WorkspaceTemplate): void {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(template, null, 2)], { type: "application/json" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${template.name.replace(/[^\w.-]+/g, "-") || "workspace-template"}.json`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+async function importTemplate(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  importError.value = "";
+  try {
+    const template = parseWorkspaceTemplate(await file.text());
+    workspaceTemplates.value.push(template);
+    saveTemplates();
+    reviewTemplate.value = cloneTemplate(template);
+  } catch (error) {
+    importError.value = error instanceof Error ? error.message : "Invalid template file";
+  }
+  input.value = "";
+}
 
 const pluginsWithTemplates = computed(() => props.plugins.filter((p) => p.workspaceDefaults && !p.error));
 
@@ -155,4 +229,13 @@ onMounted(() => {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent), transparent 65%);
 }
+.saved-templates, .template-review { margin-top: 16px; }
+.saved-templates h3, .template-review h3 { margin: 0 0 8px; font-size: 14px; }
+.saved-template { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding: 6px 0; }
+.saved-template__open { display: flex; align-items: center; gap: 8px; flex: 1; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.saved-template__open small { margin-left: auto; color: var(--muted); }
+.template-review__command { display: grid; gap: 4px; margin: 10px 0; }
+.template-review__command textarea { width: 100%; resize: vertical; font: 12px var(--font-mono, monospace); }
+.template-tools { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.template-tools small { color: var(--muted); }
 </style>
