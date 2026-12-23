@@ -17,6 +17,7 @@ interface Props {
   readOnly?: boolean;
   columnSelection?: boolean;
   autoFocus?: boolean;
+  focusOnReveal?: boolean;
   revealPosition?: EditorPosition | null;
   copyLineLink?: (firstLine: number, lastLine: number) => Promise<void>;
 }
@@ -27,6 +28,7 @@ const props = withDefaults(defineProps<Props>(), {
   readOnly: false,
   columnSelection: false,
   autoFocus: false,
+  focusOnReveal: true,
   revealPosition: null,
 });
 
@@ -142,7 +144,7 @@ function applyEditorPosition(position: EditorPosition) {
   } else {
     editor.setPosition({ lineNumber: line, column });
   }
-  editor.focus();
+  if (props.focusOnReveal) editor.focus();
   emit("revealed");
 }
 

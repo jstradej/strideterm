@@ -654,7 +654,11 @@ test("Files find shortcut selects the name filter in the tree, browser and activ
     await page.keyboard.press("Escape");
 
     await page.getByRole("button", { name: "Browser layout" }).click();
+    await expect(page.locator(".file-list__loading")).toHaveCount(0);
     await page.locator(".file-list .fli__fname").filter({ hasText: "README.md" }).click();
+    // Restoring this file's cursor in the preview must leave shortcuts with the list.
+    await expect(editor).toBeVisible();
+    await expect(page.locator(".workspace-pane__body--files")).toBeFocused();
     await page.keyboard.press("ControlOrMeta+f");
     await expect(filter).toBeFocused();
     await filter.fill("nothing-matches");

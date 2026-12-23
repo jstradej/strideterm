@@ -6,6 +6,7 @@
       :column-selection="store.columnSelection"
       :auto-focus="store.focusNextEditor"
       :reveal-position="store.editorRevealPosition"
+      :focus-on-reveal="store.layoutMode !== 'browser'"
       :copy-line-link="copyLineLink"
       @update:model-value="onChange"
       @save="store.saveEdit()"
