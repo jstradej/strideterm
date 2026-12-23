@@ -4,6 +4,7 @@ import {
   type FileUploadResult,
 } from "../../electron/shared/file-upload.js";
 import { bytesToBase64 } from "../composables/useAttachmentUpload.js";
+import type { OpenFilePosition } from "../app/open-in-files-tab.js";
 import { defineStore } from "pinia";
 import { ref, computed, shallowRef, watch } from "vue";
 import { rlog } from "../lib/renderer-log.js";
@@ -128,7 +129,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
   const editDirty = ref(false);
   const columnSelection = ref(false);
   const focusNextEditor = ref(false);
-  const editorRevealPosition = ref<{ line: number; column?: number } | null>(null);
+  const editorRevealPosition = ref<(OpenFilePosition & { line: number }) | null>(null);
   const editorTabs = ref<EditorTab[]>([]);
   const activeTabPath = ref<string | null>(null);
   const activeEditorTab = computed(() =>
@@ -183,11 +184,23 @@ export const useFileManagerStore = defineStore("fileManager", () => {
     return root === rootPath.value ? editorTabs.value : rootTabs.value.get(root)?.tabs || [];
   }
 
+  function forgetClosedPath(root: string, path: string): void {
+    const history = closedTabs.value.get(root);
+    if (!history) return;
+    const keep = history.filter(
+      ({ entry }) => entry.relativePath !== path && !entry.relativePath.startsWith(path + "/"),
+    );
+    if (keep.length) closedTabs.value.set(root, keep);
+    else closedTabs.value.delete(root);
+  }
+
   function remapOpenTabs(fromPath: string, toPath: string, root = rootPath.value): void {
     if (root === rootPath.value) syncActiveTab();
     const rewrite = (path: string) =>
       path === fromPath || path.startsWith(`${fromPath}/`) ? `${toPath}${path.slice(fromPath.length)}` : path;
-    for (const tab of tabsForRoot(root)) {
+    // A previous file at the destination is no longer the same document.
+    forgetClosedPath(root, toPath);
+    for (const tab of [...tabsForRoot(root), ...(closedTabs.value.get(root) ?? [])]) {
       if (tab.entry.relativePath === fromPath || tab.entry.relativePath.startsWith(`${fromPath}/`)) {
         const relativePath = rewrite(tab.entry.relativePath);
         tab.entry = { ...tab.entry, relativePath, name: relativePath.split("/").pop() || tab.entry.name };
@@ -213,6 +226,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
   }
 
   function removeOpenTabs(path: string, root = rootPath.value): void {
+    forgetClosedPath(root, path);
     if (root === rootPath.value) syncActiveTab();
     const tabs = tabsForRoot(root);
     if (root !== rootPath.value) {
@@ -850,7 +864,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
    * doesn't list the target. Caller must `init(workspaceCwd)` first so
    * `rootPath` is set.
    */
-  async function openFileAbsPath(absPath: string, position?: { line?: number; column?: number }): Promise<boolean> {
+  async function openFileAbsPath(absPath: string, position?: OpenFilePosition): Promise<boolean> {
     if (!rootPath.value || !absPath) return false;
     const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
     const rootNorm = norm(rootPath.value);
@@ -892,7 +906,7 @@ export const useFileManagerStore = defineStore("fileManager", () => {
         activeTabPath.value === relPath &&
         editMode.value
       ) {
-        editorRevealPosition.value = { line: position.line || 1, column: position.column };
+        editorRevealPosition.value = { ...position, line: position.line || 1 };
       }
     }
     return true;

@@ -10,14 +10,14 @@ import { SearchAddon } from "@xterm/addon-search";
 import type { Ref } from "vue";
 import type { APP_CONFIG } from "../../config/app-config.js";
 import type { StatePayload, WorkspaceState } from "../../electron/shared/types/state.js";
-import { detectPaths } from "./path-detector.js";
+import { detectPaths, parseLineFragment } from "./path-detector.js";
 import { userFacingMessage } from "../lib/error-message.js";
 import { trackLastCommandOutput } from "./last-command-output.js";
 import { buildTerminalTextSnapshot } from "./terminal-text-snapshot.js";
 import { isLightAppTheme } from "./app-theme.js";
 import { terminalVtExtensions } from "./terminal-options.js";
 import { LIGHT_TERMINAL_THEME, terminalMinimumContrastRatio } from "./terminal-light-theme.js";
-import { openPathInWorkspaceFilesTab } from "./open-in-files-tab.js";
+import { openPathInWorkspaceFilesTab, type OpenFilePosition } from "./open-in-files-tab.js";
 import { isWebClient } from "../lib/client-kind.js";
 import { canUploadToTerminal, pastedImageName, uploadFilesToTerminal } from "../lib/terminal-attachment-upload.js";
 import type { Transport } from "../transport.js";
@@ -302,13 +302,17 @@ function offsetToBufferPos(line: LogicalLine, offset: number): { x: number; y: n
  * its own load graph (terminal-controller is loaded eagerly; the stores
  * shouldn't be).
  */
-async function openInInternalViewer(absPath: string, retryViaSystem: () => Promise<void>): Promise<void> {
+async function openInInternalViewer(
+  absPath: string,
+  retryViaSystem: () => Promise<void>,
+  position?: OpenFilePosition,
+): Promise<void> {
   const [appMod, notifMod] = await Promise.all([import("../stores/app.js"), import("../stores/notifications.js")]);
   const appStore = appMod.useAppStore();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const profileId = ((appStore as any).activeProfile?.id as string) || "default";
   const ws = appStore.activeWorkspace;
-  const result = ws ? await openPathInWorkspaceFilesTab(ws, absPath) : "no-workspace";
+  const result = ws ? await openPathInWorkspaceFilesTab(ws, absPath, position) : "no-workspace";
   if (result === "no-workspace") {
     notifMod
       .useNotificationStore()
@@ -1005,7 +1009,10 @@ export function createTerminalController({
                   // the workspace doesn't expose a Files tab yet.
                   if (result.internal === true && result.absPath) {
                     const absPath = result.absPath;
-                    await openInInternalViewer(absPath, () => openViaSystem(absPath));
+                    const position = m.line
+                      ? { line: m.line, column: m.column, ...(m.lineAnchor ? { endLine: m.endLine ?? m.line } : {}) }
+                      : undefined;
+                    await openInInternalViewer(absPath, () => openViaSystem(absPath), position);
                   }
                 })
                 .catch((err: unknown) => {
@@ -1050,9 +1057,11 @@ export function createTerminalController({
             if (trailing) raw = raw.slice(0, raw.length - trailing[0].length);
             if (raw.length <= "file://".length) continue;
             let resolvedPath = "";
+            let position: OpenFilePosition | undefined;
             try {
               const url = new URL(raw);
               if (url.protocol !== "file:") continue;
+              position = parseLineFragment(url.hash) ?? undefined;
               // file:///C:/foo → pathname "/C:/foo"; strip the leading slash
               // on Windows-style absolute paths so path.resolve in the
               // backend gets the conventional "C:/foo" form.
@@ -1071,7 +1080,7 @@ export function createTerminalController({
               },
               text: raw,
               activate: () => {
-                void openPath({ path: resolvedPath, workspaceCwd })
+                void openPath({ path: resolvedPath, workspaceCwd, ...(position ? { line: position.line } : {}) })
                   .then(async (result) => {
                     if (!result?.ok) {
                       void reportOpenPathError(result?.absPath || resolvedPath, result?.error || "unknown error");
@@ -1079,7 +1088,7 @@ export function createTerminalController({
                     }
                     if (result.internal === true && result.absPath) {
                       const absPath = result.absPath;
-                      await openInInternalViewer(absPath, () => openViaSystem(absPath));
+                      await openInInternalViewer(absPath, () => openViaSystem(absPath), position);
                     }
                   })
                   .catch((err: unknown) => {

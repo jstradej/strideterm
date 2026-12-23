@@ -3349,6 +3349,31 @@ describe("internal path opener — out-of-workspace fallback", () => {
     internalViewer.workspace = null;
   });
 
+  test.each([
+    ["src/notes.md#L42-L58", { line: 42, endLine: 58 }],
+    ["src/notes.md#L42", { line: 42, endLine: 42 }],
+    ["src/notes.md:42:5", { line: 42, column: 5 }],
+  ] as const)("opens %s at the requested position in Files", async (link, position) => {
+    internalViewer.workspace = { cwd: "/tmp/scratch", panels: [{ id: "p1", command: "__files__" }] };
+    const { view, openTerminalPath } = buildInternalOpener();
+    openLink(view, link);
+    for (let i = 0; i < 4; i++) await flushPromises();
+    expect(openTerminalPath).toHaveBeenCalledWith(expect.objectContaining({ path: "src/notes.md", line: 42 }));
+    expect(internalViewer.openFileAbsPath).toHaveBeenCalledWith("/tmp/scratch/notes.md", position);
+  });
+
+  test("keeps a line range when opening a file URL containing an encoded space", async () => {
+    internalViewer.workspace = { cwd: "/tmp/scratch", panels: [{ id: "p1", command: "__files__" }] };
+    const { view, openTerminalPath } = buildInternalOpener();
+    view.term.buffer.active.getLine = () => ({ translateToString: () => "file:///tmp/scratch/a%20b.md#L3-L5" });
+    const callback = vi.fn();
+    view.term.registerLinkProvider.mock.calls[1][0].provideLinks(1, callback);
+    callback.mock.calls[0][0][0].activate();
+    for (let i = 0; i < 4; i++) await flushPromises();
+    expect(openTerminalPath).toHaveBeenCalledWith(expect.objectContaining({ path: "/tmp/scratch/a b.md", line: 3 }));
+    expect(internalViewer.openFileAbsPath).toHaveBeenCalledWith("/tmp/scratch/notes.md", { line: 3, endLine: 5 });
+  });
+
   test("hands a path the Files pane can't reach to the OS opener", async () => {
     internalViewer.workspace = { cwd: "/repo", panels: [{ id: "p1", command: "__files__" }] };
     // The Files pane is rooted at /repo, so /tmp/scratch/notes.md is out of reach.

@@ -9,13 +9,16 @@ import * as monaco from "monaco-editor";
 import { onAppThemeChange } from "../../app/app-theme.js";
 import { monacoThemeName } from "../../app/monaco-theme.js";
 
+type EditorPosition = { line: number; column?: number; endLine?: number };
+
 interface Props {
   modelValue?: string;
   language?: string;
   readOnly?: boolean;
   columnSelection?: boolean;
   autoFocus?: boolean;
-  revealPosition?: { line: number; column?: number } | null;
+  revealPosition?: EditorPosition | null;
+  copyLineLink?: (firstLine: number, lastLine: number) => Promise<void>;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -103,18 +106,42 @@ onMounted(() => {
   editor.onDidChangeModelContent(() => {
     emit("update:modelValue", editor!.getValue());
   });
+  if (props.copyLineLink) {
+    editor.addAction({
+      id: "strideterm.copyLineLink",
+      label: "Copy relative path with line numbers",
+      contextMenuGroupId: "9_cutcopypaste",
+      contextMenuOrder: 2.5,
+      run: (source) => {
+        const selection = source.getSelection();
+        if (!selection) return;
+        const { startLineNumber, endLineNumber, endColumn } = selection;
+        // A whole-line selection ends at column one of the following line.
+        const last = endColumn === 1 && endLineNumber > startLineNumber ? endLineNumber - 1 : endLineNumber;
+        return props.copyLineLink?.(startLineNumber, last);
+      },
+    });
+  }
+
   // Ctrl+S to save
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
     emit("save");
   });
 });
 
-function applyEditorPosition(position: { line: number; column?: number }) {
+function applyEditorPosition(position: EditorPosition) {
   if (!editor) return;
   const line = Math.max(1, Math.min(editor.getModel()?.getLineCount() || 1, Math.floor(position.line)));
   const column = Math.max(1, Math.floor(position.column || 1));
   editor.revealPositionInCenter({ lineNumber: line, column });
-  editor.setPosition({ lineNumber: line, column });
+  const model = editor.getModel();
+  if (model && position.endLine !== undefined) {
+    const last = Math.max(line, Math.min(model.getLineCount(), Math.floor(position.endLine)));
+    // Keep the active end at the first line so long ranges open at their start.
+    editor.setSelection(new monaco.Selection(last, model.getLineMaxColumn(last), line, 1));
+  } else {
+    editor.setPosition({ lineNumber: line, column });
+  }
   editor.focus();
   emit("revealed");
 }

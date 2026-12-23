@@ -239,6 +239,12 @@ const isMarkdown = computed(() => isMarkdownFile(entry.value?.name || ""));
 const markdownPreview = ref(true);
 const markdownEditPreview = ref(false);
 watch(
+  () => store.editorRevealPosition,
+  (position) => {
+    if (position) markdownEditPreview.value = false;
+  },
+);
+watch(
   () => entry.value?.relativePath,
   () => {
     markdownPreview.value = true;

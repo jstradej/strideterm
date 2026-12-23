@@ -18,6 +18,7 @@
  * Optional location suffix appended after any of those:
  *   :line[:col]        e.g. /src/a.ts:42:5
  *   (line[,col])       e.g. ./foo.ts(42,5)
+ *   #Lstart[-Lend]     e.g. src/foo.ts#L42-L58
  *
  * Whitespace and the small set of chars that are illegal in Windows paths
  * (`<`, `>`, `|`, `*`, `?`, quotes, NUL) terminate a path body, plus the
@@ -34,6 +35,9 @@ export interface DetectedPath {
   line?: number;
   /** Optional 1-based column number from a `:line:col` or `(line,col)` suffix. */
   column?: number;
+  /** GitHub-style references select complete lines, inclusive. */
+  endLine?: number;
+  lineAnchor?: boolean;
   /** Offset of the first character of the match within the input string. */
   start: number;
   /** Total length of the match including any trailing line/column suffix. */
@@ -45,8 +49,11 @@ export interface DetectedPath {
 // parsed as a structured tail rather than absorbed into the body).
 const PATH_BODY = String.raw`[^\s<>|*?"' :()]+`;
 
-// Optional trailing location, captured: either `:line[:col]` or `(line[,col])`.
-const SUFFIX = String.raw`(?::(\d+)(?::(\d+))?|\((\d+)(?:,\s*(\d+))?\))?`;
+// Anchored paths can contain a literal '#'. Parse their fragment only after
+// trimming sentence punctuation. A relative filename requires a suffix.
+const LOCATION = String.raw`(?::(\d+)(?::(\d+))?|\((\d+)(?:,\s*(\d+))?\))`;
+const LINE_FRAGMENT = String.raw`#L(\d+)(?:-L(\d+))?`;
+const FRAGMENT_AT_END = new RegExp(LINE_FRAGMENT + "$");
 
 const ANCHORS = [
   // Windows absolute: C:\foo or C:/foo (drive letter required).
@@ -66,7 +73,7 @@ const ANCHORS = [
 // root). The same look-behind is applied to all anchors for consistency
 // — the cost is negligible and protects against weird cases like
 // `setVarC:\path` where someone concatenates a variable name and a path.
-const ANCHORED_PATH_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:${ANCHORS.join("|")})${PATH_BODY}${SUFFIX}`, "g");
+const ANCHORED_PATH_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:${ANCHORS.join("|")})${PATH_BODY}${LOCATION}?`, "g");
 
 // Compiler-style reference: filename with extension followed by a line:col
 // or (line,col) suffix. Allows path separators inside the name so that
@@ -77,7 +84,7 @@ const COMPILER_REF_RE = new RegExp(
   String.raw`(?<![\w/\\.\-])` + // boundary on the left
     String.raw`(?:[^\s<>|*?"' :()/\\]+[\\/])*` + // optional dir segments
     String.raw`[^\s<>|*?"' :()/\\]+\.[A-Za-z][A-Za-z0-9]{0,9}` + // name.ext
-    String.raw`(?::(\d+)(?::(\d+))?|\((\d+)(?:,\s*(\d+))?\))`, // required suffix
+    String.raw`(?:${LOCATION}|${LINE_FRAGMENT}(?=$|[\s,;:!?'")\]}>]|\.(?=\s|$)))`,
   "g",
 );
 
@@ -192,14 +199,14 @@ function trimTrailingPunctuation(path: string): { path: string; delta: number } 
   return { path: trimmed, delta: path.length - trimmed.length };
 }
 
-interface RawAnchoredMatch {
+interface RawPathMatch {
   full: string; // entire matched text including any suffix
   bodyEnd: number; // index in `full` where the path body ends (== suffix start)
   line?: number;
   column?: number;
 }
 
-function parseAnchoredMatch(match: RegExpExecArray): RawAnchoredMatch {
+function parsePathMatch(match: RegExpExecArray): RawPathMatch {
   const full = match[0];
   const colonLine = match[1];
   const colonCol = match[2];
@@ -232,6 +239,32 @@ function parseAnchoredMatch(match: RegExpExecArray): RawAnchoredMatch {
   return { full, bodyEnd: full.length };
 }
 
+/** A URL fragment or the tail of a plain path. Reject zero, overflow and reversed ranges. */
+export function parseLineFragment(fragment: string) {
+  const match = FRAGMENT_AT_END.exec(fragment);
+  if (!match || match.index !== 0) return null;
+  const line = Number(match[1]);
+  const endLine = match[2] ? Number(match[2]) : line;
+  return Number.isSafeInteger(line) && Number.isSafeInteger(endLine) && line > 0 && endLine >= line
+    ? { line, endLine }
+    : null;
+}
+
+function withLocation(
+  path: string,
+  match: Pick<RawPathMatch, "line" | "column">,
+  start: number,
+  length: number,
+): DetectedPath | null {
+  const { line, column } = match;
+  const fragment = line === undefined ? FRAGMENT_AT_END.exec(path) : null;
+  if (!fragment) return { path, line, column, start, length };
+  const range = parseLineFragment(fragment[0]);
+  const file = path.slice(0, fragment.index);
+  if (!range || !file || /[\\/]$/.test(file) || isAmbiguousSingleSegmentUnixAbsolute(file)) return null;
+  return { path: file, ...range, lineAnchor: true, start, length };
+}
+
 /**
  * Scan a single line of text and return every path-like span we'd want to
  * surface as a clickable link. Matches come back left-to-right and never
@@ -248,14 +281,27 @@ export function detectPaths(input: string): DetectedPath[] {
     return claimedRanges.some(([s, e]) => start < e && end > s);
   }
 
+  // Files quotes paths with spaces and agents often use backticks. Claim them first to
+  // prevent a suffix of the filename from becoming a second link.
+  const quoted = /"([^"\r\n]+)"|`([^`\r\n]+)`/g;
+  for (const match of input.matchAll(quoted)) {
+    const path = match[1] ?? match[2];
+    if (!FRAGMENT_AT_END.test(path) || /^[a-z][a-z\d+.-]*:\/\//i.test(path)) continue;
+    const start = match.index + 1;
+    const detected = withLocation(path, {}, start, path.length);
+    if (!detected) continue;
+    matches.push(detected);
+    claimedRanges.push([start, start + path.length]);
+  }
+
   // Pass 1: anchored paths (start with /, \\, ~/, ./, ../, or drive letter).
   ANCHORED_PATH_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = ANCHORED_PATH_RE.exec(input)) !== null) {
     const matchStart = match.index;
-    const parsed = parseAnchoredMatch(match);
+    const parsed = parsePathMatch(match);
 
-    if (isLikelyUrlScheme(input, matchStart)) continue;
+    if (isLikelyUrlScheme(input, matchStart) || overlapsClaim(matchStart, matchStart + parsed.full.length)) continue;
 
     let path = parsed.full.slice(0, parsed.bodyEnd);
     let totalLength = parsed.full.length;
@@ -274,13 +320,9 @@ export function detectPaths(input: string): DetectedPath[] {
     if (bodyIsOnlyDigitsAndSeparators(path)) continue;
     if (isAmbiguousSingleSegmentUnixAbsolute(path)) continue;
 
-    matches.push({
-      path,
-      line: parsed.line,
-      column: parsed.column,
-      start: matchStart,
-      length: totalLength,
-    });
+    const detected = withLocation(path, parsed, matchStart, totalLength);
+    if (!detected) continue;
+    matches.push(detected);
     claimedRanges.push([matchStart, matchStart + totalLength]);
   }
 
@@ -293,32 +335,12 @@ export function detectPaths(input: string): DetectedPath[] {
     const matchEnd = matchStart + matchedText.length;
     if (overlapsClaim(matchStart, matchEnd)) continue;
 
-    const colonLine = match[1];
-    const colonCol = match[2];
-    const parensLine = match[3];
-    const parensCol = match[4];
-
-    let path = matchedText;
-    let line: number | undefined;
-    let column: number | undefined;
-
-    if (colonLine !== undefined) {
-      const suffix = colonCol !== undefined ? `:${colonLine}:${colonCol}` : `:${colonLine}`;
-      path = matchedText.slice(0, -suffix.length);
-      line = parseInt(colonLine, 10);
-      column = colonCol !== undefined ? parseInt(colonCol, 10) : undefined;
-    } else if (parensLine !== undefined) {
-      // eslint-disable-next-line security/detect-unsafe-regex -- bounded; both \d+ separated by literal `,` cannot backtrack catastrophically
-      const tailMatch = matchedText.match(/\((\d+)(?:,\s*(\d+))?\)$/);
-      const suffix = tailMatch ? tailMatch[0] : "";
-      path = matchedText.slice(0, -suffix.length);
-      line = parseInt(parensLine, 10);
-      column = parensCol !== undefined ? parseInt(parensCol, 10) : undefined;
-    }
-
+    const parsed = parsePathMatch(match);
+    const path = matchedText.slice(0, parsed.bodyEnd);
     if (!path || /^[\d.\\/]+$/.test(path)) continue;
-
-    matches.push({ path, line, column, start: matchStart, length: matchedText.length });
+    const detected = withLocation(path, parsed, matchStart, matchedText.length);
+    if (!detected) continue;
+    matches.push(detected);
     claimedRanges.push([matchStart, matchEnd]);
   }
 

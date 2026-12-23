@@ -244,6 +244,70 @@ describe("detectPaths", () => {
   });
 
   describe("Line and column suffixes", () => {
+    test.each(["foo.ts", "src/lib/foo.ts", "./Makefile", "C:\\work\\foo.ts", "~/file.md", "/src/foo.ts"])(
+      "recognizes complete ranges on %s including the second L",
+      (path) => {
+        const link = path + "#L42-L58";
+        expect(detectPaths("at " + link + ", here")).toEqual([
+          { path, line: 42, endLine: 58, lineAnchor: true, start: 3, length: link.length },
+        ]);
+      },
+    );
+    test.each([
+      "src/app.ts#L0",
+      "src/app.ts#L7-L3",
+      "src/app.ts#L42-",
+      "src/app.ts#L42-L",
+      "src/app.ts#L3-L4suffix",
+      "https://example.com/src/app.ts#L42-L58",
+    ])("rejects malformed or web references %s", (value) => {
+      expect(detectPaths(value)).toEqual([]);
+    });
+    test("treats a quoted path with spaces as a single reference", () => {
+      expect(detectPaths('see "my app/src/index.ts#L3-L4" here')).toEqual([
+        { path: "my app/src/index.ts", line: 3, endLine: 4, lineAnchor: true, start: 5, length: 25 },
+      ]);
+    });
+
+    test("agent output can wrap a range in backticks", () => {
+      expect(detectPaths("see `src/foo.ts#L3-L4`")).toEqual([
+        { path: "src/foo.ts", line: 3, endLine: 4, lineAnchor: true, start: 5, length: 16 },
+      ]);
+    });
+
+    test("retains literal hashes in filenames", () => {
+      expect(detectPaths("./a#foo.ts#L2")[0]).toMatchObject({ path: "./a#foo.ts", line: 2 });
+      expect(detectPaths("/src/a#L4.txt")[0].path).toBe("/src/a#L4.txt");
+    });
+
+    test("captures a GitHub-style line anchor", () => {
+      const r = detectPaths("at src/app.ts#L42");
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({ path: "src/app.ts", line: 42, lineAnchor: true });
+    });
+
+    test("captures a GitHub-style line range", () => {
+      const r = detectPaths("at /src/app.ts#L42-L58");
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({
+        path: "/src/app.ts",
+        line: 42,
+        endLine: 58,
+        lineAnchor: true,
+      });
+    });
+
+    test("captures a GitHub-style anchor on a Windows path", () => {
+      const r = detectPaths("at C:/proj/src/app.ts#L7");
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({ path: "C:/proj/src/app.ts", line: 7, lineAnchor: true });
+    });
+
+    test("does not treat malformed or unrelated hashes as line anchors", () => {
+      expect(detectPaths("src/app.ts#Lnope")).toHaveLength(0);
+      expect(detectPaths("src/app.ts#feature")).toHaveLength(0);
+    });
+
     test("captures :line on Unix path", () => {
       const r = detectPaths("error at /src/foo.ts:42 something");
       expect(r).toHaveLength(1);

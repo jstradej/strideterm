@@ -32,6 +32,7 @@ test("Files content search groups matches and reveals a line in the real editor"
       route.fulfill({ json: { isRepo: false, entries: {}, directories: {} } }),
     );
     await openApp(page, mock);
+    await expect(page.locator(".workspace-pane__body--files")).toBeVisible();
     const button = page.getByRole("button", { name: "Search contents", exact: true });
     await expect(button).toHaveCount(0);
     await page.evaluate(() => {
@@ -71,6 +72,38 @@ test("Files content search groups matches and reveals a line in the real editor"
     await expect(page.locator(".file-editor .view-lines")).toHaveCount(0);
     await tabs.getByRole("button", { name: "Reopen closed" }).click();
     await expect(page.locator(".file-editor .view-lines")).toContainText("needle on line 108");
+    // Exercise the same absolute-path entry point the desktop terminal link calls.
+    await page.evaluate(async () => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (value: string) => {
+            document.body.dataset.copied = value;
+          },
+        },
+      });
+      type Files = {
+        rootPath: string;
+        openFileAbsPath: (path: string, position: { line: number; endLine: number }) => Promise<boolean>;
+      };
+      const app = document.querySelector("#app") as unknown as {
+        __vue_app__: { config: { globalProperties: { $pinia: { _s: Map<string, Files> } } } };
+      };
+      const fm = app.__vue_app__.config.globalProperties.$pinia._s.get("fileManager")!;
+      await fm.openFileAbsPath(fm.rootPath + "/sample.ts", { line: 42, endLine: 58 });
+    });
+    const editor = page.locator(".file-editor .monaco-editor");
+    await expect(editor.locator(".view-lines")).toContainText("line 42");
+    await expect(editor.locator(".selected-text").first()).toBeVisible();
+    await page.keyboard.press("F1");
+    await page.keyboard.type("Copy relative path with line numbers");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("body")).toHaveAttribute("data-copied", "sample.ts#L42-L58");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("F1");
+    await page.keyboard.type("Copy relative path with line numbers");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("body")).toHaveAttribute("data-copied", "sample.ts#L42");
     assertNoErrors(page);
   } finally {
     await page.close();

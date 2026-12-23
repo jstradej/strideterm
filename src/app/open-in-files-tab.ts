@@ -8,6 +8,8 @@ interface FilesTabWorkspace {
 export interface OpenFilePosition {
   line?: number;
   column?: number;
+  /** Inclusive final line. When present, highlight whole lines. */
+  endLine?: number;
 }
 
 /**

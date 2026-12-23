@@ -721,6 +721,40 @@ describe("file-manager store", () => {
     expect(store.editDirty).toBe(true);
   });
 
+  it("follows a renamed folder in reopen history and drops deleted files", async () => {
+    const { api } = makeFakeApi({ fileRename: async () => ({ entry: {} }), fileDelete: async () => ({ ok: true }) });
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/repo");
+    const file = { name: "a.ts", relativePath: "src/a.ts", kind: "file" as const };
+    await store.selectEntry(file);
+    store.setActiveEditorCursor({ line: 4, column: 2 });
+    await store.closeTab(file.relativePath);
+    await store.renameEntry({ name: "src", relativePath: "src", kind: "directory" }, "lib");
+    expect(await store.reopenLastClosedTab()).toBe(true);
+    expect(store.activeTabPath).toBe("lib/a.ts");
+    expect(store.editorRevealPosition).toEqual({ line: 4, column: 2 });
+    await store.closeTab("lib/a.ts");
+    await store.deleteEntry({ name: "lib", relativePath: "lib", kind: "directory" });
+    expect(store.canReopenClosedTab).toBe(false);
+  });
+
+  it("links select a range without overwriting an unsaved draft", async () => {
+    const file = { name: "a.ts", relativePath: "a.ts", kind: "file" as const };
+    const { api } = makeFakeApi({ fileList: async () => ({ entries: [file], path: "" }) });
+    const store = useFileManagerStore();
+    store.setApi(api);
+    await store.init("/repo");
+    store.layoutMode = "editor";
+    await store.selectEntry(file);
+    store.editContent = "unsaved draft";
+    store.editDirty = true;
+    expect(await store.openFileAbsPath("/repo/a.ts", { line: 2, endLine: 5 })).toBe(true);
+    expect(store.editorRevealPosition).toEqual({ line: 2, endLine: 5 });
+    expect(store.editContent).toBe("unsaved draft");
+    expect(store.editDirty).toBe(true);
+  });
+
   it("remaps or removes editor tabs when their files are renamed, moved or deleted", async () => {
     const file = { name: "a.ts", relativePath: "src/a.ts", kind: "file" as const, extension: ".ts" };
     const { api } = makeFakeApi({
