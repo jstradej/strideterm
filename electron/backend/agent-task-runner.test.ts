@@ -2714,8 +2714,16 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       const bulk = writes.find((w: any) => typeof w.data === "string" && w.data.length > 5);
       expect(bulk).toBeUndefined();
 
-      // Let the shower complete before teardown so no async touches a removed dir.
-      await waitFor(() => ws.task.lastShowerRound === ws.task.currentRound, { timeoutMs: 20000 });
+      // lastShowerRound advances before the request file is removed and the
+      // completion event is appended. Teardown must wait for that final write.
+      await waitFor(
+        async () => {
+          if (ws.task.lastShowerRound !== ws.task.currentRound || ws.task.state !== "running") return false;
+          const events = await readTaskLogEvents(tmp, ws.task.taskId);
+          return events.some((entry) => entry.event === "shower-completed" && entry.round === ws.task.currentRound);
+        },
+        { timeoutMs: 20000 },
+      );
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });
     }
