@@ -4161,9 +4161,6 @@ export class AgentTaskRunner {
     };
 
     const evalStart = Date.now();
-    const verificationHead = await captureGitHead(workspace.cwd, execCommand);
-    if (!refresh(new Set(["evaluating"]))) return;
-    task.verificationHead = verificationHead || undefined;
     const initial = this.#getCurrentStandardTask(
       workspaceId,
       taskId,
@@ -4189,8 +4186,12 @@ export class AgentTaskRunner {
     round.judgeReason = "";
 
     // Built-in checks: WORK_LOCK + TODO.md sections (always run, cheap)
-    const builtInChecks = await runBuiltInChecks(workspace.cwd, task.taskId, { execCommand, log });
+    const [builtInChecks, verificationHead] = await Promise.all([
+      runBuiltInChecks(workspace.cwd, task.taskId, { execCommand, log }),
+      captureGitHead(workspace.cwd,execCommand),
+    ]);
     if (!refresh(new Set(["evaluating"]))) return;
+    task.verificationHead = verificationHead || undefined;
     round.action = "evaluating";
     round.checks = [];
     round.judgeVerdict = null;
@@ -5395,9 +5396,6 @@ export class AgentTaskRunner {
     const allowedStartStates = phase === "recovery" ? new Set(["running", "evaluating"]) : new Set(["evaluating"]);
     if (!allowedStartStates.has(initialState)) return;
     const round = task.currentRound || 1;
-    const verificationHead = await captureGitHead(current.cwd, execCommand);
-    if (!refresh(new Set([initialState])) || task.companionEvaluationAttempt !== evaluationAttempt) return;
-    task.verificationHead = verificationHead || undefined;
     // New evaluation identity. Bumped before the prompt is built so the number
     // the Companion is told to echo is the one every later read expects, and
     // the previous attempt's handled marker no longer matches.
@@ -5410,12 +5408,14 @@ export class AgentTaskRunner {
     // description is always empty, and manual brief edits / appended user
     // clarifications only ever land on disk. A cached copy would quote an
     // empty brief to the evaluator.
-    const [gitContext, captured, taskMd] = await Promise.all([
+    const [verificationHead, gitContext, captured, taskMd] = await Promise.all([
+      captureGitHead(current.cwd,execCommand),
       getGitContext(current.cwd, { execCommand, log }),
       readCaptureFiles(current.cwd, task.taskId),
       readTaskMd(current.cwd, task.taskId),
     ]);
     if (!refreshEvaluation()) return;
+    task.verificationHead = verificationHead || undefined;
     const previousFindingIds = this.#collectPreviousCompanionFindingIds(task);
 
     const prompt = await buildCompanionPrompt({
