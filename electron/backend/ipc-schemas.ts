@@ -1642,6 +1642,19 @@ export const gitWorktreePlanSchema = z.strictObject({
   rootPath: z.string().optional(),
   targetBranch: worktreeBranch.optional(),
 });
+export const gitWorktreeCleanupPlanSchema = gitWorktreePlanSchema.extend({ targetBranch: worktreeBranch });
+export const gitWorktreeCleanupSchema = z.strictObject({
+  workspaceId: nonEmptyString,
+  token: z.string().uuid(),
+  branches: z
+    .array(worktreeBranch)
+    .min(1)
+    .max(100)
+    .refine((a) => new Set(a).size === a.length),
+  deleteBranches: z.boolean(),
+});
+export type GitWorktreeCleanupPlanPayload = z.infer<typeof gitWorktreeCleanupPlanSchema>;
+export type GitWorktreeCleanupPayload = z.infer<typeof gitWorktreeCleanupSchema>;
 export const gitWorktreeIntegrateSchema = gitWorktreePlanSchema.extend({
   targetBranch: worktreeBranch,
   targetHead: worktreeHead,

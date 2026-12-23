@@ -168,6 +168,8 @@ import {
   fileCommitFilesSchema,
   fileCommitDiffSchema,
   gitPayloadSchema,
+  gitWorktreeCleanupPlanSchema,
+  gitWorktreeCleanupSchema,
   gitWorktreePlanSchema,
   gitWorktreeIntegrateSchema,
   gitTaskResultSchema,
@@ -3716,6 +3718,22 @@ export function registerIpc(
       runtime.gitDiffPreview(validateIpc(gitDiffPreviewSchema, payload, "git:diff-preview")),
     ),
   );
+  handle("git:worktree-cleanup-plan", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("Worktree cleanup requires an owning window.");
+    const p = validateIpc(gitWorktreeCleanupPlanSchema, payload, "git:worktree-cleanup-plan");
+    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-cleanup-plan" }, () =>
+      runtime.gitWorktreeCleanupPlan(p, windowId),
+    );
+  });
+  handle("git:worktree-cleanup", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("Worktree cleanup requires an owning window.");
+    const p = validateIpc(gitWorktreeCleanupSchema, payload, "git:worktree-cleanup");
+    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-cleanup" }, () =>
+      runtime.gitWorktreeCleanup(p, windowId),
+    );
+  });
   handle("git:worktree-plan", async (_event, payload) => {
     const p = validateIpc(gitWorktreePlanSchema, payload, "git:worktree-plan");
     return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-plan" }, () =>

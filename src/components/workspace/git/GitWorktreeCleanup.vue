@@ -13,6 +13,7 @@
         Target: <strong>{{ plan.targetBranch }}</strong> · estimated reclaimable space: {{ formatBytes(totalBytes) }}
         <template v-if="unknownEligibleSizes"> · {{ unknownEligibleSizes }} eligible size(s) unknown</template>
       </p>
+      <p v-if="selected.length === 100">Up to 100 worktrees can be removed at once.</p>
       <ul>
         <li v-for="row in plan.rows" :key="row.path">
           <label v-if="!row.blocked">
@@ -102,11 +103,10 @@ const confirming = ref(false);
 const error = ref("");
 const results = ref<WorktreeCleanupResult["results"]>([]);
 let generation = 0;
-const selectedBytes = computed(() =>
-  (plan.value?.rows || [])
-    .filter((row) => selected.value.includes(row.branch))
-    .reduce((sum, row) => sum + (row.bytes || 0), 0),
-);
+const selectedBytes = computed(() => {
+  const rows = plan.value?.rows.filter((row) => selected.value.includes(row.branch)) || [];
+  return rows.some((row) => row.bytes === null) ? null : rows.reduce((sum, row) => sum + (row.bytes || 0), 0);
+});
 const totalBytes = computed(() =>
   (plan.value?.rows || []).filter((row) => !row.blocked).reduce((sum, row) => sum + (row.bytes || 0), 0),
 );
@@ -130,6 +130,8 @@ watch(
 async function loadPlan() {
   if (!available.value) return;
   const request = ++generation;
+  plan.value = null;
+  deleteBranches.value = false;
   loading.value = true;
   error.value = "";
   confirming.value = false;
@@ -145,7 +147,10 @@ async function loadPlan() {
     });
     if (request !== generation) return;
     plan.value = result;
-    selected.value = result.rows.filter((row) => !row.blocked).map((row) => row.branch);
+    selected.value = result.rows
+      .filter((row) => !row.blocked)
+      .slice(0, 100)
+      .map((row) => row.branch);
   } catch (cause) {
     if (request === generation) {
       error.value = cause instanceof Error ? cause.message : String(cause);
@@ -166,7 +171,7 @@ async function cleanup() {
     const result = await api.gitWorktreeCleanup({
       workspaceId: props.workspaceId,
       token: plan.value.token,
-      branches: [...selected.value].slice(0, 100),
+      branches: [...selected.value],
       deleteBranches: deleteBranches.value,
     });
     if (request !== generation) return;

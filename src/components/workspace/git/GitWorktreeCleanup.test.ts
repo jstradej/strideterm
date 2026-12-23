@@ -97,7 +97,7 @@ describe("GitWorktreeCleanup", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("offline");
     expect(report).toHaveBeenCalledOnce();
-    await wrapper.setProps({ targetBranch: "release" });
+    await wrapper.setProps({ targetBranch: "release" } as never);
     expect(wrapper.text()).not.toContain("offline");
     wrapper.unmount();
   });

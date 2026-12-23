@@ -530,6 +530,8 @@ contextBridge.exposeInMainWorld("strideterm", {
   gitContinueOperation: (payload) => ipcRenderer.invoke("git:continue", payload),
   gitAbortOperation: (payload) => ipcRenderer.invoke("git:abort", payload),
   gitDiffPreview: (payload) => ipcRenderer.invoke("git:diff-preview", payload),
+  gitWorktreeCleanupPlan: (payload) => ipcRenderer.invoke("git:worktree-cleanup-plan", payload),
+  gitWorktreeCleanup: (payload) => ipcRenderer.invoke("git:worktree-cleanup", payload),
   gitWorktreePlan: (payload) => ipcRenderer.invoke("git:worktree-plan", payload),
   gitWorktreeIntegrate: (payload) => ipcRenderer.invoke("git:worktree-integrate", payload),
   gitTaskResult: (payload) => ipcRenderer.invoke("git:task-result", payload),

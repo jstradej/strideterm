@@ -12925,6 +12925,63 @@ describe("runtime integration", () => {
     expect(matching[0].id).toBe(createdPayload.appState.workspaces.find((workspace) => workspace.cwd === treePath)?.id);
   });
 
+  test("worktree cleanup checks the owning window, authorized root and live terminals at execution", async () => {
+    const parent = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "stride-cleanup-runtime-")));
+    tempPaths.push(parent);
+    const child = path.join(parent, ".strideterm", "tree", "one");
+    const { execFileSync } = await import("node:child_process");
+    const run = (...args: string[]) => execFileSync("git", args, { cwd: parent, stdio: "pipe" });
+    run("init", "-b", "main");
+    run(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=t@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "first",
+    );
+    run("worktree", "add", "-b", "one", child);
+    const { GitManager } = await import("./git-manager.js");
+    const fixture = await createFixture({
+      dependencies: { GitManager },
+      initialState: {
+        activeWorkspaceId: "parent",
+        windowSlots: [{ id: "win-main", profileId: "default", activeWorkspaceId: "parent" }],
+        workspaces: [
+          {
+            id: "parent",
+            name: "Parent",
+            kind: "terminal",
+            cwd: parent,
+            panels: [{ id: "shell", title: "Shell", shell: true, startup: "manual" }],
+          },
+        ],
+      },
+    });
+    fixtures.push(fixture);
+    const api = fixture.runtime;
+    await api.syncWorktrees();
+    const input = { workspaceId: "parent", targetBranch: "main" };
+    await expect(api.gitWorktreeCleanupPlan(input, "unknown")).rejects.toThrow("window");
+    await expect(api.gitWorktreeCleanupPlan({ ...input, rootPath: child }, "win-main")).rejects.toThrow(
+      "Invalid Git root",
+    );
+    const plan = await api.gitWorktreeCleanupPlan(input, "win-main");
+    expect(plan.rows[0].blocked).toBe("");
+    const ws = api.getPayload().appState.workspaces!.find((item) => item.cwd === child)!;
+    await api.activateSessionInWindow(ws.id + ":" + ws.panels[0].id, "win-main");
+    const result = await api.gitWorktreeCleanup(
+      { workspaceId: "parent", token: plan.token, branches: ["one"], deleteBranches: false },
+      "win-main",
+    );
+    expect(result.results[0]).toMatchObject({ removed: false, error: "Running terminal" });
+    expect((await fs.stat(child)).isDirectory()).toBe(true);
+  });
+
   test("saveWorkspace triggers syncTreeDirWatchers — git poll detects new tree entries after save (#41)", async () => {
     // syncTreeDirWatchers is called after saveWorkspace (runtime.ts:4834).
     // This test verifies that after saving a new parent workspace, the gitPoll

@@ -378,6 +378,8 @@ import {
 import { createGitLabInternalMcpApi } from "./internal-mcp/gitlab-mcp-api.js";
 import { normalizeJiraAgentAttachmentLimits } from "../shared/jira-agent-attachments.js";
 import type { CredentialStore } from "./shared/credential-store.js";
+import { createWorktreeCleanup } from "./worktree-cleanup.js";
+import { canonicalLockKey } from "./review-git/locks.js";
 import { createGitHandlers } from "./runtime-git-handlers.js";
 import { createDockerHandlers } from "./runtime-docker-handlers.js";
 import { createGridHandlers } from "./runtime-grid-handlers.js";
@@ -8845,7 +8847,7 @@ export async function createRuntime({
     return { payload: getPayload(), result };
   }
 
-  const pendingWorktreeDeletions = new Set(); // paths being deleted — skip in syncWorktrees
+  const pendingWorktreeDeletions = new Set<string>(); // paths being deleted — skip in syncWorktrees
   /** The generic long-operation mechanism: accepted → answered at once → one result event. */
   const operations = createOperationRegistry({
     dir: path.join(userDataPath, "operations"),
@@ -9957,6 +9959,62 @@ export async function createRuntime({
   }
 
   // --- Extracted handler groups ---
+  const worktreeCleanup = createWorktreeCleanup({
+    git,
+    pending: pendingWorktreeDeletions,
+    resolve(workspaceId, windowId, rootPath) {
+      if (!getWindowProfileId(windowId)) throw new Error("Missing workspace window.");
+      const workspace = resolveGitWorkspace(workspaceId, undefined, windowId);
+      const root = resolveGitRootPath(workspace, rootPath || "");
+      if (root === null) throw new Error("Invalid Git root.");
+      return { root: root || workspace.cwd, profileId: workspace.profileId || "default" };
+    },
+    blocked(cwd, profileId) {
+      if (pendingWorktreeDeletions.has(path.resolve(cwd))) return "Cleanup in progress";
+      const state = getState();
+      const key = canonicalLockKey(cwd);
+      const inside = (dir?: string) =>
+        !!dir && (canonicalLockKey(dir) === key || canonicalLockKey(dir).startsWith(key + "/"));
+      for (const ws of state.workspaces) {
+        if (
+          ws.panels.some(
+            (panel) => sessions.hasSession(ws.id + ":" + panel.id) && (inside(panel.cwd) || inside(ws.cwd)),
+          )
+        )
+          return "Running terminal";
+        if (!inside(ws.cwd) && !ws.gitRoots?.some(inside)) continue;
+        if (
+          (ws.profileId || "default") !== profileId ||
+          !ws.notes?.startsWith("Worktree of ") ||
+          ws.task ||
+          ws.review ||
+          ws.kind === "automation" ||
+          canonicalLockKey(ws.cwd) !== key
+        )
+          return "Protected workspace";
+        if (
+          state.activeWorkspaceId === ws.id ||
+          state.workspaceGrid?.cellWorkspaceIds.includes(ws.id) ||
+          state.windowSlots.some(
+            (slot) => slot.activeWorkspaceId === ws.id || slot.workspaceGrid?.cellWorkspaceIds.includes(ws.id),
+          ) ||
+          [..._remoteClientRegistries].some((registry) => registry.isWorkspaceVisible(ws.id))
+        )
+          return "Active workspace";
+      }
+      return "";
+    },
+    async refresh(workspaceId) {
+      try {
+        await syncWorktrees();
+        await refreshGit(workspaceId);
+        broadcastState();
+      } catch (error) {
+        log.warn("Worktree cleanup refresh failed", { err: (error as Error).message });
+      }
+    },
+  });
+
   const gitHandlers = createGitHandlers({
     log,
     git,
@@ -13808,6 +13866,8 @@ export async function createRuntime({
       session.assertCurrent();
       return { branches: result.items.map((branch) => branch.name) };
     },
+    gitWorktreeCleanupPlan: worktreeCleanup.plan,
+    gitWorktreeCleanup: worktreeCleanup.execute,
     ...gitHandlers,
     _gitInterestGenerationCountForTest: () => gitInterestGenerations.size,
     ...sshHandlers,

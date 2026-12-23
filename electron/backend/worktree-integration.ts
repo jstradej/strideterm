@@ -5,10 +5,10 @@ import type { WorktreePlan, WorktreeRow } from "../shared/worktree-integration.j
 import type { GitWorktreeIntegratePayload } from "./ipc-schemas.js";
 
 type Runner = Pick<GitManager, "execGit">;
-type Checkout = Pick<WorktreeRow, "branch" | "head" | "path">;
+export type Checkout = Pick<WorktreeRow, "branch" | "head" | "path"> & { locked?: boolean };
 const text = async (git: Runner, cwd: string, ...args: string[]) => (await git.execGit(cwd, args)).stdout;
 
-async function checkouts(git: Runner, root: string): Promise<Checkout[]> {
+export async function checkouts(git: Runner, root: string): Promise<Checkout[]> {
   const list = await text(git, root, "worktree", "list", "--porcelain", "-z");
   const rows: Checkout[] = [];
   for (const record of list.split("\0\0")) {
@@ -23,24 +23,29 @@ async function checkouts(git: Runner, root: string): Promise<Checkout[]> {
       cwd &&
       !fields.some((f) => f.startsWith("prunable"))
     ) {
-      rows.push({ branch, head, path: cwd });
+      rows.push({
+        branch,
+        head,
+        path: cwd,
+        ...(fields.some((f) => f === "locked" || f.startsWith("locked ")) ? { locked: true } : {}),
+      });
     }
   }
   return rows;
 }
 
-function uniqueBranch(rows: Checkout[], branch: string) {
+export function uniqueBranch(rows: Checkout[], branch: string) {
   const found = rows.filter((row) => row.branch === branch);
   if (found.length !== 1) throw new Error(`Expected one checkout of ${branch}. Refresh the worktree list.`);
   return found[0];
 }
 
-async function repository(git: Runner, cwd: string) {
+export async function repository(git: Runner, cwd: string) {
   return realpath(path.resolve(cwd, (await text(git, cwd, "rev-parse", "--git-common-dir")).trimEnd()));
 }
 
 // Never take a checkout path from the renderer. Revalidate after confirmation.
-async function inspect(git: Runner, checkout: Checkout, repo: string) {
+export async function inspect(git: Runner, checkout: Checkout, repo: string) {
   const cwd = checkout.path;
   if ((await repository(git, cwd)) !== repo) throw new Error("Checkout no longer belongs to this repository.");
   const dir = (await text(git, cwd, "rev-parse", "--absolute-git-dir")).trimEnd();

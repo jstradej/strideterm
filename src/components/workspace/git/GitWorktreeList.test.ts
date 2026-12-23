@@ -196,6 +196,37 @@ describe("GitWorktreeList branch integration", () => {
     ],
   };
 
+  test("refreshes integration and retains cleanup results even when only the target remains", async () => {
+    const wrapper = mountList({ activeRootPath: "/repo" });
+    const gitWorktreePlan = vi
+      .fn()
+      .mockResolvedValueOnce(plan)
+      .mockResolvedValue({ ...plan, rows: [] });
+    const gitWorktreeCleanupPlan = vi.fn().mockResolvedValue({
+      ...plan,
+      token: "token",
+      rows: [{ ...plan.rows[0], merged: true, bytes: 1024, lastActivityMs: null }],
+    });
+    const gitWorktreeCleanup = vi
+      .fn()
+      .mockResolvedValue({ results: [{ branch: "feature-slow", removed: true, branchDeleted: false, error: "" }] });
+    vi.spyOn(useAppStore(), "getApi").mockReturnValue({
+      gitWorktreePlan,
+      gitWorktreeCleanupPlan,
+      gitWorktreeCleanup,
+    } as never);
+    await wrapper.get(".worktree-integrate__toggle").trigger("click");
+    await flushPromises();
+    await wrapper.get(".worktree-cleanup button").trigger("click");
+    await flushPromises();
+    await wrapper.findAll(".worktree-cleanup button").at(-1)!.trigger("click");
+    await wrapper.get(".worktree-cleanup .button--primary").trigger("click");
+    await flushPromises();
+    expect(gitWorktreePlan).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('[aria-label="Cleanup results"]').text()).toContain("feature-slow: removed");
+    wrapper.unmount();
+  });
+
   test("loads only after expansion and displays blocked and overlap details", async () => {
     const wrapper = mountList({ activeRootPath: "/repo" });
     const app = useAppStore();

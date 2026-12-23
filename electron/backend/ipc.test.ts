@@ -816,6 +816,40 @@ describe("agent usage profile IPC", () => {
     }
   });
 
+  test("worktree cleanup requires an owning window and validates preview and removal payloads", async () => {
+    const runtime = makeUsageRuntime();
+    runtime.gitWorktreeCleanupPlan = vi.fn(async () => ({
+      token: "token",
+      targetBranch: "main",
+      targetHead: "head",
+      rows: [],
+    }));
+    runtime.gitWorktreeCleanup = vi.fn(async () => ({ results: [] }));
+    const dispose = registerIpc(runtime, () => {}, {
+      getWindowIdByWebContentsId: (id) => (id === 123 ? "owner" : undefined),
+    });
+    try {
+      const event = { sender: { id: 123 } };
+      const preview = handleRegistry.get("git:worktree-cleanup-plan") as (e: unknown, p: unknown) => Promise<unknown>;
+      const remove = handleRegistry.get("git:worktree-cleanup") as (e: unknown, p: unknown) => Promise<unknown>;
+      const input = { workspaceId: "ws", targetBranch: "main" };
+      await expect(preview({ sender: { id: 71 } }, input)).rejects.toThrow("owning window");
+      await preview(event, input);
+      expect(runtime.gitWorktreeCleanupPlan).toHaveBeenCalledExactlyOnceWith(input, "owner");
+      const payload = {
+        workspaceId: "ws",
+        token: "80c38184-70cc-42e5-9d4c-42d7aeb7a149",
+        branches: ["one"],
+        deleteBranches: false,
+      };
+      await expect(remove(event, { ...payload, path: "/tmp/other" })).rejects.toThrow();
+      await remove(event, payload);
+      expect(runtime.gitWorktreeCleanup).toHaveBeenCalledExactlyOnceWith(payload, "owner");
+    } finally {
+      dispose();
+    }
+  });
+
   test("conversation history derives the profile from the owning window and rejects detached senders", async () => {
     const runtime = makeUsageRuntime();
     runtime.listAgentConversations = vi.fn(async () => []);

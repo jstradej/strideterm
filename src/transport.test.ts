@@ -3175,6 +3175,8 @@ describe("remote transport API parity — no method silently missing its remote 
     "removeUsageAccountProfile",
     // Usage checking and the local history it records are the desktop user's decisions about this machine.
     "updateAgentUsageSettings",
+    "gitWorktreeCleanupPlan",
+    "gitWorktreeCleanup",
     "listAgentConversations",
     "listUsageHistorySeries",
     "queryUsageHistory",

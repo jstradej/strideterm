@@ -42,6 +42,14 @@ export class RemoteClientRegistry {
   private readonly clients = new Map<string, RemoteClientContext>();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
+  isWorkspaceVisible(workspaceId: string): boolean {
+    for (const client of this.clients.values()) {
+      if (client.activeWorkspaceId === workspaceId || client.workspaceGrid?.cellWorkspaceIds.includes(workspaceId))
+        return true;
+    }
+    return false;
+  }
+
   private existingProfileIds(appState: AnyState): string[] {
     const profiles: AnyState[] = appState?.profiles || [];
     return profiles.map((p: AnyState) => String(p?.id || "")).filter(Boolean);

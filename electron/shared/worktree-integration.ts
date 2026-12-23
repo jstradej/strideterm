@@ -28,3 +28,21 @@ export interface TaskGitResult {
   truncated: boolean;
   error?: string;
 }
+
+export interface WorktreeCleanupPlan {
+  token: string;
+  targetBranch: string;
+  targetHead: string;
+  rows: Array<{
+    branch: string;
+    head: string;
+    path: string;
+    blocked: string;
+    bytes: number | null;
+    lastActivityMs: number | null;
+  }>;
+}
+
+export interface WorktreeCleanupResult {
+  results: Array<{ branch: string; removed: boolean; branchDeleted: boolean; error: string }>;
+}

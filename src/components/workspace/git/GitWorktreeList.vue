@@ -131,7 +131,7 @@
     <p v-else class="git-card__hint">No sibling worktrees detected.</p>
 
     <section
-      v-if="workspaceId && siblings.length > 1"
+      v-if="workspaceId && (siblings.length > 1 || integrationOpen)"
       class="worktree-integrate"
       aria-label="Integrate worktree branches"
     >
@@ -228,13 +228,6 @@
           </ul>
           <p v-if="integrationSummary" role="status">{{ integrationSummary }}</p>
           <p v-if="integrationError" class="worktree-integrate__error" role="alert">{{ integrationError }}</p>
-          <GitWorktreeCleanup
-            v-if="workspaceId && plan.targetBranch"
-            :workspace-id="workspaceId"
-            :root-path="activeRootPath"
-            :target-branch="plan.targetBranch"
-            @finished="loadPlan"
-          />
           <div
             v-if="confirming"
             class="worktree-integrate__confirm"
@@ -274,6 +267,15 @@
             Review {{ orderedSelection.length || "" }} selected
           </button>
         </template>
+        <GitWorktreeCleanup
+          v-if="workspaceId && plan?.targetBranch && !integrating && !confirming"
+          :key="plan.targetHead"
+          v-show="!planLoading && !planError"
+          :workspace-id="workspaceId"
+          :root-path="activeRootPath"
+          :target-branch="plan.targetBranch"
+          @finished="loadPlan"
+        />
       </div>
     </section>
   </div>

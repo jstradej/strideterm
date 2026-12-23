@@ -4568,6 +4568,14 @@ export class GitManager extends EventEmitter {
     }
   }
 
+  async runWorktreeCleanup(workspace: WorkspaceRef, sourcePath: string, remove: () => Promise<void>) {
+    return this.runAuditedGitMutation(workspace, sourcePath, "remove-worktree", async () => {
+      await remove();
+      this.invalidateSnapshotCache(workspace.id, workspace.cwd || "");
+      return { ok: true };
+    });
+  }
+
   async integrateBranches(workspace: WorkspaceRef, request: GitWorktreeIntegratePayload) {
     const root = request.rootPath || workspace.cwd;
     if (!root) throw new Error("Missing workspace directory.");
