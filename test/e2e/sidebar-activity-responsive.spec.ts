@@ -72,6 +72,23 @@ test.describe("Sidebar activity surfaces — responsive containment", () => {
     await expect(page.locator('[data-role="running-agents"]')).toBeVisible();
   });
 
+  test("session search and header controls stay clickable next to the resize handle", async ({ page }) => {
+    const tools = page.locator(".sidebar__tools");
+    await expect(tools.getByRole("button", { name: "Search sessions" })).toBeVisible();
+    for (const width of [248, 220, 180]) {
+      await setSidebarWidth(page, width);
+      const handle = (await page.locator(".sidebar-resize-handle").boundingBox())!;
+      for (const button of await tools.getByRole("button").all()) {
+        const box = (await button.boundingBox())!;
+        expect(box.x + box.width, "header control at " + width + "px").toBeLessThanOrEqual(handle.x);
+        await button.click({ trial: true });
+      }
+    }
+    await tools.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(tools.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    assertNoErrors(page);
+  });
+
   test("no cluster or row escapes the sidebar at 248, 220 or 200 px", async ({ page }) => {
     for (const width of SIDEBAR_WIDTHS) {
       await setSidebarWidth(page, width);

@@ -298,6 +298,9 @@ dt {
 
 .sidebar__head {
   display: flex;
+  /* Keep the actions clear of the resize handle when extra tools appear. */
+  flex-wrap: wrap;
+  padding-inline-end: 4px;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -316,7 +319,6 @@ dt {
    the buttons clickable even at the smallest sidebar width. */
 body.platform-darwin .sidebar__head {
   padding-top: 28px;
-  flex-wrap: wrap;
 }
 
 body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
@@ -339,6 +341,7 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
 
 .sidebar__tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
 }
 
@@ -2759,6 +2762,7 @@ a.workspace-card__jira-chip:hover {
 }
 
 .frame--sidebar-collapsed .sidebar__head {
+  padding-inline-end: 0;
   justify-content: center;
   flex-direction: column;
   gap: 8px;
@@ -2929,6 +2933,25 @@ a.workspace-card__jira-chip:hover {
 
 /* ── Sidebar narrow container queries ── */
 
+/* Fit the five standard actions on one line at the default sidebar width. */
+@container sidebar (max-width: 250px) {
+  .sidebar__head {
+    gap: 4px;
+  }
+
+  .brand {
+    font-size: 14px;
+  }
+
+  .sidebar__tools {
+    gap: 1px;
+  }
+
+  .sidebar__icon-btn {
+    width: 24px;
+  }
+}
+
 @container sidebar (max-width: 180px) {
   .workspace-card {
     grid-template-columns: auto minmax(0, 1fr);
@@ -2975,21 +2998,11 @@ a.workspace-card__jira-chip:hover {
     left: -3px;
   }
 
-  .sidebar__head {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-
   .brand {
     font-size: 13px;
   }
 
-  .sidebar__tools {
-    gap: 1px;
-  }
-
   .sidebar__icon-btn {
-    width: 24px;
     height: 24px;
     font-size: 12px;
   }
@@ -3051,7 +3064,6 @@ a.workspace-card__jira-chip:hover {
   }
 
   .sidebar__tools {
-    flex-wrap: wrap;
     justify-content: center;
   }
 }
