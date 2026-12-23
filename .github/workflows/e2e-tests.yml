@@ -35,7 +35,7 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps --only-shell chromium
       - name: Run E2E tests
-        run: npx playwright test --workers=3 --fully-parallel --retries=0 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npx playwright test --workers=3 --retries=0 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload HTML report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

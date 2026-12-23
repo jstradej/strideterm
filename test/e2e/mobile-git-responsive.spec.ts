@@ -19,6 +19,11 @@ const viewports = [
 type MockHandle = Awaited<ReturnType<typeof startMockServer>>;
 const viewportMetrics: Record<string, unknown>[] = [];
 
+// The keyboard test can write its metrics before any screenshots exist.
+test.beforeAll(async () => {
+  await mkdir(".private", { recursive: true });
+});
+
 async function openChanges(page: Page, mock: MockHandle, viewport: { width: number; height: number }) {
   await page.setViewportSize(viewport);
   await openApp(page, mock);
@@ -45,7 +50,6 @@ async function openChanges(page: Page, mock: MockHandle, viewport: { width: numb
 
 async function saveScreenshot(page: Page, name: string, state: string) {
   const target = path.resolve(".private", `mobile-git-implemented-${name}-${state}.png`);
-  await mkdir(path.dirname(target), { recursive: true });
   await page.screenshot({ path: target, fullPage: false });
 }
 
