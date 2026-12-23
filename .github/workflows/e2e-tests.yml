@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ci-playwright-benchmark-20261223]
+    branches: [master]
+  pull_request:
+    branches: [master]
 
 # Read-only: this workflow only runs tests, never writes to the repo.
 permissions:
@@ -15,9 +17,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
-  gitea:
+  # ci.yml already runs ESLint and Prettier on every platform.
+  # Split the full suite across three Linux browser runners. This also
+  # covers the layout specs that run separately on Windows and macOS.
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -27,7 +36,58 @@ jobs:
       - run: npm ci
       - name: Install Playwright browsers
         run: npx playwright install --with-deps --only-shell chromium
-      - name: Test live Gitea on loopback
-        run: bash .github/scripts/gitea-e2e.sh
-      - if: failure()
-        run: grep -E 'Search |Gitea|gitea|Issues|Repository' test-results/*/error-context.md | cut -c1-150 | head -40 || true
+      - name: Run E2E tests
+        run: npx playwright test --workers=3 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: playwright-report/
+          retention-days: 14
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-results-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7
+
+  # The macOS CI job runs both actions against its existing checkout and build.
+  e2e-layout-cross-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/layout-tests
+        with:
+          os: ${{ matrix.os }}
+
+  e2e-electron:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build app (renderer + electron + backend)
+        run: npm run build
+      - uses: ./.github/actions/electron-tests
+        with:
+          os: ${{ matrix.os }}
