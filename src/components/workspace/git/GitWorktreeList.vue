@@ -228,6 +228,12 @@
           </ul>
           <p v-if="integrationSummary" role="status">{{ integrationSummary }}</p>
           <p v-if="integrationError" class="worktree-integrate__error" role="alert">{{ integrationError }}</p>
+          <GitWorktreeCleanup
+            v-if="workspaceId && plan.targetBranch"
+            :workspace-id="workspaceId"
+            :root-path="activeRootPath"
+            :target-branch="plan.targetBranch"
+          />
           <div
             v-if="confirming"
             class="worktree-integrate__confirm"
@@ -274,6 +280,7 @@
 
 <script setup lang="ts">
 import CustomSelect from "../../common/CustomSelect.vue";
+import GitWorktreeCleanup from "./GitWorktreeCleanup.vue";
 import { computed, onUnmounted, ref, watch } from "vue";
 import type { WorktreePlan, WorktreeRow } from "../../../../electron/shared/worktree-integration.js";
 import { isProviderInboxKind } from "../../../../electron/shared/review-providers.js";
