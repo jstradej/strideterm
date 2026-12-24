@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    # Opt in to the full CI matrix before opening a PR.
+    branches: ["ci/verify-*", main, master]
   pull_request:
     branches: [main, master]
 
@@ -11,9 +12,17 @@ on:
 permissions:
   contents: read
 
+# Only supersede earlier revisions of the same PR. Every push keeps its own
+# checks. The two workflows share a display name, so use distinct group keys.
+concurrency:
+  group: test-build-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
   test:
     strategy:
+      # A failure on another OS must not cancel the only Mac.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22]
@@ -27,6 +36,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+        id: install
       - name: Security audit
         run: npx tsx scripts/audit-gate.mts
       - name: Check package publish age
@@ -47,5 +57,28 @@ jobs:
         # headroom on every OS.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+      # Share compiled dependencies between isolated test processes for this job only.
       - run: npm test
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
+      # Reuse the Mac for both E2E suites. Keep them independent of lint,
+      # unit test and sibling suite failures, as in the separate jobs.
       - run: npm run build
+        id: build
+        if: success() || (!cancelled() && runner.os == 'macOS' && steps.install.outcome == 'success')
+      - name: macOS layout regressions
+        if: >-
+          !cancelled() && runner.os == 'macOS' && ((github.base_ref || github.ref_name) == 'master' || startsWith(github.ref, 'refs/heads/ci/verify-')) &&
+          steps.install.outcome == 'success'
+        timeout-minutes: 15
+        uses: ./.github/actions/layout-tests
+        with:
+          os: ${{ matrix.os }}
+      - name: macOS Electron E2E
+        if: >-
+          !cancelled() && runner.os == 'macOS' && ((github.base_ref || github.ref_name) == 'master' || startsWith(github.ref, 'refs/heads/ci/verify-')) &&
+          steps.build.outcome == 'success'
+        timeout-minutes: 25
+        uses: ./.github/actions/electron-tests
+        with:
+          os: ${{ matrix.os }}

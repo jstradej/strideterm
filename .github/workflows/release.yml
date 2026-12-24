@@ -93,6 +93,8 @@ jobs:
       - name: Security audit
         run: npx tsx scripts/audit-gate.mts
       - run: npm test
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
       - run: npm run build
 
       # Drop cpu-features before electron-builder kicks @electron/rebuild.
@@ -160,8 +162,9 @@ jobs:
       APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
+  # Generate from the tag's lockfile in parallel with packaging. Publication still needs both.
   sbom:
-    needs: build
+    needs: [bootstrap-check, secret-scan]
     runs-on: ubuntu-latest
     permissions:
       contents: read

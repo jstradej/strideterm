@@ -132,6 +132,30 @@ test.describe("Workspace grid layout", () => {
     assertNoErrors(page);
   });
 
+  test("resizing to mobile mounts only the focused workspace and restores its grid slot on return", async ({
+    page,
+  }) => {
+    const desktop = { width: 1758, height: 974 };
+    await page.setViewportSize(desktop);
+    await openApp(page, mock);
+    const cells = page.locator(".workspace-grid__cell");
+    const terminal = '.terminal-host[data-session-id="ws-feature:panel-claude"]';
+    await expect(cells).toHaveCount(4);
+    await page.locator('[data-role="workspace-list"] > [data-workspace-id="ws-feature"]').click();
+    await expect(cells.nth(3)).toHaveClass(/workspace-grid__cell--focused/);
+    await expect(cells.nth(3).locator(terminal)).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(cells).toHaveCount(1);
+    await expect(cells.locator(terminal)).toBeVisible();
+
+    await page.setViewportSize(desktop);
+    await expect(cells).toHaveCount(4);
+    await expect(cells.nth(3)).toHaveClass(/workspace-grid__cell--focused/);
+    await expect(cells.nth(3).locator(terminal)).toBeVisible();
+    assertNoErrors(page);
+  });
+
   // ── Ghost rendering: workspaces in the grid stay visible in the regular
   //    sidebar tree (as dimmed ghosts) so parent/child structure isn't
   //    broken when nodes get pinned to grid slots.

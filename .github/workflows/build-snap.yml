@@ -61,6 +61,8 @@ jobs:
       - run: npm ci
         working-directory: source
       - run: npm test
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
         working-directory: source
       - run: npm run build
         working-directory: source
@@ -99,7 +101,7 @@ jobs:
             echo "- Release: \`$RELEASE_TAG\`"
             echo "- Source commit: \`$RELEASE_COMMIT\`"
             echo "- Version: \`$RELEASE_VERSION\`"
-            echo '- Package: `strideterm`, title `strIDEterm`, classic confinement'
+            echo "- Package: \`strideterm\`, title \`strIDEterm\`, classic confinement"
             echo "- Artifact: \`$snap_file\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

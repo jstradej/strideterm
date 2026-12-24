@@ -1,7 +1,7 @@
 name: Retry jobs that got no runner
 
-# GitHub sometimes never hands a queued job to a hosted runner: after about
-# 15 minutes it cancels the job with no step run and the annotation "The job
+# GitHub can cancel a job after hours in the queue without running a single
+# step. The annotation identifies the failure as "The job
 # was not acquired by Runner of type hosted even after multiple attempts".
 # In practice these are macOS arm64 jobs ("Due to capacity constraints, jobs
 # targeting macOS arm64 runners may experience longer queue times"). Nothing
@@ -13,7 +13,7 @@ name: Retry jobs that got no runner
 # and cancelled jobs, at most twice per run.
 #
 # It checks out nothing and runs no code from the triggering branch: the token
-# with `actions: write` only ever calls the GitHub API with the run's own ids.
+# uses read-only lookups and only requests a retry for the triggering run.
 
 on:
   workflow_run:
@@ -23,6 +23,7 @@ on:
 permissions:
   actions: write
   checks: read
+  pull-requests: read
 
 jobs:
   retry:
@@ -36,6 +37,10 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           # Candidates: cancelled before any step, with no runner assigned.
@@ -45,13 +50,24 @@ jobs:
           while IFS=$'\t' read -r id name; do
             [ -n "$id" ] || continue
             # A job's id is also the id of its check run, which carries GitHub's own reason.
-            if gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' | grep -q "was not acquired by Runner"; then
+            messages=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+            if grep -Fq "was not acquired by Runner" <<< "$messages"; then
               unacquired="$unacquired $name;"
             fi
           done <<< "$candidates"
           if [ -z "$unacquired" ]; then
             echo "Run $RUN_ID attempt $ATTEMPT: no job was refused a runner. Nothing to retry."
             exit 0
+          fi
+          # A queued run can outlive its PR by hours. The workflow_run
+          # pull_requests array can be empty, especially after a merge.
+          if [ "$EVENT" = pull_request ]; then
+            heads=$(gh api --method GET "repos/$REPO/pulls" -f state=open \
+              -f "head=$HEAD_OWNER:$HEAD_BRANCH" --jq '.[].head.sha')
+            if ! grep -Fxq -- "$HEAD_SHA" <<< "$heads"; then
+              echo "PR closed or updated. Skipping retry of run $RUN_ID."
+              exit 0
+            fi
           fi
           echo "::notice title=Re-running run $RUN_ID (attempt $ATTEMPT)::No runner was assigned to:$unacquired"
           gh run rerun "$RUN_ID" --repo "$REPO" --failed

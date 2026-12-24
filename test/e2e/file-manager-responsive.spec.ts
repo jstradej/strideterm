@@ -42,10 +42,6 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
     fixture: "workspace-grid",
     patchState: (payload) => {
       payload.appState.workspaceGrid = null;
-      payload.workspace.workspace.activeViewId = "files:panel-files";
-      payload.workspace.workspace.activePanelId = "panel-files";
-      payload.appState.workspaces.find((workspace: { id: string }) => workspace.id === "ws-pr").activeViewId =
-        "files:panel-files";
     },
   });
   try {
@@ -100,10 +96,16 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       );
     }
     await openApp(page, mock);
-    await page.setViewportSize({ width: 390, height: 844 });
+    // Select Files through the UI so a terminal restored at startup cannot
+    // leave the test waiting for a tree in an inactive tab.
+    await page.locator('.tab[data-view-id="files:panel-files"]').click();
     const treeFile = (name: string) => page.locator(".tree-node__label").filter({ hasText: name });
+    const explorer = page.getByRole("button", { name: "Explorer", exact: true });
+    await expect(treeFile("package.json")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(explorer).toHaveAttribute("aria-pressed", "true");
     await treeFile("package.json").click();
-    await page.getByRole("button", { name: "Explorer", exact: true }).click();
+    await explorer.click();
     await treeFile(longName).click();
     const tabs = page.locator(".file-manager__editor-tab");
     const longTab = tabs.filter({ hasText: longName });
@@ -128,7 +130,7 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       await expectContained(page.locator(".workspace-pane__body--files"));
       await expectContained(page.locator(".file-preview__header"));
       if (size.width < 680) {
-        await page.getByRole("button", { name: "Explorer", exact: true }).click();
+        await explorer.click();
         await expectContained(page.locator(".file-manager__tree"));
         await page.screenshot({ path: testInfo.outputPath(size.name + "-tree.png") });
         await treeFile(longName).click();

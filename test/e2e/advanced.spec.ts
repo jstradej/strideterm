@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { startMockServer } from "../mock-server.js";
 import { openApp, assertNoErrors } from "./helpers.js";
 
@@ -193,14 +193,6 @@ test.describe("New workspace picker", () => {
 // Task dashboard pane
 // ---------------------------------------------------------------------------
 test.describe("Task dashboard", () => {
-  // .td lives in TaskDashboardPane, a separate Vite chunk that loads on demand.
-  // On busy CI runners that chunk fetch + Vue mount can stretch past the
-  // default 30s per-test budget. Raise the ceiling so individual `expect`s with
-  // a generous timeout (see below) can actually wait the full duration without
-  // the harness killing the test first. Playwright still resolves as soon as
-  // the element appears — only a real breakage waits the full 2 minutes.
-  test.describe.configure({ timeout: 120_000 });
-
   let mock: Awaited<ReturnType<typeof startMockServer>>;
   test.beforeAll(async () => {
     mock = await startMockServer({
@@ -223,60 +215,58 @@ test.describe("Task dashboard", () => {
     assertNoErrors(page);
   });
 
-  // The five tests below are skipped at the e2e layer because Worker/Judge
-  // panes are empty xterms in tests by definition (no agent process runs in
-  // CI) and the resulting empty split layout interacts badly with Vite's
-  // lazy-chunk loading for TaskDashboardPane — the dashboard pane intermittently
-  // never mounts. Equivalent assertions now live as fast component tests in
-  // src/components/workspace/TaskDashboardPane.test.ts: description heading,
-  // Status active by default, Start/Continue/Pause/Send back/Reset state
-  // gating, the five top-level tabs, tab switching. The e2e shell still covers
-  // the integration sanity check via `renders task workspace in sidebar`
-  // above + `Task workspace split layout` further down.
-  test.skip("task dashboard pane is visible with task description", async ({ page }) => {
+  // The automatic split can leave the Worker selected on startup. Open
+  // the Dashboard through its tab and wait for its lazy-loaded body.
+  async function openDashboard(page: Page) {
     await openApp(page, mock);
-    const dashboardPane = page.locator(".workspace-pane--task-dashboard");
-    await expect(dashboardPane).toBeVisible({ timeout: 60_000 });
-    await expect(dashboardPane.getByText("Refactor the authentication module")).toBeVisible({
-      timeout: 60_000,
-    });
+    await page.locator('.tab[data-view-id="task-dashboard:panel-dashboard"]').click();
+    const dashboard = page.locator(".workspace-pane__body--task-dashboard");
+    await expect(dashboard).toBeVisible();
+    return dashboard;
+  }
+
+  test("task dashboard pane is visible with task description", async ({ page }) => {
+    const dashboard = await openDashboard(page);
+    await expect(dashboard.getByLabel("What should the Worker do?")).toHaveValue(/Refactor the authentication module/);
     assertNoErrors(page);
   });
 
-  test.skip("task dashboard shows status tab by default", async ({ page }) => {
-    await openApp(page, mock);
-    const dashboard = page.locator(".td");
-    await expect(dashboard).toBeVisible({ timeout: 60_000 });
-    await expect(dashboard.locator(".td__tab--active")).toContainText("Status");
+  test("task dashboard shows status tab by default", async ({ page }) => {
+    const dashboard = await openDashboard(page);
+    await expect(dashboard.locator(".td__tab--active")).toHaveText("Status");
     assertNoErrors(page);
   });
 
-  test.skip("task dashboard Start button is visible in idle state", async ({ page }) => {
-    await openApp(page, mock);
-    const dashboard = page.locator(".td");
-    await expect(dashboard).toBeVisible({ timeout: 60_000 });
-    await expect(dashboard.locator("button", { hasText: "Start" })).toBeVisible({ timeout: 3_000 });
+  test("task dashboard Start button is visible in idle state", async ({ page }) => {
+    const dashboard = await openDashboard(page);
+    const start = dashboard.getByRole("button", { name: "Start task", exact: true });
+    await expect(start).toBeVisible();
+    await expect(start).toBeEnabled();
     assertNoErrors(page);
   });
 
-  test.skip("switching to Assignment tab loads Monaco editor with TASK.md content", async ({ page }) => {
-    await openApp(page, mock);
-    const dashboard = page.locator(".td");
-    await expect(dashboard).toBeVisible({ timeout: 60_000 });
-    await dashboard.locator(".td__tab", { hasText: /Assignment|Files/ }).click();
-    await expect(page.locator(".monaco-editor-container, .td__editor-wrap")).toBeVisible({
-      timeout: 10_000,
-    });
+  test("switching to Assignment tab loads Monaco editor with TASK.md content", async ({ page }) => {
+    const dashboard = await openDashboard(page);
+    await dashboard.getByRole("button", { name: "Assignment", exact: true }).click();
+    // Monaco loads in a second chunk after the dashboard itself.
+    const editor = dashboard.locator(".monaco-editor .view-lines");
+    await expect(editor).toBeVisible({ timeout: 20_000 });
+    await expect(editor).toContainText("Refactor the authentication module");
     assertNoErrors(page);
   });
 
-  test.skip("file tabs show Task and Judge options", async ({ page }) => {
-    await openApp(page, mock);
-    const dashboard = page.locator(".td");
-    await expect(dashboard).toBeVisible({ timeout: 60_000 });
-    await dashboard.locator(".td__tab", { hasText: /Assignment|Files/ }).click();
-    await expect(page.locator(".td__file-tab", { hasText: /Task/ })).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator(".td__file-tab", { hasText: /Judge/ })).toBeVisible({ timeout: 5_000 });
+  test("file tabs show Task and Judge options", async ({ page }) => {
+    const dashboard = await openDashboard(page);
+    await dashboard.getByRole("button", { name: "Assignment", exact: true }).click();
+    const tabs = dashboard.locator(".td__file-tabs");
+    const file = (name: string) => tabs.getByRole("button", { name, exact: true });
+    await expect(file("Task")).toBeVisible();
+    await file("Judge").click();
+    await file("Preview").click();
+    await expect(dashboard.locator(".td__markdown-preview")).toContainText("You are the Judge agent");
+    await file("Task").click();
+    await file("Preview").click();
+    await expect(dashboard.locator(".td__markdown-preview")).toContainText("Refactor the authentication module");
     assertNoErrors(page);
   });
 });
