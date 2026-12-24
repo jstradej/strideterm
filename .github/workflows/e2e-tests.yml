@@ -32,8 +32,35 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Ubuntu mirrors can take minutes to deliver the fonts. Keep APT's
+      # normal package selection and only reuse matching archive filenames.
+      - name: Identify runner image
+        id: image
+        run: echo "name=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: fonts
+        with:
+          path: ~/playwright-fonts
+          key: fonts-v1-${{ steps.image.outputs.name }}-${{ runner.arch }}
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps --only-shell chromium
+        run: |
+          shopt -s nullglob
+          cache="$HOME/playwright-fonts"
+          fonts=("$cache"/{fonts-,xfonts-}*.deb)
+          if (( ${#fonts[@]} )); then
+            sudo cp "${fonts[@]}" /var/cache/apt/archives/
+          fi
+          npx playwright install --with-deps --only-shell chromium
+          archives=(/var/cache/apt/archives/{fonts-,xfonts-}*.deb)
+          if (( ${#archives[@]} )); then
+            mkdir -p "$cache"
+            cp "${archives[@]}" "$cache/"
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.shard == 1 && steps.fonts.outputs.cache-hit != 'true'
+        with:
+          path: ~/playwright-fonts
+          key: ${{ steps.fonts.outputs.cache-primary-key }}
       - name: Run E2E tests
         run: bash .github/scripts/playwright-shard.sh ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload HTML report
