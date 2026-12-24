@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { GitManager } from "./git-manager.js";
@@ -6,6 +7,21 @@ import type { GitWorktreeCleanupPayload, GitWorktreeCleanupPlanPayload } from ".
 import type { WorktreeCleanupPlan, WorktreeCleanupResult } from "../shared/worktree-integration.js";
 import { checkouts, inspect, repository, uniqueBranch, type Checkout } from "./worktree-integration.js";
 import { canonicalLockKey, sharedReviewGitLocks } from "./review-git/locks.js";
+
+// Git lists the long path even when a workspace was opened through an 8.3
+// alias. Expand those aliases for the live workspace check before removal.
+export function cleanupPathKey(dir: string): string {
+  if (process.platform === "win32" && /~\d/u.test(dir)) {
+    try {
+      return canonicalLockKey(realpathSync.native(dir));
+    } catch (error) {
+      // Stale workspace entries can outlive their directories. Other lookup
+      // errors must block deletion if we cannot establish the path identity.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  return canonicalLockKey(dir);
+}
 
 interface Context {
   root: string;
