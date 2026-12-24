@@ -404,16 +404,18 @@ function stableBackendAlertId(sourceAlertId: string | undefined): string | undef
   return sourceAlertId && !sourceAlertId.startsWith("legacy:") ? sourceAlertId : undefined;
 }
 
-/** True when an authoritative clear response shows a different alert still on this terminal. */
-function returnedAlertDiffers(payload: StatePayload, sessionId: string, expectedAlertId: string): boolean {
-  if (!payload.attention || (!payload.attention.byWorkspace && !payload.attention.byProject)) return true;
+type AlertClearOutcome = "cleared" | "replaced" | "unknown";
+
+function alertClearOutcome(payload: StatePayload, sessionId: string, expectedAlertId: string): AlertClearOutcome {
+  if (!payload.attention || (!payload.attention.byWorkspace && !payload.attention.byProject)) return "unknown";
   const separator = sessionId.indexOf(":");
-  if (separator <= 0 || separator === sessionId.length - 1) return false;
+  if (separator <= 0 || separator === sessionId.length - 1) return "cleared";
   const workspaceId = sessionId.slice(0, separator);
   const panelId = sessionId.slice(separator + 1);
   const bucket = payload.attention?.byWorkspace?.[workspaceId] || payload.attention?.byProject?.[workspaceId];
   const alert = bucket?.alerts?.find((candidate) => candidate.panelId === panelId);
-  return Boolean(alert && alert.alertId !== expectedAlertId);
+  if (!alert) return "cleared";
+  return alert.alertId && alert.alertId !== expectedAlertId ? "replaced" : "unknown";
 }
 
 export const useNotificationStore = defineStore("notifications", () => {
@@ -1239,7 +1241,11 @@ export const useNotificationStore = defineStore("notifications", () => {
       // Retire this exact source so clearing history and reloading can't
       // restore it. An old backend without stable ids can only be marked locally.
       const alertSessionId = session.meta?.alertSessionId || viewId;
-      if (expectedAlertId && !(await clearOnBackend(alertSessionId, { expectedAlertId }))) return;
+      // An idle prompt can replace the source on the backend while the result
+      // stays in local history. Acknowledge only the event the user saw.
+      if (expectedAlertId && (await requestAlertClear(alertSessionId, { expectedAlertId })) === "unknown") {
+        throw new Error("The server did not confirm that the result was cleared.");
+      }
       if (sessions.value.find((s) => s.id === session.id)?.events[0]?.id === eventId) {
         markNotificationReviewed(session.id, sourceAlertId);
       }
@@ -1544,8 +1550,15 @@ export const useNotificationStore = defineStore("notifications", () => {
    */
   async function clearOnBackend(
     sessionId: string,
-    { dismissed = false, expectedAlertId }: { dismissed?: boolean; expectedAlertId?: string } = {},
+    options: { dismissed?: boolean; expectedAlertId?: string } = {},
   ): Promise<boolean> {
+    return (await requestAlertClear(sessionId, options)) === "cleared";
+  }
+
+  async function requestAlertClear(
+    sessionId: string,
+    { dismissed = false, expectedAlertId }: { dismissed?: boolean; expectedAlertId?: string },
+  ): Promise<AlertClearOutcome> {
     const { useAppStore } = await import("./app.js");
     const appStore = useAppStore();
     const api = appStore.getApi();
@@ -1553,18 +1566,18 @@ export const useNotificationStore = defineStore("notifications", () => {
     // genuine no-op — nothing to clear. But a real RPC failure must propagate
     // so the caller's runWithToast can surface it; swallowing it would let the
     // UI mark the notification resolved while the backend alert stays active.
-    if (!api?.clearAlertForSession) return true;
+    if (!api?.clearAlertForSession) return "cleared";
     const next = await (
       api.clearAlertForSession as (
         id: string,
         opts: { dismissed: boolean; expectedAlertId?: string },
       ) => Promise<unknown>
     )(sessionId, { dismissed, ...(expectedAlertId ? { expectedAlertId } : {}) });
-    if (!next) return true;
+    if (!next) return "cleared";
     const payload = next as StatePayload;
-    const stale = expectedAlertId ? returnedAlertDiffers(payload, sessionId, expectedAlertId) : false;
+    const outcome = expectedAlertId ? alertClearOutcome(payload, sessionId, expectedAlertId) : "cleared";
     appStore.adoptPayload(payload);
-    return !stale;
+    return outcome;
   }
 
   function togglePanel(): void {

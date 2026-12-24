@@ -987,6 +987,25 @@
   border-color: var(--accent);
 }
 
+.notification-item__review-label {
+  display: none;
+}
+
+@media (max-width: 768px), (any-pointer: coarse) {
+  .notification-item--review-pending .quick-action--reviewed {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    aspect-ratio: auto;
+    color: var(--text);
+    border-color: rgba(var(--tint), 0.18);
+  }
+
+  .notification-item__review-label {
+    display: inline;
+  }
+}
+
 .notification-item--review-pending.notification-item--failed {
   border-left-color: var(--danger);
 }

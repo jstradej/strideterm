@@ -1198,6 +1198,43 @@ describe("resolveByEngagement — typing acknowledges a session", () => {
     expect(store.sessions[0].state).toBe("finished");
   });
 
+  it("keeps a question that arrives while an older result is being reviewed", async () => {
+    const store = useNotificationStore();
+    const app = useAppStore();
+    const clearAlertForSession = vi.fn(async () => {
+      store.add({ ...completed, kind: "question", reviewable: false, sourceAlertId: "question" });
+      return { attention: { byWorkspace: { ws1: { alerts: [{ panelId: "panel1", alertId: "question" }] } } } };
+    });
+    vi.spyOn(app, "getApi").mockReturnValue({ clearAlertForSession } as unknown as ReturnType<typeof app.getApi>);
+    const result = store.add({ ...completed, sourceAlertId: "done" });
+    await store.reviewResult(completed.viewId, result.id);
+    expect(clearAlertForSession).toHaveBeenCalledOnce();
+    expect(clearAlertForSession).toHaveBeenCalledWith(completed.viewId, { dismissed: false, expectedAlertId: "done" });
+    expect(store.sessions[0].state).toBe("waiting");
+    expect(store.sessions[0].events[0].sourceAlertId).toBe("question");
+    expect(store.sessions[0].events[0].reviewed).not.toBe(true);
+  });
+
+  it("keeps the result pending when the server cannot confirm its removal", async () => {
+    const store = useNotificationStore();
+    const app = useAppStore();
+    const clearAlertForSession = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({
+        attention: { byWorkspace: { ws1: { alerts: [{ panelId: "panel1", alertId: "done" }] } } },
+      })
+      .mockResolvedValueOnce({ attention: { byWorkspace: {} } });
+    vi.spyOn(app, "getApi").mockReturnValue({ clearAlertForSession } as unknown as ReturnType<typeof app.getApi>);
+    const result = store.add({ ...completed, sourceAlertId: "done" });
+    await store.reviewResult(completed.viewId);
+    expect(store.pendingResultId(completed.viewId)).toBe(result.id);
+    await store.reviewResult(completed.viewId);
+    expect(store.pendingResultId(completed.viewId)).toBe(result.id);
+    await store.reviewResult(completed.viewId);
+    expect(store.pendingResultId(completed.viewId)).toBeUndefined();
+  });
+
   it("leaves a result available after a failed clear and retires it on the next visit", async () => {
     const store = useNotificationStore();
     const app = useAppStore();

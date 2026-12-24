@@ -822,6 +822,7 @@
                         @click.stop="notifStore.reviewResult(row.session.viewId, row.session.events[0].id)"
                       >
                         <CheckCheck :size="16" aria-hidden="true" />
+                        <span class="notification-item__review-label">Mark reviewed</span>
                       </button>
                     </div>
                     <div v-else-if="needsNotificationAttention(row.session)" class="notification-item__quick-actions">

@@ -642,6 +642,51 @@ test.describe("Notification inbox", () => {
       assertNoErrors(page);
     });
 
+    test("reviews an old result on mobile without clearing the terminal's newer idle signal", async ({ page }) => {
+      const turn: AttentionAlert = {
+        projectId: "ws-frontend",
+        panelId: "panel-claude",
+        sessionId: "ws-frontend:panel-claude",
+        alertId: "previous-turn",
+        kind: "completed",
+        title: "Claude Code",
+        detail: "hook:Stop",
+        urgency: "normal",
+        tier: 1,
+        exitCode: null,
+        at: new Date(Date.now() - 22 * 3_600_000).toISOString(),
+      };
+      mock.publishAttention("ws-backend", []);
+      mock.publishAttention(turn.projectId, [turn]);
+      await openApp(page, mock);
+      const bell = page.locator('[data-role="notification-bell"]:visible');
+      const badge = bell.locator(".notification-bell__badge");
+      await expect(badge).toHaveText("1");
+      const idle = { ...turn, alertId: "idle", kind: "waiting", detail: "idle_prompt", at: new Date().toISOString() };
+      mock.publishAttention(turn.projectId, [idle]);
+      await page.reload();
+      await bell.tap();
+      const results = page.getByRole("region", { name: "Results to review" });
+      const mark = results.getByRole("button", { name: "Mark reviewed" });
+      await expect(mark.getByText("Mark reviewed")).toBeVisible();
+      const response = page.waitForResponse((res) => res.url().includes("/api/attention/clear-session"));
+      expect((await mark.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await mark.tap();
+      const cleared = await response;
+      expect(cleared.request().postDataJSON()).toMatchObject({
+        sessionId: turn.sessionId,
+        expectedAlertId: turn.alertId,
+      });
+      expect((await cleared.json()).attention.byWorkspace[turn.projectId].alerts).toMatchObject([{ alertId: "idle" }]);
+      await expect(results).toHaveCount(0);
+      await expect(badge).toHaveText("");
+      await page.reload();
+      await expect(badge).toHaveText("");
+      await bell.tap();
+      await expect(results).toHaveCount(0);
+      assertNoErrors(page);
+    });
+
     test("can snooze and restore a request by touch", async ({ page }) => {
       await openApp(page, mock);
       await page.locator('[data-role="notification-bell"]:visible').tap();
