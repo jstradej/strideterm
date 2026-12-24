@@ -158,9 +158,10 @@ if (typeof window !== "undefined") {
 }
 
 // A mobile WebView open carries a one-time session ticket in the URL fragment (plan §9.2);
-// exchange it for the session cookie before mounting. A ticketed page is never mounted unless
-// the exchange succeeds; failures are handled by the native session recovery bridge. A page
-// with no ticket (the normal browser/Telegram `?token=` path) proceeds immediately.
+// exchange it for the session cookie before mounting in this same document. A ticketed page is never
+// mounted unless the exchange succeeds; failures are handled by the native session recovery bridge.
+// A page with no ticket (the normal browser/Telegram `?token=` path) proceeds immediately. Nothing
+// above this line may call the server: it would run before the cookie exists.
 void bootstrapMobileSessionFromFragment().then(async (handled) => {
   if (handled) return;
 

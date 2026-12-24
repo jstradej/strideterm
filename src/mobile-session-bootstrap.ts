@@ -5,16 +5,17 @@
  * or any intermediate proxy on the request that loads this page, so it can't end up in access
  * logs. This module reads that fragment client-side, exchanges it for the same HttpOnly session
  * cookie the existing `?token=` bootstrap mints (via `POST /api/mobile/session/bootstrap`,
- * remote-server.ts), strips the fragment from the URL/history immediately, and reloads only after
- * the exchange succeeds. A failed exchange is reported to the native host and never mounts the
- * unauthenticated remote app.
+ * remote-server.ts), strips the fragment from the URL/history immediately, and lets the app mount in
+ * this same document only after the exchange succeeds. A failed exchange is reported to the native
+ * host and never mounts the unauthenticated remote app.
  *
  * A page with no `#mobileTicket=` fragment is a complete no-op — this never affects the existing
  * `?token=` browser or Telegram `/tunnel` bootstrap paths.
  */
 /**
- * Returns `true` when this is a ticketed mobile bootstrap. The caller (`main.ts`) must skip mounting
- * on both success (this document is reloading) and failure (the native host is recovering it).
+ * Returns `true` when the caller (`main.ts`) must not mount: a ticketed bootstrap that failed and is
+ * being recovered by the native host. Returns `false` when mounting may proceed, either because the
+ * page carries no ticket or because the exchange succeeded and the session cookie is set.
  */
 export async function bootstrapMobileSessionFromFragment(): Promise<boolean> {
   const hash = window.location.hash;
@@ -49,10 +50,11 @@ export async function bootstrapMobileSessionFromFragment(): Promise<boolean> {
       signal: controller.signal,
     });
     if (response.ok) {
-      // Cookie is now set by the response above. Reload so the whole app — including the
-      // transport's very first request — runs authenticated, instead of racing it.
-      window.location.replace(window.location.pathname + window.location.search);
-      return true;
+      // The response above set the cookie, and nothing has talked to the server yet: `main.ts` creates
+      // the transport only after this resolves. So the app mounts here, without loading the document
+      // a second time. Released phone apps key on page starts and the page's `bridge-ready`, not on
+      // there being a second navigation.
+      return false;
     }
     reportBootstrapFailure(response.status, openAttempt);
   } catch {

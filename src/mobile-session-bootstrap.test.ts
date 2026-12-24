@@ -52,7 +52,7 @@ describe("bootstrapMobileSessionFromFragment", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  test("strips fragment, exchanges ticket, and signals reload on success", async () => {
+  test("strips fragment, exchanges ticket, and lets the app mount in this document on success", async () => {
     window.location.hash = "#mobileTicket=abc123&mobileSecret=s3cr3t";
     const replaceStateSpy = vi.spyOn(window.history, "replaceState").mockImplementation(() => {});
     const locationReplaceSpy = stubLocationReplace();
@@ -72,8 +72,8 @@ describe("bootstrapMobileSessionFromFragment", () => {
       }),
     );
     expect(replaceStateSpy.mock.invocationCallOrder[0]).toBeLessThan(fetchSpy.mock.invocationCallOrder[0]);
-    expect(locationReplaceSpy).toHaveBeenCalledTimes(1);
-    expect(result).toBe(true);
+    expect(locationReplaceSpy).not.toHaveBeenCalled();
+    expect(result).toBe(false);
   });
 
   test("passes a Unicode panel preference only as a bootstrap header", async () => {
@@ -84,7 +84,7 @@ describe("bootstrapMobileSessionFromFragment", () => {
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 204 });
     vi.stubGlobal("fetch", fetchSpy);
 
-    expect(await bootstrapMobileSessionFromFragment()).toBe(true);
+    expect(await bootstrapMobileSessionFromFragment()).toBe(false);
     expect(fetchSpy).toHaveBeenCalledWith(
       "/api/mobile/session/bootstrap",
       expect.objectContaining({

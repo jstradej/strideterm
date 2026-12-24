@@ -2744,9 +2744,9 @@ export function createRemoteTransport(
        */
       isSessionLost: () => sessionLost,
     };
-    // `onPageFinished` can precede this assignment (notably while the one-time mobile bootstrap
-    // reload is still changing documents). Tell the native host when this document's callable
-    // bridge actually exists; it scopes the signal to its current navigation before selecting.
+    // `onPageFinished` can precede this assignment (the one-time mobile bootstrap exchanges its
+    // ticket before mounting). Tell the native host when this document's callable bridge actually
+    // exists; it scopes the signal to its current navigation before selecting.
     postHost({ type: "bridge-ready", terminalReadyProtocol: 1 });
   }
 
