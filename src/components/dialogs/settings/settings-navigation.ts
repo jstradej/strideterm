@@ -78,7 +78,13 @@ export function settingsGroups(api: Transport | undefined, mobileSession: boolea
     return [
       {
         label: "This device",
-        tabs: [{ id: "general", label: "Appearance", title: "Choose the theme and color palette on this device." }],
+        tabs: [
+          {
+            id: "general",
+            label: "Appearance",
+            title: "Choose the theme, color palette and sidebar sections on this device.",
+          },
+        ],
       },
       { label: "Host", tabs: [remoteTerminal, ...automationPages, about] },
     ];
@@ -112,7 +118,7 @@ export function settingsGroups(api: Transport | undefined, mobileSession: boolea
     {
       label: "Preferences",
       tabs: [
-        { id: "general", label: "Appearance", title: "Choose the app theme and color palette." },
+        { id: "general", label: "Appearance", title: "Choose the app theme, color palette and sidebar sections." },
         api?.isRemote ? remoteTerminal : terminal,
         { id: "git", label: "Git", title: "Choose which actions appear in the Git pane." },
         { id: "templates", label: "Tab templates", title: "Reusable tab presets shown in the “New tab” menu." },

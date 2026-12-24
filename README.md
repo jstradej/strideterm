@@ -182,6 +182,8 @@ All state is stored in `~/.strideterm/`:
 
 Open **Settings** with the gear in the sidebar. Select **Terminal**, **Isolation**, **Jira** or **SSH** to reveal its pages. In a narrow window, the section picker lists each page by its full name, such as **SSH hosts**.
 
+Under **Appearance → Sidebar**, choose which sections and shortcuts to show. Hiding **In split** keeps the split open. Hiding **Running agents** leaves the agents running. The workspace tree and search stay available. These choices apply on this device, except **Recently worked**, which uses the clock button’s setting for the current profile. On a paired phone, that setting also stays on the phone.
+
 | Sidebar group     | Where to go                                                                                                                                                                                                                                    |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Preferences       | **Appearance**, **Terminal** (Font size, File links, Image paste), **Git**, **Tab templates**, **Notifications**                                                                                                                               |

@@ -81,10 +81,12 @@ describe("Settings pages — theme control", () => {
 });
 
 describe("Settings pages — page sections", () => {
-  test("Appearance contains theme and palette only", () => {
+  test("Appearance contains theme, palette and sidebar options", () => {
     const wrapper = mount(SettingsAppearanceTab, { global: provideForm() });
     expect(wrapper.find('[aria-label="Color theme"]').exists()).toBe(true);
     expect(wrapper.find('[aria-label="Color palette"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-labelledby="sidebar-settings-heading"]').text()).toContain("Running agents");
+    expect(wrapper.find('[aria-labelledby="sidebar-settings-heading"]').text()).toContain("Recently worked");
     expect(wrapper.find("#terminal-font-size").exists()).toBe(false);
     expect(wrapper.find('[aria-label="Application log level"]').exists()).toBe(false);
   });

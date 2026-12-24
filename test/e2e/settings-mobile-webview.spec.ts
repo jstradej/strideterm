@@ -69,6 +69,70 @@ test.describe("Settings in a remote mobile WebView", () => {
     assertNoErrors(page);
   });
 
+  test("phone sidebar choices stay local, follow the clock button and reset on a narrow screen", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await installMobileHost(page);
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/api\/(settings|profile)\//.test(request.url())) writes.push(request.url());
+    });
+    await openApp(page, mock);
+    await openMobileSettings(page);
+    const recent = page.getByRole("checkbox", { name: /Recently worked/i });
+    const jira = page.getByRole("checkbox", { name: /Jira inbox/i });
+    const back = page.getByRole("button", { name: /back to workspace/i });
+    await expect(page.getByRole("checkbox", { name: /Dev servers/i })).toHaveCount(0);
+    await expect(recent).not.toBeChecked();
+    await recent.check();
+    await jira.uncheck();
+    expect(await page.locator(".settings-main__inner").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await back.click();
+
+    await openApp(page, mock);
+    await page.locator(".mobile-hamburger").click();
+    const inbox = page.locator(".workspace-new-tile--jira");
+    await expect(inbox).toBeHidden();
+    await page.getByRole("button", { name: "Hide the recently worked shortcuts" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(recent).not.toBeChecked();
+    await expect(jira).not.toBeChecked();
+    await page.getByRole("button", { name: /Restore defaults/i }).click();
+    await expect(jira).toBeChecked();
+    await back.click();
+    await openApp(page, mock);
+    await page.locator(".mobile-hamburger").click();
+    await expect(inbox).toBeVisible();
+    expect(writes).toEqual([]);
+    assertNoErrors(page);
+  });
+
+  test("a failed sidebar save keeps the edit available for retry", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMobileHost(page);
+    await openApp(page, mock);
+    await openMobileSettings(page);
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "strideterm:sidebarPreferences") {
+          Storage.prototype.setItem = original;
+          throw new Error("Cannot save sidebar preferences");
+        }
+        original.call(this, key, value);
+      };
+    });
+    const jira = page.getByRole("checkbox", { name: /Jira inbox/i });
+    await jira.uncheck();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(jira).not.toBeChecked();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.locator(".settings-save-status")).toHaveText("Saved");
+    await openApp(page, mock);
+    await openMobileSettings(page);
+    await expect(jira).not.toBeChecked();
+    assertNoErrors(page);
+  });
+
   test("keeps phone appearance local, persists remote terminal font, and reopens saved values", async ({ page }) => {
     const writes: Record<string, unknown>[] = [];
     await page.setViewportSize({ width: 390, height: 844 });

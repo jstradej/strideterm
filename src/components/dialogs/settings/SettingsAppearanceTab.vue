@@ -60,14 +60,86 @@
         </button>
       </div>
     </div>
+
+    <section aria-labelledby="sidebar-settings-heading">
+      <div class="sidebar-settings__heading">
+        <h2 id="sidebar-settings-heading" class="settings-section-heading">Sidebar</h2>
+        <button type="button" class="button button--ghost" @click="restoreDefaults">Restore defaults</button>
+      </div>
+      <p class="help-text">
+        Choose what to show on this device. The workspace list stays visible.
+        <template v-if="!store.isMobileSession()">“Recently worked” follows the current profile.</template>
+      </p>
+      <div class="sidebar-settings__options">
+        <label class="settings-check__row">
+          <input v-model="recent" type="checkbox" />
+          <span>Recently worked</span>
+        </label>
+        <label v-for="option in options" :key="option.key" class="settings-check__row">
+          <input v-model="draft[option.key]" type="checkbox" />
+          <span>{{ option.label }}</span>
+        </label>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import { reactive, ref, watch } from "vue";
 import { PALETTES, PALETTE_LABELS } from "../../../app/appearance.js";
+import {
+  DEFAULT_SIDEBAR_PREFERENCES,
+  saveSidebarPreferences,
+  sidebarPreferences,
+} from "../../../app/sidebar-preferences.js";
+import { changedSettingsFields, useSettingsAutosave } from "../../../composables/useSettingsAutosave.js";
+import { useAppStore } from "../../../stores/app.js";
+import { isPeerWindow } from "../../../window-backend.js";
 import { useSettingsForm } from "./settings-form.js";
+
 const form = useSettingsForm();
+const store = useAppStore();
 const themes = ["dark", "light", "system"];
+
+const draft = reactive({ ...sidebarPreferences });
+const recent = ref(store.sidebarWorkspaceViewMode === "recent");
+const options = (
+  [
+    { key: "runningAgents", label: "Running agents" },
+    { key: "devServers", label: "Local dev servers" },
+    { key: "inSplit", label: "In split" },
+    { key: "workspaceShortcuts", label: "Add workspace and group" },
+    { key: "jiraInbox", label: "Jira inbox" },
+    { key: "availablePlugins", label: "Available plugins" },
+  ] as const
+).filter(({ key }) => key !== "devServers" || (!store.isRemoteTransport && !isPeerWindow()));
+
+// Keep the clock button and Settings on the same profile preference. Save it independently
+// so a slow profile update cannot block a device-only edit or overwrite another window's changes.
+const recentSave = useSettingsAutosave(
+  () => ({ enabled: recent.value }),
+  ({ enabled }) => store.saveSidebarWorkspaceViewMode(enabled ? "recent" : "tree"),
+);
+watch(
+  () => store.sidebarWorkspaceViewMode,
+  (mode) => {
+    recentSave.adopt(() => {
+      recent.value = mode === "recent";
+    });
+  },
+);
+
+const localSave = useSettingsAutosave(
+  () => draft,
+  async (next, previous) => saveSidebarPreferences(changedSettingsFields(next, previous)),
+);
+watch(sidebarPreferences, (saved) => localSave.adopt(() => Object.assign(draft, saved)));
+
+function restoreDefaults(): void {
+  Object.assign(draft, DEFAULT_SIDEBAR_PREFERENCES);
+  recent.value = false;
+}
+
 function themeLabel(theme: string): string {
   return theme === "dark" ? "Dark" : theme === "light" ? "Light" : "System";
 }
@@ -176,5 +248,34 @@ function themeTitle(theme: string): string {
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.sidebar-settings__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sidebar-settings__heading h2 {
+  margin: 0;
+}
+
+.sidebar-settings__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 0 16px;
+  margin-top: 8px;
+}
+
+.sidebar-settings__options .settings-check__row {
+  min-height: 36px;
+}
+
+@media (pointer: coarse) {
+  .sidebar-settings__options .settings-check__row {
+    min-height: 44px;
+  }
 }
 </style>

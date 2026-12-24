@@ -30,6 +30,7 @@ function stampRecent(payload: any): void {
     "ws-review": 8,
     "ws-deep": 5,
     "ws-deepest": 2,
+    "ws-task": 1,
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const ws of payload.appState.workspaces as any[]) {
@@ -70,6 +71,42 @@ test.describe("Sidebar activity surfaces — responsive containment", () => {
     await openApp(page, mock);
     await expect(page.locator('[data-role="recent-shortcuts"]')).toBeVisible();
     await expect(page.locator('[data-role="running-agents"]')).toBeVisible();
+  });
+
+  test("sidebar choices survive reload and only hide shortcuts, leaving the full tree searchable", async ({ page }) => {
+    const list = page.locator('[data-role="workspace-list"]');
+    const tree = list.locator(":scope > .workspace-card");
+    const running = list.locator('[data-role="running-agents"]');
+    const recentTask = list.locator('.recent-shortcuts [data-workspace-id="ws-task"]');
+    const split = list.locator('[data-role="split-group"]');
+    const settings = page.getByRole("button", { name: "Settings", exact: true });
+    const back = page.getByRole("button", { name: /back to workspace/i });
+    await expect(split).toBeVisible();
+    await expect(recentTask).toHaveCount(0);
+    await expect(tree).toHaveCount(7);
+    await settings.click();
+    for (const name of [/Running agents/i, /In split/i, /Jira inbox/i, /workspace.*group/i]) {
+      await page.getByRole("checkbox", { name }).uncheck();
+    }
+    await back.click();
+    await expect(running).toBeHidden();
+    await expect(split).toBeHidden();
+    await expect(recentTask).toBeVisible();
+    await expect(list.locator(".workspace-new-tile")).toHaveCount(0);
+    await expect(tree).toHaveCount(7);
+
+    await openApp(page, mock);
+    await expect(recentTask).toBeVisible();
+    await expect(running).toBeHidden();
+    await expect(split).toBeHidden();
+    await expect(list.locator(".workspace-new-tile")).toHaveCount(0);
+    const search = page.getByRole("textbox", { name: "Filter workspaces by name" });
+    await search.fill("backpressure verdict");
+    await expect(recentTask).toBeHidden();
+    await expect(tree.filter({ hasText: "backpressure verdict" })).toHaveCount(1);
+    await search.clear();
+    await expect(recentTask).toBeVisible();
+    assertNoErrors(page);
   });
 
   test("session search and header controls stay clickable next to the resize handle", async ({ page }) => {

@@ -19,7 +19,7 @@
          but the top RECENT section is disjoint from this one, so the same task
          never fills a slot in both (V5 review, §4). -->
     <RunningAgentsPanel
-      v-if="!store.sidebarCollapsed"
+      v-if="!store.sidebarCollapsed && sidebarPreferences.runningAgents"
       :clusters="presentedRunningClusters"
       :now="recentNow"
       :active-workspace-id="store.myActiveWorkspaceId || ''"
@@ -28,7 +28,15 @@
       :badges="workspaceBadges"
       @activate="onActivateAgentRow"
     />
-    <SidebarDevServers v-if="!store.sidebarCollapsed && !searchActive && !store.isRemoteTransport && !isPeerWindow()" />
+    <SidebarDevServers
+      v-if="
+        sidebarPreferences.devServers &&
+        !store.sidebarCollapsed &&
+        !searchActive &&
+        !store.isRemoteTransport &&
+        !isPeerWindow()
+      "
+    />
     <!-- "In split" group: workspaces currently displayed in the workspace grid.
          SUSPENDED during a search, exactly like RUNNING and RECENT above: an
          unfiltered third shortcut surface would put workspaces that do not
@@ -40,7 +48,7 @@
          its `slotIndex`, `workspaceGrid` itself is untouched, and clearing the
          query brings the section back in the same slot order. -->
     <div
-      v-if="!searchActive && splitGroupCards.length > 0"
+      v-if="sidebarPreferences.inSplit && !searchActive && splitGroupCards.length > 0"
       class="workspace-list__split-group"
       data-role="split-group"
       :title="'These workspaces are pinned to slots in the active workspace grid. Click ✕ to disband the grid.'"
@@ -165,6 +173,7 @@
       No workspace matches “{{ store.workspaceSearchQuery.trim() }}”.
     </p>
     <button
+      v-if="sidebarPreferences.workspaceShortcuts"
       type="button"
       class="workspace-new-tile"
       title="Create a new empty workspace — opens the workspace editor with a blank draft. Pick a name, icon, working directory, and tabs."
@@ -174,6 +183,7 @@
       <span class="workspace-new-tile__label">add new workspace</span>
     </button>
     <button
+      v-if="sidebarPreferences.workspaceShortcuts"
       type="button"
       class="workspace-new-tile"
       data-role="new-group"
@@ -184,6 +194,7 @@
       <span class="workspace-new-tile__label">add new group</span>
     </button>
     <button
+      v-if="sidebarPreferences.jiraInbox"
       type="button"
       class="workspace-new-tile workspace-new-tile--jira"
       :class="{ 'workspace-new-tile--busy': jiraInboxBusy }"
@@ -195,7 +206,7 @@
       <span class="workspace-new-tile__plus" aria-hidden="true">J</span>
       <span class="workspace-new-tile__label">open Jira inbox</span>
     </button>
-    <div v-if="suggestions.length && !searchQuery" class="workspace-suggestions">
+    <div v-if="sidebarPreferences.availablePlugins && suggestions.length && !searchQuery" class="workspace-suggestions">
       <p class="eyebrow workspace-suggestions__title">Available plugins</p>
       <button
         v-for="plugin in suggestions"
@@ -414,6 +425,7 @@ import { userFacingMessage } from "../../lib/error-message.js";
 import { useWorkspaceDragDrop } from "../../composables/useDragDrop.js";
 import { useContextMenu } from "../../composables/useContextMenu.js";
 import { buildWorkspaceCards } from "../../app/workspace-render.js";
+import { sidebarPreferences } from "../../app/sidebar-preferences.js";
 import { buildRecentWorkspaceShortcuts, type RecentWorkspaceShortcut } from "../../app/workspace-sidebar-projection.js";
 import { buildWorkspaceTree, hasKindSpecificParent, resolveParentId } from "../../app/workspace-tree.js";
 import { buildActivityForest, type ActivityCluster, type ActivityRowView } from "../../app/workspace-activity-tree.js";
@@ -849,6 +861,7 @@ const searchMatchCount = computed(() => searchRoles.value.matchIds.size);
 // This is the LIVE list. What the surface renders is
 // `presentedRunningClusters`, which freezes it while the user is aiming.
 const liveRunningRows = computed((): RunningAgentRow[] => {
+  if (!sidebarPreferences.runningAgents) return [];
   const payload = store.payload;
   if (!payload) return [];
   return collectSupervisedAgents({
@@ -1085,9 +1098,18 @@ watch(
 // a search typed while the mouse happened to rest over the list would leave
 // the stale shortcut list on screen next to the filtered tree — two answers to
 // one query, which is exactly what the single-result-set rule forbids.
-watch([() => store.workspaceSearchQuery, () => store.starFilterActive, () => store.sidebarCollapsed, viewMode], () => {
-  if (interactionLocked.value) freezeSurfaces();
-});
+watch(
+  [
+    () => store.workspaceSearchQuery,
+    () => store.starFilterActive,
+    () => store.sidebarCollapsed,
+    viewMode,
+    () => sidebarPreferences.runningAgents,
+  ],
+  () => {
+    if (interactionLocked.value) freezeSurfaces();
+  },
+);
 
 // Switching the ACTIVE PROFILE is the largest explicit command of them all: it
 // replaces the whole workspace set. Deferring it was the worst case of the
