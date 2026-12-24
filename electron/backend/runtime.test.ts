@@ -3046,8 +3046,13 @@ async function createFixture({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: test fixture accepts open-ended initial state and dependencies
 }: { initialState?: any; execFileTextImpl?: any; dependencies?: any; dataDir?: string } = {}) {
   // Hosted Windows runners create SQLite databases much faster on their scratch
-  // disk. Only relocate fresh app data, leaving OS temp paths for Git and WSL alone.
-  const scratch = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_TEMP;
+  // disk. Leave OS temp paths for Git and WSL alone. Internal MCP worktree
+  // tests timed out intermittently with app data on the other drive.
+  const scratch =
+    process.platform === "win32" &&
+    process.env.GITHUB_ACTIONS === "true" &&
+    !dependencies?.enableInternalMcp &&
+    process.env.RUNNER_TEMP;
   const userDataPath = dataDir || (await fs.mkdtemp(path.join(scratch || os.tmpdir(), "strideterm-runtime-")));
   const store = createMemoryStore(initialState);
   const sessionManager = new FakeSessionManager();

@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ci-playwright-benchmark-20261223]
+    branches: [master]
+  pull_request:
+    branches: [master]
 
 # Read-only: this workflow only runs tests, never writes to the repo.
 permissions:
@@ -32,35 +34,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Ubuntu mirrors can take minutes to deliver the fonts. Keep APT's
-      # normal package selection and only reuse matching archive filenames.
-      - name: Identify runner image
-        id: image
-        run: echo "name=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: fonts
-        with:
-          path: ~/playwright-fonts
-          key: fonts-v1-${{ steps.image.outputs.name }}-${{ runner.arch }}
       - name: Install Playwright browsers
-        run: |
-          shopt -s nullglob
-          cache="$HOME/playwright-fonts"
-          fonts=("$cache"/{fonts-,xfonts-}*.deb)
-          if (( ${#fonts[@]} )); then
-            sudo cp "${fonts[@]}" /var/cache/apt/archives/
-          fi
-          npx playwright install --with-deps --only-shell chromium
-          archives=(/var/cache/apt/archives/{fonts-,xfonts-}*.deb)
-          if (( ${#archives[@]} )); then
-            mkdir -p "$cache"
-            cp "${archives[@]}" "$cache/"
-          fi
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.shard == 1 && steps.fonts.outputs.cache-hit != 'true'
-        with:
-          path: ~/playwright-fonts
-          key: ${{ steps.fonts.outputs.cache-primary-key }}
+        run: npx playwright install --with-deps --only-shell chromium
       - name: Run E2E tests
         run: bash .github/scripts/playwright-shard.sh ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload HTML report
@@ -77,3 +52,42 @@ jobs:
           name: test-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 7
+
+  # The macOS CI job runs both actions against its existing checkout and build.
+  e2e-layout-cross-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/layout-tests
+        with:
+          os: ${{ matrix.os }}
+
+  e2e-electron:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build app (renderer + electron + backend)
+        run: npm run build
+      - uses: ./.github/actions/electron-tests
+        with:
+          os: ${{ matrix.os }}
