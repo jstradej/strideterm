@@ -1,0 +1,2 @@
+# Fixed worktree cleanup plan UUID in the IPC ownership test. Only this historical line.
+04010d2b48e6ed24259f8e153a40160ff83d3b48:electron/backend/ipc.test.ts:generic-api-key:841
