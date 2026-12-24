@@ -4,8 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { GitManager } from "./git-manager.js";
-import { createWorktreeCleanup } from "./worktree-cleanup.js";
-import { canonicalLockKey } from "./review-git/locks.js";
+import { cleanupPathKey, createWorktreeCleanup } from "./worktree-cleanup.js";
 import { gitWorktreeCleanupSchema } from "./ipc-schemas.js";
 
 function run(cwd: string, ...args: string[]) {
@@ -42,7 +41,7 @@ describe("worktree cleanup against local Git", () => {
       git: new GitManager(),
       resolve: () => ({ root, profileId }),
       pending: new Set(),
-      blocked: (cwd) => (active && canonicalLockKey(active) === canonicalLockKey(cwd) ? "Active workspace" : ""),
+      blocked: (cwd) => (active && cleanupPathKey(active) === cleanupPathKey(cwd) ? "Active workspace" : ""),
       refresh: async () => {},
     });
   });
@@ -92,9 +91,6 @@ describe("worktree cleanup against local Git", () => {
   test("blocks stale branches and active sessions after confirmation", async () => {
     const p = await preview();
     active = two;
-    for (const dir of [active, p.rows.find((row) => row.branch === "two")!.path]) {
-      console.warn("checkout identity", dir, realpathSync.native(dir), canonicalLockKey(dir), canonicalLockKey(realpathSync.native(dir)));
-    }
     run(one, "reset", "--hard", base);
     const { results } = await service.execute(request(p.token), "win");
     expect(results[0].error).toMatch(/changed/);

@@ -25286,12 +25286,15 @@ describe("internal MCP: creating and watching task agents", () => {
     expect(workspace).toMatchObject({ jiraMcpEnabled: true, sshMcpEnabled: true });
     const panel = workspace.panels.find((item: any) => item.command !== "__automation-dashboard__")!;
     const { runId } = await fixture.runtime.runAutomationNow({ workspaceId, idempotencyKey: "broker-running-test" });
-    const journalPath = path.join(fixture.userDataPath, "automations", `${workspaceId}.json`);
-    await vi.waitFor(async () => {
-      const journal = JSON.parse(await fs.readFile(journalPath, "utf8"));
-      const entry = journal.runs.find((item: { runId: string }) => item.runId === runId);
-      expect(entry?.state, entry?.reason).toBe("running");
+    // Avoid holding the journal open while the runner atomically replaces it
+    // on Windows. Verify the persisted record once the commit is visible.
+    await vi.waitFor(() => {
+      const summary = fixture.runtime.getPayload().automations.byWorkspaceId[workspaceId];
+      expect(summary).toMatchObject({ currentRun: { runId, state: "running" } });
     });
+    const journalPath = path.join(fixture.userDataPath, "automations", `${workspaceId}.json`);
+    const journal = JSON.parse(await fs.readFile(journalPath, "utf8"));
+    expect(journal.runs.find((item: { runId: string }) => item.runId === runId)?.state).toBe("running");
     const { launch } = launchAgent(fixture, workspaceId, panel.id);
     expect(launch.env).toMatchObject({
       STRIDETERM_INTERNAL_MCP_TASKS_ENABLED: "0",

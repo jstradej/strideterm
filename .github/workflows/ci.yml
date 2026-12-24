@@ -15,4 +15,4 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run test:backend -- electron/backend/worktree-cleanup.test.ts electron/backend/runtime.test.ts -t "blocks stale branches|an automation agent inherits|createWorktree on multi-repo|uses the selected starting branch"
+      - run: npm run test:backend -- electron/backend/worktree-cleanup.test.ts electron/backend/runtime.test.ts -t "worktree cleanup|an automation agent inherits|createWorktree on multi-repo|uses the selected starting branch"

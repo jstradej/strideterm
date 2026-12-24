@@ -380,8 +380,7 @@ import { assertWithinCaller, callerIsolationOf, isolateForCaller } from "./inter
 import { createGitLabInternalMcpApi } from "./internal-mcp/gitlab-mcp-api.js";
 import { normalizeJiraAgentAttachmentLimits } from "../shared/jira-agent-attachments.js";
 import type { CredentialStore } from "./shared/credential-store.js";
-import { createWorktreeCleanup } from "./worktree-cleanup.js";
-import { canonicalLockKey } from "./review-git/locks.js";
+import { cleanupPathKey, createWorktreeCleanup } from "./worktree-cleanup.js";
 import { createGitHandlers } from "./runtime-git-handlers.js";
 import { createDockerHandlers } from "./runtime-docker-handlers.js";
 import { createGridHandlers } from "./runtime-grid-handlers.js";
@@ -9990,9 +9989,12 @@ export async function createRuntime({
     blocked(cwd, profileId) {
       if (pendingWorktreeDeletions.has(path.resolve(cwd))) return "Cleanup in progress";
       const state = getState();
-      const key = canonicalLockKey(cwd);
-      const inside = (dir?: string) =>
-        !!dir && (canonicalLockKey(dir) === key || canonicalLockKey(dir).startsWith(key + "/"));
+      const key = cleanupPathKey(cwd);
+      const inside = (dir?: string) => {
+        if (!dir) return false;
+        const candidate = cleanupPathKey(dir);
+        return candidate === key || candidate.startsWith(key + "/");
+      };
       for (const ws of state.workspaces) {
         if (
           ws.panels.some(
@@ -10007,7 +10009,7 @@ export async function createRuntime({
           ws.task ||
           ws.review ||
           ws.kind === "automation" ||
-          canonicalLockKey(ws.cwd) !== key
+          cleanupPathKey(ws.cwd) !== key
         )
           return "Protected workspace";
         if (
