@@ -392,9 +392,8 @@
     color: var(--danger);
   }
 
-  .mobile-tab-picker__trigger-status--warning,
-  .mobile-tab-picker__status.mobile-tab-picker__status--warning {
-    color: var(--warning, #fbbf24);
+  .mobile-tab-picker__trigger-status--warning {
+    color: color-mix(in srgb, var(--status-paused) 60%, var(--text));
   }
 
   .mobile-tab-picker__chevron {
@@ -658,14 +657,87 @@
     border-left: 3px solid var(--accent);
   }
 
-  .mobile-tab-picker__item .mobile-tab-picker__meta {
-    margin-left: auto;
+  .mobile-tab-picker__identity {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    flex: 1 1 0;
+    min-width: 0;
+    justify-items: start;
+  }
+
+  .mobile-tab-picker__identity .mobile-tab-picker__name {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.3;
   }
 
   .mobile-tab-picker__status {
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 400;
+    flex: 0 0 auto;
+    max-width: 46%;
+    color: color-mix(in srgb, var(--muted) 55%, var(--text));
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  /* The selected tab has a left border. Activity gets its own, independent
+     indicator. The generic "running" tone also covers Git, Files and Done. */
+  .mobile-tab-picker__status[data-terminal] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 84px;
+    padding: 3px 8px;
+    border-radius: 12px;
+    background: rgba(var(--tint), 0.055);
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .mobile-tab-picker__status[data-terminal][data-busy] {
+    text-transform: capitalize;
+    font-weight: 700;
+    color: var(--success-fg);
+    background: color-mix(in srgb, var(--success-fg) 15%, transparent);
+  }
+
+  .mobile-tab-picker__status[data-busy]::before,
+  .mobile-tab-picker__trigger-status[data-busy]::before,
+  .mobile-tab-picker__status--idle[data-terminal]::before {
+    content: "";
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+  }
+
+  .mobile-tab-picker [data-busy]::before {
+    background: currentColor;
+  }
+
+  .mobile-tab-picker__trigger-status[data-busy]::before {
+    margin-inline-end: 5px;
+  }
+
+  .mobile-tab-picker__status--error[data-terminal] {
+    background: color-mix(in srgb, var(--danger-fg) 13%, transparent);
+    color: var(--danger-fg);
+    font-weight: 650;
+  }
+
+  .mobile-tab-picker__status.mobile-tab-picker__status--warning {
+    background: color-mix(in srgb, var(--status-paused) 16%, transparent);
+    color: color-mix(in srgb, var(--status-paused) 50%, var(--text));
+    font-weight: 650;
   }
 
   .mobile-tab-picker__menu {

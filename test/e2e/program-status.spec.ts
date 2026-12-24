@@ -175,3 +175,93 @@ test("live capability probes keep legacy keyboard input and only answer the curs
     await mock.close();
   }
 });
+
+test("mobile tab list reserves legible activity labels for long topics, even when the active tab is idle", async ({
+  page,
+}, testInfo) => {
+  const workspaceId = "ws-frontend";
+  const busy = {
+    workspaceId,
+    panelId: "panel-claude",
+    activity: "running",
+    agentLike: true,
+    hasUserInput: true,
+    tabTitle: { primary: "Codex Search", suffix: "Přidání ikonky správce souborů do mobilního zobrazení" },
+  };
+  const idle = {
+    workspaceId,
+    panelId: "panel-shell",
+    activity: "idle",
+    tabTitle: { primary: "Zsh", suffix: "Spuštění lokálních kontrol projektu" },
+  };
+  const waiting = {
+    workspaceId,
+    panelId: "panel-dev",
+    activity: "running",
+    programStatus: "permission",
+    tabTitle: { primary: "Automatické shrnutí session", suffix: "Claude Code" },
+  };
+  const mock = await startMockServer({
+    fixture: "multi-workspace",
+    patchState(payload) {
+      payload.attention.byWorkspace = {};
+      payload.attention.sessions = Object.fromEntries(
+        [idle, busy, waiting].map((s) => [workspaceId + ":" + s.panelId, s]),
+      );
+    },
+  });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openApp(page, mock);
+    await page.locator(".mobile-tab-picker__trigger").click();
+    const list = page.locator(".mobile-tab-picker__dropdown");
+    const running = list.locator(".mobile-tab-picker__status[data-busy]");
+    const selected = list.locator(".mobile-tab-picker__item--active .mobile-tab-picker__status");
+    await expect(selected).toHaveText("Idle");
+    await expect(running).toHaveText("running");
+    await expect(list.locator(".mobile-tab-picker__status--warning")).toHaveText("Permission");
+    for (const [width, height] of [
+      [390, 844],
+      [320, 640],
+      [768, 1024],
+      [844, 390],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(
+        (light) => {
+          if (light) {
+            document.documentElement.dataset.theme = "light";
+            document.documentElement.dataset.palette = "autumn";
+          } else {
+            delete document.documentElement.dataset.theme;
+            delete document.documentElement.dataset.palette;
+          }
+        },
+        width === 390 || width === 768,
+      );
+      await expect(list).toBeVisible();
+      const clipped = await list.evaluate((el) =>
+        Array.from(el.querySelectorAll(".mobile-tab-picker__status[data-terminal], .mobile-tab-picker__row"))
+          .filter((node) => node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1)
+          .map((node) => node.textContent),
+      );
+      expect(clipped).toEqual([]);
+      expect(await running.evaluate((el) => getComputedStyle(el, "::before").backgroundColor)).not.toBe(
+        "rgba(0, 0, 0, 0)",
+      );
+      await page.screenshot({ path: testInfo.outputPath("tab-status-" + width + ".png") });
+    }
+    busy.activity = "done";
+    mock.publishAttention(workspaceId, []);
+    await expect(running).toHaveCount(0);
+    await expect(list.locator(".mobile-tab-picker__status").filter({ hasText: "done" })).toBeVisible();
+    idle.activity = "running";
+    mock.publishAttention(workspaceId, []);
+    await expect(selected).toHaveAttribute("data-busy", "true");
+    await expect(page.locator(".mobile-tab-picker__trigger-status")).toHaveAttribute("data-busy", "true");
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});

@@ -81,6 +81,8 @@ export interface WorkspaceTab {
   tone: string;
   /** Terminal tab only: the PTY exists (as opposed to a tab nobody started). */
   processRunning?: boolean;
+  /** An active command or agent turn. An open shell and a completed turn are both inactive. */
+  busy?: boolean;
   isolation?: TabIsolation;
   persistent?: boolean;
   closable?: boolean;
@@ -251,7 +253,7 @@ export function summarizeAttention(
 // UserPromptSubmit → Stop), "done" for ~3 s after finish, then "idle".
 // An idle tab gets no chip text — avoids the misleading permanent "running"
 // label the old code showed for every open PTY.
-function terminalStatusDisplay(session: SessionLike): { status: string; tone: string } {
+function terminalStatusDisplay(session: SessionLike): { status: string; tone: string; busy?: boolean } {
   if (session.status === "exited") return { status: "exited", tone: "error" };
   // Mobile tabs have no separate alert chip. A redraw or clear must not
   // hide a question that is still awaiting a matching hook result.
@@ -262,7 +264,7 @@ function terminalStatusDisplay(session: SessionLike): { status: string; tone: st
     case "idle":
       return { status: "", tone: "idle" };
     case "working":
-      return { status: "Working", tone: "running" };
+      return { status: "Working", tone: "running", busy: true };
     case "permission":
       return { status: "Permission", tone: "warning" };
     case "question":
@@ -277,7 +279,7 @@ function terminalStatusDisplay(session: SessionLike): { status: string; tone: st
       return { status: "Error", tone: "error" };
   }
   const activity = session.activity || "idle";
-  if (activity === "running") return { status: "running", tone: "running" };
+  if (activity === "running") return { status: "running", tone: "running", busy: true };
   if (activity === "done") {
     const exit = session.lastExitCode;
     if (exit == null || exit === 0) return { status: "✓ done", tone: "running" };
@@ -468,6 +470,7 @@ function applyCompanionPrimaryProjection(
     title: "Primary",
     status: display.status,
     tone: display.tone,
+    busy: display.busy,
     // Not a panel of THIS workspace: no drag-reorder, no double-click edit.
     persistent: false,
     closable: false,
@@ -674,6 +677,7 @@ export function getWorkspaceTabs({
           ...(signal?.tabTitle && { titleParts: signal.tabTitle }),
           status: headlessJudge?.status ?? disp.status,
           tone: headlessJudge?.tone ?? disp.tone,
+          busy: headlessJudge ? headlessJudge.tone === "running" : disp.busy,
           processRunning: session.status === "running",
           persistent: Boolean(panel),
           closable: true,

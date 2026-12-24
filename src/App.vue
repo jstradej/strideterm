@@ -236,6 +236,7 @@
                   <small
                     class="mobile-tab-picker__trigger-status"
                     :class="`mobile-tab-picker__trigger-status--${activeTabModel.tone}`"
+                    :data-busy="activeTabModel.busy || undefined"
                   >
                     <span v-if="activeTabModel.loading" class="tab__spinner" aria-hidden="true" />{{
                       activeTabModel.loading ? "Syncing…" : activeTabModel.status
@@ -275,20 +276,25 @@
                   class="mobile-tab-picker__item"
                   :aria-label="`${tab.title}${tab.isolation ? ` ${tab.isolation}` : ''}${tab.loading ? ', syncing' : ''}`"
                   :aria-current="tab.id === store.activeViewId ? 'page' : undefined"
-                  :aria-description="tab.loading ? undefined : tab.status || undefined"
+                  :aria-description="tab.loading ? undefined : mobileTabStatus(tab)"
                   @click="
                     store.activateView(tab.id);
                     mobileTabOpen = false;
                   "
                 >
-                  <span class="mobile-tab-picker__name">{{ tab.title }}</span>
-                  <span class="mobile-tab-picker__meta">
+                  <span class="mobile-tab-picker__identity">
+                    <span class="mobile-tab-picker__name">{{ tab.title }}</span>
                     <TabIsolationBadge :isolation="tab.isolation" />
-                    <small class="mobile-tab-picker__status" :class="`mobile-tab-picker__status--${tab.tone}`">
-                      <span v-if="tab.loading" class="tab__spinner" aria-hidden="true" />
-                      {{ tab.loading ? "Syncing…" : tab.status }}
-                    </small>
                   </span>
+                  <small
+                    class="mobile-tab-picker__status"
+                    :class="`mobile-tab-picker__status--${tab.tone}`"
+                    :data-terminal="tab.type === 'terminal' || tab.type === 'headless-judge' || undefined"
+                    :data-busy="tab.busy || undefined"
+                  >
+                    <span v-if="tab.loading" class="tab__spinner" aria-hidden="true" />
+                    {{ mobileTabStatus(tab) }}
+                  </small>
                 </button>
                 <button
                   type="button"
@@ -434,6 +440,7 @@
 <script setup lang="ts">
 import { FolderOpen, Search } from "@lucide/vue";
 import { isMobileViewport } from "./composables/useIsNarrow.js";
+import type { WorkspaceTab } from "./app/selectors.js";
 import {
   computed,
   defineAsyncComponent,
@@ -723,6 +730,11 @@ watch(
   },
 );
 const mobileTabOpen = ref(false);
+function mobileTabStatus(tab: WorkspaceTab): string {
+  if (tab.loading) return "Syncing…";
+  if (tab.type === "terminal" && !tab.status) return tab.processRunning === false ? "Stopped" : "Idle";
+  return tab.status;
+}
 const mobileTabDropdownTop = ref<number | null>(null);
 const tabPickerAnchor = ref<DOMRect | null>(null);
 const mobileKeyboardVisible = ref(false);

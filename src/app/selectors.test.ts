@@ -1488,10 +1488,17 @@ describe("OSC program status tab display", () => {
         isContainerRunning: () => false,
       })[0];
     expect(getStatus("permission")).toMatchObject({ status: "Permission", tone: "warning" });
+    expect(getStatus("working", "idle").busy).toBe(true);
+    expect(getStatus(undefined, "running").busy).toBe(true);
+    expect(getStatus(undefined, "done").busy).toBeFalsy();
+    for (const status of ["idle", "done", "blocked", "permission", "error", "auth"]) {
+      expect(getStatus(status, "running").busy).toBeFalsy();
+    }
     expect(getStatus("blocked", "running").status).toBe("Blocked");
     expect(getStatus("idle", "running").status).toBe("");
     for (const status of ["working", "done", "idle", "error", undefined]) {
       expect(getStatus(status, "running", "question")).toMatchObject({ status: "Question", tone: "warning" });
+      expect(getStatus(status, "running", "question").busy).toBeFalsy();
     }
     expect(getStatus("permission", "running", "question").status).toBe("Permission");
   });
