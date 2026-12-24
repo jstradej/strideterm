@@ -13,6 +13,17 @@
     @focusin="lock.onFocusIn"
     @focusout="lock.onFocusOut"
   >
+    <button
+      v-if="!searchActive"
+      type="button"
+      class="dashboard-link"
+      aria-label="Dashboard"
+      title="Dashboard"
+      @click="emit('open-dashboard')"
+    >
+      <LayoutDashboard :size="16" aria-hidden="true" />
+      <span v-if="!store.sidebarCollapsed">Dashboard</span>
+    </button>
     <!-- RUNNING surface: what is working RIGHT NOW and where, on a fixed
          position above the list in BOTH view modes. The canonical tree below
          is untouched — a running workspace also keeps its usual place there —
@@ -412,6 +423,7 @@
 </template>
 
 <script setup lang="ts">
+import { LayoutDashboard } from "@lucide/vue";
 import SidebarDevServers from "./SidebarDevServers.vue";
 import { isPeerWindow } from "../../window-backend.js";
 import { computed, ref, inject, watch, nextTick, onMounted, onUnmounted } from "vue";
@@ -1379,6 +1391,7 @@ const suggestions = computed(() => {
 });
 
 const emit = defineEmits<{
+  (_event: "open-dashboard"): void;
   (e: "create-worktree", id: string): void;
   (e: "edit-workspace", id: string): void;
   (e: "delete-workspace", id: string): void;
@@ -2067,3 +2080,35 @@ watch(
 
 useContextMenu({ isOpen: () => !!wsMenu.value, menuRef: wsMenuRef, onClose: dismissMenu });
 </script>
+
+<style scoped>
+.dashboard-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  background: rgba(var(--tint), 0.03);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dashboard-link svg {
+  color: var(--accent);
+}
+.dashboard-link:hover {
+  background: rgba(var(--tint), 0.07);
+}
+.frame--sidebar-collapsed .dashboard-link {
+  justify-content: center;
+}
+@media (pointer: coarse) {
+  .dashboard-link {
+    min-height: 44px;
+  }
+}
+</style>

@@ -7,6 +7,7 @@
 ## Features
 
 - **Workspaces** - organize projects into separate workspaces, each with its own terminal tabs, working directory, and settings. In **Working directory**, `~` refers to the home folder on the computer running strIDEterm, even when you create the workspace from a phone. Use `~/works/project` on macOS, Linux or Windows. Windows also accepts `~\works\project`.
+- **Dashboard** - open **Dashboard** in the sidebar for the current profile’s requests, results, running tasks, active agent terminals and workspaces, plus provider usage when available. Choose **Customize** to show or hide sections and optionally open the dashboard on startup on this device. Selecting an alert opens its details for review.
 - **Tab Templates** - quickly add Shell, Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Dev Server, Files, and other preset tabs
 - **File Manager** - browse and edit files in a tree, or use [Commander](#files-commander) to work with two folders side by side
 - **Embedded Browser** - open web pages directly in a tab with URL bar and navigation controls

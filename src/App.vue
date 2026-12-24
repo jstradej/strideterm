@@ -132,6 +132,7 @@
       <ProfileBar @click="store.openProfilesDialog()" />
       <SidebarPanel
         :drawer-open="sidebarOpen"
+        @open-dashboard="openDashboard"
         @activate="closeSidebar"
         @create-worktree="store.createWorktreeWithDialog($event)"
         @edit-workspace="onEditWorkspace($event)"
@@ -360,6 +361,7 @@
       />
     </div>
     <SessionNavigator :open="sessionNavigatorOpen" @close="closeSessionNavigator" />
+    <WorkspaceDashboard v-if="dashboardOpen && store.payload" @close="dashboardOpen = false" />
     <SettingsPage v-if="settingsLayer" :key="settingsLayer.id" v-bind="settingsLayer.props" />
   </div>
 
@@ -494,6 +496,7 @@ import LayoutPicker from "./components/layout/LayoutPicker.vue";
 import TabPickerDropdown from "./components/layout/TabPickerDropdown.vue";
 import NotificationCenter from "./components/layout/NotificationCenter.vue";
 import SessionNavigator from "./components/layout/SessionNavigator.vue";
+import { readDashboardPreferences } from "./app/dashboard-preferences.js";
 import UsageStatusBar from "./components/layout/UsageStatusBar.vue";
 import ReviewPrActionApprovals from "./components/layout/ReviewPrActionApprovals.vue";
 import NotificationToast from "./components/layout/NotificationToast.vue";
@@ -542,6 +545,7 @@ function showQuickOpen() {
 }
 provide(quickOpenKey, showQuickOpen);
 const SettingsPage = defineAsyncComponent(() => import("./components/dialogs/SettingsDialog.vue"));
+const WorkspaceDashboard = defineAsyncComponent(() => import("./components/layout/WorkspaceDashboard.vue"));
 
 const peerWindow = isPeerWindow();
 const peerHostLabel = windowBackend.value.kind === "peer" ? windowBackend.value.hostLabel : "";
@@ -554,6 +558,9 @@ if (
 }
 
 const reviewCommentRequest = reviewCommentQuery?.request;
+const dashboardOpen = ref(
+  !reviewCommentRequest && !window.strideterm?.startupFlags?.commander && readDashboardPreferences().startup,
+);
 if (reviewCommentRequest) {
   let handled = false;
   let pending = false;
@@ -593,6 +600,7 @@ let unsubscribeNotificationOpen: (() => void) | undefined;
 
 function openNotificationFromActivation(sessionId: unknown, sourceId?: unknown): void {
   if (typeof sessionId !== "string" || !sessionId) return;
+  dashboardOpen.value = false;
   const session = notifStore.sessions.find((item) => item.id === sessionId && sessionInActiveProfile(item));
   if (!session) {
     notifStore.openPanelOnTab("alerts");
@@ -673,6 +681,27 @@ async function closeSessionNavigator(opened = false) {
   navigatorTrigger.value?.focus({ preventScroll: true });
 }
 const sidebarOpen = ref(false);
+function openDashboard() {
+  if (sidebarOpen.value) drawerTrigger.value?.focus({ preventScroll: true });
+  closeSidebar();
+  notifStore.closePanel();
+  dashboardOpen.value = true;
+}
+
+// Never let a full-screen native dialog cover a host prompt or a disconnection.
+watch(
+  () =>
+    store.overlay ||
+    store.peerFailure ||
+    store.bootstrapError ||
+    sshStore.authPrompt ||
+    sshStore.hostKeyWarning ||
+    store.reviewPrActionProposals.length,
+  (blocked) => {
+    if (blocked) dashboardOpen.value = false;
+  },
+  { immediate: true },
+);
 const settingsLayer = computed(() => store.dialogLayers.find((layer) => layer.name === "SettingsDialog"));
 let settingsOpener: HTMLElement | null = null;
 watch(
