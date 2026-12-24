@@ -15,6 +15,7 @@ import type { ReviewTrustState } from "../pull-request-review.js";
 import type { ReviewPrActionsState } from "../review-pr-actions.js";
 import type { AppDistribution, MicrosoftStoreUpdateStatus } from "../app-distribution.js";
 import type { AgentUsageSettings } from "../agent-usage.js";
+import type { UsageWarningsState } from "../usage-limit-warning.js";
 import type { JiraWorkspaceViewsSnapshot } from "./jira-workspace-views.js";
 import type { JiraConnectionHealthState } from "../jira-error-codes.js";
 
@@ -1560,6 +1561,8 @@ export interface StatePayload {
   peerAttachmentCopies: PeerAttachmentCopiesState;
   /** Review agents waiting in their terminal for the user to trust their checkout (runtime-only). */
   reviewTrust: ReviewTrustState;
+  /** Usage limits close or used up while agents run on them (runtime-only). */
+  usageWarnings: UsageWarningsState;
   /** Pending MCP PR actions awaiting an explicit application decision. */
   reviewPrActions: ReviewPrActionsState;
   /** Per-remote-client context — only set when the payload is composed for a specific remote session. */
@@ -1667,6 +1670,8 @@ export interface RemoteStateV2 {
   peerAttachmentCopies: PeerAttachmentCopiesState;
   /** Only the client's profile's review agents waiting for folder trust. */
   reviewTrust: ReviewTrustState;
+  /** Only the client's profile's usage limit warnings. */
+  usageWarnings: UsageWarningsState;
   /** Pending MCP PR actions in the remote client's active profile only. */
   reviewPrActions: ReviewPrActionsState;
   plugins: unknown[];

@@ -36,7 +36,7 @@ import { JIRA_SMART_FILTER_IDS } from "../shared/jira-smart-filters.js";
 import { REMOTE_CWD_MAX_LENGTH } from "../shared/ssh-remote-cwd.js";
 import { SSH_FILE_TEXT_MAX_BYTES } from "../shared/ssh-file-events.js";
 import { normalizeSshTmuxName } from "../shared/ssh-tmux.js";
-import { USAGE_INTERVAL_OPTIONS } from "../shared/agent-usage.js";
+import { USAGE_INTERVAL_OPTIONS, USAGE_WARN_PERCENT_OPTIONS } from "../shared/agent-usage.js";
 import {
   JIRA_CONNECTION_HEALTH_STATES,
   JIRA_REQUEST_ERROR_CODES,
@@ -320,6 +320,12 @@ export const agentUsageSettingsPatchSchema = z
       .refine((value) => (USAGE_INTERVAL_OPTIONS as readonly number[]).includes(value), "Unsupported interval.")
       .optional(),
     recordHistory: z.boolean().optional(),
+    limitWarnings: z.boolean().optional(),
+    warnAtPercent: z
+      .number()
+      .refine((value) => (USAGE_WARN_PERCENT_OPTIONS as readonly number[]).includes(value), "Unsupported threshold.")
+      .optional(),
+    autoSnapshot: z.boolean().optional(),
   })
   .strict();
 

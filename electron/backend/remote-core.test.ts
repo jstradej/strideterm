@@ -1400,3 +1400,15 @@ describe("GitLab remote core", () => {
     expect(mutate(() => undefined)).toBe(base);
   });
 });
+
+test("usage limit warnings reach only the profile they were raised for", () => {
+  const usageWarnings = {
+    active: [
+      { id: "usage-a", profileId: "p1" },
+      { id: "usage-b", profileId: "p2" },
+    ],
+  };
+  const payload = { appState: { workspaces: [] }, usageWarnings };
+  expect(buildRemoteCore(payload, { profileId: "p2" }).usageWarnings).toEqual({ active: [usageWarnings.active[1]] });
+  expect(buildRemoteCore(payload).usageWarnings).toEqual({ active: [] });
+});

@@ -1586,7 +1586,7 @@ describe("credentialRemoveSchema", () => {
 });
 
 describe("usage settings and history schemas", () => {
-  test("settings patch accepts a partial of the three fields and nothing else", () => {
+  test("settings patch accepts a partial of the usage fields and nothing else", () => {
     const parse = (value: unknown) => validateIpc(agentUsageSettingsPatchSchema, value, "agent-usage:settings:update");
     expect(parse({})).toEqual({});
     expect(parse({ enabled: false, intervalMinutes: 15, recordHistory: true })).toEqual({
@@ -1594,7 +1594,23 @@ describe("usage settings and history schemas", () => {
       intervalMinutes: 15,
       recordHistory: true,
     });
-    for (const bad of [{ intervalMinutes: 3 }, { intervalMinutes: "5" }, { enabled: 1 }, { extra: true }, null, []]) {
+    expect(parse({ limitWarnings: false, warnAtPercent: 75, autoSnapshot: true })).toEqual({
+      limitWarnings: false,
+      warnAtPercent: 75,
+      autoSnapshot: true,
+    });
+    for (const bad of [
+      { intervalMinutes: 3 },
+      { intervalMinutes: "5" },
+      { enabled: 1 },
+      { extra: true },
+      { warnAtPercent: 91 },
+      { warnAtPercent: "90" },
+      { limitWarnings: 0 },
+      { autoSnapshot: "no" },
+      null,
+      [],
+    ]) {
       expect(() => parse(bad)).toThrow();
     }
   });

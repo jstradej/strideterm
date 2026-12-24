@@ -3116,6 +3116,8 @@ async function createFixture({
       createReviewBridgeStore: async () => reviewBridgeStore,
       execFileText,
       checkRemoteOrigin,
+      // Limit warnings are on by default: no test may reach the real CLIs through them.
+      readAccountUsage: async () => [],
       ...dependencies,
     },
   });
@@ -8756,20 +8758,36 @@ describe("runtime integration", () => {
     const fixture = await createFixture();
     fixtures.push(fixture);
     const read = () => fixture.runtime.getPayload().appState.settings.agentUsage;
+    const defaults = {
+      enabled: true,
+      intervalMinutes: 5,
+      recordHistory: false,
+      limitWarnings: true,
+      warnAtPercent: 90,
+      autoSnapshot: false,
+    };
+    const chosen = {
+      enabled: false,
+      intervalMinutes: 30,
+      recordHistory: true,
+      limitWarnings: false,
+      warnAtPercent: 75,
+      autoSnapshot: true,
+    };
 
-    expect(read()).toEqual({ enabled: true, intervalMinutes: 5, recordHistory: false });
-    await fixture.runtime.updateAgentUsageSettings({ enabled: false, intervalMinutes: 30, recordHistory: true });
-    expect(read()).toEqual({ enabled: false, intervalMinutes: 30, recordHistory: true });
+    expect(read()).toEqual(defaults);
+    await fixture.runtime.updateAgentUsageSettings(chosen);
+    expect(read()).toEqual(chosen);
 
     await fixture.runtime.updateSettings({
       palette: "forest",
-      agentUsage: { enabled: true, intervalMinutes: 1, recordHistory: false },
+      agentUsage: { ...defaults, intervalMinutes: 1 },
     });
-    expect(read()).toEqual({ enabled: false, intervalMinutes: 30, recordHistory: true });
+    expect(read()).toEqual(chosen);
     expect(fixture.runtime.getPayload().appState.settings.palette).toBe("forest");
 
     await fixture.runtime.updateAgentUsageSettings({ enabled: true });
-    expect(read()).toEqual({ enabled: true, intervalMinutes: 30, recordHistory: true });
+    expect(read()).toEqual({ ...chosen, enabled: true });
   });
 
   test("a usage settings change is broadcast to every window", async () => {
@@ -8787,6 +8805,136 @@ describe("runtime integration", () => {
     fixtures.push(fixture);
     await fixture.runtime.updateAgentUsageSettings({ enabled: false });
     await expect(fixture.runtime.readAgentUsage(undefined, true)).resolves.toEqual([]);
+  });
+
+  describe("usage limit warnings", () => {
+    const reading = (usedPercent: number) => [
+      {
+        provider: "claude" as const,
+        checkedAt: Date.now(),
+        account: { label: "someone@example.com", key: "secret-account-key" },
+        windows: [{ label: "5-hour", usedPercent, resetsAt: Date.now() + 2 * 60 * 60_000 }],
+      },
+    ];
+    async function usageFixture() {
+      const readAccountUsage = vi.fn(async () => reading(92));
+      const fixture = await createFixture({
+        initialState: {
+          workspaces: [
+            {
+              id: "usage-ws",
+              name: "Usage",
+              cwd: os.tmpdir(),
+              panels: [{ id: "claude-tab", title: "Claude", command: "claude", startup: "manual" }],
+            },
+          ],
+        },
+        dependencies: { readAccountUsage },
+      });
+      fixtures.push(fixture);
+      const workspaceId = "usage-ws";
+      const sessionId = `${workspaceId}:claude-tab`;
+      fixture.sessionManager.sessions.set(sessionId, { id: sessionId, status: "running" });
+      const events = vi.fn();
+      fixture.runtime._externalNotificationEventsForTest().on("event", events);
+      const telegram = vi.spyOn(fixture.runtime._telegramManagerForTest(), "forwardAlert").mockResolvedValue(undefined);
+      const active = () => fixture.runtime.getPayload().usageWarnings.active;
+      return { ...fixture, readAccountUsage, workspaceId, sessionId, events, telegram, active };
+    }
+
+    test("no working agent: nothing is probed", async () => {
+      const fixture = await usageFixture();
+      await fixture.runtime.updateAgentUsageSettings({ warnAtPercent: 90 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(fixture.readAccountUsage).not.toHaveBeenCalled();
+      expect(fixture.active()).toEqual([]);
+    });
+
+    test("a working agent gets one warning and one notification, and no alert", async () => {
+      const fixture = await usageFixture();
+      fixture.runtime.notifyAgentHook(fixture.sessionId, "", "UserPromptSubmit");
+      await fixture.runtime.updateAgentUsageSettings({ warnAtPercent: 90 });
+      await vi.waitFor(() => expect(fixture.active()).toHaveLength(1));
+      expect(fixture.active()[0]).toMatchObject({
+        sessions: [{ sessionId: fixture.sessionId, workspaceId: fixture.workspaceId }],
+      });
+      await fixture.runtime.readAgentUsage();
+      expect(fixture.events).toHaveBeenCalledTimes(1);
+      expect(fixture.events.mock.calls[0]![0]).toMatchObject({
+        kind: "usage",
+        dedupeKey: fixture.active()[0]!.id,
+        title: "Claude 5-hour limit 92% used",
+      });
+      expect(fixture.telegram).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify([fixture.events.mock.calls, fixture.telegram.mock.calls])).not.toContain("example.com");
+      expect(fixture.runtime.getPayload().attention.byWorkspace?.[fixture.workspaceId]?.alerts ?? []).toEqual([]);
+
+      // Turning the warnings off clears them at once.
+      await fixture.runtime.updateAgentUsageSettings({ limitWarnings: false });
+      expect(fixture.active()).toEqual([]);
+      await fixture.runtime.readAgentUsage();
+      expect(fixture.active()).toEqual([]);
+    });
+
+    test("an agent without hooks counts once the user has typed into its tab", async () => {
+      const fixture = await usageFixture();
+      fixture.sessionManager.emit("terminal:data", { sessionId: fixture.sessionId, data: "Ready\r\n" });
+      fixture.runtime.writeToSession(fixture.sessionId, "fix the bug\r", "win-default");
+      await fixture.runtime.updateAgentUsageSettings({ warnAtPercent: 90 });
+      await vi.waitFor(() => expect(fixture.active()).toHaveLength(1));
+    });
+
+    test("a task worker is counted although the task runner consumes its prompt hook", async () => {
+      const readAccountUsage = vi.fn(async () => reading(92));
+      const fixture = await createFixture({
+        initialState: {
+          workspaces: [
+            { id: "first-ws", name: "First", cwd: os.tmpdir(), panels: [] },
+            {
+              id: "task-ws",
+              name: "Task",
+              kind: "task",
+              cwd: os.tmpdir(),
+              panels: [
+                { id: "worker", title: "Worker", command: "claude", startup: "manual" },
+                { id: "judge", title: "Judge", command: "claude", startup: "manual" },
+              ],
+              task: { description: "x", state: "idle", workerPanelId: "worker", judgePanelId: "judge" },
+            },
+          ],
+        },
+        dependencies: { readAccountUsage },
+      });
+      fixtures.push(fixture);
+      fixture.sessionManager.sessions.set("task-ws:worker", { id: "task-ws:worker", status: "running" });
+      const events = vi.fn();
+      fixture.runtime._externalNotificationEventsForTest().on("event", events);
+      fixture.runtime.notifyAgentHook("task-ws:worker", "", "UserPromptSubmit");
+      await fixture.runtime.updateAgentUsageSettings({ warnAtPercent: 90 });
+      await vi.waitFor(() =>
+        expect(fixture.runtime.getPayload().usageWarnings.active).toMatchObject([{ sessions: [], managedSessions: 1 }]),
+      );
+      // The notification leads to the task, not to whichever workspace happens to be first.
+      expect(events.mock.calls[0]![0]).toMatchObject({ workspaceId: "task-ws" });
+    });
+
+    test("a failing notification does not fail the usage reading", async () => {
+      const fixture = await usageFixture();
+      fixture.runtime._externalNotificationEventsForTest().on("event", () => {
+        throw new Error("boom");
+      });
+      fixture.runtime.notifyAgentHook(fixture.sessionId, "", "UserPromptSubmit");
+      await expect(fixture.runtime.readAgentUsage()).resolves.toBeInstanceOf(Array);
+    });
+
+    test("a closed tab is left out of the payload before the next reading", async () => {
+      const fixture = await usageFixture();
+      fixture.runtime.notifyAgentHook(fixture.sessionId, "", "UserPromptSubmit");
+      await fixture.runtime.updateAgentUsageSettings({ warnAtPercent: 90 });
+      await vi.waitFor(() => expect(fixture.active()).toHaveLength(1));
+      fixture.sessionManager.sessions.delete(fixture.sessionId);
+      expect(fixture.active()).toEqual([]);
+    });
   });
 
   test("updateSettings ignores the retired Git shell setting while preserving other Git UI settings", async () => {

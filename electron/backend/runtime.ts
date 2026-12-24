@@ -513,10 +513,18 @@ import type {
 import { createGeminiUsageObserver } from "./agent-usage/gemini.js";
 import { createUsageAccountStore } from "./agent-usage/account-store.js";
 import { createAgentUsageReader } from "./agent-usage/read.js";
+import {
+  createLimitMonitor,
+  relevantUsageSessions,
+  usageLimitNotificationText,
+  type LimitMonitorSession,
+} from "./agent-usage/limit-monitor.js";
+import type { UsageLimitWarning } from "../shared/usage-limit-warning.js";
 import { createConversationHistory } from "./agent-conversations.js";
 import { createUsageHistoryStore } from "./agent-usage/history-store.js";
 import {
   DEFAULT_AGENT_USAGE_SETTINGS,
+  type AgentUsage,
   type AgentUsageSettings,
   type UsageHistoryQuery,
 } from "../shared/agent-usage.js";
@@ -817,6 +825,8 @@ interface RuntimeDependencies {
    */
   startRelayOrigin?: RelayOriginStarter;
   rmPath?: (dirPath: string) => Promise<void>;
+  /** Test seam: the quota reading of the default sign-ins, so a test never probes a real CLI. */
+  readAccountUsage?: (forceRefresh?: boolean) => Promise<AgentUsage[]>;
   checkRemoteOrigin?: typeof checkRemoteOrigin;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getTerminalEnvironment?: (...args: any[]) => any;
@@ -1426,6 +1436,16 @@ export async function createRuntime({
     },
     write: (sessionId, data) => sessions.writeToSession(sessionId, data),
     changed: () => broadcastState(),
+  });
+  // Early warning about a usage limit running out under running agents (payload `usageWarnings`). The clock and
+  // the decision when a reading is worth a CLI probe are further down, with the other usage timers.
+  // Turns as the monitor sees them. The signal is not enough: the task runner consumes `UserPromptSubmit` of its
+  // tabs before the signal learns of it, and automation consumes the idle `Stop`.
+  const usageTurns = new Map<string, { promptAt: number; turnActive: boolean }>();
+  const usageLimitMonitor = createLimitMonitor({
+    log,
+    onRaised: (warning) => notifyUsageLimit(warning),
+    onChange: () => broadcastState(),
   });
   // The first message of an interactive agent a backend action started (a pipeline run, …). Same lifetime as above:
   // consumed by the session's first launch, never persisted. Unlike the review launch it changes nothing else about
@@ -4235,6 +4255,14 @@ export async function createRuntime({
       }
     }
 
+    if (!payload.agent_id) {
+      if (hook === "UserPromptSubmit") usageTurns.set(sessionId, { promptAt: Date.now(), turnActive: true });
+      else if (hook === "Stop" || abnormalEnd) {
+        const turnState = usageTurns.get(sessionId);
+        if (turnState) turnState.turnActive = false;
+      }
+    }
+
     // --- 2. Task runner first dibs ---
     try {
       const consumed = taskRunner.onHookEvent({ sessionId, hook, subtype });
@@ -6040,6 +6068,7 @@ export async function createRuntime({
       sshFileTransfers: sshFileService.transfers.getPayload(),
       peerAttachmentCopies: runtimePeers.getAttachmentCopiesPayload(),
       reviewTrust: { waiting: reviewTrust.waiting() },
+      usageWarnings: { active: usageLimitWarnings(state) },
       reviewPrActions: reviewPrActionService?.stateFor() || { pending: [] },
       azureClosedPrCleanup: {
         parentWorkspaceIds: [...azureClosedPrCleanupInFlight],
@@ -7477,6 +7506,7 @@ export async function createRuntime({
     extendWithinMs: () => Math.max(3 * usageIntervalMs(), 30 * 60_000),
   });
   const createUsageReader = () =>
+    dependencies.readAccountUsage ??
     createAgentUsageReader(usageAccounts, {
       // The runtime's recording clock and each window's poll run out of phase; a reading that lasts until just
       // before the next scheduled check keeps them at one CLI probe per interval. Refresh still forces a read.
@@ -7506,6 +7536,137 @@ export async function createRuntime({
     usageHistoryTimer.unref?.();
   }
   armUsageHistoryTimer(USAGE_HISTORY_FIRST_CHECK_MS);
+
+  let usageLimitTimer: NodeJS.Timeout | undefined;
+  let usageLimitKick: NodeJS.Timeout | undefined;
+  let usageLimitStopped = false;
+  const usageLimitsOn = () => !usageLimitStopped && agentUsageSettings().enabled && agentUsageSettings().limitWarnings;
+
+  function usageLimitSessions(): LimitMonitorSession[] {
+    return getState().workspaces.flatMap((workspace) =>
+      workspace.panels.flatMap((panel) => {
+        const sessionId = createSessionId(workspace.id, panel.id);
+        if (sessions.sessions.get(sessionId)?.status !== "running") return [];
+        const signal = sessionSignals.get(sessionId);
+        return [
+          {
+            sessionId,
+            workspace,
+            panel,
+            running: true,
+            managed:
+              workspace.kind === "task" ||
+              workspace.kind === "automation" ||
+              Boolean(automationRunner?.ownsSession(sessionId)),
+            turnActive: usageTurns.get(sessionId)?.turnActive ?? signal?.turnActive === true,
+            lastPromptAt: Math.max(
+              usageTurns.get(sessionId)?.promptAt ?? 0,
+              signal?.lastPromptAt ?? 0,
+              // An agent without hooks reports no prompt; the user's own input is the only sign it is in use.
+              signal?.hasUserInput && !signal.hookCapable ? signal.lastUserInteractionAt : 0,
+            ),
+          },
+        ];
+      }),
+    );
+  }
+
+  function feedUsageLimitMonitor(readings: AgentUsage[]): void {
+    if (!usageLimitsOn()) return;
+    // Also called from `readAgentUsage`: a failing warning must not fail the Usage panel.
+    try {
+      usageLimitMonitor.update(readings, usageLimitSessions(), agentUsageSettings());
+    } catch (error) {
+      log.warn("usage limit warning failed", { err: errorMessage(error) });
+    }
+  }
+
+  async function checkUsageLimits(): Promise<void> {
+    if (!usageLimitsOn()) return;
+    // Nobody to warn: the CLIs are not probed.
+    if (!usageLimitMonitor.hasRelevantSession(usageLimitSessions())) {
+      usageLimitMonitor.clear();
+      return;
+    }
+    feedUsageLimitMonitor(await readAccountUsage(false));
+  }
+
+  function armUsageLimitTimer(firstCheckMs: number): void {
+    clearInterval(usageLimitTimer);
+    clearTimeout(usageLimitKick);
+    usageLimitTimer = undefined;
+    usageLimitKick = undefined;
+    if (!usageLimitsOn()) return;
+    const check = () =>
+      void checkUsageLimits().catch((error: unknown) =>
+        log.warn("usage limit check failed", { err: errorMessage(error) }),
+      );
+    usageLimitKick = setTimeout(check, firstCheckMs);
+    usageLimitKick.unref?.();
+    usageLimitTimer = setInterval(check, usageIntervalMs());
+    usageLimitTimer.unref?.();
+  }
+  armUsageLimitTimer(USAGE_HISTORY_FIRST_CHECK_MS);
+
+  /** The warnings as the payload carries them: tabs closed since the last reading are left out. */
+  function usageLimitWarnings(state: AppState): UsageLimitWarning[] {
+    const present = (workspaceId: string, sessionId: string) =>
+      sessions.sessions.has(sessionId) &&
+      Boolean(
+        state.workspaces
+          .find((workspace) => workspace.id === workspaceId)
+          ?.panels.some((panel) => createSessionId(workspaceId, panel.id) === sessionId),
+      );
+    return usageLimitMonitor.active().flatMap((warning) => {
+      const open = warning.sessions.filter((session) => present(session.workspaceId, session.sessionId));
+      return open.length || warning.managedSessions ? [{ ...warning, sessions: open }] : [];
+    });
+  }
+
+  // Never through raiseAlert: a panel holds one alert, so this would replace a pending question.
+  function notifyUsageLimit(warning: UsageLimitWarning): void {
+    const state = getState();
+    // A warning about task or automation tabs only names no tab, so it leads to the first of those.
+    const workspaceId =
+      warning.sessions[0]?.workspaceId ??
+      relevantUsageSessions(usageLimitSessions(), Date.now(), process.platform).find(
+        (session) => session.profileId === warning.profileId && session.provider === warning.provider,
+      )?.workspaceId ??
+      "";
+    const workspaceName = state.workspaces.find((workspace) => workspace.id === workspaceId)?.name || "";
+    const { title, detail } = usageLimitNotificationText(warning, Date.now());
+    externalNotificationEvents.emit(
+      "event",
+      buildExternalNotificationEvent({
+        eventId: warning.id,
+        dedupeKey: warning.id,
+        profileId: warning.profileId,
+        workspaceId,
+        kind: "usage",
+        urgency: "normal",
+        title,
+        detail,
+        workspaceName,
+      }),
+    );
+    void telegramManager
+      .forwardAlert({
+        alertId: warning.id,
+        workspaceId,
+        panelId: "",
+        workspaceName,
+        panelTitle: "Usage",
+        kind: "usage",
+        urgency: "normal",
+        title,
+        detail,
+        workspaceProfileId: warning.profileId,
+        workspaceProfileName: resolveProfileDisplayName(warning.profileId),
+      })
+      .catch((error: unknown) =>
+        log.warn("usage limit notification could not be forwarded", { err: errorMessage(error) }),
+      );
+  }
   const lastRateLimitAlertAt = new Map<string, number>();
   const RATE_LIMIT_ALERT_DEDUP_MS = 60_000;
 
@@ -7808,6 +7969,7 @@ export async function createRuntime({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sessions.on("terminal:spawned", (payload: any) => {
     liveConversations.delete(payload.sessionId);
+    usageTurns.delete(payload.sessionId);
     if (isSshMcpSessionId(payload.sessionId)) return;
     const sessionId = String(payload.sessionId || "");
     taskRunner.cancelPendingInput(sessionId);
@@ -7843,6 +8005,7 @@ export async function createRuntime({
   sessions.on("terminal:removed", (payload: any) => {
     localDevServers.remove(payload.sessionId);
     liveConversations.delete(payload.sessionId);
+    usageTurns.delete(payload.sessionId);
     const sessionId = String(payload.sessionId || "");
     if (isSshMcpSessionId(sessionId)) return;
     retireSession(sessionId);
@@ -15073,11 +15236,15 @@ export async function createRuntime({
       readAccountUsage = createUsageReader();
     },
     async updateAgentUsageSettings(patch: Partial<AgentUsageSettings>): Promise<AgentUsageSettings> {
+      const previous = agentUsageSettings();
       await store.mutate((draft: AppState) => {
         draft.settings.agentUsage = { ...(draft.settings.agentUsage ?? DEFAULT_AGENT_USAGE_SETTINGS), ...patch };
       });
+      // A warning raised under another threshold, or before warnings were turned off, goes at once.
+      if (!usageLimitsOn() || agentUsageSettings().warnAtPercent !== previous.warnAtPercent) usageLimitMonitor.clear();
       broadcastState();
       armUsageHistoryTimer(0);
+      armUsageLimitTimer(0);
       return agentUsageSettings();
     },
     async listAgentConversations(windowId: string) {
@@ -15098,6 +15265,7 @@ export async function createRuntime({
     async readAgentUsage(sessionId?: string, forceRefresh = false) {
       if (!agentUsageSettings().enabled) return [];
       const [accounts, listed] = await Promise.all([readAccountUsage(forceRefresh), readGeminiKnownAccounts()]);
+      feedUsageLimitMonitor(accounts);
       // Gemini's metadata may describe a different login from the selected terminal.
       const terminal = geminiUsage.readGeminiUsage(sessionId);
       return [...accounts, listed.length ? { ...terminal, otherAccounts: listed } : terminal];
@@ -19529,6 +19697,9 @@ export async function createRuntime({
       mobileIdempotencyStore.close?.();
       clearInterval(usageHistoryTimer);
       clearTimeout(usageHistoryKick);
+      usageLimitStopped = true;
+      clearInterval(usageLimitTimer);
+      clearTimeout(usageLimitKick);
       await conversationHistory.flush();
       usageHistory.close();
       // State is already persisted on each mutate/replace operation.

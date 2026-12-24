@@ -63,12 +63,22 @@ export interface AgentUsageSettings {
   enabled: boolean;
   intervalMinutes: number;
   recordHistory: boolean;
+  /** Warn when a default sign-in's usage limit is close or used up while agents run on it. */
+  limitWarnings: boolean;
+  warnAtPercent: number;
+  /** Save handoff files when a warning appears. It only writes files, never into a terminal. */
+  autoSnapshot: boolean;
 }
+
+export const USAGE_WARN_PERCENT_OPTIONS = [75, 80, 85, 90, 95] as const;
 
 export const DEFAULT_AGENT_USAGE_SETTINGS: AgentUsageSettings = {
   enabled: true,
   intervalMinutes: 5,
   recordHistory: false,
+  limitWarnings: true,
+  warnAtPercent: 90,
+  autoSnapshot: false,
 };
 
 export type UsageHistoryProvider = "claude" | "codex";

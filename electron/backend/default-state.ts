@@ -50,7 +50,11 @@ import {
 import { clampJiraPollSeconds, JIRA_POLL_DEFAULT_SECONDS } from "../shared/jira-poll-interval.js";
 import { normalizeSidebarNotes } from "./sidebar-notes.js";
 import { hasKindSpecificParent } from "../shared/workspace-tree.js";
-import { DEFAULT_AGENT_USAGE_SETTINGS, USAGE_INTERVAL_OPTIONS } from "../shared/agent-usage.js";
+import {
+  DEFAULT_AGENT_USAGE_SETTINGS,
+  USAGE_INTERVAL_OPTIONS,
+  USAGE_WARN_PERCENT_OPTIONS,
+} from "../shared/agent-usage.js";
 
 const UTF8_DECODER = (() => {
   try {
@@ -2258,6 +2262,11 @@ export function normalizeState(
           ? (raw.intervalMinutes as number)
           : fallback.intervalMinutes,
         recordHistory: typeof raw.recordHistory === "boolean" ? raw.recordHistory : fallback.recordHistory,
+        limitWarnings: typeof raw.limitWarnings === "boolean" ? raw.limitWarnings : fallback.limitWarnings,
+        warnAtPercent: (USAGE_WARN_PERCENT_OPTIONS as readonly unknown[]).includes(raw.warnAtPercent)
+          ? (raw.warnAtPercent as number)
+          : fallback.warnAtPercent,
+        autoSnapshot: typeof raw.autoSnapshot === "boolean" ? raw.autoSnapshot : fallback.autoSnapshot,
       };
     })(),
     isolateNewWorkspaces: rawSettings.isolateNewWorkspaces === true,

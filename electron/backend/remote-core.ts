@@ -909,6 +909,11 @@ export function buildRemoteCore(
         matchesProfile(entry, scope),
       ) as RemoteStateV2["reviewTrust"]["waiting"],
     },
+    usageWarnings: {
+      active: ((composed.usageWarnings?.active || []) as AnyRecord[]).filter((warning) =>
+        matchesProfile(warning, scope),
+      ) as RemoteStateV2["usageWarnings"]["active"],
+    },
     reviewPrActions: {
       pending: ((composed.reviewPrActions?.pending || []) as AnyRecord[]).filter((proposal) =>
         matchesProfile(proposal, scope),
@@ -984,6 +989,7 @@ export const STATE_PAYLOAD_KEYS: ReadonlySet<string> = new Set([
   "sshFileTransfers",
   "peerAttachmentCopies",
   "reviewTrust",
+  "usageWarnings",
   "reviewPrActions",
   "secureStorage",
   "remoteClient",
