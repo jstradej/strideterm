@@ -1,0 +1,44 @@
+name: Windows unit tests
+
+# The full `npm test`, spread over three runners. On one Windows runner it took
+# 18-27 minutes and decided how long both CI and a release had to run.
+# ci.yml and release.yml call the same jobs, so CI exercises what a release relies on.
+#
+# Upload no artifacts here: release.yml attaches every artifact of its run to the
+# GitHub release.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Together these must cover `npm test`: test:except-backend plus every test:backend shard.
+          - part: UI and packaging config
+            run: npm run test:except-backend
+          # runtime.test.ts alone takes about 10 minutes and sets the floor, so a third shard gains nothing.
+          - part: backend 1 of 2
+            run: npm run test:backend -- --shard=1/2
+          - part: backend 2 of 2
+            run: npm run test:backend -- --shard=2/2
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run tests
+        # PowerShell's npm wrapper can swallow the `--` before --shard; cmd passes it through.
+        shell: cmd
+        run: ${{ matrix.run }}
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile

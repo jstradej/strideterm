@@ -92,7 +92,9 @@ jobs:
       - run: npm ci
       - name: Security audit
         run: npx tsx scripts/audit-gate.mts
+      # Windows runs the same tests in test-windows below. Publication needs both.
       - run: npm test
+        if: matrix.os != 'windows-latest'
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
       - run: npm run build
@@ -146,8 +148,12 @@ jobs:
             release/latest-linux.yml
           if-no-files-found: warn
 
+  test-windows:
+    needs: [bootstrap-check, secret-scan]
+    uses: ./.github/workflows/windows-tests.yml
+
   # Signs and notarizes with the credentials of the macos-release environment. A missing secret fails
-  # the release instead of shipping an unsigned macOS build.
+  # the release instead of shipping an unsigned macOS build. Also runs the macOS unit tests.
   build-macos:
     needs: [bootstrap-check, secret-scan]
     permissions:
@@ -193,7 +199,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, build-macos, sbom]
+    needs: [build, test-windows, build-macos, sbom]
     runs-on: ubuntu-latest
     # Only this job needs write access — it creates the GitHub Release.
     # Scoping the permission here (rather than at workflow level) means a
