@@ -25252,7 +25252,7 @@ describe("internal MCP: creating and watching task agents", () => {
     expect(fixture.runtime.getPayload().automations.recentAgentChanges?.at(-1)?.action).toBe("deleted");
   });
 
-  test("an automation agent inherits Jira and SSH access and loses both real broker grants when its parent revokes them", async () => {
+  test.for(Array.from({ length: 10 }, (_, i) => i))("an automation agent inherits Jira and SSH access and loses both real broker grants when its parent revokes them", async () => {
     const repo = await createRepo();
     const fixture = await createMcpFixture({
       workspaces: [parentWorkspace(repo, { jiraMcpEnabled: true, sshMcpEnabled: true })],
@@ -25289,7 +25289,8 @@ describe("internal MCP: creating and watching task agents", () => {
     const journalPath = path.join(fixture.userDataPath, "automations", `${workspaceId}.json`);
     await vi.waitFor(async () => {
       const journal = JSON.parse(await fs.readFile(journalPath, "utf8"));
-      expect(journal.runs.find((item: { runId: string }) => item.runId === runId)?.state).toBe("running");
+      const entry = journal.runs.find((item: { runId: string }) => item.runId === runId);
+      expect(entry?.state, entry?.reason).toBe("running");
     });
     const { launch } = launchAgent(fixture, workspaceId, panel.id);
     expect(launch.env).toMatchObject({

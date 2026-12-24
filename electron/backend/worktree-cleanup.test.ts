@@ -92,6 +92,9 @@ describe("worktree cleanup against local Git", () => {
   test("blocks stale branches and active sessions after confirmation", async () => {
     const p = await preview();
     active = two;
+    for (const dir of [active, p.rows.find((row) => row.branch === "two")!.path]) {
+      console.warn("checkout identity", dir, realpathSync.native(dir), canonicalLockKey(dir), canonicalLockKey(realpathSync.native(dir)));
+    }
     run(one, "reset", "--hard", base);
     const { results } = await service.execute(request(p.token), "win");
     expect(results[0].error).toMatch(/changed/);
