@@ -1,6 +1,12 @@
 /* The native client reports keyboard overlap. Mobile browsers resize the visual viewport instead. */
+:root {
+  --strideterm-visible-height: calc(
+    min(100dvh, var(--strideterm-visual-height, 100dvh)) - var(--strideterm-keyboard-bottom, 0px)
+  );
+}
+
 .project-search {
-  --search-height: calc(min(100dvh, var(--strideterm-visual-height, 100dvh)) - var(--strideterm-keyboard-bottom, 0px));
+  --search-height: var(--strideterm-visible-height);
   --search-top: clamp(4px, var(--search-height) - 440px, 10dvh);
   --search-space: min(82dvh, var(--search-height) - var(--search-top) - 4px);
 }
@@ -158,6 +164,10 @@
     grid-template-rows: 1fr;
   }
 
+  .sidebar__tools {
+    flex-grow: 1;
+  }
+
   .sidebar__collapse-btn {
     display: none;
   }
@@ -165,6 +175,7 @@
   .sidebar__close-btn {
     display: grid;
     place-items: center;
+    margin-inline-start: auto;
   }
 
   /* ── Hamburger button ──
@@ -237,8 +248,7 @@
     left: 0;
     bottom: 0;
     width: min(300px, 85vw);
-    height: 100dvh;
-    height: 100%;
+    height: var(--strideterm-visible-height);
     min-height: 0;
     z-index: 100;
     background: var(--base-fill);
@@ -1571,4 +1581,173 @@ html.native-keyboard-viewport .mobile-input-bar:not(.mobile-input-bar--landscape
   .context-menu__item {
     min-height: 44px;
   }
+}
+
+.mobile-keyboard-open
+  .workspace-main:has(.workspace-pane--active:focus-within):not(:has(.workspace-pane__body--terminal)) {
+  max-height: var(--strideterm-visual-height, 100%);
+}
+
+/* WebViews keep the full document height while the keyboard covers the
+   bottom. Terminal panes pan independently and the Git commit dock already
+   reserves the inset. Leave both at their original size. */
+.mobile-keyboard-open
+  .workspace-main
+  > .terminal-stage:has(.workspace-pane--active:focus-within):not(
+    :has(.workspace-pane__body--terminal, .git-changes--mobile[data-mode="commit"])
+  ) {
+  height: calc(100% - var(--strideterm-keyboard-bottom, 0px));
+}
+
+.mobile-keyboard-open
+  .workspace-main:has(.workspace-pane--active :is(.monaco-editor-container[data-editable], .td textarea):focus-within)
+  > [data-role="workspace-hero"] {
+  height: 0;
+  overflow: hidden;
+}
+
+/* Keep the keyboard toggle and the file's Save action. Browsing controls
+   return when editing ends, without remounting the buffer or losing selection. */
+.mobile-keyboard-open
+  .workspace-main
+  .workspace-pane--active:has(.monaco-editor-container[data-editable]:focus-within)
+  :is(
+    .file-toolbar,
+    .file-breadcrumb,
+    .file-manager__mobile-views,
+    .file-manager__editor-tabs,
+    .fc__switch,
+    .fc__selection,
+    .fc__fkeys,
+    .fce__title
+  ) {
+  display: none;
+}
+
+.mobile-keyboard-open
+  .workspace-main
+  .file-preview:has(.monaco-editor-container[data-editable]:focus-within)
+  .file-preview__header {
+  flex-wrap: nowrap;
+  padding: 2px 8px;
+}
+
+.mobile-keyboard-open
+  .workspace-main
+  .file-preview:has(.monaco-editor-container[data-editable]:focus-within)
+  :is(.file-preview__meta, .file-preview__actions > :not(.file-preview__save)) {
+  display: none;
+}
+
+.mobile-keyboard-open
+  .workspace-main
+  .file-preview:has(.monaco-editor-container[data-editable]:focus-within)
+  .file-preview__actions {
+  flex: 0 0 auto;
+}
+
+.mobile-keyboard-open .td:has(.td__body:focus-within) > :is(.td__header, .td__tabs) {
+  display: none;
+}
+
+.mobile-keyboard-open .td__body:focus-within {
+  padding: 0;
+}
+
+.mobile-keyboard-open .td__editor-wrap:focus-within {
+  min-height: 0;
+}
+
+.mobile-keyboard-open .td__file-tabs {
+  overflow-x: auto;
+  margin-bottom: 0;
+}
+
+/* A dialog can set its own desktop max-height in vh. Constrain its scrolling
+   area to the space left by the keyboard, including in landscape. */
+.mobile-keyboard-open .overlay {
+  grid-template-rows: minmax(0, 1fr);
+  max-height: var(--strideterm-visible-height);
+}
+
+.mobile-keyboard-open .overlay > .dialog {
+  max-height: 100%;
+}
+
+.mobile-keyboard-open .automation-dialog:focus-within > .dialog__header {
+  display: none;
+}
+
+.mobile-keyboard-open .automation-dialog .automation-form {
+  overflow: auto;
+}
+.mobile-keyboard-open .automation-dialog .automation-form__body {
+  flex: none;
+}
+
+.mobile-keyboard-open
+  :is(.overlay, .workspace-pane--active, .jira-header-search__panel)
+  textarea:focus:not(.xterm-helper-textarea, .monaco-editor textarea) {
+  max-height: min(240px, calc(var(--strideterm-visible-height) * 0.6));
+  scroll-margin-block: 4px;
+}
+
+/* Native HTML dialogs are positioned against the full WebView. */
+.mobile-keyboard-open dialog:is(.fc__mark-dialog, .fc__content-search, .remote-editor) {
+  bottom: calc(100dvh - var(--strideterm-visible-height));
+  max-height: calc(var(--strideterm-visible-height) - 12px);
+  overflow: auto;
+}
+
+html.mobile-keyboard-open .navigator-backdrop {
+  height: var(--strideterm-visible-height);
+  grid-template-rows: minmax(0, 1fr);
+  padding-block: 4px;
+}
+html.mobile-keyboard-open .navigator {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+}
+html.mobile-keyboard-open .navigator input {
+  padding-block: 8px;
+}
+html.mobile-keyboard-open .navigator footer {
+  display: none;
+}
+
+/* On short screens four stacked notes sections can overlap. Let the whole
+   list scroll and give the focused section the available space while typing. */
+@media (max-height: 500px) {
+  .notification-center .sidebar-notes .sidebar-notes__split {
+    display: block;
+    overflow-y: auto;
+  }
+  .notification-center .sidebar-notes .sidebar-notes__divider {
+    display: none;
+  }
+}
+
+.mobile-keyboard-open .notification-center:not(.notification-center--pinned):focus-within {
+  top: 0;
+  max-height: var(--strideterm-visible-height);
+}
+
+.mobile-keyboard-open .notification-center .notification-center__alert-notes:focus-within {
+  max-height: 100%;
+}
+
+.mobile-keyboard-open .sidebar-notes__split:has(textarea:focus) {
+  display: block;
+  overflow-y: auto;
+}
+
+.mobile-keyboard-open .sidebar-notes__split:has(textarea:focus) > :not(:focus-within) {
+  display: none;
+}
+
+.mobile-keyboard-open .sidebar-notes:has(textarea:focus) textarea:focus {
+  min-height: 60px;
+  max-height: min(300px, calc(var(--strideterm-visible-height) * 0.55));
+  scroll-margin-block: 4px;
 }

@@ -555,7 +555,8 @@ async function toggleSystemKeyboard(event: Event) {
     return;
   }
   systemKeyboard.value = true;
-  if (!landscape.value && panelCollapsed.value) await expand();
+  if (landscape.value) landscapeExpanded.value = true;
+  else if (panelCollapsed.value) await expand();
   await nextTick();
   if (!requestIsCurrent()) return;
   inputRef.value?.blur();

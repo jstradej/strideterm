@@ -2824,7 +2824,7 @@ function positionPanel(): void {
       top: `${top}px`,
       left: `${PANEL_MARGIN}px`,
       width: `${Math.max(0, window.innerWidth - 2 * PANEL_MARGIN)}px`,
-      maxHeight: `calc(100dvh - var(--strideterm-keyboard-bottom, 0px) - ${top}px - ${PANEL_MARGIN}px)`,
+      maxHeight: `calc(var(--strideterm-visible-height) - ${top}px - ${PANEL_MARGIN}px)`,
     };
     return;
   }

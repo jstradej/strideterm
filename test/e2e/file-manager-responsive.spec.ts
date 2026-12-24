@@ -284,3 +284,138 @@ test("Files list keeps a visible name column in narrow containers", async ({ pag
     await mock.close();
   }
 });
+
+test.describe("Mobile editor keyboard", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  const name = "README.md";
+  const content = "A paragraph of text.\n".repeat(80) + "Last line";
+  let mock: Awaited<ReturnType<typeof startMockServer>>;
+  test.beforeEach(async ({ page }) => {
+    mock = await startMockServer({
+      fixture: "workspace-grid",
+      patchState: (payload) => {
+        payload.appState.workspaceGrid = null;
+      },
+    });
+    await page.route("**/api/file/list", (route) =>
+      route.fulfill({
+        json: {
+          path: "",
+          entries: [
+            {
+              name,
+              relativePath: name,
+              kind: "file",
+              size: content.length,
+              modifiedAt: "2026-10-10T12:00:00Z",
+              extension: ".md",
+              isHidden: false,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/file/git-status", (route) =>
+      route.fulfill({ json: { isRepo: false, entries: {}, directories: {} } }),
+    );
+    for (const endpoint of ["read", "preview"]) {
+      await page.route("**/api/file/" + endpoint, (route) =>
+        route.fulfill({ json: { kind: "text", content, mimeType: "text/plain" } }),
+      );
+    }
+  });
+  test.afterEach(async ({ page }) => {
+    await page.close();
+    await mock?.close();
+  });
+
+  test("Commander keeps the editor visible when a mobile browser shrinks", async ({ page }) => {
+    await openApp(page, mock);
+    await page.locator('.tab[data-view-id="files:panel-files"]').click();
+    await page.getByRole("button", { name: "Commander layout" }).click();
+    await page.setViewportSize({ width: 375, height: 738 });
+    await page.locator(".fcp__row").filter({ hasText: name }).first().click({ button: "right" });
+    await page.locator(".context-menu").getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = page.locator(".fce .monaco-editor");
+    await expect(editor).toBeVisible();
+    await page.getByRole("button", { name: "Show keyboard" }).tap();
+    await expect.poll(() => editor.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.setViewportSize({ width: 375, height: 344 });
+    await expect(page.locator(".fc__fkeys")).toBeHidden();
+    await expect.poll(async () => (await editor.boundingBox())!.height).toBeGreaterThan(200);
+    await expectContained(editor);
+    await page.locator(".mobile-keyboard-btn").tap();
+    await page.setViewportSize({ width: 375, height: 738 });
+    await expect(page.locator(".fc__fkeys")).toBeVisible();
+    assertNoErrors(page);
+  });
+
+  test("the toolbar focuses the file and keeps the last line above the native keyboard", async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      window.StridetermViewport = { postMessage() {} };
+    });
+    let saved = "";
+    await page.route("**/api/file/write", (route) => {
+      saved = route.request().postDataJSON().content;
+      return route.fulfill({ json: {} });
+    });
+    await openApp(page, mock);
+    await page.locator('.tab[data-view-id="files:panel-files"]').click();
+    await page.setViewportSize({ width: 375, height: 738 });
+    await page.locator(".tree-node__label").filter({ hasText: name }).tap();
+    const editor = page.locator(".file-preview .monaco-editor");
+    await expect(editor).toBeVisible();
+    const toggle = page.locator(".mobile-keyboard-btn");
+    await toggle.tap();
+    await expect.poll(() => editor.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    for (let i = 0; i < 8; i++) await page.keyboard.press("PageDown");
+    await page.keyboard.press("End");
+    await expect(editor.locator(".view-lines")).toContainText("Last line");
+    await page.keyboard.type(" typed");
+    await page.evaluate(() => window.__stridetermViewport!.update({ width: 375, height: 738, bottom: 394 }));
+    await expect(toggle).toHaveAccessibleName("Hide keyboard");
+    await expect(page.locator(".file-toolbar")).toBeHidden();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    await expect.poll(async () => (await editor.boundingBox())!.height).toBeGreaterThan(200);
+    await expect
+      .poll(async () => {
+        const rect = await editor.boundingBox();
+        return rect!.y + rect!.height;
+      })
+      .toBeLessThanOrEqual(344);
+    await expect(editor.locator(".view-lines")).toContainText("Last line typed");
+    await page.screenshot({ path: testInfo.outputPath("typing.png") });
+    await toggle.tap();
+    await expect.poll(() => editor.evaluate((el) => el.contains(document.activeElement))).toBe(false);
+    await page.evaluate(() => window.__stridetermViewport!.update({ width: 375, height: 738, bottom: 0 }));
+    await expect(toggle).toHaveAccessibleName("Show keyboard");
+    await expect(page.locator(".file-toolbar")).toBeVisible();
+    await toggle.tap();
+    await page.keyboard.type(" again");
+    await expect(editor.locator(".view-lines")).toContainText("typed again");
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => window.__stridetermViewport!.update({ width: 844, height: 390, bottom: 0 }));
+    await toggle.tap();
+    await page.evaluate(() => window.__stridetermViewport!.update({ width: 844, height: 390, bottom: 224 }));
+    await expect(page.locator(".file-toolbar")).toBeHidden();
+    await expect.poll(async () => (await editor.boundingBox())!.height).toBeGreaterThan(60);
+    await expect
+      .poll(async () => {
+        const rect = await editor.boundingBox();
+        return rect!.y + rect!.height;
+      })
+      .toBeLessThanOrEqual(166);
+    await page.getByRole("button", { name: "Save", exact: true }).tap();
+    await expect.poll(() => saved).toBe(content + " typed again");
+    await page.evaluate(() => window.__stridetermViewport!.update({ width: 844, height: 390, bottom: 0 }));
+    const filter = page.locator(".file-toolbar__search-input");
+    await filter.tap();
+    await page.evaluate(() => window.__stridetermViewport!.update({ width: 844, height: 390, bottom: 224 }));
+    await toggle.tap();
+    await expect(filter).not.toBeFocused();
+    await page.evaluate(() => window.__stridetermViewport!.update({ width: 844, height: 390, bottom: 0 }));
+    await toggle.tap();
+    await expect(filter).toBeFocused();
+    assertNoErrors(page);
+  });
+});

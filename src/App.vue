@@ -305,19 +305,14 @@
           </div>
           <div v-if="mobileTabOpen" class="mobile-tab-picker__backdrop" @click="onMobileTabBackdrop"></div>
 
-          <!-- Mobile: explicit keyboard show/hide control. The tap-to-focus path
-               in the terminal touch handler can miss when the synthesized
-               click is suppressed by preventDefault, leaving the user with a
-               visible terminal but no way to type. This button is a
-               deterministic focus path: it picks the active xterm helper
-               textarea and focuses it, which triggers the IME on Android /
-               iOS reliably. -->
+          <!-- Keep focus on the input until the click decides whether to hide or reopen the keyboard. -->
           <button
             v-if="!peerWindow"
             type="button"
             class="mobile-keyboard-btn"
             :title="mobileKeyboardButtonTitle"
             :aria-label="mobileKeyboardButtonLabel"
+            @mousedown.prevent
             @click="toggleMobileKeyboard"
           >
             ⌨
@@ -707,8 +702,8 @@ let mobileKeyboardObserver: MutationObserver | undefined;
 const mobileKeyboardButtonLabel = computed(() => (mobileKeyboardVisible.value ? "Hide keyboard" : "Show keyboard"));
 const mobileKeyboardButtonTitle = computed(() =>
   mobileKeyboardVisible.value
-    ? "Hide the on-screen keyboard while keeping the terminal composer available."
-    : "Open the on-screen keyboard and focus the active terminal or mobile composer.",
+    ? "Hide the on-screen keyboard."
+    : "Show the on-screen keyboard for the active editor, text field or terminal.",
 );
 
 const sidebarCollapseLabel = computed(() => (store.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"));
@@ -834,28 +829,82 @@ function closeSidebar(): void {
   sidebarOpen.value = false;
 }
 
-// Mobile keyboard rescue. xterm.js renders an invisible helper textarea
-// that receives the IME input; tapping the terminal canvas should focus
-// it (and on mobile the OS pops up the on-screen keyboard), but the touch
-// handler in terminal-controller.ts preventDefaults touchstart to take
-// over pinch/scroll, which suppresses the synthesized click and forces
-// the controller to detect "tap" itself from touchend coordinates. That
-// detection can miss (multi-finger touches, fast double-taps, dragged
-// fingers under 10 px). When it does, the user is left looking at a
-// visible terminal with no way to type. This button finds the active
-// xterm helper textarea by DOM query and focuses it directly — that
-// always brings up the IME because the focus call happens inside a real
-// `click` event handler, which counts as a user gesture.
-function readMobileKeyboardVisible(): boolean {
-  const root = document.documentElement;
-  if (root.classList.contains("native-keyboard-viewport")) {
-    return (Number.parseFloat(root.style.getPropertyValue("--strideterm-keyboard-bottom")) || 0) > 0;
+// A terminal has its own composer. Other tabs can contain an editor, a filter
+// and several form fields at once. Remember the user's field within that pane.
+const textField = [
+  "textarea",
+  "input:not([type])",
+  'input:is([type="text"], [type="search"], [type="url"], [type="email"], [type="tel"], [type="number"])',
+  '[contenteditable="true"]',
+].join(", ");
+const codeEditor = ".monaco-editor-container[data-editable]";
+let lastPaneField: HTMLElement | null = null;
+let revealFieldFrame = 0;
+let idleViewport = { width: window.innerWidth, height: window.innerHeight };
+
+function paneField(element: Element | null): HTMLElement | null {
+  if (!(element instanceof HTMLElement) || !element.closest(".workspace-pane--active")) return null;
+  if (element.closest(".xterm, [inert], [aria-hidden=true]")) return null;
+  const editor = element.closest<HTMLElement>(codeEditor);
+  if (editor) return editor;
+  if (element.closest(".monaco-editor") || element.matches(":disabled, [readonly]")) return null;
+  return element.matches(textField) ? element : null;
+}
+
+function keyboardTarget(pane: HTMLElement): HTMLElement | undefined {
+  // Revalidate after tab, file or Markdown preview switches. Never route
+  // keystrokes to a hidden field or another workspace's terminal.
+  const visible = (el: HTMLElement) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible";
+  if (lastPaneField && pane.contains(lastPaneField) && paneField(lastPaneField) && visible(lastPaneField)) {
+    return lastPaneField;
   }
-  return document.activeElement?.matches(".mobile-input-bar__input, .xterm-helper-textarea") ?? false;
+  for (const selector of [codeEditor, textField]) {
+    const target = Array.from(pane.querySelectorAll<HTMLElement>(selector)).find(
+      (el) => paneField(el) === el && visible(el),
+    );
+    if (target) return target;
+  }
 }
 
 function updateMobileKeyboardVisible(): void {
-  mobileKeyboardVisible.value = readMobileKeyboardVisible();
+  const root = document.documentElement;
+  const native = root.classList.contains("native-keyboard-viewport");
+  const active = document.activeElement;
+  const field = paneField(active);
+  const height = window.visualViewport?.height ?? window.innerHeight;
+  const overlap = Number.parseFloat(root.style.getPropertyValue("--strideterm-keyboard-bottom")) || 0;
+  // Browsers can resize either viewport. On a touch device, autofocus
+  // alone (for example after opening a file) does not show the keyboard.
+  const touch = window.matchMedia("(any-pointer: coarse)").matches;
+  const editing = !!field || !!active?.matches(textField);
+  if (!editing || idleViewport.width !== window.innerWidth) {
+    idleViewport = { width: window.innerWidth, height: window.innerHeight };
+  }
+  const reduced = height < Math.max(window.innerHeight, idleViewport.height) - 80 || (touch && height <= 500);
+  mobileKeyboardVisible.value = native
+    ? overlap > 0
+    : (!!field && (!touch || reduced)) || !!active?.matches(".mobile-input-bar__input, .xterm-helper-textarea");
+  const typing = native ? overlap > 0 : isMobileViewport.value && reduced && editing;
+  // Dialogs and notes live outside the workspace (including Teleports to body).
+  root.classList.toggle("mobile-keyboard-open", typing);
+
+  // Native keyboard insets can arrive after focus. Recheck ordinary fields
+  // after layout. Monaco and xterm manage their own cursor scrolling.
+  cancelAnimationFrame(revealFieldFrame);
+  if (
+    typing &&
+    active instanceof HTMLElement &&
+    active.matches(textField) &&
+    active.closest(
+      ".workspace-pane--active, .sidebar, .overlay, .notification-center, .jira-header-search__panel, dialog",
+    ) &&
+    !active.closest(".monaco-editor, .xterm")
+  ) {
+    revealFieldFrame = requestAnimationFrame(() => {
+      if (document.activeElement !== active) return;
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  }
 }
 
 function onMobileKeyboardFocusOut(event: FocusEvent): void {
@@ -865,38 +914,44 @@ function onMobileKeyboardFocusOut(event: FocusEvent): void {
 
 function onMobileKeyboardFocusIn(event: FocusEvent): void {
   if (event.target instanceof Element && event.target.matches(".mobile-keyboard-btn")) return;
+  const field = paneField(document.activeElement);
+  if (field) lastPaneField = field;
   updateMobileKeyboardVisible();
 }
 
 function toggleMobileKeyboard(): void {
   const show = !mobileKeyboardVisible.value;
+  const pane = frameRef.value?.querySelector<HTMLElement>(".workspace-pane--active");
+  const hosted = store.hostedTerminal;
+  const terminal =
+    pane?.querySelector(".workspace-pane__body--terminal") || (hosted && hosted.hostViewId === store.activeViewId);
+  if (pane && !terminal) {
+    const focused = document.activeElement;
+    // Android can dismiss the keyboard without blurring the editor. A fresh
+    // focus inside this tap is needed to bring it back in that case.
+    if (focused instanceof HTMLElement && pane.contains(focused)) focused.blur();
+    if (!show) return;
+    const target = keyboardTarget(pane);
+    if (target?.matches(codeEditor)) target.dispatchEvent(new Event("focus-editor"));
+    else target?.focus();
+    return;
+  }
   if (isWebClient(api)) {
+    if (!show) pane?.querySelector<HTMLElement>(".xterm-helper-textarea:focus")?.blur();
     window.dispatchEvent(new CustomEvent("strideterm:toggle-system-keyboard", { detail: { show } }));
     if (!document.documentElement.classList.contains("native-keyboard-viewport")) {
       mobileKeyboardVisible.value = show;
     }
     return;
   }
-  // Only act when the active pane actually has a terminal in it. Falling
-  // back to the first xterm anywhere on the page is wrong — the user
-  // would land typing into a hidden background tab's terminal, which is
-  // both surprising and a subtle security issue (keystrokes routed to
-  // the wrong workspace). When there's no terminal in the active pane
-  // (Files, Docker, Git, Azure, etc.) the button is a no-op.
-  const active = document.querySelector<HTMLTextAreaElement>(".workspace-pane--active .xterm-helper-textarea");
+  const active = pane?.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea");
   if (!active) return;
   if (!show) {
     active.blur();
     mobileKeyboardVisible.value = false;
     return;
   }
-  // scrollIntoView is harmless here and helps when the keyboard slides up
-  // and would otherwise cover the cursor.
-  try {
-    active.scrollIntoView({ block: "nearest", inline: "nearest" });
-  } catch {
-    // Older WebViews — ignore.
-  }
+  active.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   active.focus({ preventScroll: false });
   mobileKeyboardVisible.value = true;
 }
@@ -1187,6 +1242,8 @@ onUnmounted(() => {
   unmounted = true;
   unsubscribeAppUpdate?.();
   mobileKeyboardObserver?.disconnect();
+  document.documentElement.classList.remove("mobile-keyboard-open");
+  cancelAnimationFrame(revealFieldFrame);
   window.removeEventListener("focusin", onMobileKeyboardFocusIn);
   window.removeEventListener("focusout", onMobileKeyboardFocusOut);
   window.removeEventListener("open-tab-picker", onOpenTabPickerEvent);

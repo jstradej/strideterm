@@ -1,5 +1,10 @@
 <template>
-  <div ref="container" class="monaco-editor-container" />
+  <div
+    ref="container"
+    class="monaco-editor-container"
+    :data-editable="!readOnly || undefined"
+    @focus-editor="editor?.focus()"
+  />
 </template>
 
 <script setup lang="ts">
@@ -97,6 +102,12 @@ onMounted(() => {
         container.value!.style.width = `${w}px`;
         container.value!.style.height = `${h}px`;
         editor?.layout({ width: w, height: h });
+        // The soft keyboard can remove most of the visible lines without
+        // moving the cursor. Keep the insertion point in the resized editor.
+        if (editor?.hasTextFocus() && document.documentElement.classList.contains("mobile-keyboard-open")) {
+          const position = editor.getPosition();
+          if (position) editor.revealPosition(position, monaco.editor.ScrollType.Immediate);
+        }
       }
     };
     resizeObserver = new ResizeObserver(applySize);

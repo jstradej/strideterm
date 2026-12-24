@@ -2840,7 +2840,7 @@ describe("JiraHeaderSearch", () => {
 
         expect(panel()!.style.left).toBe("8px");
         expect(panel()!.style.width).toBe("374px");
-        expect(panel()!.getAttribute("style")).toContain("--strideterm-keyboard-bottom");
+        expect(panel()!.getAttribute("style")).toContain("--strideterm-visible-height");
       } finally {
         Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
       }

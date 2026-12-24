@@ -89,6 +89,26 @@ test.describe("Sidebar activity surfaces — responsive containment", () => {
     assertNoErrors(page);
   });
 
+  test("the mobile close button stays at the right edge when tools wrap below the brand", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator(".mobile-hamburger").click();
+    const header = page.locator(".sidebar__head");
+    await expect(header.getByRole("button", { name: "Open Commander" })).toBeVisible();
+    const close = header.getByRole("button", { name: "Close sidebar" });
+    const gap = await close.evaluate((button) => {
+      const head = button.closest(".sidebar__head")!;
+      return (
+        head.getBoundingClientRect().right -
+        parseFloat(getComputedStyle(head).paddingRight) -
+        button.getBoundingClientRect().right
+      );
+    });
+    expect(gap).toBeCloseTo(0);
+    await close.click();
+    await expect(page.locator(".sidebar-backdrop")).toBeHidden();
+    assertNoErrors(page);
+  });
+
   test("no cluster or row escapes the sidebar at 248, 220 or 200 px", async ({ page }) => {
     for (const width of SIDEBAR_WIDTHS) {
       await setSidebarWidth(page, width);

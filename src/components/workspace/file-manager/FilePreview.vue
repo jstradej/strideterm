@@ -104,9 +104,10 @@
           </button>
           <button
             type="button"
-            class="button file-preview__btn"
+            class="button file-preview__btn file-preview__save"
             :disabled="!store.editDirty"
             title="Write the editor's contents back to disk. Disabled when there are no unsaved changes."
+            @mousedown.prevent
             @click="store.saveEdit()"
           >
             Save

@@ -136,7 +136,8 @@ describe("MobileInputBar", () => {
     try {
       await nextTick();
       expect(wrapper.find(".mobile-input-bar__input").exists()).toBe(false);
-      await wrapper.get(".mobile-input-bar__expand").trigger("click");
+      window.dispatchEvent(new CustomEvent("strideterm:toggle-system-keyboard", { detail: { show: true } }));
+      await flushPromises();
       const input = wrapper.get<HTMLTextAreaElement>(".mobile-input-bar__input");
       expect(input.attributes("inputmode")).toBe("text");
       expect(wrapper.get(".mobile-input-bar").classes()).toContain("mobile-input-bar--system");

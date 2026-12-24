@@ -186,8 +186,12 @@ watch(
         if (returning || sshStore.authPrompt || sshStore.hostKeyWarning) return;
         let attempts = 0;
         const tryFocus = () => {
+          if (layers.value.at(-1)?.id !== id) return;
           const dialog = overlayRef.value?.querySelector(".dialog");
           if (dialog) {
+            // A tap or the dialog itself may already have selected a field
+            // while this asynchronous autofocus was waiting for a frame.
+            if (dialog.contains(document.activeElement)) return;
             // Dialogs whose first input is a rename-in-place (e.g. ProfilesDialog)
             // opt out via data-no-autofocus so opening doesn't look like a rename.
             if ((dialog as HTMLElement).dataset.noAutofocus !== undefined) return;
