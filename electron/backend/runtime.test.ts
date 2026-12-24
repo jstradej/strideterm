@@ -3154,7 +3154,7 @@ async function getFreePort(): Promise<number> {
 // closes, so a synchronous `fs.rm({ recursive: true, force: true })` right
 // after `runtime.stop()` often hits ENOTEMPTY / EBUSY. Node's `maxRetries`
 // + `retryDelay` is the canonical workaround.
-const RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+const RM_OPTS = { recursive: true, force: true, maxRetries: process.platform === "win32" ? 10 : 5, retryDelay: 100 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- runtime test fixture is shared across manager variants
 function watchOperation(fixture: { runtime: any }): (operationId: string) => Promise<OperationFinished> {
@@ -13669,10 +13669,13 @@ describe("runtime integration", () => {
       rootPath: repoA,
     });
 
+    // The store uses forward slashes for Git roots even on Windows.
+    const storedRoot = payload.appState.workspaces.find((ws) => ws.id === "stack")?.gitRoots?.[0];
+    expect(path.normalize(storedRoot || "")).toBe(repoA);
     expect(fixture.execFileText).toHaveBeenCalledWith(
       "git",
       ["worktree", "add", path.join(repoA, ".strideterm", "tree", "feature-x"), "-b", "feature-x"],
-      { cwd: repoA },
+      { cwd: storedRoot },
     );
     const gitignore = await fs.readFile(path.join(repoA, ".gitignore"), "utf8");
     expect(gitignore).toContain(".strideterm/");

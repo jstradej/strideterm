@@ -342,7 +342,9 @@ function userTypes(runner: AgentTaskRunner, sim: AgentSim, keys: string[]): numb
 /** One chunk per key, as xterm sends typed text. */
 const keystrokes = (text: string): string[] => [...text];
 
-const FS_REQUESTS = new Set(["FSReqPromise", "FSReqCallback", "CloseReq"]);
+// startTask also spawns git rev-parse to capture the baseline commit. Keep
+// the task clock still until that real process has had time to exit.
+const IO_REQUESTS = new Set(["FSReqPromise", "FSReqCallback", "CloseReq", "ProcessWrap"]);
 
 /** Let in-flight file I/O finish before fake time moves on — otherwise the
  * runner's own disk reads would make "10 s of quiet" pass behind its back. */
@@ -353,7 +355,7 @@ async function letIoFinish(): Promise<void> {
   const deadline = performance.now() + 10_000;
   for (;;) {
     await new Promise((resolve) => setImmediate(resolve));
-    if (!process.getActiveResourcesInfo().some((resource) => FS_REQUESTS.has(resource))) return;
+    if (!process.getActiveResourcesInfo().some((resource) => IO_REQUESTS.has(resource))) return;
     if (performance.now() > deadline) return;
   }
 }
