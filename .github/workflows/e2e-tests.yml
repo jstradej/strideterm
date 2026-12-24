@@ -15,9 +15,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
-  fresh:
+  # ci.yml already runs ESLint and Prettier on every platform.
+  # Split the full suite across three Linux browser runners. This also
+  # covers the layout specs that run separately on Windows and macOS.
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -25,52 +32,21 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Record Ubuntu image
-        id: image
-        run: echo "name=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: fonts
-        with:
-          path: ~/playwright-fonts
-          key: fonts-v1-${{ steps.image.outputs.name }}-${{ runner.arch }}
       - name: Install Playwright browsers
-        run: |
-          shopt -s nullglob
-          cache="$HOME/playwright-fonts"
-          mkdir -p "$cache"
-          fonts=("$cache"/fonts-*.deb "$cache"/xfonts-*.deb)
-          if (( ${#fonts[@]} )); then sudo cp "${fonts[@]}" /var/cache/apt/archives/; fi
-          npx playwright install --with-deps --only-shell chromium
-          find /var/cache/apt/archives/ -maxdepth 1 -name "*.deb" -print
-          cp /var/cache/apt/archives/{fonts-,xfonts-}*.deb "$cache/" || true
-          du -sh "$cache"
-  warm:
-    needs: fresh
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Run E2E tests
+        run: bash .github/scripts/playwright-shard.sh ${{ matrix.shard }}/${{ strategy.job-total }}
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Record Ubuntu image
-        id: image
-        run: echo "name=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: fonts
+          name: playwright-report-${{ matrix.shard }}
+          path: playwright-report/
+          retention-days: 14
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: ~/playwright-fonts
-          key: fonts-v1-${{ steps.image.outputs.name }}-${{ runner.arch }}
-      - name: Install Playwright browsers
-        run: |
-          shopt -s nullglob
-          cache="$HOME/playwright-fonts"
-          mkdir -p "$cache"
-          fonts=("$cache"/fonts-*.deb "$cache"/xfonts-*.deb)
-          if (( ${#fonts[@]} )); then sudo cp "${fonts[@]}" /var/cache/apt/archives/; fi
-          npx playwright install --with-deps --only-shell chromium
-          find /var/cache/apt/archives/ -maxdepth 1 -name "*.deb" -print
-          cp /var/cache/apt/archives/{fonts-,xfonts-}*.deb "$cache/" || true
-          du -sh "$cache"
+          name: test-results-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7
