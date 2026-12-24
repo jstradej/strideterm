@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    # Opt in to the full CI matrix before opening a PR.
+    branches: ["ci/verify-*", master]
   pull_request:
     branches: [master]
 

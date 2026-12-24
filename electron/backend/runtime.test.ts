@@ -24756,13 +24756,21 @@ describe("internal MCP: creating and watching task agents", () => {
     const url = launch.env!.STRIDETERM_INTERNAL_MCP_URL;
     const capability = launch.env!.STRIDETERM_INTERNAL_MCP_CAPABILITY;
     return async (operation: string, input: Record<string, unknown>) => {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ operation, input }),
-      });
-      const body = (await response.json()) as { result?: any; error?: { code: string; message: string } };
-      return { status: response.status, ...body };
+      // Each fixture owns a short-lived loopback server. Do not pool its sockets
+      // across requests, and abort a stalled call before teardown waits on it.
+      const signal = AbortSignal.timeout(30_000);
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json", Connection: "close" },
+          body: JSON.stringify({ operation, input }),
+          signal,
+        });
+        const body = (await response.json()) as { result?: any; error?: { code: string; message: string } };
+        return { status: response.status, ...body };
+      } catch (error) {
+        throw new Error(`Internal MCP request failed: ${operation}`, { cause: error });
+      }
     };
   }
 

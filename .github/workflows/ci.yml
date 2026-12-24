@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    # Opt in to the full CI matrix before opening a PR.
+    branches: ["ci/verify-*", main, master]
   pull_request:
     branches: [main, master]
 
@@ -61,7 +62,7 @@ jobs:
         if: success() || (!cancelled() && runner.os == 'macOS' && steps.install.outcome == 'success')
       - name: macOS layout regressions
         if: >-
-          !cancelled() && runner.os == 'macOS' && (github.base_ref || github.ref_name) == 'master' &&
+          !cancelled() && runner.os == 'macOS' && ((github.base_ref || github.ref_name) == 'master' || startsWith(github.ref, 'refs/heads/ci/verify-')) &&
           steps.install.outcome == 'success'
         timeout-minutes: 15
         uses: ./.github/actions/layout-tests
@@ -69,7 +70,7 @@ jobs:
           os: ${{ matrix.os }}
       - name: macOS Electron E2E
         if: >-
-          !cancelled() && runner.os == 'macOS' && (github.base_ref || github.ref_name) == 'master' &&
+          !cancelled() && runner.os == 'macOS' && ((github.base_ref || github.ref_name) == 'master' || startsWith(github.ref, 'refs/heads/ci/verify-')) &&
           steps.build.outcome == 'success'
         timeout-minutes: 25
         uses: ./.github/actions/electron-tests
