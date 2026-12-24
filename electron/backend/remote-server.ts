@@ -214,7 +214,9 @@ import {
   wsTerminalSubmitSchema,
   wsTerminalResizeSchema,
   wsTerminalSubscribeSchema,
+  wsClientTerminalTimingSchema,
 } from "./ipc-schemas.js";
+import type { TerminalReplayUpdate } from "./terminal-replay-buffer.js";
 import { isLoopbackBindHost, resolveRemoteAccessPort, resolveRemoteBindHost } from "../../config/app-config.js";
 import { getLogger, createAuditLogger } from "./logger.js";
 import { RemoteClientRegistry } from "./remote-client-registry.js";
@@ -6655,6 +6657,7 @@ export async function startRemoteServer({
     clientSessionId: string,
     requestedRaw: string[],
     replayRaw: string[] = [],
+    haveRaw?: { sessionId: string; epoch: string; seq: number }[],
   ): void {
     // A well-formed subscribe means a capable client → filtered mode, even if
     // the request is ultimately rejected, so it never falls back to broadcast.
@@ -6731,6 +6734,9 @@ export async function startRemoteServer({
     // already-subscribed id is otherwise never replayed again.
     const replayRequested = new Set(replayRaw);
 
+    // Only a client that sent `have` can append a delta. A forced replay ignores its claim.
+    const claims = haveRaw && new Map(haveRaw.map((claim) => [claim.sessionId, claim]));
+
     // --- critical section: no await between snapshot and set-add ---
     const nextSessions: SocketRouting["sessions"] = new Map();
     for (const id of accepted) {
@@ -6739,13 +6745,21 @@ export async function startRemoteServer({
         nextSessions.set(id, current);
         continue;
       }
-      const snapshot = runtime.getTerminalReplaySnapshot(id);
+      const snapshot: TerminalReplayUpdate = claims
+        ? runtime.getTerminalReplayUpdate(id, replayRequested.has(id) ? undefined : claims.get(id))
+        : runtime.getTerminalReplaySnapshot(id);
       nextSessions.set(id, snapshot.throughSeq);
       checkedSend(
         socket,
         JSON.stringify({
           type: "terminal:replay",
-          payload: { sessionId: id, data: snapshot.data, throughSeq: snapshot.throughSeq },
+          payload: {
+            sessionId: id,
+            data: snapshot.data,
+            throughSeq: snapshot.throughSeq,
+            ...(snapshot.epoch ? { epoch: snapshot.epoch } : {}),
+            ...(snapshot.delta ? { delta: true, fromSeq: snapshot.fromSeq } : {}),
+          },
         }),
         // Replay bytes are excluded from the backpressure bound the next live
         // frame is checked against — see SocketRouting.exemptBytes.
@@ -7243,6 +7257,28 @@ export async function startRemoteServer({
         sessionRef: remoteSessionRef(wsSessionId),
         total: sockets.size,
       });
+      let timingLogged = false;
+      // Opt-ins of a page that can take delta replays (see `buildWsParams` in src/transport.ts).
+      const wsQuery = new URL(request.url || "/", "http://localhost").searchParams;
+      // `trd`: this page re-sends its subscription as soon as the socket opens. Broadcasting live frames
+      // to it before that would leave a hole in front of the delta it is about to ask for.
+      if (wsQuery.get("trd") === "1") {
+        replyRouting.mode = "filtered";
+        replyRouting.clientSessionId = wsSessionId;
+      }
+      // `trp`: a fresh document wants its selected terminal without waiting for its own subscribe. It
+      // takes the subscribe path itself, so authorization, routing and backpressure are identical.
+      const selectedSessionId = wsQuery.get("trp") === "1" ? registry.get(wsSessionId)?.activeSessionId : "";
+      if (selectedSessionId) {
+        try {
+          handleTerminalSubscribe(ws, wsSessionId, [selectedSessionId], [], []);
+        } catch (err) {
+          log.warn("WebSocket early terminal replay failed", {
+            sessionRef: remoteSessionRef(wsSessionId),
+            errorName: err instanceof Error ? err.name : "Error",
+          });
+        }
+      }
       // NOTE: every ws.on(...) handler is registered BEFORE the awaited
       // initial-state send below. getInitialState() can take hundreds of ms
       // (git/docker refreshes); a reconnecting client sends terminal:subscribe
@@ -7453,11 +7489,18 @@ export async function startRemoteServer({
                 count: parsed.data.sessionIds.length,
                 ...(parsed.data.replay?.length ? { replay: parsed.data.replay.length } : {}),
               });
-              handleTerminalSubscribe(ws, wsSessionId, parsed.data.sessionIds, parsed.data.replay);
+              handleTerminalSubscribe(ws, wsSessionId, parsed.data.sessionIds, parsed.data.replay, parsed.data.have);
             } else {
               log.warn("WebSocket terminal subscribe rejected: invalid payload", {
                 sessionRef: remoteSessionRef(wsSessionId),
               });
+            }
+          } else if (message.type === "client:terminal-timing") {
+            const parsed = wsClientTerminalTimingSchema.safeParse(message);
+            // Once per socket, so a client cannot use it to fill the log.
+            if (parsed.success && !timingLogged) {
+              timingLogged = true;
+              log.info("Remote terminal timing", { sessionRef: remoteSessionRef(wsSessionId), ...parsed.data });
             }
           } else if (message.type === "resource:interest") {
             const parsed = wsResourceInterestSchema.safeParse(message);

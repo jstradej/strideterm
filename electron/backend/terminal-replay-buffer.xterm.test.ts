@@ -206,3 +206,29 @@ describe("terminal replay mode recovery with xterm", () => {
     replayed.dispose();
   });
 });
+
+describe("delta replay with xterm", () => {
+  test("appending the delta matches the uninterrupted stream, even across a split escape sequence", async () => {
+    const store = new TerminalReplayStore(1024);
+    const term = new Terminal({ cols: 80, rows: 24 });
+    store.append("s", "one\r\n\u001b[3");
+    const first = store.update("s");
+    await write(term, first.data);
+    store.append("s", "2mtwo");
+    await write(term, store.update("s", { epoch: first.epoch!, seq: first.throughSeq }).data);
+    const line = term.buffer.active.getLine(1)!;
+    expect(line.translateToString(true)).toBe("two");
+    expect(line.getCell(0)!.getFgColor()).toBe(2);
+    term.dispose();
+  });
+
+  test("the write callback of an empty delta fires, after the writes queued before it", async () => {
+    const term = new Terminal({ cols: 80, rows: 24 });
+    const order: string[] = [];
+    term.write("queued", () => order.push("queued"));
+    await write(term, "").then(() => order.push("empty"));
+    expect(order).toEqual(["queued", "empty"]);
+    await write(term, "");
+    term.dispose();
+  });
+});

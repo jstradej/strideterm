@@ -16,11 +16,23 @@
  * and a replay never begins partway through an ANSI escape sequence.
  */
 
+import { randomUUID } from "node:crypto";
+import type { TerminalReplayClaim } from "../shared/ipc-bridge.js";
+
 export interface TerminalReplaySnapshot {
   /** Concatenated stored output, oldest chunk first. */
   data: string;
   /** Sequence of the newest chunk (0 when nothing has been recorded yet). */
   throughSeq: number;
+}
+
+/** Answer to a renderer that opted into delta replay. */
+export interface TerminalReplayUpdate extends TerminalReplaySnapshot {
+  /** Identifies one history of a session, renewed by `clear`; absent for a session with no record. */
+  epoch?: string;
+  /** Set when `data` holds only the output after `fromSeq`, to be appended without a reset. */
+  delta?: true;
+  fromSeq?: number;
 }
 
 interface ReplayChunk {
@@ -61,6 +73,13 @@ interface SessionReplay {
   bytes: number;
   /** Last assigned sequence number. */
   seq: number;
+  /**
+   * Random per history and renewed by `clear`, so no two histories of an id share one. Deliberately
+   * not a counter: a renderer confined to one profile could read other profiles' activity off it.
+   */
+  epoch: string;
+  /** Newest sequence whose output is no longer retained; a delta from before it would have a hole. */
+  evictedThroughSeq: number;
   /** Latest output that could elicit an emulator reply, including a split escape sequence. */
   lastQuerySeq: number;
   /** Parser and terminal modes immediately before the oldest retained chunk. */
@@ -364,6 +383,8 @@ export class TerminalReplayStore {
         head: 0,
         bytes: 0,
         seq: 0,
+        epoch: randomUUID(),
+        evictedThroughSeq: 0,
         lastQuerySeq: 0,
         boundary: defaultBoundaryState(),
         current: defaultBoundaryState(),
@@ -372,7 +393,11 @@ export class TerminalReplayStore {
     }
     const seq = ++entry.seq;
     if (data && feedControlState(entry.current, data)) entry.lastQuerySeq = seq;
-    if (!this.maxBytes || !data) return seq;
+    if (!data) return seq;
+    if (!this.maxBytes) {
+      entry.evictedThroughSeq = seq;
+      return seq;
+    }
     const bytes = Buffer.byteLength(data, "utf8");
     entry.chunks.push({ seq, data, bytes });
     entry.bytes += bytes;
@@ -391,6 +416,7 @@ export class TerminalReplayStore {
       const evicted = entry.chunks[entry.head];
       feedControlState(entry.boundary, evicted.data);
       entry.bytes -= evicted.bytes;
+      entry.evictedThroughSeq = evicted.seq;
       entry.head++;
     }
     // Compact once the evicted prefix dominates the array so the backing store
@@ -414,6 +440,30 @@ export class TerminalReplayStore {
     if (Buffer.byteLength(prefix, "utf8") + entry.bytes > this.maxBytes) data = "";
     else data = prefix + data;
     return { data, throughSeq: entry.seq };
+  }
+
+  /**
+   * The output after what `have` claims, when that claim is provably complete: same epoch, not ahead
+   * of the store, and nothing after it evicted. Anything else gets the full snapshot.
+   */
+  update(sessionId: string, have?: TerminalReplayClaim): TerminalReplayUpdate {
+    const entry = this.sessions.get(sessionId);
+    if (!entry) return this.snapshot(sessionId);
+    const epoch = entry.epoch;
+    if (
+      !have ||
+      have.epoch !== epoch ||
+      !Number.isSafeInteger(have.seq) ||
+      have.seq < entry.evictedThroughSeq ||
+      have.seq > entry.seq
+    ) {
+      return { ...this.snapshot(sessionId), epoch };
+    }
+    let first = entry.chunks.length;
+    while (first > entry.head && entry.chunks[first - 1].seq > have.seq) first--;
+    let data = "";
+    for (let i = first; i < entry.chunks.length; i++) data += entry.chunks[i].data;
+    return { data, throughSeq: entry.seq, epoch, delta: true, fromSeq: have.seq };
   }
 
   isBracketedPasteEnabled(sessionId: string): boolean {
@@ -440,6 +490,8 @@ export class TerminalReplayStore {
       entry.chunks = [];
       entry.head = 0;
       entry.bytes = 0;
+      entry.epoch = randomUUID();
+      entry.evictedThroughSeq = entry.seq;
       entry.lastQuerySeq = 0;
       entry.boundary = defaultBoundaryState();
       entry.current = defaultBoundaryState();

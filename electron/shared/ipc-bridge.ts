@@ -349,6 +349,15 @@ export interface GitPushProgressPayload {
   chunk: string;
 }
 
+/**
+ * What a remote renderer says it already shows: everything through `seq` of the history `epoch`.
+ * Untrusted input to the server. It can only ever narrow what is sent.
+ */
+export interface TerminalReplayClaim {
+  epoch: string;
+  seq: number;
+}
+
 export interface TerminalReplayPayload {
   data: string;
   /** Present on the pushed WS `terminal:replay`; absent on the HTTP snapshot. */
@@ -357,6 +366,12 @@ export interface TerminalReplayPayload {
   throughSeq?: number;
   /** Renderer-local socket attempt; absent on Electron IPC and HTTP snapshots. */
   connectionGeneration?: number;
+  /** Delta replay, sent only to a renderer that opted in: the history this replay belongs to... */
+  epoch?: string;
+  /** ...whether `data` continues what the renderer claimed instead of replacing it... */
+  delta?: boolean;
+  /** ...and the claimed sequence it continues from. */
+  fromSeq?: number;
 }
 
 export interface TerminalExitPayload {

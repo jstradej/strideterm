@@ -19,12 +19,19 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 
 const replayCalls = vi.hoisted(() => [] as Array<{ sessionId: string; onParsed?: () => void }>);
+// What the mocked controller says its terminal views hold.
+const claims = vi.hoisted(() => new Map<string, { epoch: string; seq: number }>());
 vi.mock("./app/terminal-controller.js", () => ({
   createTerminalController: () => ({
     syncFontSize: vi.fn(),
     syncTheme: vi.fn(),
     handleTerminalData: vi.fn(),
-    handleTerminalReplay: (args: { sessionId: string; onParsed?: () => void }) => replayCalls.push(args),
+    handleTerminalReplay: (args: { sessionId: string; delta?: boolean; fromSeq?: number; onParsed?: () => void }) => {
+      if (args.delta && claims.get(args.sessionId)?.seq !== args.fromSeq) return false;
+      replayCalls.push(args);
+      return true;
+    },
+    terminalHave: (sessionId: string) => claims.get(sessionId) ?? null,
     handleTerminalExit: vi.fn(),
     scheduleAllVisibleResize: vi.fn(),
   }),
@@ -247,6 +254,7 @@ describe("terminal readiness as the phone sees it", () => {
     vi.useFakeTimers();
     setActivePinia(createPinia());
     replayCalls.length = 0;
+    claims.clear();
     MockWebSocket.instances.length = 0;
     originalWebSocket = globalThis.WebSocket;
     originalFetch = globalThis.fetch;
@@ -386,7 +394,9 @@ describe("terminal readiness as the phone sees it", () => {
     await vi.advanceTimersByTimeAsync(900);
     const replayRequests = page.socket.sent.slice(sentBefore).map((raw) => JSON.parse(raw));
     // Exactly the message remote-server.test.ts holds the real server to.
-    expect(replayRequests).toEqual([{ type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"] }]);
+    expect(replayRequests).toEqual([
+      { type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"], have: [] },
+    ]);
     expect(page.answers(40)).toEqual([]);
 
     serverReplays(page, "ws1:shell");
@@ -409,7 +419,9 @@ describe("terminal readiness as the phone sees it", () => {
     page.challenge(50, { workspaceId: "ws1", panelId: "shell" });
     await vi.advanceTimersByTimeAsync(900);
     const firstCycle = page.socket.sent.slice(afterFirstLoss).map((raw) => JSON.parse(raw));
-    expect(firstCycle).toEqual([{ type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"] }]);
+    expect(firstCycle).toEqual([
+      { type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"], have: [] },
+    ]);
     serverReplays(page, "ws1:shell");
     await vi.advanceTimersByTimeAsync(300);
     expect(page.answers(50).map(({ phone }) => phone?.ready)).toEqual([true]);
@@ -420,6 +432,81 @@ describe("terminal readiness as the phone sees it", () => {
     page.challenge(51, { workspaceId: "ws1", panelId: "shell" });
     await vi.advanceTimersByTimeAsync(900);
     const secondCycle = page.socket.sent.slice(afterSecondLoss).map((raw) => JSON.parse(raw));
-    expect(secondCycle).toEqual([{ type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"] }]);
+    expect(secondCycle).toEqual([
+      { type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"], have: [] },
+    ]);
+  });
+
+  const subscribes = (socket: MockWebSocket) =>
+    socket.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>).filter((m) => m.type === "terminal:subscribe");
+  const resume = () => {
+    const remote = (window as unknown as { __stridetermRemote: { suspend(): void; resume(): void } })
+      .__stridetermRemote;
+    remote.suspend();
+    remote.resume();
+    return MockWebSocket.instances.at(-1)!;
+  };
+
+  test("a resumed page subscribes with what it holds in the socket's open handler itself", async () => {
+    const page = openPage();
+    expect(new URL(page.socket.url).searchParams.get("trp")).toBe("1");
+    bootstrap(page, "ws1", "ws1:shell");
+    serverReplays(page, "ws1:shell");
+    claims.set("ws1:shell", { epoch: "e", seq: 3 });
+    // The faked `performance.now` starts at zero, which no real socket open ever is.
+    await vi.advanceTimersByTimeAsync(10);
+
+    const socket = resume();
+    expect(new URL(socket.url).searchParams.get("trd")).toBe("1");
+    expect(new URL(socket.url).searchParams.get("trp")).toBeNull();
+    socket.open();
+    // No timer has advanced: nothing stands between the open and the subscribe.
+    expect(subscribes(socket)).toEqual([
+      {
+        type: "terminal:subscribe",
+        sessionIds: ["ws1:shell"],
+        have: [{ sessionId: "ws1:shell", epoch: "e", seq: 3 }],
+      },
+    ]);
+
+    page.challenge(60, { workspaceId: "ws1", panelId: "shell" });
+    socket.message({
+      type: "terminal:replay",
+      payload: { sessionId: "ws1:shell", data: "", throughSeq: 3, epoch: "e", delta: true, fromSeq: 3 },
+    });
+    expect(page.answers(60)).toEqual([]);
+    replayCalls.at(-1)!.onParsed!();
+    expect(page.answers(60).map(({ phone }) => phone?.ready)).toEqual([true]);
+    const timing = page.posted.map((raw) => JSON.parse(raw)).filter((m) => m.type === "terminal-timing");
+    expect(timing).toEqual([
+      expect.objectContaining({ reconnect: true, delta: true, chars: 0, connectionGeneration: 2 }),
+    ]);
+    expect(socket.sent.filter((raw) => raw.includes("client:terminal-timing"))).toHaveLength(1);
+    expect(JSON.stringify(timing)).not.toContain("ws1");
+  });
+
+  test("a delta that does not fit asks for the full replay, with no claim for it", async () => {
+    const page = openPage();
+    bootstrap(page, "ws1", "ws1:shell");
+    claims.set("ws1:shell", { epoch: "e", seq: 9 });
+    const sent = subscribes(page.socket).length;
+    page.socket.message({
+      type: "terminal:replay",
+      payload: { sessionId: "ws1:shell", data: "x", throughSeq: 4, epoch: "e", delta: true, fromSeq: 3 },
+    });
+    expect(subscribes(page.socket).slice(sent)).toEqual([
+      { type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"], have: [] },
+    ]);
+  });
+
+  test("a replay pushed before anything listens is asked for again by the next subscribe", () => {
+    const transport = createRemoteTransport();
+    const socket = MockWebSocket.instances.at(-1)!;
+    socket.open();
+    socket.message({ type: "terminal:replay", payload: { sessionId: "ws1:shell", data: "$ ", throughSeq: 1 } });
+    transport.subscribeTerminals(["ws1:shell"]);
+    expect(subscribes(socket)).toEqual([
+      { type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"] },
+    ]);
   });
 });

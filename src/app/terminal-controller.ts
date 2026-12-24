@@ -1,4 +1,5 @@
 import { attachKittyImages } from "./kitty-images.js";
+import type { TerminalReplayClaim } from "../../electron/shared/ipc-bridge.js";
 import { ImageAddon } from "@xterm/addon-image";
 import type { TerminalSize } from "../../electron/shared/ipc-bridge.js";
 import { Terminal } from "@xterm/xterm";
@@ -479,6 +480,10 @@ export function createTerminalController({
   // covered by the replay snapshot) and is dropped. Only ever set on the remote
   // transport; on Electron no replay arrives so the guard never engages.
   const throughSeqBySession = new Map<string, number>();
+  // Remote delta replay: the history each terminal holds and the last sequence of it that was written
+  // with nothing missing. Set by a replay, advanced by consecutive live frames, dropped as soon as the
+  // content may differ from the server's history; without an entry the next replay is a full one.
+  const haveBySession = new Map<string, TerminalReplayClaim>();
 
   // Reports xterm emits while a tap is being turned into a click are collected
   // here instead of sent (see captureReports).
@@ -715,6 +720,7 @@ export function createTerminalController({
   function disposeTerminalView(sessionId: string): void {
     bufferedFrames.delete(sessionId);
     pendingReplays.delete(sessionId);
+    haveBySession.delete(sessionId);
     if (api.isRemote) {
       window.dispatchEvent(new CustomEvent("strideterm:terminal-view-disposed", { detail: { sessionId } }));
     }
@@ -2211,6 +2217,7 @@ export function createTerminalController({
     view?.kitty?.reset();
     view?.lastCommand?.reset();
     view?.term?.clear();
+    haveBySession.delete(sessionId);
   }
 
   // Text currently visible in the terminal viewport — i.e. exactly what's on
@@ -2283,6 +2290,7 @@ export function createTerminalController({
     const next = `${buffers.value.get(sessionId) || ""}${chunk}`;
     const trim = bufferMaxChars ? Math.max(0, next.length - bufferMaxChars) : 0;
     const pending = pendingReplays.get(sessionId);
+    if (trim) haveBySession.delete(sessionId);
     let trimLive = Math.max(0, trim - (pending?.length ?? 0));
     if (pending && trim) pending.length = Math.max(0, pending.length - trim);
     if (chunk) {
@@ -2335,6 +2343,11 @@ export function createTerminalController({
     if (typeof seq === "number" && typeof through === "number" && seq <= through) {
       return;
     }
+    const claim = haveBySession.get(sessionId);
+    if (claim) {
+      if (seq === claim.seq + 1) claim.seq = seq;
+      else haveBySession.delete(sessionId);
+    }
     sessionsWithRendererData.add(sessionId);
     if (data) outputSessions.add(sessionId);
     // Count received data (chunks + approx bytes via string length) regardless
@@ -2359,21 +2372,42 @@ export function createTerminalController({
     sessionId,
     data,
     throughSeq,
+    epoch,
+    delta,
+    fromSeq,
     onParsed,
   }: {
     sessionId: string;
     data?: string;
     throughSeq?: number;
+    epoch?: string;
+    delta?: boolean;
+    fromSeq?: number;
     onParsed?: () => void;
-  }): void {
+  }): boolean {
     // Server-pushed on (re)subscribe. This is the ordered reset point for a
     // remote session: record throughSeq, then reset + rewrite so the replay is
     // the authoritative starting screen and later live frames append cleanly.
-    if (typeof throughSeq === "number") throughSeqBySession.set(sessionId, throughSeq);
+    // A delta instead continues what the view holds, and only fits exactly there. `false` asks the
+    // caller to get a full replay.
+    const view = views.value.get(sessionId);
+    const claim = haveBySession.get(sessionId);
+    haveBySession.delete(sessionId);
     const payload = data || "";
+    if (delta && (!view?.opened || !claim || claim.epoch !== epoch || claim.seq !== fromSeq)) return false;
+    if (typeof throughSeq === "number") {
+      throughSeqBySession.set(sessionId, throughSeq);
+      if (epoch) haveBySession.set(sessionId, { epoch, seq: throughSeq });
+    }
+    if (delta) {
+      if (payload) outputSessions.add(sessionId);
+      // Also when empty: the callback still runs, behind every write already queued.
+      writeReplay(view!, payload, { length: payload.length, onParsed });
+      sessionsWithRendererData.add(sessionId);
+      return true;
+    }
     if (payload) outputSessions.add(sessionId);
     else outputSessions.delete(sessionId);
-    const view = views.value.get(sessionId);
     bufferedFrames.delete(sessionId);
     const replay = { length: payload.length, onParsed };
     if (view?.opened) {
@@ -2393,6 +2427,13 @@ export function createTerminalController({
       pendingReplays.set(sessionId, replay);
       sessionsWithRendererData.delete(sessionId);
     }
+    return true;
+  }
+
+  /** What this renderer may claim for `sessionId`: nothing unless an open view holds it all. */
+  function terminalHave(sessionId: string): TerminalReplayClaim | null {
+    const claim = haveBySession.get(sessionId);
+    return claim && views.value.get(sessionId)?.opened ? { ...claim } : null;
   }
 
   function handleTerminalExit({
@@ -2406,6 +2447,8 @@ export function createTerminalController({
   }): void {
     const view = views.value.get(sessionId);
     view?.lastCommand?.reset();
+    // The lines written here are not the server's: its history holds its own exit notice.
+    haveBySession.delete(sessionId);
     // A full-screen program that ends without undoing its modes (killed, crashed, restarted) leaves mouse reporting
     // on: every mouse move then reaches the next shell as text and corrupts the command typed into it. Only the
     // terminal's own modes are reset; the screen and scrollback stay.
@@ -2445,6 +2488,7 @@ export function createTerminalController({
     getTerminalTextSnapshot,
     isBracketedPasteEnabled,
     handleTerminalData,
+    terminalHave,
     handleTerminalReplay,
     handleTerminalExit,
     getDiagnosticsSnapshot,
