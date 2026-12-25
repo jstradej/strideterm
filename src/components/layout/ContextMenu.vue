@@ -241,6 +241,16 @@
         <span class="context-menu__icon">&#x1F916;</span><span>Add companion agent…</span>
       </button>
 
+      <button
+        v-if="handoffSessionId"
+        type="button"
+        class="context-menu__item"
+        title="Hand the work of this tab over to another agent: a new tab, an open agent tab, or only files."
+        @click="onHandOver"
+      >
+        <span class="context-menu__icon">&#x21C4;</span><span>Hand over to another agent…</span>
+      </button>
+
       <template v-if="canClose">
         <div class="context-menu__divider"></div>
         <button
@@ -317,7 +327,7 @@ import {
   type SandboxEligibilityPanel,
   type SandboxEligibilityWorkspace,
 } from "../../../electron/shared/sandbox-eligibility.js";
-import type { PanelLaunch } from "../../../electron/shared/types/state.js";
+import type { PanelLaunch, PanelState } from "../../../electron/shared/types/state.js";
 import {
   isGitViewId,
   isDockerViewId,
@@ -488,6 +498,23 @@ const canAttachCompanion = computed(() => {
   if (currentWorkspaceKind.value === "task") return false;
   return hasPersistentPanel.value;
 });
+
+// An ordinary local agent tab with a running process. The backend checks all of it again.
+const handoffSessionId = computed(() => {
+  const tab = currentTab.value;
+  if (!store.contextMenu || !isTerminal.value || !tab?.processRunning) return "";
+  if (typeof store.getApi()?.startAgentHandoff !== "function") return "";
+  if (currentWorkspaceKind.value === "task" || currentWorkspaceKind.value === "automation") return "";
+  const panel = (store.getPanelByViewId(viewId.value) as { panel?: PanelState } | undefined)?.panel;
+  if (!panel || panel.launch || panel.hostedBy || panel.sandboxShell) return "";
+  return parseAgentCommand(panel.command) ? tabSessionId(tab) || viewId.value : "";
+});
+
+function onHandOver() {
+  const sessionId = handoffSessionId.value;
+  store.hideContextMenu();
+  store.openDialog("AgentHandoffDialog", { sourceSessionIds: [sessionId], onCancel: () => store.closeDialog() });
+}
 
 const inGroup = computed(() => Boolean(store.splitGroup?.viewIds.includes(viewId.value)));
 

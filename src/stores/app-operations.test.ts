@@ -312,3 +312,50 @@ describe("operation:finished reporting", () => {
     expect(stored.at(-1)).toBe("op-229");
   });
 });
+
+describe("agent handoff outcome", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.clear();
+  });
+
+  const finished = (result: Record<string, unknown>): OperationFinished => ({
+    operationId: "handoff-1",
+    kind: "agent.handoff",
+    profileId: "profile-a",
+    workspaceId: "ws-task",
+    finishedAt: "2026-11-20T10:00:00.000Z",
+    result,
+  });
+  const outcome = {
+    sourceSessionId: "ws-task:source",
+    sourceProvider: "claude",
+    directory: ".strideterm/handoffs/20261120-100000-abcdef",
+    summary: false,
+  };
+
+  it("leads to the target tab and says the message waits for Enter and why there is no summary", () => {
+    makeActions().actions.reportOperationFinished(
+      finished({
+        ...outcome,
+        noSummary: "not-written",
+        target: "open-tab",
+        targetSessionId: "ws-task:target",
+        targetProvider: "codex",
+      }),
+    );
+    const [session] = useNotificationStore().sessions;
+    expect(session).toMatchObject({ workspaceId: "ws-task", viewId: "ws-task:target", state: "finished" });
+    expect(session!.events[0]!.title).toBe("Handoff message is waiting in the Codex CLI tab");
+    expect(session!.events[0]!.body).toContain("Press Enter there to send it.");
+    expect(session!.events[0]!.body).toContain(".strideterm/handoffs/20261120-100000-abcdef");
+    expect(session!.events[0]!.body).toContain("The agent did not write the summary.");
+  });
+
+  it("leads to the source tab when only files were written", () => {
+    makeActions().actions.reportOperationFinished(finished({ ...outcome, summary: true, target: "files" }));
+    const [session] = useNotificationStore().sessions;
+    expect(session!.viewId).toBe("ws-task:source");
+    expect(session!.events[0]!.title).toBe("Handoff files saved");
+  });
+});

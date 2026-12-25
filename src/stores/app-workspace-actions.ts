@@ -50,6 +50,9 @@ import { reviewPrActionOutcomeSchema } from "../../electron/shared/review-pr-act
 import { OPERATION_KIND_PIPELINE_AGENT, pipelineRunRelativeDir } from "../../electron/shared/pipeline-agent.js";
 import { OPERATION_KIND_JIRA_DEVELOPMENT } from "../../electron/shared/jira-development.js";
 import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../../electron/shared/github-issue-attachments.js";
+import { OPERATION_KIND_AGENT_HANDOFF, type AgentHandoffOutcome } from "../../electron/shared/agent-handoff.js";
+import { describeAgentHandoff } from "../lib/agent-handoff-text.js";
+import { useAgentHandoffStore } from "./agent-handoffs.js";
 import { isMobileNotificationClient, useNotificationStore } from "./notifications.js";
 import { fireNotificationAlert } from "../composables/useNotificationSound.js";
 import { automationAgentChangeSchema } from "../../electron/shared/automation-agent-change.js";
@@ -196,6 +199,10 @@ function githubAttachmentProblems(operation: Extract<OperationFinished, { result
 }
 
 function describeOperationFinished(operation: OperationFinished): { title: string; body: string; failed: boolean } {
+  if (operation.kind === OPERATION_KIND_AGENT_HANDOFF) {
+    if ("error" in operation) return { title: "Handoff failed", body: operation.error.message, failed: true };
+    return { ...describeAgentHandoff(operation.result as unknown as AgentHandoffOutcome), failed: false };
+  }
   if (operation.kind === OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS) {
     if ("error" in operation)
       return { title: "Attachments could not be uploaded", body: operation.error.message, failed: true };
@@ -620,6 +627,10 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
    * requesting window still displays the profile that started it.
    */
   function reportOperationFinished(operation: OperationFinished, { late = false } = {}): void {
+    // The handoff dialog follows the run whichever profile is on screen.
+    if (operation.kind === OPERATION_KIND_AGENT_HANDOFF) {
+      useAgentHandoffStore().finished[operation.operationId] = operation;
+    }
     if (
       (operation.kind === "review-pr-inspect" || operation.kind === "review-pr-action-proposal") &&
       !("error" in operation)
@@ -666,7 +677,9 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     const notifications = useNotificationStore();
     const { title, body, failed } = describeOperationFinished(operation);
     const urgency = failed ? "urgent" : "normal";
-    const workspaceId = operation.workspaceId || "";
+    // A handoff leads to the tab that carries on, else to the tab it started from.
+    const handoffTab = operation.kind === OPERATION_KIND_AGENT_HANDOFF ? handoffSessionId(operation) : "";
+    const workspaceId = handoffTab ? handoffTab.split(":")[0]! : operation.workspaceId || "";
     const workspace = workspaceId
       ? ctx.payload.value?.appState?.workspaces?.find((ws) => ws.id === workspaceId)
       : undefined;
@@ -679,6 +692,8 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       urgency,
       workspaceId,
       workspaceName: workspace?.name || "strIDEterm",
+      // A thread of its own: the tab's terminal alerts must not overwrite this entry, nor it them.
+      ...(handoffTab ? { viewId: handoffTab, threadKey: operation.operationId, tabName: "Agent handoff" } : {}),
       category: "operation",
       meta: { profileId: operation.profileId, operationId: operation.operationId },
       sourceAlertId,
@@ -692,6 +707,15 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
       sessionKey: sourceAlertId,
       dedupeKey: sourceAlertId,
     });
+  }
+
+  function handoffSessionId(operation: OperationFinished): string {
+    if ("result" in operation) {
+      const outcome = operation.result as unknown as Partial<AgentHandoffOutcome>;
+      return outcome.targetSessionId || outcome.sourceSessionId || "";
+    }
+    const run = Object.values(useAgentHandoffStore().runs).find((item) => item.operationId === operation.operationId);
+    return run?.input.sessionId || "";
   }
 
   /** The results a payload carries (`operations.lastResults`), each reported at most once. */

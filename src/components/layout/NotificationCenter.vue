@@ -737,6 +737,11 @@
                       :workspace-id="row.session.workspaceId"
                       :fallback="sessionBody(row.session)"
                     />
+                    <UsageLimitActions
+                      v-else-if="row.session.category === 'usage-limit'"
+                      :warning-id="String(row.session.meta?.warningId || '')"
+                      :fallback="sessionBody(row.session)"
+                    />
                     <ReviewTrustActions
                       v-else-if="row.session.category === 'review-trust'"
                       :view-id="row.session.viewId"
@@ -1140,6 +1145,8 @@ import {
 } from "@lucide/vue";
 import SandboxRequestList from "./SandboxRequestList.vue";
 import ReviewTrustActions from "./ReviewTrustActions.vue";
+import UsageLimitActions from "./UsageLimitActions.vue";
+import { useUsageWarningsStore } from "../../stores/usage-warnings.js";
 import { useSandboxRequestsStore } from "../../stores/sandbox-requests.js";
 import { useAutomationActivityStore } from "../../stores/automation-activity.js";
 import WorkspaceAttachments from "../workspace/WorkspaceAttachments.vue";
@@ -1157,6 +1164,7 @@ import { isTextEntryTarget } from "../../lib/text-entry.js";
 
 const notifStore = useNotificationStore();
 const appStore = useAppStore();
+const usageWarnings = useUsageWarningsStore();
 const gitUiStore = useGitUiStore();
 const sandboxRequests = useSandboxRequestsStore();
 const props = defineProps<{ usageStatusBarVisible?: boolean }>();
@@ -2105,6 +2113,7 @@ function sessionTitle(s: NotificationSession): string {
 
 function sessionHeadline(s: NotificationSession): string {
   if (s.meta?.companionQuestion && s.state === "waiting") return "Your decision";
+  if (s.category === "usage-limit") return s.events?.[0]?.title || sessionTitle(s);
   if (s.category === "review-trust")
     return s.state === "resolved" ? "Folder trust decision recorded" : "Review folder trust";
   if (s.category === "automation" && needsNotificationAttention(s)) {
@@ -2259,6 +2268,7 @@ function canOpenAttentionDestination(s: NotificationSession): boolean {
 function attentionDestinationLabel(s: NotificationSession): string {
   if (s.category === "review") return s.meta?.kind === "connection-error" ? "Open connection" : "Open review";
   if (s.category === "automation") return "Open automation";
+  if (s.category === "usage-limit") return "Open tab";
   return "Open destination";
 }
 
@@ -2342,6 +2352,11 @@ function resolveJumpTarget(s: NotificationSession): {
   pullRequestFocus?: ReviewInboxFocus;
   reviewCommentFocus?: ReviewCommentFocus;
 } {
+  if (s.category === "usage-limit") {
+    // The entry's own view id names the warning, not a tab: lead to the first tab the warning lists.
+    const first = usageWarnings.active.find((warning) => warning.id === s.meta?.warningId)?.sessions[0];
+    return { workspaceId: first?.workspaceId || "", viewId: first?.sessionId || "" };
+  }
   if (s.category !== "review") {
     if (s.meta?.companionQuestion || s.meta?.taskFailure) {
       const workspace = appStore.payload?.appState?.workspaces?.find((item) => item.id === s.workspaceId);

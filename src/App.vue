@@ -200,6 +200,7 @@
     </aside>
 
     <main v-show="!settingsLayer" class="workspace" :class="{ 'workspace--usage-status-bar': showUsageStatusBar }">
+      <UsageLimitBanner />
       <section class="workspace-main" :class="{ 'workspace-main--grid': store.isGridVisible }">
         <WorkspaceHero />
 
@@ -499,6 +500,7 @@ import { macCommanderCommands, type MenuAction } from "../electron/shared/menu-a
 import { isPeerWindow, windowBackend } from "./window-backend.js";
 import { usePeerWindowAttention } from "./composables/usePeerWindowAttention.js";
 import ContextMenu from "./components/layout/ContextMenu.vue";
+import UsageLimitBanner from "./components/layout/UsageLimitBanner.vue";
 import LayoutPicker from "./components/layout/LayoutPicker.vue";
 import TabPickerDropdown from "./components/layout/TabPickerDropdown.vue";
 import NotificationCenter from "./components/layout/NotificationCenter.vue";
@@ -521,6 +523,7 @@ import { useNotificationProfileScope } from "./composables/useNotificationProfil
 import { useSshStore } from "./stores/ssh.js";
 import { useSandboxRequestsStore } from "./stores/sandbox-requests.js";
 import { useReviewTrustStore } from "./stores/review-trust.js";
+import { useUsageWarningsStore } from "./stores/usage-warnings.js";
 import { activateReviewCommentQuery, parseReviewCommentQuery } from "./app/review-comment-query.js";
 import { openQuickFixWizardForKind } from "./app/review-provider-actions.js";
 
@@ -671,6 +674,7 @@ sshStore.load();
 // windows only: a transport without the sandbox events starts nothing.
 if (api) void useSandboxRequestsStore().start(api as Transport);
 useReviewTrustStore().start();
+useUsageWarningsStore().start();
 
 const frameRef = ref<HTMLElement | null>(null);
 const sidebarRef = ref<HTMLElement | null>(null);

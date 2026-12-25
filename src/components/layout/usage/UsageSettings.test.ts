@@ -99,6 +99,31 @@ describe("UsageSettings", () => {
     wrapper.unmount();
   });
 
+  it("writes the three limit warning settings", async () => {
+    const wrapper = mountSettings();
+    const warnAt = wrapper.findAllComponents(CustomSelect).find((select) => select.classes("usage-settings__warn-at"))!;
+    expect(warnAt.text()).toBe("90%");
+    warnAt.vm.$emit("update:modelValue", 80);
+    await flushPromises();
+    await wrapper.get(".usage-settings__snapshot").setValue(true);
+    await wrapper.get(".usage-settings__warnings").setValue(false);
+    expect(updateAgentUsageSettings.mock.calls).toEqual([
+      [{ warnAtPercent: 80 }],
+      [{ autoSnapshot: true }],
+      [{ limitWarnings: false }],
+    ]);
+    expect(wrapper.text()).toContain("it never writes to an agent");
+    wrapper.unmount();
+  });
+
+  it("disables the warning details while warnings are off", () => {
+    state.agentUsage = { limitWarnings: false };
+    const wrapper = mountSettings();
+    expect(wrapper.get(".usage-settings__snapshot").attributes("disabled")).toBeDefined();
+    expect(wrapper.get(".usage-settings__warn-at button").attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
   it("toasts a failed write and restores the control", async () => {
     updateAgentUsageSettings.mockRejectedValue(new Error("disk full"));
     const wrapper = mountSettings();
@@ -135,6 +160,8 @@ describe("UsageSettings", () => {
     expect(wrapper.find(".usage-settings__enabled").exists()).toBe(false);
     expect(wrapper.find(".usage-settings__interval").exists()).toBe(false);
     expect(wrapper.find(".usage-settings__record").exists()).toBe(false);
+    expect(wrapper.find(".usage-settings__warnings").exists()).toBe(false);
+    expect(wrapper.find(".usage-settings__snapshot").exists()).toBe(false);
     expect(wrapper.find(".usage-settings__view").exists()).toBe(false);
     expect(wrapper.get(".usage-settings__readonly").text()).toContain("every 5 min");
     expect(wrapper.find(".notification-center__usage-pin-checkbox").exists()).toBe(true);

@@ -333,6 +333,49 @@ describe("ContextMenu", () => {
   }
   const signInButton = () => document.querySelector<HTMLElement>('[data-testid="isolated-claude-sign-in"]');
 
+  function openHandoffMenu(panel: Record<string, unknown>, kind = "terminal", running = true) {
+    const store = useAppStore();
+    store.getPanelByViewId = (() => ({ workspace: { id: "ws1", kind }, panel })) as never;
+    vi.spyOn(store, "getApi").mockReturnValue({ isRemote: true, startAgentHandoff: vi.fn() } as never);
+    Object.defineProperty(store, "workspaceTabs", {
+      configurable: true,
+      get: () => [{ id: "ws1:agent", type: "terminal", processRunning: running }],
+    });
+    store.contextMenu = { viewId: "ws1:agent", x: 0, y: 0 };
+    return store;
+  }
+  const handOverButton = () =>
+    Array.from(document.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Hand over to another agent"),
+    );
+
+  test("offers the handoff on a running agent tab, also from a remote client", () => {
+    const store = openHandoffMenu({ id: "agent", command: "codex" });
+    const openDialog = vi.spyOn(store, "openDialog").mockImplementation(() => {});
+    const wrapper = mount(ContextMenu, { attachTo: document.body });
+    handOverButton()!.click();
+    expect(openDialog).toHaveBeenCalledWith(
+      "AgentHandoffDialog",
+      expect.objectContaining({ sourceSessionIds: ["ws1:agent"] }),
+    );
+    wrapper.unmount();
+  });
+
+  test.each([
+    ["a shell", { command: "" }, "terminal", true],
+    ["an SSH tab", { command: "claude", launch: { kind: "ssh" } }, "terminal", true],
+    ["a hosted tab", { command: "claude", hostedBy: "task" }, "terminal", true],
+    ["an isolation shell", { command: "claude", sandboxShell: true }, "terminal", true],
+    ["a task workspace", { command: "claude" }, "task", true],
+    ["an automation workspace", { command: "claude" }, "automation", true],
+    ["a tab that is not running", { command: "claude" }, "terminal", false],
+  ])("does not offer the handoff for %s", (_name, panel, kind, running) => {
+    openHandoffMenu(panel, kind, running);
+    const wrapper = mount(ContextMenu, { attachTo: document.body });
+    expect(handOverButton()).toBeUndefined();
+    wrapper.unmount();
+  });
+
   test("'Sign in to Claude' restarts an isolated Claude tab with its sign-in, and reports a failure", async () => {
     const store = useAppStore();
     openAgentMenu(store);

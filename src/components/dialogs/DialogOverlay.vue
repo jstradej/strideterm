@@ -32,6 +32,7 @@ import { useAppStore } from "../../stores/app.js";
 import { useSshStore } from "../../stores/ssh.js";
 
 const DIALOGS = {
+  AgentHandoffDialog: defineAsyncComponent(() => import("./AgentHandoffDialog.vue")),
   CommandOutputDialog: defineAsyncComponent(() => import("./CommandOutputDialog.vue")),
   TextInputDialog: defineAsyncComponent(() => import("./TextInputDialog.vue")),
   AutomationDialog: defineAsyncComponent(() => import("./AutomationDialog.vue")),

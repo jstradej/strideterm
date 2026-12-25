@@ -1,0 +1,549 @@
+<template>
+  <div class="dialog agent-handoff" role="dialog" aria-modal="true" aria-label="Hand over to another agent">
+    <div class="dialog__header">
+      <div>
+        <p class="eyebrow">Agent handoff</p>
+        <h2>Hand over to another agent</h2>
+      </div>
+      <button type="button" class="button button--ghost" @click="emit('cancel')">Close</button>
+    </div>
+
+    <div v-if="view === 'progress'" class="form">
+      <ul class="agent-handoff__list" aria-live="polite">
+        <li v-for="row in progress" :key="row.sessionId" class="agent-handoff__run">
+          <strong>{{ row.title }}</strong>
+          <span :class="{ 'agent-handoff__error': row.failed }">{{ row.text }}</span>
+          <button
+            v-if="row.canSkip"
+            type="button"
+            class="button button--ghost"
+            :disabled="skipping === row.sessionId"
+            title="Go on with the saved state only, without the agent's summary."
+            @click="skip(row.sessionId)"
+          >
+            Don't wait
+          </button>
+          <span v-if="row.error" class="agent-handoff__error" role="alert">{{ row.error }}</span>
+        </li>
+      </ul>
+      <p class="form__hint">You can close this dialog. The handoff goes on, and Alerts say how it ended.</p>
+    </div>
+
+    <form v-else class="form" @submit.prevent="submit">
+      <fieldset class="agent-handoff__group">
+        <legend>{{ sources.length > 1 ? "Tabs to hand over" : "Tab to hand over" }}</legend>
+        <div v-for="source in sources" :key="source.sessionId" class="agent-handoff__source">
+          <label class="agent-handoff__choice">
+            <input
+              v-if="sources.length > 1"
+              v-model="source.checked"
+              type="checkbox"
+              :disabled="busy || Boolean(unavailable(source))"
+            />
+            <span class="agent-handoff__choice-text">{{ source.title }}</span>
+          </label>
+          <p v-if="unavailable(source)" class="agent-handoff__note">{{ unavailable(source) }}</p>
+          <p v-else-if="!source.options" class="agent-handoff__note">Checking this tab…</p>
+          <p v-if="source.error" class="agent-handoff__error" role="alert">{{ source.error }}</p>
+          <p v-if="snapshotOf(source.sessionId)" class="agent-handoff__note" data-testid="handoff-snapshot-note">
+            A snapshot was already saved automatically in {{ snapshotOf(source.sessionId) }}, in the folder of this tab.
+          </p>
+        </div>
+      </fieldset>
+
+      <p v-for="limit in limits" :key="limit.id" class="agent-handoff__note" data-testid="handoff-limit">
+        {{ limitHeadline(limit) }}. {{ limitTimes(limit) }}
+      </p>
+
+      <fieldset class="agent-handoff__group" :disabled="busy">
+        <legend>Hand over to</legend>
+        <label class="agent-handoff__choice">
+          <input v-model="targetKind" type="radio" value="new-tab" :disabled="!installed.length" />
+          <span class="agent-handoff__choice-text">A new tab</span>
+        </label>
+        <p v-if="!loading && !installed.length" class="agent-handoff__note">
+          No installed agent with a tab template was found.
+        </p>
+        <CustomSelect
+          v-if="targetKind === 'new-tab' && installed.length"
+          :model-value="provider"
+          aria-label="Agent for the new tab"
+          placeholder="Choose an agent"
+          :options="providerOptions"
+          @update:model-value="chosenProvider = String($event) as AgentCliProvider"
+        />
+        <template v-if="sources.length === 1">
+          <label class="agent-handoff__choice">
+            <input v-model="targetKind" type="radio" value="open-tab" :disabled="!openTabs.length" />
+            <span class="agent-handoff__choice-text">An open agent tab</span>
+          </label>
+          <CustomSelect
+            v-if="targetKind === 'open-tab' && openTabs.length"
+            :model-value="openTabId"
+            aria-label="Open agent tab"
+            placeholder="Choose a tab"
+            :options="openTabOptions"
+            @update:model-value="chosenTab = String($event)"
+          />
+          <p v-if="targetKind === 'open-tab'" class="agent-handoff__note">
+            The message is put in that tab's input line. Nothing is sent until you press Enter there.
+          </p>
+        </template>
+        <label class="agent-handoff__choice">
+          <input v-model="targetKind" type="radio" value="files" />
+          <span class="agent-handoff__choice-text">Only write the files</span>
+        </label>
+      </fieldset>
+
+      <div class="agent-handoff__group">
+        <label class="agent-handoff__choice">
+          <input
+            type="checkbox"
+            class="agent-handoff__ask"
+            :checked="ask"
+            :disabled="busy || !canAsk"
+            @change="askChoice = ($event.target as HTMLInputElement).checked"
+          />
+          <span class="agent-handoff__choice-text">Ask the agent for a summary first</span>
+        </label>
+        <p class="agent-handoff__note">
+          When this is on, strIDEterm sends one message to the agent, asking it to write a summary file. Answering it
+          uses some of the agent's usage limit.
+        </p>
+        <p v-for="reason in askReasons" :key="reason" class="agent-handoff__note">{{ reason }}</p>
+      </div>
+
+      <label>
+        <span>Note for the next agent</span>
+        <textarea v-model="note" rows="3" maxlength="4000" :disabled="busy" />
+      </label>
+
+      <p v-if="stillWorking" class="agent-handoff__warning" role="status">
+        The original agent is working and will keep working in the same folder as the new one.
+      </p>
+      <p v-if="!loading && !selected.length" class="dialog__error" role="alert">There is no tab left to hand over.</p>
+      <p v-if="failures" class="dialog__error" role="alert">
+        {{ failures }}
+      </p>
+
+      <footer class="dialog__footer">
+        <button type="button" class="button button--ghost" @click="emit('cancel')">Cancel</button>
+        <button type="submit" class="button" :disabled="!canSubmit">
+          {{ busy ? "Starting…" : "Hand over" }}
+        </button>
+      </footer>
+    </form>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import {
+  AGENT_HANDOFF_STEPS,
+  type AgentHandoffOptions,
+  type AgentHandoffOutcome,
+  type AgentHandoffStep,
+  type AgentHandoffTarget,
+  type StartAgentHandoffInput,
+} from "../../../electron/shared/agent-handoff.js";
+import type { AgentCliProvider } from "../../../electron/shared/agent-ssh.js";
+import { formatQuotaPercent } from "../../../electron/shared/usage-pace.js";
+import type { OperationFinished } from "../../../electron/shared/operation-events.js";
+import type { PanelState } from "../../../electron/shared/types/state.js";
+import CustomSelect from "../common/CustomSelect.vue";
+import { agentName, describeAgentHandoff } from "../../lib/agent-handoff-text.js";
+import { userFacingMessage } from "../../lib/error-message.js";
+import { limitHeadline, limitTimes } from "../../lib/usage-warning-text.js";
+import { useAgentHandoffStore } from "../../stores/agent-handoffs.js";
+import { useAppStore } from "../../stores/app.js";
+import { useNotificationStore } from "../../stores/notifications.js";
+import { useUsageWarningsStore } from "../../stores/usage-warnings.js";
+import { apiKey } from "../../types/keys.js";
+
+const props = defineProps<{ sourceSessionIds: string[]; warningId?: string }>();
+const emit = defineEmits<{ cancel: [] }>();
+const app = useAppStore();
+const injected = inject(apiKey, null);
+const api = injected ?? app.getApi();
+const notifications = useNotificationStore();
+const handoffs = useAgentHandoffStore();
+const warnings = useUsageWarningsStore();
+
+interface Source {
+  sessionId: string;
+  workspaceId: string;
+  /** Captured at open: the tab may close while the dialog is up. */
+  title: string;
+  checked: boolean;
+  started: boolean;
+  options?: AgentHandoffOptions;
+  loadError?: string;
+  error?: string;
+  attempt?: { fingerprint: string; key: string };
+}
+
+function findPanel(sessionId: string) {
+  const separator = sessionId.indexOf(":");
+  const workspaceId = sessionId.slice(0, separator);
+  const panelId = sessionId.slice(separator + 1);
+  const workspace = app.payload?.appState?.workspaces?.find((item) => item.id === workspaceId);
+  const panel = (workspace?.panels as PanelState[] | undefined)?.find((item) => item.id === panelId);
+  return { workspaceId, workspace, panel };
+}
+
+function runningStep(operationId: string): string | undefined {
+  return app.payload?.operations?.running?.find((operation) => operation.operationId === operationId)?.step;
+}
+
+const sources = reactive<Source[]>(
+  props.sourceSessionIds.map((sessionId) => {
+    const { workspaceId, workspace, panel } = findPanel(sessionId);
+    const run = handoffs.runs[sessionId];
+    const started = Boolean(run) && runningStep(run!.operationId) !== undefined;
+    return {
+      sessionId,
+      workspaceId,
+      title: panel ? `${panel.title} · ${workspace?.name || workspaceId}` : "A closed tab",
+      checked: true,
+      started,
+    };
+  }),
+);
+
+const view = ref<"form" | "progress">(sources.every((source) => source.started) ? "progress" : "form");
+const targetKind = ref<AgentHandoffTarget["kind"]>("new-tab");
+const chosenProvider = ref<AgentCliProvider | "">("");
+const chosenTab = ref("");
+const askChoice = ref<boolean>();
+const note = ref("");
+const busy = ref(false);
+const failures = ref("");
+const skipping = ref("");
+let mounted = true;
+onBeforeUnmount(() => (mounted = false));
+
+function closed(source: Source): boolean {
+  return !findPanel(source.sessionId).panel;
+}
+
+/** Why this tab cannot be part of the handoff, or "". */
+function unavailable(source: Source): string {
+  if (source.started) return "Its handoff is already running.";
+  if (closed(source)) return "This tab was closed.";
+  return source.loadError ?? "";
+}
+
+async function loadOptions(source: Source): Promise<void> {
+  try {
+    if (!api?.getAgentHandoffOptions) throw new Error("This client cannot hand over tabs.");
+    source.options = await api.getAgentHandoffOptions({ sessionId: source.sessionId });
+  } catch (cause) {
+    source.loadError = userFacingMessage(cause, "The tab cannot be handed over.");
+    notifications.showError(`Could not prepare the handoff of ${source.title}`, cause, {
+      workspaceId: source.workspaceId,
+    });
+  }
+}
+
+// Each load reports its own failure.
+onMounted(async () => {
+  if (view.value === "form") await Promise.all(sources.filter((source) => !unavailable(source)).map(loadOptions));
+});
+
+const loading = computed(() => sources.some((source) => !unavailable(source) && !source.options));
+const selected = computed(() => sources.filter((source) => source.checked && !unavailable(source) && source.options));
+
+const installed = computed<AgentCliProvider[]>(() => {
+  const [first, ...rest] = selected.value.map((source) => source.options!.installed);
+  return (first ?? []).filter((id) => rest.every((list) => list.includes(id)));
+});
+const sourceProviders = computed(() => selected.value.map((source) => source.options!.provider));
+
+/** The fullest warned limit of this agent. A limit of one model counts too. */
+function warnedLimit(id: AgentCliProvider) {
+  return warnings.active.filter((warning) => warning.provider === id).sort((a, b) => b.usedPercent - a.usedPercent)[0];
+}
+
+function limitNote(id: AgentCliProvider): string {
+  const warning = warnedLimit(id);
+  if (!warning) return "";
+  const same = sourceProviders.value.includes(id) ? "same limit" : "limit";
+  const scope = warning.scope ? ` for ${warning.scope}` : "";
+  return ` (${same}${scope}, ${formatQuotaPercent(warning.usedPercent)} used)`;
+}
+
+const providerOptions = computed(() =>
+  installed.value.map((id) => ({ value: id, label: `${agentName(id)}${limitNote(id)}` })),
+);
+
+/** The warned limits of the tabs handed over. Their reset time is shown because waiting for it may be the better choice. */
+const limits = computed(() =>
+  warnings.active.filter(
+    (warning) =>
+      warning.id === props.warningId ||
+      warning.sessions.some((session) => props.sourceSessionIds.includes(session.sessionId)),
+  ),
+);
+
+// An agent whose limit is warned about is never preselected.
+const suggestedProvider = computed<AgentCliProvider | "">(() => {
+  const free = installed.value.filter((id) => !warnedLimit(id));
+  const alternative = limits.value
+    .flatMap((warning) => warning.alternatives)
+    .find((item) => free.includes(item.provider))?.provider;
+  return alternative ?? free.find((id) => !sourceProviders.value.includes(id)) ?? free[0] ?? "";
+});
+const provider = computed(() =>
+  chosenProvider.value && installed.value.includes(chosenProvider.value)
+    ? chosenProvider.value
+    : suggestedProvider.value,
+);
+
+const openTabs = computed(() =>
+  selected.value.length === 1
+    ? selected.value[0]!.options!.openTabs.filter((tab) => findPanel(tab.sessionId).panel)
+    : [],
+);
+const openTabOptions = computed(() =>
+  openTabs.value.map((tab) => ({
+    value: tab.sessionId,
+    label: `${tab.title} · ${agentName(tab.provider)}${limitNote(tab.provider)}`,
+  })),
+);
+const openTabId = computed(() =>
+  openTabs.value.some((tab) => tab.sessionId === chosenTab.value)
+    ? chosenTab.value
+    : (openTabs.value.find((tab) => !warnedLimit(tab.provider))?.sessionId ?? ""),
+);
+
+const canAsk = computed(() => selected.value.some((source) => source.options!.canAsk));
+const ask = computed(() => canAsk.value && (askChoice.value ?? true));
+const askReasons = computed(() =>
+  selected.value
+    .filter((source) => !source.options!.canAsk)
+    .map((source) => {
+      const reason = source.options!.askUnavailable || "This agent cannot be asked now.";
+      return sources.length > 1 ? `${source.title}: ${reason}` : reason;
+    }),
+);
+const stillWorking = computed(
+  () =>
+    targetKind.value === "new-tab" &&
+    selected.value.some((source) => source.options!.working && !(ask.value && source.options!.canAsk)),
+);
+const canSubmit = computed(
+  () =>
+    !busy.value &&
+    !loading.value &&
+    selected.value.length > 0 &&
+    (targetKind.value !== "new-tab" || Boolean(provider.value)) &&
+    (targetKind.value !== "open-tab" || Boolean(openTabId.value)),
+);
+
+function snapshotOf(sessionId: string): string {
+  for (const warning of warnings.active) {
+    const snapshot = warning.sessions.find((session) => session.sessionId === sessionId)?.snapshot;
+    if (snapshot) return snapshot;
+  }
+  return "";
+}
+
+function target(): AgentHandoffTarget {
+  if (targetKind.value === "new-tab") return { kind: "new-tab", provider: provider.value as AgentCliProvider };
+  if (targetKind.value === "open-tab") return { kind: "open-tab", sessionId: openTabId.value };
+  return { kind: "files" };
+}
+
+async function send(input: StartAgentHandoffInput): Promise<void> {
+  if (!api?.startAgentHandoff) throw new Error("This client cannot hand over tabs.");
+  const result = await api.startAgentHandoff(input);
+  handoffs.runs[input.sessionId] = { operationId: result.operationId, input };
+  if (result.outcome) app.reportOperationFinished(result.outcome);
+}
+
+async function submit(): Promise<void> {
+  if (!canSubmit.value) return;
+  busy.value = true;
+  failures.value = "";
+  const batch = selected.value.map((source) => {
+    source.error = undefined;
+    const request = {
+      sessionId: source.sessionId,
+      mode: ask.value && source.options!.canAsk ? ("ask" as const) : ("snapshot" as const),
+      target: target(),
+      ...(note.value.trim() ? { note: note.value.trim() } : {}),
+    };
+    // A retry of the same request keeps its key, so it cannot start a second handoff.
+    const fingerprint = JSON.stringify(request);
+    if (source.attempt?.fingerprint !== fingerprint) source.attempt = { fingerprint, key: crypto.randomUUID() };
+    return { source, input: { ...request, idempotencyKey: source.attempt.key } };
+  });
+  const failed: string[] = [];
+  await Promise.all(
+    batch.map(async ({ source, input }) => {
+      try {
+        await send(input);
+        source.started = true;
+      } catch (cause) {
+        source.error = userFacingMessage(cause, "The handoff could not be started.");
+        failed.push(source.title);
+        notifications.showError(`Could not hand over ${source.title}`, cause, { workspaceId: source.workspaceId });
+      }
+    }),
+  );
+  busy.value = false;
+  if (failed.length) {
+    failures.value =
+      batch.length > failed.length
+        ? `Not started: ${failed.join(", ")}. The other handoffs are running and are not started again.`
+        : `Not started: ${failed.join(", ")}.`;
+    return;
+  }
+  // Only a handoff that waits for the agent has something left to watch or to decide.
+  const waits = sources.some((source) => source.started && handoffs.runs[source.sessionId]?.input.mode === "ask");
+  if (waits) view.value = "progress";
+  else if (mounted) emit("cancel");
+}
+
+function outcomeOf(operationId: string): OperationFinished | undefined {
+  return (
+    handoffs.finished[operationId] ??
+    app.payload?.operations?.lastResults?.find((result) => result.operationId === operationId)
+  );
+}
+
+const progress = computed(() =>
+  sources
+    .filter((source) => source.started && handoffs.runs[source.sessionId])
+    .map((source) => {
+      const run = handoffs.runs[source.sessionId]!;
+      const done = outcomeOf(run.operationId);
+      const step = runningStep(run.operationId);
+      let text = step ? (AGENT_HANDOFF_STEPS[step as AgentHandoffStep] ?? "Working…") : "Starting…";
+      if (done) {
+        text =
+          "error" in done
+            ? done.error.message
+            : describeAgentHandoff(done.result as unknown as AgentHandoffOutcome).body;
+      }
+      return {
+        sessionId: source.sessionId,
+        title: source.title,
+        text,
+        failed: Boolean(done && "error" in done),
+        canSkip: !done && run.input.mode === "ask" && step !== "starting-target",
+        error: source.error,
+      };
+    }),
+);
+
+async function skip(sessionId: string): Promise<void> {
+  const run = handoffs.runs[sessionId];
+  const source = sources.find((item) => item.sessionId === sessionId);
+  if (!run || !source || skipping.value) return;
+  skipping.value = sessionId;
+  source.error = undefined;
+  try {
+    // The same key: should the handoff have ended meanwhile, this returns its outcome instead of starting another one.
+    await send({ ...run.input, mode: "snapshot" });
+  } catch (cause) {
+    source.error = userFacingMessage(cause, "Could not stop waiting.");
+    notifications.showError("Could not stop waiting for the agent", cause, { workspaceId: source.workspaceId });
+  } finally {
+    skipping.value = "";
+  }
+}
+</script>
+
+<style scoped>
+.agent-handoff {
+  width: min(560px, 100%);
+}
+.agent-handoff__group {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.agent-handoff__group legend {
+  margin-bottom: 4px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.agent-handoff__choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.agent-handoff__choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+/* The global label rule styles spans as field captions. */
+.agent-handoff__choice span.agent-handoff__choice-text {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+.agent-handoff__note,
+.agent-handoff__error,
+.agent-handoff__warning {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.agent-handoff__note {
+  color: var(--muted);
+}
+.agent-handoff__error {
+  color: var(--danger-fg);
+}
+.agent-handoff__warning {
+  padding: 6px 8px;
+  border-left: 3px solid var(--status-paused);
+  background: color-mix(in srgb, var(--status-paused) 10%, transparent);
+}
+.agent-handoff__list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-handoff__run {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-handoff__run > span {
+  font-size: 13px;
+  white-space: pre-line;
+}
+@media (pointer: coarse) {
+  .agent-handoff button,
+  .agent-handoff :deep(.custom-select__button),
+  .agent-handoff__choice {
+    min-height: 44px;
+  }
+}
+@media (max-width: 768px) {
+  .agent-handoff {
+    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  }
+}
+</style>

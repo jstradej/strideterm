@@ -81,6 +81,42 @@
           Stored on this computer only. Checks keep running in the background while strIDEterm is open, even when Usage
           isn't shown.
         </p>
+        <label class="notification-center__usage-pin" :class="{ 'usage-settings__row--off': !settings.enabled }">
+          <input
+            class="usage-settings__warnings"
+            type="checkbox"
+            :checked="settings.limitWarnings"
+            :disabled="!settings.enabled"
+            @change="update({ limitWarnings: checked($event) }, $event)"
+          />
+          Warn before a usage limit runs out
+        </label>
+        <div class="usage-settings__row" :class="{ 'usage-settings__row--off': !warningsOn }">
+          Warn at
+          <CustomSelect
+            class="usage-settings__warn-at"
+            aria-label="Warn at this share of a usage limit"
+            :model-value="settings.warnAtPercent"
+            :options="percentChoices"
+            :disabled="!warningsOn"
+            @update:model-value="update({ warnAtPercent: Number($event) })"
+          />
+          used
+        </div>
+        <label class="notification-center__usage-pin" :class="{ 'usage-settings__row--off': !warningsOn }">
+          <input
+            class="usage-settings__snapshot"
+            type="checkbox"
+            :checked="settings.autoSnapshot"
+            :disabled="!warningsOn"
+            @change="update({ autoSnapshot: checked($event) }, $event)"
+          />
+          Save handoff files when a warning appears
+        </label>
+        <p class="usage-settings__hint">
+          Warnings cover the default Claude and Codex sign-ins while agents run on them, also when the limit is forecast
+          to run out within 30 minutes. Saving only writes files into the tab's folder; it never writes to an agent.
+        </p>
       </template>
     </div>
   </section>
@@ -89,7 +125,11 @@
 <script setup lang="ts">
 import { computed, inject, ref } from "vue";
 import { ChevronRight } from "@lucide/vue";
-import { USAGE_INTERVAL_OPTIONS, type AgentUsageSettings } from "../../../../electron/shared/agent-usage.js";
+import {
+  USAGE_INTERVAL_OPTIONS,
+  USAGE_WARN_PERCENT_OPTIONS,
+  type AgentUsageSettings,
+} from "../../../../electron/shared/agent-usage.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 import HelpTooltip from "../../common/HelpTooltip.vue";
 import { useAgentUsageSettings } from "../../../composables/useAgentUsageSettings.js";
@@ -106,6 +146,8 @@ const notifStore = useNotificationStore();
 const injectedApi = inject(apiKey, null);
 const settings = useAgentUsageSettings();
 const intervalChoices = USAGE_INTERVAL_OPTIONS.map((minutes) => ({ value: minutes, label: intervalLabel(minutes) }));
+const percentChoices = USAGE_WARN_PERCENT_OPTIONS.map((percent) => ({ value: percent, label: `${percent}%` }));
+const warningsOn = computed(() => settings.value.enabled && settings.value.limitWarnings);
 const readOnly = computed(() => Boolean((injectedApi ?? appStore.getApi())?.isRemote) || isPeerWindow());
 
 const OPEN_KEY = "strideterm.usageSettingsOpen";
@@ -227,7 +269,8 @@ async function update(patch: Partial<AgentUsageSettings>, event?: Event): Promis
 .usage-settings__row--off {
   opacity: 0.55;
 }
-.usage-settings__interval {
+.usage-settings__interval,
+.usage-settings__warn-at {
   --cs-width: 104px;
   flex: none;
 }

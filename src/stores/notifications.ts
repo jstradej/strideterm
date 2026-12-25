@@ -125,7 +125,7 @@ interface NotificationSession {
 
 export type NotificationInboxSession = NotificationSession;
 
-const WAITING_NOTIFICATION_CATEGORIES = ["terminal", "task", "rate-limit", "sandbox", "review-trust"];
+const WAITING_NOTIFICATION_CATEGORIES = ["terminal", "task", "rate-limit", "sandbox", "review-trust", "usage-limit"];
 
 /**
  * Whether the current thread is an unresolved decision or an explicitly
@@ -386,7 +386,7 @@ function savePinned(value: boolean): void {
 function kindToState(kind: NotificationKind, viewId: string, category?: string): NotificationState {
   // A tabless event has no terminal waiting for input. Its source metadata
   // determines whether a failure needs attention.
-  if (!viewId || category === "automation") return "finished";
+  if (!viewId || category === "automation" || category === "operation") return "finished";
   // Review activity and info/completed events don't block on user input —
   // they land in "Finished" so the user can ack them at their convenience.
   // SubagentStop is treated the same: a sub-agent finishing within a turn
