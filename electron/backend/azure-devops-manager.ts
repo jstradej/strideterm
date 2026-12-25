@@ -1,5 +1,4 @@
 /// <reference types="node" />
-import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileText } from "./process-utils.js";
 import { assertPrKeyBelongsToProvider } from "./shared/provider-utils.js";
@@ -15,7 +14,6 @@ import type {
 } from "../shared/types/azure-pipelines.js";
 import { BaseProviderManager, ownedReviewWorkspaceId } from "./shared/base-manager.js";
 import type { CredentialStore } from "./shared/credential-store.js";
-import { carryOverSourceBaseline } from "../shared/review-source-identity.js";
 import type { ReviewInfo } from "../shared/types/state.js";
 import type {
   ReviewPrAction,
@@ -33,18 +31,11 @@ import {
   AZURE_REVIEW_ICON,
   AZURE_REVIEW_COLOR,
   getDefaultReviewRoot,
-  clone,
-  sanitizePathSegment,
-  normalizeReviewRoot,
   createPullRequestKey,
   stripRefsPrefix,
-  firstNonEmpty,
   normalizeRemoteUrl,
-  buildRepositoryRemoteUrl,
   isRemoteOnConnectionHost,
   sanitizeGitEnvironment,
-  shortPathKey,
-  formatReviewWorkspaceError,
   buildCheckSummary,
   normalizeConnectionInput,
 } from "./azure-devops-utils.js";
@@ -62,6 +53,7 @@ import {
 import * as azurePrActions from "./azure-pr-actions.js";
 import * as azurePipelines from "./azure-pipelines.js";
 import * as azureSync from "./azure-sync.js";
+import * as azureReviewWorkspace from "./azure-review-workspace.js";
 
 interface AzureConnectionInput {
   id?: string;
@@ -891,108 +883,23 @@ export class AzureDevOpsManager extends BaseProviderManager {
     });
   }
 
-  async ensureCacheRepo({
-    connection,
-    token,
-    repository,
-    reviewRoot,
-  }: {
+  ensureCacheRepo(options: {
     connection: AzureConnection;
     token: string;
     repository: { id?: string; name: string; remoteUrl?: string };
     reviewRoot: string;
   }): Promise<string> {
-    return this.ensureCacheRepoAt({
-      connectionId: connection.id,
-      repoIdentifier: repository.id || repository.name,
-      repoLabel: repository.name,
-      remoteUrl: repository.remoteUrl!,
-      reviewRoot: normalizeReviewRoot(reviewRoot),
-      token,
-      login: connection.login,
-    });
+    return azureReviewWorkspace.ensureCacheRepo.call(this, options);
   }
 
-  async prepareManagedReviewCheckout({
-    summary,
-    connection,
-    token,
-    reviewRoot,
-    isolatedId,
-  }: {
+  prepareManagedReviewCheckout(options: {
     summary: AzurePrSummary;
     connection: AzureConnection;
     token: string;
     reviewRoot: string;
     isolatedId?: string;
   }): Promise<{ mode: string; rootPath: string; cacheRepoPath: string; sourceBranch: string; targetBranch: string }> {
-    try {
-      const remoteUrl = firstNonEmpty(
-        summary.repository?.remoteUrl,
-        buildRepositoryRemoteUrl(
-          connection,
-          summary.project?.name || "",
-          summary.repository?.name || summary.repository?.id || "",
-        ),
-      );
-      if (!remoteUrl) {
-        throw new Error("Pull request repository clone URL is missing.");
-      }
-
-      const sourceBranch = stripRefsPrefix(summary.pullRequest!.sourceRefName || "");
-      if (!sourceBranch) {
-        throw new Error("Pull request source branch is missing.");
-      }
-
-      const targetBranch = stripRefsPrefix(summary.pullRequest!.targetRefName || "");
-      if (!targetBranch) {
-        throw new Error("Pull request target branch is missing.");
-      }
-
-      const repository: { id?: string; name: string; remoteUrl?: string } = {
-        ...summary.repository,
-        name: summary.repository?.name || summary.repository?.id || "",
-        remoteUrl,
-      };
-      const cacheRepoPath = await this.ensureCacheRepo({ connection, token, repository, reviewRoot });
-      const worktreePath = path.join(
-        normalizeReviewRoot(reviewRoot),
-        "reviews",
-        shortPathKey(connection.id, "connection"),
-        `pr-${summary.pullRequest!.id}${isolatedId ? `-review-${isolatedId}` : ""}`,
-      );
-      const localBranch = `pr-${summary.pullRequest!.id}-${sanitizePathSegment(sourceBranch)}${isolatedId ? `-review-${isolatedId}` : ""}`;
-
-      await this.ensureManagedWorktree({
-        cacheRepoPath,
-        worktreePath,
-        localBranch,
-        sourceBranch,
-        // Azure fetches the PR's raw source/target ref names as-is (Azure's
-        // API can return refs in shapes other than refs/heads/*).
-        fetchRefspecs: [
-          `+${summary.pullRequest!.sourceRefName}:refs/remotes/origin/${sourceBranch}`,
-          `+${summary.pullRequest!.targetRefName}:refs/remotes/origin/${targetBranch}`,
-        ],
-        remoteUrl,
-        login: connection.login,
-        token,
-      });
-
-      return {
-        mode: "managed-worktree",
-        rootPath: worktreePath,
-        cacheRepoPath,
-        sourceBranch,
-        targetBranch,
-      };
-    } catch (error) {
-      const friendlyMessage = formatReviewWorkspaceError(error, reviewRoot);
-      if (friendlyMessage) {
-        throw new Error(friendlyMessage, { cause: error });
-      }
-      throw error;
-    }
+    return azureReviewWorkspace.prepareManagedReviewCheckout.call(this, options);
   }
 
   buildReviewMetadata(
@@ -1000,68 +907,17 @@ export class AzureDevOpsManager extends BaseProviderManager {
     checkout: ReviewCheckout,
     extra: { parentWorkspaceId?: string; previousReview?: Partial<ReviewInfo> | null } = {},
   ) {
-    const review = {
-      provider: "azure-devops",
-      prKey: summary.prKey,
-      connectionId: summary.connectionId,
-      orgUrl: summary.orgUrl,
-      parentWorkspaceId: extra.parentWorkspaceId || "",
-      project: clone(summary.project),
-      repository: clone(summary.repository),
-      sourceRepository: summary.sourceRepository ? clone(summary.sourceRepository) : null,
-      pullRequest: clone(summary.pullRequest),
-      role: summary.role,
-      checkout: {
-        mode: checkout.mode,
-        rootPath: checkout.rootPath,
-        cacheRepoPath: checkout.cacheRepoPath || "",
-      },
-    };
-    const sourceBaselineSha = carryOverSourceBaseline(extra.previousReview, review as unknown as Partial<ReviewInfo>);
-    return sourceBaselineSha ? { ...review, sourceBaselineSha } : review;
+    return azureReviewWorkspace.buildReviewMetadata.call(this, summary, checkout, extra);
   }
 
   buildManagedReviewPaths(
     summary: AzurePrSummary | null | undefined,
-    { profileId = "default", workspaces = [] as ReviewWorkspace[] } = {},
+    options: Parameters<typeof azureReviewWorkspace.buildManagedReviewPaths>[1] = {},
   ) {
-    const connection = this.findConnection(summary?.connectionId || "") as AzureConnection | null;
-    if (!connection || !summary?.pullRequest?.id) {
-      return null;
-    }
-
-    const parentAzureWorkspace =
-      (workspaces || []).find(
-        (workspace) => workspace.kind === "azure" && (workspace.profileId || "default") === (profileId || "default"),
-      ) || null;
-    const reviewRoot = parentAzureWorkspace?.cwd || connection.reviewRoot || getDefaultReviewRoot();
-
-    return {
-      parentWorkspaceId: parentAzureWorkspace?.id || "",
-      reviewRoot: normalizeReviewRoot(reviewRoot),
-      cacheRepoPath: path.join(
-        normalizeReviewRoot(reviewRoot),
-        "repos",
-        shortPathKey(connection.id, "connection"),
-        shortPathKey(summary.repository?.id || summary.repository?.name, "repository"),
-      ),
-      rootPath: path.join(
-        normalizeReviewRoot(reviewRoot),
-        "reviews",
-        shortPathKey(connection.id, "connection"),
-        `pr-${summary.pullRequest.id}`,
-      ),
-    };
+    return azureReviewWorkspace.buildManagedReviewPaths.call(this, summary, options);
   }
 
-  async openReviewWorkspace({
-    state,
-    prKey,
-    workspaceId = "",
-    callerProfileId = "",
-    forceReview = false,
-    isolated = false,
-  }: {
+  openReviewWorkspace(options: {
     state: { workspaces: ReviewWorkspace[]; windowSlots?: Array<{ profileId?: string }>; tabTemplates?: unknown[] };
     prKey: string;
     workspaceId?: string;
@@ -1073,23 +929,7 @@ export class AzureDevOpsManager extends BaseProviderManager {
     forceReview?: boolean;
     isolated?: boolean;
   }) {
-    assertPrKeyBelongsToProvider("azure-devops", prKey);
-    return this.openReviewWorkspaceCore(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      { state: state as any, prKey, workspaceId, callerProfileId, forceReview, isolated },
-      {
-        ensurePullRequestDetail: (key, opts) => this.ensurePullRequestDetail(key, opts),
-        prepareManagedReviewCheckout: (opts) =>
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          this.prepareManagedReviewCheckout(opts as any),
-        buildReviewMetadata: (summary, checkout, extra) =>
-          this.buildReviewMetadata(summary as AzurePrSummary, checkout as ReviewCheckout, extra),
-        formatPrLabel: (summary) => `${summary.repository?.name} PR #${summary.pullRequest?.id}`,
-        findWorkspaceForPullRequest: (workspaces, key) =>
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          findWorkspaceForPullRequest(workspaces as any, key),
-      },
-    );
+    return azureReviewWorkspace.openReviewWorkspace.call(this, options);
   }
 
   async addPullRequestComment({
