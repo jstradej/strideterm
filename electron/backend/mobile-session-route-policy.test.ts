@@ -195,6 +195,8 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/azure/create-pull-request": "guarded",
   "/api/azure/inbox": "guarded",
   "/api/azure/list-remote-branches": "guarded",
+  "/api/agent-handoff/options": "guarded",
+  "/api/agent-handoff/start": "guarded",
   "/api/azure/pipelines/agent-start": "guarded",
   "/api/jira/development/start": "guarded",
   "/api/azure/pipelines/build-log": "guarded",

@@ -200,6 +200,9 @@ export const MOBILE_PROBE_ROUTES: ReadonlySet<string> = new Set([
 /** Routes that need an explicit paired-device grant in addition to profile scoping. */
 export const MOBILE_REQUIRED_CAPABILITIES: Readonly<Record<string, string>> = {
   "/api/jira/ensure-workspace": "remote.webSession",
+  // Starts or types into an agent; the session they name is profile-guarded.
+  "/api/agent-handoff/start": "remote.webSession",
+  "/api/agent-handoff/options": "remote.webSession",
   "/api/agent-usage/read": "status.read",
   "/api/task/reject-verdict": "task.control",
   "/api/task/resend-instruction": "task.control",

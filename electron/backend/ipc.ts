@@ -42,6 +42,12 @@ import {
   setSidebarNoteColorSchema,
 } from "../shared/sidebar-notes.js";
 import { START_PIPELINE_AGENT_CHANNEL, startPipelineAgentSchema } from "../shared/pipeline-agent.js";
+import {
+  AGENT_HANDOFF_OPTIONS_CHANNEL,
+  agentHandoffOptionsSchema,
+  START_AGENT_HANDOFF_CHANNEL,
+  startAgentHandoffSchema,
+} from "../shared/agent-handoff.js";
 import { discoverUsageProfiles } from "./agent-usage/discover-profiles.js";
 import { START_JIRA_DEVELOPMENT_CHANNEL, startJiraDevelopmentSchema } from "../shared/jira-development.js";
 import { withOperationPromise } from "./effect/runtime.js";
@@ -2314,6 +2320,21 @@ export function registerIpc(
     return withOperationPromise({ opId: START_PIPELINE_AGENT_CHANNEL }, () =>
       runtime.startPipelineAgent(
         validateIpc(startPipelineAgentSchema, payload, START_PIPELINE_AGENT_CHANNEL),
+        windowId,
+      ),
+    );
+  });
+  handle(START_AGENT_HANDOFF_CHANNEL, async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: START_AGENT_HANDOFF_CHANNEL }, () =>
+      runtime.startAgentHandoff(validateIpc(startAgentHandoffSchema, payload, START_AGENT_HANDOFF_CHANNEL), windowId),
+    );
+  });
+  handle(AGENT_HANDOFF_OPTIONS_CHANNEL, async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
+    return withOperationPromise({ opId: AGENT_HANDOFF_OPTIONS_CHANNEL }, () =>
+      runtime.getAgentHandoffOptions(
+        validateIpc(agentHandoffOptionsSchema, payload, AGENT_HANDOFF_OPTIONS_CHANNEL),
         windowId,
       ),
     );

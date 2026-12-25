@@ -88,6 +88,8 @@ interface PtySession extends SessionBase {
   intentionalExit?: boolean;
   /** Launched inside the sandbox. Fixed at spawn: turning isolation on later does not change a running process. */
   sandboxed?: boolean;
+  /** The tab's command is typed into a shell, which takes the terminal back when the program ends. */
+  commandTypedIntoShell?: boolean;
   /** Revokes this process's sandbox once, including when its exit arrives after a restart. */
   releaseSandbox?: () => void;
 }
@@ -314,6 +316,16 @@ function shellBasename(filePath: string): string {
     .basename(filePath || "")
     .toLowerCase()
     .replace(/\.exe$/, "");
+}
+
+/** Whether a shell is the program that has this terminal now. Undefined on Windows, where the PTY does not say. */
+export function shellInForeground(
+  pty: Pick<IPty, "process"> | null | undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean | undefined {
+  if (platform === "win32" || !pty?.process) return undefined;
+  // A login shell names itself with a leading dash.
+  return SHELL_PROGRAMS.has(shellBasename(pty.process).replace(/^-/u, ""));
 }
 
 function isHookSessionIdentityKey(key: string): boolean {
@@ -1519,6 +1531,7 @@ export class SessionManager extends EventEmitter {
     }
 
     if (!launchOverride?.skipCommandInjection && injectedCommand) {
+      session.commandTypedIntoShell = true;
       setTimeout(() => {
         if (session.status === "running" && session.processHandle && this.sessions.get(session.id) === session) {
           this.writeToSession(session.id, `${injectedCommand}\r`);

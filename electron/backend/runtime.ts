@@ -110,7 +110,7 @@ import { GiteaHttpError } from "./gitea-api.js";
 import { automationPrTerminalEvent, type AutomationPrReference } from "./automations/automation-pr-closure.js";
 import { isRepositoryIssueEventKind, type AutomationEvent } from "../shared/automation-events.js";
 import * as fm from "./file-manager.js";
-import { prepareSystemSshProbe, SessionManager, type SshTestPtySpawn } from "./session-manager.js";
+import { prepareSystemSshProbe, SessionManager, shellInForeground, type SshTestPtySpawn } from "./session-manager.js";
 import { TerminalReplayStore } from "./terminal-replay-buffer.js";
 import { TerminalFocusArbiter, focusReportOf } from "./terminal-focus.js";
 import {
@@ -141,6 +141,11 @@ import {
   mirrorActivationIntoSlot,
 } from "./shared/runtime-provider-guards.js";
 import { ClientRequestError } from "./shared/client-request-error.js";
+import { OPERATION_KIND_AGENT_HANDOFF, HANDOFF_DIR } from "../shared/agent-handoff.js";
+import type { AgentHandoffOptionsInput, StartAgentHandoffInput } from "../shared/agent-handoff.js";
+import { createAgentHandoffs, type HandoffTab } from "./agent-handoff.js";
+import { handoffGit } from "./agent-handoff-files.js";
+import { createAgentLivePrompts, type LivePromptFacts } from "./agent-live-prompt.js";
 import { NativeWorkspaceError, nativeWorkspaceFs } from "./native-workspace-errors.js";
 import {
   REMOTE_ACCESS_TOKEN_REF,
@@ -543,7 +548,8 @@ import type {
   PrepareReviewPrAction,
 } from "./ipc-schemas.js";
 import { formatWorkspaceDisplayName } from "../shared/workspace-display.js";
-import { isCompanionPrimaryHosted } from "../shared/companion-primary.js";
+import { findCompanionPrimaryHost, isCompanionPrimaryHosted } from "../shared/companion-primary.js";
+import { agentResumeCommand, isAgentSessionId } from "../shared/agent-conversations.js";
 import { sessionIdFor } from "../shared/task-states.js";
 import { hasMeaningfulUserInput, isTerminalReply } from "../shared/terminal-input.js";
 import type { NotifyServerHandle } from "./notify-server.js";
@@ -555,6 +561,7 @@ import {
 } from "./ipc-schemas.js";
 import { resolveSshLaunchVia } from "../shared/ssh-connection.js";
 import {
+  type AgentCliProvider,
   getAgentSshMcpEligibility,
   parseAgentCommand,
   SSH_MCP_CAPABILITY_ENV,
@@ -1442,10 +1449,18 @@ export async function createRuntime({
   // Turns as the monitor sees them. The signal is not enough: the task runner consumes `UserPromptSubmit` of its
   // tabs before the signal learns of it, and automation consumes the idle `Stop`.
   const usageTurns = new Map<string, { promptAt: number; turnActive: boolean }>();
+  // What strIDEterm itself may send into an agent tab the user works in (agent handoff).
+  const agentLivePrompts = createAgentLivePrompts({
+    facts: (sessionId) => agentPromptFacts(sessionId),
+    write: (sessionId, data) => sessions.writeToSession(sessionId, data),
+  });
+  /** End of each tab's last output chunk: a shell integration mark can be split between two. */
+  const shellMarkTails = new Map<string, string>();
   const usageLimitMonitor = createLimitMonitor({
     log,
     onRaised: (warning) => notifyUsageLimit(warning),
     onChange: () => broadcastState(),
+    writeSnapshot: (sessionId) => agentHandoffs.writeSnapshot(sessionId),
   });
   // The first message of an interactive agent a backend action started (a pipeline run, …). Same lifetime as above:
   // consumed by the session's first launch, never persisted. Unlike the review launch it changes nothing else about
@@ -4256,6 +4271,8 @@ export async function createRuntime({
     }
 
     if (!payload.agent_id) {
+      // Before the task runner and automation, which consume some of these hooks.
+      agentLivePrompts.onHook(sessionId, hook);
       if (hook === "UserPromptSubmit") usageTurns.set(sessionId, { promptAt: Date.now(), turnActive: true });
       else if (hook === "Stop" || abnormalEnd) {
         const turnState = usageTurns.get(sessionId);
@@ -7970,6 +7987,8 @@ export async function createRuntime({
   sessions.on("terminal:spawned", (payload: any) => {
     liveConversations.delete(payload.sessionId);
     usageTurns.delete(payload.sessionId);
+    agentLivePrompts.reset(payload.sessionId);
+    shellMarkTails.delete(payload.sessionId);
     if (isSshMcpSessionId(payload.sessionId)) return;
     const sessionId = String(payload.sessionId || "");
     taskRunner.cancelPendingInput(sessionId);
@@ -8006,6 +8025,8 @@ export async function createRuntime({
     localDevServers.remove(payload.sessionId);
     liveConversations.delete(payload.sessionId);
     usageTurns.delete(payload.sessionId);
+    agentLivePrompts.reset(payload.sessionId);
+    shellMarkTails.delete(payload.sessionId);
     const sessionId = String(payload.sessionId || "");
     if (isSshMcpSessionId(sessionId)) return;
     retireSession(sessionId);
@@ -8055,6 +8076,7 @@ export async function createRuntime({
       if (frames) frames.latest = payload.seq;
       else replyFrames.set(emittingSession, { first: payload.seq, latest: payload.seq, owners: new Map() });
     }
+    trackShellMarks(String(payload.sessionId || ""), original);
     // Before the status parser, which may consume the whole chunk and return early.
     if (descriptor && project && panel) readAgentTopic(payload.sessionId, project, panel, original);
     let rawText = original;
@@ -11049,9 +11071,63 @@ export async function createRuntime({
     });
     await internalMcpBroker.start();
   }
+  const agentHandoffs = createAgentHandoffs({
+    getState: () => getState(),
+    isRunning: (sessionId) => sessions.sessions.get(sessionId)?.status === "running",
+    viewerProfileId: (windowId) => (windowId ? getWindowProfileId(windowId) : undefined),
+    livePrompts: agentLivePrompts,
+    facts: (sessionId) => agentPromptFacts(sessionId),
+    operations,
+    installedProviders: async () => {
+      const providers: AgentCliProvider[] = ["claude", "codex", "copilot", "opencode", "gemini"];
+      const found = await Promise.all(providers.map((provider) => selectInstalledAgentTemplate(getState(), provider)));
+      return providers.filter((_, index) => found[index]);
+    },
+    strategy: (id) => {
+      const provider = getProvider(id);
+      return {
+        style: provider.promptInjectionStyle,
+        typingGapMs: provider.promptTypingGapMs,
+        submitDelayMs: provider.promptSubmitDelayMs,
+      };
+    },
+    describe: async (tab) => {
+      const topic = sessionSignals.get(tab.sessionId)?.agentTopic?.text;
+      const conversation = liveConversations.get(tab.sessionId);
+      const resumable = tab.provider === "claude" || tab.provider === "codex" || tab.provider === "gemini";
+      return {
+        ...(topic ? { topic } : {}),
+        ...(resumable && isAgentSessionId(conversation)
+          ? { resumeCommand: agentResumeCommand({ provider: tab.provider as never, sessionId: conversation }) }
+          : {}),
+        terminal: await renderAutomationTerminalOutput(
+          terminalReplay.snapshot(tab.sessionId).data,
+          sessions.sessions.get(tab.sessionId),
+        ),
+      };
+    },
+    git: (cwd) => handoffGit(cwd),
+    startNewTab: startHandoffAgent,
+    paste: (sessionId, text) =>
+      sessions.writeToSession(
+        sessionId,
+        terminalReplay.isBracketedPasteEnabled(sessionId) ? `\x1b[200~${text}\x1b[201~` : text,
+      ),
+    log,
+  });
   await operations.load(async (record) => {
     const recoveredReviewAction = recoverReviewPrActionResult(record);
     if (recoveredReviewAction) return recoveredReviewAction;
+    if (record.kind === OPERATION_KIND_AGENT_HANDOFF)
+      return {
+        status: "interrupted" as const,
+        ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
+        error: {
+          code: "interrupted",
+          classification: "interrupted" as const,
+          message: `The runtime stopped during the handoff. Any files written so far are in ${HANDOFF_DIR} of the tab's folder; the next agent may not have been started.`,
+        },
+      };
     if (record.kind === OPERATION_KIND_GITHUB_MCP_DEVELOPMENT)
       return {
         status: "interrupted" as const,
@@ -11668,6 +11744,79 @@ export async function createRuntime({
       if (pendingAgentInitialPrompt.get(sessionId) === pending) pendingAgentInitialPrompt.delete(sessionId);
     }
     return { path: cwd, agentRunId: sessionId };
+  }
+
+  function trackShellMarks(sessionId: string, data: string): void {
+    const text = (shellMarkTails.get(sessionId) || "") + data;
+    const started = text.lastIndexOf("\x1b]133;C");
+    const finished = text.lastIndexOf("\x1b]133;D");
+    if (started !== finished) agentLivePrompts.onShellMark(sessionId, finished > started);
+    // One character short of a mark, so that none is seen twice.
+    shellMarkTails.set(sessionId, text.slice(-6));
+  }
+
+  function agentPromptFacts(sessionId: string): LivePromptFacts | null {
+    const session = sessions.sessions.get(sessionId);
+    const descriptor = parseSessionId(sessionId);
+    if (!session || !descriptor) return null;
+    const { workspaceId, panelId } = descriptor;
+    const signal = sessionSignals.get(sessionId);
+    const alert = projectAlerts.get(workspaceId)?.alerts?.find((item) => item.panelId === panelId);
+    const pty = "processHandle" in session ? session.processHandle : null;
+    return {
+      process: pty || session,
+      running: session.status === "running",
+      hookCapable: signal?.completionHookCapable === true,
+      conversation: liveConversations.has(sessionId),
+      turnActive: signal?.turnActive === true,
+      activeSubagents: Number(signal?.activeSubagents || 0),
+      dialogShown: Boolean(signal?.permissionPrompt || signal?.elicitation || alert?.kind === "question"),
+      dialogOpen: Boolean(
+        signal?.permissionPrompt ||
+        signal?.elicitation ||
+        signal?.pendingPermissions?.length ||
+        alert?.kind === "question" ||
+        (alert?.kind === "waiting" && alert.urgency === "urgent"),
+      ),
+      shellHosted: Boolean("commandTypedIntoShell" in session && session.commandTypedIntoShell),
+      shellForeground: shellInForeground(pty),
+      otherWriter: Boolean(findCompanionPrimaryHost(getState().workspaces, undefined, workspaceId, panelId)),
+    };
+  }
+
+  /** The new agent of a handoff: a tab next to the source, in the same folder, with a fixed first prompt. */
+  async function startHandoffAgent(source: HandoffTab, provider: AgentCliProvider, prompt: string): Promise<string> {
+    const selected = await selectInstalledAgentTemplate(getState(), provider);
+    if (!selected) throw new ClientRequestError(`The ${provider} tab template or executable is unavailable.`);
+    const panelId = `panel-${randomUUID()}`;
+    const sessionId = createSessionId(source.workspaceId, panelId);
+    await store.mutate((draft: AppState) => {
+      const workspace = draft.workspaces.find(
+        (item) => item.id === source.workspaceId && (item.profileId || "default") === source.profileId,
+      );
+      if (!workspace) throw new ClientRequestError("The workspace is gone.");
+      workspace.panels.push({
+        id: panelId,
+        title: selected.template.title,
+        command: selected.template.command,
+        startup: "manual",
+        cwd: source.root,
+      });
+      workspace.activePanelId = panelId;
+      workspace.activeViewId = sessionId;
+    });
+    const pending = { prompt, agentName: selected.parsed.provider, executable: selected.parsed.executable };
+    pendingAgentInitialPrompt.set(sessionId, pending);
+    try {
+      sessions.syncWithState(getState());
+      syncSessionSignalsWithState();
+      broadcastState();
+      const session = await sessions.restartSession(getState, sessionId);
+      if (session?.status !== "running") throw new ClientRequestError(`The ${provider} session did not start.`);
+    } finally {
+      if (pendingAgentInitialPrompt.get(sessionId) === pending) pendingAgentInitialPrompt.delete(sessionId);
+    }
+    return sessionId;
   }
 
   async function selectInstalledAgentTemplate(state: AppState, provider?: string) {
@@ -13873,6 +14022,8 @@ export async function createRuntime({
   function prepareTerminalInput(sessionId: string, data: string, viewerId?: string, originWorkspaceId?: string): void {
     const isUserTyping = hasMeaningfulUserInput(data);
     if (!isUserTyping) return;
+    // Before the reset, while an open dialog is still known as one.
+    agentLivePrompts.onUserInput(sessionId, data);
     resetSessionSignal(sessionId);
     const signal = sessionSignals.get(sessionId);
     if (signal && !signal.hasUserInput) log.debug("first user input recorded", { sessionId });
@@ -17871,6 +18022,12 @@ export async function createRuntime({
     trustReviewFolder(input: TrustReviewFolderInput, windowId?: string, internalProfileId?: string) {
       return trustReviewFolder(input, windowId, internalProfileId);
     },
+    startAgentHandoff(input: StartAgentHandoffInput, windowId?: string) {
+      return agentHandoffs.start(input, windowId);
+    },
+    getAgentHandoffOptions(input: AgentHandoffOptionsInput, windowId?: string) {
+      return agentHandoffs.options(input, windowId);
+    },
     startPipelineAgent(input: StartPipelineAgentInput, windowId?: string) {
       return startPipelineAgent(input, windowId);
     },
@@ -19698,6 +19855,7 @@ export async function createRuntime({
       clearInterval(usageHistoryTimer);
       clearTimeout(usageHistoryKick);
       usageLimitStopped = true;
+      agentHandoffs.dispose();
       clearInterval(usageLimitTimer);
       clearTimeout(usageLimitKick);
       await conversationHistory.flush();

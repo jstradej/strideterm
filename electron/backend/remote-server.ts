@@ -69,6 +69,12 @@ import {
   trustReviewFolderSchema,
 } from "../shared/pull-request-review.js";
 import { START_PIPELINE_AGENT_ROUTE, startPipelineAgentSchema } from "../shared/pipeline-agent.js";
+import {
+  AGENT_HANDOFF_OPTIONS_ROUTE,
+  agentHandoffOptionsSchema,
+  START_AGENT_HANDOFF_ROUTE,
+  startAgentHandoffSchema,
+} from "../shared/agent-handoff.js";
 import { fileUploadSchema } from "../shared/file-upload.js";
 import { fileReadChunkSchema } from "../shared/file-download.js";
 import { START_JIRA_DEVELOPMENT_ROUTE, startJiraDevelopmentSchema } from "../shared/jira-development.js";
@@ -4537,6 +4543,17 @@ export async function startRemoteServer({
     "/api/azure/pipelines/agent-start": (body, windowId) =>
       runtime.startPipelineAgent(
         validateIpc(startPipelineAgentSchema, body, `POST ${START_PIPELINE_AGENT_ROUTE}`),
+        windowId,
+      ),
+    // Hands an agent tab's work over to another agent; the runtime refuses a tab outside the caller's profile.
+    "/api/agent-handoff/start": (body, windowId) =>
+      runtime.startAgentHandoff(
+        validateIpc(startAgentHandoffSchema, body, `POST ${START_AGENT_HANDOFF_ROUTE}`),
+        windowId,
+      ),
+    "/api/agent-handoff/options": (body, windowId) =>
+      runtime.getAgentHandoffOptions(
+        validateIpc(agentHandoffOptionsSchema, body, `POST ${AGENT_HANDOFF_OPTIONS_ROUTE}`),
         windowId,
       ),
     // A branch workspace for a Jira issue with the issue copied into it, optionally an agent on it; answers at once

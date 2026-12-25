@@ -35,6 +35,18 @@ import {
   REMOTE_STATE_PROTOCOL,
 } from "../electron/backend/remote-core.js";
 import { rebaseTabTemplates } from "../electron/shared/tab-templates.js";
+import {
+  AGENT_HANDOFF_OPTIONS_ROUTE,
+  START_AGENT_HANDOFF_ROUTE,
+  type AgentHandoffOptions,
+  type AgentHandoffOptionsInput,
+  type StartAgentHandoffInput,
+} from "../electron/shared/agent-handoff.js";
+import {
+  OPERATION_FINISHED_CHANNEL,
+  type OperationFinished,
+  type OperationsState,
+} from "../electron/shared/operation-events.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // VITE_DEV_PORT lets test runners point the mock server at a vite instance on
@@ -169,6 +181,12 @@ export interface MockServerHandle {
   gitlabIssueRequests: Array<{ route: string; body: Record<string, unknown> }>;
   /** GitLab merge-request discovery requests made by the inbox search/preview. */
   gitlabMergeRequestRequests: Array<{ route: string; body: Record<string, unknown> }>;
+  /** Every `POST /api/agent-handoff/start` body, in arrival order. */
+  agentHandoffStarts: StartAgentHandoffInput[];
+  /** Push an `operation:finished` event to every client. */
+  publishOperationFinished(event: OperationFinished): void;
+  /** Replace `payload.operations` and broadcast the state. */
+  publishOperations(operations: OperationsState): void;
   close(): Promise<void>;
 }
 
@@ -194,6 +212,7 @@ export async function startMockServer({
   terminalReplay = {},
   patchState,
   reviewGitResult,
+  agentHandoffOptions,
 }: {
   fixture?: string;
   port?: number;
@@ -222,6 +241,11 @@ export async function startMockServer({
    * (or `{ error }` for a failed operation). Without it the operation succeeds with an empty result.
    */
   reviewGitResult?: (_start: Record<string, unknown>) => { result: unknown } | { error: string };
+  /**
+   * Answer of `POST /api/agent-handoff/options`, merged over the default: a Claude tab that can be asked, is idle,
+   * with `claude` and `codex` installed and no other open agent tab.
+   */
+  agentHandoffOptions?: (_input: AgentHandoffOptionsInput) => Partial<AgentHandoffOptions>;
 } = {}): Promise<MockServerHandle> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: fixture JSON is untyped server state blob
   const payload: any = JSON.parse(JSON.stringify(loadFixture(fixture)));
@@ -244,6 +268,7 @@ export async function startMockServer({
   const terminalInputs: Array<{ sessionId: string; data: string; replyToSeq?: number; pointerArrival?: string }> = [];
   const terminalSubmits: Array<{ sessionId: string; text: string }> = [];
   const reviewGitStarts: Array<Record<string, unknown>> = [];
+  const agentHandoffStarts: StartAgentHandoffInput[] = [];
   const gitlabProjectPipelineRequests: Array<{ route: string; body: Record<string, unknown> }> = [];
   const gitlabIssueRequests: Array<{ route: string; body: Record<string, unknown> }> = [];
   const gitlabMergeRequestRequests: Array<{ route: string; body: Record<string, unknown> }> = [];
@@ -748,6 +773,34 @@ export async function startMockServer({
             JSON.stringify({
               installationName: "Mock installation",
               note: { id: "global", text: "", revision: 0, canUndo: false },
+            }),
+          );
+          return;
+        }
+
+        if (url.pathname === AGENT_HANDOFF_OPTIONS_ROUTE) {
+          const options: AgentHandoffOptions = {
+            sessionId: String(body.sessionId),
+            provider: "claude",
+            canAsk: true,
+            working: false,
+            installed: ["claude", "codex"],
+            openTabs: [],
+            ...agentHandoffOptions?.(body),
+          };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(options));
+          return;
+        }
+        // Like the runtime: answers at once with an operation id. Tests publish the outcome themselves.
+        if (url.pathname === START_AGENT_HANDOFF_ROUTE) {
+          agentHandoffStarts.push(body);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              started: true,
+              operationId: `mock-handoff-${agentHandoffStarts.length}`,
+              replayed: false,
             }),
           );
           return;
@@ -1307,6 +1360,17 @@ export async function startMockServer({
     terminalInputs,
     terminalSubmits,
     reviewGitStarts,
+    agentHandoffStarts,
+    publishOperationFinished(event) {
+      for (const ws of sockets) {
+        if (ws.readyState === WebSocket.OPEN)
+          ws.send(JSON.stringify({ type: OPERATION_FINISHED_CHANNEL, payload: event }));
+      }
+    },
+    publishOperations(operations) {
+      payload.operations = operations;
+      broadcastState();
+    },
     gitlabProjectPipelineRequests,
     gitlabIssueRequests,
     gitlabMergeRequestRequests,

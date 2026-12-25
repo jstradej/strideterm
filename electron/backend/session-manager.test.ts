@@ -44,7 +44,7 @@ vi.mock("node-pty", () => ({
   },
 }));
 
-import { SessionManager, shellIntegrationEnv, viaLoginShell } from "./session-manager.js";
+import { SessionManager, shellInForeground, shellIntegrationEnv, viaLoginShell } from "./session-manager.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 
 function createState() {
@@ -1107,6 +1107,33 @@ describe("SessionManager", () => {
     expect(spawnCalls[0].args).toEqual(["--mcp-config", '{"mcpServers":{}}']);
     expect(spawnCalls[0].options.cwd).toBe(reviewCwd);
     expect((spawnCalls[0].options.env as Record<string, string>).STRIDETERM_REVIEW_MCP).toBe("1");
+  });
+
+  test.each([
+    ["the tab's command typed into the shell", { command: "claude" }, undefined, true],
+    ["a launch that replaces the typed command", { command: "claude" }, { command: "claude --no-daemon" }, true],
+    ["a program launched directly", { command: "claude" }, { file: "claude", skipCommandInjection: true }, undefined],
+    ["a plain shell", { command: "" }, undefined, undefined],
+  ])("%s: says whether a shell stays behind the program", async (_name, panel, launch, expected) => {
+    const manager = new SessionManager({ getSessionLaunch: () => launch ?? null });
+    const state = createState();
+    Object.assign(state.workspaces[0]!.panels[0]!, panel);
+    const session = await manager.ensureSession(
+      state as Parameters<typeof manager.ensureSession>[0],
+      "workspace-a:shell",
+    );
+    expect((session as { commandTypedIntoShell?: boolean }).commandTypedIntoShell).toBe(expected);
+    manager.stopAll();
+  });
+
+  test("the foreground program of a PTY says whether the shell has the terminal", () => {
+    for (const shell of ["zsh", "-zsh", "/usr/bin/fish"])
+      expect(shellInForeground({ process: shell }, "linux")).toBe(true);
+    for (const program of ["node", "claude", "2.1.3"])
+      expect(shellInForeground({ process: program }, "darwin")).toBe(false);
+    // There node-pty answers with a fixed name.
+    expect(shellInForeground({ process: "cmd.exe" }, "win32")).toBeUndefined();
+    expect(shellInForeground(null, "darwin")).toBeUndefined();
   });
 
   describe("program tabs start through the login shell", () => {

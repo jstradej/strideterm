@@ -133,6 +133,16 @@ import {
   type StartPipelineAgentResult,
 } from "../electron/shared/pipeline-agent.js";
 import {
+  AGENT_HANDOFF_OPTIONS_ROUTE,
+  agentHandoffOptionsSchema,
+  START_AGENT_HANDOFF_ROUTE,
+  startAgentHandoffSchema,
+  type AgentHandoffOptions,
+  type AgentHandoffOptionsInput,
+  type StartAgentHandoffInput,
+  type StartAgentHandoffResult,
+} from "../electron/shared/agent-handoff.js";
+import {
   startJiraDevelopmentSchema,
   type StartJiraDevelopmentInput,
   type StartJiraDevelopmentResult,
@@ -965,6 +975,13 @@ function bindElectronTransport(): Transport {
     addUsageAccountProfile: window.strideterm.addUsageAccountProfile,
     removeUsageAccountProfile: window.strideterm.removeUsageAccountProfile,
     updateAgentUsageSettings: window.strideterm.updateAgentUsageSettings,
+    // Copied: a reactive proxy cannot cross the context bridge.
+    startAgentHandoff: window.strideterm.startAgentHandoff
+      ? (input) => window.strideterm.startAgentHandoff({ ...input, target: { ...input.target } })
+      : undefined,
+    getAgentHandoffOptions: window.strideterm.getAgentHandoffOptions
+      ? (input) => window.strideterm.getAgentHandoffOptions({ ...input })
+      : undefined,
     listAgentConversations: window.strideterm.listAgentConversations,
     listUsageHistorySeries: window.strideterm.listUsageHistorySeries,
     queryUsageHistory: window.strideterm.queryUsageHistory,
@@ -3462,6 +3479,10 @@ export function createRemoteTransport(
         "/api/azure/pipelines/agent-start",
         startPipelineAgentSchema.parse(payload),
       ) as Promise<StartPipelineAgentResult>,
+    startAgentHandoff: (input: StartAgentHandoffInput) =>
+      fetchJson(START_AGENT_HANDOFF_ROUTE, startAgentHandoffSchema.parse(input)) as Promise<StartAgentHandoffResult>,
+    getAgentHandoffOptions: (input: AgentHandoffOptionsInput) =>
+      fetchJson(AGENT_HANDOFF_OPTIONS_ROUTE, agentHandoffOptionsSchema.parse(input)) as Promise<AgentHandoffOptions>,
     startJiraDevelopment: (payload: StartJiraDevelopmentInput) =>
       fetchJson(
         "/api/jira/development/start",

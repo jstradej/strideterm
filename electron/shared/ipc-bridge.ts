@@ -99,6 +99,12 @@ import type {
   TrustReviewFolderInput,
 } from "./pull-request-review.js";
 import type { StartPipelineAgentInput, StartPipelineAgentResult } from "./pipeline-agent.js";
+import type {
+  AgentHandoffOptions,
+  AgentHandoffOptionsInput,
+  StartAgentHandoffInput,
+  StartAgentHandoffResult,
+} from "./agent-handoff.js";
 import type { StartJiraDevelopmentInput, StartJiraDevelopmentResult } from "./jira-development.js";
 import type { ReviewWorkspaceKind } from "./review-providers.js";
 import type {
@@ -851,6 +857,10 @@ export interface StridetermAPI {
   }) => Promise<unknown>;
   /** Starts an agent on a finished run and resolves at once; the outcome arrives as `operation:finished`. */
   startAzurePipelineAgent: (payload: StartPipelineAgentInput) => Promise<StartPipelineAgentResult>;
+  /** Hands the work of an agent tab over and resolves at once; the outcome arrives as `operation:finished`. */
+  startAgentHandoff: (input: StartAgentHandoffInput) => Promise<StartAgentHandoffResult>;
+  /** What the handoff dialog can offer for one agent tab. */
+  getAgentHandoffOptions: (input: AgentHandoffOptionsInput) => Promise<AgentHandoffOptions>;
   /** Starts development on a Jira issue and resolves at once; the outcome arrives as `operation:finished`. */
   startJiraDevelopment: (payload: StartJiraDevelopmentInput) => Promise<StartJiraDevelopmentResult>;
 
