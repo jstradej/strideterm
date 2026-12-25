@@ -67,6 +67,7 @@ import {
   type RemoteError,
   type WsMessage,
   type RemoteTransportShared,
+  type SessionLostReason,
 } from "./transport-types.js";
 import { createRemoteMethods } from "./transport-remote-methods.js";
 import { createRemoteFetch } from "./transport-remote-fetch.js";
@@ -124,7 +125,6 @@ export function createRemoteTransport(
 
   const mobileHost = readHost();
 
-  type SessionLostReason = "expired" | "revoked" | "superseded" | "unauthorized" | "temporarily-paused" | "unknown";
   let lastPostedConnectionState = "";
   let connectionGeneration = 0;
   const pendingTerminalReady = new Map<number, RemoteTerminalReadyRequest>();

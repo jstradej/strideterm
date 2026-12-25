@@ -5,6 +5,7 @@ import {
   type RemoteIssueOptions,
   type RemoteError,
   type WsMessage,
+  type SessionLostReason,
   type EventHub,
   type RemoteTransportShared,
 } from "./transport-types.js";
@@ -27,7 +28,7 @@ export interface RemoteFetchCtx {
   createRemoteIssue: (options?: RemoteIssueOptions) => RemoteError;
   safeDispatch: <T>(handlers: Set<Handler<T>>, payload: T, label: string) => void;
   postHost: (message: Record<string, unknown>) => void;
-  reportSessionLost: (reason: "unauthorized" | "temporarily-paused") => void;
+  reportSessionLost: (reason?: SessionLostReason) => void;
 }
 
 export function createRemoteFetch(ctx: RemoteFetchCtx) {

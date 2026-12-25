@@ -734,3 +734,6 @@ export interface RemoteTransportShared {
   hasDeclaredInterest: boolean;
   cancelActiveBrowse: (() => void) | null;
 }
+
+export type SessionLostReason =
+  "expired" | "revoked" | "superseded" | "unauthorized" | "temporarily-paused" | "unknown";
