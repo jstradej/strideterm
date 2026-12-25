@@ -3,7 +3,7 @@
  *
  * Backend tests never reach the internet. A real runtime fires its deferred
  * GitHub release check from every fixture once a test advances fake time past
- * 10 s, so one run of runtime.test.ts sent ~500 requests to api.github.com —
+ * 10 s, so one run of the runtime tests sent ~500 requests to api.github.com —
  * mostly answered 403 by the rate limit, and under fake timers an unanswered
  * one stalled the test that started it, then every fake-timer test after it
  * (the Windows release build, twice). Outbound fetch now fails the way an

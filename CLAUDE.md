@@ -36,7 +36,7 @@ This applies to every button, menu item, shortcut and dialog submit. When one fa
 - Use the central logging; don't duplicate it:
   - `handle()` in `ipc.ts` logs every failing IPC handler.
   - The notifications store logs every error toast.
-  - Channels registered through `handleIpc` in `main.ts` (window/state, SSH bootstrap, popouts) are **not** logged.
+  - Channels registered through `handleIpc` in `main.ts` and the `main-*.ts` modules (window/state, SSH bootstrap, popouts) are **not** logged.
 - Dialog submits await `attrs.onSubmit` and close only after it succeeds.
 - ESLint's `no-floating-promises` covers only `electron/backend` and `src/stores`, not Vue components.
 
@@ -54,7 +54,7 @@ Anything that arms a bypass, widens access, or changes isolation or credentials 
 
 - `sanitizeSettingsFromRemote` drops the setting.
 - `saveWorkspace` keeps the stored value when a remote viewer saves.
-- There is no route for it in `remote-server.ts`.
+- There is no route for it in the remote server (`remote-*-routes.ts`, `remote-http-handler.ts`).
 - The remote transport has no method for it, and the method is listed in `KNOWN_DESKTOP_ONLY_METHODS`.
 - The UI control is hidden or disabled on a remote client.
 

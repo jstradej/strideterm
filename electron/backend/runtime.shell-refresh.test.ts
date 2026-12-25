@@ -1126,7 +1126,7 @@ describe("runtime integration", () => {
   });
 
   test("saveWorkspace triggers syncTreeDirWatchers — git poll detects new tree entries after save (#41)", async () => {
-    // syncTreeDirWatchers is called after saveWorkspace (runtime.ts:4834).
+    // syncTreeDirWatchers is called after saveWorkspace.
     // This test verifies that after saving a new parent workspace, the gitPoll
     // (which calls syncWorktrees/syncWorktreesImpl) picks up new tree entries.
     //
@@ -1241,7 +1241,7 @@ describe("runtime integration", () => {
   });
 
   test("deleteWorkspace triggers syncTreeDirWatchers — git poll no longer re-adds removed parent tree (#42)", async () => {
-    // syncTreeDirWatchers is called after deleteWorkspace (runtime.ts:5094).
+    // syncTreeDirWatchers is called after deleteWorkspace.
     // After the parent is deleted and its tree-subdir removed from disk,
     // the next syncWorktrees/syncWorktreesImpl call should remove the orphaned
     // child worktree entry (CWD gone) and not re-add it (parent gone).

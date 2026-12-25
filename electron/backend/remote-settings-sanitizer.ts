@@ -19,7 +19,7 @@
  */
 export const REMOTE_BLOCKED_REMOTE_ACCESS_FIELDS: ReadonlyArray<string> = [
   // `autoTunnel` gates whether the Cloudflare quick-tunnel is re-established
-  // on the next desktop startup (runtime.ts:3429). Starting a tunnel right
+  // on the next desktop startup (runtime.ts, `autoTunnelBootstrapped`). Starting a tunnel right
   // now is already a legitimate remote action via POST /api/tunnel/create,
   // but that path is overt — the user sees the tunnel state in the UI
   // immediately. Flipping `autoTunnel` is the *quiet* version: an attacker

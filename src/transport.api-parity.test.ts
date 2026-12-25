@@ -265,7 +265,7 @@ describe("remote transport API parity — no method silently missing its remote 
     // and a credential crossing a remote HTTP hop is a credential in one more place than it needs to
     // be. It used to say "a password" here, and there is no longer one to say it about — what crosses
     // now is a live sign-in code, which is worse rather than better.
-    // `remote-server.ts` routes none of them — asserted separately in remote-server.test.ts.
+    // `remote-server.ts` routes none of them — asserted separately in remote-server.sessions.test.ts.
     "getAccountState",
     "onAccountUpdated",
     // The passwordless sign-in, which is desktop-only for a sharper reason than the rest: the flow

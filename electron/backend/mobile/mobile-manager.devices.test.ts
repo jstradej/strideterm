@@ -792,7 +792,7 @@ describe("MobileManager.sendTestPush", () => {
 // notification. Only the FIRST suppression of a given UTC day emits one
 // `mobile:status` summary; later suppressions the same day only bump the
 // audit-logged/suppressedToday count. Telegram/other channels for the same
-// underlying alert are unaffected — proven separately in runtime.test.ts's
+// underlying alert are unaffected — proven separately in runtime.mobile.test.ts's
 // "ExternalNotificationEvent — Mobile listener does not affect Telegram"
 // describe block, since that's where Telegram forwarding actually happens.
 // ---------------------------------------------------------------------------
@@ -941,7 +941,7 @@ describe("MobileManager push-limit summary (plan §7/§10.7)", () => {
 // cannot act for one another.
 //
 // The installation-identity half (same data dir -> same device id and private key across restarts
-// and processes) is asserted in runtime.test.ts, where the credential store actually lives.
+// and processes) is asserted in runtime.account.test.ts, where the credential store actually lives.
 describe("multiwindow and multi-computer semantics (review 2)", () => {
   test("extra event subscribers do not multiply a command's side effect or its result", async () => {
     // Matrix item 1: two windows, one runtime. Each window subscribes to `mobile:*` for its status

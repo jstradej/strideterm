@@ -493,7 +493,7 @@ describe("closed-PR cleanup over the remote server", () => {
   /**
    * A runtime with an Azure workspace in each of two profiles, mobile tickets for either profile,
    * and the cleanup's start contract: record the call and answer `{ started: true }`. The run and its
-   * result belong to the runtime — runtime.test.ts proves the real one answers before the run ends.
+   * result belong to the runtime — runtime.pr-cleanup.test.ts proves the real one answers before the run ends.
    */
   function makeCleanupRuntime(port: number, token: string, lastRuns: unknown[] = []) {
     const payload = {

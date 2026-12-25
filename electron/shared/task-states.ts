@@ -12,7 +12,7 @@
  *
  * This is the set the runner already uses verbatim in three places —
  * `reconcileOnStartup` (agent-task-runner.ts, the startup recovery sweep),
- * `onSessionExit` (the worker-crash guard) and `#setTaskState` (elapsed
+ * `onSessionExit` (the worker-crash guard) and `_setTaskState` (elapsed
  * timing) — and that `TaskDashboardPane.vue`'s `ACTIVE_STATES` mirrors for the
  * elapsed timer. Those four copies are deliberately left in place (touching
  * the runner's timing is risk without benefit here), so this constant is the

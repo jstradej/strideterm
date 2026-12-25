@@ -192,7 +192,7 @@ export function _scheduleRateLimitResume(
 }
 
 /** Krok 9b unification — shared pause path for both roles (previously
- *  _pauseFromRateLimit / #pauseJudgeFromRateLimit). Worker-only: clears the
+ *  _pauseFromRateLimit / _pauseJudgeFromRateLimit). Worker-only: clears the
  *  WORK_LOCK probe/override subsystem and the persisted task.rateLimitedUntil
  *  field, and captures the CURRENT task.state as pausedFromState. Judge-only:
  *  clears the transient _judgeRateLimitedUntil hold and hardcodes

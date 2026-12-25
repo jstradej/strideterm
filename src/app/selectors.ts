@@ -1040,7 +1040,7 @@ export function formatRunningAgentElapsed(ms: number): string {
 
 /**
  * Task timestamps are written by the runner as `Date.now()` values cast to
- * `string` (agent-task-runner.ts `#setTaskState`), so they arrive as numbers
+ * `string` (agent-task-runner.ts `_setTaskState`), so they arrive as numbers
  * behind a string type. Tolerate both shapes and never produce NaN.
  */
 function toMs(value: unknown): number {

@@ -283,7 +283,7 @@ describe("terminal readiness as the phone sees it", () => {
     bootstrap(page, "ws1", "ws1:shell");
     serverReplays(page, "ws1:shell");
     // The server moves the selection; the transport records it at once, the app store a moment later
-    // (it holds payloads while an activation is pending — stores/app.ts handleBroadcastPayload).
+    // (it holds payloads while an activation is pending — stores/app-broadcast.ts handleBroadcastPayload).
     const moved = serverState("ws2", "ws2:build");
     page.socket.message({ type: "state:updated", payload: moved });
     page.transport.subscribeTerminals(["ws2:build"]);
@@ -393,7 +393,7 @@ describe("terminal readiness as the phone sees it", () => {
     page.challenge(40, { workspaceId: "ws1", panelId: "shell" });
     await vi.advanceTimersByTimeAsync(900);
     const replayRequests = page.socket.sent.slice(sentBefore).map((raw) => JSON.parse(raw));
-    // Exactly the message remote-server.test.ts holds the real server to.
+    // Exactly the message remote-server.streaming.test.ts holds the real server to.
     expect(replayRequests).toEqual([
       { type: "terminal:subscribe", sessionIds: ["ws1:shell"], replay: ["ws1:shell"], have: [] },
     ]);

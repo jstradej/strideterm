@@ -774,7 +774,7 @@ export async function handleApiRequest(
     // slotAwareRoute entry were ever accidentally removed later. Only routes
     // that are NOT in slotAwareRoute belong here. See the `/api/git/skip`
     // family comment further down for the original instance of this pattern;
-    // a source-shape test in remote-server.test.ts enforces it repo-wide.
+    // a source-shape test in remote-server.routes.test.ts enforces it repo-wide.
 
     if (request.method === "POST" && url.pathname === "/api/settings/update") {
       // Drop fields a remote caller is never authorised to change. See
