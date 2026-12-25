@@ -1521,223 +1521,282 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, useId, watch, nextTick } from "vue";
-import { useAppStore } from "../../stores/app.js";
-import { useAzurePipelinesStore } from "../../stores/azure-pipelines.js";
-import { useNotificationStore } from "../../stores/notifications.js";
-import { useMobileShellMenus } from "../../composables/useMobileShellMenus.js";
+import { onMounted, onUnmounted, watch, nextTick, provide } from "vue";
 import { useResourceInterest } from "../../composables/useResourceInterest.js";
 import { useInboxConnectionFocus } from "../../composables/useInboxConnectionFocus.js";
 import { useDismissable } from "../../composables/useDismissable.js";
 import PaneShell from "../layout/PaneShell.vue";
 import CustomSelect from "../common/CustomSelect.vue";
 import PrRow from "./PrRow.vue";
-import { PR_ICONS, daysSince, isUnread } from "./prRowFormat.js";
-import { formatRelativeAge } from "../../app/relative-age.js";
 import AuditLog from "./azure/AzureAuditLog.vue";
-import { useGitHubProjectsNavigation, type GitHubProjectsNavigation } from "../../stores/github-projects-navigation.js";
-import { useGitHubIssuesNavigation } from "../../stores/github-issues-navigation.js";
-import type { GitHubIssue } from "../../../electron/shared/github-issue.js";
 import GitHubReviewPatch from "./azure/GitHubReviewPatch.vue";
-import {
-  gitHubMergeRequestIdPattern,
-  gitHubPullRequestTitleQueryPattern,
-  gitHubPullRequestSearchStates,
-  gitHubPullRequestSearchAuthorPattern,
-  gitHubPullRequestSearchLabelPattern,
-  gitHubPullRequestSearchBranchPattern,
-  type GitHubClosedPullRequests,
-  type GitHubMergeRequestInspection,
-  type GitHubPullRequestLookup,
-  type GitHubPullRequestSearchResult,
-  type GitHubPullRequestSearchState,
-} from "../../../electron/shared/github-pr-lookup.js";
-import {
-  gitLabMergeRequestSearchAuthorPattern,
-  gitLabMergeRequestSearchBranchPattern,
-  gitLabMergeRequestSearchLabelPattern,
-  gitLabMergeRequestSearchStates,
-  gitLabMergeRequestSearchTitlePattern,
-  type GitLabMergeRequestSearchState,
-} from "../../../electron/shared/gitlab-merge-request-discovery.js";
-import { gitHubWorkItemOrigin } from "../../../electron/shared/github-work-item.js";
 import ReviewAttentionPane from "./ReviewAttentionPane.vue";
 import GitHubActionsPane from "./GitHubActionsPane.vue";
 import GitLabProjectPipelinesPane from "./GitLabProjectPipelinesPane.vue";
 import GitLabIssuesPane from "./GitLabIssuesPane.vue";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
-import { userFacingMessage } from "../../lib/error-message.js";
-import { readableGitHubFailure } from "../../lib/github-failure.js";
-import { rlog } from "../../lib/renderer-log.js";
 import GitHubProjectsPane from "./GitHubProjectsPane.vue";
 import JiraHeaderSearch from "../layout/JiraHeaderSearch.vue";
 import MarkdownContent from "./azure/MarkdownContent.vue";
 import AzurePipelinesTab from "./azure/AzurePipelinesTab.vue";
 import GiteaWorkspaceTab from "./gitea/GiteaWorkspaceTab.vue";
-import {
-  REVIEW_PROVIDERS,
-  providerFromWorkspaceKind,
-  type ReviewWorkspaceKind,
-} from "../../../electron/shared/review-providers.js";
-import { GITLAB_MIN_SUPPORTED_VERSION } from "../../../electron/shared/gitlab-types.js";
-import type {
-  GitLabMergeRequestPreview,
-  GitLabMergeRequestSearchItem,
-  GitLabMergeRequestSearchResult,
-} from "../../../electron/shared/gitlab-merge-request-discovery.js";
+import { REVIEW_PROVIDERS, type ReviewWorkspaceKind } from "../../../electron/shared/review-providers.js";
+import { createInboxContext, inboxContextKey } from "./inbox/inbox-context.js";
 
 const props = withDefaults(
   defineProps<{ workspaceId: string; showHeader?: boolean; provider?: ReviewWorkspaceKind }>(),
   { showHeader: false, provider: "azure" },
 );
 
-// What each inbox offers: the feature flags (author filter, attention buckets, inbox Pipelines tab) come from the
-// registry's `capabilities`; this table only holds the per-kind copy. The record type makes a new provider a compile error.
-interface InboxUi {
-  accent: string;
-  emptyHint: string;
-  addLabel: string;
-  quickFixTitle?: string;
-  refreshTitle?: string;
-  addConnectionTitle?: string;
-  editConnectionTitle?: string;
-  deleteConnectionTitle?: string;
-  /** What a connection card shows under its name: the Azure organization URL, or host URL and signed-in login. */
-  connectionHost: "org-url" | "host-url-and-login";
-  /** Connection card body: which filters and facts it lists. */
-  connectionDetails: ReviewWorkspaceKind;
-  /** Open a merge request by pasted reference or URL (the form above the lists). */
-  hasOpenByReference: boolean;
-  /** Reviewer-group recognition status on the connection card (Azure DevOps). */
-  hasGroupMembership: boolean;
-  /** Azure DevOps errors carry multi-line server text. */
-  preWrapErrors: boolean;
-  /** Azure DevOps decorates the review root and right-aligns the card actions. */
-  azureStyleCard: boolean;
-}
-const INBOX_UI: Record<ReviewWorkspaceKind, InboxUi> = {
-  azure: {
-    accent: "var(--accent)",
-    emptyHint: "Add a connection with organization URL, login, PAT and review checkout path.",
-    addLabel: "Add Azure connection",
-    quickFixTitle:
-      "Open the Quick-fix wizard: pick an Azure project & repo, branch off and start work without leaving the IDE.",
-    refreshTitle:
-      "Force re-poll all Azure DevOps connections now (PR list, comments, votes). Skips the configured poll interval.",
-    addConnectionTitle: "Add a new Azure DevOps connection (organization URL, login, PAT, project filters).",
-    editConnectionTitle: "Edit this connection (organization URL, PAT, project filters, poll interval, review root).",
-    deleteConnectionTitle: "Delete this Azure DevOps connection. PR cache and audit log entries for it remain on disk.",
-    connectionHost: "org-url",
-    connectionDetails: "azure",
-    hasOpenByReference: false,
-    hasGroupMembership: true,
-    preWrapErrors: true,
-    azureStyleCard: true,
-  },
-  github: {
-    accent: REVIEW_PROVIDERS.github.color,
-    emptyHint: "Add a connection with host URL, PAT, and review checkout path.",
-    addLabel: "Add GitHub connection",
-    editConnectionTitle:
-      "Edit this connection (host URL, token, owner and repository filters, poll interval, review root).",
-    deleteConnectionTitle: "Delete this GitHub connection and its stored token. Nothing changes on GitHub.",
-    connectionHost: "host-url-and-login",
-    connectionDetails: "github",
-    hasOpenByReference: false,
-    hasGroupMembership: false,
-    preWrapErrors: false,
-    azureStyleCard: false,
-  },
-  gitea: {
-    accent: REVIEW_PROVIDERS.gitea.color,
-    emptyHint: "Add a Gitea instance and access token from the desktop.",
-    addLabel: "Add Gitea connection",
-    quickFixTitle: "Create a branch workspace from a Gitea repository.",
-    connectionHost: "host-url-and-login",
-    connectionDetails: "gitea",
-    hasOpenByReference: true,
-    hasGroupMembership: false,
-    preWrapErrors: false,
-    azureStyleCard: false,
-  },
-  gitlab: {
-    accent: REVIEW_PROVIDERS.gitlab.color,
-    emptyHint: "Add a connection with the GitLab host URL, an access token and a review checkout path.",
-    addLabel: "Add GitLab connection",
-    quickFixTitle:
-      "Open the Quick-fix wizard: pick a GitLab project, branch off and start work without leaving the IDE.",
-    refreshTitle: "Force re-poll all GitLab connections now. Skips the configured poll interval.",
-    addConnectionTitle: "Add a new GitLab connection (host URL, access token, project filters).",
-    editConnectionTitle: "Edit this connection (host URL, token, project filters, poll interval, review root).",
-    deleteConnectionTitle:
-      "Delete this GitLab connection. The token is removed from the credential store; the audit log entries remain.",
-    connectionHost: "host-url-and-login",
-    connectionDetails: "gitlab",
-    hasOpenByReference: true,
-    hasGroupMembership: false,
-    preWrapErrors: false,
-    azureStyleCard: false,
-  },
-};
-// An unknown provider is an error state, never another provider's inbox.
-const providerId = computed(() => providerFromWorkspaceKind(props.provider));
-const ui = computed(() => {
-  const id = providerId.value;
-  if (!id) return null;
-  // eslint-disable-next-line security/detect-object-injection -- keyed by a registry workspace kind
-  const info = REVIEW_PROVIDERS[id];
-  const { hasAuthorFilter, hasPipelinesTab, hasProjectPipelinesTab, hasAttentionBuckets, hasWaitingOnMe } =
-    info.capabilities;
-  return {
-    ...INBOX_UI[info.workspaceKind],
-    hasAuthorFilter,
-    hasSavedInboxViews: info.capabilities.hasSavedInboxViews,
-    hasAttentionBuckets,
-    hasWaitingOnMe,
-    hasInboxPipelinesTab: hasPipelinesTab,
-    hasProjectPipelinesTab,
-    defaultTab: hasAttentionBuckets ? ("attention" as const) : ("all" as const),
-    label: info.label,
-    prNoun: info.prNoun,
-    color: info.color,
-    prNounShort: info.prNounShort,
-    repoOwnerSplit: info.repoOwnerSplit,
-    hasProjectLevel: info.capabilities.hasProjectLevel,
-  };
-});
-const isGitHub = computed(() => providerId.value === "github");
-const isGitea = computed(() => providerId.value === "gitea");
-const giteaTabs = new Set(["issues", "actions", "projects", "closed", "find"]);
-
-const provider = computed(() => props.provider);
-
-const appStore = useAppStore();
-const pipelinesStore = useAzurePipelinesStore();
-const notifications = useNotificationStore();
-const canEditConnections = computed(() => !isGitea.value || !!appStore.getApi()?.saveGiteaConnection);
+const inboxContext = createInboxContext(props);
+provide(inboxContextKey, inboxContext);
+// The setup computed `provider` shadows the prop in the template, as before; both hold the same value.
+// eslint-disable-next-line vue/no-dupe-keys
+const {
+  shared,
+  providerId,
+  projectsNavigation,
+  isGitHub,
+  projectsRequest,
+  activeTab,
+  lookupResult,
+  stackMergeCheckBusy,
+  stackMergeHandoffUrl,
+  stackMergeCheckMessage,
+  mergeRequestId,
+  mergeRequestInspection,
+  mergeRequestError,
+  mergeRequestBusy,
+  stackRetryMessage,
+  lookupLinkCopied,
+  lookupFiles,
+  lookupFilesOpen,
+  lookupFilesTruncated,
+  lookupFilesNextPage,
+  lookupFile,
+  lookupPatch,
+  lookupDiffError,
+  lookupDiffLoading,
+  gitlabSavedSearchKey,
+  gitlabSearchQuery,
+  gitlabSearchState,
+  gitlabSearchDraft,
+  gitlabSearchAuthor,
+  gitlabSearchLabel,
+  gitlabSearchHead,
+  gitlabSearchBase,
+  gitlabSavedSearches,
+  readGitLabSavedSearches,
+  gitlabSavedKey,
+  gitlabSavedReferences,
+  readGitLabSavedReferences,
+  gitlabSearchConnectionScope,
+  appStore,
+  gitlabSearchResult,
+  gitlabSearchError,
+  gitlabSearchBusy,
+  gitlabPreview,
+  gitlabPreviewFile,
+  savedLookupKey,
+  savedLookupReferences,
+  readSavedLookupReferences,
+  syncSavedGitHubViews,
+  lookupConnection,
+  lookupText,
+  lookupAccountScope,
+  invalidatePrLookup,
+  closedPullRequests,
+  closedBusy,
+  closedLoadingMore,
+  closedError,
+  ensureLookupAccount,
+  lookupOpen,
+  togglePrLookup,
+  myConnectionIds,
+  connections,
+  ui,
+  pipelinesStore,
+  lookupRepository,
+  savedProviderSearchKey,
+  providerSearchQuery,
+  providerSearchState,
+  providerSearchDraft,
+  providerSearchAuthor,
+  providerSearchLabel,
+  providerSearchHead,
+  providerSearchBase,
+  savedProviderSearches,
+  readSavedProviderSearches,
+  providerSearchResult,
+  providerSearchError,
+  providerSearchBusy,
+  providerSearchLoadingMore,
+  savedInboxViewsKey,
+  inboxViewName,
+  inboxQuery,
+  savedInboxViews,
+  readInboxViews,
+  inboxViewsOpen,
+  inboxViewsMenu,
+  loadFilters,
+  repoFilter,
+  authorFilter,
+  sortMode,
+  hideDrafts,
+  authorNameOf,
+  savedAuthorNames,
+  FILTERS_STORAGE_PREFIX,
+  provider,
+  inbox,
+  matchesActiveFilters,
+  focusedPr,
+  inboxRoot,
+  authorOptions,
+  scheduleMeasure,
+  issuesNavigation,
+  deliverRequestedIssue,
+  openReference,
+  openTargetConnectionId,
+  followedReference,
+  isGitea,
+  giteaTabs,
+  notifications,
+  canEditConnections,
+  isMobile,
+  menuOpen,
+  tabsMenuOpen,
+  toggleActionsMenu,
+  toggleTabsMenu,
+  closeAllMenus,
+  onTabClick,
+  busyAction,
+  openingPrKey,
+  followUpdatingKey,
+  onProjectsViewConsumed,
+  openError,
+  connectionErrorText,
+  githubInboxSyncFailures,
+  githubInboxNeverLoaded,
+  githubInboxStaleNote,
+  githubInboxPartialAccounts,
+  githubInboxDeferredCount,
+  partialConnections,
+  lookupInput,
+  mergeRequestHintId,
+  validMergeRequestId,
+  mergeRequestStatusLabels,
+  mergeActionLabels,
+  mergeQueueStatusLabels,
+  stackRetryBusy,
+  lookupError,
+  lookupUnfollowed,
+  lookupBusy,
+  followLookupBusy,
+  canFollowLookup,
+  lookupSplit,
+  lookupHideWhitespace,
+  lookupWrap,
+  onLookupFilesToggle,
+  openLookupPatch,
+  loadLookupDiff,
+  gitlabPreviewReference,
+  gitlabSearchStateOptions,
+  gitlabSearchDraftOptions,
+  currentGitLabSearch,
+  gitlabSearchKeyOf,
+  savedGitLabSearchLabel,
+  validGitLabSearch,
+  canSaveGitLabSearch,
+  updateSavedGitLabSearch,
+  runSavedGitLabSearch,
+  gitlabPreviewBusy,
+  gitlabPreviewError,
+  gitlabPreviewSelectedFile,
+  gitlabFollowBusy,
+  searchGitLabByTitle,
+  previewGitLabMergeRequest,
+  saveGitLabPreview,
+  removeGitLabSavedReference,
+  toggleGitLabPreviewFollow,
+  savedLookupLabel,
+  canSaveLookup,
+  lookupAlreadySaved,
+  updateSavedLookupReference,
+  lookupFromLink,
+  findClosedPullRequests,
+  previewClosedPullRequest,
+  copyLookupLink,
+  checkStackMergeScope,
+  inspectLookupMergeRequest,
+  retryStackRegistration,
+  toggleLookupFollow,
+  unfollowFailedLookup,
+  findPullRequest,
+  connectionMeta,
+  connectionSync,
+  reviewRoot,
+  inboxTabs,
+  providerSearchDraftOptions,
+  providerSearchStateOptions,
+  currentProviderSearch,
+  providerSearchKeyOf,
+  savedProviderSearchLabel,
+  validProviderSearch,
+  canSaveProviderSearch,
+  updateSavedProviderSearch,
+  runSavedProviderSearch,
+  searchGitHubByTitle,
+  SORT_OPTIONS,
+  existingInboxView,
+  canSaveInboxView,
+  saveInboxView,
+  removeInboxView,
+  setInboxViewsMenu,
+  applyInboxView,
+  toggled,
+  activeTabInfo,
+  tabItems,
+  icons,
+  repoPrefix,
+  repoChips,
+  visibleAuthors,
+  overflowAuthors,
+  overflowSelected,
+  overflowChipLabel,
+  overflowOptions,
+  onOverflowPick,
+  setAuthorGroup,
+  setMeasure,
+  hasActiveFilters,
+  isCollapsed,
+  toggleGroup,
+  toggleOlder,
+  connectionLogin,
+  displayGroups,
+  headerStatus,
+  headerActions,
+  openConnectionDialog,
+  openQuickFixWizard,
+  setIssuesSearch,
+  handleRefresh,
+  handleDeleteConnection,
+  onHeaderAction,
+  tokenExpiryText,
+  connectionWarnings,
+  openingReference,
+  followReferenceBusy,
+  openConnectionId,
+  openConnectionOptions,
+  openReferenceFollowed,
+  toggleOpenReferenceFollow,
+  handleOpenByReference,
+  onOpenPr,
+  onOpenBrowser,
+  onMarkSeen,
+  onToggleGitLabFollow,
+} = inboxContext;
 // Fetch + keep this provider's inbox (lists + connections) current while mounted.
 useResourceInterest(() => (providerId.value ? REVIEW_PROVIDERS[providerId.value].inboxResourceKey : []));
-const { isMobile, menuOpen, tabsMenuOpen, toggleActionsMenu, toggleTabsMenu, closeAllMenus, onTabClick } =
-  useMobileShellMenus({
-    onSelectTab: (id) => {
-      activeTab.value = id;
-    },
-  });
-
-const busyAction = ref<string>("");
-// prKey currently being opened — drives the per-row spinner and disables the
-// button so a slow clone/checkout can't be double-clicked. Single-flight:
-// while one PR is opening, other Review buttons are ignored too.
-const openingPrKey = ref<string>("");
-const followUpdatingKey = ref<string>("");
-// Azure DevOps and GitLab default to "Needs attention" so the most actionable items surface first (they sub-bucket
-// it by role); GitHub has no equivalent tab content, so it defaults to the generic All tab.
-const activeTab = ref<string>(ui.value?.defaultTab ?? "all");
-const projectsNavigation = useGitHubProjectsNavigation();
-const projectsRequest = ref<GitHubProjectsNavigation | null>(null);
-function onProjectsViewConsumed(view: GitHubProjectsNavigation): void {
-  if (projectsRequest.value === view) projectsRequest.value = null;
-}
 watch(
   [() => projectsNavigation.request, () => props.workspaceId, isGitHub],
   ([request, workspaceId, github]) => {
@@ -1749,109 +1808,17 @@ watch(
   },
   { immediate: true },
 );
-
-const openError = ref<string>("");
-
-// Provider state = core badges/connections + the on-demand inbox detail
-// fetched via the resource interest above. Backend ships connections for
-// every open profile (see getAzureConnections/getGitHubConnections); each
-// window shows only its own profile's connections.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const providerData = computed<Record<string, any>>(() =>
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ui.value ? (appStore.providerState(props.provider) as any) || {} : {},
-);
-const connections = computed(() => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const all = (providerData.value.connections || []) as any[];
-  const myProfileId = appStore.myActiveProfileId || "default";
-  return all.filter((c) => (c.profileId || "default") === myProfileId);
-});
-function connectionErrorText(conn: { lastError: string; label: string }): string {
-  // GitHub errors are rewritten into advice; the other providers' messages are shown as they are.
-  if (isGitHub.value) return readableGitHubFailure(conn.lastError, conn.label, true);
-  return conn.lastError;
-}
-const githubInboxSyncFailures = computed(() => {
-  if (!isGitHub.value) return [];
-  return connections.value.filter((account) => account.enabled !== false && account.status === "error");
-});
-/** The failure is the only thing that happened in this session: no list was ever loaded to keep showing. */
-const githubInboxNeverLoaded = computed(
-  () =>
-    githubInboxSyncFailures.value.some((account) => !account.inboxStale) &&
-    !(inbox.value.recentlyUpdated?.length || inbox.value.needsAttention?.length),
-);
-function githubInboxStaleNote(account: { inboxStale?: boolean; lastSuccessAt?: string | null }): string {
-  if (!account.inboxStale) return "";
-  return account.lastSuccessAt
-    ? `Showing pull requests from the last successful sync (${new Date(account.lastSuccessAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}).`
-    : "Showing pull requests from the last successful sync.";
-}
-const githubInboxPartialAccounts = computed(() => {
-  if (!isGitHub.value) return [];
-  return connections.value.filter((account) => account.enabled !== false && account.inboxSearchPartial === true);
-});
-const githubInboxDeferredCount = computed(() => {
-  if (!isGitHub.value) return 0;
-  return connections.value.reduce(
-    (sum, account) => sum + (account.enabled === false ? 0 : Number(account.inboxDeferred) || 0),
-    0,
-  );
-});
-// PR summaries in the backend snapshot aggregate across all profiles. Scope
-// them to this window by keeping only PRs whose connection belongs to the
-// filtered `connections` list. Without this, a window viewing profile A
-// still showed PR counts and listings for profile B's connections — and
-// clicking Review on one of those leaked PRs created the review sub-
-// workspace under profile B, surfacing the cross-profile leak visibly.
-// Read defensively: only a GitLab snapshot sets these (`partial`, `partialReason`).
-const partialConnections = computed(() => connections.value.filter((c) => c.partial === true));
-const lookupOpen = ref(false);
-const lookupInput = ref<HTMLInputElement | null>(null);
-const lookupConnection = ref("");
-const lookupText = ref("");
-const lookupResult = ref<GitHubPullRequestLookup | null>(null);
-const stackMergeCheckBusy = ref(false);
-const stackMergeHandoffUrl = ref("");
-const stackMergeCheckMessage = ref("");
-let stackMergeCheckGeneration = 0;
-let stackMergeRead: AbortController | undefined;
 watch(
   lookupResult,
   () => {
-    stackMergeRead?.abort();
-    stackMergeCheckGeneration++;
+    shared.stackMergeRead?.abort();
+    shared.stackMergeCheckGeneration++;
     stackMergeCheckBusy.value = false;
     stackMergeHandoffUrl.value = "";
     stackMergeCheckMessage.value = "";
   },
   { flush: "sync" },
 );
-const mergeRequestId = ref("");
-const mergeRequestHintId = useId();
-const validMergeRequestId = computed(() => gitHubMergeRequestIdPattern.test(mergeRequestId.value));
-const mergeRequestInspection = ref<
-  GitHubMergeRequestInspection & { currentHeadSha?: string; pendingForCurrentHead: boolean }
->();
-const mergeRequestError = ref("");
-const mergeRequestBusy = ref(false);
-let mergeRequestGeneration = 0;
-let mergeRequestRead: AbortController | undefined;
-const mergeRequestStatusLabels = {
-  pending: "Pending",
-  merged: "Merged",
-  enqueued: "Added to merge queue",
-  failed: "Failed",
-  "not-found": "Result not found or expired",
-  unavailable: "Result unavailable",
-};
-const mergeActionLabels = { default: "Repository default", direct_merge: "Direct merge", merge_queue: "Merge queue" };
-const mergeQueueStatusLabels = {
-  enqueued: "In merge queue",
-  "not-enqueued": "Outside merge queue",
-  unknown: "Unknown",
-};
 watch(
   lookupResult,
   (result, previous) => {
@@ -1871,16 +1838,14 @@ watch(
 watch(
   [lookupResult, mergeRequestId],
   () => {
-    mergeRequestRead?.abort();
-    mergeRequestGeneration++;
+    shared.mergeRequestRead?.abort();
+    shared.mergeRequestGeneration++;
     mergeRequestInspection.value = undefined;
     mergeRequestError.value = "";
     mergeRequestBusy.value = false;
   },
   { flush: "sync" },
 );
-const stackRetryBusy = ref(false);
-const stackRetryMessage = ref("");
 watch(
   lookupResult,
   () => {
@@ -1888,30 +1853,10 @@ watch(
   },
   { flush: "sync" },
 );
-
-const lookupError = ref("");
-const lookupUnfollowed = ref(false);
-const lookupBusy = ref(false);
-const followLookupBusy = ref(false);
-const canFollowLookup = computed(() => Boolean(appStore.getApi()?.setGitHubPullRequestFollow));
-const lookupLinkCopied = ref(false);
-const lookupFiles = ref<GitHubPullRequestLookup["files"]>();
-const lookupFilesOpen = ref(false);
-const lookupFilesTruncated = ref(false);
-const lookupFilesNextPage = ref<number>();
-const lookupFile = ref("");
-const lookupPatch = ref<{ path: string; patch: string; additions?: number; deletions?: number }>();
-const lookupSplit = ref(false);
-const lookupHideWhitespace = ref(false);
-const lookupWrap = ref<boolean>();
-const lookupDiffError = ref("");
-const lookupDiffLoading = ref(false);
-let lookupDiffGeneration = 0;
-let lookupDiffRead: AbortController | undefined;
 watch(lookupResult, () => {
-  lookupDiffRead?.abort();
+  shared.lookupDiffRead?.abort();
   lookupLinkCopied.value = false;
-  lookupDiffGeneration++;
+  shared.lookupDiffGeneration++;
   lookupFiles.value = undefined;
   lookupFilesOpen.value = false;
   lookupFilesTruncated.value = false;
@@ -1921,215 +1866,6 @@ watch(lookupResult, () => {
   lookupDiffError.value = "";
   lookupDiffLoading.value = false;
 });
-
-function onLookupFilesToggle(event: Event) {
-  lookupFilesOpen.value = (event.currentTarget as HTMLDetailsElement).open;
-  if (lookupFilesOpen.value && !lookupFiles.value && !lookupDiffLoading.value) {
-    void loadLookupDiff();
-  }
-}
-function openLookupPatch(path: string) {
-  lookupFile.value = path;
-  lookupPatch.value = undefined;
-  if (path) return loadLookupDiff(path);
-}
-async function loadLookupDiff(filePath?: string, fileListPage?: number) {
-  const api = appStore.getApi();
-  const result = lookupResult.value;
-  if (!api?.lookupGitHubPullRequest || !result) return;
-  lookupDiffRead?.abort();
-  const controller = new AbortController();
-  lookupDiffRead = controller;
-  const request = ++lookupDiffGeneration;
-  lookupDiffError.value = "";
-  lookupDiffLoading.value = true;
-  try {
-    const diff = await api.lookupGitHubPullRequest(
-      {
-        connectionId: lookupConnection.value,
-        reference: result.webUrl,
-        ...(result.headSha && { expectedHeadSha: result.headSha }),
-        ...(result.baseSha && { expectedBaseSha: result.baseSha }),
-        ...(result.pullRequestNodeId && { expectedDiffNodeId: result.pullRequestNodeId }),
-        ...(result.pullRequestRestId !== undefined && { expectedDiffRestId: result.pullRequestRestId }),
-        ...(filePath ? { filePath } : { includeFiles: true }),
-        ...(fileListPage && { fileListPage }),
-      },
-      controller.signal,
-    );
-    if (controller.signal.aborted || request !== lookupDiffGeneration) return;
-    if (
-      diff.prKey.toLowerCase() !== result.prKey.toLowerCase() ||
-      (result.pullRequestNodeId && result.pullRequestNodeId !== diff.pullRequestNodeId) ||
-      (result.pullRequestRestId !== undefined && result.pullRequestRestId !== diff.pullRequestRestId) ||
-      (result.headSha && result.headSha !== diff.headSha) ||
-      (result.baseSha && result.baseSha !== diff.baseSha)
-    ) {
-      throw new Error("The pull request revision changed. Refresh the PR preview before viewing its diff.");
-    }
-    if (filePath) {
-      lookupPatch.value = diff.patch
-        ? { path: filePath, patch: diff.patch, additions: diff.patchAdditions, deletions: diff.patchDeletions }
-        : undefined;
-    } else {
-      const files = new Map((fileListPage ? lookupFiles.value || [] : []).map((file) => [file.path, file]));
-      for (const file of diff.files || []) files.set(file.path, file);
-      lookupFiles.value = [...files.values()];
-      lookupFilesNextPage.value =
-        diff.filesNextPage && diff.filesNextPage > (fileListPage ?? 1) ? diff.filesNextPage : undefined;
-      lookupFilesTruncated.value = Boolean(diff.filesTruncated);
-    }
-  } catch (error) {
-    if (controller.signal.aborted || request !== lookupDiffGeneration) return;
-    lookupDiffError.value = readableGitHubFailure(userFacingMessage(error, "GitHub could not load the diff."));
-  } finally {
-    if (lookupDiffRead === controller) lookupDiffRead = undefined;
-    if (request === lookupDiffGeneration) lookupDiffLoading.value = false;
-  }
-}
-let lookupGeneration = 0;
-let lookupRead: AbortController | undefined;
-const lookupAccount = computed(() => connections.value.find((item) => item.id === lookupConnection.value));
-const gitlabSearchConnectionScope = computed(() => {
-  const account = lookupAccount.value;
-  return account?.enabled !== false && account?.id && account.hostUrl
-    ? JSON.stringify([
-        account.id,
-        account.currentUserId || account.userId || "",
-        account.currentUserLogin || account.login || "",
-        account.hostUrl,
-        account.apiBaseUrl,
-        account.tokenRef,
-        account.connectionScopeRevision,
-        account.projectFilters,
-      ])
-    : "";
-});
-const gitlabSavedSearchKey = computed(() =>
-  gitlabSearchConnectionScope.value
-    ? `strideterm.gitlab-title-searches.${encodeURIComponent(
-        JSON.stringify([appStore.myActiveProfileId || "default", gitlabSearchConnectionScope.value]),
-      )}`
-    : "",
-);
-const gitlabSearchQuery = ref("");
-const gitlabPreviewReference = ref("");
-const gitlabSearchState = ref<GitLabMergeRequestSearchState>("all");
-const gitlabSearchStateOptions = [
-  { value: "all", label: "Any state" },
-  { value: "opened", label: "Open" },
-  { value: "closed", label: "Closed" },
-  { value: "merged", label: "Merged" },
-];
-const gitlabSearchDraft = ref<boolean>();
-const gitlabSearchDraftOptions = [
-  { value: "all", label: "Any draft status" },
-  { value: "true", label: "Draft" },
-  { value: "false", label: "Ready for review" },
-];
-const gitlabSearchAuthor = ref("");
-const gitlabSearchLabel = ref("");
-const gitlabSearchHead = ref("");
-const gitlabSearchBase = ref("");
-const gitlabSearchResult = ref<GitLabMergeRequestSearchResult | null>(null);
-const gitlabSearchBusy = ref(false);
-const gitlabSearchError = ref("");
-type SavedGitLabSearch = {
-  query: string;
-  state: GitLabMergeRequestSearchState;
-  draft?: boolean;
-  author?: string;
-  label?: string;
-  head?: string;
-  base?: string;
-};
-const gitlabSearchStateLabels: Record<GitLabMergeRequestSearchState, string> = {
-  all: "Any state",
-  opened: "Open",
-  closed: "Closed",
-  merged: "Merged",
-};
-const currentGitLabSearch = computed<SavedGitLabSearch>(() => ({
-  query: gitlabSearchQuery.value,
-  state: gitlabSearchState.value,
-  ...(gitlabSearchDraft.value !== undefined && { draft: gitlabSearchDraft.value }),
-  ...(gitlabSearchAuthor.value && { author: gitlabSearchAuthor.value.toLowerCase() }),
-  ...(gitlabSearchLabel.value && { label: gitlabSearchLabel.value }),
-  ...(gitlabSearchHead.value && { head: gitlabSearchHead.value }),
-  ...(gitlabSearchBase.value && { base: gitlabSearchBase.value }),
-}));
-const gitlabSavedSearchLimit = 20;
-const gitlabSavedSearches = ref<SavedGitLabSearch[]>([]);
-function gitlabSearchKeyOf(search: SavedGitLabSearch): string {
-  return JSON.stringify([
-    search.query,
-    search.state,
-    search.draft,
-    search.author?.toLowerCase(),
-    search.label?.toLowerCase(),
-    search.head,
-    search.base,
-  ]);
-}
-function savedGitLabSearchLabel(search: SavedGitLabSearch): string {
-  return [
-    search.query,
-    ...(search.state !== "all" ? [gitlabSearchStateLabels[search.state]] : []),
-    ...(search.draft === undefined ? [] : [search.draft ? "Draft" : "Ready for review"]),
-    ...(search.author ? [`@${search.author}`] : []),
-    ...(search.label ? [search.label] : []),
-    ...(search.head ? [`From ${search.head}`] : []),
-    ...(search.base ? [`Into ${search.base}`] : []),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-function isValidGitLabSearch(value: unknown): value is SavedGitLabSearch {
-  if (!value || typeof value !== "object") return false;
-  const { query, state, author, head, base, label, draft } = value as Partial<SavedGitLabSearch>;
-  const validBranch = (branch: unknown) =>
-    branch === undefined || (typeof branch === "string" && gitLabMergeRequestSearchBranchPattern.test(branch));
-  return (
-    typeof query === "string" &&
-    query.length <= 120 &&
-    query === query.trim() &&
-    ((query.length >= 2 && gitLabMergeRequestSearchTitlePattern.test(query)) ||
-      (query === "" && Boolean(head || base || author || label || draft !== undefined))) &&
-    state !== undefined &&
-    gitLabMergeRequestSearchStates.includes(state) &&
-    (draft === undefined || typeof draft === "boolean") &&
-    (author === undefined || (typeof author === "string" && gitLabMergeRequestSearchAuthorPattern.test(author))) &&
-    (label === undefined ||
-      (typeof label === "string" && label === label.trim() && gitLabMergeRequestSearchLabelPattern.test(label))) &&
-    validBranch(head) &&
-    validBranch(base)
-  );
-}
-const validGitLabSearch = computed(() => isValidGitLabSearch(currentGitLabSearch.value));
-function readGitLabSavedSearches(key: string): SavedGitLabSearch[] {
-  if (!key) return [];
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
-    if (!Array.isArray(stored)) return [];
-    const searches = new Map<string, SavedGitLabSearch>();
-    for (const search of stored.slice(0, gitlabSavedSearchLimit)) {
-      if (!isValidGitLabSearch(search)) continue;
-      const normalized: SavedGitLabSearch = {
-        query: search.query,
-        state: search.state,
-        ...(search.draft !== undefined && { draft: search.draft }),
-        ...(search.author && { author: search.author.toLowerCase() }),
-        ...(search.label && { label: search.label }),
-        ...(search.head && { head: search.head }),
-        ...(search.base && { base: search.base }),
-      };
-      searches.set(gitlabSearchKeyOf(normalized), normalized);
-    }
-    return [...searches.values()];
-  } catch {
-    return [];
-  }
-}
 watch(
   gitlabSavedSearchKey,
   (key) => {
@@ -2144,123 +1880,6 @@ watch(
   },
   { immediate: true },
 );
-const canSaveGitLabSearch = computed(
-  () =>
-    Boolean(gitlabSavedSearchKey.value) &&
-    validGitLabSearch.value &&
-    gitlabSavedSearches.value.length < gitlabSavedSearchLimit &&
-    !gitlabSavedSearches.value.some(
-      (search) => gitlabSearchKeyOf(search) === gitlabSearchKeyOf(currentGitLabSearch.value),
-    ),
-);
-function updateSavedGitLabSearch(search: SavedGitLabSearch, save: boolean) {
-  const key = gitlabSavedSearchKey.value;
-  if (!key || !isValidGitLabSearch(search)) return;
-  const stored = readGitLabSavedSearches(key);
-  const remaining = stored.filter((entry) => gitlabSearchKeyOf(entry) !== gitlabSearchKeyOf(search));
-  const next = save ? [search, ...remaining] : remaining;
-  if (next.length > gitlabSavedSearchLimit) return;
-  try {
-    if (next.length) localStorage.setItem(key, JSON.stringify(next));
-    else localStorage.removeItem(key);
-    gitlabSavedSearches.value = next;
-  } catch (error) {
-    notifications.showError("Could not update saved GitLab searches", error);
-  }
-}
-async function runSavedGitLabSearch(search: SavedGitLabSearch) {
-  const key = gitlabSavedSearchKey.value;
-  gitlabSearchQuery.value = search.query;
-  gitlabSearchState.value = search.state;
-  gitlabSearchDraft.value = search.draft;
-  gitlabSearchAuthor.value = search.author || "";
-  gitlabSearchLabel.value = search.label || "";
-  gitlabSearchHead.value = search.head || "";
-  gitlabSearchBase.value = search.base || "";
-  await nextTick();
-  if (
-    key === gitlabSavedSearchKey.value &&
-    gitlabSearchKeyOf(currentGitLabSearch.value) === gitlabSearchKeyOf(search)
-  ) {
-    await searchGitLabByTitle();
-  }
-}
-const gitlabPreview = ref<GitLabMergeRequestPreview | null>(null);
-const gitlabPreviewBusy = ref(false);
-const gitlabPreviewError = ref("");
-const gitlabPreviewFile = ref("");
-const gitlabPreviewSelectedFile = computed(() =>
-  gitlabPreview.value?.files.find((file) => file.path === gitlabPreviewFile.value),
-);
-const gitlabFollowBusy = ref(false);
-type SavedGitLabMergeRequest = {
-  reference: string;
-  projectPath: string;
-  projectId: number;
-  iid: number;
-  title: string;
-  headSha?: string;
-};
-const gitlabSavedKey = computed(() => {
-  const account = lookupAccount.value;
-  return account?.enabled !== false && account?.id && account.hostUrl
-    ? `strideterm.gitlab-saved-mrs.${encodeURIComponent(
-        JSON.stringify([
-          appStore.myActiveProfileId || "default",
-          account.id,
-          account.currentUserId || account.userId || "",
-          account.currentUserLogin || account.login || "",
-          account.hostUrl,
-        ]),
-      )}`
-    : "";
-});
-const gitlabSavedReferences = ref<SavedGitLabMergeRequest[]>([]);
-function isGitLabSavedReference(value: unknown): value is SavedGitLabMergeRequest {
-  if (!value || typeof value !== "object") return false;
-  const entry = value as Partial<SavedGitLabMergeRequest>;
-  if (
-    typeof entry.reference !== "string" ||
-    entry.reference.length > 2048 ||
-    !Number.isSafeInteger(entry.projectId) ||
-    !Number.isSafeInteger(entry.iid) ||
-    Number(entry.projectId) < 1 ||
-    Number(entry.iid) < 1 ||
-    typeof entry.projectPath !== "string" ||
-    !entry.projectPath ||
-    typeof entry.title !== "string"
-  )
-    return false;
-  try {
-    const url = new URL(entry.reference);
-    const hostUrl = new URL(String(lookupAccount.value?.hostUrl || ""));
-    const prefix = hostUrl.pathname.replace(/\/+$/, "");
-    return (
-      (url.protocol === "https:" || url.protocol === "http:") &&
-      url.origin === hostUrl.origin &&
-      (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) &&
-      url.pathname.endsWith(`/-/merge_requests/${entry.iid}`)
-    );
-  } catch {
-    return false;
-  }
-}
-function readGitLabSavedReferences(key: string): SavedGitLabMergeRequest[] {
-  if (!key) return [];
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
-    if (!Array.isArray(stored)) return [];
-    const rows = new Map<string, SavedGitLabMergeRequest>();
-    for (const item of stored) {
-      if (isGitLabSavedReference(item) && !rows.has(item.reference.toLowerCase()))
-        rows.set(item.reference.toLowerCase(), item);
-      if (rows.size >= 20) break;
-    }
-    return [...rows.values()];
-  } catch {
-    return [];
-  }
-}
 watch(gitlabSavedKey, (key) => (gitlabSavedReferences.value = readGitLabSavedReferences(key)), { immediate: true });
 watch(
   [
@@ -2275,260 +1894,13 @@ watch(
     () => appStore.myActiveProfileId,
   ],
   () => {
-    gitlabSearchGeneration++;
+    shared.gitlabSearchGeneration++;
     gitlabSearchResult.value = null;
     gitlabSearchError.value = "";
     gitlabSearchBusy.value = false;
   },
 );
 watch(gitlabPreview, () => (gitlabPreviewFile.value = ""));
-let gitlabSearchGeneration = 0;
-let gitlabPreviewGeneration = 0;
-async function searchGitLabByTitle(page?: number) {
-  const api = appStore.getApi();
-  const connectionId = lookupConnection.value;
-  const query = gitlabSearchQuery.value;
-  const connectionScope = gitlabSearchConnectionScope.value;
-  if (
-    !api?.searchGitLabMergeRequests ||
-    !connectionId ||
-    !connectionScope ||
-    lookupAccount.value?.enabled === false ||
-    !validGitLabSearch.value ||
-    gitlabSearchBusy.value
-  )
-    return;
-  const previous = page ? gitlabSearchResult.value : null;
-  if (page && previous?.nextPage !== page) return;
-  const generation = ++gitlabSearchGeneration;
-  const profile = appStore.myActiveProfileId;
-  gitlabSearchBusy.value = true;
-  gitlabSearchError.value = "";
-  if (!previous) gitlabSearchResult.value = null;
-  try {
-    const result = await api.searchGitLabMergeRequests({
-      connectionId,
-      query,
-      ...(gitlabSearchState.value !== "all" && { state: gitlabSearchState.value }),
-      ...(gitlabSearchDraft.value !== undefined && { draft: gitlabSearchDraft.value }),
-      ...(currentGitLabSearch.value.author && { author: currentGitLabSearch.value.author }),
-      ...(gitlabSearchLabel.value && { label: gitlabSearchLabel.value }),
-      ...(gitlabSearchHead.value && { head: gitlabSearchHead.value }),
-      ...(gitlabSearchBase.value && { base: gitlabSearchBase.value }),
-      ...(page && { page }),
-    });
-    if (
-      generation !== gitlabSearchGeneration ||
-      profile !== appStore.myActiveProfileId ||
-      connectionId !== lookupConnection.value ||
-      connectionScope !== gitlabSearchConnectionScope.value
-    )
-      return;
-    if (!previous) gitlabSearchResult.value = result;
-    else {
-      const items = new Map(previous.items.map((item) => [item.prKey, item]));
-      for (const item of result.items) if (!items.has(item.prKey)) items.set(item.prKey, item);
-      gitlabSearchResult.value = { ...result, items: [...items.values()], partial: previous.partial || result.partial };
-    }
-  } catch (error) {
-    if (generation === gitlabSearchGeneration)
-      gitlabSearchError.value = userFacingMessage(error, "GitLab merge request search failed.");
-  } finally {
-    if (generation === gitlabSearchGeneration) gitlabSearchBusy.value = false;
-  }
-}
-async function previewGitLabMergeRequest(
-  reference: string,
-  pin?: Partial<GitLabMergeRequestSearchItem> | SavedGitLabMergeRequest,
-) {
-  const api = appStore.getApi();
-  const connectionId = lookupConnection.value;
-  if (!api?.lookupGitLabMergeRequest || !connectionId || gitlabPreviewBusy.value) return;
-  const generation = ++gitlabPreviewGeneration;
-  const profile = appStore.myActiveProfileId;
-  gitlabPreviewBusy.value = true;
-  gitlabPreviewError.value = "";
-  gitlabPreview.value = null;
-  try {
-    const result = await api.lookupGitLabMergeRequest({
-      connectionId,
-      reference,
-      ...(pin?.projectId !== undefined && { expectedProjectId: pin.projectId }),
-      ...(pin?.iid !== undefined && { expectedIid: pin.iid }),
-      ...(pin?.headSha && { expectedHeadSha: pin.headSha }),
-    });
-    if (
-      generation !== gitlabPreviewGeneration ||
-      profile !== appStore.myActiveProfileId ||
-      connectionId !== lookupConnection.value
-    )
-      return;
-    if (
-      result.connectionId !== connectionId ||
-      (pin && /^https?:\/\//i.test(reference) && result.webUrl.toLowerCase() !== reference.toLowerCase()) ||
-      (pin?.projectId !== undefined && result.projectId !== pin.projectId) ||
-      (pin?.iid !== undefined && result.iid !== pin.iid) ||
-      (pin?.headSha && result.headSha.toLowerCase() !== pin.headSha.toLowerCase())
-    )
-      throw new Error("GitLab returned a different merge request or revision. Search again to refresh it.");
-    gitlabPreview.value = result;
-  } catch (error) {
-    if (generation === gitlabPreviewGeneration)
-      gitlabPreviewError.value = userFacingMessage(error, "Could not load the GitLab merge request preview.");
-  } finally {
-    if (generation === gitlabPreviewGeneration) gitlabPreviewBusy.value = false;
-  }
-}
-function saveGitLabPreview() {
-  const preview = gitlabPreview.value;
-  const key = gitlabSavedKey.value;
-  if (!preview || !key || gitlabSavedReferences.value.some((entry) => entry.reference === preview.webUrl)) return;
-  const saved = [
-    {
-      reference: preview.webUrl,
-      projectPath: preview.projectPath,
-      projectId: preview.projectId,
-      iid: preview.iid,
-      title: preview.title,
-      ...(preview.headSha && { headSha: preview.headSha }),
-    },
-    ...gitlabSavedReferences.value,
-  ].slice(0, 20);
-  try {
-    localStorage.setItem(key, JSON.stringify(saved));
-    gitlabSavedReferences.value = saved;
-  } catch (error) {
-    notifications.showError("Could not save merge request", error);
-  }
-}
-function removeGitLabSavedReference(saved: SavedGitLabMergeRequest) {
-  const key = gitlabSavedKey.value;
-  if (!key) return;
-  const next = gitlabSavedReferences.value.filter((entry) => entry.reference !== saved.reference);
-  try {
-    if (next.length) localStorage.setItem(key, JSON.stringify(next));
-    else localStorage.removeItem(key);
-    gitlabSavedReferences.value = next;
-  } catch (error) {
-    notifications.showError("Could not remove saved merge request", error);
-  }
-}
-async function toggleGitLabPreviewFollow() {
-  const preview = gitlabPreview.value;
-  const api = appStore.getApi();
-  if (!preview || !api?.setGitLabMergeRequestFollow || gitlabFollowBusy.value) return;
-  gitlabFollowBusy.value = true;
-  try {
-    const result = await api.setGitLabMergeRequestFollow({
-      connectionId: preview.connectionId,
-      reference: preview.webUrl,
-      prKey: preview.prKey,
-      expectedProjectId: preview.projectId,
-      expectedIid: preview.iid,
-      follow: !preview.followed,
-    });
-    if (gitlabPreview.value === preview) gitlabPreview.value = { ...preview, followed: result.followed };
-  } catch (error) {
-    if (gitlabPreview.value === preview) notifications.showError("Could not update merge request following", error);
-  } finally {
-    gitlabFollowBusy.value = false;
-  }
-}
-const lookupAccountScope = computed(() => {
-  const account = lookupAccount.value;
-  return JSON.stringify([
-    account?.id,
-    account?.enabled,
-    account?.accessDenied,
-    account?.connectionScopeRevision,
-    account?.hostUrl,
-    account?.apiBaseUrl,
-    account?.currentUserLogin,
-    account?.tokenRef,
-    account?.repositoryFilters,
-    account?.ownerFilters,
-  ]);
-});
-const lookupOrigin = computed(() => gitHubWorkItemOrigin(lookupAccount.value?.hostUrl || "https://github.com"));
-const savedLookupKey = computed(() => {
-  const account = lookupAccount.value;
-  return account?.enabled !== false && account?.id && account.currentUserLogin && lookupOrigin.value
-    ? `strideterm.github-saved-prs.${encodeURIComponent(
-        JSON.stringify([
-          appStore.myActiveProfileId || "default",
-          account.id,
-          account.currentUserLogin,
-          lookupOrigin.value,
-        ]),
-      )}`
-    : "";
-});
-const savedLookupLimit = 20;
-type SavedPullRequestReference = { url: string; nodeId?: string; restId?: number };
-const savedLookupReferences = ref<SavedPullRequestReference[]>([]);
-function savedLookupLabel(value: string) {
-  return new URL(value).pathname.slice(1).replace("/pull/", "#");
-}
-function isSavedLookupReference(value: unknown): value is string {
-  if (
-    !lookupOrigin.value ||
-    typeof value !== "string" ||
-    value.length > 512 ||
-    gitHubWorkItemOrigin(value) !== lookupOrigin.value
-  )
-    return false;
-  return /^\/[a-z\d-]+\/[a-z\d_.-]+\/pull\/[1-9]\d{0,15}$/i.test(new URL(value).pathname);
-}
-function savedLookupIdentityKey(key: string) {
-  return `${key}.identity`;
-}
-function readSavedLookupReferences(key: string): SavedPullRequestReference[] {
-  if (!key) return [];
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
-    if (!Array.isArray(stored)) return [];
-    const identities = new Map<string, { nodeId?: unknown; restId?: unknown }>();
-    try {
-      const pairs: unknown = JSON.parse(localStorage.getItem(savedLookupIdentityKey(key)) || "[]");
-      if (Array.isArray(pairs)) {
-        for (const pair of pairs as unknown[]) {
-          if (!Array.isArray(pair)) continue;
-          const [url, identity] = pair as unknown[];
-          if (!isSavedLookupReference(url) || !identity || typeof identity !== "object") continue;
-          identities.set(url.toLowerCase(), identity);
-        }
-      }
-    } catch {
-      // Keep reading saved URLs if the optional identity data cannot be read.
-    }
-    const references = new Map<string, SavedPullRequestReference>();
-    for (const value of stored as unknown[]) {
-      const entry = typeof value === "string" ? { url: value } : value;
-      if (
-        !entry ||
-        typeof entry !== "object" ||
-        !("url" in entry) ||
-        !isSavedLookupReference(entry.url) ||
-        references.has(entry.url.toLowerCase())
-      )
-        continue;
-      const { url } = entry;
-      const identity = identities.get(url.toLowerCase());
-      const nodeId = "nodeId" in entry ? entry.nodeId : identity?.nodeId;
-      const restId = "restId" in entry ? entry.restId : identity?.restId;
-      references.set(url.toLowerCase(), {
-        url,
-        ...(typeof nodeId === "string" && nodeId.length > 0 && nodeId.length <= 500 && { nodeId }),
-        ...(typeof restId === "number" && Number.isSafeInteger(restId) && restId > 0 && { restId }),
-      });
-      if (references.size >= savedLookupLimit) break;
-    }
-    return [...references.values()];
-  } catch {
-    // A corrupt or inaccessible local list does not block pull request lookup.
-  }
-  return [];
-}
 watch(
   savedLookupKey,
   (key) => {
@@ -2536,106 +1908,16 @@ watch(
   },
   { immediate: true },
 );
-function syncSavedGitHubViews(event: StorageEvent) {
-  if (
-    event.key === savedLookupKey.value ||
-    event.key === savedLookupIdentityKey(savedLookupKey.value) ||
-    event.key === null
-  ) {
-    savedLookupReferences.value = readSavedLookupReferences(savedLookupKey.value);
-  }
-  if (event.key === savedProviderSearchKey.value || event.key === null) {
-    savedProviderSearches.value = readSavedProviderSearches(savedProviderSearchKey.value);
-  }
-  if (event.key === savedInboxViewsKey.value || event.key === null) {
-    savedInboxViews.value = readInboxViews(savedInboxViewsKey.value);
-  }
-}
 onMounted(() => window.addEventListener("storage", syncSavedGitHubViews));
 onUnmounted(() => window.removeEventListener("storage", syncSavedGitHubViews));
-const canSaveLookup = computed(
-  () =>
-    Boolean(savedLookupKey.value) &&
-    isSavedLookupReference(lookupResult.value?.webUrl) &&
-    savedLookupReferences.value.length < savedLookupLimit,
-);
-const lookupAlreadySaved = computed(() =>
-  savedLookupReferences.value.some(
-    (reference) => reference.url.toLowerCase() === lookupResult.value?.webUrl.toLowerCase(),
-  ),
-);
-function updateSavedLookupReference(reference: string, save: boolean) {
-  const key = savedLookupKey.value;
-  if (!key || !isSavedLookupReference(reference)) return;
-  const stored = readSavedLookupReferences(key);
-  const remaining = stored.filter((entry) => entry.url.toLowerCase() !== reference.toLowerCase());
-  const result = lookupResult.value;
-  if (save && result?.webUrl !== reference) return;
-  const references =
-    save && result
-      ? [
-          {
-            url: reference,
-            ...(result.pullRequestNodeId && { nodeId: result.pullRequestNodeId }),
-            ...(result.pullRequestRestId !== undefined && { restId: result.pullRequestRestId }),
-          },
-          ...remaining,
-        ]
-      : remaining;
-  if (references.length > savedLookupLimit) {
-    savedLookupReferences.value = stored;
-    return;
-  }
-  try {
-    const identityKey = savedLookupIdentityKey(key);
-    const identities = references
-      .filter(({ nodeId, restId }) => nodeId || restId !== undefined)
-      .map(({ url, nodeId, restId }) => [url, { nodeId, restId }]);
-    if (identities.length) localStorage.setItem(identityKey, JSON.stringify(identities));
-    else localStorage.removeItem(identityKey);
-    if (references.length) localStorage.setItem(key, JSON.stringify(references.map((entry) => entry.url)));
-    else localStorage.removeItem(key);
-    savedLookupReferences.value = references;
-  } catch (error) {
-    notifications.showError("Could not update saved pull requests", error);
-  }
-}
-type PullRequestLookupPin = Pick<SavedProviderSearch, "head" | "base"> & { nodeId?: string; restId?: number };
-
-async function lookupFromLink(reference: string, pin?: PullRequestLookupPin) {
-  const scope = lookupAccountScope.value;
-  const profile = appStore.myActiveProfileId;
-  lookupText.value = reference;
-  await nextTick();
-  if (scope === lookupAccountScope.value && profile === appStore.myActiveProfileId && lookupText.value === reference) {
-    await findPullRequest(pin);
-  }
-}
-
-function invalidatePrLookup(): void {
-  lookupRead?.abort();
-  lookupDiffRead?.abort();
-  lookupGeneration++;
-  lookupResult.value = null;
-  lookupError.value = "";
-  lookupUnfollowed.value = false;
-  lookupBusy.value = false;
-}
 
 watch([lookupConnection, lookupText, lookupAccountScope, () => appStore.myActiveProfileId], invalidatePrLookup, {
   flush: "sync",
 });
-
-const closedPullRequests = ref<GitHubClosedPullRequests | null>(null);
-const closedBusy = ref(false);
-/** Which button the running load belongs to: only that one says it is working. */
-const closedLoadingMore = ref(false);
-const closedError = ref("");
-let closedGeneration = 0;
 watch(
   [lookupAccountScope, () => appStore.myActiveProfileId],
   () => {
-    closedGeneration++;
+    shared.closedGeneration++;
     closedPullRequests.value = null;
     closedBusy.value = false;
     closedLoadingMore.value = false;
@@ -2648,501 +1930,11 @@ watch(activeTab, (tab) => {
   // The pull request preview sits above the tabs; it belongs to where it was opened, not to every tab after it.
   if (lookupOpen.value) togglePrLookup();
 });
-async function findClosedPullRequests(page?: number) {
-  const api = appStore.getApi();
-  if (
-    !api?.listGitHubClosedPullRequests ||
-    !lookupAccount.value ||
-    lookupAccount.value.enabled === false ||
-    closedBusy.value
-  )
-    return;
-  const previous = page ? closedPullRequests.value : null;
-  if (page && previous?.nextPage !== page) return;
-  const generation = ++closedGeneration;
-  closedBusy.value = true;
-  closedLoadingMore.value = Boolean(page);
-  closedError.value = "";
-  try {
-    const result = await api.listGitHubClosedPullRequests({
-      connectionId: lookupConnection.value,
-      ...(page && { page }),
-    });
-    if (generation !== closedGeneration) return;
-    if (!previous) {
-      closedPullRequests.value = result;
-      return;
-    }
-    const items = new Map(previous.items.map((item) => [item.webUrl.toLowerCase(), item]));
-    for (const item of result.items) {
-      const key = item.webUrl.toLowerCase();
-      const existing = items.get(key);
-      if (!existing || Date.parse(item.closedAt) > Date.parse(existing.closedAt)) items.set(key, item);
-    }
-    closedPullRequests.value = {
-      ...result,
-      items: [...items.values()].sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)),
-      partial: previous.partial || result.partial || items.size < previous.items.length + result.items.length,
-    };
-  } catch (error) {
-    if (generation === closedGeneration)
-      closedError.value = userFacingMessage(error, "Could not load closed pull requests.");
-  } finally {
-    if (generation === closedGeneration) {
-      closedBusy.value = false;
-      closedLoadingMore.value = false;
-    }
-  }
-}
-async function previewClosedPullRequest(url: string) {
-  lookupOpen.value = true;
-  await lookupFromLink(url);
-  lookupInput.value?.focus();
-}
-
-function ensureLookupAccount() {
-  if (!connections.value.some((item) => item.id === lookupConnection.value && item.enabled !== false)) {
-    lookupConnection.value = connections.value.find((item) => item.enabled !== false)?.id || "";
-  }
-}
-function togglePrLookup() {
-  lookupOpen.value = !lookupOpen.value;
-  closeAllMenus();
-  if (lookupOpen.value) {
-    ensureLookupAccount();
-    void nextTick(() => lookupInput.value?.focus());
-  } else {
-    lookupRead?.abort();
-    lookupDiffRead?.abort();
-    stackMergeRead?.abort();
-    mergeRequestRead?.abort();
-    lookupBusy.value = false;
-    lookupDiffLoading.value = false;
-    mergeRequestGeneration++;
-    mergeRequestBusy.value = false;
-    stackMergeCheckGeneration++;
-    stackMergeCheckBusy.value = false;
-    stackMergeHandoffUrl.value = "";
-    stackMergeCheckMessage.value = "";
-  }
-}
-async function copyLookupLink(): Promise<void> {
-  const result = lookupResult.value;
-  if (!result) return;
-  lookupLinkCopied.value = false;
-  const copied = await notifications.runWithToast("Could not copy the pull request link", () =>
-    navigator.clipboard.writeText(result.webUrl),
-  );
-  if (copied && lookupResult.value === result) lookupLinkCopied.value = true;
-}
-async function checkStackMergeScope(): Promise<void> {
-  const result = lookupResult.value;
-  const api = appStore.getApi();
-  if (
-    !result ||
-    result.stack?.status !== "member" ||
-    !result.stack.mergeScope ||
-    !api?.lookupGitHubPullRequest ||
-    stackMergeCheckBusy.value ||
-    mergeRequestBusy.value ||
-    mergeRequestInspection.value?.pendingForCurrentHead
-  )
-    return;
-  const { stack } = result;
-  const previous = stack.mergeScope;
-  const generation = ++stackMergeCheckGeneration;
-  const controller = new AbortController();
-  stackMergeRead = controller;
-  stackMergeCheckBusy.value = true;
-  stackMergeHandoffUrl.value = "";
-  stackMergeCheckMessage.value = "";
-  try {
-    const fresh = await api.lookupGitHubPullRequest(
-      {
-        connectionId: lookupConnection.value,
-        reference: result.webUrl,
-        includeStack: true,
-        ...(result.pullRequestNodeId && { expectedDiffNodeId: result.pullRequestNodeId }),
-        ...(result.pullRequestRestId !== undefined && { expectedDiffRestId: result.pullRequestRestId }),
-      },
-      controller.signal,
-    );
-    if (generation !== stackMergeCheckGeneration || lookupResult.value !== result) return;
-    if (
-      fresh.prKey !== result.prKey ||
-      fresh.webUrl !== result.webUrl ||
-      (result.pullRequestNodeId && fresh.pullRequestNodeId !== result.pullRequestNodeId) ||
-      (result.pullRequestRestId !== undefined && fresh.pullRequestRestId !== result.pullRequestRestId)
-    ) {
-      throw new Error("GitHub did not confirm the selected pull request.");
-    }
-    if (fresh.mergeQueue === "enqueued") {
-      lookupResult.value = fresh;
-      return;
-    }
-    const current = fresh.stack?.status === "member" ? fresh.stack.mergeScope : undefined;
-    const sameScope =
-      fresh.state === "open" &&
-      !fresh.draft &&
-      fresh.stack?.status === "member" &&
-      fresh.stack.number === stack.number &&
-      fresh.stack.trunk === stack.trunk &&
-      current &&
-      previous &&
-      current.stackId === previous.stackId &&
-      current.target === previous.target &&
-      fresh.pullRequestNodeId === result.pullRequestNodeId &&
-      fresh.sourceRepository === result.sourceRepository &&
-      fresh.sourceBranch === result.sourceBranch &&
-      fresh.targetBranch === result.targetBranch &&
-      fresh.baseSha &&
-      fresh.headSha &&
-      fresh.baseSha === result.baseSha &&
-      fresh.headSha === result.headSha &&
-      current.layers.length === previous.layers.length &&
-      current.layers.every((layer, index) => {
-        const expected = previous.layers[index];
-        return (
-          layer.number === expected.number &&
-          layer.nodeId === expected.nodeId &&
-          layer.restId === expected.restId &&
-          layer.headSha === expected.headSha &&
-          layer.baseSha === expected.baseSha &&
-          layer.sourceBranch === expected.sourceBranch &&
-          layer.targetBranch === expected.targetBranch &&
-          layer.sourceRepositoryId === expected.sourceRepositoryId &&
-          layer.targetRepositoryId === expected.targetRepositoryId &&
-          layer.draft === expected.draft
-        );
-      });
-    if (sameScope) {
-      stackMergeHandoffUrl.value = fresh.webUrl;
-    } else {
-      lookupResult.value = fresh;
-      stackMergeCheckMessage.value = "Merge scope changed or could not be verified. Review the current pull request.";
-    }
-  } catch (error) {
-    if (generation === stackMergeCheckGeneration && lookupResult.value === result) {
-      stackMergeCheckMessage.value = readableGitHubFailure(
-        userFacingMessage(error, "Could not recheck the merge scope."),
-      );
-    }
-  } finally {
-    if (stackMergeRead === controller) stackMergeRead = undefined;
-    if (generation === stackMergeCheckGeneration && lookupResult.value === result) stackMergeCheckBusy.value = false;
-  }
-}
-
-async function inspectLookupMergeRequest(): Promise<void> {
-  const result = lookupResult.value;
-  const api = appStore.getApi();
-  if (!result || !validMergeRequestId.value || !api?.lookupGitHubPullRequest || mergeRequestBusy.value) return;
-  const generation = ++mergeRequestGeneration;
-  const controller = new AbortController();
-  mergeRequestRead = controller;
-  mergeRequestBusy.value = true;
-  mergeRequestError.value = "";
-  try {
-    const inspected = await api.lookupGitHubPullRequest(
-      {
-        connectionId: lookupConnection.value,
-        reference: result.webUrl,
-        mergeRequestId: mergeRequestId.value,
-        ...(result.pullRequestNodeId && { expectedDiffNodeId: result.pullRequestNodeId }),
-        ...(result.pullRequestRestId !== undefined && { expectedDiffRestId: result.pullRequestRestId }),
-      },
-      controller.signal,
-    );
-    if (generation !== mergeRequestGeneration || lookupResult.value !== result) return;
-    if (
-      inspected.prKey !== result.prKey ||
-      inspected.webUrl !== result.webUrl ||
-      (result.pullRequestNodeId && inspected.pullRequestNodeId !== result.pullRequestNodeId) ||
-      (result.pullRequestRestId !== undefined && inspected.pullRequestRestId !== result.pullRequestRestId) ||
-      !inspected.mergeRequest
-    ) {
-      throw new Error("Merge request status is unavailable for the selected pull request.");
-    }
-    const { request } = inspected.mergeRequest;
-    const pendingForCurrentHead =
-      request.status === "pending" && inspected.headSha?.toLowerCase() === request.expectedHeadSha.toLowerCase();
-    if (
-      result.stack?.status === "member" &&
-      (pendingForCurrentHead ||
-        inspected.mergeRequest.pullRequestState !== "open" ||
-        inspected.mergeRequest.queue === "enqueued" ||
-        inspected.draft ||
-        inspected.headSha !== result.headSha ||
-        inspected.sourceRepository !== result.sourceRepository ||
-        inspected.sourceBranch !== result.sourceBranch ||
-        inspected.baseSha !== result.baseSha ||
-        inspected.targetBranch !== result.targetBranch)
-    ) {
-      stackMergeRead?.abort();
-      stackMergeCheckGeneration++;
-      stackMergeCheckBusy.value = false;
-      stackMergeHandoffUrl.value = "";
-      stackMergeCheckMessage.value = pendingForCurrentHead
-        ? "A merge request is pending for this revision."
-        : "Pull request state changed. Recheck the merge scope.";
-    }
-    const currentHeadSha =
-      request.status === "pending" && inspected.headSha?.toLowerCase() !== request.expectedHeadSha.toLowerCase()
-        ? inspected.headSha
-        : undefined;
-    mergeRequestInspection.value = { ...inspected.mergeRequest, currentHeadSha, pendingForCurrentHead };
-  } catch (error) {
-    if (generation === mergeRequestGeneration) {
-      mergeRequestError.value = readableGitHubFailure(
-        userFacingMessage(error, "Could not check merge request status."),
-      );
-    }
-  } finally {
-    if (mergeRequestRead === controller) mergeRequestRead = undefined;
-    if (generation === mergeRequestGeneration) mergeRequestBusy.value = false;
-  }
-}
-
-async function retryStackRegistration(): Promise<void> {
-  const result = lookupResult.value;
-  const api = appStore.getApi();
-  if (!result?.stackRegistrationPending || !api?.retryGitHubStackRegistration || stackRetryBusy.value) return;
-  const connectionId = lookupConnection.value;
-  stackRetryBusy.value = true;
-  try {
-    const retry = await api.retryGitHubStackRegistration({
-      connectionId,
-      reference: result.webUrl,
-      ...(result.pullRequestNodeId && { expectedNodeId: result.pullRequestNodeId }),
-      ...(result.pullRequestRestId !== undefined && { expectedRestId: result.pullRequestRestId }),
-    });
-    if (lookupResult.value !== result) return;
-    if (retry.status === "registered") {
-      result.stackRegistrationPending = false;
-      result.stack = undefined;
-      const message = `Registered in stack #${retry.stackNumber}.`;
-      stackRetryMessage.value = message;
-      const refreshed = await api
-        .lookupGitHubPullRequest?.({
-          connectionId,
-          reference: result.webUrl,
-          includeStack: true,
-        })
-        .catch(() => undefined);
-      if (
-        lookupResult.value === result &&
-        refreshed?.prKey === result.prKey &&
-        refreshed.webUrl === result.webUrl &&
-        (!result.pullRequestNodeId || refreshed.pullRequestNodeId === result.pullRequestNodeId) &&
-        (result.pullRequestRestId === undefined || refreshed.pullRequestRestId === result.pullRequestRestId) &&
-        refreshed.stack?.status === "member" &&
-        refreshed.stack.number === retry.stackNumber
-      ) {
-        lookupResult.value = { ...refreshed, stackRegistrationPending: false };
-        stackRetryMessage.value = message;
-      }
-    } else {
-      stackRetryMessage.value = "Stack registration is still pending.";
-    }
-  } catch (error) {
-    if (lookupResult.value === result) notifications.showError("Could not register the GitHub stack", error);
-  } finally {
-    stackRetryBusy.value = false;
-  }
-}
-
-async function toggleLookupFollow(): Promise<void> {
-  const result = lookupResult.value;
-  const api = appStore.getApi();
-  if (!result || !api?.setGitHubPullRequestFollow || followLookupBusy.value) return;
-  followLookupBusy.value = true;
-  try {
-    const updated = await api.setGitHubPullRequestFollow({
-      connectionId: lookupConnection.value,
-      reference: result.webUrl,
-      follow: !result.followed,
-      ...(result.pullRequestNodeId && { expectedNodeId: result.pullRequestNodeId }),
-      ...(result.pullRequestRestId !== undefined && { expectedRestId: result.pullRequestRestId }),
-    });
-    if (lookupResult.value === result) result.followed = updated.followed;
-  } catch (error) {
-    if (lookupResult.value === result) notifications.showError("Could not update pull request following", error);
-  } finally {
-    followLookupBusy.value = false;
-  }
-}
-
-async function unfollowFailedLookup(): Promise<void> {
-  const api = appStore.getApi();
-  if (!lookupError.value || !api?.setGitHubPullRequestFollow || followLookupBusy.value) return;
-  const generation = lookupGeneration;
-  const reference =
-    lookupRepository.value && /^#?\d+$/.test(lookupText.value)
-      ? `${lookupRepository.value}#${lookupText.value.replace(/^#/, "")}`
-      : lookupText.value;
-  followLookupBusy.value = true;
-  try {
-    await api.setGitHubPullRequestFollow({ connectionId: lookupConnection.value, reference, follow: false });
-    if (generation === lookupGeneration) lookupUnfollowed.value = true;
-  } catch (error) {
-    if (generation === lookupGeneration) notifications.showError("Could not stop following the pull request", error);
-  } finally {
-    followLookupBusy.value = false;
-  }
-}
-
-async function findPullRequest(pin?: PullRequestLookupPin) {
-  lookupRead?.abort();
-  const controller = new AbortController();
-  lookupRead = controller;
-  const request = ++lookupGeneration;
-  lookupBusy.value = true;
-  lookupError.value = "";
-  lookupUnfollowed.value = false;
-  lookupResult.value = null;
-  try {
-    const api = appStore.getApi();
-    if (!api?.lookupGitHubPullRequest) throw new Error("Pull request lookup is unavailable in this client.");
-    const result = await api.lookupGitHubPullRequest(
-      {
-        connectionId: lookupConnection.value,
-        reference: lookupText.value,
-        includeStack: true,
-        ...(pin?.nodeId && { expectedDiffNodeId: pin.nodeId }),
-        ...(pin?.restId !== undefined && { expectedDiffRestId: pin.restId }),
-        ...(lookupRepository.value && { repository: lookupRepository.value }),
-      },
-      controller.signal,
-    );
-    if (controller.signal.aborted || request !== lookupGeneration) return;
-    if (
-      (pin?.nodeId && pin.nodeId !== result.pullRequestNodeId) ||
-      (pin?.restId !== undefined && pin.restId !== result.pullRequestRestId)
-    ) {
-      rlog("warn", "[github-pr] lookup result did not match the pinned pull request", { reason: "identity" });
-      throw new Error("The pull request identity changed. Reload the stack before continuing.");
-    }
-    if ((pin?.head && pin.head !== result.sourceBranch) || (pin?.base && pin.base !== result.targetBranch)) {
-      rlog("warn", "[github-pr] lookup result did not match the pinned pull request", { reason: "branches" });
-      throw new Error("The pull request no longer matches the selected branches.");
-    }
-    lookupResult.value = result;
-  } catch (error) {
-    if (!controller.signal.aborted && request === lookupGeneration) {
-      // One surface: the lookup panel shows the error inline (a toast would repeat it). A failing request is
-      // already logged by its IPC handler; the checks below are local, so they log themselves.
-      lookupError.value = readableGitHubFailure(userFacingMessage(error, "GitHub could not find this pull request."));
-    }
-  } finally {
-    if (lookupRead === controller) lookupRead = undefined;
-    if (request === lookupGeneration) lookupBusy.value = false;
-  }
-}
-const myConnectionIds = computed(() => new Set(connections.value.map((c) => c.id)));
-const inbox = computed(() => {
-  const raw = providerData.value.inbox || {};
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const mine = (prs: any) =>
-    Array.isArray(prs)
-      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (prs as any[]).filter((pr) => myConnectionIds.value.has(pr.connectionId))
-      : [];
-  return {
-    ...raw,
-    needsAttention: mine(raw.needsAttention),
-    needsMyReview: mine(raw.needsMyReview),
-    myPullRequests: mine(raw.myPullRequests),
-    recentlyUpdated: mine(raw.recentlyUpdated),
-  };
-});
-/** One muted line per connection: host/org · account · scope · poll interval. */
-function connectionMeta(conn: (typeof connections.value)[number]): string {
-  const poll = `poll ${conn.pollSeconds || 120}s`;
-  if (isGitHub.value) {
-    const scope = [
-      conn.ownerFilters?.length ? conn.ownerFilters.join(", ") : "all owners",
-      ...(conn.repositoryFilters?.length ? [conn.repositoryFilters.join(", ")] : []),
-    ].join(" · ");
-    return [conn.hostUrl, conn.currentUserLogin || "unknown user", scope, poll].filter(Boolean).join(" · ");
-  }
-  if (isGitea.value) {
-    return [
-      conn.hostUrl,
-      conn.currentUserLogin,
-      conn.version && `Gitea ${conn.version}`,
-      conn.repositoryFilters?.join(", ") || "all repositories",
-      poll,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  if (providerId.value === "gitlab") {
-    return [
-      conn.hostUrl,
-      conn.currentUserLogin || "unknown user",
-      conn.projectFilters?.join(", ") || "all projects",
-      poll,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  return [conn.orgUrl, conn.login, conn.projectFilters?.join(", ") || "all projects", poll].filter(Boolean).join(" · ");
-}
-
-function syncAge(iso: string | number | undefined): string {
-  const age = formatRelativeAge(typeof iso === "number" ? new Date(iso).toISOString() : iso);
-  return age === "now" ? "just now" : /^\d+[mhdw]$/.test(age) ? `${age} ago` : `on ${age}`;
-}
-
-/** The single sync line of a connection card. A failed last attempt is told apart from the last good sync. */
-function connectionSync(conn: (typeof connections.value)[number]): { text: string; title: string; failed: boolean } {
-  const attempt = conn.lastSyncAt;
-  const success = conn.lastSuccessAt ?? (conn.status === "ok" ? attempt : undefined);
-  const abs = (v: string | number | undefined) => (v ? new Date(v).toLocaleString() : "");
-  if (conn.status === "error" || conn.lastError) {
-    const last = success ? `last success ${syncAge(success)}` : "never synced successfully";
-    return {
-      text: `Last attempt failed${attempt ? ` ${syncAge(attempt)}` : ""} · ${last}`,
-      title: [attempt && `Last attempt: ${abs(attempt)}`, success && `Last success: ${abs(success)}`]
-        .filter(Boolean)
-        .join("\n"),
-      failed: true,
-    };
-  }
-  const when = success ?? attempt;
-  if (!when) return { text: "Not synced yet", title: "", failed: false };
-  return { text: `Synced ${syncAge(when)}`, title: abs(when), failed: false };
-}
-
-const reviewRoot = computed(
-  () =>
-    (providerId.value
-      ? appStore.payload?.appState?.settings?.integrations?.[REVIEW_PROVIDERS[providerId.value].settingsKey]
-      : undefined
-    )?.reviewRoot || "",
-);
 
 // Deep-link: when the user clicks a "connection error" notification, the
 // store carries a focus request targeting one of this pane's connections.
 // See useInboxConnectionFocus for the shared switch-tab/highlight/scroll logic.
 const { connectionListRef, highlightedConnectionId } = useInboxConnectionFocus(myConnectionIds, activeTab);
-
-// Pipelines with a failed/canceled latest run (Azure only) — surfaced as the
-// Pipelines tab badge so failures stand out without opening the tab. Reflects
-// whatever the pipelines store has loaded (see the eager background load below).
-const failingPipelineCount = computed(() => {
-  if (!ui.value?.hasInboxPipelinesTab) return 0;
-  let n = 0;
-  for (const c of connections.value) {
-    const entry = pipelinesStore.byConnection[c.id];
-    if (!entry) continue;
-    for (const p of entry.pipelines) {
-      const result = (p.lastRun?.result || "").toLowerCase();
-      if (result === "failed" || result === "canceled") n++;
-    }
-  }
-  return n;
-});
 
 // Eagerly load pipelines (Azure only) for this profile's connections so the
 // failing badge populates without opening the tab. Cached in the store —
@@ -3155,216 +1947,7 @@ watch(
   },
   { immediate: true },
 );
-
-const inboxTabs = computed(() => {
-  const tabs = [
-    {
-      id: "all",
-      label: "All",
-      count: inbox.value.recentlyUpdated?.length || 0,
-      alert: false,
-      emptyMessage: `No active ${ui.value?.prNoun ?? "pull request"}s.`,
-    },
-    {
-      id: "attention",
-      label: "Needs attention",
-      count: inbox.value.needsAttention?.length || 0,
-      alert: false,
-      emptyMessage: `No ${ui.value?.prNoun ?? "pull request"}s need your attention right now.`,
-    },
-    {
-      id: "needs-review",
-      label: "Needs review",
-      count: inbox.value.needsMyReview?.length || 0,
-      alert: false,
-      emptyMessage: `No ${ui.value?.prNoun ?? "pull request"}s waiting for your review.`,
-    },
-    {
-      id: "my-prs",
-      label: `My ${ui.value?.prNounShort ?? "PR"}s`,
-      count: inbox.value.myPullRequests?.length || 0,
-      alert: false,
-      emptyMessage: `You have no active ${ui.value?.prNoun ?? "pull request"}s.`,
-    },
-  ];
-  if (ui.value?.hasWaitingOnMe) {
-    tabs.push({ id: "waiting", label: "Waiting on me", count: null, alert: false, emptyMessage: "" });
-  }
-  if (isGitHub.value) {
-    if (appStore.getApi()?.listGitHubClosedPullRequests) {
-      tabs.push({ id: "closed", label: "Recently closed", count: null, alert: false, emptyMessage: "" });
-    }
-    if (appStore.getApi()?.getGitHubActionsCatalog) {
-      tabs.push({ id: "actions", label: "Actions", count: null, alert: false, emptyMessage: "" });
-    }
-    tabs.push({ id: "issues", label: "Issues", count: null, alert: false, emptyMessage: "" });
-    tabs.push({ id: "projects", label: "Projects", count: null, alert: false, emptyMessage: "" });
-  } else if (
-    providerId.value === "gitlab" &&
-    appStore.getApi()?.listGitLabIssueProjects &&
-    appStore.getApi()?.searchGitLabIssues
-  ) {
-    tabs.push({ id: "issues", label: "Issues", count: null, alert: false, emptyMessage: "" });
-  } else if (isGitea.value) {
-    for (const [id, label] of [
-      ["find", "Find PR"],
-      ["closed", "Recently closed"],
-      ["actions", "Actions"],
-      ["issues", "Issues"],
-      ["projects", "Projects"],
-    ]) {
-      tabs.push({ id, label, count: null, alert: false, emptyMessage: "" });
-    }
-  } else if (ui.value?.hasInboxPipelinesTab) {
-    tabs.push({
-      id: "pipelines",
-      label: "Pipelines",
-      count: failingPipelineCount.value || null,
-      alert: false,
-    } as (typeof tabs)[number]);
-  }
-  if (
-    ui.value?.hasProjectPipelinesTab &&
-    appStore.getApi()?.listGitLabProjectPipelines &&
-    appStore.getApi()?.listGitLabProjectPipelineProjects
-  ) {
-    tabs.push({ id: "project-pipelines", label: "CI/CD", count: null, alert: false } as (typeof tabs)[number]);
-  }
-  tabs.push(
-    {
-      id: "connections",
-      label: "Connections",
-      count: connections.value.length,
-      alert: connections.value.some((c) => c.status === "error"),
-    } as (typeof tabs)[number],
-    { id: "activity", label: "Activity Log", count: null, alert: false } as (typeof tabs)[number],
-  );
-  return tabs;
-});
-
-// Several repositories / authors can be picked at once; an empty list means all.
-const repoFilter = ref<string[]>([]);
-const lookupRepository = computed(() => (repoFilter.value.length === 1 ? repoFilter.value[0] : ""));
 watch(lookupRepository, invalidatePrLookup, { flush: "sync" });
-const providerSearchQuery = ref("");
-const providerSearchState = ref<GitHubPullRequestSearchState>("all");
-const providerSearchDraft = ref<boolean>();
-const providerSearchDraftOptions = [
-  { value: "all", label: "Any draft status" },
-  { value: "true", label: "Draft" },
-  { value: "false", label: "Ready for review" },
-];
-const providerSearchAuthor = ref("");
-const providerSearchLabel = ref("");
-const providerSearchHead = ref("");
-const providerSearchBase = ref("");
-const providerSearchStateLabels: Record<GitHubPullRequestSearchState, string> = {
-  all: "Any state",
-  open: "Open",
-  closed: "Closed",
-  merged: "Merged",
-};
-const providerSearchStateOptions = gitHubPullRequestSearchStates.map((value) => ({
-  value,
-  label: providerSearchStateLabels[value],
-}));
-type SavedProviderSearch = {
-  query: string;
-  state: GitHubPullRequestSearchState;
-  draft?: boolean;
-  author?: string;
-  label?: string;
-  head?: string;
-  base?: string;
-};
-const currentProviderSearch = computed<SavedProviderSearch>(() => ({
-  query: providerSearchQuery.value,
-  state: providerSearchState.value,
-  ...(providerSearchDraft.value !== undefined && { draft: providerSearchDraft.value }),
-  ...(providerSearchAuthor.value && { author: providerSearchAuthor.value.toLowerCase() }),
-  ...(providerSearchLabel.value && { label: providerSearchLabel.value }),
-  ...(providerSearchHead.value && { head: providerSearchHead.value }),
-  ...(providerSearchBase.value && { base: providerSearchBase.value }),
-}));
-function providerSearchKeyOf(search: SavedProviderSearch): string {
-  return JSON.stringify([
-    search.query,
-    search.state,
-    search.author,
-    search.head,
-    search.base,
-    search.label?.toLowerCase(),
-    search.draft,
-  ]);
-}
-
-function savedProviderSearchLabel(search: SavedProviderSearch): string {
-  return [
-    search.query,
-    ...(search.state !== "all" ? [providerSearchStateLabels[search.state]] : []),
-    ...(search.draft === undefined ? [] : [search.draft ? "Draft" : "Ready for review"]),
-    ...(search.author ? [`@${search.author}`] : []),
-    ...(search.label ? [search.label] : []),
-    ...(search.head ? [`From ${search.head}`] : []),
-    ...(search.base ? [`Into ${search.base}`] : []),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-const savedProviderSearchKey = computed(() =>
-  savedLookupKey.value
-    ? `strideterm.github-title-searches.${encodeURIComponent(JSON.stringify([savedLookupKey.value, lookupRepository.value.toLowerCase()]))}`
-    : "",
-);
-const savedProviderSearches = ref<SavedProviderSearch[]>([]);
-function isValidProviderSearch(value: unknown): value is SavedProviderSearch {
-  if (!value || typeof value !== "object") return false;
-  const { query, state, author, head, base, label, draft } = value as Partial<SavedProviderSearch>;
-  const validBranch = (branch: unknown) =>
-    branch === undefined || (typeof branch === "string" && gitHubPullRequestSearchBranchPattern.test(branch));
-  return (
-    typeof query === "string" &&
-    query.length <= 120 &&
-    query === query.trim() &&
-    ((query.length >= 2 && gitHubPullRequestTitleQueryPattern.test(query)) ||
-      (query === "" && Boolean(head || base || author || label || draft !== undefined))) &&
-    state !== undefined &&
-    gitHubPullRequestSearchStates.includes(state) &&
-    (draft === undefined || typeof draft === "boolean") &&
-    (author === undefined || (typeof author === "string" && gitHubPullRequestSearchAuthorPattern.test(author))) &&
-    (label === undefined ||
-      (typeof label === "string" && label === label.trim() && gitHubPullRequestSearchLabelPattern.test(label))) &&
-    validBranch(head) &&
-    validBranch(base)
-  );
-}
-const validProviderSearch = computed(() => isValidProviderSearch(currentProviderSearch.value));
-function readSavedProviderSearches(key: string): SavedProviderSearch[] {
-  if (!key) return [];
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
-    if (!Array.isArray(stored)) return [];
-    const searches = new Map<string, SavedProviderSearch>();
-    for (const entry of stored.slice(0, savedLookupLimit)) {
-      const search = typeof entry === "string" ? { query: entry, state: "all" as const } : entry;
-      if (!isValidProviderSearch(search)) continue;
-      const normalized: SavedProviderSearch = {
-        query: search.query,
-        state: search.state,
-        ...(search.draft !== undefined && { draft: search.draft }),
-        ...(search.author && { author: search.author.toLowerCase() }),
-        ...(search.label && { label: search.label }),
-        ...(search.head && { head: search.head }),
-        ...(search.base && { base: search.base }),
-      };
-      searches.set(providerSearchKeyOf(normalized), normalized);
-    }
-    return [...searches.values()];
-  } catch {
-    // An unavailable saved list leaves manual search usable.
-  }
-  return [];
-}
 watch(
   savedProviderSearchKey,
   (key) => {
@@ -3379,57 +1962,6 @@ watch(
   },
   { immediate: true },
 );
-
-const canSaveProviderSearch = computed(
-  () =>
-    Boolean(savedProviderSearchKey.value) &&
-    validProviderSearch.value &&
-    savedProviderSearches.value.length < savedLookupLimit &&
-    !savedProviderSearches.value.some(
-      (search) => providerSearchKeyOf(search) === providerSearchKeyOf(currentProviderSearch.value),
-    ),
-);
-
-function updateSavedProviderSearch(search: SavedProviderSearch, save: boolean) {
-  const key = savedProviderSearchKey.value;
-  if (!key || !isValidProviderSearch(search)) return;
-  const stored = readSavedProviderSearches(key);
-  const remaining = stored.filter((entry) => providerSearchKeyOf(entry) !== providerSearchKeyOf(search));
-  const next = save ? [search, ...remaining] : remaining;
-  if (next.length > savedLookupLimit) return;
-  try {
-    if (next.length) localStorage.setItem(key, JSON.stringify(next));
-    else localStorage.removeItem(key);
-    savedProviderSearches.value = next;
-  } catch (error) {
-    notifications.showError("Could not update saved GitHub searches", error);
-  }
-}
-
-async function runSavedProviderSearch(search: SavedProviderSearch) {
-  const key = savedProviderSearchKey.value;
-  providerSearchQuery.value = search.query;
-  providerSearchState.value = search.state;
-  providerSearchDraft.value = search.draft;
-  providerSearchAuthor.value = search.author || "";
-  providerSearchLabel.value = search.label || "";
-  providerSearchHead.value = search.head || "";
-  providerSearchBase.value = search.base || "";
-  await nextTick();
-  if (
-    key === savedProviderSearchKey.value &&
-    providerSearchKeyOf(currentProviderSearch.value) === providerSearchKeyOf(search)
-  ) {
-    await searchGitHubByTitle();
-  }
-}
-
-const providerSearchResult = ref<GitHubPullRequestSearchResult | null>(null);
-const providerSearchBusy = ref(false);
-/** Which button the running search belongs to: only that one says it is working. */
-const providerSearchLoadingMore = ref(false);
-const providerSearchError = ref("");
-let providerSearchGeneration = 0;
 watch(
   [
     lookupAccountScope,
@@ -3444,7 +1976,7 @@ watch(
     () => appStore.myActiveProfileId,
   ],
   () => {
-    providerSearchGeneration++;
+    shared.providerSearchGeneration++;
     providerSearchResult.value = null;
     providerSearchError.value = "";
     providerSearchBusy.value = false;
@@ -3452,129 +1984,6 @@ watch(
   },
   { flush: "sync" },
 );
-
-async function searchGitHubByTitle(page?: number) {
-  const api = appStore.getApi();
-  const query = providerSearchQuery.value;
-  if (
-    !api?.searchGitHubPullRequests ||
-    !lookupAccount.value ||
-    lookupAccount.value.enabled === false ||
-    !validProviderSearch.value ||
-    providerSearchBusy.value
-  )
-    return;
-  const previous = page ? providerSearchResult.value : null;
-  if (page && previous?.nextPage !== page) return;
-  const generation = ++providerSearchGeneration;
-  providerSearchBusy.value = true;
-  providerSearchLoadingMore.value = Boolean(page);
-  if (!previous) providerSearchResult.value = null;
-  providerSearchError.value = "";
-  try {
-    const result = await api.searchGitHubPullRequests({
-      connectionId: lookupConnection.value,
-      ...(page && { page }),
-      query,
-      ...(providerSearchState.value !== "all" && { state: providerSearchState.value }),
-      ...(providerSearchDraft.value !== undefined && { draft: providerSearchDraft.value }),
-      ...(currentProviderSearch.value.author && { author: currentProviderSearch.value.author }),
-      ...(providerSearchLabel.value && { label: providerSearchLabel.value }),
-      ...(providerSearchHead.value && { head: providerSearchHead.value }),
-      ...(providerSearchBase.value && { base: providerSearchBase.value }),
-      ...(lookupRepository.value && { repository: lookupRepository.value }),
-    });
-    if (generation !== providerSearchGeneration) return;
-    if (!previous) {
-      providerSearchResult.value = result;
-      return;
-    }
-    const items = new Map(previous.items.map((item) => [item.webUrl.toLowerCase(), item]));
-    for (const item of result.items) {
-      const key = item.webUrl.toLowerCase();
-      if (!items.has(key)) items.set(key, item);
-    }
-    providerSearchResult.value = {
-      ...result,
-      items: [...items.values()],
-      partial: previous.partial || result.partial || items.size < previous.items.length + result.items.length,
-    };
-  } catch (error) {
-    if (generation === providerSearchGeneration) {
-      providerSearchError.value = readableGitHubFailure(userFacingMessage(error, "GitHub pull request search failed."));
-    }
-  } finally {
-    if (generation === providerSearchGeneration) {
-      providerSearchBusy.value = false;
-      providerSearchLoadingMore.value = false;
-    }
-  }
-}
-
-const authorFilter = ref<string[]>([]);
-type SortMode = "activity" | "attention" | "created";
-const SORT_MODES: SortMode[] = ["activity", "attention", "created"];
-const SORT_OPTIONS: { value: SortMode; label: string }[] = [
-  { value: "activity", label: "Last activity" },
-  { value: "attention", label: "Needs attention first" },
-  { value: "created", label: "Created" },
-];
-const sortMode = ref<SortMode>("activity");
-const hideDrafts = ref(false);
-const inboxQuery = ref("");
-const inboxQueryTerms = computed(() => inboxQuery.value.toLowerCase().trim().split(/\s+/).filter(Boolean));
-// Names of picked authors, so a restored pick still reads as a name while that author has no PR in the inbox.
-const savedAuthorNames = ref(new Map<string, string>());
-const savedInboxTabs = ["all", "attention", "needs-review", "my-prs"] as const;
-const savedInboxViewLimit = 20;
-type SavedInboxTab = (typeof savedInboxTabs)[number];
-interface SavedInboxView {
-  name: string;
-  tab: SavedInboxTab;
-  repos: string[];
-  sort: SortMode;
-  hideDrafts: boolean;
-  query: string;
-}
-// Keep the GitHub key stable for existing saved views; each provider gets its own namespace.
-const savedInboxViewsKey = computed(() => {
-  if (!providerId.value || !ui.value?.hasSavedInboxViews) return "";
-  return `strideterm.${providerId.value}-inbox-views.${encodeURIComponent(JSON.stringify([appStore.myActiveProfileId || "default", props.workspaceId]))}`;
-});
-const savedInboxViews = ref<SavedInboxView[]>([]);
-const inboxViewName = ref("");
-const existingInboxView = computed(() =>
-  savedInboxViews.value.some((view) => view.name.toLowerCase() === inboxViewName.value.toLowerCase()),
-);
-const canSaveInboxView = computed(
-  () => Boolean(inboxViewName.value) && (existingInboxView.value || savedInboxViews.value.length < savedInboxViewLimit),
-);
-
-function readInboxViews(key: string): SavedInboxView[] {
-  if (!key) return [];
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) || "[]");
-    if (!Array.isArray(stored)) return [];
-    const views = new Map<string, SavedInboxView>();
-    for (const value of stored.slice(0, savedInboxViewLimit)) {
-      if (!value || typeof value !== "object") continue;
-      const { name, tab, repos, sort, hideDrafts: drafts, query } = value as Partial<SavedInboxView>;
-      if (typeof name !== "string" || !name.trim() || name.length > 60 || !tab || !savedInboxTabs.includes(tab))
-        continue;
-      views.set(name.toLowerCase(), {
-        name,
-        tab,
-        repos: stringList(repos),
-        sort: sort && SORT_MODES.includes(sort) ? sort : "activity",
-        hideDrafts: drafts === true,
-        query: typeof query === "string" ? query.slice(0, 120) : "",
-      });
-    }
-    return [...views.values()];
-  } catch {
-    return [];
-  }
-}
 watch(
   savedInboxViewsKey,
   (key) => {
@@ -3584,87 +1993,7 @@ watch(
   },
   { immediate: true },
 );
-
-function writeInboxViews(views: SavedInboxView[]) {
-  const key = savedInboxViewsKey.value;
-  if (!key || views.length > savedInboxViewLimit) return;
-  try {
-    if (views.length) localStorage.setItem(key, JSON.stringify(views));
-    else localStorage.removeItem(key);
-    savedInboxViews.value = views;
-  } catch (error) {
-    notifications.showError("Could not update saved inbox views", error);
-  }
-}
-function saveInboxView() {
-  const tab = savedInboxTabs.find((entry) => entry === activeTab.value);
-  const name = inboxViewName.value;
-  if (!tab || !name || name.length > 60) return;
-  const views = readInboxViews(savedInboxViewsKey.value);
-  const view = {
-    name,
-    tab,
-    repos: [...repoFilter.value],
-    sort: sortMode.value,
-    hideDrafts: hideDrafts.value,
-    query: inboxQuery.value.trim(),
-  };
-  writeInboxViews([view, ...views.filter((entry) => entry.name.toLowerCase() !== name.toLowerCase())]);
-}
-function removeInboxView(name: string) {
-  writeInboxViews(readInboxViews(savedInboxViewsKey.value).filter((entry) => entry.name !== name));
-}
-// The saved views open as a menu from the filter bar; picking one or clicking elsewhere closes it.
-const inboxViewsOpen = ref(false);
-const inboxViewsMenu = ref<HTMLElement | null>(null);
 useDismissable(inboxViewsOpen, inboxViewsMenu, { onDismiss: () => (inboxViewsOpen.value = false) });
-// A function ref: the filter bar sits inside the v-for over the tabs, where a plain ref would collect an array.
-function setInboxViewsMenu(el: unknown) {
-  inboxViewsMenu.value = el instanceof HTMLElement ? el : null;
-}
-function applyInboxView(view: SavedInboxView) {
-  inboxViewsOpen.value = false;
-  activeTab.value = view.tab;
-  repoFilter.value = [...view.repos];
-  sortMode.value = view.sort;
-  hideDrafts.value = view.hideDrafts;
-  inboxQuery.value = view.query;
-  inboxViewName.value = view.name;
-}
-
-function toggled(list: string[], key: string): string[] {
-  return list.includes(key) ? list.filter((entry) => entry !== key) : [...list, key];
-}
-
-// The filters are this client's view preference — the desktop and a phone each keep their own — remembered
-// per inbox workspace, so the next start opens the inbox the way it was left.
-const FILTERS_STORAGE_PREFIX = "strideterm-inbox-filters-v1:";
-
-function stringList(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === "string" && entry !== "")
-    : [];
-}
-
-function loadFilters(workspaceId: string) {
-  let saved: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(FILTERS_STORAGE_PREFIX + workspaceId) || "{}");
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) saved = parsed as Record<string, unknown>;
-  } catch {
-    // No storage, or an unreadable entry: start unfiltered.
-  }
-  repoFilter.value = stringList(saved.repos);
-  authorFilter.value = stringList(saved.authors);
-  const names = saved.authorNames;
-  savedAuthorNames.value = new Map(
-    names && typeof names === "object"
-      ? Object.entries(names).filter((entry): entry is [string, string] => typeof entry[1] === "string")
-      : [],
-  );
-  sortMode.value = SORT_MODES.includes(saved.sort as SortMode) ? (saved.sort as SortMode) : "activity";
-  hideDrafts.value = saved.hideDrafts === true;
-}
 
 watch(() => props.workspaceId, loadFilters, { immediate: true });
 
@@ -3687,11 +2016,6 @@ watch([repoFilter, authorFilter, sortMode, hideDrafts], () => {
   }
 });
 
-const inboxRoot = ref<HTMLElement | null>(null);
-const focusedPr = ref<{ prKey: string; connectionId: string } | null>(null);
-let focusedPrTimer: ReturnType<typeof setTimeout> | null = null;
-let focusExpiryTimer: ReturnType<typeof setTimeout> | null = null;
-
 watch(
   () => ({
     request: appStore.inboxPullRequestFocus,
@@ -3707,11 +2031,11 @@ watch(
       appStore.inboxPullRequestFocus = null;
       return;
     }
-    if (!focusExpiryTimer) {
-      focusExpiryTimer = setTimeout(
+    if (!shared.focusExpiryTimer) {
+      shared.focusExpiryTimer = setTimeout(
         () => {
           if (appStore.inboxPullRequestFocus?.ts === request.ts) appStore.inboxPullRequestFocus = null;
-          focusExpiryTimer = null;
+          shared.focusExpiryTimer = null;
         },
         Math.max(0, 15_000 - (Date.now() - request.ts)),
       );
@@ -3739,10 +2063,10 @@ watch(
       inboxQuery.value = "";
     }
 
-    if (focusExpiryTimer) clearTimeout(focusExpiryTimer);
-    focusExpiryTimer = null;
+    if (shared.focusExpiryTimer) clearTimeout(shared.focusExpiryTimer);
+    shared.focusExpiryTimer = null;
     appStore.inboxPullRequestFocus = null;
-    if (focusedPrTimer) clearTimeout(focusedPrTimer);
+    if (shared.focusedPrTimer) clearTimeout(shared.focusedPrTimer);
     focusedPr.value = null;
     await nextTick();
     focusedPr.value = { prKey: request.prKey, connectionId: request.connectionId };
@@ -3751,7 +2075,7 @@ watch(
       (element) => element.dataset.prKey === request.prKey && element.dataset.connectionId === request.connectionId,
     );
     row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    focusedPrTimer = setTimeout(() => {
+    shared.focusedPrTimer = setTimeout(() => {
       if (focusedPr.value?.prKey === request.prKey && focusedPr.value.connectionId === request.connectionId) {
         focusedPr.value = null;
       }
@@ -3761,245 +2085,15 @@ watch(
 );
 
 onUnmounted(() => {
-  stackMergeRead?.abort();
-  mergeRequestRead?.abort();
-  stackMergeCheckGeneration++;
-  mergeRequestGeneration++;
-  lookupRead?.abort();
-  lookupDiffRead?.abort();
-  if (focusedPrTimer) clearTimeout(focusedPrTimer);
-  if (focusExpiryTimer) clearTimeout(focusExpiryTimer);
+  shared.stackMergeRead?.abort();
+  shared.mergeRequestRead?.abort();
+  shared.stackMergeCheckGeneration++;
+  shared.mergeRequestGeneration++;
+  shared.lookupRead?.abort();
+  shared.lookupDiffRead?.abort();
+  if (shared.focusedPrTimer) clearTimeout(shared.focusedPrTimer);
+  if (shared.focusExpiryTimer) clearTimeout(shared.focusExpiryTimer);
 });
-
-const activeTabInfo = computed(() => inboxTabs.value.find((t) => t.id === activeTab.value) || inboxTabs.value[0]);
-
-function tabItems(tabId: string) {
-  if (tabId === "all") return inbox.value.recentlyUpdated || [];
-  if (tabId === "attention") return inbox.value.needsAttention || [];
-  if (tabId === "needs-review") return inbox.value.needsMyReview || [];
-  if (tabId === "my-prs") return inbox.value.myPullRequests || [];
-  return [];
-}
-
-// Azure groups by project/repository; GitHub identifies a repo by its full "owner/repo" name and GitLab by its full
-// project path (`group/sub/project`) — the providers' summaries don't share a repository shape, so the key has to
-// branch on provider.
-function repoKey(item: { project?: { name?: string }; repository?: { name?: string; fullName?: string } }) {
-  if (ui.value?.repoOwnerSplit !== "none") return item.repository?.fullName || "";
-  return `${item.project?.name || ""}/${item.repository?.name || ""}`;
-}
-
-const icons = PR_ICONS;
-
-const collapsedGroups = reactive(new Set<string>());
-const olderOpenGroups = reactive(new Set<string>());
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type InboxItem = Record<string, any>;
-
-function isDraftItem(item: InboxItem) {
-  return Boolean(item.pullRequest?.isDraft || item.pullRequest?.draft);
-}
-
-function timeOf(value: unknown) {
-  const ms = Date.parse(value as string);
-  return Number.isNaN(ms) ? 0 : ms;
-}
-
-function activityOf(item: InboxItem) {
-  return item.lastActivityAt || item.lastRemoteActivityAt;
-}
-
-function createdOf(item: InboxItem) {
-  return item.pullRequest?.creationDate || item.pullRequest?.createdAt;
-}
-
-// Items the repo / author facets are computed from: the whole inbox minus
-// whatever Hide drafts removes, so a chip's count matches what it filters to.
-function facetItems(): InboxItem[] {
-  const all: InboxItem[] = inbox.value.recentlyUpdated || [];
-  return hideDrafts.value ? all.filter((item) => !isDraftItem(item)) : all;
-}
-
-// Repo names offered as filter chips. Azure facets them against the author
-// filter (only repos with PRs by the selected authors show up, and vice versa
-// for authorOptions below) — GitHub has no author filter, so it's unfaceted.
-// A picked repo is always offered, even with no PR right now: an active filter
-// must stay visible, never hide the list silently.
-const repoNames = computed(() => {
-  const all = facetItems();
-  const items =
-    ui.value?.hasAuthorFilter && authorFilter.value.length
-      ? all.filter((item) => authorFilter.value.includes(authorKey(item)))
-      : all;
-  return [...new Set([...items.map(repoKey), ...repoFilter.value])].sort();
-});
-
-// When every Azure repo lives in one project the project becomes the row
-// prefix and the chips only carry the repo name.
-const repoPrefix = computed(() => {
-  if (!ui.value?.hasProjectLevel) return "";
-  const projects = new Set(repoNames.value.map((key) => key.split("/")[0]));
-  return projects.size === 1 && repoNames.value.length ? `${[...projects][0]} /` : "";
-});
-
-const repoChips = computed(() =>
-  repoNames.value.map((key) => ({
-    key,
-    label: repoPrefix.value ? key.slice(key.indexOf("/") + 1) : key,
-  })),
-);
-
-function authorKey(item: { author?: { id?: string; uniqueName?: string; login?: string; displayName?: string } }) {
-  const author = item.author || {};
-  return author.id || author.uniqueName || author.login || author.displayName || "unknown-author";
-}
-
-// Author filter (Azure DevOps and GitLab — GitHub's inbox has no author-filter axis).
-// The current user comes first as "You", then by PR count, then by name.
-const authorOptions = computed(() => {
-  if (!ui.value?.hasAuthorFilter) return [];
-  const authors = new Map<
-    string,
-    { key: string; name: string; label: string; uniqueName: string; login: string; count: number; isMe: boolean }
-  >();
-  for (const item of facetItems()) {
-    if (repoFilter.value.length && !repoFilter.value.includes(repoKey(item))) continue;
-    const key = authorKey(item);
-    let entry = authors.get(key);
-    if (!entry) {
-      const name = item.author?.displayName || item.author?.uniqueName || "Unknown author";
-      entry = {
-        key,
-        name,
-        label: name,
-        uniqueName: item.author?.uniqueName || "",
-        login: item.author?.login || "",
-        count: 0,
-        isMe: false,
-      };
-      authors.set(key, entry);
-    }
-    entry.count++;
-    if (item.role === "author") {
-      entry.isMe = true;
-      entry.label = "You";
-    }
-  }
-  // Like a picked repo, a picked author stays on offer with no matching PR.
-  for (const key of authorFilter.value) {
-    if (authors.has(key)) continue;
-    const name = authorNameOf(key);
-    authors.set(key, { key, name, label: name, uniqueName: "", login: "", count: 0, isMe: false });
-  }
-  return [...authors.values()].sort(
-    (a, b) => Number(b.isMe) - Number(a.isMe) || b.count - a.count || a.name.localeCompare(b.name),
-  );
-});
-
-function authorNameOf(key: string): string {
-  const item = (inbox.value.recentlyUpdated || []).find((entry: InboxItem) => authorKey(entry) === key);
-  return (
-    item?.author?.displayName ||
-    item?.author?.uniqueName ||
-    item?.author?.login ||
-    savedAuthorNames.value.get(key) ||
-    "Unknown author"
-  );
-}
-
-// Author chips are fitted to the row: the ones that do not fit move into the
-// "+N more" picker. `null` means "show them all" (not measured / no layout).
-const authorFit = ref<number | null>(null);
-const visibleAuthors = computed(() =>
-  authorFit.value == null ? authorOptions.value : authorOptions.value.slice(0, authorFit.value),
-);
-const overflowAuthors = computed(() => (authorFit.value == null ? [] : authorOptions.value.slice(authorFit.value)));
-const overflowSelected = computed(() =>
-  overflowAuthors.value.filter((author) => authorFilter.value.includes(author.key)),
-);
-const overflowChipLabel = computed(() => {
-  const picked = overflowSelected.value;
-  if (picked.length === 1) return picked[0].label;
-  return picked.length ? `+${picked.length} authors` : `+${overflowAuthors.value.length} more`;
-});
-
-const overflowOptions = computed(() => [
-  { value: "", label: `+${overflowAuthors.value.length} more` },
-  ...overflowAuthors.value.map((author) => ({
-    value: author.key,
-    label: `${authorFilter.value.includes(author.key) ? "✓ " : ""}${author.label} (${author.count})`,
-  })),
-]);
-
-// The picker's own value never moves off "+N more", so the same author can be picked again to remove them.
-function onOverflowPick(value: string | number) {
-  if (value) authorFilter.value = toggled(authorFilter.value, String(value));
-}
-
-let authorGroupEl: HTMLElement | null = null;
-let measureEl: HTMLElement | null = null;
-let resizeObserver: ResizeObserver | null = null;
-let measurePending = false;
-
-function scheduleMeasure() {
-  if (measurePending) return;
-  measurePending = true;
-  void nextTick(() => {
-    measurePending = false;
-    measureAuthors();
-  });
-}
-
-function setAuthorGroup(el: unknown) {
-  const next = el as HTMLElement | null;
-  if (next === authorGroupEl) return;
-  resizeObserver?.disconnect();
-  resizeObserver = null;
-  authorGroupEl = next;
-  if (next && typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(scheduleMeasure);
-    resizeObserver.observe(next);
-  }
-  scheduleMeasure();
-}
-
-function setMeasure(el: unknown) {
-  measureEl = el as HTMLElement | null;
-  scheduleMeasure();
-}
-
-// The label column (52px) plus a 4px gap precede the chips.
-const AUTHOR_LABEL_WIDTH = 56;
-const AUTHOR_GAP = 4;
-const AUTHOR_SELECT_WIDTH = 170;
-
-function measureAuthors() {
-  if (!authorGroupEl || !measureEl || typeof ResizeObserver === "undefined") {
-    authorFit.value = null;
-    return;
-  }
-  const widths = Array.from(measureEl.children).map((el) => (el as HTMLElement).offsetWidth);
-  const available = authorGroupEl.clientWidth - AUTHOR_LABEL_WIDTH;
-  if (available <= 0 || !widths.length || widths.some((width) => width <= 0)) {
-    authorFit.value = null;
-    return;
-  }
-  const [allWidth, ...chipWidths] = widths;
-  const full = chipWidths.reduce((sum, width) => sum + AUTHOR_GAP + width, allWidth);
-  if (full <= available) {
-    authorFit.value = chipWidths.length;
-    return;
-  }
-  let used = allWidth + AUTHOR_GAP + AUTHOR_SELECT_WIDTH;
-  let fit = 0;
-  for (const width of chipWidths) {
-    if (used + AUTHOR_GAP + width > available) break;
-    used += AUTHOR_GAP + width;
-    fit++;
-  }
-  authorFit.value = fit;
-}
 
 watch(authorOptions, scheduleMeasure);
 
@@ -4007,630 +2101,21 @@ onMounted(() => {
   void document.fonts?.ready?.then(scheduleMeasure);
 });
 
-const hasActiveFilters = computed(() =>
-  Boolean(
-    repoFilter.value.length ||
-    // The text query is available in GitHub and Gitea; providers with an author filter have that separate filter.
-    (ui.value?.hasSavedInboxViews && inboxQueryTerms.value.length) ||
-    (ui.value?.hasAuthorFilter && authorFilter.value.length) ||
-    hideDrafts.value,
-  ),
-);
-
-function matchesActiveFilters(item: InboxItem) {
-  if (repoFilter.value.length && !repoFilter.value.includes(repoKey(item))) return false;
-  if (hideDrafts.value && isDraftItem(item)) return false;
-  if (ui.value?.hasSavedInboxViews && inboxQueryTerms.value.length) {
-    const repository = repoKey(item);
-    const number = item.pullRequest?.number;
-    const text = [
-      item.pullRequest?.title,
-      repository,
-      item.author?.login,
-      item.author?.displayName,
-      number ? `${repository}#${number}` : "",
-    ]
-      .join(" ")
-      .toLowerCase();
-    return inboxQueryTerms.value.every((term) => text.includes(term));
-  }
-  return !ui.value?.hasAuthorFilter || !authorFilter.value.length || authorFilter.value.includes(authorKey(item));
-}
-
-function sortItems(items: InboxItem[]): InboxItem[] {
-  const byActivity = (a: InboxItem, b: InboxItem) => timeOf(activityOf(b)) - timeOf(activityOf(a));
-  if (sortMode.value === "attention") {
-    return [...items].sort(
-      (a, b) => Number(Boolean(b.hasAttention)) - Number(Boolean(a.hasAttention)) || byActivity(a, b),
-    );
-  }
-  if (sortMode.value === "created") {
-    return [...items].sort((a, b) => timeOf(createdOf(b)) - timeOf(createdOf(a)) || byActivity(a, b));
-  }
-  return [...items].sort(byActivity);
-}
-
-function isCollapsed(groupKey: string) {
-  return collapsedGroups.has(groupKey);
-}
-
-function toggleGroup(groupKey: string) {
-  if (!collapsedGroups.delete(groupKey)) collapsedGroups.add(groupKey);
-}
-
-function toggleOlder(groupKey: string) {
-  if (!olderOpenGroups.delete(groupKey)) olderOpenGroups.add(groupKey);
-}
-
-function connectionLogin(connectionId: string): string {
-  return (connections.value.find((c) => c.id === connectionId)?.currentUserLogin as string) || "";
-}
-
-// Sub-buckets for the "Needs attention" tab (Azure DevOps and GitLab): route reviews-of-mine /
-// commented-on / mine-as-author into the same screen but split by source.
-// First-match wins (no double-counting); the catch-all "other" bucket
-// always returns true so anything that didn't match earlier falls through.
-const attentionBuckets = [
-  {
-    bucket: "reviewer",
-    label: "You were asked to review",
-    hint: "PRs where you are an explicit reviewer with new activity since you last looked.",
-    test: (item: { role?: string }) => item.role === "reviewer",
-  },
-  {
-    bucket: "author",
-    label: "Your PRs need a look",
-    hint: "Pull requests you opened that received a vote, comment, or build update since you last visited.",
-    test: (item: { role?: string }) => item.role === "author",
-  },
-  {
-    bucket: "comments",
-    label: "New comments on PRs you watch",
-    hint: "Comments / replies on pull requests you neither own nor review but follow.",
-    test: (item: { role?: string; attentionReason?: string }) =>
-      item.role !== "reviewer" && item.role !== "author" && /comment|reply|mention/i.test(item.attentionReason || ""),
-  },
-  {
-    bucket: "other",
-    label: "Other activity",
-    hint: "Everything else flagged for your attention (build status changes, conflict, etc.).",
-    test: () => true,
-  },
-];
-
-const reasonBuckets = [
-  {
-    bucket: "waiting-review",
-    label: "Waiting for your review",
-    hint: "You (or a group you belong to) were asked to review, or the PR changed after your vote.",
-    codes: ["review-requested", "group-review-requested", "push-after-approval", "push-after-feedback"],
-    // The heading says it; a "Your review" chip on every row only repeats it.
-    implied: ["review-requested"],
-  },
-  {
-    bucket: "yours",
-    label: "Your pull requests",
-    hint: "Pull requests you opened that need changes, have conflicts or failed to merge.",
-    codes: ["changes-requested", "conflicts", "merge-failed"],
-  },
-  { bucket: "replies", label: "Replies to you", hint: "Someone replied to your comments.", codes: ["replies"] },
-  {
-    bucket: "other",
-    label: "Other activity",
-    hint: "Everything else flagged for your attention.",
-    codes: [] as string[],
-  },
-];
-
-const attentionGroupedItems = computed(() => {
-  if (!ui.value?.hasAttentionBuckets) return [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const items: any[] = [...(inbox.value.needsAttention || [])].filter(matchesActiveFilters);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const buckets: { bucket: string; label: string; hint: string; implied?: string[]; items: any[] }[] =
-    attentionBuckets.map((b) => ({
-      bucket: b.bucket,
-      label: b.label,
-      hint: b.hint,
-      items: [],
-    }));
-  if (items.some((item) => Array.isArray(item.attentionReasons) && item.attentionReasons.length)) {
-    const byCode = reasonBuckets.map((b) => ({
-      bucket: b.bucket,
-      label: b.label,
-      hint: b.hint,
-      implied: b.implied,
-      items: [] as typeof items,
-    }));
-    for (const item of items) {
-      const code = item.attentionReasons?.[0]?.code;
-      const index = reasonBuckets.findIndex((b) => b.codes.includes(code));
-      byCode[index === -1 ? byCode.length - 1 : index].items.push(item);
-    }
-    return byCode.filter((b) => b.items.length);
-  }
-  outer: for (const item of items) {
-    for (let i = 0; i < attentionBuckets.length; i++) {
-      if (attentionBuckets[i].test(item)) {
-        buckets[i].items.push(item);
-        continue outer;
-      }
-    }
-  }
-  return buckets.filter((b) => b.items.length);
-});
-
-const OLDER_THAN_DAYS = 30;
-
-type GroupRow =
-  | { id: string; type: "row"; item: InboxItem }
-  | { id: string; type: "toggle"; open: boolean; label: string; sub: string };
-
-function buildGroup(
-  base: {
-    key: string;
-    kind: "repo" | "bucket";
-    project: string;
-    label: string;
-    hint: string;
-    impliedReasonCodes?: string[];
-  },
-  items: InboxItem[],
-) {
-  const key = `${activeTab.value}:${base.key}`;
-  const recent: InboxItem[] = [];
-  const older: InboxItem[] = [];
-  for (const item of sortItems(items)) {
-    ((daysSince(activityOf(item)) ?? 0) >= OLDER_THAN_DAYS ? older : recent).push(item);
-  }
-  const asRow = (item: InboxItem): GroupRow => ({ id: item.prKey, type: "row", item });
-  const rows: GroupRow[] = recent.map(asRow);
-  if (older.length) {
-    const open = olderOpenGroups.has(key);
-    const days = older.map((item) => Math.floor(daysSince(activityOf(item)) ?? 0));
-    const newest = Math.min(...days);
-    const oldest = Math.max(...days);
-    rows.push({
-      id: `older:${key}`,
-      type: "toggle",
-      open,
-      label: open ? `Hide ${older.length} older pull requests` : `${older.length} older than ${OLDER_THAN_DAYS} days`,
-      sub: open ? "" : `· last activity ${newest === oldest ? `${newest} d` : `${newest} d – ${oldest} d`} ago`,
-    });
-    if (open) rows.push(...older.map(asRow));
-  }
-  return {
-    ...base,
-    key,
-    items,
-    rows,
-    unread: items.filter(isUnread).length,
-    attention: items.filter((item) => item.hasAttention).length,
-  };
-}
-
-// The "Needs attention" tab of Azure DevOps and GitLab groups by why a PR needs attention; every other tab (and
-// GitHub) groups by repository.
-const displayGroups = computed(() => {
-  if (ui.value?.hasAttentionBuckets && activeTab.value === "attention") {
-    return attentionGroupedItems.value.map((bucket) =>
-      buildGroup(
-        {
-          key: bucket.bucket,
-          kind: "bucket",
-          project: "",
-          label: bucket.label,
-          hint: bucket.hint,
-          impliedReasonCodes: bucket.implied,
-        },
-        bucket.items,
-      ),
-    );
-  }
-  const groups = new Map<string, InboxItem[]>();
-  for (const item of tabItems(activeTab.value).filter(matchesActiveFilters) as InboxItem[]) {
-    const repo = repoKey(item);
-    if (!groups.has(repo)) groups.set(repo, []);
-    groups.get(repo)!.push(item);
-  }
-  return [...groups.entries()].map(([repo, items]) => {
-    const first = items[0];
-    // GitHub: owner / repo. GitLab: the group path (any number of subgroups) / project, split at the last slash.
-    const split = ui.value?.repoOwnerSplit ?? "none";
-    const slash = split === "last-slash" ? repo.lastIndexOf("/") : repo.indexOf("/");
-    const [project, name] =
-      split === "none"
-        ? [first.project?.name || "", first.repository?.name || ""]
-        : slash < 0
-          ? ["", repo]
-          : [repo.slice(0, slash), repo.slice(slash + 1)];
-    return buildGroup({ key: repo, kind: "repo", project, label: name, hint: "" }, items);
-  });
-});
-
-onUnmounted(() => resizeObserver?.disconnect());
-
-const headerStatus = computed(
-  () => `${inbox.value.recentlyUpdated?.length || 0} ${ui.value?.prNoun === "merge request" ? "MRs" : "PRs"}`,
-);
-const headerActions = computed(() => [
-  {
-    className: "workspace-pane__icon-btn",
-    action: `refresh-${props.provider}`,
-    title: `Refresh ${ui.value?.label ?? ""}`.trim(),
-    label: "↻",
-  },
-]);
-
-// The provider's own store actions, one entry per workspace kind. An unknown provider has no entry and fails loudly
-// (the pane shows its error state long before any of these can be reached).
-function providerActions(kind = props.provider) {
-  const actions = {
-    azure: {
-      openConnectionDialog: (id: string) => appStore.openAzureConnectionDialog(id),
-      openQuickFixWizard: () => appStore.openQuickFixWizard(),
-      refresh: () => appStore.refreshAzure(),
-      deleteConnection: (id: string) => appStore.deleteAzureConnection(id),
-      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
-        appStore.openAzurePullRequest(key, ws, o),
-      markSeen: (key: string) => appStore.markAzurePrSeen(key),
-    },
-    github: {
-      openConnectionDialog: (id: string) => appStore.openGitHubConnectionDialog(id),
-      openQuickFixWizard: () => appStore.openGitHubQuickFixWizard(),
-      refresh: () => appStore.refreshGitHub(),
-      deleteConnection: (id: string) => appStore.deleteGitHubConnection(id),
-      openPullRequest: (
-        key: string,
-        ws: string,
-        o: { forceReview: boolean; expectedNodeId?: string; expectedRestId?: number },
-      ) => appStore.openGitHubPullRequest(key, ws, o),
-      markSeen: (key: string) => appStore.markGitHubPrSeen(key),
-    },
-    gitea: {
-      openConnectionDialog: (id: string) => appStore.openGiteaConnectionDialog(id),
-      openQuickFixWizard: () => appStore.openGiteaQuickFixWizard(),
-      refresh: () => appStore.refreshGitea(),
-      deleteConnection: (id: string) => appStore.deleteGiteaConnection(id),
-      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
-        appStore.openGiteaPullRequest(key, ws, o),
-      markSeen: (key: string) => appStore.markGiteaPrSeen(key),
-    },
-    gitlab: {
-      openConnectionDialog: (id: string) => appStore.openGitLabConnectionDialog(id),
-      openQuickFixWizard: () => appStore.openGitLabQuickFixWizard(),
-      refresh: () => appStore.refreshGitLab(),
-      deleteConnection: (id: string) => appStore.deleteGitLabConnection(id),
-      openPullRequest: (key: string, ws: string, o: { forceReview: boolean }) =>
-        appStore.openGitLabPullRequest(key, ws, o),
-      markSeen: (key: string) => appStore.markGitLabPrSeen(key),
-    },
-  } satisfies Record<ReviewWorkspaceKind, unknown>;
-
-  const entry = actions[kind];
-  if (!entry) throw new Error(`Unsupported review provider: ${String(kind)}`);
-  return entry;
-}
-
-function openConnectionDialog(connectionId: string) {
-  providerActions().openConnectionDialog(connectionId);
-}
-
-function openQuickFixWizard() {
-  providerActions().openQuickFixWizard();
-}
-
-// The Issues tab searches GitHub itself; the header Refresh searches it again along with the inbox.
-type IssuesSearchHandle = { refresh: () => Promise<void>; openIssue: (issue: GitHubIssue) => Promise<void> };
-let issuesSearch: IssuesSearchHandle | null = null;
-function setIssuesSearch(handle: unknown) {
-  issuesSearch = (handle as IssuesSearchHandle | null) ?? null;
-  deliverRequestedIssue();
-}
-
-// An issue opened from the header quick search: switch to the Issues tab, and show it once the tab's search exists.
-const issuesNavigation = useGitHubIssuesNavigation();
-let requestedIssue: GitHubIssue | null = null;
-function deliverRequestedIssue() {
-  if (!requestedIssue || !issuesSearch) return;
-  const issue = requestedIssue;
-  requestedIssue = null;
-  // The detail view reports its own load failures inline; anything else still reaches the user.
-  issuesSearch.openIssue(issue).catch((error: unknown) => notifications.showError("Could not open the issue", error));
-}
+onUnmounted(() => shared.resizeObserver?.disconnect());
 watch(
   [() => issuesNavigation.request, () => props.workspaceId, isGitHub],
   ([request, workspaceId, github]) => {
     if (!github || request?.workspaceId !== workspaceId) return;
     issuesNavigation.request = null;
-    requestedIssue = request.issue;
+    shared.requestedIssue = request.issue;
     activeTab.value = "issues";
     nextTick(deliverRequestedIssue).catch(() => undefined);
   },
   { immediate: true },
 );
-
-async function handleRefresh() {
-  busyAction.value = "refresh";
-  try {
-    await Promise.all([
-      notifications.runWithToast("Refresh failed", () => providerActions().refresh()),
-      isGitHub.value && activeTab.value === "issues" ? issuesSearch?.refresh() : undefined,
-    ]);
-  } finally {
-    busyAction.value = "";
-  }
-}
-
-async function handleDeleteConnection(connId: string) {
-  busyAction.value = `delete-${connId}`;
-  try {
-    await notifications.runWithToast("Delete connection failed", () => providerActions().deleteConnection(connId));
-  } finally {
-    busyAction.value = "";
-  }
-}
-
-async function onHeaderAction(action: { action: string }) {
-  if (action.action.startsWith("refresh-")) await handleRefresh();
-}
-
-// --- GitLab connection health (shown in the Connections tab) ---
-const TOKEN_EXPIRY_WARN_DAYS = 14;
-
-function tokenExpiryText(expiresAt: string | null | undefined): string {
-  if (!expiresAt) return "no expiry set";
-  const ms = Date.parse(expiresAt);
-  if (Number.isNaN(ms)) return expiresAt;
-  const days = Math.floor((ms - Date.now()) / 86_400_000);
-  const date = new Date(ms).toLocaleDateString();
-  if (days < 0) return `${date} (expired)`;
-  return days <= TOKEN_EXPIRY_WARN_DAYS ? `${date} (in ${days} day${days === 1 ? "" : "s"})` : date;
-}
-
-function versionBelow(version: string, minimum: string): boolean {
-  const parse = (value: string) => value.split(".").map((part) => Number.parseInt(part, 10) || 0);
-  const [a, b] = [parse(version), parse(minimum)];
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
-  }
-  return false;
-}
-
-// Warnings come only from what the connection probe reported; nothing is guessed.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function connectionWarnings(conn: Record<string, any>): string[] {
-  const warnings: string[] = [];
-  const version = String(conn.server?.version || "");
-  if (version && versionBelow(version, GITLAB_MIN_SUPPORTED_VERSION)) {
-    warnings.push(
-      `GitLab ${version} is older than the supported ${GITLAB_MIN_SUPPORTED_VERSION}; some features may fail.`,
-    );
-  }
-  const expiresAt = conn.token?.expiresAt ? Date.parse(conn.token.expiresAt) : NaN;
-  if (!Number.isNaN(expiresAt)) {
-    const days = Math.floor((expiresAt - Date.now()) / 86_400_000);
-    if (days < 0) warnings.push("The access token has expired. Create a new one and edit this connection.");
-    else if (days <= TOKEN_EXPIRY_WARN_DAYS)
-      warnings.push(`The access token expires in ${days} day${days === 1 ? "" : "s"}.`);
-  }
-  const scopes: string[] = Array.isArray(conn.token?.scopes) ? conn.token.scopes : [];
-  if (conn.token && !conn.token.granular && scopes.length && !scopes.includes("api")) {
-    warnings.push(
-      "The token has no api scope: you can read merge requests, but comments, approvals and re-runs will fail.",
-    );
-  }
-  if (conn.partial === true) {
-    warnings.push(conn.partialReason || "The merge request list is incomplete: GitLab returned more than were read.");
-  }
-  if (conn.capabilities?.requestChanges === "no") {
-    warnings.push("This GitLab does not support “Request changes”; the button is hidden.");
-  }
-  return warnings;
-}
-
-// --- Open a merge request by link or group/project!iid (GitLab) ---
-const openReference = ref("");
-const followedReference = ref<{
-  reference: string;
-  connectionId: string;
-  prKey: string;
-  projectId: number;
-  iid: number;
-  webUrl: string;
-} | null>(null);
-const openingReference = ref(false);
-const followReferenceBusy = ref(false);
-// With one connection the open request names it; with several the user picks, because the backend refuses to guess
-// ("Several GitLab connections match").
-const openConnectionId = ref("");
-const openConnectionOptions = computed(() =>
-  connections.value.map((c) => ({ value: String(c.id), label: String(c.label || c.hostUrl || c.id) })),
-);
-// A full link names its host: the connections (already this profile's) whose host, and path prefix for an install under
-// a sub-path, match it. The longest prefix wins; the user is asked only when more than one is left.
-function connectionsMatchingReference(reference: string): string[] {
-  let url: URL;
-  try {
-    url = new URL(reference);
-  } catch {
-    return [];
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return [];
-  const matches: Array<{ id: string; prefixLength: number }> = [];
-  for (const c of connections.value) {
-    try {
-      const host = new URL(String(c.hostUrl || ""));
-      const prefix = host.pathname.replace(/\/+$/, "");
-      if (
-        host.origin.toLowerCase() === url.origin.toLowerCase() &&
-        (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))
-      )
-        matches.push({ id: String(c.id), prefixLength: prefix.length });
-    } catch {
-      // A connection without a usable host URL cannot match a link.
-    }
-  }
-  const longest = Math.max(0, ...matches.map((m) => m.prefixLength));
-  return matches.filter((m) => m.prefixLength === longest).map((m) => m.id);
-}
-const openTargetConnectionId = computed(() => {
-  if (connections.value.length === 1) return String(connections.value[0].id);
-  const byLink = connectionsMatchingReference(openReference.value.trim());
-  if (byLink.length === 1) return byLink[0];
-  const candidates = byLink.length ? byLink : connections.value.map((c) => String(c.id));
-  return candidates.includes(openConnectionId.value) ? openConnectionId.value : "";
-});
-const openReferenceFollowed = computed(
-  () =>
-    followedReference.value?.reference === openReference.value.trim() &&
-    followedReference.value?.connectionId === openTargetConnectionId.value,
-);
 watch([openReference, openTargetConnectionId], () => {
   followedReference.value = null;
 });
-
-async function toggleOpenReferenceFollow(): Promise<void> {
-  const api = appStore.getApi();
-  const reference = openReference.value.trim();
-  const connectionId = openTargetConnectionId.value;
-  const linked = openReferenceFollowed.value ? followedReference.value : null;
-  if (!api?.setGitLabMergeRequestFollow || !reference || !connectionId || followReferenceBusy.value) return;
-  followReferenceBusy.value = true;
-  try {
-    const result = await api.setGitLabMergeRequestFollow({
-      connectionId,
-      reference,
-      ...(linked && { prKey: linked.prKey, expectedProjectId: linked.projectId, expectedIid: linked.iid }),
-      follow: !linked,
-    });
-    if (
-      result.followed &&
-      result.prKey &&
-      Number.isSafeInteger(result.projectId) &&
-      Number.isSafeInteger(result.iid) &&
-      result.webUrl
-    ) {
-      followedReference.value = {
-        reference,
-        connectionId,
-        prKey: result.prKey,
-        projectId: result.projectId!,
-        iid: result.iid!,
-        webUrl: result.webUrl,
-      };
-    } else {
-      followedReference.value = null;
-    }
-  } catch (error) {
-    notifications.showError("Could not update merge request following", error);
-  } finally {
-    followReferenceBusy.value = false;
-  }
-}
-
-async function handleOpenByReference() {
-  const reference = openReference.value.trim();
-  const connectionId = openTargetConnectionId.value;
-  if (!reference || !connectionId || openingReference.value || openingPrKey.value) return;
-  openError.value = "";
-  openingReference.value = true;
-  try {
-    // A merge request that cannot be found is an error toast (and a log line), never a quiet "closed".
-    const opened = await notifications.runWithToast(
-      `Could not open the ${ui.value?.prNoun || "pull request"}`,
-      async () => {
-        if (isGitea.value) {
-          const { prKey } = await appStore.giteaRequest<{ prKey: string }>({
-            operation: "reference",
-            reference,
-            connectionId,
-          });
-          await appStore.openGiteaPullRequest(prKey, "");
-          return true;
-        }
-        return appStore.gitlabOpenByReference({ reference, connectionId });
-      },
-    );
-    if (opened) openReference.value = "";
-  } finally {
-    openingReference.value = false;
-  }
-}
-
-async function onOpenPr({
-  prKey,
-  workspaceId,
-  forceReview = false,
-  targetProvider = props.provider,
-  expectedNodeId,
-  expectedRestId,
-}: {
-  prKey: string;
-  workspaceId: string;
-  forceReview?: boolean;
-  targetProvider?: ReviewWorkspaceKind;
-  expectedNodeId?: string;
-  expectedRestId?: number;
-}) {
-  if (openingPrKey.value) return; // already opening one — ignore extra clicks
-  openError.value = "";
-  openingPrKey.value = prKey;
-  try {
-    await providerActions(targetProvider).openPullRequest(prKey, workspaceId, {
-      forceReview,
-      ...(expectedNodeId && { expectedNodeId }),
-      ...(expectedRestId !== undefined && { expectedRestId }),
-    });
-  } catch (err) {
-    openError.value = readableGitHubFailure(userFacingMessage(err, "Failed to open review workspace."));
-  } finally {
-    openingPrKey.value = "";
-  }
-}
-
-function onOpenBrowser(url: string) {
-  if (url) window.open(url, "_blank", "noopener,noreferrer");
-}
-
-function onMarkSeen(prKey: string) {
-  providerActions().markSeen(prKey);
-}
-
-async function onToggleGitLabFollow(item: Record<string, unknown>): Promise<void> {
-  const api = appStore.getApi();
-  const prKey = typeof item.prKey === "string" ? item.prKey : "";
-  const connectionId = typeof item.connectionId === "string" ? item.connectionId : "";
-  const reference = typeof item.webUrl === "string" ? item.webUrl : typeof item.url === "string" ? item.url : "";
-  const projectId = typeof item.projectId === "number" ? item.projectId : undefined;
-  const iid = typeof item.iid === "number" ? item.iid : undefined;
-  if (
-    provider.value !== "gitlab" ||
-    !api?.setGitLabMergeRequestFollow ||
-    !prKey ||
-    !connectionId ||
-    !reference ||
-    followUpdatingKey.value
-  ) {
-    return;
-  }
-  followUpdatingKey.value = prKey;
-  try {
-    const updated = await api.setGitLabMergeRequestFollow({
-      connectionId,
-      reference,
-      prKey,
-      follow: item.followed !== true,
-      ...(Number.isSafeInteger(projectId) && { expectedProjectId: projectId }),
-      ...(Number.isSafeInteger(iid) && { expectedIid: iid }),
-    });
-    item.followed = updated.followed;
-  } catch (error) {
-    notifications.showError("Could not update merge request following", error);
-  } finally {
-    followUpdatingKey.value = "";
-  }
-}
 </script>
 
 <style scoped>
