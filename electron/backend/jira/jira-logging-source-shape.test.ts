@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readSourceFamily } from "../../../test/helpers/source-family.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const production = (directory: string) =>
@@ -30,7 +31,7 @@ describe("what the Jira modules put in the log", () => {
   });
 
   it("the handlers log through the jira logger, not the runtime's", () => {
-    const handlers = readFileSync(path.join(here, "runtime-jira-handlers.ts"), "utf8");
+    const handlers = readSourceFamily(path.join(here, "runtime-jira-handlers.ts"), "runtime-jira-", 1);
     expect(handlers).toContain('getLogger("jira")');
     expect(handlers).not.toMatch(/ctx\.log\b/);
   });

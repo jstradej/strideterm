@@ -4,6 +4,7 @@ import { ClientRequestError } from "./shared/client-request-error.js";
 import { JiraRequestError } from "./jira/jira-manager.js";
 import { startRemoteServer } from "./remote-server.js";
 import { getFreePort } from "../../test/helpers/remote-server-harness.js";
+import { listSourceFamily } from "../../test/helpers/source-family.js";
 
 describe("workspace delete endpoint validation", () => {
   function makeMinimalRuntime(auth: string, port: number) {
@@ -452,21 +453,21 @@ describe("workspace delete endpoint validation", () => {
 // how the surrounding code around it is refactored later.
 describe("remote-server.ts source shape — no route may have BOTH a slotAwareRoute entry and a shadowed inline handleApiRequest copy", () => {
   test("none of the slot-aware route keys appear as an inline POST dispatch inside handleApiRequest", async () => {
-    const fs = await import("node:fs");
-    const path = await import("node:path");
-    const srcPath = path.resolve(process.cwd(), "electron/backend/remote-server.ts");
-    const src = fs.readFileSync(srcPath, "utf8");
+    const family = listSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+    // Each anchor is sliced inside the file that declares it, up to the end anchor or the end of that file.
+    const sliceFrom = (anchor: string, endAnchor: string): string => {
+      const src = family.find((source) => source.text.includes(anchor))?.text ?? "";
+      const start = src.indexOf(anchor);
+      expect(start, anchor).toBeGreaterThan(0);
+      const end = src.indexOf(endAnchor, start);
+      return src.slice(start, end < 0 ? src.length : end);
+    };
 
-    const fnStart = src.indexOf("async function handleApiRequest(");
-    const fnEnd = src.indexOf("export async function startRemoteServer(");
-    expect(fnStart).toBeGreaterThan(0);
-    expect(fnEnd).toBeGreaterThan(fnStart);
-    const handleApiRequestBody = src.slice(fnStart, fnEnd);
-
-    const slotMapStart = src.indexOf("const slotAwareRoute:");
-    const slotMapEnd = src.indexOf("const slotAwareHandler =", slotMapStart);
-    expect(slotMapStart).toBeGreaterThan(0);
-    const slotAwareRouteBody = src.slice(slotMapStart, slotMapEnd);
+    const handleApiRequestBody = sliceFrom(
+      "async function handleApiRequest(",
+      "export async function startRemoteServer(",
+    );
+    const slotAwareRouteBody = sliceFrom("const slotAwareRoute:", "const slotAwareHandler =");
     const slotKeys = [...slotAwareRouteBody.matchAll(/"(\/api\/[^"]+)":/g)].map((m) => m[1]);
     expect(slotKeys.length).toBeGreaterThan(50); // sanity: the map still has its full route set
 

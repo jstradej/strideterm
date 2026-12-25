@@ -1,9 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { PEER_DENIED_ROUTES, isPeerDeniedRoute } from "./peer-session-route-policy.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
-const source = fs.readFileSync(path.join(__dirname, "remote-server.ts"), "utf8");
+const source = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
 const literals = new Set([...source.matchAll(/"(\/api\/[^"]*)"/g)].map((match) => match[1]!));
 
 describe("peer route policy", () => {

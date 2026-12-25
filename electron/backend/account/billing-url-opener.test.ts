@@ -23,15 +23,15 @@
 // it is the one a refactor breaks silently.
 
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { billingHostsForBuild, checkBillingUrl } from "./billing-url.js";
 import type { MobileFirebaseConfig } from "../mobile/mobile-firebase-config.js";
+import { readSourceFamily } from "../../../test/helpers/source-family.js";
 
 const BACKEND_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const IPC_SOURCE = readFileSync(path.join(BACKEND_DIR, "ipc.ts"), "utf8");
+const IPC_SOURCE = readSourceFamily(path.join(BACKEND_DIR, "ipc.ts"), "ipc-", 2);
 
 const ALLOWLIST = ["checkout.paddle.com", "strideterm.paddle.com"];
 

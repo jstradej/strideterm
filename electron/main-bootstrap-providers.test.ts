@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { REVIEW_PROVIDER_IDS, REVIEW_PROVIDERS } from "./shared/review-providers.js";
+import { readSourceFamily } from "../test/helpers/source-family.js";
 
 // main.ts cannot be loaded without Electron, so the bootstrap payload is pinned by reading its source (same approach
 // as main-peer-windows.test.ts). The renderer reads `payload[<payloadKey>].inbox` of EVERY provider before the first
 // state:updated; a provider without a placeholder here is `undefined` on a cold start.
-const source = readFileSync(new URL("./main.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+const source = readSourceFamily("electron/main.ts", "main-", 1);
 
 function bootstrapPayloadSource(): string {
   const start = source.indexOf("async function loadBootstrapPayload()");

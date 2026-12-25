@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   MOBILE_DENIED_PREFIXES,
@@ -12,6 +10,7 @@ import {
   type MobileRouteClass,
   type MobileRouteInput,
 } from "./mobile-session-route-policy.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
 const PROFILE = "home";
 const WORKSPACES: Record<string, string> = { "ws-home": "home", "ws-work": "work" };
@@ -499,7 +498,7 @@ describe("mobile session route policy", () => {
     expect(decide("/api/jira/search", { connectionId: "jira-work" }).allow).toBe(false);
   });
   test("every /api literal in remote-server.ts is classified, and the policy agrees with the table", () => {
-    const source = fs.readFileSync(path.join(__dirname, "remote-server.ts"), "utf8");
+    const source = readRemoteServerSource();
     const literals = [...new Set([...source.matchAll(/"(\/api\/[^"]*)"/g)].map((m) => m[1]))].sort();
     const unclassified = literals.filter((route) => !(route in MOBILE_ROUTE_CLASSIFICATION));
     expect(unclassified, "add the new route(s) to MOBILE_ROUTE_CLASSIFICATION on purpose").toEqual([]);
@@ -794,7 +793,7 @@ describe("mobile session route policy", () => {
 });
 
 function readRemoteServerSource(): string {
-  return fs.readFileSync(path.join(__dirname, "remote-server.ts"), "utf8");
+  return readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
 }
 
 const sorted = (values: Iterable<string>) => [...values].sort();

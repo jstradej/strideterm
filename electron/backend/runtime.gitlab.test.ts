@@ -14,6 +14,7 @@ import {
   tempPaths,
   watchOperation,
 } from "../../test/helpers/runtime-harness.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
 vi.mock("./logger.js", async (importOriginal) =>
   (await import("../../test/helpers/runtime-mocks.js")).mockLogger(importOriginal),
@@ -488,7 +489,7 @@ describe("GitLab runtime wiring", () => {
   );
 
   test("refreshGit and syncTreeDirWatchers filter inbox kinds through the registry (source shape)", () => {
-    const source = readFileSync(new URL("./runtime.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 22);
     const bodyOf = (signature: string): string => {
       const start = source.indexOf(signature);
       expect(start, signature).toBeGreaterThan(-1);

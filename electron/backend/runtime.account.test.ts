@@ -13,6 +13,7 @@ import {
   fixtures,
   tempPaths,
 } from "../../test/helpers/runtime-harness.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
 vi.mock("./logger.js", async (importOriginal) =>
   (await import("../../test/helpers/runtime-mocks.js")).mockLogger(importOriginal),
@@ -109,7 +110,7 @@ describe("desktop installation identity (review 2 §Multiwindow)", () => {
     // and it has to be scoped per data directory. Electron keys the lock on `app.name`, so without
     // the rename a `--data-dir` relaunch would collide with the ordinary instance — two genuinely
     // independent desktops, one of which simply refuses to start.
-    const main = await fs.readFile(path.join(process.cwd(), "electron/main.ts"), "utf8");
+    const main = readSourceFamily("electron/main.ts", "main-", 1);
 
     expect(main).toContain("app.requestSingleInstanceLock()");
     expect(main).toMatch(/if \(customDataDir\) \{[\s\S]*?app\.name = `strideterm-\$\{suffix\}`/);
@@ -326,7 +327,7 @@ describe("the runtime's passwordless sign-in wiring", () => {
     // A source check because the failure lives in a wiring decision rather than in a branch: what
     // went wrong was WHERE the client was constructed, and a behavioural test would need a live
     // emulator plus an owner session to reach the token at all.
-    const source = await fs.readFile(path.join(import.meta.dirname, "runtime.ts"), "utf8");
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 22);
     // One construction site, reachable without the transport.
     expect(source).toMatch(/const ensureInstallationRestClient = \(config: MobileFirebaseConfig\)/);
     expect(source.match(/createMobileFirebaseRestClient\(\{/g) ?? []).toHaveLength(1);
@@ -338,7 +339,7 @@ describe("the runtime's passwordless sign-in wiring", () => {
   });
 
   test("starts the claims listener when the shared installation client is first created", async () => {
-    const source = await fs.readFile(path.join(import.meta.dirname, "runtime.ts"), "utf8");
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 22);
     const clientConstruction = source.indexOf("installationRestClient ??= createMobileFirebaseRestClient({");
     const listenerKick = source.indexOf("startInstallationTokenRefresh?.();");
     const listenerFactory = source.indexOf("startInstallationTokenRefresh = () => {");

@@ -6,6 +6,7 @@ import { defaultPeerSettings } from "../shared/peers.js";
 import { createRuntimePeers } from "./runtime-peers.js";
 import { resetIpcMainMock, handleRegistry, logCalls, onRegistry } from "../../test/helpers/ipc-mocks.js";
 import { makeRuntimeStub } from "../../test/helpers/ipc-harness.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
 vi.mock("./agent-usage/discover-profiles.js", async () =>
   (await import("../../test/helpers/ipc-mocks.js")).mockDiscoverProfiles(),
@@ -123,7 +124,9 @@ describe("registerIpc — windows attached to another desktop", () => {
   const LOCAL_SENDER = 12;
   const windowOf = (id: number) => (id === PEER_SENDER ? "peer-win" : id === LOCAL_SENDER ? "local-win" : undefined);
   const channelsOnDisk = () =>
-    ["./ipc.ts", "../main.ts"].map((file) => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+    [readSourceFamily("electron/backend/ipc.ts", "ipc-", 2), readSourceFamily("electron/main.ts", "main-", 1)].join(
+      "\n",
+    );
 
   class FakeSocket {
     readonly handlers: Record<string, Array<(arg?: never) => void>> = {};

@@ -20,14 +20,23 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readSourceFamily } from "../../../test/helpers/source-family.js";
 
 const BACKEND_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 /** Anything that would make a free transport depend on the hosted control plane. */
 const HOSTED_IMPORT_PATTERNS = [/\/account\//, /^\.\/account\//, /mobile-firebase/, /entitlement/i];
 
+/** Modules that are split into prefixed parts: the whole family is held to the same rule. */
+const FAMILIES: Record<string, [prefix: string, minFiles: number]> = {
+  "remote-server.ts": ["remote-", 4],
+  "session-manager.ts": ["session-", 2],
+};
+
 function sourceOf(relative: string): string {
-  return readFileSync(path.join(BACKEND_DIR, relative), "utf8");
+  const file = path.join(BACKEND_DIR, relative);
+  const family = FAMILIES[relative];
+  return family ? readSourceFamily(file, ...family) : readFileSync(file, "utf8");
 }
 
 /** Every module specifier a file imports from, however the import statement is formatted. */

@@ -2,6 +2,7 @@ import { describe, test, expect, vi } from "vitest";
 import { TelegramManager } from "./telegram-manager.js";
 import type { TelegramConnectionConfig, TelegramWorkspaceInfo } from "./telegram-manager.js";
 import { makeCredentialStore, makeConnection, makeWorkspace } from "../../test/helpers/telegram-manager-harness.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
 // TelegramWorkspaceInfo is used in the windowSlot validation tests at the bottom.
 let tunnelTicketSequence = 0;
@@ -276,9 +277,7 @@ describe("/tunnel command", () => {
     // without a signed viewer grant, which only the paired app can obtain. So this command must
     // keep knowing nothing about the relay — and "must keep" is why this is a test and not a
     // comment. Wiring it in later would be a product decision, and this is where it gets made.
-    const fsp = await import("node:fs");
-    const path = await import("node:path");
-    const source = fsp.readFileSync(path.resolve(process.cwd(), "electron/backend/telegram-manager.ts"), "utf8");
+    const source = readSourceFamily("electron/backend/telegram-manager.ts", "telegram-", 3);
     expect(source).not.toMatch(/relay/i);
 
     // And the one input it has still carries only the two transports it always carried.

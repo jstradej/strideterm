@@ -30,6 +30,7 @@ import { SIDEBAR_NOTE_MAX_LENGTH, type InstallationNote } from "../shared/sideba
 import { PEER_PAIRING_IDENTITY, PEER_TLS_OPTIONS } from "./peers/peer-crypto.js";
 import { createPeerClient, type PeerClient } from "./peers/peer-client.js";
 import { createPeerHost, type PeerHost } from "./peers/peer-host.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
 const MASTER_UNUSED = "primary-master-token-never-valid-on-the-peer-listener";
 
@@ -1060,7 +1061,7 @@ describe("peer origin: the global note of a paired desktop", () => {
   });
 
   test("the routes exist only at the peer front door, not in the remote server's route tables", () => {
-    const remoteServer = readFileSync(path.join(__dirname, "remote-server.ts"), "utf8");
+    const remoteServer = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
     expect(remoteServer).not.toContain("/api/peer/global-note");
     const shared = readFileSync(path.join(__dirname, "..", "shared", "peers.ts"), "utf8");
     expect(shared).toContain('PEER_GLOBAL_NOTE_ROUTE = "/api/peer/global-note"');
@@ -1278,7 +1279,7 @@ describe("peer origin: attachments of a paired desktop", () => {
   });
 
   test("the routes exist only at the peer front door, not in the remote server's route tables", () => {
-    const remoteServer = readFileSync(path.join(__dirname, "remote-server.ts"), "utf8");
+    const remoteServer = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
     expect(remoteServer).not.toContain("/api/peer/attachments");
     const frontDoor = readFileSync(path.join(__dirname, "peer-origin.ts"), "utf8");
     expect(frontDoor).toContain('"/api/peer/attachments": "GET"');

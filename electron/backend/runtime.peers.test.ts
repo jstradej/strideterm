@@ -16,6 +16,7 @@ import {
   makeProfileSwitchState,
   tempPaths,
 } from "../../test/helpers/runtime-harness.js";
+import { readSourceFamily } from "../../test/helpers/source-family.js";
 
 vi.mock("./logger.js", async (importOriginal) =>
   (await import("../../test/helpers/runtime-mocks.js")).mockLogger(importOriginal),
@@ -591,7 +592,7 @@ describe("runtime integration", () => {
     });
 
     test("no remote route reaches the device side", () => {
-      const server = readFileSync(path.join(__dirname, "remote-server.ts"), "utf8");
+      const server = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
       for (const name of [
         "listPeerHosts",
         "refreshPeerHost",
