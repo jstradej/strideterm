@@ -250,176 +250,17 @@
   </Teleport>
 
   <!-- Workspace actions menu -->
-  <Teleport to="body">
-    <div
-      v-if="wsMenu"
-      ref="wsMenuRef"
-      class="context-menu"
-      :style="{ position: 'fixed', left: wsMenu.x + 'px', top: wsMenu.y + 'px', zIndex: 9999 }"
-      @click.stop
-    >
-      <button
-        v-if="isProviderInboxKind(wsMenu.ws.kind)"
-        type="button"
-        class="context-menu__item"
-        title="Open the New Branch wizard for this connection — pick project / repo / base branch, type a name, and a fresh worktree workspace is created off the chosen base."
-        @click="onMenuAction('quick-fix')"
-      >
-        &#x1FA84; New branch
-      </button>
-      <button
-        v-if="wsMenu.ws.gitAvailable && wsMenu.ws.kind !== 'automation'"
-        type="button"
-        class="context-menu__item"
-        title="Create a git worktree for this repository on a new or existing branch and open it as its own workspace, leaving the main checkout untouched."
-        @click="onMenuAction('create-worktree')"
-      >
-        &#x1F33F; New worktree
-      </button>
-      <button
-        v-if="
-          wsMenu.ws.kind !== 'task' &&
-          wsMenu.ws.kind !== 'automation' &&
-          wsMenu.ws.kind !== 'docker' &&
-          wsMenu.ws.kind !== 'group'
-        "
-        type="button"
-        class="context-menu__item"
-        title="Spawn a task workspace bound to this project — runs a supervised Worker + Judge AI loop with auto-detected verification commands."
-        @click="onMenuAction('create-task')"
-      >
-        &#x1F916; Create task agent
-      </button>
-      <button
-        v-if="
-          !['task', 'automation', 'docker', 'jira', 'jira-board', 'group'].includes(String(wsMenu.ws.kind)) &&
-          !isProviderInboxKind(wsMenu.ws.kind)
-        "
-        type="button"
-        class="context-menu__item"
-        @click="onMenuAction('create-automation')"
-      >
-        <AutomationIcon /> Create automation
-      </button>
-      <button
-        v-if="wsMenuHasChildren"
-        type="button"
-        class="context-menu__item"
-        title="Open workspace grid with this workspace in slot 0 and its 3 most-recently-active children filling the remaining slots."
-        @click="onMenuAction('open-in-grid')"
-      >
-        &#x22F6; Open in grid
-      </button>
-      <button
-        v-if="wsMenuIsPrLinked"
-        type="button"
-        class="context-menu__item"
-        title="Unlink this workspace from its pull request. The Review tab disappears and agent tabs stop getting the review MCP bridge and its Git tools. Git itself never needed this — a push will go to this checkout's own branch instead of the PR's source branch. The PR on the server is not touched."
-        @click="onMenuAction('detach-review')"
-      >
-        &#x1F517; Detach from PR review
-      </button>
-      <template v-if="wsMenuCanGroup">
-        <div class="context-menu__divider"></div>
-        <button
-          v-for="group in wsMenuGroups"
-          :key="group.id"
-          type="button"
-          class="context-menu__item"
-          data-role="move-to-group"
-          :title="`File this workspace in the group ${group.name}.`"
-          @click="onMenuAction('move-to-group', group.id)"
-        >
-          &#x1F4C1; Move to {{ group.name }}
-        </button>
-        <button
-          type="button"
-          class="context-menu__item"
-          data-role="move-to-new-group"
-          title="Create a group and file this workspace in it."
-          @click="onMenuAction('new-group')"
-        >
-          &#x1F4C1; Move to new group…
-        </button>
-        <button
-          v-if="wsMenuGroupId"
-          type="button"
-          class="context-menu__item"
-          data-role="remove-from-group"
-          title="Take this workspace out of its group. It stays in the sidebar."
-          @click="onMenuAction('remove-from-group')"
-        >
-          &#x21A4; Remove from group
-        </button>
-      </template>
-      <div class="context-menu__divider"></div>
-      <button
-        type="button"
-        class="context-menu__item"
-        v-if="!store.isRemoteTransport && !isPeerWindow() && wsMenu.ws.kind === 'terminal'"
-        title="Save tab names, commands, layout, icon and color as a reusable template."
-        @click="onMenuAction('save-template')"
-      >
-        &#x2606; Save as template
-      </button>
-      <button
-        type="button"
-        class="context-menu__item"
-        :title="
-          wsMenu.ws.kind === 'group'
-            ? 'Rename the group and change its icon or colour.'
-            : 'Open the workspace editor — rename, change icon/colour, edit notes, manage tabs, and configure multi-repo roots.'
-        "
-        @click="onMenuAction('edit')"
-      >
-        &#x270E; Edit
-      </button>
-      <button
-        type="button"
-        class="context-menu__item context-menu__item--danger"
-        :title="
-          wsMenu.ws.kind === 'group'
-            ? 'Delete the group. Its workspaces are kept and become ungrouped.'
-            : 'Remove this workspace from the sidebar and kill its PTY sessions. Review/quickfix worktrees prompt for cleanup separately.'
-        "
-        @click="onMenuAction('delete')"
-      >
-        &#x2715; {{ wsMenu.ws.kind === "group" ? "Delete group" : "Delete" }}
-      </button>
-      <button
-        v-if="wsMenuCanCleanGitHubReview"
-        type="button"
-        class="context-menu__item context-menu__item--danger"
-        @click="onMenuAction('cleanup-github-review')"
-      >
-        Clean up closed GitHub review
-      </button>
-      <button
-        v-if="closedPrCleanupProvider(wsMenu.ws.kind)"
-        type="button"
-        class="context-menu__item context-menu__item--danger"
-        :disabled="store.isAzureClosedPrCleanupBusy(String(wsMenu.ws.id))"
-        :title="`Delete review workspaces for all ${closedPrCleanupWords(wsMenu.ws.kind).closedStates} ${closedPrCleanupProvider(wsMenu.ws.kind)!.label} ${closedPrCleanupProvider(wsMenu.ws.kind)!.prNoun}s. External checkouts and checkouts holding local work are skipped.`"
-        @click="onMenuAction('cleanup-closed-prs')"
-      >
-        <span aria-hidden="true">&#x1F5D1;</span>
-        <span>{{
-          store.isAzureClosedPrCleanupBusy(String(wsMenu.ws.id))
-            ? `Cleaning closed ${closedPrCleanupProvider(wsMenu.ws.kind)!.prNounShort}s…`
-            : `Delete closed ${closedPrCleanupProvider(wsMenu.ws.kind)!.prNounShort} workspaces`
-        }}</span>
-      </button>
-      <button
-        v-if="wsMenu.ws.kind !== 'group'"
-        type="button"
-        class="context-menu__item"
-        title="Remove only the sidebar entry — leaves files on disk untouched. Use when a regular Delete couldn't finish (locked files, missing directory, manually deleted worktree) so the orphan entry sticks around."
-        @click="onMenuAction('force-remove')"
-      >
-        &#x21A9; Remove from list
-      </button>
-    </div>
-  </Teleport>
+  <SidebarWorkspaceMenu
+    :ws-menu="wsMenu"
+    :ws-menu-can-clean-git-hub-review="wsMenuCanCleanGitHubReview"
+    :ws-menu-has-children="wsMenuHasChildren"
+    :ws-menu-is-pr-linked="wsMenuIsPrLinked"
+    :ws-menu-can-group="wsMenuCanGroup"
+    :ws-menu-group-id="wsMenuGroupId"
+    :ws-menu-groups="wsMenuGroups"
+    :set-menu-ref="setMenuRef"
+    @menu-action="onMenuAction"
+  />
 </template>
 
 <script setup lang="ts">
@@ -439,7 +280,7 @@ import { useContextMenu } from "../../composables/useContextMenu.js";
 import { buildWorkspaceCards } from "../../app/workspace-render.js";
 import { sidebarPreferences } from "../../app/sidebar-preferences.js";
 import { buildRecentWorkspaceShortcuts, type RecentWorkspaceShortcut } from "../../app/workspace-sidebar-projection.js";
-import { buildWorkspaceTree, hasKindSpecificParent, resolveParentId } from "../../app/workspace-tree.js";
+import { buildWorkspaceTree, resolveParentId } from "../../app/workspace-tree.js";
 import { buildActivityForest, type ActivityCluster, type ActivityRowView } from "../../app/workspace-activity-tree.js";
 import { formatRelativeAge } from "../../app/relative-age.js";
 import { isTaskRunningState, resolveWorkspaceStatusCue, type WorkspaceStatusCue } from "../../app/workspace-status.js";
@@ -454,17 +295,15 @@ import {
 } from "../../app/sidebar-presented-rows.js";
 import { useSidebarInteractionLock } from "../../composables/useSidebarInteractionLock.js";
 import WorkspaceCard from "./WorkspaceCard.vue";
-import AutomationIcon from "../common/AutomationIcon.vue";
+import SidebarWorkspaceMenu from "./SidebarWorkspaceMenu.vue";
+import { closedPrCleanupProvider, useSidebarWorkspaceMenu } from "./useSidebarWorkspaceMenu.js";
 import WorkspaceActivityCluster from "./WorkspaceActivityCluster.vue";
 import RunningAgentsPanel from "./RunningAgentsPanel.vue";
 import { useJiraIssueLinkRoutes } from "../../composables/useJiraIssueLinkRoutes.js";
 import { jiraIssueUrl } from "../../lib/jira-issue-links.js";
 import { isPluginTemplateAvailable } from "../../app/helpers.js";
-import { openQuickFixWizardForKind } from "../../app/review-provider-actions.js";
 import {
   assertNever,
-  isProviderInboxKind,
-  providerFromWorkspaceKind,
   REVIEW_PROVIDERS,
   reviewProviderInfo,
   type ReviewProviderId,
@@ -1806,254 +1645,20 @@ const treeCards = computed<WorkspaceCardData[]>(() => {
 
 // --- Workspace actions menu ---
 
-interface WsMenuState {
-  x: number;
-  y: number;
-  ws: Record<string, unknown>;
-}
-const wsMenu = ref<WsMenuState | null>(null);
-const wsMenuRef = ref<HTMLElement | null>(null);
-
-const wsMenuCanCleanGitHubReview = computed(() => {
-  const workspace = store.payload?.appState?.workspaces.find((item) => item.id === wsMenu.value?.ws.id);
-  return Boolean(
-    store.getApi()?.cleanupGitHubReviewWorktree &&
-    workspace?.review?.provider === "github" &&
-    workspace.review.checkout?.mode === "managed-worktree" &&
-    !workspace.quickfix,
-  );
-});
-
-const wsMenuHasChildren = computed<boolean>(() => {
-  const ws = wsMenu.value?.ws;
-  if (!ws) return false;
-  const allWs = store.filteredWorkspaces;
-  return allWs.some((w) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const a = w as any;
-    return (
-      a.review?.parentWorkspaceId === ws.id ||
-      a.quickfix?.parentWorkspaceId === ws.id ||
-      a.task?.parentWorkspaceId === ws.id ||
-      a.jiraBoard?.parentWorkspaceId === ws.id
-    );
-  });
-});
-
-// Any workspace carrying a PR review marker — managed review checkouts as well
-// as normal workspaces that were attached to a PR via the inbox's "Attach"
-// action. Detach is link management, never a prerequisite for Git; this entry
-// is the one place that works for every PR-linked workspace.
-const wsMenuIsPrLinked = computed<boolean>(() => {
-  const id = wsMenu.value?.ws?.id;
-  if (!id) return false;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ws = store.filteredWorkspaces.find((w) => w.id === id) as any;
-  return !!ws?.review?.prKey;
-});
-
-const wsMenuWorkspace = computed((): WorkspaceState | undefined =>
-  store.filteredWorkspaces.find((w) => w.id === wsMenu.value?.ws?.id),
-);
-// Only a root workspace can be filed in a group; a review, task or automation follows its parent instead.
-const wsMenuCanGroup = computed(() => {
-  const ws = wsMenuWorkspace.value;
-  return !!ws && ws.kind !== "group" && !hasKindSpecificParent(ws);
-});
-const wsMenuGroupId = computed(() => wsMenuWorkspace.value?.groupId || "");
-const wsMenuGroups = computed(() =>
-  store.filteredWorkspaces.filter((w) => w.kind === "group" && w.id !== wsMenuGroupId.value),
-);
-
-function onOpenMenu(event: MouseEvent, ws: Record<string, unknown>): void {
-  const btn = (event.target as Element).closest("button");
-  if (btn) {
-    const rect = btn.getBoundingClientRect();
-    wsMenu.value = { x: rect.right + 4, y: rect.top, ws };
-  } else {
-    wsMenu.value = { x: event.clientX, y: event.clientY, ws };
-  }
-}
-
-function dismissMenu(): void {
-  wsMenu.value = null;
-}
-
-function onNewGroup(assignWorkspaceId?: string): void {
-  store.openGroupDialog({ assignWorkspaceId });
-}
-
-function onMenuAction(action: string, argument = ""): void {
-  const ws = wsMenu.value?.ws;
-  dismissMenu();
-  if (!ws) return;
-  if (action === "move-to-group") {
-    void notifications.runWithToast("Move to group failed", () => store.setWorkspaceGroup(ws.id as string, argument));
-  } else if (action === "remove-from-group") {
-    void notifications.runWithToast("Remove from group failed", () => store.setWorkspaceGroup(ws.id as string, ""));
-  } else if (action === "new-group") {
-    onNewGroup(ws.id as string);
-  } else if (action === "quick-fix") {
-    openQuickFixWizardForKind(store, ws.kind);
-  } else if (action === "create-worktree") {
-    emit("create-worktree", ws.id as string);
-  } else if (action === "create-automation") {
-    const parent = store.payload?.appState?.workspaces.find((workspace) => workspace.id === ws.id);
-    if (parent) automations.openEditor(parent);
-  } else if (action === "create-task") {
-    emit("create-task", ws.id as string);
-  } else if (action === "edit") {
-    emit("edit-workspace", ws.id as string);
-  } else if (action === "save-template") {
-    emit("save-template", ws.id as string);
-  } else if (action === "delete") {
-    emit("delete-workspace", ws.id as string);
-  } else if (action === "force-remove") {
-    emit("force-remove-workspace", ws.id as string);
-  } else if (action === "open-in-grid") {
-    openInGrid(ws.id as string);
-  } else if (action === "detach-review") {
-    void detachReview(ws.id as string);
-  } else if (action === "cleanup-github-review") {
-    void cleanupGitHubReview(String(ws.id), String(ws.name || "GitHub review"));
-  } else if (action === "cleanup-closed-prs") {
-    void cleanupClosedPullRequests(ws.id as string, String(ws.name || ""), ws.kind);
-  }
-}
-
-async function cleanupGitHubReview(workspaceId: string, name: string): Promise<void> {
-  const api = store.getApi();
-  if (!api?.cleanupGitHubReviewWorktree) return;
-  try {
-    const preview = await api.cleanupGitHubReviewWorktree(workspaceId);
-    const confirmed = await store.confirmInApp({
-      title: "Delete closed GitHub review worktree?",
-      message: `Delete “${name}” and its local review worktree?\n\n${preview.path}`,
-      confirmLabel: "Delete worktree",
-      danger: true,
-    });
-    if (!confirmed) return;
-    const result = await api.cleanupGitHubReviewWorktree(workspaceId, preview.confirmation);
-    if (result.error) {
-      notifications.showError("Workspace removed, but the worktree could not be deleted", result.error);
-    }
-  } catch (error) {
-    notifications.showError("Could not clean up GitHub review worktree", error);
-  }
-}
-
-/** The providers whose inbox workspace offers the closed-PR cleanup (the ones with a backend adapter). */
-function closedPrCleanupProvider(kind: unknown) {
-  const info = reviewProviderInfo(providerFromWorkspaceKind(kind));
-  return info?.capabilities.hasClosedPrCleanup ? info : null;
-}
-
-function closedPrCleanupWords(kind: unknown): { closedStates: string } {
-  return { closedStates: closedPrCleanupProvider(kind)?.closedStatesLabel ?? "" };
-}
-
-async function cleanupClosedPullRequests(parentWorkspaceId: string, parentName: string, kind: unknown): Promise<void> {
-  const info = closedPrCleanupProvider(kind);
-  if (!info) return;
-  const confirmed = await store.confirmInApp({
-    title: `Delete closed ${info.prNounShort} workspaces?`,
-    message: `Delete the review workspaces and their owned checkout directories for every ${closedPrCleanupWords(kind).closedStates} ${info.label} ${info.prNoun} under “${parentName || info.label}”? External or unmanaged checkout directories will be skipped and left untouched, and so will checkouts holding uncommitted changes, unpushed commits or other workspaces. This runs in the background and reports to the Notification Center when it finishes; other workspaces remain available.`,
-    confirmLabel: `Delete closed ${info.prNounShort}s`,
-    danger: true,
-  });
-  if (!confirmed) return;
-
-  // Only the start is awaited: the summary arrives as an event when the
-  // background run finishes (store.reportAzureClosedPrCleanupFinished).
-  try {
-    await store.cleanupAzureClosedPullRequests(parentWorkspaceId);
-  } catch (err) {
-    notifications.pushEphemeralToast({
-      title: `Closed ${info.prNounShort} cleanup could not start`,
-      body: (err as Error)?.message || `Could not start the closed ${info.label} ${info.prNoun} cleanup.`,
-      kind: "error",
-      durationMs: 8000,
-    });
-  }
-}
-
-async function detachReview(workspaceId: string): Promise<void> {
-  const confirmed = await store.confirmInApp({
-    title: "Detach from PR review?",
-    message:
-      "Unlink this workspace from its pull request. The Review tab disappears and agent tabs stop being launched with the review MCP bridge; Push then goes to this checkout's own branch instead of the pull request's source branch. The pull request on the server is not touched.",
-    confirmLabel: "Detach",
-  });
-  if (!confirmed) return;
-  try {
-    await store.detachWorkspaceReview(workspaceId);
-  } catch (err) {
-    notifications.pushEphemeralToast({
-      title: "Detach failed",
-      body: (err as Error)?.message || "Could not detach the workspace from its PR review.",
-      kind: "error",
-      durationMs: 6000,
-    });
-  }
-}
-
-function openInGrid(parentId: string): void {
-  const allWs = store.filteredWorkspaces;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const payload = store.payload as any;
-  const sessions = payload?.attention?.sessions || {};
-  const taskRunner = payload?.taskRunner || {};
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function wsActivity(w: any): number {
-    if (taskRunner[w.id]?.state === "running") return Infinity;
-    let latest = 0;
-    for (const panel of w.panels || []) {
-      for (const key of [`${w.id}:${panel.id}`, panel.id]) {
-        const t = sessions[key]?.lastActivity ? new Date(sessions[key].lastActivity).getTime() : 0;
-        if (t > latest) latest = t;
-      }
-    }
-    return latest;
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const children = allWs.filter((w: any) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const a = w as any;
-    return (
-      a.review?.parentWorkspaceId === parentId ||
-      a.quickfix?.parentWorkspaceId === parentId ||
-      a.task?.parentWorkspaceId === parentId ||
-      a.jiraBoard?.parentWorkspaceId === parentId
-    );
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  }) as any[];
-
-  // Sort children: starred first, then by descending activity
-  children.sort((a, b) => {
-    const starA = a.starred ? 1 : 0;
-    const starB = b.starred ? 1 : 0;
-    if (starB !== starA) return starB - starA;
-    return wsActivity(b) - wsActivity(a);
-  });
-
-  const top3 = children.slice(0, 3).map((w) => w.id);
-  const slots: (string | null)[] = [parentId, ...top3];
-
-  // Fill remaining slots with starred workspaces from same profile (not already included)
-  if (slots.length < 4) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pinned = allWs.filter((w: any) => w.starred && !slots.includes(w.id));
-    for (const p of pinned) {
-      if (slots.length >= 4) break;
-      slots.push(p.id);
-    }
-  }
-
-  while (slots.length < 4) slots.push(null);
-  store.enableWorkspaceGrid("grid", { workspaceIds: slots.slice(0, 4) });
-}
+const {
+  wsMenu,
+  wsMenuRef,
+  wsMenuCanCleanGitHubReview,
+  wsMenuHasChildren,
+  wsMenuIsPrLinked,
+  wsMenuCanGroup,
+  wsMenuGroupId,
+  wsMenuGroups,
+  onOpenMenu,
+  dismissMenu,
+  onNewGroup,
+  onMenuAction,
+} = useSidebarWorkspaceMenu({ store, automations, notifications, emit });
 
 // Viewport-clamp the menu
 watch(
@@ -2077,6 +1682,10 @@ watch(
   },
   { flush: "post" },
 );
+
+function setMenuRef(element: unknown): void {
+  wsMenuRef.value = element as HTMLElement | null;
+}
 
 useContextMenu({ isOpen: () => !!wsMenu.value, menuRef: wsMenuRef, onClose: dismissMenu });
 </script>
