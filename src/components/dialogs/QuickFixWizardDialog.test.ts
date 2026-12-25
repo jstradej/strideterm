@@ -66,7 +66,7 @@ test("a GitHub issue batch shares the chosen base and agent while using one bran
     },
   );
   await flushPromises();
-  const choose = async (label: string, value: string) => {
+  const choose = async (label: string, value: string | number) => {
     const select = wrapper
       .findAllComponents(CustomSelect)
       .find((entry) => entry.find(`button[aria-label="${label}"]`).exists())!;
@@ -79,7 +79,7 @@ test("a GitHub issue batch shares the chosen base and agent while using one bran
   expect(wrapper.text()).toContain("The Worker and Judge share the checkout.");
   await wrapper.get('input[aria-label="Model"]').setValue("gpt-5.3-codex");
   await wrapper.get(".issue-agent textarea").setValue("Run the focused tests.");
-  await wrapper.get(".batch select").setValue("2");
+  await choose("Parallel issues", 1);
   await wrapper
     .findAll("button")
     .find((button) => button.text() === "Start 2 issues")!
@@ -101,7 +101,7 @@ test("a GitHub issue batch shares the chosen base and agent while using one bran
   const sent = developmentBatchSchema.parse(developmentBatch.mock.calls[0][0]);
   expect(sent).toMatchObject({
     action: "start",
-    concurrency: 2,
+    concurrency: 1,
     items: githubBatchIssues.map(({ ref }) => ({
       source: { provider: "github", ...ref },
       target: {

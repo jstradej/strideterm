@@ -10,9 +10,14 @@
     <div class="batch-actions">
       <label
         >Parallel issues
-        <select v-model.number="limit" class="input" :disabled="busy || disabled">
-          <option v-for="n in max" :key="n" :value="n">{{ n }}</option>
-        </select>
+        <CustomSelect
+          class="batch-limit"
+          aria-label="Parallel issues"
+          :model-value="limit"
+          :options="limitOptions"
+          :disabled="busy || disabled"
+          @update:model-value="limit = Number($event)"
+        />
       </label>
       <button type="button" class="button" :disabled="busy || disabled || !valid" @click="submit">
         {{ busy ? "Submitting…" : "Start " + items.length + " issues" }}
@@ -27,6 +32,7 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import CustomSelect from "./CustomSelect.vue";
 import { useAppStore } from "../../stores/app.js";
 import { errorMessage } from "../../../electron/shared/error-message.js";
 import {
@@ -41,6 +47,7 @@ const props = defineProps<{ items: readonly DevelopmentRequest[]; disabled?: boo
 const emit = defineEmits<{ started: [operationId: string]; "busy-change": [busy: boolean] }>();
 const app = useAppStore();
 const max = computed(() => Math.min(MAX_CONCURRENCY, props.items.length));
+const limitOptions = computed(() => Array.from({ length: max.value }, (_, i) => ({ value: i + 1, label: `${i + 1}` })));
 const limit = ref(2);
 watch(max, (value) => {
   limit.value = Math.min(value || 1, limit.value);
@@ -114,10 +121,8 @@ async function submit() {
   padding: 5px 0;
   overflow-wrap: anywhere;
 }
-.batch select {
-  min-width: 60px;
-  width: auto;
-  min-height: 34px;
+.batch-limit {
+  --cs-width: 70px;
 }
 .batch code,
 .batch p {

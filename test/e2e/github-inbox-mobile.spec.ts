@@ -686,7 +686,8 @@ test.describe("GitHub Inbox — mocked", () => {
           await page.getByText("Implement", { exact: true }).click();
           await fields.locator("textarea").fill("Test session expiry");
           if (batch) {
-            await page.getByLabel("Parallel issues").selectOption("1");
+            await page.getByLabel("Parallel issues").click();
+            await page.getByRole("option", { name: "1", exact: true }).click();
             await page.getByRole("button", { name: "Start 2 issues" }).click();
             await expect.poll(() => submissions.length).toBe(1);
             expect(submissions[0]).toMatchObject({
