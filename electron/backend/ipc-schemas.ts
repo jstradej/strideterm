@@ -18,7 +18,6 @@ import {
 } from "../shared/github-pr-lookup.js";
 import { z } from "zod";
 import { githubCommitShaSchema } from "../shared/github-review-history.js";
-import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
 import {
   gitLabMergeRequestSearchAuthorPattern,
   gitLabMergeRequestSearchBranchPattern,
@@ -31,7 +30,6 @@ import {
   reviewGitOperationKindSchema,
   reviewGitReviewInputSchema,
 } from "../shared/review-git-events.js";
-import { EFFORT_LEVELS, MODEL_ID_MAX_LENGTH, MODEL_ID_RULE, isValidModelId } from "../shared/agent-provider-catalog.js";
 import { JIRA_SMART_FILTER_IDS } from "../shared/jira-smart-filters.js";
 import { REMOTE_CWD_MAX_LENGTH } from "../shared/ssh-remote-cwd.js";
 import { SSH_FILE_TEXT_MAX_BYTES } from "../shared/ssh-file-events.js";
@@ -49,6 +47,26 @@ import {
   reviewPrActionSchema,
   reviewPrActionOptionsSchema,
 } from "../shared/review-pr-actions.js";
+import type { AccountUiState } from "./account/account-state.js";
+import {
+  JIRA_POLL_DEFAULT_SECONDS,
+  JIRA_POLL_MAX_SECONDS,
+  JIRA_POLL_MIN_SECONDS,
+} from "../shared/jira-poll-interval.js";
+import {
+  nonEmptyString,
+  safeGitRef,
+  worktreeBranch,
+  commitHashString,
+  stashRefString,
+  safeDateExpr,
+  safeRepoPath,
+  safeAuthorPattern,
+  TASK_BRIEF_MAX_CHARS,
+  providerConfigSchema,
+  workspaceIdSchema,
+  terminalResizeSchema,
+} from "./ipc-schemas-primitives.js";
 export { remoteSessionRevokeSchema } from "../shared/remote-access.js";
 export {
   gitLabProjectPipelinesListSchema,
@@ -95,26 +113,9 @@ export type {
   GitLabIssueWorkspaceLinkRequest,
   GitLabIssueWorkspaceUnlinkRequest,
 } from "../shared/gitlab-issues.js";
+export * from "./ipc-schemas-primitives.js";
 
-import type { AccountUiState } from "./account/account-state.js";
-import {
-  JIRA_POLL_DEFAULT_SECONDS,
-  JIRA_POLL_MAX_SECONDS,
-  JIRA_POLL_MIN_SECONDS,
-} from "../shared/jira-poll-interval.js";
-
-/**
- * Zod schemas for IPC payload validation.
- * Only covers handlers that accept complex objects from the renderer.
- */
-
-const nonEmptyString = z.string().min(1);
 const sshLaunchViaSchema = z.enum(["default", "ssh2", "system-ssh", "wsl"]);
-
-// Git refs cannot start with '-' — prevents option injection in execFile args arrays.
-const safeGitRef = z.string().refine((v) => !v.startsWith("-"), {
-  message: "Git ref cannot start with '-'",
-});
 
 const sshInlineAuthSchema = z
   .object({
@@ -1640,8 +1641,6 @@ export const gitPayloadSchema = z
   })
   .passthrough();
 export type GitPayload = z.infer<typeof gitPayloadSchema>;
-
-const worktreeBranch = safeGitRef.refine((value) => value.length > 0 && value.length <= 1024);
 const worktreeHead = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export const gitWorktreePlanSchema = z.strictObject({
   workspaceId: nonEmptyString,
@@ -1833,10 +1832,6 @@ export const gitTagSchema = z.object({
 });
 export type GitTag = z.infer<typeof gitTagSchema>;
 
-// Hex-only commit hashes (short or full) — rules out option injection in the
-// execFile args array the same way safeGitRef does, but stricter.
-const commitHashString = z.string().regex(/^[0-9a-fA-F]{4,40}$/);
-
 export const gitCherryPickSchema = z.object({
   workspaceId: nonEmptyString,
   hashes: z.array(commitHashString).min(1).max(200),
@@ -1851,11 +1846,6 @@ export const gitSquashSchema = z.object({
   rootPath: z.string().optional(),
 });
 export type GitSquash = z.infer<typeof gitSquashSchema>;
-
-// --- Stash detail / lifecycle schemas ---
-// A strict `stash@{N}` regex on `ref` defends the IPC layer against
-// command-injection through the git CLI.
-const stashRefString = z.string().regex(/^stash@\{\d+\}$/);
 
 export const gitStashListSchema = z.object({
   workspaceId: nonEmptyString,
@@ -1929,30 +1919,6 @@ export const gitCheckoutRemoteSchema = z.object({
   rootPath: z.string().optional(),
 });
 export type GitCheckoutRemote = z.infer<typeof gitCheckoutRemoteSchema>;
-
-// ISO 8601 date or git-friendly relative ("2 weeks ago"). Rejects flags to
-// prevent injection — same defence as safeGitRef.
-const safeDateExpr = z
-  .string()
-  .max(64)
-  .refine((v) => !v.startsWith("-"), { message: "Date cannot start with '-'" });
-
-// Repository-relative path. Reject "-" prefix and any "../" escape; keep
-// max length sane.
-const safeRepoPath = z
-  .string()
-  .min(1)
-  .max(512)
-  .refine((v) => !v.startsWith("-") && !v.includes(".."), {
-    message: "Invalid repo-relative path",
-  });
-
-// Author filter for git log --author=<pattern>. Rejects leading '-' to keep
-// the value from being interpreted as a flag once it lands in execFile argv.
-const safeAuthorPattern = z
-  .string()
-  .max(128)
-  .refine((v) => !v.startsWith("-"), { message: "Author cannot start with '-'" });
 
 export const gitLogGraphSchema = z.object({
   workspaceId: nonEmptyString,
@@ -2136,13 +2102,6 @@ export const dockerVolumeBrowseSchema = z.object({
     .default("/"),
 });
 export type DockerVolumeBrowse = z.infer<typeof dockerVolumeBrowseSchema>;
-
-export const terminalResizeSchema = z.object({
-  cell: z.object({ width: z.number().int().min(1).max(256), height: z.number().int().min(1).max(256) }).optional(),
-  cols: z.number().int().positive(),
-  rows: z.number().int().positive(),
-});
-export type TerminalResize = z.infer<typeof terminalResizeSchema>;
 
 export const terminalSubmitSchema = z.tuple([nonEmptyString, z.string(), z.string().optional()]);
 
@@ -2683,19 +2642,6 @@ export const gitProviderForRemoteSchema = z
   .strict();
 export type GitProviderForRemote = z.infer<typeof gitProviderForRemoteSchema>;
 
-export const providerConfigSchema = z.object({
-  providerId: z.enum(["claude", "codex", "gemini", "copilot", "opencode"]),
-  model: z.string().trim().max(MODEL_ID_MAX_LENGTH).refine(isValidModelId, MODEL_ID_RULE),
-  effort: z.union([z.enum(EFFORT_LEVELS), z.literal("")]).optional(),
-  skipPermissions: z.boolean().optional(),
-  extra: z.record(z.string(), z.unknown()).optional(),
-});
-export type ProviderConfigPayload = z.infer<typeof providerConfigSchema>;
-
-// Kept aligned with src/app/task-brief.ts:TASK_BRIEF_MAX_CHARS so the UI
-// maxlength and the IPC validator agree on the same ceiling.
-export const TASK_BRIEF_MAX_CHARS = 20000;
-
 export const taskWorkspaceCreateSchema = z.object({
   cwd: nonEmptyString,
   jiraMcpEnabled: z.boolean().optional().default(false),
@@ -2847,9 +2793,6 @@ export type TaskCompanionAnswer = z.infer<typeof taskCompanionAnswerSchema>;
 
 export const workspaceReorderSchema = z.array(nonEmptyString);
 export type WorkspaceReorder = z.infer<typeof workspaceReorderSchema>;
-
-export const workspaceIdSchema = z.string().min(1);
-export type WorkspaceId = z.infer<typeof workspaceIdSchema>;
 
 export const azureClosedPrCleanupSchema = z.object({ parentWorkspaceId: nonEmptyString }).strict();
 export type AzureClosedPrCleanup = z.infer<typeof azureClosedPrCleanupSchema>;
