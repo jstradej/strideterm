@@ -21,7 +21,6 @@ import type {
   SessionUserActivity,
   TaskStateKind,
   TaskRound,
-  RaiseAlertArgs,
   InjectionStrategy,
   TaskBinding,
 } from "./agent-task-runner-support.js";
@@ -44,6 +43,18 @@ export {
   buildProgrammaticCopilotJudgeCommand,
   sessionIdFor,
 } from "./agent-task-runner-support.js";
+
+interface RaiseAlertArgs {
+  projectId: string;
+  panelId: string;
+  sessionId: string;
+  title: string;
+  kind: string;
+  tier: number;
+  urgency: string;
+  detail: string;
+  message?: string;
+}
 
 interface RuntimeDeps {
   writeToSession: (sessionId: string, data: string, signal?: AbortSignal) => void;

@@ -368,18 +368,6 @@ export interface CheckResult {
   outputTail?: string;
 }
 
-export interface RaiseAlertArgs {
-  projectId: string;
-  panelId: string;
-  sessionId: string;
-  title: string;
-  kind: string;
-  tier: number;
-  urgency: string;
-  detail: string;
-  message?: string;
-}
-
 export interface InjectionStrategy {
   style: string;
   submitDelayMs: number;
