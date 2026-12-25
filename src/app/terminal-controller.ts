@@ -32,6 +32,12 @@ import { isWebClient } from "../lib/client-kind.js";
 import { canUploadToTerminal, pastedImageName, uploadFilesToTerminal } from "../lib/terminal-attachment-upload.js";
 import type { Transport } from "../transport.js";
 import { isTerminalReply } from "../../electron/shared/terminal-input.js";
+import {
+  defaultBoundaryState,
+  feedControlState,
+  replayPreamble,
+  type ReplayBoundaryState,
+} from "../../electron/shared/terminal-replay-state.js";
 import { PROGRAM_MODES_OFF } from "../../electron/shared/terminal-modes.js";
 import { DEFAULT_TERMINAL_FONT_SIZE, readTerminalFontSize, writeTerminalFontSize } from "../lib/terminal-font-size.js";
 import type { TerminalTextSnapshot, TerminalTextSnapshotOptions } from "./terminal-text-snapshot.js";
@@ -263,6 +269,7 @@ export function createTerminalController({
   // the head of xterm's write queue, not the most recently received one.
   const parsingFrames = new WeakMap<Terminal, LiveFrames>();
   const bufferedFrames = new Map<string, LiveFrames>();
+  const bufferBoundaries = new Map<string, ReplayBoundaryState>();
   // ---------------------------------------------------------------------------
   // Font size: per-transport zoom (Ctrl+wheel, Ctrl+0, pinch, Settings)
   // ---------------------------------------------------------------------------
@@ -551,6 +558,7 @@ export function createTerminalController({
 
   function disposeTerminalView(sessionId: string): void {
     bufferedFrames.delete(sessionId);
+    bufferBoundaries.delete(sessionId);
     pendingReplays.delete(sessionId);
     haveBySession.delete(sessionId);
     if (api.isRemote) {
@@ -1310,6 +1318,14 @@ export function createTerminalController({
       const replay = pendingReplays.get(sessionId);
       if (queued || replay) {
         pendingReplays.delete(sessionId);
+        // Restore modes before the retained bytes, outside the replay/live
+        // offsets so replies still belong to their original PTY frames.
+        const boundary = bufferBoundaries.get(sessionId);
+        if (boundary) {
+          bufferBoundaries.delete(sessionId);
+          const prefix = replayPreamble(boundary);
+          if (prefix) writeOutput(view, prefix);
+        }
         if (replay) writeReplay(view, (queued || "").slice(0, replay.length), replay);
         const live = (queued || "").slice(replay?.length ?? 0);
         const frames = bufferedFrames.get(sessionId);
@@ -1502,7 +1518,14 @@ export function createTerminalController({
     const next = `${buffers.value.get(sessionId) || ""}${chunk}`;
     const trim = bufferMaxChars ? Math.max(0, next.length - bufferMaxChars) : 0;
     const pending = pendingReplays.get(sessionId);
-    if (trim) haveBySession.delete(sessionId);
+    if (trim) {
+      haveBySession.delete(sessionId);
+      // A full-screen app may enable mouse reporting only once at startup.
+      // Losing it leaves the wheel scrolling an empty local history.
+      const boundary = bufferBoundaries.get(sessionId) ?? defaultBoundaryState();
+      feedControlState(boundary, next.slice(0, trim));
+      bufferBoundaries.set(sessionId, boundary);
+    }
     let trimLive = Math.max(0, trim - (pending?.length ?? 0));
     if (pending && trim) pending.length = Math.max(0, pending.length - trim);
     if (chunk) {
@@ -1621,6 +1644,7 @@ export function createTerminalController({
     if (payload) outputSessions.add(sessionId);
     else outputSessions.delete(sessionId);
     bufferedFrames.delete(sessionId);
+    bufferBoundaries.delete(sessionId);
     const replay = { length: payload.length, onParsed };
     if (view?.opened) {
       view.kitty?.reset();
@@ -1668,16 +1692,16 @@ export function createTerminalController({
       // Clear any incomplete upload before another process reuses the pane.
       view.kitty?.reset();
       view.term.write(PROGRAM_MODES_OFF);
+    } else if (buffers.value.has(sessionId)) {
+      appendToSessionBuffer(sessionId, PROGRAM_MODES_OFF);
     }
-    if (intentional) {
-      return;
-    }
+    if (intentional) return;
     outputSessions.add(sessionId);
     const line = `\r\n[process exited with code ${exitCode}]\r\n`;
     if (view?.opened) {
       view.term.writeln(line);
     } else {
-      appendToSessionBuffer(sessionId, PROGRAM_MODES_OFF + line);
+      appendToSessionBuffer(sessionId, line);
     }
   }
 

@@ -11,7 +11,7 @@ test.use({ launchOptions: { args: ["--disable-webgl"] } });
 test.describe("Terminal workspace switching", () => {
   let mock: Awaited<ReturnType<typeof startMockServer>>;
 
-  test.beforeAll(async () => {
+  test.beforeEach(async () => {
     mock = await startMockServer({
       fixture: "multi-workspace",
       terminalOutput: {
@@ -21,7 +21,8 @@ test.describe("Terminal workspace switching", () => {
     });
   });
 
-  test.afterAll(async () => {
+  test.afterEach(async ({ page }) => {
+    await page.close();
     await mock?.close();
   });
 
@@ -41,6 +42,68 @@ test.describe("Terminal workspace switching", () => {
       await expect(frontendRows).toContainText("frontend-shell-ready");
     }
 
+    assertNoErrors(page);
+  });
+
+  test("a background agent still receives the wheel after its queue fills", async ({ page }) => {
+    const sessionId = "ws-backend:panel-shell-2";
+    await openApp(page, mock);
+    await expect(page.locator(".terminal-host .xterm-rows")).toContainText("frontend-shell-ready");
+    // Codex sets these modes just once. Later frames redraw in place and the
+    // transcript lives in the process, so scrolling xterm cannot reveal it.
+    mock.sendTerminalData(sessionId, "\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h");
+    mock.sendTerminalData(sessionId, "\x1b[Hworking".repeat(21_000));
+    mock.sendTerminalData(sessionId, "\x1b[2J\x1b[Htranscript-ready");
+    mock.sendTerminalData("ws-frontend:panel-shell", " delivered");
+    await expect(page.locator(".terminal-host .xterm-rows")).toContainText("delivered");
+    await page.getByText("Backend API").click();
+    const host = page.locator(`.terminal-host[data-session-id="${sessionId}"]`);
+    await expect(host.locator(".xterm-rows")).toContainText("transcript-ready");
+    await host.hover();
+    await page.mouse.wheel(0, -120);
+    await expect
+      .poll(() =>
+        mock.terminalInputs.some((input) => input.sessionId === sessionId && /\x1b\[<64;\d+;\d+M/.test(input.data)),
+      )
+      .toBe(true);
+    await expect(page.getByRole("button", { name: "Jump to bottom" })).toHaveCount(0);
+    assertNoErrors(page);
+  });
+
+  test("the app scroll control sends wheel ticks in both directions and stops on release", async ({ page }) => {
+    const sessionId = "ws-frontend:panel-shell";
+    await openApp(page, mock);
+    const host = page.locator(`.terminal-host[data-session-id="${sessionId}"]`);
+    const slider = page.getByRole("slider", { name: "Scroll full-screen app" });
+    await expect(host.locator(".xterm-rows")).toContainText("frontend-shell-ready");
+    await expect(slider).toHaveCount(0);
+    mock.sendTerminalData(sessionId, "\x1b[?1049h\x1b[Happ-ready");
+    await expect(host.locator(".xterm-rows")).toContainText("app-ready");
+    await expect(slider).toHaveCount(0);
+    mock.sendTerminalData(sessionId, "\x1b[?1003h\x1b[?1006h");
+    await expect(slider).toBeVisible();
+    const box = (await slider.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const ticks = (button: number) =>
+      mock.terminalInputs.filter(
+        (input) => input.sessionId === sessionId && input.data.startsWith("\x1b[<" + button + ";"),
+      ).length;
+    mock.terminalInputs.length = 0;
+    await host.click();
+    await expect(host.locator("textarea")).toBeFocused();
+    await page.mouse.move(x, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, box.y + 10);
+    await expect.poll(() => ticks(64)).toBeGreaterThan(5);
+    await page.mouse.move(x, box.y + box.height - 10);
+    await expect.poll(() => ticks(65)).toBeGreaterThan(5);
+    await page.mouse.up();
+    await expect(slider).toHaveValue("0");
+    await expect(host.locator("textarea")).toBeFocused();
+    mock.sendTerminalData(sessionId, "\x1b[?1003l");
+    await expect(slider).toHaveCount(0);
+    mock.sendTerminalData(sessionId, "\x1b[?1049l");
+    await expect(host.locator(".xterm-rows")).toContainText("frontend-shell-ready");
     assertNoErrors(page);
   });
 });

@@ -1,4 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
+import { sendWheelTicks } from "./terminal-wheel.js";
 import type { TerminalControllerApi } from "./terminal-controller.js";
 
 export interface TerminalTouchCtx {
@@ -359,22 +360,11 @@ export function attachTerminalTouch(ctx: TerminalTouchCtx) {
             // encodes it in the protocol the app asked for, at the finger.
             const mouseMode = term.modes?.mouseTrackingMode;
             const wheelTarget = mouseMode && mouseMode !== "none" ? term.element : undefined;
-            const seq = dir > 0 ? "\x1b[B" : "\x1b[A";
-            for (let i = 0; i < lines; i++) {
-              if (wheelTarget) {
-                wheelTarget.dispatchEvent(
-                  new WheelEvent("wheel", {
-                    deltaY: dir,
-                    deltaMode: WheelEvent.DOM_DELTA_LINE,
-                    clientX: e.touches[0].clientX,
-                    clientY: currentY,
-                    bubbles: true,
-                    cancelable: true,
-                  }),
-                );
-              } else {
-                api.writeTerminal(sessionId, seq);
-              }
+            if (wheelTarget) {
+              sendWheelTicks(wheelTarget, dir * lines, e.touches[0].clientX, currentY);
+            } else {
+              const seq = dir > 0 ? "\x1b[B" : "\x1b[A";
+              for (let i = 0; i < lines; i++) api.writeTerminal(sessionId, seq);
             }
           } else {
             const oldViewportY = term.buffer.active.viewportY;

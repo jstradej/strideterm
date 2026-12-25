@@ -4,6 +4,7 @@
     class="workspace-pane__body workspace-pane__body--terminal"
     @click.capture="notifications.reviewResult(sessionId)"
   >
+    <TerminalAppScroll v-if="canScrollApp" :key="sessionId" @scroll-app="scrollApp" />
     <TerminalSearchOverlay :session-id="sessionId" />
     <div v-if="showStarting" class="term-starting" data-role="terminal-starting" role="status">
       <span class="tab__spinner" aria-hidden="true" />
@@ -42,12 +43,13 @@ import { useIsNarrow } from "../../composables/useIsNarrow.js";
 import { useTerminalPathDrop } from "../../composables/useTerminalPathDrop.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { useTerminalStore } from "../../stores/terminal.js";
+import TerminalAppScroll from "./TerminalAppScroll.vue";
 import TerminalSearchOverlay from "./TerminalSearchOverlay.vue";
 
 const props = defineProps<{ sessionId: string; startingAllowed?: boolean; textSelectionInMenu?: boolean }>();
 
 const paneBodyRef = ref<HTMLDivElement | null>(null);
-const { canJumpToBottom, jumpToBottom } = useTerminal(() => props.sessionId, paneBodyRef);
+const { canJumpToBottom, jumpToBottom, canScrollApp, scrollApp } = useTerminal(() => props.sessionId, paneBodyRef);
 useTerminalPathDrop(() => props.sessionId, paneBodyRef);
 
 const { hasCoarsePointer } = useIsNarrow();

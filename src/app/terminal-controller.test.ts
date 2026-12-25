@@ -718,6 +718,36 @@ describe("visual profile switch — handleTerminalData and pruneTerminalViews", 
     expect(buffers.value.get(sessionId)).toBeUndefined();
   });
 
+  test.each(["attach", "restart", "replay", "dispose"])(
+    "a trimmed background terminal restores mouse tracking only for its own stream (%s)",
+    async (action) => {
+      const sessionId = "ws-a:agent";
+      const { controller, views } = buildAttachController({ isRemote: false }, { session: { replayMaxChars: 10 } });
+      // The first cut is inside DECSET 1049, the last inside DECSET 1006.
+      controller.handleTerminalData({ sessionId, data: "\x1b[?1049h\x1b[?10" });
+      controller.handleTerminalData({ sessionId, data: "03h\x1b[?1006h" });
+      controller.handleTerminalData({ sessionId, data: "working" });
+      if (action === "restart") controller.handleTerminalExit({ sessionId, exitCode: 0, intentional: true });
+      if (action === "replay") controller.handleTerminalReplay({ sessionId, data: "fresh" });
+      if (action === "dispose") controller.disposeTerminalView(sessionId);
+      controller.handleTerminalData({ sessionId, data: "!" });
+      controller.attachTerminalPane(sessionId, document.createElement("div"));
+      const writes = views.value.get(sessionId).term.write.mock.calls as [string][];
+      const { Terminal } = await import("@xterm/headless");
+      const term = new Terminal({ allowProposedApi: true });
+      try {
+        await new Promise<void>((resolve) => term.write(writes.map(([data]) => data).join(""), resolve));
+        expect(term.buffer.active.type).toBe(action === "attach" ? "alternate" : "normal");
+        expect(term.modes.mouseTrackingMode).toBe(action === "attach" ? "any" : "none");
+        expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe(
+          action === "attach" ? "working!" : action === "replay" ? "fresh!" : "!",
+        );
+      } finally {
+        term.dispose();
+      }
+    },
+  );
+
   test("buffer below the cap is byte-for-byte unchanged", () => {
     const { controller, buffers } = buildAttachController({}, { session: { replayMaxChars: 1000 } });
     const sessionId = "ws-a:sh";

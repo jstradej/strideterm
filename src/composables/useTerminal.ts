@@ -1,5 +1,6 @@
 import type { IDisposable, Terminal } from "@xterm/xterm";
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
+import { sendWheelTicks, tracksWheel } from "../app/terminal-wheel.js";
 import { useTerminalStore } from "../stores/terminal.js";
 
 /**
@@ -19,6 +20,19 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
   let attachedTerm: Terminal | undefined;
   const subscriptions: IDisposable[] = [];
   const canJumpToBottom = ref(false);
+  const canScrollApp = ref(false);
+
+  function updateAppScroll(): void {
+    canScrollApp.value = !!attachedTerm && attachedTerm.buffer.active.type === "alternate" && tracksWheel(attachedTerm);
+  }
+
+  function scrollApp(ticks: number): void {
+    const term = attachedTerm;
+    // The program may have exited between a drag event and the next tick.
+    if (!term?.element?.isConnected || term.buffer.active.type !== "alternate" || !tracksWheel(term)) return;
+    const rect = term.element.getBoundingClientRect();
+    sendWheelTicks(term.element, ticks, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }
 
   function updateJumpState(): void {
     const active = attachedTerm?.buffer.active;
@@ -38,7 +52,10 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
       attachedId = id;
       if (attachedTerm) {
         updateJumpState();
+        updateAppScroll();
         subscriptions.push(
+          // Mouse tracking can switch independently of the active buffer.
+          attachedTerm.onWriteParsed(updateAppScroll),
           attachedTerm.onScroll(updateJumpState),
           attachedTerm.onResize(updateJumpState),
           attachedTerm.buffer.onBufferChange(updateJumpState),
@@ -53,6 +70,7 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
     subscriptions.length = 0;
     attachedTerm = undefined;
     canJumpToBottom.value = false;
+    canScrollApp.value = false;
     if (attachedId) {
       termStore.detachTerminalPane(attachedId, paneBodyRef.value);
       attachedId = null;
@@ -79,5 +97,5 @@ export function useTerminal(sessionId: string | (() => string), paneBodyRef: Ref
     attachedTerm?.scrollToBottom();
   }
 
-  return { canJumpToBottom, jumpToBottom };
+  return { canJumpToBottom, jumpToBottom, canScrollApp, scrollApp };
 }

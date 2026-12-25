@@ -18,6 +18,7 @@ import { mount, type VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { setActivePinia, createPinia } from "pinia";
 import type { TerminalView } from "../../app/terminal-controller.js";
+import TerminalAppScroll from "./TerminalAppScroll.vue";
 import TerminalPane from "./TerminalPane.vue";
 import { useTerminalStore } from "../../stores/terminal.js";
 
@@ -146,6 +147,7 @@ describe("TerminalPane jump to bottom", () => {
     const active = { type: "normal", baseY: 10, viewportY };
     const scroll = terminalEvent();
     const resize = terminalEvent();
+    const parsed = terminalEvent();
     const bufferChange = terminalEvent();
     const scrollToBottom = vi.fn(() => {
       active.viewportY = active.baseY;
@@ -154,10 +156,11 @@ describe("TerminalPane jump to bottom", () => {
     const term = {
       buffer: { active, onBufferChange: bufferChange.subscribe },
       onScroll: scroll.subscribe,
+      onWriteParsed: parsed.subscribe,
       onResize: resize.subscribe,
       scrollToBottom,
     };
-    return { view: { term } as unknown as TerminalView, active, scroll, resize, bufferChange, scrollToBottom };
+    return { view: { term } as unknown as TerminalView, active, scroll, resize, parsed, bufferChange, scrollToBottom };
   }
 
   it("tracks scrollback, buffer switches and resizes, jumping only on request", async () => {
@@ -201,9 +204,36 @@ describe("TerminalPane jump to bottom", () => {
     expect(wrapper.find(selector).exists()).toBe(false);
     wrapper.unmount();
     for (const t of [first, second]) {
-      for (const event of [t.scroll, t.resize, t.bufferChange]) {
+      for (const event of [t.scroll, t.resize, t.parsed, t.bufferChange]) {
         expect(event.listeners.size).toBe(0);
       }
     }
   });
+});
+
+describe("TerminalAppScroll", () => {
+  it.each(["change", "pointercancel", "lostpointercapture", "blur", "unmount"])(
+    "stops sending wheel ticks on %s",
+    async (event) => {
+      vi.useFakeTimers();
+      const scroll = vi.fn();
+      const wrapper = mount(TerminalAppScroll, { props: { onScrollApp: scroll } });
+      try {
+        const slider = wrapper.get("input");
+        (slider.element as HTMLInputElement).value = "100";
+        await slider.trigger("input");
+        vi.advanceTimersByTime(100);
+        expect(scroll).toHaveBeenCalledTimes(3);
+        expect(scroll).toHaveBeenLastCalledWith(-5);
+        if (event === "unmount") wrapper.unmount();
+        else if (event === "blur") window.dispatchEvent(new Event("blur"));
+        else await slider.trigger(event);
+        vi.advanceTimersByTime(500);
+        expect(scroll).toHaveBeenCalledTimes(3);
+      } finally {
+        if (event !== "unmount") wrapper.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
 });
