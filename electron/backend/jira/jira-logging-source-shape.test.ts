@@ -31,7 +31,7 @@ describe("what the Jira modules put in the log", () => {
   });
 
   it("the handlers log through the jira logger, not the runtime's", () => {
-    const handlers = readSourceFamily(path.join(here, "runtime-jira-handlers.ts"), "runtime-jira-", 1);
+    const handlers = readSourceFamily(path.join(here, "runtime-jira-handlers.ts"), "runtime-jira-", 2);
     expect(handlers).toContain('getLogger("jira")');
     expect(handlers).not.toMatch(/ctx\.log\b/);
   });
