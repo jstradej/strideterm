@@ -195,7 +195,7 @@ describe("GET /api/approvals/audit-log", () => {
     // there, and `autoApprovePermissions` itself is already blocked from
     // /api/settings/update for that reason. A source check rather than a
     // request, so a route added later fails here even before it is reachable.
-    const src = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+    const src = readSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
     expect(src).not.toContain("approvals/audit-log/delete");
     expect(src).not.toContain("deleteApprovalAuditEntries");
 
@@ -210,7 +210,7 @@ describe("GET /api/approvals/audit-log", () => {
     // DESKTOP, and a password crossing a remote HTTP hop is a password in one more place than it
     // needs to be. A source check rather than a request, so a route added later fails here even
     // before it is reachable — the same discipline as the trail-delete assertion above.
-    const src = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+    const src = readSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
     for (const forbidden of [
       "account:sign-in:start",
       "account:sign-in:confirm",

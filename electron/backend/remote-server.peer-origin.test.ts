@@ -1061,7 +1061,7 @@ describe("peer origin: the global note of a paired desktop", () => {
   });
 
   test("the routes exist only at the peer front door, not in the remote server's route tables", () => {
-    const remoteServer = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+    const remoteServer = readSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
     expect(remoteServer).not.toContain("/api/peer/global-note");
     const shared = readFileSync(path.join(__dirname, "..", "shared", "peers.ts"), "utf8");
     expect(shared).toContain('PEER_GLOBAL_NOTE_ROUTE = "/api/peer/global-note"');
@@ -1279,7 +1279,7 @@ describe("peer origin: attachments of a paired desktop", () => {
   });
 
   test("the routes exist only at the peer front door, not in the remote server's route tables", () => {
-    const remoteServer = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+    const remoteServer = readSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
     expect(remoteServer).not.toContain("/api/peer/attachments");
     const frontDoor = readFileSync(path.join(__dirname, "peer-origin.ts"), "utf8");
     expect(frontDoor).toContain('"/api/peer/attachments": "GET"');

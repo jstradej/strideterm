@@ -453,7 +453,7 @@ describe("workspace delete endpoint validation", () => {
 // how the surrounding code around it is refactored later.
 describe("remote-server.ts source shape — no route may have BOTH a slotAwareRoute entry and a shadowed inline handleApiRequest copy", () => {
   test("none of the slot-aware route keys appear as an inline POST dispatch inside handleApiRequest", async () => {
-    const family = listSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+    const family = listSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
     // Each anchor is sliced inside the file that declares it, up to the end anchor or the end of that file.
     const sliceFrom = (anchor: string, endAnchor: string): string => {
       const src = family.find((source) => source.text.includes(anchor))?.text ?? "";

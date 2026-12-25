@@ -592,7 +592,7 @@ describe("runtime integration", () => {
     });
 
     test("no remote route reaches the device side", () => {
-      const server = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+      const server = readSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
       for (const name of [
         "listPeerHosts",
         "refreshPeerHost",

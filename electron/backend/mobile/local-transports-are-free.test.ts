@@ -29,7 +29,7 @@ const HOSTED_IMPORT_PATTERNS = [/\/account\//, /^\.\/account\//, /mobile-firebas
 
 /** Modules that are split into prefixed parts: the whole family is held to the same rule. */
 const FAMILIES: Record<string, [prefix: string, minFiles: number]> = {
-  "remote-server.ts": ["remote-", 4],
+  "remote-server.ts": ["remote-", 16],
   "session-manager.ts": ["session-", 5],
 };
 

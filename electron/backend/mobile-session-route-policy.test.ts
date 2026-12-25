@@ -793,7 +793,7 @@ describe("mobile session route policy", () => {
 });
 
 function readRemoteServerSource(): string {
-  return readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+  return readSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
 }
 
 const sorted = (values: Iterable<string>) => [...values].sort();

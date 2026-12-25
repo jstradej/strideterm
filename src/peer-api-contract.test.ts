@@ -20,7 +20,7 @@ function currentContract(): Contract {
   const transport = createRemoteTransport();
   const methods = Object.keys(transport).sort();
   (window as unknown as { __stridetermRemote?: { suspend?: () => void } }).__stridetermRemote?.suspend?.();
-  const server = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
+  const server = readSourceFamily("electron/backend/remote-server.ts", "remote-", 16);
   const routes = [...new Set([...server.matchAll(/"(\/api\/[^"]*)"/g)].map((match) => match[1]!))].sort();
   return { apiVersion: PEER_API_VERSION, methods, routes };
 }
