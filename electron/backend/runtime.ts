@@ -54,11 +54,6 @@ import * as fm from "./file-manager.js";
 import { SessionManager, shellInForeground } from "./session-manager.js";
 import { createSessionId, parseSessionId, strideDataDir, JIRA_POLLING_STATE_FILE_MIGRATION } from "./default-state.js";
 import { agentViewerId, parseRemoteViewerId } from "./viewer-id.js";
-import {
-  MOBILE_SESSION_STARTED_CHANNEL,
-  type MobileConnectedDevice,
-  type MobileSessionStarted,
-} from "../shared/mobile-session-events.js";
 import { computeMinPollSeconds } from "./shared/runtime-provider-guards.js";
 import { ClientRequestError } from "./shared/client-request-error.js";
 import { OPERATION_KIND_AGENT_HANDOFF, HANDOFF_DIR } from "../shared/agent-handoff.js";
@@ -92,19 +87,10 @@ import { createApprovalAuditLogStore } from "./approval-audit-log-store.js";
 import { MobileManager, type PairingRejectionReason } from "./mobile/mobile-manager.js";
 import { createMobilePairing } from "./mobile/mobile-pairing.js";
 import {
-  createMobileDeviceStore,
   deviceAllowsProfile as mobileDeviceAllowsProfile,
   deviceHasCapability as mobileDeviceHasCapability,
   isDeviceUsable as isMobileDeviceUsable,
 } from "./mobile/mobile-device-store.js";
-import { createMobileIdempotencyStore } from "./mobile/mobile-idempotency-store.js";
-import { createMobileAuditLogStore } from "./mobile/mobile-audit-log-store.js";
-import { createMobileCommandDispatcher, type MobileCommandRuntime } from "./mobile/mobile-command-dispatch.js";
-import { createMobileNotificationOriginStore } from "./mobile/mobile-notification-origin-store.js";
-import { createMobileWebSessionTicketStore } from "./mobile/mobile-web-session-ticket-store.js";
-import { createRemoteBrowserTicketStore } from "./remote-browser-ticket-store.js";
-import { createRelayE2eOfferStore } from "./mobile/mobile-relay-e2e-offer-store.js";
-import { createRelayE2eSessionStore } from "./mobile/mobile-relay-e2e-session-store.js";
 import { createFirebaseMobileTransport } from "./mobile/mobile-firebase-transport-rest.js";
 import { createMobileFirebaseRestClient } from "./mobile/mobile-firebase-rest.js";
 import { createInstallationTokenRefreshListener } from "./account/installation-token-refresh.js";
@@ -138,7 +124,7 @@ import type { BootstrapEnvironment } from "./mobile/control-plane-bootstrap.js";
 import { bindDataDirToEnvironment } from "./mobile/data-dir-environment.js";
 import { FUNCTIONS_REGION } from "./mobile/mobile-rtdb-paths.js";
 import type { MobileFirebaseTransport } from "./mobile/mobile-firebase-transport.js";
-import { createMobileRelayManager, type MobileRelayStatus } from "./mobile/mobile-relay-manager.js";
+import { createMobileRelayManager } from "./mobile/mobile-relay-manager.js";
 import { createMobileRegistrationOnboarding } from "./mobile/registration-onboarding.js";
 import { createMobileSystemChannel } from "./mobile/mobile-system-channel.js";
 import type { RelayReason } from "./mobile/mobile-relay-protocol.js";
@@ -163,7 +149,7 @@ import { migrateLegacyOpencodeHooks } from "./opencode-hook-config.js";
 import { AgentTaskRunner } from "./agent-task-runner.js";
 import { getProvider } from "./providers/provider-registry.js";
 import { swapTaskAgent } from "./task-agent-swap.js";
-import { recordInteraction as adaptiveRecordInteraction, forget as adaptiveForget } from "./notifications/adaptive.js";
+import { forget as adaptiveForget } from "./notifications/adaptive.js";
 import { recordAlert as metricsRecordAlert } from "./notifications/metrics.js";
 import { createProviderHandlers } from "./runtime-provider-handlers.js";
 import { JiraManager, type JiraConnection } from "./jira/jira-manager.js";
@@ -228,7 +214,7 @@ import {
 import { APP_CONFIG } from "../../config/app-config.js";
 // @ts-ignore — version-checker.js will be migrated in a later phase
 import { createUpdateCheckerForDistribution } from "./version-checker.js";
-import { initLogger, getLogger, reconfigureLogger, createAuditLogger } from "./logger.js";
+import { initLogger, getLogger, reconfigureLogger } from "./logger.js";
 import type { Logger } from "./logger.js";
 import { createRuntimeAttentionManager } from "./runtime-attention.js";
 import type { AppState, WorkspaceState } from "../shared/types/state.js";
@@ -277,6 +263,7 @@ import { createRuntimeSettings } from "./runtime-settings.js";
 import { createRuntimeProfiles } from "./runtime-profiles.js";
 import { adoptRemoteAccessToken, createRuntimeRemoteAccess } from "./runtime-remote-access.js";
 import { createRuntimePeerWindows } from "./runtime-peer-windows.js";
+import { createRuntimeMobileIdentity, type LiveMobileSession } from "./runtime-mobile-identity.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -1567,178 +1554,34 @@ export async function createRuntime({
   }
   const mobileOwnPublicKeyBase64 = exportRawPublicKey(mobileOwnKeyPair.publicKey).toString("base64");
 
-  const mobileIdempotencyDbPath = path.join(reviewBridgeRoot, "mobile-idempotency.db");
-  const mobileIdempotencyStore = createMobileIdempotencyStore(mobileIdempotencyDbPath);
-  const mobileAuditLogDbPath = path.join(reviewBridgeRoot, "mobile-audit-log.db");
-  // Every row is mirrored to <logs dir>/mobile-audit.log so a monitoring agent can tail it.
-  const mobileAuditFileLogger = createAuditLogger("mobile-audit");
-  const mobileAuditLogStore = createMobileAuditLogStore(mobileAuditLogDbPath, { fileLogger: mobileAuditFileLogger });
-
-  const mobileDeviceStore = createMobileDeviceStore({
-    getDevices: () => getState().settings.integrations.mobile.devices,
-    mutateDevices: async (fn) => {
-      await store.mutate("mobile:devices", (draft: AppState) => {
-        draft.settings.integrations.mobile.devices = fn(draft.settings.integrations.mobile.devices);
-      });
-      return getState().settings.integrations.mobile.devices;
-    },
-  });
-
-  // Runtime business methods MobileCommandDispatcher calls — the exact same
-  // methods Telegram/IPC/remote-server already call (runtime-task-handlers.ts,
-  // createCloudflareTunnel/getPayload below). Resolved lazily via _rt (not yet
-  // assigned to the final runtime object at this point in createRuntime) —
-  // same forward-reference pattern createTelegramDispatch's getRt() uses.
-  const mobileRuntimeAdapter: MobileCommandRuntime = {
-    pauseTask: (workspaceId) => shared._rt.pauseTask(workspaceId),
-    resumeTask: (workspaceId) => shared._rt.resumeTask(workspaceId),
-    stopTask: (workspaceId) => shared._rt.stopTask(workspaceId),
-    resetTask: (workspaceId) => shared._rt.resetTask(workspaceId),
-    updateTaskDescription: (workspaceId, description) => shared._rt.updateTaskDescription(workspaceId, description),
-    resendTaskInstruction: (workspaceId, role) => shared._rt.resendTaskInstruction(workspaceId, role),
-    createCloudflareTunnel: () => shared._rt.createCloudflareTunnel(),
-    getPayload: () => shared._rt.getPayload(),
-    clearAlertForSession(sessionId, { expectedAlertId }) {
-      if (!expectedAlertId || !clearAlertSession(sessionId, expectedAlertId)) return false;
-      adaptiveRecordInteraction(sessionId);
-      broadcastState();
-      return true;
-    },
-  };
-
-  // Single shared instance (plan §9.2/§10.6): the dispatcher issues tickets
-  // from it below; remote-server.ts consumes/revokes from the SAME instance
-  // via runtime.consumeMobileWebSessionTicket / MobileManager's revoke hook —
-  // never a separate store, or an issued ticket would never be found.
-  const mobileWebSessionTicketStore = createMobileWebSessionTicketStore();
-  const remoteBrowserTicketStore = createRemoteBrowserTicketStore();
-
-  // Relay end-to-end encryption (plan 2026-09-23, decision 1): the offer store is written by
-  // remote.endpoint.request and read by remote.webSession.issue below, the session-key store is
-  // written there and read by the relay connector (mobile-relay-connector.ts) as it wraps/unwraps
-  // e2e.* frames, keyed by mobileDeviceId — passed to it below via createMobileRelayManager's
-  // e2eSessionStore option. Both are single shared instances for the same reason the ticket store is
-  // one.
-  const mobileRelayE2eOfferStore = createRelayE2eOfferStore();
-  const mobileRelayE2eSessionStore = createRelayE2eSessionStore();
-
-  // Single shared instance for the same reason the ticket store is one: MobileManager records an
-  // event's origin as it sends it and the dispatcher reads that record when the acknowledgement
-  // comes back, so two instances would mean every ack finding nothing to clear.
-  const mobileNotificationOrigins = createMobileNotificationOriginStore();
-
-  const RELAY_OFF: MobileRelayStatus = {
-    enabled: false,
-    state: "off",
-    relayOrigin: "",
-    internalPort: 0,
-    lastError: "",
-  };
-
-  // --- Which phones hold a live session right now ---
-  //
-  // remote-server.ts pushes the live mobile sessions every time that set changes. There can be two
-  // servers (direct and relay-origin), each reporting only its own sessions, so they are kept per
-  // source and merged here. The merged list is what the desktop shows as "a phone is connected".
-  type LiveMobileSession = {
-    deviceId: string;
-    profileId: string;
-    startedAt: number;
-    remoteUiConnected: boolean;
-    lastForegroundAt: number | null;
-  };
-  const liveMobileSessionsBySource = new Map<string, LiveMobileSession[]>();
-
-  function mobileDeviceDisplayName(deviceId: string): string {
-    const label = mobileDeviceStore.getDevice(deviceId)?.label?.trim();
-    return label || `Phone ${deviceId.slice(0, 8)}`;
-  }
-
-  function mergeLiveMobileSessions(): MobileConnectedDevice[] {
-    // One entry per device, however many sessions it holds; the oldest session is when it "connected".
-    const byDevice = new Map<string, LiveMobileSession>();
-    for (const sessions of liveMobileSessionsBySource.values()) {
-      for (const session of sessions) {
-        const known = byDevice.get(session.deviceId);
-        if (!known) {
-          byDevice.set(session.deviceId, session);
-          continue;
-        }
-        byDevice.set(session.deviceId, {
-          ...(session.startedAt < known.startedAt ? session : known),
-          startedAt: Math.min(known.startedAt, session.startedAt),
-          remoteUiConnected: known.remoteUiConnected || session.remoteUiConnected,
-          lastForegroundAt:
-            known.lastForegroundAt === null
-              ? session.lastForegroundAt
-              : session.lastForegroundAt === null
-                ? known.lastForegroundAt
-                : Math.max(known.lastForegroundAt, session.lastForegroundAt),
-        });
-      }
-    }
-    return [...byDevice.values()]
-      .sort((a, b) => a.startedAt - b.startedAt)
-      .map((session) => ({
-        deviceId: session.deviceId,
-        name: mobileDeviceDisplayName(session.deviceId),
-        profileId: session.profileId,
-        startedAt: session.startedAt,
-        remoteUiConnected: session.remoteUiConnected,
-        lastForegroundAt: session.lastForegroundAt,
-      }));
-  }
-
-  function setLiveMobileSessions(source: string, sessions: ReadonlyArray<LiveMobileSession>): void {
-    liveMobileSessionsBySource.set(
-      source,
-      sessions.map(({ deviceId, profileId, startedAt, remoteUiConnected, lastForegroundAt }) => ({
-        deviceId,
-        profileId,
-        startedAt,
-        remoteUiConnected,
-        lastForegroundAt,
-      })),
-    );
-    const previousIds = new Set(shared.mobileConnectedDevices.map((device) => device.deviceId));
-    shared.mobileConnectedDevices = mergeLiveMobileSessions();
-    shared.events.emit("mobile:status", { connectedDevices: shared.mobileConnectedDevices });
-    // The edge, not the level: a device already connected (a second session, a reconnect through the
-    // other server) is not a new phone appearing.
-    for (const device of shared.mobileConnectedDevices) {
-      if (previousIds.has(device.deviceId)) continue;
-      const profileName = getState().profiles?.find((profile) => profile.id === device.profileId)?.name;
-      const started: MobileSessionStarted = { ...device, profileName: profileName || device.profileId };
-      shared.events.emit(MOBILE_SESSION_STARTED_CHANNEL, started);
-    }
-  }
-
-  const mobileCommandDispatcher = createMobileCommandDispatcher({
+  const mobileIdentity = createRuntimeMobileIdentity({
+    reviewBridgeRoot,
     getState,
-    getUiPackageDescriptor: dependencies.getUiPackageDescriptor,
-    runtime: mobileRuntimeAdapter,
-    idempotencyStore: mobileIdempotencyStore,
-    auditLogStore: mobileAuditLogStore,
-    ticketIssuer: mobileWebSessionTicketStore,
-    notificationOrigins: mobileNotificationOrigins,
-    relay: {
-      status: () => shared.mobileRelayManager?.status() ?? RELAY_OFF,
-      // ADR 0041: what the control plane last said about relay session idleness, read at mint time.
-      mobileSessionIdleTtlMs: () => shared.mobileRelayManager?.mobileSessionIdleTtlMs() ?? null,
-    },
-    ownPrivateKey: mobileOwnKeyPair.privateKey,
-    e2eOfferStore: mobileRelayE2eOfferStore,
-    e2eSessionStore: mobileRelayE2eSessionStore,
-    // Read at mint time, not at dispatch time: a ticket outlives the authorisation that produced it
-    // by a minute, so the record is re-read immediately before it is issued (production hardening §5
-    // "Ticket" 5).
-    currentDevice: (deviceId: string) => mobileDeviceStore.getDevice(deviceId),
-    // The relay end-to-end latch (`MobileDeviceRecord.relayE2eSeenAt`), written once a device has
-    // completed an encrypted relay session.
-    markRelayE2eSeen: (deviceId: string) => mobileDeviceStore.markRelayE2eSeen(deviceId),
-    setNotificationFeatures: (deviceId, features) => mobileDeviceStore.updateNotificationFeatures(deviceId, features),
+    store,
+    shared,
+    broadcastState,
+    dependencies,
+    mobileOwnKeyPair,
     desktopProfileFocusOrder,
+    late: {
+      get clearAlertSession() {
+        return clearAlertSession;
+      },
+    },
   });
+  const {
+    remoteBrowserTicketStore,
+    mobileDeviceStore,
+    mobileRelayE2eSessionStore,
+    mobileAuditLogStore,
+    mobileCommandDispatcher,
+    mobileWebSessionTicketStore,
+    mobileNotificationOrigins,
+    setLiveMobileSessions,
+    RELAY_OFF,
+    mobileAuditFileLogger,
+    mobileIdempotencyStore,
+  } = mobileIdentity;
 
   // The real, Firebase-backed transport (mobile-firebase-transport-rest.ts). Its configuration
   // comes from the environment — no project id, API key or database URL is compiled in — and an
