@@ -108,7 +108,6 @@ import { createAzureReviewStore } from "./azure-review-store.js";
 import { createReviewBridgeStore } from "./review-bridge-store.js";
 import { createAzureAuditLogStore } from "./azure-audit-log-store.js";
 import { createGitAuditLogStore } from "./git-audit-log-store.js";
-import { detectReviewAgentPanel } from "./review-bridge-agent-launch.js";
 import { materializeReviewProjectSkills, removeReviewProjectSkills } from "./review-project-skills.js";
 import { AzureDevOpsManager } from "./azure-devops-manager.js";
 import { GitHubManager } from "./github-manager.js";
@@ -288,8 +287,6 @@ import {
   pipelineFixBranchName,
   writePipelineRunFiles,
 } from "./pipeline-agent-files.js";
-import { createReviewGitBroker } from "./review-git/broker.js";
-import { createReviewGitService, isReviewGitGrantLive } from "./review-git/service.js";
 import { createReviewPrActionService, recoverReviewPrActionResult } from "./review-git/pr-actions.js";
 import {
   clone,
@@ -312,12 +309,7 @@ import type { AppState, TabTemplate, WorkspaceState } from "../shared/types/stat
 import { createConversationHistory } from "./agent-conversations.js";
 import { carryOverSourceBaseline } from "../shared/review-source-identity.js";
 import { reviewAgentPreparationStopSchema } from "./ipc-schemas.js";
-import type {
-  ReviewGitStart,
-  StartReviewAgentPreparation,
-  ReviewPrActionConfirm,
-  PrepareReviewPrAction,
-} from "./ipc-schemas.js";
+import type { StartReviewAgentPreparation } from "./ipc-schemas.js";
 import { formatWorkspaceDisplayName } from "../shared/workspace-display.js";
 import { findCompanionPrimaryHost } from "../shared/companion-primary.js";
 import { agentResumeCommand, isAgentSessionId } from "../shared/agent-conversations.js";
@@ -354,6 +346,7 @@ import { createRuntimeWorktrees } from "./runtime-worktrees.js";
 import { createRuntimeWorkspaceRemoval } from "./runtime-workspace-removal.js";
 import { createRuntimePrCleanup } from "./runtime-pr-cleanup.js";
 import { createRuntimeTaskAgents } from "./runtime-task-agents.js";
+import { createRuntimeReviewGit } from "./runtime-review-git.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -2869,10 +2862,7 @@ export async function createRuntime({
     scheduleGiteaPolling,
   } = providerLifecycle;
 
-  // Review Git: one state-based flow for the UI and the agents' MCP tools.
-  // Operations answer at once and report by event / payload; the broker is the
-  // loopback door the review MCP server uses, scoped by per-tab capability.
-  const reviewGitService = createReviewGitService({
+  const reviewGit = createRuntimeReviewGit({
     gitea,
     refreshGitea,
     getState,
@@ -2880,34 +2870,23 @@ export async function createRuntime({
     github,
     gitlab,
     reviewBridgeStore,
-    refreshGit: (workspaceId) => refreshGit(workspaceId ?? null),
+    refreshGit,
     refreshAzure,
     refreshGitHub,
     refreshGitLab,
     broadcastState,
-    emit: (channel, payload) => shared.events.emit(channel, payload),
-    auditStores: {
-      azure: auditLogStore,
-      github: githubAuditLogStore,
-      gitlab: gitlabAuditLogStore,
-      gitea: giteaAuditLogStore,
-      system: gitAuditLogStore,
-    },
-    log,
+    shared,
+    auditLogStore,
+    githubAuditLogStore,
+    gitlabAuditLogStore,
+    giteaAuditLogStore,
+    gitAuditLogStore,
+    dependencies,
+    assertWorkspaceInViewerProfile,
+    getWindowProfileId,
   });
-  shared.reviewGitBroker = (dependencies.createReviewGitBroker || createReviewGitBroker)({
-    service: reviewGitService,
-    prActions: () => shared.reviewPrActionService,
-    isGrantLive: (grant) =>
-      isReviewGitGrantLive({
-        state: getState(),
-        grant,
-        session: shared.sessionsForSshMcp?.sessions.get(grant.sessionId),
-        agentFor: detectReviewAgentPanel,
-        identityKeyFor: (workspace) => reviewGitService.identityKeyFor(workspace),
-      }),
-  });
-  await shared.reviewGitBroker.start();
+  const { reviewGitService } = reviewGit;
+  await shared.reviewGitBroker!.start();
 
   tunnel.setBinaryPreference?.(getState().settings.remoteAccess.cloudflaredPath || "");
 
@@ -8634,78 +8613,7 @@ export async function createRuntime({
 
     ...prCleanup.api,
 
-    /**
-     * Start a review Git operation (refresh, rebase, push, force push,
-     * push-and-publish). Validates and authorizes synchronously — a throw is an
-     * immediate error toast — then returns an operation id at once: the work can
-     * outlast the 30 s a remote request may take to start answering, and it must
-     * not depend on the caller afterwards. The outcome arrives as
-     * `review-git:operation` and in the payload's `reviewGit`.
-     */
-    async startReviewGitOperation(input: ReviewGitStart, windowId?: string) {
-      assertWorkspaceInViewerProfile(input.workspaceId, windowId);
-      const workspace = getState().workspaces.find((item) => item.id === input.workspaceId);
-      if (!workspace) throw new Error("Review workspace not found.");
-      return reviewGitService.start(
-        {
-          kind: input.kind,
-          workspaceId: input.workspaceId,
-          confirmation: input.confirmation,
-          idempotencyKey: input.idempotencyKey,
-          review: input.review,
-        },
-        { profileId: workspace.profileId || "default", requester: { source: "ui" } },
-      );
-    },
-
-    async prepareReviewPrAction(input: PrepareReviewPrAction, windowId?: string) {
-      const profileId = getWindowProfileId(windowId);
-      if (!windowId || !profileId || !shared.reviewPrActionService) {
-        throw new Error("Pull request actions require an authenticated application client.");
-      }
-      const assertTarget = () => {
-        if (getWindowProfileId(windowId) !== profileId) throw new Error("The calling profile changed.");
-        assertWorkspaceInViewerProfile(input.workspaceId, windowId);
-        const workspace = getState().workspaces.find((item) => item.id === input.workspaceId);
-        const review = workspace?.review;
-        if ((review?.provider !== "github" && review?.provider !== "gitea") || review.prKey !== input.prKey) {
-          throw new Error("The pull request for this workspace changed.");
-        }
-      };
-      assertTarget();
-      if (input.action) {
-        await shared.reviewPrActionService.prepareUserProposal(
-          input.action,
-          input.options || {},
-          input.workspaceId,
-          profileId,
-          assertTarget,
-        );
-        return { proposed: true } as const;
-      }
-      const snapshot = await shared.reviewPrActionService.inspect(input.workspaceId, profileId);
-      assertTarget();
-      return { snapshot };
-    },
-
-    async confirmReviewPrAction(input: ReviewPrActionConfirm, windowId?: string) {
-      if (!windowId) throw new Error("Pull request approval requires an authenticated application client.");
-      const viewerProfile = getWindowProfileId(windowId);
-      if (!viewerProfile) throw new Error("The calling profile is no longer available.");
-      const pending = shared.reviewPrActionService?.proposalForConfirmation(input.proposalId);
-      if (!pending) {
-        const existing = shared.reviewPrActionService?.lookupProposalAccess(input.proposalId, viewerProfile);
-        if (existing?.operationId) return { status: "started", operationId: existing.operationId };
-        if (existing?.status === "confirming") return { status: "starting" };
-        if (existing?.status === "expired" || existing?.status === "stale") return { status: "expired" };
-        if (existing?.status === "rejected") return { status: "rejected" };
-        throw new Error("The pull request action proposal is unavailable or expired.");
-      }
-      assertWorkspaceInViewerProfile(pending.workspaceId, windowId);
-      if (pending.profileId !== viewerProfile) throw new Error("Cross-profile refused.");
-      if (getWindowProfileId(windowId) !== pending.profileId) throw new Error("The calling profile changed.");
-      return shared.reviewPrActionService!.confirm(input, viewerProfile, windowId);
-    },
+    ...reviewGit.api,
 
     async startReviewAgentPreparation(input: StartReviewAgentPreparation, windowId?: string) {
       if (!windowId) throw new Error("Review setup requires an authenticated client.");
