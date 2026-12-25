@@ -68,7 +68,6 @@ import { createReviewPrActionService } from "./review-git/pr-actions.js";
 import {
   findWorkspace,
   createAttentionContext,
-  looksLikeShellPrompt,
   createSessionSignal,
   detectTerminalEnvironment as detectTerminalEnvironmentImpl,
   AGENT_NAME_RE,
@@ -108,6 +107,7 @@ import { createRuntimeInternalMcp } from "./runtime-internal-mcp.js";
 import { createRuntimeModules } from "./runtime-modules.js";
 import { createRuntimeAgentHandoff } from "./runtime-agent-handoff.js";
 import { createRuntimeOperations } from "./runtime-operations.js";
+import { createTaskRunnerInit } from "./runtime-task-agents.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -1340,96 +1340,28 @@ export async function createRuntime({
   });
 
   // --- Task runner init (needs broadcastState and sessions) ---
-  taskRunner.init({
-    writeToSession(sessionId, data, signal) {
-      sessions.writeToSession(sessionId, data, signal);
-      markSessionPromptInjected(sessionId);
-    },
-    getState,
-    broadcastState,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    raiseAlert({ projectId, panelId, sessionId, title, kind, detail, message, tier, urgency, exitCode }: any) {
-      // Task runner completions/failures are authoritative — always T1.
-      // `failed` variants are urgent so the user notices a broken task.
-      const inferredUrgency = urgency || (kind === "waiting" || kind === "completed" ? "normal" : "urgent");
-      raiseAlert({
-        projectId,
-        panelId,
-        sessionId,
-        title,
-        kind,
-        detail,
-        message,
-        tier: tier ?? 1,
-        urgency: inferredUrgency,
-        exitCode,
-      });
-    },
-    async restartSession(sessionId) {
-      taskRunner.cancelPendingInput(String(sessionId || ""));
-      clearTerminalReplay(String(sessionId || ""));
-      shared.sshMcpBroker?.revokeSession(String(sessionId || ""));
-      shared.internalMcpBroker?.revokeSession(String(sessionId || ""));
-      shared.reviewGitBroker?.revokeSession(String(sessionId || ""));
-      await sessions.restartSession(getState, sessionId);
-      resetSessionSignal(sessionId);
-    },
-    // Debounced persistence trigger. taskRunner mutates state in-memory and
-    // relies on opportunistic store.mutate() calls elsewhere to flush to
-    // disk. That's flaky for crash recovery: a task that flips to "running"
-    // and is then killed before any unrelated mutation runs would never have
-    // its active state persisted, so reconcileOnStartup wouldn't see it as a
-    // candidate. Schedule an async save so lifecycle transitions reach disk.
-    saveState() {
-      schedulePersist();
-    },
-    // Krok 2/9 — is the session provably still working? busy flag plus recent
-    // output (last 30s) or an active sub-agent burst. Used to avoid giving up
-    // on the judge while it's mid-evaluation.
-    isSessionBusy(sessionId: string) {
-      const signal = sessionSignals.get(sessionId);
-      if (!signal) return false;
-      const recentOutput = signal.lastOutputAt > 0 && Date.now() - signal.lastOutputAt < 30_000;
-      return Boolean(signal.busy) && recentOutput;
-    },
-    // Krok 1 — has this session proven it emits completion/UserPromptSubmit
-    // hooks? Only then can we wait for a submit confirmation.
-    isSessionHookCapable(sessionId: string) {
-      const signal = sessionSignals.get(sessionId);
-      return Boolean(signal?.completionHookCapable);
-    },
-    // Dropout detection — last output looks like a bare shell prompt, i.e. the
-    // agent CLI exited back to its parent shell mid-task (forced update / crash)
-    // without the PTY dying. Lets the task runner restart the agent.
-    onTaskWaitResolved(workspaceId, sessionId) {
-      const wait = projectAlerts
-        .get(workspaceId)
-        ?.alerts.find((alert) => alert.sessionId === sessionId && alert.detail?.startsWith("task-waiting:"));
-      if (!wait) return;
-      clearProjectAlerts(workspaceId, wait.panelId);
-      broadcastState();
-    },
-    onTaskStateChanged(workspaceId, state) {
-      // Only the task runner can confirm a Companion answer or a retry/reset
-      // after failure. Leave unrelated terminal questions in the same workspace alone.
-      const alerts = projectAlerts.get(workspaceId)?.alerts || [];
-      for (const alert of alerts) {
-        const answered = alert.detail === "companion:awaiting-user" && state !== "awaiting-user";
-        const retried = alert.detail?.startsWith("task-failed") && state !== "failed";
-        if (answered || retried) {
-          clearProjectAlerts(workspaceId, alert.panelId);
-          broadcastState();
-        }
-      }
-      void shared.automationRunner
-        ?.onTaskState(workspaceId, state)
-        .catch((error) => reportAutomationError(workspaceId, error));
-    },
-    isAgentDroppedToShell(sessionId: string) {
-      const signal = sessionSignals.get(sessionId);
-      return Boolean(signal?.lastOutputLine && looksLikeShellPrompt(signal.lastOutputLine));
-    },
-  });
+  taskRunner.init(
+    createTaskRunnerInit({
+      sessions,
+      markSessionPromptInjected,
+      getState,
+      broadcastState,
+      raiseAlert,
+      taskRunner,
+      clearTerminalReplay,
+      shared,
+      resetSessionSignal,
+      schedulePersist,
+      sessionSignals,
+      projectAlerts,
+      clearProjectAlerts,
+      late: {
+        get reportAutomationError() {
+          return reportAutomationError;
+        },
+      },
+    }),
+  );
 
   // Automation state belongs to the runtime rather than a window or profile view.
   const automationJournal = new AutomationJournal(

@@ -13,6 +13,14 @@ import type { createRuntimePayload } from "./runtime-payload.js";
 import type { RuntimeDependencies } from "./runtime-context.js";
 import type { createRuntimeReviewStart } from "./runtime-review-start.js";
 import { getLogger } from "./logger.js";
+import { looksLikeShellPrompt } from "./runtime-utils.js";
+import type { AgentTaskRunner } from "./agent-task-runner.js";
+import type { createRuntimeAutomations } from "./runtime-automations.js";
+import type { createRuntimeSessions } from "./runtime-sessions.js";
+import type { createRuntimeAttentionManager } from "./runtime-attention.js";
+import type { createRuntimeModules } from "./runtime-modules.js";
+import type { createRuntimeTerminalIo } from "./runtime-terminal-io.js";
+import type { createRuntimeSharedState } from "./runtime-shared-state.js";
 
 const log = getLogger("runtime");
 
@@ -45,11 +53,7 @@ export interface RuntimeTaskAgentsCtx {
   ensureWorktree: (
     repoPath: string,
     branchOrName: string,
-    {
-      richErrorHandling,
-      baseCommit,
-      requireNewBranch,
-    }?: { richErrorHandling?: boolean; baseCommit?: string; requireNewBranch?: boolean },
+    options?: { richErrorHandling?: boolean; baseCommit?: string; requireNewBranch?: boolean },
   ) => Promise<string>;
 }
 
@@ -461,5 +465,137 @@ export function createRuntimeTaskAgents(ctx: RuntimeTaskAgentsCtx) {
     resolveCallerProfileId,
     restartChangedTaskAgents,
     createRuntimeTaskService,
+  };
+}
+
+/** Values createRuntime creates after this point; each is read where the moved code reads it. */
+export interface TaskRunnerInitLate {
+  readonly reportAutomationError: ReturnType<typeof createRuntimeAutomations>["reportAutomationError"];
+}
+
+export interface TaskRunnerInitCtx {
+  late: TaskRunnerInitLate;
+  sessions: ReturnType<typeof createRuntimeSessions>["sessions"];
+  markSessionPromptInjected: ReturnType<typeof createRuntimeAttentionManager>["markSessionPromptInjected"];
+  getState: () => AppState;
+  broadcastState: ReturnType<typeof createRuntimePayload>["broadcastState"];
+  raiseAlert: ReturnType<typeof createRuntimeModules>["raiseAlert"];
+  taskRunner: AgentTaskRunner;
+  clearTerminalReplay: ReturnType<typeof createRuntimeTerminalIo>["clearTerminalReplay"];
+  shared: ReturnType<typeof createRuntimeSharedState>;
+  resetSessionSignal: ReturnType<typeof createRuntimeAttentionManager>["resetSessionSignal"];
+  schedulePersist: ReturnType<typeof createRuntimePayload>["schedulePersist"];
+  sessionSignals: ReturnType<typeof createRuntimeAttentionManager>["sessionSignals"];
+  projectAlerts: ReturnType<typeof createRuntimeAttentionManager>["projectAlerts"];
+  clearProjectAlerts: ReturnType<typeof createRuntimeAttentionManager>["clearProjectAlerts"];
+}
+
+/** What createRuntime hands to `taskRunner.init`: how the task runner reaches sessions, alerts and agents. */
+export function createTaskRunnerInit(ctx: TaskRunnerInitCtx): Parameters<AgentTaskRunner["init"]>[0] {
+  const {
+    late,
+    sessions,
+    markSessionPromptInjected,
+    getState,
+    broadcastState,
+    raiseAlert,
+    taskRunner,
+    clearTerminalReplay,
+    shared,
+    resetSessionSignal,
+    schedulePersist,
+    sessionSignals,
+    projectAlerts,
+    clearProjectAlerts,
+  } = ctx;
+  return {
+    writeToSession(sessionId, data, signal) {
+      sessions.writeToSession(sessionId, data, signal);
+      markSessionPromptInjected(sessionId);
+    },
+    getState,
+    broadcastState,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    raiseAlert({ projectId, panelId, sessionId, title, kind, detail, message, tier, urgency, exitCode }: any) {
+      // Task runner completions/failures are authoritative — always T1.
+      // `failed` variants are urgent so the user notices a broken task.
+      const inferredUrgency = urgency || (kind === "waiting" || kind === "completed" ? "normal" : "urgent");
+      raiseAlert({
+        projectId,
+        panelId,
+        sessionId,
+        title,
+        kind,
+        detail,
+        message,
+        tier: tier ?? 1,
+        urgency: inferredUrgency,
+        exitCode,
+      });
+    },
+    async restartSession(sessionId) {
+      taskRunner.cancelPendingInput(String(sessionId || ""));
+      clearTerminalReplay(String(sessionId || ""));
+      shared.sshMcpBroker?.revokeSession(String(sessionId || ""));
+      shared.internalMcpBroker?.revokeSession(String(sessionId || ""));
+      shared.reviewGitBroker?.revokeSession(String(sessionId || ""));
+      await sessions.restartSession(getState, sessionId);
+      resetSessionSignal(sessionId);
+    },
+    // Debounced persistence trigger. taskRunner mutates state in-memory and
+    // relies on opportunistic store.mutate() calls elsewhere to flush to
+    // disk. That's flaky for crash recovery: a task that flips to "running"
+    // and is then killed before any unrelated mutation runs would never have
+    // its active state persisted, so reconcileOnStartup wouldn't see it as a
+    // candidate. Schedule an async save so lifecycle transitions reach disk.
+    saveState() {
+      schedulePersist();
+    },
+    // Krok 2/9 — is the session provably still working? busy flag plus recent
+    // output (last 30s) or an active sub-agent burst. Used to avoid giving up
+    // on the judge while it's mid-evaluation.
+    isSessionBusy(sessionId: string) {
+      const signal = sessionSignals.get(sessionId);
+      if (!signal) return false;
+      const recentOutput = signal.lastOutputAt > 0 && Date.now() - signal.lastOutputAt < 30_000;
+      return Boolean(signal.busy) && recentOutput;
+    },
+    // Krok 1 — has this session proven it emits completion/UserPromptSubmit
+    // hooks? Only then can we wait for a submit confirmation.
+    isSessionHookCapable(sessionId: string) {
+      const signal = sessionSignals.get(sessionId);
+      return Boolean(signal?.completionHookCapable);
+    },
+    // Dropout detection — last output looks like a bare shell prompt, i.e. the
+    // agent CLI exited back to its parent shell mid-task (forced update / crash)
+    // without the PTY dying. Lets the task runner restart the agent.
+    onTaskWaitResolved(workspaceId, sessionId) {
+      const wait = projectAlerts
+        .get(workspaceId)
+        ?.alerts.find((alert) => alert.sessionId === sessionId && alert.detail?.startsWith("task-waiting:"));
+      if (!wait) return;
+      clearProjectAlerts(workspaceId, wait.panelId);
+      broadcastState();
+    },
+    onTaskStateChanged(workspaceId, state) {
+      // Only the task runner can confirm a Companion answer or a retry/reset
+      // after failure. Leave unrelated terminal questions in the same workspace alone.
+      const alerts = projectAlerts.get(workspaceId)?.alerts || [];
+      for (const alert of alerts) {
+        const answered = alert.detail === "companion:awaiting-user" && state !== "awaiting-user";
+        const retried = alert.detail?.startsWith("task-failed") && state !== "failed";
+        if (answered || retried) {
+          clearProjectAlerts(workspaceId, alert.panelId);
+          broadcastState();
+        }
+      }
+      void shared.automationRunner
+        ?.onTaskState(workspaceId, state)
+        .catch((error) => late.reportAutomationError(workspaceId, error));
+    },
+    isAgentDroppedToShell(sessionId: string) {
+      const signal = sessionSignals.get(sessionId);
+      return Boolean(signal?.lastOutputLine && looksLikeShellPrompt(signal.lastOutputLine));
+    },
   };
 }
