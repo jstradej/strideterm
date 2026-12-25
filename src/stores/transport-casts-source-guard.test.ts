@@ -21,7 +21,8 @@ const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // The two large stores and every `app-*.ts` / `git-ui-*.ts` beside them, so a part split out of one is covered.
 const STORES = readdirSync(resolve(SRC_DIR, "stores"))
-  .filter((name) => /^(app|git-ui)[a-z-]*\.ts$/.test(name))
+  .filter((name) => name === "app.ts" || name === "git-ui.ts" || name.startsWith("app-") || name.startsWith("git-ui-"))
+  .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
   .map((name) => `stores/${name}`);
 
 // `(ctx.getApi() as AnyApi).x(`, `(_api as any)?.x(`, `(api as AnyApi).x(`,

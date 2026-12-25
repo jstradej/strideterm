@@ -51,11 +51,14 @@ export function readSourceFamily(entryFile: string, prefix: string, minFiles: nu
 
 /**
  * A stylesheet split into `<stem>.css` and `<stem>-*.css` siblings, as one text: the base file first, then the parts
- * in the order main.css imports them (parts it does not import follow, sorted).
+ * in the order the folder's `main.css` or `<stem>-all.css` imports them (parts neither imports follow, sorted).
  */
 export function readStyleFamily(directory: string, stem: string, minFiles: number): string {
-  const main = "src/styles/main.css";
-  const order = existsSync(main) ? readFileSync(main, "utf8") : "";
+  const order = ["main.css", `${stem}-all.css`]
+    .map((name) => path.join(directory, name))
+    .filter((file) => existsSync(file))
+    .map((file) => readFileSync(file, "utf8"))
+    .join("\n");
   const position = (name: string) => {
     if (name === `${stem}.css`) return -1;
     const at = order.indexOf(`/${name}"`);

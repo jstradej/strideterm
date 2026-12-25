@@ -44,6 +44,14 @@ describe("readSourceFamily", () => {
     expect(() => readSourceFamily(entry, "big-", 6)).toThrow("expected at least 6 files, found 5");
   });
 
+  test("a style family follows the order its main.css imports the parts in", () => {
+    write("themed/main.css", '@import "./list.css";\n@import "./list-z.css";\n@import "./list-a.css";');
+    write("themed/list.css", ".base {}");
+    write("themed/list-a.css", ".a {}");
+    write("themed/list-z.css", ".z {}");
+    expect(readStyleFamily(path.join(root, "themed"), "list", 3)).toBe(".base {}\n.z {}\n.a {}");
+  });
+
   test("a style family is the base file and its prefixed siblings", () => {
     write("css/pane.css", ".base {}");
     write("css/pane-extra.css", ".extra {}");
