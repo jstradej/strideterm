@@ -1,4 +1,4 @@
-import type { SidebarNote, SidebarNotesScope } from "../../../electron/shared/sidebar-notes.js";
+import type { SidebarNote, SidebarNoteColor, SidebarNotesScope } from "../../../electron/shared/sidebar-notes.js";
 
 export type SectionKind = "tab" | "workspace" | "global" | "installation";
 
@@ -43,4 +43,31 @@ export interface GlobalCard {
   unsupported: string;
   loadGeneration: number;
   mutations: number;
+}
+
+export interface SidebarNoteSection {
+  label: string;
+  placeholder: string;
+  collection: Collection;
+}
+
+/** Read helpers of the panel that the global note card renders with. */
+export interface GlobalCardView {
+  cardOrigin: (card: GlobalCard) => string;
+  ageOf: (note: Draft) => string;
+  editedTitle: (note: Draft) => string;
+  noteStatus: (note: Draft) => "saving" | "undoing" | "unsaved" | "saved" | "new" | "";
+  editorStyle: (kind: EditorKind) => { height: string; maxHeight: string } | undefined;
+  editorHeight: (kind: EditorKind) => number | null;
+}
+
+/** Read helpers of the panel that a note item renders with. */
+export interface SidebarNoteView extends Pick<
+  GlobalCardView,
+  "ageOf" | "editedTitle" | "noteStatus" | "editorStyle" | "editorHeight"
+> {
+  isOpen: (collection: Collection, note: Draft) => boolean;
+  titleOf: (text: string) => string;
+  previewOf: (text: string) => string;
+  COLOR_OPTIONS: { color: SidebarNoteColor | null; label: string }[];
 }

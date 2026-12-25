@@ -123,164 +123,27 @@
             <div v-if="!isCollapsed(section.kind)" class="sidebar-notes__scroll">
               <template v-if="section.kind === 'installation'">
                 <template v-for="entry in globalEntries" :key="entry.key">
-                  <div
+                  <SidebarGlobalNoteCard
                     v-if="entry.kind === 'card'"
-                    class="sidebar-notes__tab-note sidebar-notes__installation"
-                    :class="{ 'sidebar-notes__tab-note--editing': entry.card.editing }"
-                    :data-host-note="entry.card.hostId || undefined"
-                    @focusout="leaveCard(entry.card, $event)"
-                  >
-                    <div class="sidebar-notes__tab-heading">
-                      <span class="sidebar-notes__tab-title" :title="cardOrigin(entry.card)">{{
-                        cardOrigin(entry.card)
-                      }}</span>
-                      <span
-                        v-if="entry.card.current && ageOf(entry.card.current.draft)"
-                        class="sidebar-notes__age"
-                        :title="editedTitle(entry.card.current.draft)"
-                        >{{ ageOf(entry.card.current.draft) }}</span
-                      >
-                      <button
-                        v-if="canPopout && entry.card.current"
-                        type="button"
-                        class="sidebar-notes__popout"
-                        aria-label="Open in a window"
-                        title="Open in a window"
-                        @click="popOutCard(entry.card)"
-                      >
-                        <svg viewBox="0 0 16 16" aria-hidden="true">
-                          <path
-                            d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3"
-                          />
-                        </svg>
-                      </button>
-                    </div>
-                    <div v-if="entry.card.loadError" class="sidebar-notes__problem" role="alert">
-                      <span class="sidebar-notes__error">{{ entry.card.loadError }}</span>
-                      <div class="sidebar-notes__problem-actions">
-                        <button type="button" @click="loadCard(entry.card)">Retry</button>
-                      </div>
-                    </div>
-                    <p v-else-if="entry.card.unsupported" class="sidebar-notes__hint">{{ entry.card.unsupported }}</p>
-                    <p v-else-if="!entry.card.current" class="sidebar-notes__hint">Loading…</p>
-                    <template v-if="entry.card.current">
-                      <textarea
-                        v-if="entry.card.editing"
-                        data-installation-editor
-                        aria-label="Global note text"
-                        :value="entry.card.current.draft.text"
-                        :maxlength="SIDEBAR_NOTE_MAX_LENGTH"
-                        :readonly="entry.card.current.draft.pending === 'undo'"
-                        placeholder="A note for every profile of this installation…"
-                        :style="editorStyle('installation')"
-                        @input="editCard(entry.card, ($event.target as HTMLTextAreaElement).value)"
-                        @keydown.esc="escapeCard(entry.card, $event)"
-                      />
-                      <div
-                        v-if="entry.card.editing"
-                        class="sidebar-notes__grip"
-                        role="separator"
-                        tabindex="0"
-                        aria-orientation="horizontal"
-                        aria-label="Resize global note editor"
-                        :aria-valuenow="editorHeight('installation') ?? undefined"
-                        :aria-valuetext="editorHeight('installation') === null ? 'Automatic' : undefined"
-                        title="Drag to resize, double-click to reset"
-                        @mousedown.prevent
-                        @pointerdown="startEditorResize"
-                        @pointermove="moveEditorResize('installation', $event)"
-                        @pointerup="endEditorResize('installation', $event)"
-                        @pointercancel="endEditorResize('installation', $event)"
-                        @lostpointercapture="endEditorResize('installation', $event)"
-                        @dblclick="setEditorHeight('installation', null, true)"
-                        @keydown="resizeEditorWithKeyboard('installation', $event)"
-                      ></div>
-                      <button
-                        v-else
-                        type="button"
-                        class="sidebar-notes__tab-body"
-                        :class="{ 'sidebar-notes__tab-body--empty': !entry.card.current.draft.text.trim() }"
-                        title="Edit the global note, shared by every profile of this computer and readable by its phones, browser sessions and attached desktops. Esc closes the editor."
-                        @click="openCard(entry.card, $event)"
-                      >
-                        <span class="sidebar-notes__tab-text">{{
-                          entry.card.current.draft.text.trim() || "Add a note for every profile…"
-                        }}</span>
-                      </button>
-                      <div v-if="entry.card.current.draft.failed" class="sidebar-notes__problem" role="alert">
-                        <span class="sidebar-notes__error">{{ entry.card.current.draft.error }}</span>
-                        <div class="sidebar-notes__problem-actions">
-                          <button type="button" @click="retryCard(entry.card)">Retry</button>
-                          <button
-                            v-if="!entry.card.current.draft.latest"
-                            type="button"
-                            @click="reviewLatestCard(entry.card)"
-                          >
-                            Review latest
-                          </button>
-                        </div>
-                      </div>
-                      <div v-if="entry.card.current.draft.latest" class="sidebar-notes__recovery">
-                        <p>Latest saved text</p>
-                        <pre>{{ entry.card.current.draft.latest.text || "(Empty)" }}</pre>
-                        <div class="sidebar-notes__problem-actions">
-                          <button type="button" @click="resolveCard(entry.card, false)">Use latest</button>
-                          <button
-                            v-if="entry.card.current.draft.failed === 'save'"
-                            type="button"
-                            @click="resolveCard(entry.card, true)"
-                          >
-                            Save my draft
-                          </button>
-                        </div>
-                      </div>
-                      <div v-if="entry.card.editing" class="sidebar-notes__editor-actions">
-                        <span
-                          v-if="
-                            noteStatus(entry.card.current.draft) === 'saving' ||
-                            noteStatus(entry.card.current.draft) === 'undoing'
-                          "
-                          class="sidebar-notes__status"
-                          role="status"
-                          :aria-label="noteStatus(entry.card.current.draft) === 'undoing' ? 'Undoing…' : 'Saving…'"
-                        >
-                          <span class="sidebar-notes__spinner" aria-hidden="true"></span>
-                          {{ noteStatus(entry.card.current.draft) === "undoing" ? "Undoing…" : "Saving…" }}
-                        </span>
-                        <span
-                          v-else-if="noteStatus(entry.card.current.draft) === 'unsaved'"
-                          class="sidebar-notes__status"
-                          role="status"
-                        >
-                          Unsaved changes
-                        </span>
-                        <span
-                          v-else-if="noteStatus(entry.card.current.draft) === 'saved'"
-                          class="sidebar-notes__status sidebar-notes__status--saved"
-                          role="status"
-                        >
-                          ✓ Saved
-                        </span>
-                        <span v-else-if="noteStatus(entry.card.current.draft) === 'new'" class="sidebar-notes__status">
-                          Saves automatically as you type
-                        </span>
-                        <span v-else class="sidebar-notes__status"></span>
-                        <button
-                          v-if="entry.card.current.draft.canUndo && !entry.card.current.draft.failed"
-                          type="button"
-                          class="sidebar-notes__link"
-                          :disabled="
-                            !!entry.card.current.draft.pending ||
-                            entry.card.current.draft.text !== entry.card.current.draft.storedText
-                          "
-                          title="Restore the text this note had before its last save."
-                          @click="mutateCard(entry.card, 'undo')"
-                        >
-                          Undo last save
-                        </button>
-                      </div>
-                    </template>
-                  </div>
+                    :entry="entry"
+                    :can-popout="canPopout"
+                    :view="cardView"
+                    @pop-out-card="popOutCard"
+                    @load-card="loadCard"
+                    @edit-card="editCard"
+                    @escape-card="escapeCard"
+                    @leave-card="leaveCard"
+                    @start-editor-resize="startEditorResize"
+                    @move-editor-resize="moveEditorResize"
+                    @end-editor-resize="endEditorResize"
+                    @set-editor-height="setEditorHeight"
+                    @resize-editor-with-keyboard="resizeEditorWithKeyboard"
+                    @open-card="openCard"
+                    @retry-card="retryCard"
+                    @review-latest-card="reviewLatestCard"
+                    @resolve-card="resolveCard"
+                    @mutate-card="mutateCard"
+                  />
                   <p v-else-if="entry.kind === 'status'" class="sidebar-notes__hint sidebar-notes__host-status">
                     {{ entry.text }}
                     <button type="button" class="sidebar-notes__link" @click="openProfiles">Open Profiles</button>
@@ -355,198 +218,31 @@
                 >
                   {{ section.emptyText }} <span>Add a note</span>
                 </button>
-                <article
+                <SidebarNoteItem
                   v-for="note in section.collection.notes"
                   :key="note.id"
-                  class="sidebar-notes__note"
-                  :class="{
-                    'sidebar-notes__note--open': isOpen(section.collection, note),
-                    'sidebar-notes__note--popout': canPopout && note.revision > 0,
-                    'sidebar-notes__note--deletable': note.revision > 0,
-                    [`sidebar-notes__note--${note.color}`]: !!note.color,
-                  }"
-                >
-                  <button
-                    v-if="canPopout && note.revision > 0"
-                    type="button"
-                    class="sidebar-notes__popout sidebar-notes__popout--note"
-                    aria-label="Open in a window"
-                    title="Open in a window"
-                    @click="popOutNote(section.collection, note)"
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path
-                        d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3"
-                      />
-                    </svg>
-                  </button>
-                  <button
-                    v-if="note.revision > 0"
-                    type="button"
-                    class="sidebar-notes__popout sidebar-notes__popout--note sidebar-notes__delete"
-                    aria-label="Delete note"
-                    title="Delete note"
-                    @click="confirmDeleteNote(section.collection, note)"
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1l.5-8M7 7v4M9 7v4" />
-                    </svg>
-                  </button>
-                  <button
-                    class="sidebar-notes__note-title"
-                    type="button"
-                    :data-note-toggle="note.id"
-                    :aria-expanded="isOpen(section.collection, note)"
-                    :title="
-                      isOpen(section.collection, note)
-                        ? 'Collapse this note'
-                        : 'Open this note to read or edit it. Changes save automatically.'
-                    "
-                    @click="toggleEditor(section.collection, note)"
-                  >
-                    <svg class="sidebar-notes__chevron" viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M6 4l4 4-4 4" />
-                    </svg>
-                    <span class="sidebar-notes__note-text">
-                      <span class="sidebar-notes__note-name">{{ titleOf(note.text) }}</span>
-                      <span
-                        v-if="!isOpen(section.collection, note) && previewOf(note.text)"
-                        class="sidebar-notes__note-preview"
-                        >{{ previewOf(note.text) }}</span
-                      >
-                    </span>
-                    <span v-if="ageOf(note)" class="sidebar-notes__age" :title="editedTitle(note)">{{
-                      ageOf(note)
-                    }}</span>
-                    <span
-                      v-if="note.failed || note.text !== note.storedText"
-                      class="sidebar-notes__unsaved"
-                      :class="{ 'sidebar-notes__unsaved--failed': note.failed }"
-                      :title="
-                        note.failed
-                          ? 'Not saved — open the note to retry'
-                          : 'Unsaved changes — they save automatically in a moment'
-                      "
-                    ></span>
-                  </button>
-                  <div v-if="isOpen(section.collection, note)" class="sidebar-notes__editor">
-                    <textarea
-                      :data-note-editor="note.id"
-                      :aria-label="section.label + ' note text'"
-                      :value="note.text"
-                      :maxlength="SIDEBAR_NOTE_MAX_LENGTH"
-                      :readonly="note.pending === 'undo'"
-                      :placeholder="section.placeholder"
-                      :style="editorStyle('note')"
-                      @input="editNote(section.collection, note, ($event.target as HTMLTextAreaElement).value)"
-                      @blur="flushSave(section.collection, note)"
-                      @keydown.esc="closeEditor(section.collection, note, $event)"
-                    />
-                    <div
-                      class="sidebar-notes__grip"
-                      role="separator"
-                      tabindex="0"
-                      aria-orientation="horizontal"
-                      aria-label="Resize note editor"
-                      :aria-valuenow="editorHeight('note') ?? undefined"
-                      :aria-valuetext="editorHeight('note') === null ? 'Automatic' : undefined"
-                      title="Drag to resize, double-click to reset"
-                      @mousedown.prevent
-                      @pointerdown="startEditorResize"
-                      @pointermove="moveEditorResize('note', $event)"
-                      @pointerup="endEditorResize('note', $event)"
-                      @pointercancel="endEditorResize('note', $event)"
-                      @lostpointercapture="endEditorResize('note', $event)"
-                      @dblclick="setEditorHeight('note', null, true)"
-                      @keydown="resizeEditorWithKeyboard('note', $event)"
-                    ></div>
-                    <div v-if="note.failed" class="sidebar-notes__problem" role="alert">
-                      <span class="sidebar-notes__error">{{ note.error }}</span>
-                      <div class="sidebar-notes__problem-actions">
-                        <button type="button" @click="retry(section.collection, note)">Retry</button>
-                        <button v-if="!note.latest" type="button" @click="reviewLatest(section.collection, note)">
-                          Review latest
-                        </button>
-                      </div>
-                    </div>
-                    <div v-if="note.latest" class="sidebar-notes__recovery">
-                      <p>Latest saved text</p>
-                      <pre>{{ note.latest.text || "(Empty)" }}</pre>
-                      <div class="sidebar-notes__problem-actions">
-                        <button type="button" @click="resolveDraft(section.collection, note, false)">Use latest</button>
-                        <button
-                          v-if="note.failed === 'save'"
-                          type="button"
-                          @click="resolveDraft(section.collection, note, true)"
-                        >
-                          Save my draft
-                        </button>
-                      </div>
-                    </div>
-                    <div class="sidebar-notes__editor-actions">
-                      <span
-                        v-if="noteStatus(note) === 'saving' || noteStatus(note) === 'undoing'"
-                        class="sidebar-notes__status"
-                        role="status"
-                        :aria-label="noteStatus(note) === 'undoing' ? 'Undoing…' : 'Saving…'"
-                      >
-                        <span class="sidebar-notes__spinner" aria-hidden="true"></span>
-                        {{ noteStatus(note) === "undoing" ? "Undoing…" : "Saving…" }}
-                      </span>
-                      <span v-else-if="noteStatus(note) === 'unsaved'" class="sidebar-notes__status" role="status">
-                        Unsaved changes
-                      </span>
-                      <span
-                        v-else-if="noteStatus(note) === 'saved'"
-                        class="sidebar-notes__status sidebar-notes__status--saved"
-                        role="status"
-                      >
-                        ✓ Saved
-                      </span>
-                      <span v-else-if="noteStatus(note) === 'new'" class="sidebar-notes__status">
-                        Saves automatically as you type
-                      </span>
-                      <span v-else class="sidebar-notes__status"></span>
-                      <button
-                        v-if="note.canUndo && !note.failed"
-                        type="button"
-                        class="sidebar-notes__link"
-                        :disabled="!!note.pending || note.text !== note.storedText"
-                        title="Restore the text this note had before its last save."
-                        @click="undo(section.collection, note)"
-                      >
-                        Undo last save
-                      </button>
-                      <button
-                        v-if="note.revision === 0 && !note.text.trim() && !note.pending"
-                        type="button"
-                        class="sidebar-notes__link"
-                        title="Remove this empty note."
-                        @click="discardEmpty(section.collection, note)"
-                      >
-                        Discard
-                      </button>
-                      <span
-                        v-if="note.revision > 0"
-                        class="sidebar-notes__colors"
-                        role="group"
-                        aria-label="Note colour"
-                      >
-                        <button
-                          v-for="option in COLOR_OPTIONS"
-                          :key="option.label"
-                          type="button"
-                          class="sidebar-notes__swatch"
-                          :class="`sidebar-notes__swatch--${option.color ?? 'none'}`"
-                          :aria-label="option.label"
-                          :title="option.label"
-                          :aria-pressed="(note.color ?? null) === option.color"
-                          @click="setNoteColor(section.collection, note, option.color)"
-                        ></button>
-                      </span>
-                    </div>
-                  </div>
-                </article>
+                  :note="note"
+                  :section="section as SidebarNoteSection"
+                  :can-popout="canPopout"
+                  :view="noteView"
+                  @pop-out-note="popOutNote"
+                  @confirm-delete-note="confirmDeleteNote"
+                  @toggle-editor="toggleEditor"
+                  @edit-note="editNote"
+                  @flush-save="flushSave"
+                  @close-editor="closeEditor"
+                  @start-editor-resize="startEditorResize"
+                  @move-editor-resize="moveEditorResize"
+                  @end-editor-resize="endEditorResize"
+                  @set-editor-height="setEditorHeight"
+                  @resize-editor-with-keyboard="resizeEditorWithKeyboard"
+                  @retry="retry"
+                  @review-latest="reviewLatest"
+                  @resolve-draft="resolveDraft"
+                  @undo="undo"
+                  @discard-empty="discardEmpty"
+                  @set-note-color="setNoteColor"
+                />
               </div>
               <p v-else-if="section.kind === 'workspace'" class="sidebar-notes__hint">
                 Select a workspace to write workspace notes.
@@ -568,8 +264,6 @@ import type {
   NotePopoutTarget,
   SaveInstallationNote,
   SidebarNote,
-  SidebarNoteColor,
-  SidebarNotesScope,
   UndoInstallationNote,
 } from "../../../electron/shared/sidebar-notes.js";
 import { formatRelativeAge } from "../../app/relative-age.js";
@@ -589,8 +283,11 @@ import type {
   Mutation,
   PanelWeights,
   SectionKind,
+  SidebarNoteSection,
   TabDraft,
 } from "./sidebar-notes-types.js";
+import SidebarGlobalNoteCard from "./SidebarGlobalNoteCard.vue";
+import SidebarNoteItem from "./SidebarNoteItem.vue";
 import { useSidebarNoteLayout } from "./useSidebarNoteLayout.js";
 import { useSidebarNoteMutations } from "./useSidebarNoteMutations.js";
 
@@ -1481,7 +1178,22 @@ onBeforeUnmount(() => {
   clearTimeout(tabSaveTimer);
   clearInterval(clock);
 });
+
+const cardView = { cardOrigin, ageOf, editedTitle, noteStatus, editorStyle, editorHeight };
+const noteView = {
+  isOpen,
+  titleOf,
+  previewOf,
+  ageOf,
+  editedTitle,
+  noteStatus,
+  editorStyle,
+  editorHeight,
+  COLOR_OPTIONS,
+};
 </script>
+
+<style scoped src="./sidebar-notes-panel.css"></style>
 
 <style scoped>
 .sidebar-notes {
@@ -1575,33 +1287,6 @@ onBeforeUnmount(() => {
   line-height: 16px;
   text-align: center;
 }
-button {
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button:not(:disabled):hover {
-  background: rgba(var(--tint), 0.08);
-}
-.sidebar-notes__add {
-  display: grid;
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  padding: 0;
-  border-color: transparent;
-  color: var(--muted);
-  font-size: 16px;
-  line-height: 1;
-}
 .sidebar-notes__load-error {
   display: flex;
   align-items: start;
@@ -1670,355 +1355,6 @@ button:not(:disabled):hover {
 .sidebar-notes__collapse[aria-expanded="true"] .sidebar-notes__chevron {
   transform: rotate(90deg);
 }
-.sidebar-notes__tab-note {
-  margin: 2px 8px 8px 14px;
-  padding: 0 8px 8px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: rgba(var(--tint), 0.03);
-}
-.sidebar-notes__tab-note--editing,
-.sidebar-notes__tab-note--editing .sidebar-notes__tab-heading {
-  border-color: var(--accent, var(--text));
-}
-.sidebar-notes__tab-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 18px;
-  margin: 0 -8px 6px;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border);
-  background: rgba(var(--tint), 0.07);
-  font-size: 11px;
-}
-.sidebar-notes__tab-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar-notes__tab-status {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 400;
-}
-.sidebar-notes__tab-body {
-  display: block;
-  width: 100%;
-  padding: 2px 0;
-  border: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: left;
-  cursor: text;
-}
-.sidebar-notes__tab-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 12;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.sidebar-notes__tab-body:not(:disabled):hover {
-  background: transparent;
-}
-.sidebar-notes__tab-body--empty {
-  color: var(--muted);
-  font-style: italic;
-}
-.sidebar-notes__tab-note textarea {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 72px;
-  max-height: var(--notes-editor-max);
-  resize: none;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  outline: none;
-  scrollbar-width: thin;
-}
-.sidebar-notes__grip {
-  position: relative;
-  height: 10px;
-  margin-bottom: -4px;
-  cursor: row-resize;
-  touch-action: none;
-}
-.sidebar-notes__grip::after {
-  position: absolute;
-  top: 4px;
-  left: calc(50% - 12px);
-  width: 24px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--border);
-  content: "";
-}
-.sidebar-notes__grip:hover::after,
-.sidebar-notes__grip:focus-visible::after {
-  background: var(--accent, var(--text));
-}
-.sidebar-notes__grip:focus-visible {
-  outline: none;
-}
-.sidebar-notes__note {
-  position: relative;
-  border-left: 2px solid transparent;
-}
-.sidebar-notes__note--popout .sidebar-notes__note-title {
-  padding-right: 32px;
-}
-.sidebar-notes__popout {
-  display: grid;
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  place-items: center;
-  padding: 0;
-  border-color: transparent;
-  color: var(--muted);
-}
-.sidebar-notes__popout:hover {
-  color: var(--text);
-}
-.sidebar-notes__popout svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.sidebar-notes__popout--note {
-  position: absolute;
-  top: 3px;
-  right: 6px;
-  z-index: 1;
-}
-.sidebar-notes__note--deletable .sidebar-notes__note-title {
-  padding-right: 32px;
-}
-.sidebar-notes__note--popout.sidebar-notes__note--deletable .sidebar-notes__note-title {
-  padding-right: 58px;
-}
-.sidebar-notes__note--popout .sidebar-notes__delete {
-  right: 30px;
-}
-.sidebar-notes__delete:hover {
-  color: var(--danger, var(--text));
-}
-.sidebar-notes__note--open {
-  border-left-color: var(--notes-section-accent);
-  background: rgba(var(--tint), 0.04);
-}
-.sidebar-notes__note--green {
-  --note-color: var(--success);
-}
-.sidebar-notes__note--orange {
-  --note-color: var(--status-running, #ffa424);
-}
-.sidebar-notes__note--red {
-  --note-color: var(--danger);
-}
-.sidebar-notes__note--green,
-.sidebar-notes__note--orange,
-.sidebar-notes__note--red {
-  border-left: 3px solid var(--note-color);
-  background: color-mix(in srgb, var(--note-color) 12%, transparent);
-}
-.sidebar-notes__colors {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 5px;
-}
-.sidebar-notes__swatch {
-  box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: 1px solid var(--muted);
-  border-radius: 50%;
-  background: transparent;
-}
-.sidebar-notes__swatch--green {
-  border-color: var(--success);
-  background: var(--success);
-}
-.sidebar-notes__swatch--orange {
-  border-color: var(--status-running, #ffa424);
-  background: var(--status-running, #ffa424);
-}
-.sidebar-notes__swatch--red {
-  border-color: var(--danger);
-  background: var(--danger);
-}
-.sidebar-notes__swatch[aria-pressed="true"] {
-  box-shadow:
-    0 0 0 2px var(--base-fill, transparent),
-    0 0 0 3.5px var(--text);
-}
-.sidebar-notes__note-title {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 10px 6px 6px;
-  border: 0;
-  border-radius: 0;
-  font-size: 12px;
-  text-align: left;
-}
-.sidebar-notes__note + .sidebar-notes__note .sidebar-notes__note-title {
-  border-top: 1px solid rgba(var(--tint), 0.06);
-}
-.sidebar-notes__chevron {
-  flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  margin-top: 2px;
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform 0.12s ease;
-}
-.sidebar-notes__note-title[aria-expanded="true"] .sidebar-notes__chevron {
-  transform: rotate(90deg);
-}
-.sidebar-notes__note-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.sidebar-notes__note-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sidebar-notes__note-preview {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
-.sidebar-notes__note-name {
-  font-weight: 500;
-}
-.sidebar-notes__note-title[aria-expanded="true"] .sidebar-notes__note-name {
-  color: var(--muted);
-  font-weight: 400;
-}
-.sidebar-notes__note-preview {
-  color: var(--muted);
-  font-size: 11px;
-}
-.sidebar-notes__age {
-  flex: 0 0 auto;
-  margin-top: 1px;
-  color: var(--muted);
-  font-size: 10px;
-  white-space: nowrap;
-}
-.sidebar-notes__unsaved {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  margin-top: 5px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.sidebar-notes__unsaved--failed {
-  background: var(--danger);
-}
-.sidebar-notes__editor {
-  padding: 0 10px 8px 24px;
-}
-.sidebar-notes__editor textarea {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 110px;
-  max-height: var(--notes-editor-max);
-  resize: none;
-  padding: 7px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--base-fill);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  scrollbar-width: thin;
-}
-@supports (field-sizing: content) {
-  .sidebar-notes__editor textarea,
-  .sidebar-notes__tab-note textarea {
-    field-sizing: content;
-  }
-}
-.sidebar-notes__editor textarea:focus {
-  border-color: var(--accent, var(--text));
-  outline: none;
-}
-.sidebar-notes__editor-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 20px;
-  margin-top: 4px;
-  font-size: 11px;
-}
-.sidebar-notes__status {
-  display: inline-flex;
-  flex: 1;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-.sidebar-notes__hint,
-.sidebar-notes__status {
-  color: var(--muted);
-}
-.sidebar-notes__status--saved {
-  color: var(--success, var(--muted));
-}
-.sidebar-notes__link {
-  flex: 0 0 auto;
-  padding: 2px 5px;
-  border-color: transparent;
-  color: var(--muted);
-  font-size: 11px;
-}
-.sidebar-notes__link:not(:disabled):hover {
-  color: var(--text);
-}
-.sidebar-notes__hint {
-  margin: 6px 14px;
-  font-size: 11px;
-}
 .sidebar-notes__empty {
   display: block;
   width: calc(100% - 22px);
@@ -2032,63 +1368,5 @@ button:not(:disabled):hover {
 .sidebar-notes__empty span {
   color: var(--text);
   text-decoration: underline;
-}
-.sidebar-notes__problem,
-.sidebar-notes__recovery {
-  margin-top: 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  font-size: 11px;
-}
-.sidebar-notes__problem {
-  border-color: var(--danger);
-}
-.sidebar-notes__problem-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 5px;
-}
-.sidebar-notes__problem-actions button {
-  padding: 2px 8px;
-  font-size: 11px;
-}
-.sidebar-notes__error {
-  color: var(--danger);
-  overflow-wrap: anywhere;
-}
-.sidebar-notes__recovery p {
-  margin: 0 0 4px;
-  color: var(--muted);
-}
-.sidebar-notes__recovery pre {
-  max-height: 130px;
-  margin: 0;
-  overflow: auto;
-  font: inherit;
-  white-space: pre-wrap;
-}
-.sidebar-notes__spinner {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border: 1px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: sidebar-notes-spin 0.65s linear infinite;
-}
-@keyframes sidebar-notes-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-notes__spinner {
-    animation: none;
-  }
-  .sidebar-notes__chevron {
-    transition: none;
-  }
 }
 </style>
