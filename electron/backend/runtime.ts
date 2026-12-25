@@ -28,7 +28,6 @@ import { createGitAuditLogStore } from "./git-audit-log-store.js";
 import { AzureDevOpsManager } from "./azure-devops-manager.js";
 import { GitHubManager } from "./github-manager.js";
 import { reviewProviderInfo } from "../shared/review-providers.js";
-import { createGiteaHandlers } from "./runtime-gitea-handlers.js";
 import { GitLabManager } from "./gitlab-manager.js";
 import { TelegramManager } from "./telegram-manager.js";
 import { createTelegramAuditLogStore } from "./telegram-audit-log-store.js";
@@ -47,21 +46,10 @@ import { migrateLegacyOpencodeHooks } from "./opencode-hook-config.js";
 import { AgentTaskRunner } from "./agent-task-runner.js";
 import { forget as adaptiveForget } from "./notifications/adaptive.js";
 import { recordAlert as metricsRecordAlert } from "./notifications/metrics.js";
-import { createProviderHandlers } from "./runtime-provider-handlers.js";
-import { JiraManager, type JiraConnection } from "./jira/jira-manager.js";
-import { createJiraCache } from "./jira/jira-cache.js";
-import { createGitHubIssueCache } from "./github-issue-cache.js";
-import { createGitHubIssueReads } from "./github-issue-reads.js";
-import { createJiraAttachmentCache } from "./jira/jira-attachment-cache.js";
 import { sanitizeJiraPollingState } from "./jira/jira-polling.js";
 import type { CredentialStore } from "./shared/credential-store.js";
-import { createGitHandlers } from "./runtime-git-handlers.js";
-import { createDockerHandlers } from "./runtime-docker-handlers.js";
-import { createGridHandlers } from "./runtime-grid-handlers.js";
 import { createTelegramDispatch } from "./runtime-telegram-dispatch.js";
-import { createTaskHandlers } from "./runtime-task-handlers.js";
 import { createProviderLifecycle } from "./runtime-provider-lifecycle.js";
-import { createSshHandlers } from "./ssh/runtime-ssh-handlers.js";
 import { AutomationAgentChanges } from "./automations/automation-agent-changes.js";
 import { AutomationCreateKeys } from "./automations/automation-create-keys.js";
 import { createReviewPrActionService } from "./review-git/pr-actions.js";
@@ -108,6 +96,7 @@ import { createRuntimeModules } from "./runtime-modules.js";
 import { createRuntimeAgentHandoff } from "./runtime-agent-handoff.js";
 import { createRuntimeOperations } from "./runtime-operations.js";
 import { createTaskRunnerInit } from "./runtime-task-agents.js";
+import { createRuntimeHandlers } from "./runtime-handlers.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -1718,8 +1707,7 @@ export async function createRuntime({
     }, 5_000);
   }
 
-  const gitHandlers = createGitHandlers({
-    log,
+  const handlers = createRuntimeHandlers({
     git,
     store,
     getPayload,
@@ -1731,93 +1719,49 @@ export async function createRuntime({
     runGitWorkspaceAction,
     recordWorkspaceWork,
     operations,
-    emitGitProgress: (payload) => shared.events.emit("git:push-progress", payload),
-    syncWorktrees: async () => {
-      await syncWorktrees();
-    },
+    shared,
+    syncWorktrees,
     setGitInterest,
     clearGitInterestOwners,
-  });
-
-  const sshHandlers = createSshHandlers({ sshManager, store, credentialStore, broadcastState });
-
-  const dockerHandlers = createDockerHandlers({
+    sshManager,
+    credentialStore,
     docker,
     dockerLogManager,
     dockerShellManager,
-    getPayload,
     refreshDocker,
     ensureDockerPolling,
-  });
-
-  const jiraCache = createJiraCache(path.join(userDataPath, "jira-cache.sqlite"));
-  const githubIssueCache = createGitHubIssueCache(path.join(userDataPath, "github-issue-cache.sqlite"));
-  const githubIssueReads = createGitHubIssueReads(githubIssueCache);
-  const jiraAttachmentCache = createJiraAttachmentCache(path.join(userDataPath, "jira-attachment-cache"));
-  const jiraManager = new JiraManager(credentialStore, dependencies.fetchImpl, jiraCache);
-  jiraManager.retainConfiguredScopes((getState().settings.integrations.jira?.connections || []) as JiraConnection[]);
-  const giteaHandlers = createGiteaHandlers({
-    gitea,
+    userDataPath,
+    dependencies,
     getState,
-    getPayload,
-    store,
-    credentialStore,
-    audit: giteaAuditLogStore,
-    ensureWorkspace: ensureGiteaWorkspace,
-    refresh: refreshGitea,
-    schedulePolling: scheduleGiteaPolling,
-    getViewerProfileId: getWindowProfileId,
+    gitea,
+    giteaAuditLogStore,
+    ensureGiteaWorkspace,
+    refreshGitea,
+    scheduleGiteaPolling,
+    getWindowProfileId,
     getViewerActiveWorkspaceId,
     mirrorRemoteViewerWorkspace,
-    async openWorkspaceSessions(workspaceId) {
-      sessions.syncWithState(getState());
-      await git.registerWorkspaces?.(getState().workspaces);
-      syncInterestedGitWorkspaces();
-      await refreshGit(workspaceId);
-      ensureVisibleSession(workspaceId);
-    },
-    gitSnapshot: (workspace, rootPath) => git.getSnapshot(workspace.id, resolveGitRootPath(workspace, rootPath || "")),
-    broadcastState,
-    log,
-  });
-  const providerHandlers = createProviderHandlers({
-    gitea,
-    refreshGitea,
-    log,
-    operations,
+    sessions,
+    syncInterestedGitWorkspaces,
+    ensureVisibleSession,
     startGitHubIssueAgent,
-    getState,
-    store,
     azure,
     github,
     gitlab,
-    git,
-    sessions,
-    credentialStore,
     auditLogStore,
     githubAuditLogStore,
     gitlabAuditLogStore,
     azureReviewStore,
     reviewBridgeStore,
-    getPayload,
-    broadcastState,
     refreshAzure,
     refreshGitHub,
     refreshGitLab,
-    refreshGit,
-    registerGitWorkspaces: async () => {
-      await git.registerWorkspaces?.(getState().workspaces);
-      syncInterestedGitWorkspaces();
-    },
     ensureAzureWorkspace,
     ensureGitHubWorkspace,
     ensureGitLabWorkspace,
-    ensureVisibleSession,
     scheduleAzurePolling,
     scheduleGitHubPolling,
     scheduleGitLabPolling,
-    resolveGitWorkspace,
-    resolveGitRootPath,
     getAzureSettings,
     getAzureConnections,
     getGitHubSettings,
@@ -1826,56 +1770,29 @@ export async function createRuntime({
     getGitLabConnections,
     assertWorkspaceInViewerProfile,
     assertPrInViewerProfile,
-    getViewerProfileId: getWindowProfileId,
-    getViewerActiveWorkspaceId,
-    jiraCache,
-    getRemoteClientRegistry: (remoteSessionId: string) => registryOwning(remoteSessionId),
-    jiraAttachmentCache,
-    jiraManager,
-    githubIssueReads,
-    mirrorRemoteViewerWorkspace,
-    recordWorkspaceWork,
+    registryOwning,
     finalizeWorkspaceRemoval,
-    removeJiraPollingForConnection: async (profileId: string, connectionId: string) => {
-      await shared.jiraPolling?.removeConnection(profileId, connectionId);
-    },
-    getJiraPollingStatus: (profileId: string) => shared.jiraPolling?.getWatchStatuses(profileId) ?? {},
-    // A user action in Jira checks the profile's alert queries now, unless one polled in the last 2 minutes.
-    nudgeJiraPolling: async (profileId: string) =>
-      (await shared.jiraPolling?.pollProfileSoon(profileId, 2 * 60_000)) ?? 0,
-  });
-  shared.jiraWorkspaceViewsSnapshot = providerHandlers.getJiraWorkspaceViewsSnapshot;
-  const gridHandlers = createGridHandlers({
-    store,
-    getState,
-    getPayload,
-    broadcastState,
-    getRemoteClientRegistry: (remoteSessionId: string) => registryOwning(remoteSessionId),
-  });
-
-  const taskHandlers = createTaskHandlers({
-    log,
-    getState,
-    getPayload,
-    broadcastState,
-    store,
     taskRunner,
-    sessions,
     execFileTextImpl,
     recheckClaudeAvailability,
-    assertWorkspaceInViewerProfile,
-    recordWorkspaceWork,
     resolveCallerProfileId,
     assertNoConflictingActiveTask,
     worktreeTreePath,
     ensureWorktree,
-    restartChangedTaskAgents: (workspaceId) => restartChangedTaskAgents(workspaceId),
-    getRecoveryCandidates: () => shared._recoveryCandidates,
-    setRecoveryCandidates: (next) => {
-      shared._recoveryCandidates = next;
-    },
-    finalizeWorkspaceRemoval,
+    restartChangedTaskAgents,
   });
+  const {
+    taskHandlers,
+    providerHandlers,
+    giteaHandlers,
+    jiraCache,
+    jiraManager,
+    gitHandlers,
+    sshHandlers,
+    dockerHandlers,
+    gridHandlers,
+    githubIssueCache,
+  } = handlers;
 
   const taskService = taskAgents.createRuntimeTaskService();
   const jiraPollingModule = createRuntimeJiraPolling({
