@@ -7,7 +7,7 @@ import { listSourceFamily, readSourceFamily } from "../../test/helpers/source-fa
 
 /** The `ipc-` family without the schemas: they name every channel, so they would satisfy "the desktop has it" alone. */
 function readIpcHandlerSources(): string {
-  return listSourceFamily("electron/backend/ipc.ts", "ipc-", 2)
+  return listSourceFamily("electron/backend/ipc.ts", "ipc-", 14)
     .filter((source) => !/ipc-schemas[^/\\]*$/.test(source.file))
     .map((source) => source.text)
     .join("\n");

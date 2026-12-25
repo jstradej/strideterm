@@ -124,7 +124,7 @@ describe("registerIpc — windows attached to another desktop", () => {
   const LOCAL_SENDER = 12;
   const windowOf = (id: number) => (id === PEER_SENDER ? "peer-win" : id === LOCAL_SENDER ? "local-win" : undefined);
   const channelsOnDisk = () =>
-    [readSourceFamily("electron/backend/ipc.ts", "ipc-", 2), readSourceFamily("electron/main.ts", "main-", 1)].join(
+    [readSourceFamily("electron/backend/ipc.ts", "ipc-", 14), readSourceFamily("electron/main.ts", "main-", 1)].join(
       "\n",
     );
 

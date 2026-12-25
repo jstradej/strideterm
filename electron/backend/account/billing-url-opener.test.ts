@@ -31,7 +31,7 @@ import type { MobileFirebaseConfig } from "../mobile/mobile-firebase-config.js";
 import { readSourceFamily } from "../../../test/helpers/source-family.js";
 
 const BACKEND_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const IPC_SOURCE = readSourceFamily(path.join(BACKEND_DIR, "ipc.ts"), "ipc-", 2);
+const IPC_SOURCE = readSourceFamily(path.join(BACKEND_DIR, "ipc.ts"), "ipc-", 14);
 
 const ALLOWLIST = ["checkout.paddle.com", "strideterm.paddle.com"];
 
