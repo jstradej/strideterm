@@ -73,138 +73,24 @@
       </section>
 
       <MobileStoreLink v-if="activeView === 'overview' && showStoreLink" />
-      <section
+      <MobileOverviewCards
         v-if="activeView === 'overview' && pairingReady"
-        class="mobile-tab__overview-grid"
-        aria-label="Mobile connection summary"
-      >
-        <article v-if="hostedAccessBlocked" class="mobile-tab__summary-card mobile-tab__summary-card--wide">
-          <span class="mobile-tab__summary-label">Mobile access</span>
-          <strong>A plan is required</strong>
-          <span class="mobile-tab__summary-note">Choose a plan to connect phones and use the managed relay.</span>
-          <button type="button" class="button button--ghost mobile-tab__card-action" @click="activeView = 'account'">
-            Review plans
-          </button>
-        </article>
-        <article
-          v-if="!hostedAccessBlocked"
-          class="mobile-tab__summary-card"
-          :class="{ 'mobile-tab__summary-card--ready': overviewConnectionLabel === 'Connected' }"
-        >
-          <span class="mobile-tab__summary-label">Desktop connection</span>
-          <div class="mobile-tab__summary-status" role="status" aria-live="polite">
-            <span
-              class="mobile-tab__state-icon"
-              :class="
-                overviewConnectionLabel === 'Connected'
-                  ? 'mobile-tab__state-icon--ready'
-                  : 'mobile-tab__state-icon--idle'
-              "
-              aria-hidden="true"
-            >
-              <svg v-if="overviewConnectionLabel === 'Connected'" viewBox="0 0 20 20" fill="none">
-                <path
-                  d="m4 10 4 4 8-8"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              <svg v-else viewBox="0 0 20 20" fill="none">
-                <path d="M5 10h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              </svg>
-            </span>
-            <strong>{{ overviewConnectionLabel }}</strong>
-          </div>
-          <div v-if="activePhones.length" class="mobile-tab__paired-phones">
-            <span v-for="device in activePhones" :key="device.deviceId" class="mobile-tab__phone-name">
-              Paired: {{ device.label?.trim() || device.platform || "Unnamed phone" }}
-            </span>
-          </div>
-          <span v-else class="mobile-tab__summary-note">No phones paired yet.</span>
-          <button
-            v-if="activePhones.length"
-            type="button"
-            class="button button--ghost mobile-tab__card-action"
-            @click="activeView = 'phones'"
-          >
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path
-                d="M4 10h11m-4-4 4 4-4 4"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-            {{ activePhoneCount === 1 ? "View phone details" : "View phones" }}
-          </button>
-        </article>
-        <article
-          v-if="!hostedAccessBlocked"
-          class="mobile-tab__summary-card"
-          :class="{ 'mobile-tab__summary-card--ready': relayReady }"
-        >
-          <span class="mobile-tab__summary-label">Managed relay</span>
-          <div class="mobile-tab__summary-status" role="status" aria-live="polite">
-            <span
-              class="mobile-tab__state-icon"
-              :class="relayReady ? 'mobile-tab__state-icon--ready' : 'mobile-tab__state-icon--idle'"
-              aria-hidden="true"
-            >
-              <svg v-if="relayReady" viewBox="0 0 20 20" fill="none">
-                <path
-                  d="m4 10 4 4 8-8"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              <svg v-else viewBox="0 0 20 20" fill="none">
-                <path d="M5 10h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              </svg>
-            </span>
-            <strong>{{ paused ? "Paused" : mobileRelayEnabled ? `Enabled · ${relayLabel}` : "Off" }}</strong>
-          </div>
-          <span class="mobile-tab__summary-note">{{ overviewRelayNote }}</span>
-          <div
-            v-if="mobileRelayEnabled && relayTraffic"
-            class="mobile-tab__relay-traffic"
-            title="Relayed payload bytes since this connector started. The counts reset when the connector restarts."
-          >
-            <span>Relay data this run</span>
-            <strong :aria-label="`Received ${relayTraffic.received}, sent ${relayTraffic.sent}`"
-              >↓ {{ relayTraffic.received }} · ↑ {{ relayTraffic.sent }}</strong
-            >
-          </div>
-          <button
-            type="button"
-            class="button mobile-tab__card-action"
-            :class="{ 'button--ghost': mobileRelayEnabled, 'mobile-tab__relay-action--stop': mobileRelayEnabled }"
-            :disabled="paused || relayBusy"
-            :title="
-              mobileRelayEnabled
-                ? 'Disconnects the relay and ends active remote sessions. Phones remain paired.'
-                : 'Connects the managed relay for paired phones.'
-            "
-            @click="setRelayEnabled(!mobileRelayEnabled)"
-          >
-            <svg v-if="mobileRelayEnabled" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <rect x="5" y="5" width="10" height="10" rx="1" fill="currentColor" />
-            </svg>
-            <svg v-else viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M10 3v7m-4.5-5a7 7 0 1 0 9 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            </svg>
-            {{ relayBusy ? "Updating…" : mobileRelayEnabled ? "Disconnect relay" : "Enable relay" }}
-          </button>
-          <p v-if="activeView === 'overview' && relayError" class="mobile-tab__error" role="alert">
-            {{ relayError }}
-          </p>
-          <p v-if="relayStatusError" class="mobile-tab__error" role="status">{{ relayStatusError }}</p>
-        </article>
-      </section>
+        v-model:active-view="activeView"
+        :paused="paused"
+        :hosted-access-blocked="hostedAccessBlocked"
+        :overview-connection-label="overviewConnectionLabel"
+        :active-phones="activePhones"
+        :active-phone-count="activePhoneCount"
+        :relay-ready="relayReady"
+        :mobile-relay-enabled="mobileRelayEnabled"
+        :relay-label="relayLabel"
+        :overview-relay-note="overviewRelayNote"
+        :relay-traffic="relayTraffic"
+        :relay-busy="relayBusy"
+        :relay-error="relayError"
+        :relay-status-error="relayStatusError"
+        @set-relay-enabled="setRelayEnabled"
+      />
 
       <div
         v-if="activeView === 'phones'"
@@ -349,169 +235,36 @@
         no command and gets no WebView session; "Mismatch" revokes it outright; and closing this dialog
         without choosing leaves it inert until the server's pending-approval TTL sweeps it.
       -->
-          <fieldset
+          <MobilePairingSection
             v-if="mobileEnabled && (pairingSas || activePairing || mobileDevices.length === 0 || addPhoneSetupOpen)"
-            class="mobile-tab__mutation-group"
-            :disabled="paused"
-          >
-            <div v-if="pairingSas" ref="sasBlock" class="pairing-sas">
-              <p class="pairing-sas__title">Enter the code shown on the phone</p>
-              <p class="pairing-sas__hint">
-                The phone calling itself “{{ pairingSas.label || "the new device" }}” is showing an 8-digit code. Type
-                it here. Only a phone in your hand can give you the right one.
-              </p>
-              <div class="pairing-sas__field">
-                <input
-                  :value="typedSas"
-                  class="settings-input pairing-sas__input"
-                  data-testid="pairing-sas-input"
-                  type="text"
-                  inputmode="numeric"
-                  pattern="[0-9]{4} [0-9]{4}"
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-label="8-digit code shown on the phone"
-                  :disabled="approvalBusy"
-                  @input="onSasInput"
-                  @keyup.enter="submitTypedSas"
-                />
-                <span class="pairing-sas__slots" data-testid="pairing-sas-slots" aria-hidden="true">{{
-                  sasSlotGuide
-                }}</span>
-              </div>
-              <p v-if="approvalError" class="pairing-sas__error">{{ approvalError }}</p>
-              <div class="pairing-sas__actions">
-                <button
-                  type="button"
-                  class="button button--primary"
-                  :disabled="approvalBusy || sasDigitCount !== SAS_DIGITS"
-                  title="Activate this device. Enabled once you have typed all 8 digits of the code the phone shows."
-                  @click="submitTypedSas"
-                >
-                  <span v-if="approvalBusy" class="mobile-tab__spinner" aria-hidden="true"></span>
-                  {{ approvalBusy ? "Activating…" : "Activate" }}
-                </button>
-                <button
-                  type="button"
-                  class="button button--danger"
-                  :disabled="approvalBusy"
-                  title="Revoke this device. Its cloud access, token and queued commands are removed."
-                  @click="rejectPairing('sas-mismatch')"
-                >
-                  Mismatch — revoke
-                </button>
-                <button
-                  type="button"
-                  class="button button--ghost"
-                  :disabled="approvalBusy"
-                  title="Decide later. The device stays inactive and is revoked automatically if you never confirm."
-                  @click="dismissSas"
-                >
-                  Decide later
-                </button>
-              </div>
-            </div>
-
-            <!-- Pairing.
-
-           HIDDEN WHILE A CODE IS PENDING, so the code takes the place on screen the QR had. The
-           person has just held their phone up to that QR; the next thing they are told to do is
-           compare a code, and leaving the QR (and a second "+ Pair device" button) below it left
-           them scrolling a long tab looking for the one step that was actually theirs. "Decide
-           later" brings this back. -->
-            <div v-if="!pairingSas" class="pairing-section">
-              <!--
-          PAIR FIRST, NARROW LATER (and most people never will).
-
-          This used to open with twelve checkboxes — one row of profiles and one row of capabilities,
-          in identical boxes with no headings, so "Default" read as a sibling of "Receive
-          notifications" and the two questions looked like one list. They were also all ticked
-          already, which is the tell: the screen was asking a question whose answer it had itself
-          filled in. So the grant is stated in a sentence, the button is the next thing, and the
-          twelve boxes are behind a disclosure for the person who actually came to restrict
-          something. Nothing is removed — `Edit access` on the device row does the same job after
-          the fact, which is where a real "this phone should not touch that profile" decision tends
-          to get made anyway.
-        -->
-              <template v-if="!activePairing">
-                <p v-if="pairingExpired" class="mobile-tab__error" role="status">
-                  This pairing code expired. Generate a new one to continue.
-                </p>
-                <p class="pairing-section__label">
-                  The new phone gets <strong>{{ pairingGrantSummary }}</strong>. You can change that per device
-                  afterwards, with <em>Edit access</em>.
-                </p>
-                <button
-                  type="button"
-                  class="button pairing-section__action"
-                  :disabled="!canStartPairing || pairingBusy"
-                  :title="
-                    pairingUnavailableReason ||
-                    'Generate a single-use QR code. Valid for 120 seconds — scan it with strIDEterm Mobile\'s Pair device screen.'
-                  "
-                  @click="startPairing"
-                >
-                  {{ pairingBusy ? "Creating…" : pairingExpired ? "Generate new code" : "Pair a phone" }}
-                </button>
-                <button
-                  v-if="mobileDevices.length > 0"
-                  type="button"
-                  class="button button--ghost pairing-section__action"
-                  @click="addPhoneSetupOpen = false"
-                >
-                  Close setup
-                </button>
-                <p v-if="pairingError" class="mobile-tab__error">{{ pairingError }}</p>
-                <details class="pairing-limits">
-                  <summary class="pairing-limits__summary">Limit what this phone may use</summary>
-                  <p class="pairing-section__label">
-                    All current and future profiles are included. Exclude individual profiles with Edit access after
-                    pairing.
-                  </p>
-                  <p class="pairing-section__label">What it may do</p>
-                  <div class="pairing-picker">
-                    <label
-                      v-for="cap in CAPABILITY_OPTIONS"
-                      :key="cap.id"
-                      class="pairing-picker__option"
-                      :title="cap.title"
-                    >
-                      <input v-model="pairingCapabilities" type="checkbox" :value="cap.id" />
-                      <span>{{ cap.label }}</span>
-                    </label>
-                  </div>
-                </details>
-              </template>
-              <div v-else ref="pairingQr" class="pairing-qr">
-                <!--
-            OVER the code, not instead of it. Between the scan and the SAS appearing this desktop
-            recomputes the key proof, checks the grants against what the human ticked and writes the
-            record — and the screen used to show an unchanged QR for the whole of it, which is
-            indistinguishable from a scan that did nothing. The code stays underneath because the
-            work can still be REJECTED, and the next thing to do then is scan the same code again.
-          -->
-                <div class="pairing-qr__frame">
-                  <img v-if="qrDataUrl" :src="qrDataUrl" alt="Mobile pairing QR code" class="pairing-qr__img" />
-                  <div v-if="claimInFlight" class="pairing-qr__working" role="status" aria-live="polite">
-                    <span class="pairing-qr__spinner" aria-hidden="true"></span>
-                    <span class="pairing-qr__working-label">Checking the phone…</span>
-                  </div>
-                </div>
-                <div class="pairing-qr__instructions">
-                  <span class="pairing-qr__step">Step 2 of 3</span>
-                  <h3>Scan this code</h3>
-                  <p>Open strIDEterm Mobile on your phone, then choose <strong>Pair device</strong>.</p>
-                  <p class="pairing-qr__meta" title="The QR contains a single-use invitation.">
-                    <template v-if="claimInFlight">Phone found. Verifying its key…</template>
-                    <template v-else
-                      >Expires in <strong>{{ countdownSeconds }}s</strong>.</template
-                    >
-                  </p>
-                  <button type="button" class="button button--ghost" @click="cancelPairing">Cancel</button>
-                </div>
-              </div>
-            </div>
-          </fieldset>
+            ref="pairingSection"
+            v-model:pairing-capabilities="pairingCapabilities"
+            v-model:add-phone-setup-open="addPhoneSetupOpen"
+            :paused="paused"
+            :pairing-sas="pairingSas"
+            :typed-sas="typedSas"
+            :sas-digit-count="sasDigitCount"
+            :sas-slot-guide="sasSlotGuide"
+            :approval-busy="approvalBusy"
+            :approval-error="approvalError"
+            :has-active-pairing="!!activePairing"
+            :pairing-expired="pairingExpired"
+            :pairing-grant-summary="pairingGrantSummary"
+            :can-start-pairing="canStartPairing"
+            :pairing-busy="pairingBusy"
+            :pairing-unavailable-reason="pairingUnavailableReason"
+            :pairing-error="pairingError"
+            :mobile-device-count="mobileDevices.length"
+            :qr-data-url="qrDataUrl"
+            :claim-in-flight="claimInFlight"
+            :countdown-seconds="countdownSeconds"
+            @sas-input="onSasInput"
+            @submit-sas="submitTypedSas"
+            @reject="rejectPairing"
+            @dismiss-sas="dismissSas"
+            @start-pairing="startPairing"
+            @cancel-pairing="cancelPairing"
+          />
 
           <!-- Devices -->
           <!--
@@ -560,145 +313,47 @@
       that can turn it back on. `<details>` keeps its content in the DOM while closed, so nothing
       here becomes unreachable to a keyboard or to find-in-page.
     -->
-        <details
+        <MobileAdvancedSettings
           v-if="pairingReady && !activePairing && !pairingSas && (mobileEnabled || mobileDevices.length > 0)"
-          ref="advancedSettings"
-          class="mobile-tab__advanced"
-        >
-          <summary>Advanced</summary>
-
-          <fieldset class="mobile-tab__mutation-group" :disabled="paused">
-            <label
-              class="form-label form-label--inline"
-              title="Turns the whole Mobile feature on or off. Disabling stops the Firebase connection and any paired device stops receiving pushes/commands immediately (devices themselves stay paired)."
-            >
-              <input
-                type="checkbox"
-                :checked="mobileEnabled"
-                :disabled="enableBusy || (secureStorageMissing && !mobileEnabled)"
-                @change="onToggleEnabled"
-              />
-              <span>Enable Mobile</span>
-            </label>
-            <p v-if="secureStorageMissing" class="mobile-tab__error" role="alert">
-              {{ SECURE_STORAGE_REQUIRED_COPY }}
-            </p>
-            <p v-if="enableError" class="mobile-tab__error">{{ enableError }}</p>
-
-            <template v-if="mobileEnabled">
-              <!-- Connection health -->
-              <div class="status-row">
-                <span class="status-badge" :class="healthBadgeClass" :title="healthTitle">
-                  {{ healthLabel }}
-                </span>
-                <button
-                  type="button"
-                  class="button button--ghost"
-                  :disabled="healthBusy"
-                  title="Re-check the Firebase connection and, if disconnected, attempt to reconnect."
-                  @click="refreshHealth"
-                >
-                  {{ healthBusy ? "Refreshing…" : "Refresh" }}
-                </button>
-              </div>
-              <p
-                v-if="mobileConnectionHealth?.lastError"
-                class="mobile-tab__error"
-                :title="mobileConnectionHealth.lastError"
-              >
-                {{ describeNetworkErrorCode(mobileConnectionHealth.lastError) ?? mobileConnectionHealth.lastError }}
-              </p>
-
-              <!-- Quota -->
-              <div v-if="mobileQuota" class="quota-row" :title="quotaTitle">
-                <div class="quota-bar"><div class="quota-bar__fill" :style="{ width: quotaPercent + '%' }" /></div>
-                <span class="quota-label">
-                  {{ mobileQuota.used }} / {{ mobileQuota.limit }} pushes today ·
-                  {{ mobileQuota.reservedHighPriorityRemaining }} reserved for high-priority · resets
-                  {{ formatResetTime(mobileQuota.resetAt) }}
-                  <template v-if="mobileQuota.suppressedToday > 0">
-                    · {{ mobileQuota.suppressedToday }} suppressed by quota today
-                  </template>
-                </span>
-              </div>
-
-              <!-- Relay can be disabled here after automatic setup during account registration. -->
-              <div class="relay-block">
-                <label
-                  class="form-label form-label--inline"
-                  title="Lets a paired phone open a terminal through the hosted relay when this desktop is not reachable on the network. Off means no connector and no socket exist at all."
-                >
-                  <input
-                    type="checkbox"
-                    :checked="mobileRelayEnabled"
-                    :disabled="relayBusy"
-                    @change="onToggleRelayEnabled"
-                  />
-                  <span>Managed relay</span>
-                </label>
-                <p class="mobile-tab__intro relay-block__hint">
-                  Enabled automatically when you register this computer. Turn it off here any time. When connected,
-                  paired phones can open terminals from outside your network.
-                </p>
-                <p class="mobile-tab__intro relay-block__hint">
-                  Without it, a phone can only reach this desktop on your own network. With it, this desktop connects
-                  out to the relay and the phone reaches it through that — nothing on this machine is exposed to the
-                  internet.
-                </p>
-                <p class="mobile-tab__intro relay-block__hint">
-                  A relay session is end-to-end encrypted between this desktop and the phone; the relay forwards
-                  ciphertext it cannot read. Notifications and commands are end-to-end encrypted as well.
-                </p>
-                <label
-                  class="form-label form-label--inline"
-                  title="When on, this desktop refuses a relay session from a phone app that does not offer end-to-end encryption, instead of carrying that terminal in a form the relay could read."
-                >
-                  <input
-                    type="checkbox"
-                    data-testid="relay-require-e2e"
-                    :checked="mobileRelayRequireE2e"
-                    :disabled="requireE2eBusy"
-                    @change="onToggleRequireE2e"
-                  />
-                  <span>Require end-to-end encryption over the relay</span>
-                </label>
-                <p class="mobile-tab__intro relay-block__hint">
-                  A phone that cannot encrypt end-to-end gets no relay session. Turn this off only for an older phone
-                  app.
-                </p>
-                <p v-if="requireE2eError" class="mobile-tab__error" role="alert">{{ requireE2eError }}</p>
-                <p v-if="relayError" class="mobile-tab__error">{{ relayError }}</p>
-                <div v-if="mobileRelayEnabled" class="status-row">
-                  <span class="status-badge" :class="relayBadgeClass" :title="relayTitle">{{ relayLabel }}</span>
-                  <button
-                    type="button"
-                    class="button button--ghost"
-                    :disabled="relayStatusBusy"
-                    title="Re-read the relay's own state."
-                    @click="refreshRelayStatus"
-                  >
-                    {{ relayStatusBusy ? "Refreshing…" : "Refresh" }}
-                  </button>
-                </div>
-                <p
-                  v-if="mobileRelayEnabled && relayNetworkErrorText"
-                  class="mobile-tab__error"
-                  data-testid="relay-network-error"
-                  :title="mobileRelayStatus?.lastError"
-                >
-                  {{ relayNetworkErrorText }}
-                </p>
-              </div>
-            </template>
-          </fieldset>
-        </details>
+          :paused="paused"
+          :mobile-enabled="mobileEnabled"
+          :enable-busy="enableBusy"
+          :enable-error="enableError"
+          :secure-storage-missing="secureStorageMissing"
+          :secure-storage-required-copy="SECURE_STORAGE_REQUIRED_COPY"
+          :health-badge-class="healthBadgeClass"
+          :health-title="healthTitle"
+          :health-label="healthLabel"
+          :health-busy="healthBusy"
+          :mobile-connection-health="mobileConnectionHealth"
+          :mobile-quota="mobileQuota"
+          :quota-title="quotaTitle"
+          :quota-percent="quotaPercent"
+          :mobile-relay-enabled="mobileRelayEnabled"
+          :mobile-relay-status="mobileRelayStatus"
+          :mobile-relay-require-e2e="mobileRelayRequireE2e"
+          :relay-busy="relayBusy"
+          :relay-status-busy="relayStatusBusy"
+          :relay-error="relayError"
+          :relay-badge-class="relayBadgeClass"
+          :relay-title="relayTitle"
+          :relay-label="relayLabel"
+          :relay-network-error-text="relayNetworkErrorText"
+          :require-e2e-busy="requireE2eBusy"
+          :require-e2e-error="requireE2eError"
+          @toggle-enabled="onToggleEnabled"
+          @refresh-health="refreshHealth"
+          @toggle-relay-enabled="onToggleRelayEnabled"
+          @toggle-require-e2e="onToggleRequireE2e"
+          @refresh-relay-status="refreshRelayStatus"
+        />
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount, useId, watch } from "vue";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, useId, watch } from "vue";
 import { useAppStore } from "../../../stores/app.js";
 import MobileDeviceList from "../../mobile/MobileDeviceList.vue";
 import MobileStoreLink from "../../mobile/MobileStoreLink.vue";
@@ -708,13 +363,10 @@ import SettingsAccountTab from "./SettingsAccountTab.vue";
 import { getMobileAccessWarning } from "../../../lib/mobile-access-warning.js";
 import { describeNetworkErrorCode } from "../../../lib/network-error-copy.js";
 import { mobileErrorCopy, mobileResultReasonCopy } from "./mobile-error-copy.js";
-import { QR_COLORS_FOR_SCANNING, useQrCode } from "../../../composables/useQrCode.js";
-
-interface ProfileOption {
-  id: string;
-  name: string;
-  color?: string;
-}
+import MobileAdvancedSettings from "./MobileAdvancedSettings.vue";
+import MobileOverviewCards from "./MobileOverviewCards.vue";
+import MobilePairingSection from "./MobilePairingSection.vue";
+import { CAPABILITY_OPTIONS, useMobilePairing, type MobileCapability, type ProfileOption } from "./useMobilePairing.js";
 
 type MobileView = "overview" | "phones" | "account";
 
@@ -875,127 +527,6 @@ function onSubtabKeydown(event: KeyboardEvent, tab: MobileView): void {
     [(next + mobileTabs.length) % mobileTabs.length]?.focus();
 }
 
-const advancedSettings = ref<HTMLDetailsElement | null>(null);
-/**
- * The code block itself, so it can be brought to the person rather than the other way round.
- *
- * The SAS arrives asynchronously — the phone scans, the handshake completes, and the block appears
- * wherever this tab happens to be scrolled. Which was the complaint: you hold the phone up, it says
- * "compare the code", and the code is somewhere off-screen in a long settings page. Nothing else on
- * this tab steals scroll, and this only fires on the transition into a pending code.
- */
-const sasBlock = ref<HTMLElement | null>(null);
-watch(
-  () => pairingSas.value?.deviceId ?? null,
-  async (deviceId) => {
-    if (!deviceId) return;
-    activeView.value = "phones";
-    await nextTick();
-    sasBlock.value?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    // The code is typed from the phone, so the field is ready to type into immediately.
-    const input = sasBlock.value?.querySelector<HTMLInputElement>(".pairing-sas__input");
-    if (!input?.disabled) {
-      input?.focus({ preventScroll: true });
-    }
-  },
-  { immediate: true },
-);
-
-/** True while an approve/reject call is in flight, so the three buttons cannot be double-fired. */
-const approvalBusy = ref(false);
-/** A failure from the approval call, shown in place rather than swallowed — see `submitTypedSas`. */
-const approvalError = ref("");
-/** The phone activated in this panel, marked in the device list so the success is not lost among older rows. */
-const justPairedDeviceId = ref<string | null>(null);
-
-function dismissSas() {
-  approvalError.value = "";
-  appStore.dismissMobilePairingSas();
-}
-
-/** The short authentication string is always this many digits (mobile-crypto.ts `computePairingSas`). */
-const SAS_DIGITS = 8;
-/** What the user has typed from the phone. The expected code is never available in this component. */
-const typedSas = ref("");
-const sasDigitCount = computed(() => typedSas.value.replace(/\D/g, "").length);
-const sasSlotGuide = computed(() => {
-  const slots = " ".repeat(sasDigitCount.value).padEnd(SAS_DIGITS, "_");
-  return `${slots.slice(0, 4)} ${slots.slice(4)}`;
-});
-// A different pending device — or none, after a dismiss, a rejection or a successful activation —
-// starts from an empty field, so a code typed for one phone is never offered for the next.
-watch(
-  () => pairingSas.value?.deviceId ?? null,
-  () => {
-    typedSas.value = "";
-  },
-);
-function onSasInput(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const raw = input.value;
-  const digits = raw.replace(/\D/g, "").slice(0, SAS_DIGITS);
-  const formatted = digits.length > 4 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits;
-  const cursorPosition = (position: number) => {
-    const prefix = raw.slice(0, position);
-    const before = Math.min(prefix.replace(/\D/g, "").length, digits.length);
-    return before + (formatted.length > 4 && (before > 4 || (before === 4 && /\s$/.test(prefix))) ? 1 : 0);
-  };
-  const start = cursorPosition(input.selectionStart ?? raw.length);
-  const end = cursorPosition(input.selectionEnd ?? raw.length);
-  const direction = input.selectionDirection ?? undefined;
-  typedSas.value = formatted;
-  input.value = formatted;
-  input.setSelectionRange(start, end, direction);
-}
-
-const SAS_MISMATCH_COPY =
-  "That code does not match this desktop's. If the phone shows a different code, someone else may have used the invitation — choose Mismatch — revoke.";
-
-/**
- * "Activate" with the code typed from the phone (review 3 §3.6).
- *
- * The error is SHOWN, not logged and forgotten. An activation can fail — the cloud refuses a record it
- * still considers merely claimed, or cannot be reached — and the device then stays inert; a user who
- * pressed the button and saw nothing would reasonably assume pairing had completed. A `sas-mismatch`
- * gets its own copy rather than the generic one, because it is the one refusal that may mean the
- * invitation is in other hands and the user needs to be told what to do.
- */
-async function submitTypedSas() {
-  const pending = pairingSas.value;
-  if (!pending || approvalBusy.value || sasDigitCount.value !== SAS_DIGITS) return;
-  approvalBusy.value = true;
-  approvalError.value = "";
-  try {
-    const result = await appStore.approveMobileDevice(pending.deviceId, typedSas.value);
-    if (result.ok) {
-      justPairedDeviceId.value = pending.deviceId;
-      addPhoneSetupOpen.value = false;
-    } else {
-      approvalError.value =
-        result.reason === "sas-mismatch" ? SAS_MISMATCH_COPY : mobileResultReasonCopy(result.reason, "approve");
-    }
-  } catch (error) {
-    approvalError.value = mobileErrorCopy(error, "approve");
-  } finally {
-    approvalBusy.value = false;
-  }
-}
-
-/** "Mismatch — revoke", and the same path for any other reason the pairing must not proceed. */
-async function rejectPairing(reason: Parameters<typeof appStore.rejectMobileDevice>[1]) {
-  const pending = pairingSas.value;
-  if (!pending || approvalBusy.value) return;
-  approvalBusy.value = true;
-  approvalError.value = "";
-  try {
-    await appStore.rejectMobileDevice(pending.deviceId, reason);
-  } catch (error) {
-    approvalError.value = mobileErrorCopy(error, "reject");
-  } finally {
-    approvalBusy.value = false;
-  }
-}
-
 /** The badge text for a device that is not yet active — says which step it is waiting on. */
 function pendingStateLabel(state: string): string {
   switch (state) {
@@ -1023,60 +554,6 @@ function pendingStateHint(state: string): string {
   }
 }
 
-const profileOptions = computed<ProfileOption[]>(() =>
-  props.profiles.length > 0 ? props.profiles : [{ id: "default", name: "Default" }],
-);
-
-/**
- * The grants this dialog can hand out.
- *
- * These are the exact ids the desktop's COMMAND_POLICY table maps command types to
- * (electron/backend/mobile/mobile-command-policy.ts) — the list is what a device's `capabilities`
- * ends up containing, and the receiver derives what each command needs from its own type. Before
- * review 2 this dialog offered two coarse grants while the mobile stamped the command TYPE into a
- * `requiredCapability` field the desktop then compared against them, so no legitimately-paired
- * device's commands ever matched. Splitting destructive task actions, read-only status and the
- * WebView session out is the other half of that fix: "may pause a run" and "may throw a run away"
- * are not the same permission, and neither is "may see status" and "may open a live view of the
- * whole remote UI".
- */
-type MobileCapability = Parameters<typeof appStore.createMobilePairingInvitation>[0]["capabilities"][number];
-
-// Typed so an id the IPC schema does not know fails the typecheck.
-const CAPABILITY_OPTIONS: Array<{ id: MobileCapability; label: string; title: string }> = [
-  {
-    id: "notifications",
-    label: "Receive notifications",
-    title: "Receive alerts from this desktop and mark them read.",
-  },
-  {
-    id: "review.start",
-    label: "Start PR reviews",
-    title: "Prepare review agents and start reviews of Azure DevOps or GitHub pull requests and GitLab merge requests.",
-  },
-  { id: "status.read", label: "Read status", title: "See workspace and remote-access status. Read-only." },
-  {
-    id: "task.control",
-    label: "Control tasks",
-    title: "Pause, resume, edit the description, re-send the last instruction, and send a task back with feedback.",
-  },
-  {
-    id: "task.destructive",
-    label: "Stop and reset tasks",
-    title: "Stop or reset a running task. This throws work away — grant separately from Control tasks.",
-  },
-  {
-    id: "remote.request",
-    label: "Request remote access",
-    title: "Ask this desktop to (re)connect its tunnel.",
-  },
-  {
-    id: "remote.webSession",
-    label: "Open the remote UI",
-    title:
-      "Open the remote web UI in a WebView for the profiles this device may use, including their terminals (a shell on this computer under your account) and files. It does not include this app's administration: tokens, tunnels, integrations and settings.",
-  },
-];
 function profileLabel(profileId: string): string {
   return profileOptions.value.find((p) => p.id === profileId)?.name || profileId;
 }
@@ -1087,16 +564,6 @@ function formatTimestamp(ts: number): string {
   if (!ts) return "never";
   return new Date(ts).toLocaleString();
 }
-function formatResetTime(ts: number): string {
-  if (!ts) return "";
-  return new Date(ts).toLocaleString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    day: "2-digit",
-    month: "2-digit",
-  });
-}
-
 // --- Enable/disable ---
 const enableBusy = ref(false);
 const enableError = ref("");
@@ -1322,125 +789,53 @@ const quotaTitle = computed(
 );
 
 // --- Pairing ---
-const pairingProfileIds = computed(() => profileOptions.value.map((p) => p.id));
-const pairingCapabilities = ref<MobileCapability[]>(CAPABILITY_OPTIONS.map((c) => c.id));
-const addPhoneSetupOpen = ref(false);
-const pairingQr = ref<HTMLElement | null>(null);
-const pairingBusy = ref(false);
-const pairingError = ref("");
-
-/**
- * What the sentence above the button promises — derived from the selection, never hardcoded.
- *
- * The default hands out everything, so the common reading is "all profiles and everything a phone
- * can do". It has to stay honest when somebody opens the disclosure and unticks: a line that said
- * "everything" over a narrowed grant would be worse than the twelve checkboxes it replaced.
- */
-const pairingGrantSummary = computed(() => {
-  const profileCount = profileOptions.value.length;
-  const capCount = CAPABILITY_OPTIONS.length;
-  const profiles =
-    pairingProfileIds.value.length >= profileCount
-      ? "all profiles"
-      : `${pairingProfileIds.value.length} of ${profileCount} profiles`;
-  const capabilities =
-    pairingCapabilities.value.length >= capCount
-      ? "everything a paired phone can do"
-      : !pairingCapabilities.value.includes("review.start") && pairingCapabilities.value.length === capCount - 1
-        ? "all standard capabilities; starting PR reviews is off"
-        : `${pairingCapabilities.value.length} of ${capCount} capabilities`;
-  return `${profiles} and ${capabilities}`;
-});
+const pairingSection = ref<InstanceType<typeof MobilePairingSection> | null>(null);
+const sasBlock = computed(() => pairingSection.value?.sasBlock ?? null);
+const pairingQr = computed(() => pairingSection.value?.pairingQr ?? null);
 const nowTick = ref(Date.now());
+const {
+  profileOptions,
+  approvalBusy,
+  approvalError,
+  justPairedDeviceId,
+  dismissSas,
+  typedSas,
+  sasDigitCount,
+  sasSlotGuide,
+  onSasInput,
+  submitTypedSas,
+  rejectPairing,
+  pairingCapabilities,
+  addPhoneSetupOpen,
+  pairingBusy,
+  pairingError,
+  pairingGrantSummary,
+  activePairing,
+  pairingExpired,
+  countdownSeconds,
+  claimInFlight,
+  qrDataUrl,
+  startPairing,
+  addPhone,
+  connectFirstPhone,
+  cancelPairing,
+} = useMobilePairing({
+  appStore,
+  props,
+  activeView,
+  nowTick,
+  paused,
+  pairingSas,
+  pairingReady,
+  canStartPairing,
+  mobileEnabled,
+  setEnabled,
+  enableError,
+  sasBlock,
+  pairingQr,
+});
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let relayOverviewTimer: ReturnType<typeof setInterval> | null = null;
-
-const activePairing = computed(() => {
-  const invitation = appStore.mobilePairingInvitation;
-  if (!invitation?.expiresAt) return null;
-  return invitation.expiresAt - nowTick.value > 0 ? invitation : null;
-});
-const pairingExpired = computed(() => {
-  const invitation = appStore.mobilePairingInvitation;
-  return !!invitation?.expiresAt && invitation.expiresAt <= nowTick.value;
-});
-const countdownSeconds = computed(() => {
-  const invitation = appStore.mobilePairingInvitation;
-  if (!invitation?.expiresAt) return 0;
-  return Math.max(0, Math.ceil((invitation.expiresAt - nowTick.value) / 1000));
-});
-const qrPayload = computed(() => (activePairing.value ? JSON.stringify(activePairing.value) : ""));
-/** True from the moment a phone scans the code until the SAS appears or the claim is rejected. */
-const claimInFlight = computed(() => appStore.mobilePairingClaimInFlight === true);
-// Black on white, not the app's pale-on-transparent default: this code is read by a phone camera off
-// a monitor, so it needs real luminance contrast rather than one that matches the dialog. See
-// QR_COLORS_FOR_SCANNING for what the default was doing here.
-//
-// Four pixels per module rather than six, because the whole symbol has to be VISIBLE AT ONCE. At six
-// the ~79-module pairing payload produces a 474px bitmap that does not fit this dialog's scroll area,
-// and a QR with its top finder patterns scrolled out of view cannot be decoded at all — worse than a
-// small one. Generating smaller keeps every module square and identical; sizing the finished image
-// down in CSS would not.
-const { qrDataUrl } = useQrCode(qrPayload, QR_COLORS_FOR_SCANNING, 4);
-
-async function startPairing() {
-  if (!canStartPairing.value || paused.value || pairingBusy.value || pairingSas.value) return;
-  if (pairingProfileIds.value.length === 0) {
-    pairingError.value = "Select at least one profile.";
-    return;
-  }
-  if (pairingCapabilities.value.length === 0) {
-    pairingError.value = "Select at least one capability.";
-    return;
-  }
-  pairingBusy.value = true;
-  pairingError.value = "";
-  justPairedDeviceId.value = null;
-  nowTick.value = Date.now();
-  try {
-    await appStore.createMobilePairingInvitation({
-      profileAllowlist: [...pairingProfileIds.value],
-      capabilities: [...pairingCapabilities.value],
-    });
-    nowTick.value = Date.now();
-  } catch (err) {
-    pairingError.value = mobileErrorCopy(err, "pair");
-  } finally {
-    pairingBusy.value = false;
-  }
-}
-
-/**
- * Straight to the QR. The setup is opened only after the attempt, so it is where a failed or expired
- * code offers its retry — opening it first put a second "Pair a phone" click between this and the QR.
- */
-async function addPhone(): Promise<void> {
-  await connectFirstPhone();
-  if (mobileEnabled.value) addPhoneSetupOpen.value = true;
-}
-
-async function connectFirstPhone(): Promise<void> {
-  activeView.value = "phones";
-  await nextTick();
-  if (paused.value || !pairingReady.value || !canStartPairing.value || pairingBusy.value || pairingSas.value) return;
-
-  if (!mobileEnabled.value) {
-    if (!(await setEnabled(true))) return;
-    await nextTick();
-    if (!mobileEnabled.value) {
-      enableError.value = "Phone pairing is still off. Try turning it on again.";
-      return;
-    }
-  }
-
-  if (!activePairing.value) await startPairing();
-  await nextTick();
-  pairingQr.value?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-}
-async function cancelPairing() {
-  addPhoneSetupOpen.value = false;
-  await appStore.cancelMobilePairingInvitation();
-}
 
 const reviewError = reactive(new Map<string, string>());
 async function reviewPendingPairing(deviceId: string) {
@@ -1617,6 +1012,8 @@ onBeforeUnmount(() => {
 });
 </script>
 
+<style scoped src="./mobile-connection-panel.css"></style>
+
 <style scoped>
 .mobile-tab__controls {
   display: grid;
@@ -1626,18 +1023,12 @@ onBeforeUnmount(() => {
   margin: 0;
   border: 0;
 }
-.mobile-tab__mutation-group {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
+
 .mobile-tab__phone-view {
   display: grid;
   gap: 12px;
 }
+
 .mobile-tab {
   display: grid;
   gap: 14px;
@@ -1654,6 +1045,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: rgba(var(--tint), 0.025);
 }
+
 .mobile-tab__subtab {
   min-height: 36px;
   border: 1px solid transparent;
@@ -1664,17 +1056,11 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 12px;
 }
+
 .mobile-tab__subtab--active {
   color: var(--text, var(--fg, #222));
   border-color: color-mix(in srgb, var(--accent, #f2a63b) 60%, transparent);
   background: color-mix(in srgb, var(--accent, #f2a63b) 12%, transparent);
-}
-.mobile-tab__subtab:focus-visible,
-.mobile-tab button:focus-visible,
-.mobile-tab__privacy > summary:focus-visible,
-.mobile-tab__advanced > summary:focus-visible {
-  outline: 2px solid var(--accent, #f2a63b);
-  outline-offset: 2px;
 }
 
 /* The two halves of this tab. A rule rather than a blank line, because the account half is a whole
@@ -1685,119 +1071,16 @@ onBeforeUnmount(() => {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border, #333);
 }
-.mobile-tab__overview-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-.mobile-tab__summary-card {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  padding: 13px;
-  border: 1px solid var(--border, #333);
-  border-radius: 8px;
-  background: rgba(var(--tint), 0.025);
-}
-.mobile-tab__summary-card--ready {
-  border-color: color-mix(in srgb, #34d399 34%, var(--border, #333));
-}
-.mobile-tab__summary-card--wide {
-  grid-column: 1 / -1;
-}
-.mobile-tab__summary-label {
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.mobile-tab__summary-note {
-  color: var(--muted);
-  font-size: 12px;
-}
-.mobile-tab__summary-status {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 24px;
-}
-.mobile-tab__state-icon {
-  display: grid;
-  place-items: center;
-  width: 23px;
-  height: 23px;
-  flex: none;
-  border-radius: 50%;
-}
-.mobile-tab__state-icon svg {
-  width: 15px;
-  height: 15px;
-}
-.mobile-tab__state-icon--ready {
-  color: #34d399;
-  background: rgba(52, 211, 153, 0.12);
-}
-.mobile-tab__state-icon--idle {
-  color: var(--muted);
-  background: rgba(var(--tint), 0.07);
-}
-.mobile-tab__paired-phones {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 3px;
-}
-.mobile-tab__phone-name {
-  max-width: 100%;
-  padding: 3px 7px;
-  border: 1px solid var(--border, #333);
-  border-radius: 5px;
-  color: var(--text);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.mobile-tab__relay-traffic {
-  display: grid;
-  gap: 2px;
-  margin-top: 3px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border, #333);
-  font-size: 11px;
-}
-.mobile-tab__relay-traffic span {
-  color: var(--muted);
-}
-.mobile-tab__relay-traffic strong {
-  font-size: 12px;
-}
-.mobile-tab__card-action svg {
-  width: 14px;
-  height: 14px;
-}
-.mobile-tab__relay-action--stop {
-  color: var(--text);
-}
-.mobile-tab__relay-action--stop svg {
-  color: #ff8ca4;
-}
-.mobile-tab__relay-action--stop:hover:not(:disabled) {
-  background: rgba(255, 111, 141, 0.11);
-}
+
 .mobile-tab__section--auxiliary {
   padding-bottom: 0;
   border-bottom: 0;
 }
+
 .mobile-tab__section--auxiliary:has(.account-tab:empty) {
   display: none;
 }
-.mobile-tab__card-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  justify-self: start;
-  margin-top: auto;
-}
+
 .mobile-tab__inline-action {
   padding: 0;
   border: 0;
@@ -1807,11 +1090,6 @@ onBeforeUnmount(() => {
   font: inherit;
   text-decoration: underline;
 }
-@media (max-width: 520px) {
-  .mobile-tab__overview-grid {
-    grid-template-columns: 1fr;
-  }
-}
 
 .mobile-tab__section-title {
   margin: 0;
@@ -1820,27 +1098,23 @@ onBeforeUnmount(() => {
   letter-spacing: 0.06em;
   color: var(--muted);
 }
+
 .mobile-tab__phone-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
+
 .mobile-tab__add-phone {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
+
 .mobile-tab__add-phone svg {
   width: 14px;
   height: 14px;
-}
-
-.mobile-tab__intro {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
 }
 
 .mobile-tab__access-warning {
@@ -1877,6 +1151,7 @@ onBeforeUnmount(() => {
 .mobile-tab__intro--muted {
   opacity: 0.75;
 }
+
 .mobile-tab__steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1886,6 +1161,7 @@ onBeforeUnmount(() => {
   list-style: none;
   counter-reset: mobile-step;
 }
+
 .mobile-tab__steps li {
   display: grid;
   gap: 3px;
@@ -1894,117 +1170,33 @@ onBeforeUnmount(() => {
   border-radius: 7px;
   counter-increment: mobile-step;
 }
+
 .mobile-tab__steps li::before {
   content: counter(mobile-step);
   color: var(--accent, #f2a63b);
   font-size: 11px;
   font-weight: 700;
 }
+
 .mobile-tab__steps .mobile-tab__step--active {
   border-color: color-mix(in srgb, var(--accent, #f2a63b) 70%, var(--border, #333));
   background: color-mix(in srgb, var(--accent, #f2a63b) 8%, transparent);
 }
+
 .mobile-tab__steps strong {
   font-size: 12px;
 }
+
 .mobile-tab__steps span {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.35;
 }
+
 @media (max-width: 560px) {
   .mobile-tab__steps {
     grid-template-columns: 1fr;
   }
-}
-.mobile-tab__spinner {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  margin-right: 6px;
-  vertical-align: -1px;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  opacity: 0.8;
-  animation: mobile-tab-spin 0.8s linear infinite;
-}
-@keyframes mobile-tab-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mobile-tab__spinner {
-    animation: none;
-  }
-}
-.mobile-tab__error {
-  color: var(--danger);
-  font-size: 12px;
-  margin: 0;
-}
-
-/* The collapsed tail of the tab. `display: grid` only once open, so the closed state is just the
-   summary line and not a grid with a hidden row's gap under it. */
-.mobile-tab__advanced {
-  padding-top: 8px;
-  border-top: 1px solid var(--border, #333);
-}
-
-.mobile-tab__advanced[open] {
-  display: grid;
-  gap: 10px;
-}
-
-.mobile-tab__privacy > summary,
-.mobile-tab__advanced > summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-  cursor: pointer;
-  list-style: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  user-select: none;
-}
-.mobile-tab__privacy > summary::-webkit-details-marker,
-.mobile-tab__advanced > summary::-webkit-details-marker {
-  display: none;
-}
-.mobile-tab__privacy > summary::before,
-.mobile-tab__advanced > summary::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  flex: none;
-  margin-left: 2px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(-45deg);
-}
-.mobile-tab__privacy[open] > summary::before,
-.mobile-tab__advanced[open] > summary::before {
-  transform: rotate(45deg);
-}
-.mobile-tab__privacy > summary:hover,
-.mobile-tab__advanced > summary:hover {
-  color: var(--text);
-}
-
-.relay-block {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: rgba(var(--tint), 0.03);
-}
-
-.relay-block__hint {
-  margin: 0;
 }
 
 .mobile-tab__empty {
@@ -2019,9 +1211,11 @@ onBeforeUnmount(() => {
   line-height: 1.5;
   margin: 0;
 }
+
 .mobile-tab__privacy-copy {
   margin: 4px 0 0 19px;
 }
+
 .mobile-tab__resume-card {
   display: grid;
   justify-items: start;
@@ -2032,159 +1226,14 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--accent, #f2a63b) 8%, transparent);
   font-size: 12px;
 }
+
 .mobile-tab__resume-card > span {
   color: var(--muted);
-}
-
-.form-label--inline {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.form-label--inline input[type="checkbox"] {
-  width: auto;
-  accent-color: var(--accent);
-  margin: 0;
-}
-
-.status-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.status-badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 10px;
-}
-
-.badge--ok {
-  background: rgba(0, 200, 100, 0.15);
-  color: #0c6;
-}
-
-.badge--off {
-  background: rgba(var(--tint), 0.06);
-  color: var(--muted);
-}
-
-.badge--warn {
-  background: rgba(255, 180, 0, 0.18);
-  color: #b07a00;
 }
 
 .badge--pending {
   background: rgba(255, 180, 0, 0.18);
   color: #b07a00;
-}
-
-.quota-row {
-  display: grid;
-  gap: 4px;
-}
-
-.quota-bar {
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(var(--tint), 0.08);
-  overflow: hidden;
-}
-
-.quota-bar__fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.2s ease;
-}
-
-.quota-label {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.pairing-section {
-  display: grid;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.pairing-sas {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-}
-
-.pairing-sas__title {
-  font-size: 13px;
-  font-weight: 600;
-  margin: 0;
-}
-
-.pairing-sas__field {
-  position: relative;
-  font-family: var(--font-mono, monospace);
-  font-size: 22px;
-  line-height: 1.4;
-  letter-spacing: 0.14em;
-  width: calc(9ch + 9 * 0.14em + 26px);
-  max-width: 100%;
-}
-
-.pairing-sas__input {
-  font: inherit;
-  letter-spacing: inherit;
-  width: 100%;
-  padding: 8px 10px;
-  box-sizing: border-box;
-}
-
-.pairing-sas__slots {
-  position: absolute;
-  inset-inline-start: 11px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted);
-  white-space: pre;
-  pointer-events: none;
-  user-select: none;
-}
-
-.pairing-sas__hint {
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.5;
-  margin: 0;
-}
-
-.pairing-sas__error {
-  font-size: 12px;
-  color: var(--danger, #c0392b);
-  line-height: 1.5;
-  margin: 0;
-}
-
-.pairing-sas__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.pairing-section__label {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 0;
-}
-.pairing-section__action {
-  justify-self: start;
 }
 
 .pairing-progress {
@@ -2195,16 +1244,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--accent, #f59e0b);
   border-radius: 10px;
   background: color-mix(in srgb, var(--accent, #f59e0b) 9%, transparent);
-}
-
-.pairing-progress__spinner {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border: 2px solid var(--accent, #f59e0b);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: mobile-tab-spin 0.8s linear infinite;
 }
 
 .pairing-progress strong {
@@ -2221,126 +1260,6 @@ onBeforeUnmount(() => {
   .pairing-progress__spinner {
     animation: none;
   }
-}
-
-/* The optional narrowing. Same disclosure idiom as the tab's Advanced tail, one level in. */
-.pairing-limits[open] {
-  display: grid;
-  gap: 6px;
-}
-
-.pairing-limits__summary {
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--muted);
-  user-select: none;
-}
-
-.pairing-limits__summary:hover {
-  color: var(--fg, inherit);
-}
-
-.pairing-picker {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 6px 12px;
-}
-
-.pairing-picker__option {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  padding: 5px 7px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-
-.pairing-picker__option:hover {
-  background: color-mix(in srgb, var(--fg, #fff) 5%, transparent);
-}
-
-.pairing-picker__option input {
-  flex: 0 0 auto;
-  width: auto;
-  margin: 2px 0 0;
-  padding: 0;
-  accent-color: var(--accent);
-}
-
-.pairing-picker__option span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.pairing-qr {
-  display: grid;
-  grid-template-columns: auto minmax(180px, 1fr);
-  align-items: center;
-  gap: 8px;
-}
-.pairing-qr__instructions {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-  padding: 4px 8px;
-}
-.pairing-qr__instructions h3,
-.pairing-qr__instructions p {
-  margin: 0;
-}
-.pairing-qr__instructions h3 {
-  font-size: 16px;
-}
-.pairing-qr__instructions > p:not(.pairing-qr__meta) {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.pairing-qr__step {
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-@media (max-width: 620px) {
-  .pairing-qr {
-    grid-template-columns: 1fr;
-    justify-items: start;
-  }
-  .pairing-qr__instructions {
-    padding: 0;
-  }
-}
-
-/*
- * Rendered at its NATURAL size, and never scaled down.
- *
- * This code is read by a phone camera pointed at a monitor, and the payload is large — version,
- * pairing id, a 256-bit secret, a 256-bit key-proof challenge, two device ids, a label, a public key
- * and a fingerprint — so the symbol has a high version and therefore many small modules. At the
- * previous fixed 200px the generated bitmap (six device pixels per module) was being downscaled by
- * more than half, which does not merely make it smaller: interpolation blends adjacent modules into
- * grey and destroys the edges a decoder looks for. Scanning it off a screen was close to impossible.
- *
- * `max-width` keeps a narrow dialog from reintroducing the same downscale, and `pixelated` means
- * that if it ever does happen the modules stay square instead of being blurred together.
- */
-.pairing-qr__img {
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  image-rendering: pixelated;
-  background: white;
-  padding: 12px;
-  border-radius: 6px;
-}
-
-.pairing-qr__meta {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 0;
 }
 
 .device-list {
@@ -2365,9 +1284,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
 }
+
 .device-item__fingerprint summary {
   cursor: pointer;
 }
+
 .device-item__fingerprint code {
   overflow-wrap: anywhere;
 }
@@ -2382,55 +1303,6 @@ onBeforeUnmount(() => {
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 10px;
-}
-
-.pairing-qr__frame {
-  position: relative;
-  display: inline-block;
-  line-height: 0;
-}
-
-/* Covers the code rather than replacing it, and dims rather than hides: the symbol stays legible
-   underneath, so a user who scanned a moment too early can still see what they scanned. */
-.pairing-qr__working {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: rgb(0 0 0 / 62%);
-  border-radius: 4px;
-  line-height: 1.3;
-}
-
-.pairing-qr__working-label {
-  font-size: 12px;
-  color: #fff;
-}
-
-.pairing-qr__spinner {
-  width: 22px;
-  height: 22px;
-  border: 2px solid rgb(255 255 255 / 35%);
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: pairing-qr-spin 0.8s linear infinite;
-}
-
-@keyframes pairing-qr-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* Respecting the OS setting rather than spinning regardless: the label alone still answers the
-   question the spinner is there to answer. */
-@media (prefers-reduced-motion: reduce) {
-  .pairing-qr__spinner {
-    animation: none;
-  }
 }
 
 .device-item__action {
@@ -2528,14 +1400,5 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--border);
-}
-
-.button--danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-.button--danger:hover {
-  background: rgba(255, 60, 60, 0.1);
 }
 </style>
