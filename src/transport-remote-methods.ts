@@ -563,6 +563,46 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
       fetchJson("/api/github/issue-attachment", payload) as Promise<GitHubIssueAttachmentResult>,
     createGitHubIssue: (payload) =>
       fetchJson("/api/github/issues/create", payload) as ReturnType<NonNullable<StridetermAPI["createGitHubIssue"]>>,
+    updateGitHubIssue: (payload) =>
+      fetchJson("/api/github/issues/update", payload) as ReturnType<NonNullable<StridetermAPI["updateGitHubIssue"]>>,
+    setGitHubIssueStatus: (payload) =>
+      fetchJson("/api/github/issues/status", payload) as ReturnType<NonNullable<StridetermAPI["setGitHubIssueStatus"]>>,
+    runGitHubActionsCommand: (payload) =>
+      fetchJson("/api/github/actions-command", payload) as ReturnType<
+        NonNullable<StridetermAPI["runGitHubActionsCommand"]>
+      >,
+    githubUpdatePullRequestLabels: (payload) =>
+      fetchJson("/api/github/pull-requests/labels", payload) as ReturnType<
+        NonNullable<StridetermAPI["githubUpdatePullRequestLabels"]>
+      >,
+    githubUpdatePullRequestAssignees: (payload) =>
+      fetchJson("/api/github/pull-requests/assignees", payload) as ReturnType<
+        NonNullable<StridetermAPI["githubUpdatePullRequestAssignees"]>
+      >,
+    githubRequestPullRequestReviewer: (payload) =>
+      fetchJson("/api/github/pull-requests/request-reviewer", payload) as ReturnType<
+        NonNullable<StridetermAPI["githubRequestPullRequestReviewer"]>
+      >,
+    setGitHubPullRequestFollow: (payload) =>
+      fetchJson("/api/github/pull-requests/follow", payload) as ReturnType<
+        NonNullable<StridetermAPI["setGitHubPullRequestFollow"]>
+      >,
+    updateGitLabIssue: (payload) =>
+      fetchJson("/api/gitlab/issues/update", payload) as ReturnType<NonNullable<StridetermAPI["updateGitLabIssue"]>>,
+    setGitLabIssueStatus: (payload) =>
+      fetchJson("/api/gitlab/issues/status", payload) as ReturnType<NonNullable<StridetermAPI["setGitLabIssueStatus"]>>,
+    retryGitLabProjectPipeline: (payload) =>
+      fetchJson("/api/gitlab/project-pipelines/retry", payload) as ReturnType<
+        NonNullable<StridetermAPI["retryGitLabProjectPipeline"]>
+      >,
+    cancelGitLabProjectPipeline: (payload) =>
+      fetchJson("/api/gitlab/project-pipelines/cancel", payload) as ReturnType<
+        NonNullable<StridetermAPI["cancelGitLabProjectPipeline"]>
+      >,
+    setGitLabMergeRequestFollow: (payload) =>
+      fetchJson("/api/gitlab/merge-requests/follow", payload) as ReturnType<
+        NonNullable<StridetermAPI["setGitLabMergeRequestFollow"]>
+      >,
     commentGitHubIssue: (payload) =>
       fetchJson("/api/github/issues/comment", payload) as ReturnType<NonNullable<StridetermAPI["commentGitHubIssue"]>>,
     setGitHubCommentReaction: (payload) => fetchJson("/api/github/comment-reaction", payload),

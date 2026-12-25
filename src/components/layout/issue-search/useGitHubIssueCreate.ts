@@ -2,7 +2,7 @@ import { computed, ref } from "vue";
 import { type GitHubIssueCreateResult, type GitHubIssue } from "../../../../electron/shared/github-issue.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { issueTitleFromQuery, mayHaveBeenCreated } from "../../../lib/new-issue.js";
-import { isPeerWindow } from "../../../window-backend.js";
+import { canRunRepositoryActions } from "../../../lib/repository-actions.js";
 import { readableGitHubFailure } from "../../../lib/github-failure.js";
 import { rlog } from "../../../lib/renderer-log.js";
 import type { useIssueSearchState } from "./useIssueSearchState.js";
@@ -62,12 +62,9 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
   const savingIssueCreation = ref(false);
 
   // Over a remote connection only a paired phone may create, and only when its desktop has the route.
-  const canCreateGitHubIssue = computed(() => {
-    const api = store.getApi();
-    if (!api?.createGitHubIssue) return false;
-    if (!api.isRemote && !isPeerWindow()) return true;
-    return store.isMobileSession() && store.payload?.meta?.capabilities?.mobileGitHubIssueCreate === true;
-  });
+  const canCreateGitHubIssue = computed(
+    () => canRunRepositoryActions("mobileGitHubIssueCreate") && Boolean(store.getApi()?.createGitHubIssue),
+  );
 
   function startGitHubIssueCreation(): void {
     const account = githubConnections.value.find(({ id }) => id === githubAccountId.value);

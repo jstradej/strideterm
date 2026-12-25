@@ -512,6 +512,7 @@ import {
 import { jiraIssueFilePath } from "../../../../electron/shared/jira-development.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { reviewProviderInfo, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
+import { canRunRepositoryActions, lostAnswerAs } from "../../../lib/repository-actions.js";
 
 const props = defineProps<{ workspaceId: string }>();
 
@@ -770,8 +771,10 @@ const gitHubRepositoryStatuses = reactive<Record<string, GitHubIssueStatusOption
 const gitHubStatusConfirm = reactive<Record<string, GitHubIssueStatusOption | undefined>>({});
 const gitHubRepositoryKey = (item: GitHubWorkItem) => `${item.ref.connectionId}|${item.ref.repository.toLowerCase()}`;
 const gitHubConfirm = reactive<Record<string, "completed" | "not_planned" | "reopen" | undefined>>({});
-// Closing and reopening are edits on GitHub, so they exist only where the transport offers them (the desktop).
-const canChangeGitHubState = computed(() => typeof api?.updateGitHubIssue === "function");
+// Closing and reopening are edits on GitHub, so they exist on the desktop and on a paired phone.
+const canChangeGitHubState = computed(
+  () => canRunRepositoryActions("mobileRepositoryActions", api) && typeof api?.updateGitHubIssue === "function",
+);
 
 function gitHubView(item: GitHubWorkItem) {
   const live = gitHubLive[gitHubItemKey(item)];
@@ -784,11 +787,11 @@ function gitHubView(item: GitHubWorkItem) {
   };
 }
 /**
- * The statuses to offer for a linked issue: only on the desktop, and only when the repository has statuses. Whether
+ * The statuses to offer for a linked issue: only where it may be changed, and only when the repository has statuses. Whether
  * the account may set them is not known here (the pane reads no permissions), so GitHub's refusal comes back as a toast.
  */
 function gitHubStatusChoices(item: GitHubWorkItem): GitHubIssueStatusOption[] {
-  if (typeof api?.setGitHubIssueStatus !== "function") return [];
+  if (!canChangeGitHubState.value || typeof api?.setGitHubIssueStatus !== "function") return [];
   return (gitHubRepositoryStatuses[gitHubRepositoryKey(item)] ?? []).filter(
     (option) => !isGitHubDuplicateStatus(option),
   );
@@ -878,15 +881,17 @@ async function changeGitHubIssueState(item: GitHubWorkItem, action: "completed" 
       async () => {
         // The write carries the version it was shown against, so it starts from a fresh read.
         const issue = await readGitHubIssue(item);
-        const result = await api.updateGitHubIssue({
-          connectionId: issue.connectionId,
-          repository: issue.repository,
-          number: issue.number,
-          issueId: issue.id,
-          ...(issue.nodeId && { expectedNodeId: issue.nodeId }),
-          expectedUpdatedAt: issue.updatedAt,
-          ...(action === "reopen" ? { action: "reopen" } : { action: "close", reason: action }),
-        });
+        const result = await api
+          .updateGitHubIssue({
+            connectionId: issue.connectionId,
+            repository: issue.repository,
+            number: issue.number,
+            issueId: issue.id,
+            ...(issue.nodeId && { expectedNodeId: issue.nodeId }),
+            expectedUpdatedAt: issue.updatedAt,
+            ...(action === "reopen" ? { action: "reopen" } : { action: "close", reason: action }),
+          })
+          .catch(lostAnswerAs("The change may have reached GitHub. Refresh and check it before trying again."));
         if (result.state === "uncertain" || result.state === "posted") {
           throw new Error("GitHub did not confirm the change. Refresh the issue and check its state.");
         }
@@ -931,15 +936,17 @@ async function changeGitHubIssueStatus(item: GitHubWorkItem, option: GitHubIssue
     await notifications.runWithToast("Could not change the status of the GitHub issue", async () => {
       // The write carries the version it was shown against, so it starts from a fresh read.
       const issue = await readGitHubIssue(item);
-      const result = await api.setGitHubIssueStatus({
-        connectionId: issue.connectionId,
-        repository: issue.repository,
-        number: issue.number,
-        issueId: issue.id,
-        ...(issue.nodeId && { expectedNodeId: issue.nodeId }),
-        expectedUpdatedAt: issue.updatedAt,
-        statusId: option.id,
-      });
+      const result = await api
+        .setGitHubIssueStatus({
+          connectionId: issue.connectionId,
+          repository: issue.repository,
+          number: issue.number,
+          issueId: issue.id,
+          ...(issue.nodeId && { expectedNodeId: issue.nodeId }),
+          expectedUpdatedAt: issue.updatedAt,
+          statusId: option.id,
+        })
+        .catch(lostAnswerAs("The change may have reached GitHub. Refresh and check it before trying again."));
       if (result.state === "confirmed" || result.state === "conflict") {
         gitHubLive[key] = { ...issue, ...result.issue };
       }

@@ -85,6 +85,8 @@ To start a workflow manually, choose a **Workflow**, enter a **Branch or tag** a
 
 To repeat a run, select **Review rerun**. To stop an active run, select **Review cancellation** if available. Check the selected run before confirming.
 
+On a paired phone or in a browser you can also edit, close and reopen issues, and start, repeat or stop runs. A repeated run can repeat its deployments.
+
 ## Browse Projects
 
 Open **Projects**, choose a repository and select a project. To move an issue, choose its destination from the column menu next to the issue.

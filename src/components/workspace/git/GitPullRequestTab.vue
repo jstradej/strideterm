@@ -450,21 +450,21 @@
     </article>
     <p v-if="linkActionMessage" class="git-card__hint" role="status">{{ linkActionMessage }}</p>
     <GitHubPrMetadata
-      v-if="api.githubUpdatePullRequestLabels && metadataTarget"
+      v-if="canChangePullRequest && api.githubUpdatePullRequestLabels && metadataTarget"
       :key="JSON.stringify(metadataTarget)"
       :target="metadataTarget"
       field="labels"
       :update-labels="api.githubUpdatePullRequestLabels"
     />
     <GitHubPrMetadata
-      v-if="api.githubUpdatePullRequestAssignees && metadataTarget"
+      v-if="canChangePullRequest && api.githubUpdatePullRequestAssignees && metadataTarget"
       :key="`assignees:${JSON.stringify(metadataTarget)}`"
       :target="metadataTarget"
       field="assignees"
       :update-assignees="api.githubUpdatePullRequestAssignees"
     />
     <GitHubPrMetadata
-      v-if="api.githubRequestPullRequestReviewer && metadataTarget"
+      v-if="canChangePullRequest && api.githubRequestPullRequestReviewer && metadataTarget"
       :key="`reviewer:${JSON.stringify(metadataTarget)}`"
       :target="metadataTarget"
       field="reviewer"
@@ -503,6 +503,7 @@ import {
   gitHubWorkItemUrl,
   type GitHubWorkItem,
 } from "../../../../electron/shared/github-work-item.js";
+import { canRunRepositoryActions } from "../../../lib/repository-actions.js";
 
 const props = withDefaults(
   defineProps<{
@@ -549,6 +550,7 @@ const props = withDefaults(
 const gitUiStore = useGitUiStore();
 const appStore = useAppStore();
 const api = appStore.getApi();
+const canChangePullRequest = computed(() => canRunRepositoryActions("mobileRepositoryActions", api));
 const prDraft = ref(true);
 async function loadRemoteBranches() {
   const fork = githubForkTarget.value;

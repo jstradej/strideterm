@@ -9,6 +9,7 @@ import type { useInboxSavedSearches } from "./useInboxSavedSearches.js";
 import type { useInboxFilters } from "./useInboxFilters.js";
 import type { useInboxPaneState } from "./useInboxPaneState.js";
 import type { InboxShared } from "./inbox-context.js";
+import { lostAnswerAs } from "../../../lib/repository-actions.js";
 
 // The Issues tab searches GitHub itself; the header Refresh searches it again along with the inbox.
 export type IssuesSearchHandle = { refresh: () => Promise<void>; openIssue: (issue: GitHubIssue) => Promise<void> };
@@ -264,12 +265,14 @@ export function useInboxPaneActions(ctx: InboxPaneActionsDeps) {
     if (!api?.setGitLabMergeRequestFollow || !reference || !connectionId || followReferenceBusy.value) return;
     followReferenceBusy.value = true;
     try {
-      const result = await api.setGitLabMergeRequestFollow({
-        connectionId,
-        reference,
-        ...(linked && { prKey: linked.prKey, expectedProjectId: linked.projectId, expectedIid: linked.iid }),
-        follow: !linked,
-      });
+      const result = await api
+        .setGitLabMergeRequestFollow({
+          connectionId,
+          reference,
+          ...(linked && { prKey: linked.prKey, expectedProjectId: linked.projectId, expectedIid: linked.iid }),
+          follow: !linked,
+        })
+        .catch(lostAnswerAs("The change may have been saved. Find the merge request again and check it."));
       if (
         result.followed &&
         result.prKey &&
@@ -382,14 +385,16 @@ export function useInboxPaneActions(ctx: InboxPaneActionsDeps) {
     }
     followUpdatingKey.value = prKey;
     try {
-      const updated = await api.setGitLabMergeRequestFollow({
-        connectionId,
-        reference,
-        prKey,
-        follow: item.followed !== true,
-        ...(Number.isSafeInteger(projectId) && { expectedProjectId: projectId }),
-        ...(Number.isSafeInteger(iid) && { expectedIid: iid }),
-      });
+      const updated = await api
+        .setGitLabMergeRequestFollow({
+          connectionId,
+          reference,
+          prKey,
+          follow: item.followed !== true,
+          ...(Number.isSafeInteger(projectId) && { expectedProjectId: projectId }),
+          ...(Number.isSafeInteger(iid) && { expectedIid: iid }),
+        })
+        .catch(lostAnswerAs("The change may have been saved. Find the merge request again and check it."));
       item.followed = updated.followed;
     } catch (error) {
       notifications.showError("Could not update merge request following", error);

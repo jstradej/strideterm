@@ -165,7 +165,7 @@
           {{ openingReference ? "Opening…" : "Open" }}
         </button>
         <button
-          v-if="provider === 'gitlab' && appStore.getApi()?.setGitLabMergeRequestFollow"
+          v-if="canFollowMergeRequests"
           type="button"
           :class="['button', 'button--ghost', followReferenceBusy && 'button--busy']"
           :disabled="!openReference.trim() || followReferenceBusy || !openTargetConnectionId || openingReference"
@@ -377,7 +377,7 @@
                       :implied-reason-codes="group.impliedReasonCodes"
                       :current-user-login="connectionLogin(row.item.connectionId)"
                       :opening="row.item.prKey === openingPrKey"
-                      :can-follow="provider === 'gitlab' && Boolean(appStore.getApi()?.setGitLabMergeRequestFollow)"
+                      :can-follow="canFollowMergeRequests"
                       :follow-busy="row.item.prKey === followUpdatingKey"
                       @open="onOpenPr"
                       @browser="onOpenBrowser"
@@ -405,7 +405,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, watch, nextTick, provide } from "vue";
+import { computed, onMounted, onUnmounted, watch, nextTick, provide } from "vue";
 import { useResourceInterest } from "../../composables/useResourceInterest.js";
 import { useInboxConnectionFocus } from "../../composables/useInboxConnectionFocus.js";
 import { useDismissable } from "../../composables/useDismissable.js";
@@ -429,6 +429,7 @@ import GitLabMergeRequestLookup from "./inbox/GitLabMergeRequestLookup.vue";
 import InboxConnectionList from "./inbox/InboxConnectionList.vue";
 import InboxClosedPullRequests from "./inbox/InboxClosedPullRequests.vue";
 import InboxFilters from "./inbox/InboxFilters.vue";
+import { canRunRepositoryActions } from "../../lib/repository-actions.js";
 
 const props = withDefaults(
   defineProps<{ workspaceId: string; showHeader?: boolean; provider?: ReviewWorkspaceKind }>(),
@@ -596,6 +597,10 @@ const {
   onMarkSeen,
   onToggleGitLabFollow,
 } = inboxContext;
+const canFollowMergeRequests = computed(
+  () =>
+    provider.value === "gitlab" && canRunRepositoryActions() && Boolean(appStore.getApi()?.setGitLabMergeRequestFollow),
+);
 // Fetch + keep this provider's inbox (lists + connections) current while mounted.
 useResourceInterest(() => (providerId.value ? REVIEW_PROVIDERS[providerId.value].inboxResourceKey : []));
 watch(

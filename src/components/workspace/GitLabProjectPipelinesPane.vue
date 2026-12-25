@@ -191,6 +191,7 @@
               {{ selectedProject.fullName }} ({{ pipeline.ref }} @ {{ pipeline.sha }}). GitLab account:
               {{ selectedConnection?.label || selectedConnection?.id }}.
             </p>
+            <p v-if="pendingAction.kind === 'retry'">A retry can repeat a deployment if the pipeline contains one.</p>
             <button
               class="button button--ghost button--small"
               type="button"
@@ -207,7 +208,7 @@
       </article>
     </section>
 
-    <section v-if="selectedProject && canWrite" class="git-card gitlab-project-pipelines__run">
+    <section v-if="selectedProject && canRun" class="git-card gitlab-project-pipelines__run">
       <h3>Run pipeline</h3>
       <p class="git-card__hint">
         Select an exact branch or tag. The branch or tag SHA is checked again before the pipeline starts.
@@ -247,17 +248,18 @@
       </div>
     </section>
 
-    <p v-if="actionMessage" class="git-card__hint" role="status">{{ actionMessage }}</p>
+    <p v-if="actionMessage" ref="actionLine" class="git-card__hint" role="status">{{ actionMessage }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import CustomSelect from "../common/CustomSelect.vue";
 import { useAppStore } from "../../stores/app.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { rlog } from "../../lib/renderer-log.js";
-import { isPeerWindow } from "../../window-backend.js";
+import { canRunRepositoryActions, isLocalDesktop } from "../../lib/repository-actions.js";
+import { mayHaveBeenCreated } from "../../lib/new-issue.js";
 import "./pipeline-catalogue.css";
 
 interface Project {
@@ -419,6 +421,7 @@ const locked = computed(
 const error = ref("");
 const logError = ref("");
 const actionMessage = ref("");
+const actionLine = ref<HTMLElement>();
 const refFilter = ref("");
 const statusFilter = ref("");
 const updatedAfter = ref("");
@@ -448,14 +451,17 @@ const refOptions = computed(() =>
   })),
 );
 const selectedRef = computed(() => refs.value.find((item) => `${item.kind}:${item.name}` === refKey.value));
-const localCommandApi = computed(() => !isPeerWindow() && typeof window.StridetermHost?.postMessage !== "function");
 const canReadJobLog = computed(
   () =>
     Boolean(api().readGitLabProjectJobLog) &&
     (!appStore.isMobileSession() || appStore.payload?.meta?.capabilities?.mobileGitLabProjectJobLogs === true),
 );
+// Starting a pipeline stays on the desktop; a paired phone only retries and cancels.
+const canRun = computed(() =>
+  Boolean(isLocalDesktop() && selectedProject.value?.canWrite && api().runGitLabProjectPipeline),
+);
 const canWrite = computed(() =>
-  Boolean(localCommandApi.value && selectedProject.value?.canWrite && api().runGitLabProjectPipeline),
+  Boolean(canRunRepositoryActions() && selectedProject.value?.canWrite && api().retryGitLabProjectPipeline),
 );
 const api = () => appStore.getApi() as unknown as ProjectPipelinesApi;
 let generation = 0;
@@ -680,24 +686,29 @@ async function confirmAction() {
     await loadPipelines(true);
     if (result?.pipeline) actionMessage.value += " GitLab returned the updated pipeline state.";
   } catch (value) {
-    const message = onError(`${action.kind} failed`, value);
-    if (message.startsWith("GitLab did not confirm")) {
+    let message = onError(`${action.kind} failed`, value);
+    const lost = mayHaveBeenCreated(value);
+    if (lost) message = "The request may have reached GitLab. Check the pipeline before trying again.";
+    if (lost || message.startsWith("GitLab did not confirm")) {
       pendingAction.value = undefined;
       await loadPipelines(true);
       actionMessage.value = message;
     } else error.value = message;
   } finally {
     busyAction.value = false;
+    // The answer sits under the whole list, which a phone has scrolled past.
+    await nextTick();
+    actionLine.value?.scrollIntoView?.({ block: "nearest" });
   }
 }
 function beginRun() {
-  if (canWrite.value && selectedRef.value) pendingRun.value = selectedRef.value;
+  if (canRun.value && selectedRef.value) pendingRun.value = selectedRef.value;
 }
 async function confirmRun() {
   const project = selectedProject.value;
   const connection = selectedConnection.value;
   const picked = pendingRun.value;
-  if (!project || !connection || !picked || !canWrite.value || busyAction.value) return;
+  if (!project || !connection || !picked || !canRun.value || busyAction.value) return;
   busyAction.value = true;
   error.value = "";
   actionMessage.value = "";

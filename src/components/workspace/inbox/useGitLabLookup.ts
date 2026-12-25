@@ -16,6 +16,7 @@ import type {
 } from "../../../../electron/shared/gitlab-merge-request-discovery.js";
 import type { useInboxPaneState } from "./useInboxPaneState.js";
 import type { InboxShared } from "./inbox-context.js";
+import { lostAnswerAs } from "../../../lib/repository-actions.js";
 
 export type SavedGitLabSearch = {
   query: string;
@@ -424,14 +425,16 @@ export function useGitLabLookup(ctx: GitLabLookupDeps) {
     if (!preview || !api?.setGitLabMergeRequestFollow || gitlabFollowBusy.value) return;
     gitlabFollowBusy.value = true;
     try {
-      const result = await api.setGitLabMergeRequestFollow({
-        connectionId: preview.connectionId,
-        reference: preview.webUrl,
-        prKey: preview.prKey,
-        expectedProjectId: preview.projectId,
-        expectedIid: preview.iid,
-        follow: !preview.followed,
-      });
+      const result = await api
+        .setGitLabMergeRequestFollow({
+          connectionId: preview.connectionId,
+          reference: preview.webUrl,
+          prKey: preview.prKey,
+          expectedProjectId: preview.projectId,
+          expectedIid: preview.iid,
+          follow: !preview.followed,
+        })
+        .catch(lostAnswerAs("The change may have been saved. Find the merge request again and check it."));
       if (gitlabPreview.value === preview) gitlabPreview.value = { ...preview, followed: result.followed };
     } catch (error) {
       if (gitlabPreview.value === preview) notifications.showError("Could not update merge request following", error);

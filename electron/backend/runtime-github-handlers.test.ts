@@ -401,8 +401,8 @@ describe("githubCreatePullRequest — a quickfix branch becomes a review workspa
       handlers.githubListRemoteBranches({ workspaceId: "ws-qf", ...payload });
     const loadTemplate = (payload: Record<string, unknown>) =>
       handlers.githubGetPullRequestTemplate({ workspaceId: "ws-qf", ...payload });
-    const labelPr = (payload: Record<string, unknown>, windowId = "desktop") =>
-      handlers.githubUpdatePullRequestLabels({ workspaceId: "ws-qf", ...payload }, windowId);
+    const labelPr = (payload: Record<string, unknown>, windowId = "desktop", source?: "mobile") =>
+      handlers.githubUpdatePullRequestLabels({ workspaceId: "ws-qf", ...payload }, windowId, source);
     const assignPr = (payload: Record<string, unknown>, windowId = "desktop") =>
       handlers.githubUpdatePullRequestAssignees({ workspaceId: "ws-qf", ...payload }, windowId);
     const requestReview = (payload: Record<string, unknown>, windowId = "desktop") =>
@@ -538,6 +538,21 @@ describe("githubCreatePullRequest — a quickfix branch becomes a review workspa
     expect(addPullRequestLabels).toHaveBeenCalledOnce();
     await expect(labelPr({ ...request, confirmation: preview.confirmation })).rejects.toThrow("expired");
     expect(createPullRequestForWorkspace).not.toHaveBeenCalled();
+  });
+
+  test("a paired phone previews and confirms labels inside the configured remotes", async () => {
+    const { labelPr, addPullRequestLabels } = promotionFixture();
+    const request = { connectionId: "conn-1", pullRequestUrl: "https://github.com/acme/repo/pull/9", labels: ["bug"] };
+    await expect(labelPr(request, "desktop", "mobile")).rejects.toThrow("bound to a profile");
+    await expect(
+      labelPr({ ...request, pullRequestUrl: "https://github.com/acme/other/pull/9" }, "remote:phone", "mobile"),
+    ).rejects.toThrow("outside the configured GitHub remotes");
+    const preview = await labelPr(request, "remote:phone", "mobile");
+    if (preview.kind !== "preview") throw new Error("Expected a label preview.");
+    await expect(
+      labelPr({ ...request, confirmation: preview.confirmation }, "remote:phone", "mobile"),
+    ).resolves.toMatchObject({ kind: "applied" });
+    expect(addPullRequestLabels).toHaveBeenCalledOnce();
   });
 
   test("rejects metadata changes when the linked PR has a different REST identity", async () => {

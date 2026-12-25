@@ -205,7 +205,7 @@
       <p v-if="githubLinkNotice" role="status" class="jira-header-search__notice">{{ githubLinkNotice }}</p>
     </div>
     <!-- Editing lives in the Issues tab; quick search only previews and hands the issue over. -->
-    <div v-if="githubPane && (store.getApi()?.updateGitHubIssue || mobileGitHubIssueComments) && !busy && !error">
+    <div v-if="githubPane && (canEditIssues || mobileGitHubIssueComments) && !busy && !error">
       <p
         v-if="issueStateNotice"
         :role="issueStateNoticeIsError ? 'alert' : 'status'"
@@ -272,7 +272,7 @@
         </footer>
       </form>
       <form
-        v-else-if="issueEditDraft && store.getApi()?.updateGitHubIssue"
+        v-else-if="issueEditDraft && canEditIssues"
         class="jira-header-search__github-edit jira-header-search__github-card"
         @submit.prevent="saveGitHubIssueEdit"
       >
@@ -367,7 +367,7 @@
           </button>
         </footer>
       </form>
-      <div v-else-if="confirmIssueStatus && store.getApi()?.updateGitHubIssue" class="jira-header-search__github-card">
+      <div v-else-if="confirmIssueStatus && canEditIssues" class="jira-header-search__github-card">
         <p>
           Set the status of {{ selectedGitHubIssue.repository }}#{{ selectedGitHubIssue.number }} to "{{
             confirmIssueStatus.name
@@ -393,7 +393,7 @@
           </button>
         </footer>
       </div>
-      <div v-else-if="confirmIssueState && store.getApi()?.updateGitHubIssue" class="jira-header-search__github-card">
+      <div v-else-if="confirmIssueState && canEditIssues" class="jira-header-search__github-card">
         <p>
           {{ selectedGitHubIssue.state === "open" ? "Close" : "Reopen" }}
           {{ selectedGitHubIssue.repository }}#{{ selectedGitHubIssue.number }}?
@@ -431,7 +431,7 @@
       </div>
       <div v-else class="jira-header-search__actions jira-header-search__issue-tools">
         <button
-          v-if="store.getApi()?.updateGitHubIssue && canEditGitHubIssue"
+          v-if="canEditIssues && canEditGitHubIssue"
           type="button"
           class="button button--ghost"
           :disabled="savingIssueState"
@@ -454,7 +454,7 @@
           Add comment
         </button>
         <details
-          v-if="store.getApi()?.updateGitHubIssue"
+          v-if="canEditIssues"
           ref="issueMoreMenu"
           class="jira-header-search__more-menu"
           @keydown.esc.stop.prevent="closeIssueMoreMenu"
@@ -758,6 +758,7 @@ const {
   issueCloseReason,
   changeSelectedGitHubIssueState,
   canEditGitHubIssue,
+  canEditIssues,
   startGitHubIssueEdit,
   closeIssueMoreMenu,
   detailAttachmentsOpen,

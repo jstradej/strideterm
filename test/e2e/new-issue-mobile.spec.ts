@@ -133,6 +133,11 @@ for (const size of [
         await expect(title).toHaveValue("Login fails on Safari");
         await expect(submit).toBeDisabled();
         expect(created).toHaveLength(1);
+        if (provider === "GitLab") {
+          await expect(panel.getByRole("alert")).toBeInViewport({ ratio: 1 });
+          await expect(panel.locator("footer").getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+          await screenshot(page, `phone-new-issue-gitlab-lost-${size.width}`);
+        }
         expect(
           await panel.evaluate((element) => element.scrollWidth <= element.clientWidth),
           "no sideways scrolling",

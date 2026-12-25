@@ -101,6 +101,58 @@ describe("JiraHeaderSearch — an open GitHub issue keeps its state", () => {
     return textarea;
   }
 
+  describe("on a remote client", () => {
+    async function openRemote(who: { mobile: boolean; capable: boolean }, api: AnyApi = {}) {
+      if (who.mobile) vi.stubGlobal("StridetermHost", { postMessage: vi.fn() });
+      const mounted = await openDetail({ isRemote: true, ...api });
+      mounted.store.isRemoteTransport = true;
+      mounted.store.payload = {
+        ...mounted.store.payload,
+        meta: { capabilities: { mobileRepositoryActions: who.capable } },
+      } as AnyApi;
+      await flushPromises();
+      return mounted;
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+      ["a browser session", { mobile: false, capable: true }, false],
+      ["a phone on an older desktop", { mobile: true, capable: false }, false],
+      ["a paired phone", { mobile: true, capable: true }, true],
+    ])("offers editing and closing to %s only where the desktop answers it", async (_name, who, offered) => {
+      await openRemote(who);
+      expect(Boolean(issueButton("Edit issue"))).toBe(offered);
+      expect(Boolean(document.querySelector(".jira-header-search__more-menu"))).toBe(offered);
+    });
+
+    it("keeps the typed edit when the phone lost the answer and says it may have been saved", async () => {
+      const lost = Object.assign(new Error("Cannot reach the desktop right now."), {
+        isRemoteTransport: true,
+        kind: "network",
+        statusCode: 0,
+      });
+      const updateGitHubIssue = vi.fn().mockRejectedValue(lost);
+      const { searchGitHubIssues } = await openRemote({ mobile: true, capable: true }, { updateGitHubIssue });
+      issueButton("Edit issue")!.click();
+      await flushPromises();
+      const title = () =>
+        document.querySelector<HTMLInputElement>('.jira-header-search__github-issue form input[type="text"]')!;
+      title().value = "A retitled issue";
+      title().dispatchEvent(new Event("input", { bubbles: true }));
+      await flushPromises();
+      issueButton("Save issue")!.click();
+      await flushPromises();
+      expect(document.body.textContent).toContain(
+        "The change may have reached GitHub. Refresh the issue and check it before trying again.",
+      );
+      searchGitHubIssues.mockResolvedValueOnce({ issues: [structuredClone(detail)], exact: true, partial: false });
+      issueButton("Refresh issue details")!.click();
+      await flushPromises();
+      expect(title().value).toBe("A retitled issue");
+      expect(updateGitHubIssue).toHaveBeenCalledOnce();
+    });
+  });
+
   describe("issue statuses", () => {
     const statusOptions = [
       { id: "S1", name: "In progress", category: "started", closes: false },

@@ -405,8 +405,12 @@ export function createGitHubPullRequestHandlers(ctx: GitHubPullRequestCtx) {
     field: "labels" | "assignees" | "reviewer",
     entries: string[],
     windowId?: string,
+    source?: "mobile",
   ) {
-    if (!windowId || windowId.startsWith("remote:"))
+    if (source === "mobile") {
+      if (!windowId?.startsWith("remote:") || !getViewerProfileId(windowId))
+        throw new Error("Changing a GitHub pull request from a phone requires a mobile session bound to a profile.");
+    } else if (!windowId || windowId.startsWith("remote:"))
       throw new Error("Update GitHub pull request metadata from the desktop.");
     const slot = JSON.stringify([windowId, field]);
     const workspace = resolveGitWorkspace(request.workspaceId);
@@ -949,8 +953,12 @@ export function createGitHubPullRequestHandlers(ctx: GitHubPullRequestCtx) {
       );
     },
 
-    async setGitHubPullRequestFollow(payload: unknown, windowId?: string) {
-      if (windowId?.startsWith("remote:")) throw new Error("Manage followed GitHub pull requests from the desktop.");
+    async setGitHubPullRequestFollow(payload: unknown, windowId?: string, source?: "mobile") {
+      if (source === "mobile") {
+        if (!windowId?.startsWith("remote:") || !getViewerProfileId(windowId))
+          throw new Error("Following a pull request from a phone requires a mobile session bound to a profile.");
+      } else if (windowId?.startsWith("remote:"))
+        throw new Error("Manage followed GitHub pull requests from the desktop.");
       const { connectionId, reference, follow, expectedNodeId, expectedRestId } =
         githubPullRequestFollowSchema.parse(payload);
       const profileId = getViewerProfileId(windowId) || "default";
@@ -1048,25 +1056,31 @@ export function createGitHubPullRequestHandlers(ctx: GitHubPullRequestCtx) {
         throw new Error("The GitHub connection changed while loading the target branches.");
       return { branches };
     },
-    async githubUpdatePullRequestLabels(payload: unknown, windowId?: string): Promise<GitHubPullRequestLabelsResult> {
+    async githubUpdatePullRequestLabels(
+      payload: unknown,
+      windowId?: string,
+      source?: "mobile",
+    ): Promise<GitHubPullRequestLabelsResult> {
       const { labels, ...request } = githubPullRequestLabelsSchema.parse(payload);
-      const { names, ...result } = await updatePullRequestEntries(request, "labels", labels, windowId);
+      const { names, ...result } = await updatePullRequestEntries(request, "labels", labels, windowId, source);
       return { ...result, labels: names };
     },
     async githubUpdatePullRequestAssignees(
       payload: unknown,
       windowId?: string,
+      source?: "mobile",
     ): Promise<GitHubPullRequestAssigneesResult> {
       const { assignees, ...request } = githubPullRequestAssigneesSchema.parse(payload);
-      const { names, ...result } = await updatePullRequestEntries(request, "assignees", assignees, windowId);
+      const { names, ...result } = await updatePullRequestEntries(request, "assignees", assignees, windowId, source);
       return { ...result, assignees: names };
     },
     async githubRequestPullRequestReviewer(
       payload: unknown,
       windowId?: string,
+      source?: "mobile",
     ): Promise<GitHubPullRequestReviewerResult> {
       const { reviewer, ...request } = githubPullRequestReviewerSchema.parse(payload);
-      const { names, ...result } = await updatePullRequestEntries(request, "reviewer", [reviewer], windowId);
+      const { names, ...result } = await updatePullRequestEntries(request, "reviewer", [reviewer], windowId, source);
       return { ...result, reviewer: names[0] };
     },
     async githubGetPullRequestTemplate(payload: unknown, windowId?: string) {

@@ -280,6 +280,18 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
     };
   }
 
+  /**
+   * True for a write that came through a paired phone's route (the route authenticated the pairing). Without
+   * `source` the caller's own desktop-only check applies.
+   */
+  function isPhoneWrite(windowId: string | undefined, source?: "mobile"): boolean {
+    if (source !== "mobile") return false;
+    if (!windowId?.startsWith("remote:") || !callerProfileOf(windowId)) {
+      throw new Error("This action from a phone requires a mobile session bound to a profile.");
+    }
+    return true;
+  }
+
   function gitLabIssueCall<T>(
     connectionId: string,
     windowId: string | undefined,
@@ -598,8 +610,9 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         windowId,
       );
     },
-    async setGitLabMergeRequestFollow(payload: unknown, windowId?: string) {
-      if (windowId?.startsWith("remote:")) throw new Error("Manage followed GitLab merge requests from the desktop.");
+    async setGitLabMergeRequestFollow(payload: unknown, windowId?: string, source?: "mobile") {
+      if (!isPhoneWrite(windowId, source) && windowId?.startsWith("remote:"))
+        throw new Error("Manage followed GitLab merge requests from the desktop.");
       const request = gitlabMergeRequestFollowSchema.parse(payload);
       const profileId = callerProfileOf(windowId) || "default";
       const connection = findOwnedConnection(getGitLabConnections(getState()), request.connectionId, profileId);
@@ -1066,8 +1079,9 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
       }
       return result;
     },
-    async retryGitLabProjectPipeline(payload: GitLabProjectPipelineAction, windowId?: string) {
-      if (windowId?.startsWith("remote:")) throw new Error("Retry GitLab pipelines from the desktop.");
+    async retryGitLabProjectPipeline(payload: GitLabProjectPipelineAction, windowId?: string, source?: "mobile") {
+      const phone = isPhoneWrite(windowId, source);
+      if (!phone && windowId?.startsWith("remote:")) throw new Error("Retry GitLab pipelines from the desktop.");
       assertConnectionInCallerProfile(payload.connectionId, windowId);
       const ownerProfile = callerProfileOf(windowId);
       const assertCurrent = () => {
@@ -1076,6 +1090,13 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
           throw new Error("The caller profile changed; retry the pipeline action.");
       };
       const result = await gitlab.retryProjectPipeline(payload, { callerProfileId: ownerProfile, assertCurrent });
+      // A phone's request is cut off after 30 s: a slow inbox refresh must not lose the answer to an accepted action.
+      if (phone) {
+        void refreshGitLab().catch((error) =>
+          log.warn("GitLab pipeline retry accepted but inbox refresh failed", { err: error }),
+        );
+        return result;
+      }
       try {
         await refreshGitLab();
       } catch (error) {
@@ -1087,8 +1108,9 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
       }
       return result;
     },
-    async cancelGitLabProjectPipeline(payload: GitLabProjectPipelineAction, windowId?: string) {
-      if (windowId?.startsWith("remote:")) throw new Error("Cancel GitLab pipelines from the desktop.");
+    async cancelGitLabProjectPipeline(payload: GitLabProjectPipelineAction, windowId?: string, source?: "mobile") {
+      const phone = isPhoneWrite(windowId, source);
+      if (!phone && windowId?.startsWith("remote:")) throw new Error("Cancel GitLab pipelines from the desktop.");
       assertConnectionInCallerProfile(payload.connectionId, windowId);
       const ownerProfile = callerProfileOf(windowId);
       const assertCurrent = () => {
@@ -1097,6 +1119,13 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
           throw new Error("The caller profile changed; retry the pipeline action.");
       };
       const result = await gitlab.cancelProjectPipeline(payload, { callerProfileId: ownerProfile, assertCurrent });
+      // A phone's request is cut off after 30 s: a slow inbox refresh must not lose the answer to an accepted action.
+      if (phone) {
+        void refreshGitLab().catch((error) =>
+          log.warn("GitLab pipeline cancellation accepted but inbox refresh failed", { err: error }),
+        );
+        return result;
+      }
       try {
         await refreshGitLab();
       } catch (error) {
@@ -1319,8 +1348,8 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         gitlab.createGitLabIssue(payload, options),
       );
     },
-    async updateGitLabIssue(payload: GitLabIssueUpdate, windowId?: string) {
-      if (windowId?.startsWith("remote:") || windowId?.startsWith("peer:"))
+    async updateGitLabIssue(payload: GitLabIssueUpdate, windowId?: string, source?: "mobile") {
+      if (!isPhoneWrite(windowId, source) && (windowId?.startsWith("remote:") || windowId?.startsWith("peer:")))
         throw new Error("Edit GitLab issues from the desktop.");
       return gitLabIssueCall(payload.connectionId, windowId, false, (options) =>
         gitlab.updateGitLabIssue(payload, options),
@@ -1347,8 +1376,8 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         gitlab.uploadGitLabIssueAttachment(request, options),
       );
     },
-    async setGitLabIssueStatus(payload: GitLabIssueStatus, windowId?: string) {
-      if (windowId?.startsWith("remote:") || windowId?.startsWith("peer:"))
+    async setGitLabIssueStatus(payload: GitLabIssueStatus, windowId?: string, source?: "mobile") {
+      if (!isPhoneWrite(windowId, source) && (windowId?.startsWith("remote:") || windowId?.startsWith("peer:")))
         throw new Error("Change GitLab issue status from the desktop.");
       return gitLabIssueCall(payload.connectionId, windowId, false, (options) =>
         gitlab.setGitLabIssueStatus(payload, options),

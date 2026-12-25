@@ -9,7 +9,7 @@
  * per test via `setMatchMediaResult` so we can flip into desktop or
  * mobile mode without touching the viewport.
  */
-import { describe, expect, test, beforeEach, vi } from "vitest";
+import { describe, expect, test, beforeEach, vi, onTestFinished } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import InboxPane from "./InboxPane.vue";
 import CustomSelect from "../common/CustomSelect.vue";
@@ -98,6 +98,26 @@ describe("InboxPane (gitlab)", () => {
       global: { stubs: { PaneShell: true, AuditLog: true, AzurePipelinesTab: true } },
     });
   }
+
+  test.each([
+    ["a browser session", false, true, false],
+    ["a phone on an older desktop", true, false, false],
+    ["a paired phone", true, true, true],
+  ])("offers following a merge request to %s", async (_name, mobile, capable, offered) => {
+    if (mobile) vi.stubGlobal("StridetermHost", { postMessage: vi.fn() });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const appStore = useAppStore();
+    appStore.isRemoteTransport = true;
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      isRemote: true,
+      setGitLabMergeRequestFollow: vi.fn(),
+    } as ReturnType<typeof appStore.getApi>);
+    const payload = buildGitLabPayload();
+    const wrapper = mountGitLab({ ...payload, meta: { capabilities: { mobileRepositoryActions: capable } } } as never);
+    await flushPromises();
+    expect(wrapper.findAll("button").some((button) => button.text() === "Follow MR")).toBe(offered);
+  });
 
   test("opens on Needs attention, has the author filter and no inbox Pipelines tab", async () => {
     const wrapper = mountGitLab();

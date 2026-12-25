@@ -211,7 +211,7 @@
       </details>
       <div class="git-operation-actions github-pr-lookup__actions">
         <button
-          v-if="gitlabPreview.state === 'open' || gitlabPreview.followed"
+          v-if="canRunRepositoryActions() && (gitlabPreview.state === 'open' || gitlabPreview.followed)"
           type="button"
           class="button button--ghost"
           :disabled="gitlabFollowBusy || !appStore.getApi()?.setGitLabMergeRequestFollow"
@@ -244,6 +244,7 @@ import CustomSelect from "../../common/CustomSelect.vue";
 import MarkdownContent from "../azure/MarkdownContent.vue";
 import GitHubReviewPatch from "../azure/GitHubReviewPatch.vue";
 import { useInboxContext } from "./inbox-context.js";
+import { canRunRepositoryActions } from "../../../lib/repository-actions.js";
 
 const {
   searchGitLabByTitle,

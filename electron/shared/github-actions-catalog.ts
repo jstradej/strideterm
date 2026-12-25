@@ -158,7 +158,9 @@ export interface GitHubActionsDispatchPreview {
 export type GitHubActionsCommandPreview = GitHubActionsRunCommandPreview | GitHubActionsDispatchPreview;
 export type GitHubActionsCommandOutcome =
   | { kind: "accepted"; runId?: number }
-  | { kind: "observed" | "uncertain" | "pending" | "rejected" | "already-requested" | "stale" };
+  | { kind: "observed" | "uncertain" | "rejected" | "already-requested" | "stale" }
+  /** `operationId` is set for a phone, which is answered before GitHub is: the outcome arrives in the state. */
+  | { kind: "pending"; operationId?: string };
 export type GitHubActionsCommandResult =
   { kind: "preview"; target: GitHubActionsCommandPreview; confirmation: string } | GitHubActionsCommandOutcome;
 export function canCancelGitHubActionsRun(status: string): boolean {

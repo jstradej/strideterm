@@ -44,7 +44,9 @@ To open a merge request that is not in the lists, paste its link or `group/proje
 
 ### Follow a merge request
 
-In the desktop inbox, select **Follow MR** in that same box to track an MR without creating a review workspace. Open inbox rows also have **Follow** and **Unfollow** actions. Followed MRs are tied to the selected GitLab host, profile, account and project. strIDEterm polls them for comments, review requests, check results and merge or close events; they can appear in the inbox as observers. Polling rotates through followed MRs when there are more than eight on a connection. You can unfollow an MR from its inbox row without GitLab access being available.
+In the inbox, select **Follow MR** in that same box to track an MR without creating a review workspace. Open inbox rows also have **Follow** and **Unfollow** actions. Followed MRs are tied to the selected GitLab host, profile, account and project. strIDEterm polls them for comments, review requests, check results and merge or close events; they can appear in the inbox as observers. Polling rotates through followed MRs when there are more than eight on a connection. You can unfollow an MR from its inbox row without GitLab access being available.
+
+Following works on desktop and on a paired phone with an up-to-date desktop app, but not from a remote browser or a paired desktop.
 
 ### Search and save merge requests
 
@@ -62,7 +64,7 @@ In a workspace header, focus the search field or tap the issue search chip on a 
 
 **Recent filters** restores the project, state, labels, assignee and confidentiality from a previous search. The list is saved on this device for the current profile and GitLab account.
 
-**New issue** creates an issue in the selected project on desktop or a paired phone. In the central search you can choose the project in the form, and the text you searched for becomes the title. A phone needs an up-to-date desktop app and can create issues only; editing and closing stay on the desktop. Open an issue to edit its title, description, labels, assignees or confidentiality, post a comment, or confirm a close or reopen. You can post an internal note when your GitLab role allows it. Write actions depend on the connection's token and project permissions. The remote browser can search and read issues. If GitLab does not confirm a write, check the issue on GitLab before retrying.
+**New issue** creates an issue in the selected project on desktop or a paired phone. In the central search you can choose the project in the form, and the text you searched for becomes the title. A phone needs an up-to-date desktop app, and can also edit, close and reopen an issue; attachments and links to workspaces stay on the desktop, and a remote browser or a paired desktop cannot write. Open an issue to edit its title, description, labels, assignees or confidentiality, post a comment, or confirm a close or reopen. You can post an internal note when your GitLab role allows it. Write actions depend on the connection's token and project permissions. The remote browser can search and read issues. If GitLab does not confirm a write, check the issue on GitLab before retrying.
 
 ### Start work from an issue
 
@@ -142,7 +144,7 @@ Use **CI/CD** in the GitLab workspace to work with pipelines independently of an
 2. Open a pipeline to inspect jobs and the end of each job log. On desktop, **Retry pipeline** is available for failed or canceled pipelines and **Cancel pipeline** for active ones. Check the account, project, branch or tag and commit before confirming.
 3. To start a new run on desktop, select **Load branches and tags**, choose the exact branch or tag and select **Run pipeline…**. Check the commit and account, then select **Confirm and run**. If the branch moved, reload the list and review the new commit first.
 
-Remote browsers can inspect project pipelines and logs. Starting, retrying and canceling from **CI/CD** requires the desktop app.
+Remote browsers can inspect project pipelines and logs. Retrying and canceling from **CI/CD** works on desktop and on a paired phone with an up-to-date desktop app; a retry can repeat a deployment if the pipeline contains one. Starting a pipeline requires the desktop app. If a phone loses the answer, check the pipeline before trying again.
 
 ### Share a failed job with an agent
 
@@ -150,7 +152,7 @@ To let an agent fix failed jobs, choose **Fix failing checks…**, tick the jobs
 
 ## Use it from a phone
 
-The remote web page on a phone shows the same merge request screens, laid out for a narrow screen: inbox tabs and actions are in the **Actions** and tab menus at the top. Approve, Request changes, comments, resolving threads, inline drafts, publishing, **Fix failing checks…**, merge-request pipelines and job logs, the read-only **CI/CD** catalogue, **New Branch**, opening by link and the Activity Log all work.
+The remote web page on a phone shows the same merge request screens, laid out for a narrow screen: inbox tabs and actions are in the **Actions** and tab menus at the top. Approve, Request changes, comments, resolving threads, inline drafts, publishing, **Fix failing checks…**, merge-request pipelines and job logs, the **CI/CD** catalogue (read-only in a browser), **New Branch**, opening by link and the Activity Log all work.
 
 - To add an inline comment, open the diff's context menu; on a touch screen that is a long press (not every browser supports it).
 - To comment on a removed line, choose **Side-by-side** in the diff toolbar; the single-column view only lets you comment on the new code.

@@ -39,8 +39,6 @@ describe("remote transport API parity — no method silently missing its remote 
   // documents WHY the remote transport doesn't (or doesn't yet) implement it.
   const KNOWN_DESKTOP_ONLY_METHODS = new Set([
     // GitLab issue creation and edits affect the remote project account, like GitHub issue writes.
-    "updateGitLabIssue",
-    "setGitLabIssueStatus",
     // Project Markdown uploads are desktop-only and bind to the local viewer's connection.
     "uploadGitLabIssueAttachment",
     "linkGitLabIssueToWorkspace",
@@ -298,24 +296,14 @@ describe("remote transport API parity — no method silently missing its remote 
     "accountExportDiagnostics",
     // Attaching Projects changes the saved GitHub account configuration.
     "manageGitHubProject",
-    "setGitHubPullRequestFollow",
-    "setGitLabMergeRequestFollow",
     "cleanupGitHubReviewWorktree",
     "syncGitHubInlineReview",
     "previewGitHubStackBase",
     "retryGitHubStackRegistration",
     // PR metadata writes use the same desktop-only policy as issue metadata updates.
-    "githubUpdatePullRequestLabels",
-    "githubUpdatePullRequestAssignees",
-    "githubRequestPullRequestReviewer",
-    "runGitHubActionsCommand",
     "runGitLabProjectPipeline",
-    "retryGitLabProjectPipeline",
-    "cancelGitLabProjectPipeline",
     "setGitHubProjectCardField",
     "setGitHubIssueState",
-    "updateGitHubIssue",
-    "setGitHubIssueStatus",
     // Attachments go through the host's own `gh` login, so adding them and asking about that login stay desktop only.
     "getGitHubCliStatus",
     "addGitHubIssueAttachments",

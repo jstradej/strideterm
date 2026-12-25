@@ -50,6 +50,8 @@ In the inbox, **Find pull request** accepts a GitHub URL or `owner/repo#42`. A n
 
 Paste a GitHub URL or `owner/repo#42` into **Find pull request** and select **Follow PR** to watch an open pull request you are not otherwise involved in. Notification Center then reports when its checks pass or fail, when a review is requested, when it enters the merge queue, and when it is merged or closed. Select **Unfollow PR** in the same result to stop. If the lookup fails, **Unfollow this PR** still removes the follow.
 
+Following works on desktop and on a paired phone with an up-to-date desktop app. On the same two, the **Pull request** tab of a workspace can add labels and assignees and request a reviewer. A remote browser and a paired desktop cannot.
+
 ## See what is waiting on you
 
 The **Waiting on me** tab lists reviews from GitHub, Azure DevOps and GitLab that need you. It covers requested reviews, failed checks on your own changes, unread discussion and drafts to publish. Filter by provider, account, repository or reason. Filters are remembered per profile. Select **Open review** to open the review workspace or use the provider link to open the original. Rows indicate when the last sync failed or results are incomplete.
@@ -58,7 +60,7 @@ The **Waiting on me** tab lists reviews from GitHub, Azure DevOps and GitLab tha
 
 Open the **Issues** tab in the GitHub workspace to search issues. Pick the account and repository, then filter by state or status, **Updated**, the "by me" checkboxes, and under **More filters** by label, milestone, author, assignee or commenter; the fields suggest values from the repository. Filters apply at once, ↻ reloads from GitHub, and **Recent filters** restores an earlier search. Results are grouped by repository, like pull requests in the inbox, and load as you scroll. Each line shows the issue's status, labels, author and age, with **Start development** and ↗ at its end; select the line to open the issue.
 
-**New issue**, on desktop or a paired phone, asks for a repository, title, and description, then **Create issue**. In the central search, the text you searched for becomes the title. A phone needs an up-to-date desktop app. Editing, closing, status changes and attachments stay on the desktop. In an issue, **Edit issue** changes the title, description, labels, and assignees; **Save issue** applies the change. **Add comment** posts a comment. The **More** menu holds **Add attachments**, **Link to workspace…**, and **Close issue** or **Reopen issue**. **Close issue** asks for a reason (**Completed** or **Not planned**) and a confirmation; **Reopen issue** asks for a confirmation too. If GitHub does not confirm a creation or change, check the issue on GitHub before trying again.
+**New issue**, on desktop or a paired phone, asks for a repository, title, and description, then **Create issue**. In the central search, the text you searched for becomes the title. A phone needs an up-to-date desktop app, and can also edit, close, reopen and change the status of an issue; attachments and links to workspaces stay on the desktop, and a remote browser or a paired desktop cannot write. In an issue, **Edit issue** changes the title, description, labels, and assignees; **Save issue** applies the change. **Add comment** posts a comment. The **More** menu holds **Add attachments**, **Link to workspace…**, and **Close issue** or **Reopen issue**. **Close issue** asks for a reason (**Completed** or **Not planned**) and a confirmation; **Reopen issue** asks for a confirmation too. If GitHub does not confirm a creation or change, check the issue on GitHub before trying again.
 
 ### Issue statuses
 
@@ -68,7 +70,7 @@ To tie an issue to work you already have, choose **More → Link to workspace…
 
 [Start development](issue-development.md) opens a branch wizard on desktop and paired phones. Reopen a linked workspace or select a new branch. Choose an agent to analyze or implement the issue with comments and supported attachments. Use **Select issues** in the Issues list to queue several branches from one repository.
 
-The **Pull request** tab of such a workspace lists its linked GitHub issues, which may belong to another repository. Each shows its current state or status and offers **Open in inbox**, ↗, the status picker (or **Close** / **Reopen**, desktop only) and **Unlink**.
+The **Pull request** tab of such a workspace lists its linked GitHub issues, which may belong to another repository. Each shows its current state or status and offers **Open in inbox**, ↗, the status picker (or **Close** / **Reopen**, on desktop or a paired phone) and **Unlink** (desktop only).
 
 When you create a pull request from a workspace linked to open issues, **Close a linked GitHub issue** adds `Fixes #N` (or `Fixes owner/repo#N`) to the description. GitHub closes the issue when the pull request merges into the repository's default branch. The choice defaults to **No linked issue**.
 
@@ -94,7 +96,7 @@ Images attached to an issue or its comments are shown as thumbnails; select one 
 
 Open the **Actions** tab, choose an account and repository, and select **Load workflows**. Pick a workflow, filter runs by branch, event, status, and dates, and select **Find runs**. Select a run to see its jobs and steps, move between attempts with **Previous attempt** and **Next attempt**, and **Load job log** for a job. **Open run on GitHub** opens the original.
 
-On desktop, when GitHub confirms you can write to the repository, the latest attempt offers **Rerun failed jobs**, **Rerun all jobs**, or **Cancel workflow run** for a run in progress. A completed job offers **Rerun job**. Each command shows the account, repository, workflow, original branch, commit, and actor first; select **Confirm rerun** or **Confirm cancellation** to send it.
+On desktop or a paired phone, when GitHub confirms you can write to the repository, the latest attempt offers **Rerun failed jobs**, **Rerun all jobs**, or **Cancel workflow run** for a run in progress. A completed job offers **Rerun job**. Each command shows the account, repository, workflow, original branch, commit, and actor first; select **Confirm rerun** or **Confirm cancellation** to send it. A rerun can repeat a deployment if the run contains one. A paired phone needs an up-to-date desktop app, shows the result when GitHub answers, and cannot start a workflow. If the phone loses the answer, refresh the run before trying again.
 
 **Run workflow** starts a manual dispatch. Enter a branch or tag and, optionally, workflow inputs as a JSON object. **Review workflow run** shows the account, repository, commit, and input names; **Confirm workflow run** sends it. The button appears only for active workflows. A workflow runs with the repository's secrets and may deploy or publish, so check the branch and inputs before you confirm.
 

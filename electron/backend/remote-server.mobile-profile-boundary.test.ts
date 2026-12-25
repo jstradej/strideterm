@@ -1094,3 +1094,94 @@ test("Gitea Actions logs and issue notes use the phone's profile viewer", async 
   const viewerId = `remote:${cookie.split("=")[1]}`;
   expect(f.called("giteaRequest").map((call) => call.args)).toEqual(requests.map((request) => [request, viewerId]));
 });
+
+const issueTarget = {
+  connectionId: "gh-home",
+  repository: "acme/widgets",
+  number: 42,
+  issueId: "100",
+  expectedUpdatedAt: "2026-03-03T09:00:00Z",
+};
+const gitLabIssue = { connectionId: "gl-home", projectId: 42, iid: 7, expectedUpdatedAt: "2026-03-03T09:00:00Z" };
+const gitLabPipeline = {
+  connectionId: "gl-home",
+  projectId: 42,
+  pipelineId: 9,
+  expectedRef: "main",
+  expectedSha: "a".repeat(40),
+};
+const pullRequestTarget = {
+  workspaceId: "ws-new",
+  connectionId: "gh-home",
+  pullRequestUrl: "https://github.com/acme/widgets/pull/1",
+};
+
+test.each<[string, string, Record<string, unknown>]>([
+  ["/api/github/issues/update", "updateGitHubIssue", { ...issueTarget, action: "close", reason: "completed" }],
+  ["/api/github/issues/status", "setGitHubIssueStatus", { ...issueTarget, statusId: "done" }],
+  [
+    "/api/github/actions-command",
+    "runGitHubActionsCommand",
+    {
+      connectionId: "gh-home",
+      repository: "acme/widgets",
+      runId: 50,
+      attempt: 1,
+      headSha: "a".repeat(40),
+      action: "rerun-failed-jobs",
+    },
+  ],
+  ["/api/github/pull-requests/labels", "githubUpdatePullRequestLabels", { ...pullRequestTarget, labels: ["bug"] }],
+  [
+    "/api/github/pull-requests/assignees",
+    "githubUpdatePullRequestAssignees",
+    { ...pullRequestTarget, assignees: ["octocat"] },
+  ],
+  [
+    "/api/github/pull-requests/request-reviewer",
+    "githubRequestPullRequestReviewer",
+    { ...pullRequestTarget, reviewer: "octocat" },
+  ],
+  [
+    "/api/github/pull-requests/follow",
+    "setGitHubPullRequestFollow",
+    { connectionId: "gh-home", reference: "acme/widgets#1", follow: true },
+  ],
+  ["/api/gitlab/issues/update", "updateGitLabIssue", { ...gitLabIssue, title: "Changed" }],
+  ["/api/gitlab/issues/status", "setGitLabIssueStatus", { ...gitLabIssue, action: "close" }],
+  ["/api/gitlab/project-pipelines/retry", "retryGitLabProjectPipeline", gitLabPipeline],
+  ["/api/gitlab/project-pipelines/cancel", "cancelGitLabProjectPipeline", gitLabPipeline],
+  [
+    "/api/gitlab/merge-requests/follow",
+    "setGitLabMergeRequestFollow",
+    { connectionId: "gl-home", reference: "group/project!7", follow: true },
+  ],
+])("%s is open to a paired phone only, for its own profile and exact fields", async (route, method, request) => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const otherProfile = String(request.connectionId).replace("-home", "-work");
+  expect((await post(f, route, "", request, tokenClient("actions-browser", "home"))).status).toBe(403);
+  expect((await post(f, route, cookie, { ...request, connectionId: otherProfile })).status).toBe(403);
+  expect((await post(f, route, cookie, { ...request, unexpected: true })).status).toBe(400);
+  expect(f.called(method)).toEqual([]);
+  expect((await post(f, route, cookie, request)).status).toBe(200);
+  const viewerId = `remote:${cookie.split("=")[1]}`;
+  expect(f.called(method).map((call) => call.args.slice(1))).toEqual([[viewerId, "mobile"]]);
+});
+
+test("a phone cannot start a workflow", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const dispatch = {
+    connectionId: "gh-home",
+    repository: "acme/widgets",
+    action: "dispatch",
+    workflowId: 5,
+    ref: "main",
+    refType: "branch",
+    expectedHeadSha: "a".repeat(40),
+    inputs: {},
+  };
+  expect((await post(f, "/api/github/actions-command", cookie, dispatch)).status).toBe(400);
+  expect(f.called("runGitHubActionsCommand")).toEqual([]);
+});

@@ -40,6 +40,41 @@ describe("GitHub Actions failed-jobs rerun", () => {
         },
       } as unknown as Parameters<typeof createGitHubHandlers>[0]);
     try {
+      // A phone is answered before GitHub is, and finds the outcome on the operation.
+      const phoneRegistry = makeRegistry();
+      const phone = makeHandlers(phoneRegistry);
+      await expect(
+        phone.runGitHubActionsCommand({ ...request, repository: "acme/other" }, "remote:phone", "mobile"),
+      ).rejects.toThrow("outside");
+      expect(prepareActionsCommand).not.toHaveBeenCalled();
+      const phonePreview = await phone.runGitHubActionsCommand(request, "remote:phone", "mobile");
+      if (phonePreview.kind !== "preview") throw new Error("Missing phone preview");
+      let answer!: (result: { kind: "uncertain" }) => void;
+      submit.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      const accepted = await phone.runGitHubActionsCommand(
+        { ...request, confirmation: phonePreview.confirmation },
+        "remote:phone",
+        "mobile",
+      );
+      const operationId = phoneRegistry.list("p1")[0]!.operationId;
+      expect(accepted).toEqual({ kind: "pending", operationId });
+      expect(phoneRegistry.list("p2")).toEqual([]);
+      answer({ kind: "uncertain" });
+      await phoneRegistry.waitForCompletion(operationId);
+      expect(phoneRegistry.snapshot().lastResults).toEqual([
+        expect.objectContaining({ operationId, profileId: "p1", result: { kind: "uncertain" } }),
+      ]);
+      const dispatch = { connectionId: request.connectionId, repository: request.repository, action: "dispatch" };
+      await expect(
+        phone.runGitHubActionsCommand(
+          { ...dispatch, workflowId: 5, ref: "main", inputs: {} } as never,
+          "remote:phone",
+          "mobile",
+        ),
+      ).rejects.toThrow("Start GitHub workflows from the desktop.");
+      submit.mockClear();
+      prepareActionsCommand.mockClear();
+      await rm(dir, { recursive: true, force: true });
       const operations = makeRegistry();
       const handlers = makeHandlers(operations);
       await expect(handlers.runGitHubActionsCommand(request, "remote:sess-a")).rejects.toThrow(/local desktop/);

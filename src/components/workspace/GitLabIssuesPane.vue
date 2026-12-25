@@ -1,5 +1,5 @@
 <template>
-  <section class="gitlab-issues" aria-label="GitLab issues">
+  <section ref="paneRoot" class="gitlab-issues" aria-label="GitLab issues">
     <!-- In the central search the button stays above the collapsed filters, so a phone reaches it at once. -->
     <div v-if="headerSearch && showCreate && !createDraft && !detail" class="gitlab-issues__new">
       <button class="button button--ghost" type="button" :disabled="writingIssue" @click="beginCreate">
@@ -141,7 +141,7 @@
         loadingDetail ? "Loading issue details…" : loadingIssues ? "Loading GitLab issues…" : "Loading GitLab projects…"
       }}
     </p>
-    <p v-if="error && !createDraft" class="gitlab-issues__error" role="alert">{{ error }}</p>
+    <p v-if="error && !createDraft && !editDraft" class="gitlab-issues__error" role="alert">{{ error }}</p>
     <p v-if="notice" class="git-card__hint" role="status">{{ notice }}</p>
     <p v-if="!headerSearch && !selectedProject && !error" class="git-card__hint">
       Choose a GitLab connection and find a project to browse its issues.
@@ -475,6 +475,7 @@
         <label v-if="detail.issue.permissions.edit" class="check-label"
           ><input v-model="editDraft.confidential" type="checkbox" :disabled="writingIssue" /> Confidential</label
         >
+        <p v-if="error" class="gitlab-issues__error" role="alert">{{ error }}</p>
         <footer class="dialog__footer dialog__footer--end">
           <button type="button" class="button button--ghost" :disabled="writingIssue" @click="editDraft = undefined">
             Cancel
@@ -604,6 +605,7 @@ import { userFacingMessage } from "../../lib/error-message.js";
 import { canStartProviderIssueDevelopment } from "../../lib/issue-development.js";
 import { rlog } from "../../lib/renderer-log.js";
 import { issueTitleFromQuery, mayHaveBeenCreated } from "../../lib/new-issue.js";
+import { canRunRepositoryActions } from "../../lib/repository-actions.js";
 import { isPeerWindow } from "../../window-backend.js";
 import "./pipeline-catalogue.css";
 
@@ -778,11 +780,9 @@ const locked = computed(
   () =>
     loadingProjects.value || loadingIssues.value || loadingDetail.value || loadingAssignees.value || writingIssue.value,
 );
-// Creation alone is open to a paired phone; editing and state changes stay on the desktop.
+// The desktop and a paired phone may write; a browser and a paired desktop get no button that would be refused.
 const canCreate = computed(
-  () =>
-    Boolean(api().createGitLabIssue) &&
-    (localCommandApi.value || (store.isMobileSession() && store.payload?.meta?.capabilities?.mobileGitLabIssueCreate)),
+  () => Boolean(api().createGitLabIssue) && canRunRepositoryActions("mobileGitLabIssueCreate"),
 );
 const showCreate = computed(
   () =>
@@ -790,13 +790,13 @@ const showCreate = computed(
     Boolean(connectionId.value) &&
     (selectedProject.value ? selectedProject.value.canWrite : headerSearch.value),
 );
-const canEditIssue = computed(() => localCommandApi.value && Boolean(api().updateGitLabIssue));
+const canEditIssue = computed(() => canRunRepositoryActions() && Boolean(api().updateGitLabIssue));
 const canComment = computed(
   () =>
     Boolean(api().commentGitLabIssue) &&
     (localCommandApi.value || (store.isMobileSession() && store.payload?.meta?.capabilities?.mobileGitLabIssueNotes)),
 );
-const canChangeIssueState = computed(() => localCommandApi.value && Boolean(api().setGitLabIssueStatus));
+const canChangeIssueState = computed(() => canRunRepositoryActions() && Boolean(api().setGitLabIssueStatus));
 const profileWorkspaces = computed(() => {
   const profileId = store.myActiveProfileId || "default";
   return (store.payload?.appState?.workspaces || []).filter(
@@ -1480,6 +1480,7 @@ async function createIssue() {
       createUncertain.value && !message.includes("may have accepted")
         ? `${message} The issue may have been created. Check ${project.fullName} on GitLab before creating another.`
         : message;
+    void revealFailure();
   } finally {
     busy.value = false;
   }
@@ -1508,7 +1509,7 @@ async function saveEdit() {
     await loadDetail(result.issue, true);
     notice.value = result.warning || "Issue updated.";
   } catch (value) {
-    error.value = report("issue update failed", value);
+    error.value = reportChange("issue update failed", value);
   } finally {
     busy.value = false;
   }
@@ -1566,10 +1567,31 @@ async function changeState() {
     await loadDetail(result.issue, true);
     notice.value = `Issue ${action === "close" ? "closed" : "reopened"}.`;
   } catch (value) {
-    error.value = report(`issue ${action} failed`, value);
+    error.value = reportChange(`issue ${action} failed`, value);
+    // The outcome is unknown: do not leave the confirmation open for a blind retry.
+    if (mayHaveBeenCreated(value)) pendingState.value = undefined;
   } finally {
     busy.value = false;
   }
+}
+const paneRoot = ref<HTMLElement>();
+/** The failure, and the buttons under it in a form, must be on screen also on a short phone view. */
+async function revealFailure() {
+  await nextTick();
+  const line = paneRoot.value?.querySelector(".gitlab-issues__error");
+  (line?.nextElementSibling?.matches("footer") ? line.nextElementSibling : line)?.scrollIntoView?.({
+    block: "nearest",
+  });
+}
+/** Logs a failed edit or state change; a lost answer must not read as "nothing happened". */
+function reportChange(context: string, cause: unknown): string {
+  const message = report(context, cause);
+  // An earlier "Issue updated." must not stand next to this failure.
+  notice.value = "";
+  void revealFailure();
+  return mayHaveBeenCreated(cause)
+    ? "The change may have reached GitLab. Refresh the issue and check it before trying again."
+    : message;
 }
 function formatDate(value: string): string {
   const date = new Date(value);
@@ -1719,6 +1741,17 @@ function safeGitLabUrl(value: unknown): string {
 .gitlab-issues__form .input {
   width: 100%;
   min-width: 0;
+}
+.gitlab-issues__assignees {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+}
+.gitlab-issues__assignees > label:not(.check-label) {
+  display: grid;
+  gap: 4px;
+  justify-self: stretch;
 }
 .gitlab-issues__notes {
   margin-top: 12px;

@@ -10,8 +10,12 @@ import {
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { isGitHubFailureText, readableGitHubFailure } from "../../../lib/github-failure.js";
 import { rlog } from "../../../lib/renderer-log.js";
+import { canRunRepositoryActions } from "../../../lib/repository-actions.js";
+import { mayHaveBeenCreated } from "../../../lib/new-issue.js";
 import type { useIssueSearchState } from "./useIssueSearchState.js";
 import type { IssueSearchShared } from "./issue-search-context.js";
+
+const lostGitHubIssueChange = "The change may have reached GitHub. Refresh the issue and check it before trying again.";
 
 export type IssueEdit = Pick<
   Extract<GitHubIssueUpdate, { action: "edit" }>,
@@ -58,6 +62,9 @@ export function useGitHubIssueEdit(ctx: GitHubIssueEditDeps) {
       store.payload?.meta?.capabilities?.mobileGitHubIssueComments === true &&
       Boolean(store.getApi()?.commentGitHubIssue),
   );
+
+  // The transport has the method on every remote client; the desktop answers only itself and a paired phone.
+  const canEditIssues = computed(() => canRunRepositoryActions() && Boolean(store.getApi()?.updateGitHubIssue));
 
   function gitHubIssueDraft(issue: GitHubIssue, edits?: IssueEdit) {
     return {
@@ -158,7 +165,7 @@ export function useGitHubIssueEdit(ctx: GitHubIssueEditDeps) {
   /** The statuses the picker offers: only where the host has them, the viewer may set them and the transport can write. */
   const gitHubIssueStatusOptions = computed(() => {
     const issue = selectedGitHubIssue.value;
-    if (!issue?.viewerCanSetStatus || !store.getApi()?.setGitHubIssueStatus) return [];
+    if (!issue?.viewerCanSetStatus || !canEditIssues.value || !store.getApi()?.setGitHubIssueStatus) return [];
     // "Duplicate" needs the duplicate issue, which the picker cannot name: it stays on GitHub.
     return (issue.statusOptions ?? []).filter((option) => !isGitHubDuplicateStatus(option));
   });
@@ -248,7 +255,9 @@ export function useGitHubIssueEdit(ctx: GitHubIssueEditDeps) {
     } catch (cause) {
       notifications.showError(
         title,
-        readableGitHubFailure(userFacingMessage(cause, "Refresh the issue to check its current state.")),
+        mayHaveBeenCreated(cause)
+          ? lostGitHubIssueChange
+          : readableGitHubFailure(userFacingMessage(cause, "Refresh the issue to check its current state.")),
       );
       if (shownIssue()) issueStateNeedsRefresh.value = true;
     } finally {
@@ -287,7 +296,9 @@ export function useGitHubIssueEdit(ctx: GitHubIssueEditDeps) {
     const write =
       request.action === "comment" && mobileGitHubIssueComments.value
         ? () => api.commentGitHubIssue!(request)
-        : api.updateGitHubIssue && (() => api.updateGitHubIssue!(request));
+        : canEditIssues.value
+          ? () => api.updateGitHubIssue!(request)
+          : undefined;
     if (!write) return false;
     const current = shared.generation;
     // Whether this issue is still the one on screen; otherwise the outcome goes to a toast.
@@ -420,6 +431,7 @@ export function useGitHubIssueEdit(ctx: GitHubIssueEditDeps) {
    */
   function gitHubIssueWriteFailureMessage(action: GitHubIssueUpdate["action"], cause: unknown): string {
     const text = userFacingMessage(cause, "Refresh the issue to check its current state.");
+    if (action !== "comment" && mayHaveBeenCreated(cause)) return lostGitHubIssueChange;
     const outcomeUnknown =
       cause instanceof GitHubIssueWriteUnverified || (!isGitHubFailureText(text) && TRANSPORT_LOSS.test(text));
     if (action === "comment") {
@@ -480,6 +492,7 @@ export function useGitHubIssueEdit(ctx: GitHubIssueEditDeps) {
   return {
     mobileGitHubIssueComments,
     gitHubIssueDraft,
+    canEditIssues,
     issueEditDraft,
     canEditGitHubIssue,
     gitHubIssueEdits,

@@ -8,6 +8,7 @@ const rlog = vi.hoisted(() => vi.fn());
 const peer = vi.hoisted(() => ({ value: false }));
 const mobile = vi.hoisted(() => ({ active: false, projectJobLogs: false }));
 vi.mock("../../lib/renderer-log.js", () => ({ rlog }));
+const remote = vi.hoisted(() => ({ value: false, capable: false }));
 vi.mock("../../window-backend.js", () => ({ isPeerWindow: () => peer.value }));
 const api = vi.hoisted(() => ({
   listGitLabProjectPipelineProjects: vi.fn(),
@@ -21,10 +22,17 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../../stores/app.js", () => ({
   useAppStore: () => ({
-    getApi: () => api,
+    getApi: () => ({ ...api, isRemote: remote.value }),
     myActiveProfileId: "profile-1",
     isMobileSession: () => mobile.active,
-    payload: { meta: { capabilities: { mobileGitLabProjectJobLogs: mobile.projectJobLogs } } },
+    payload: {
+      meta: {
+        capabilities: {
+          mobileGitLabProjectJobLogs: mobile.projectJobLogs,
+          mobileRepositoryActions: remote.capable,
+        },
+      },
+    },
   }),
 }));
 
@@ -51,6 +59,8 @@ beforeEach(() => {
   peer.value = false;
   mobile.active = false;
   mobile.projectJobLogs = false;
+  remote.value = false;
+  remote.capable = false;
   for (const mock of Object.values(api)) mock.mockReset();
   api.listGitLabProjectPipelineProjects.mockResolvedValue({ projects: [project], partial: false });
   api.listGitLabProjectPipelines.mockResolvedValue({
@@ -182,5 +192,61 @@ test("hides GitLab pipeline writes from a peer window", async () => {
   expect(wrapper.find(".gitlab-project-pipelines__run").exists()).toBe(false);
   expect(wrapper.findAll("button").some((button) => button.text() === "Retry pipeline")).toBe(false);
   expect(api.retryGitLabProjectPipeline).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+
+// Who is looking: the transport has the methods everywhere, the desktop answers them only for itself and a phone.
+const clients = [
+  ["a browser session", { remote: true, peer: false, mobile: false, capable: true }, false],
+  ["a paired desktop", { remote: true, peer: true, mobile: false, capable: true }, false],
+  ["a phone on an older desktop", { remote: true, peer: false, mobile: true, capable: false }, false],
+  ["a paired phone", { remote: true, peer: false, mobile: true, capable: true }, true],
+] as const;
+
+async function openPipeline(who: { remote: boolean; peer: boolean; mobile: boolean; capable: boolean }) {
+  remote.value = who.remote;
+  remote.capable = who.capable;
+  peer.value = who.peer;
+  mobile.active = who.mobile;
+  const wrapper = mount(GitLabProjectPipelinesPane, { props: { connections: [connection] } });
+  await selectProject(wrapper);
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text().includes("#50"))!
+    .trigger("click");
+  await flushPromises();
+  return wrapper;
+}
+
+test.each(clients)("offers retry to %s only where the desktop answers it", async (_name, who, offered) => {
+  const wrapper = await openPipeline(who);
+  expect(wrapper.findAll("button").some((button) => button.text() === "Retry pipeline")).toBe(offered);
+  // Starting a pipeline stays on the desktop.
+  expect(wrapper.find(".gitlab-project-pipelines__run").exists()).toBe(false);
+  wrapper.unmount();
+});
+
+test("says a retry may have started when the phone lost the answer", async () => {
+  const wrapper = await openPipeline(clients[3][1]);
+  api.retryGitLabProjectPipeline.mockRejectedValue(
+    Object.assign(new Error("Cannot reach the desktop right now."), {
+      isRemoteTransport: true,
+      kind: "network",
+      statusCode: 0,
+    }),
+  );
+  const press = async (label: string) => {
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === label)!
+      .trigger("click");
+    await flushPromises();
+  };
+  await press("Retry pipeline");
+  const confirm = wrapper.get(".gitlab-project-pipelines__actions .pipeline-catalogue__confirm").text();
+  for (const value of ["#50", "feature/payments", "A retry can repeat a deployment"]) expect(confirm).toContain(value);
+  await press("Confirm retry");
+  expect(wrapper.text()).toContain("The request may have reached GitLab. Check the pipeline before trying again.");
+  expect(rlog).toHaveBeenCalled();
   wrapper.unmount();
 });

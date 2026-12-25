@@ -23,6 +23,16 @@ import {
   gitlabMergeRequestLookupSchema,
   githubIssueCommentSchema,
   githubIssueCreateSchema,
+  githubIssueUpdateSchema,
+  githubIssueStatusChangeSchema,
+  githubPullRequestLabelsSchema,
+  githubPullRequestAssigneesSchema,
+  githubPullRequestReviewerSchema,
+  githubPullRequestFollowSchema,
+  gitlabMergeRequestFollowSchema,
+  gitLabIssueUpdateSchema,
+  gitLabIssueStatusSchema,
+  gitLabProjectPipelineActionSchema,
   type GitHubFileViewed,
   type GitHubReviewThreadResolution,
   type GitHubCheckDetailRequest,
@@ -99,7 +109,11 @@ import {
   workspaceGridSwapCellsSchema,
 } from "./ipc-schemas.js";
 import { giteaRequestSchema } from "../shared/gitea-requests.js";
-import { gitHubActionsJobLogSchema, gitHubActionsCatalogSchema } from "../shared/github-actions-catalog.js";
+import {
+  gitHubActionsJobLogSchema,
+  gitHubActionsCatalogSchema,
+  gitHubActionsRunCommandSchema,
+} from "../shared/github-actions-catalog.js";
 import { gitHubReviewHistorySchema } from "../shared/github-review-history.js";
 import { gitLabReviewHistorySchema } from "../shared/gitlab-review-history.js";
 import {
@@ -345,7 +359,7 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
       !profileId ||
       !runtime.isMobileSessionStillAuthorized?.(session.deviceId, profileId)
     ) {
-      throw new ClientRequestError("Writing to issues here requires a paired mobile session.", 403);
+      throw new ClientRequestError("This action requires a paired mobile session.", 403);
     }
   }
 
@@ -529,6 +543,62 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
         "mobile",
       );
     },
+    "/api/github/issues/update": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.updateGitHubIssue(
+        validateIpc(githubIssueUpdateSchema, body, "POST /api/github/issues/update"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/github/issues/status": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.setGitHubIssueStatus(
+        validateIpc(githubIssueStatusChangeSchema, body, "POST /api/github/issues/status"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/github/actions-command": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.runGitHubActionsCommand(
+        validateIpc(gitHubActionsRunCommandSchema, body, "POST /api/github/actions-command"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/github/pull-requests/labels": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.githubUpdatePullRequestLabels(
+        validateIpc(githubPullRequestLabelsSchema, body, "POST /api/github/pull-requests/labels"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/github/pull-requests/assignees": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.githubUpdatePullRequestAssignees(
+        validateIpc(githubPullRequestAssigneesSchema, body, "POST /api/github/pull-requests/assignees"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/github/pull-requests/request-reviewer": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.githubRequestPullRequestReviewer(
+        validateIpc(githubPullRequestReviewerSchema, body, "POST /api/github/pull-requests/request-reviewer"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/github/pull-requests/follow": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.setGitHubPullRequestFollow(
+        validateIpc(githubPullRequestFollowSchema, body, "POST /api/github/pull-requests/follow"),
+        windowId,
+        "mobile",
+      );
+    },
     // This read uses the connection's token. Attachment uploads and the host's `gh` login stay on the desktop.
     "/api/github/issue-attachment": (body, windowId) => runtime.getGitHubIssueAttachment(body, windowId),
     "/api/github/file-viewed": (body: GitHubFileViewed, windowId) => runtime.setGitHubFileViewed(body, windowId),
@@ -612,6 +682,46 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
       requirePairedMobileViewer(windowId);
       return runtime.commentGitLabIssue(
         validateIpc(gitLabIssueCommentSchema, body, "POST /api/gitlab/issues/comment"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/gitlab/issues/update": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.updateGitLabIssue(
+        validateIpc(gitLabIssueUpdateSchema.strict(), body, "POST /api/gitlab/issues/update"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/gitlab/issues/status": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.setGitLabIssueStatus(
+        validateIpc(gitLabIssueStatusSchema.strict(), body, "POST /api/gitlab/issues/status"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/gitlab/project-pipelines/retry": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.retryGitLabProjectPipeline(
+        validateIpc(gitLabProjectPipelineActionSchema, body, "POST /api/gitlab/project-pipelines/retry"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/gitlab/project-pipelines/cancel": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.cancelGitLabProjectPipeline(
+        validateIpc(gitLabProjectPipelineActionSchema, body, "POST /api/gitlab/project-pipelines/cancel"),
+        windowId,
+        "mobile",
+      );
+    },
+    "/api/gitlab/merge-requests/follow": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.setGitLabMergeRequestFollow(
+        validateIpc(gitlabMergeRequestFollowSchema, body, "POST /api/gitlab/merge-requests/follow"),
         windowId,
         "mobile",
       );

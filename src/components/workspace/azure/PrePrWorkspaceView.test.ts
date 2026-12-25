@@ -5,7 +5,7 @@
  * interactions — branch loading, title auto-fill, PR creation — are
  * verified in isolation.
  */
-import { describe, expect, test, beforeEach, vi } from "vitest";
+import { describe, expect, test, beforeEach, vi, onTestFinished } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import PrePrWorkspaceView from "./PrePrWorkspaceView.vue";
@@ -704,6 +704,24 @@ describe("PrePrWorkspaceView — a branch linked to a GitHub issue of another re
       workspaceId: "ws-gh-inbox",
       issue: { repository: "acme/other-repo", number: 12 },
     });
+  });
+
+  test.each([
+    ["a browser session", false, true, false],
+    ["a phone on an older desktop", true, false, false],
+    ["a paired phone", true, true, true],
+  ])("offers closing a linked issue to %s", async (_name, mobile, capable, offered) => {
+    if (mobile) vi.stubGlobal("StridetermHost", { postMessage: vi.fn() });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const appStore = useAppStore();
+    appStore.isRemoteTransport = true;
+    const wrapper = mountLinked("open", { isRemote: true });
+    appStore.payload = {
+      ...appStore.payload!,
+      meta: { capabilities: { mobileRepositoryActions: capable } },
+    } as never;
+    await flushPromises();
+    expect(Boolean(button(wrapper, "Close as not planned"))).toBe(offered);
   });
 
   test("closing as not planned asks first, then sends the reason and shows the busy state", async () => {

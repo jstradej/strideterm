@@ -733,11 +733,18 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     async runGitHubActionsCommand(
       payload: GitHubActionsCommandRequest,
       windowId?: string,
+      source?: "mobile",
     ): Promise<GitHubActionsCommandResult> {
       const request = gitHubActionsCommandSchema.parse(payload);
       const profileId = getViewerProfileId(windowId);
       const operations = ctx.operations;
-      if (!windowId || windowId.startsWith("remote:") || !profileId || !operations) {
+      // A phone may rerun or cancel an existing run; starting a workflow stays on the desktop.
+      if (source === "mobile") {
+        if (request.action === "dispatch") throw new Error("Start GitHub workflows from the desktop.");
+        if (!windowId?.startsWith("remote:") || !profileId || !operations) {
+          throw new Error("Changing an Actions run from a phone requires a mobile session bound to a profile.");
+        }
+      } else if (!windowId || windowId.startsWith("remote:") || !profileId || !operations) {
         throw new Error("Changing an Actions run requires a local desktop window.");
       }
       const {
@@ -820,7 +827,8 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
             }
           }, observeFailure),
       );
-      if (!replayed) await operations.waitForCompletion(record.operationId);
+      // A phone's request is cut off after 30 s, so it gets the operation at once and reads the outcome from the state.
+      if (!replayed && source !== "mobile") await operations.waitForCompletion(record.operationId);
       const originalAction = record.intent.action ?? "rerun-failed-jobs";
       const originalJobId = (record.intent.job as { id?: number } | undefined)?.id;
       if (originalAction !== request.action || originalJobId !== ("jobId" in request ? request.jobId : undefined))
@@ -831,7 +839,8 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
         return typeof runId === "number" ? { kind, runId } : { kind };
       }
       if (kind === "observed" || kind === "rejected" || kind === "stale") return { kind };
-      return { kind: operations.isRunning(record.operationId) ? "pending" : "uncertain" };
+      if (!operations.isRunning(record.operationId)) return { kind: "uncertain" };
+      return { kind: "pending", ...(source === "mobile" && { operationId: record.operationId }) };
     },
 
     async getGitHubActionsJobLog(

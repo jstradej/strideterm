@@ -67,7 +67,7 @@
           Next workflows
         </button>
         <GitHubActionsDispatch
-          v-if="canWriteActions && selectedWorkflow?.state === 'active'"
+          v-if="canDispatch && selectedWorkflow?.state === 'active'"
           :key="JSON.stringify([connectionId, repository, selectedWorkflow.id])"
           :connection-id="connectionId"
           :repository="repository"
@@ -124,10 +124,10 @@
       <p v-if="busy" class="git-card__hint" role="status">Loading GitHub Actions…</p>
       <GitHubFailureCallout v-if="error" :message="error" />
 
-      <p v-if="repositoryWriteAccess === 'denied' && hasLocalCommandApi" class="git-card__hint" role="status">
+      <p v-if="repositoryWriteAccess === 'denied' && canSendCommands" class="git-card__hint" role="status">
         Your GitHub account has read-only Actions access to this repository.
       </p>
-      <p v-else-if="repositoryWriteAccess === 'unknown' && hasLocalCommandApi" class="git-card__hint" role="status">
+      <p v-else-if="repositoryWriteAccess === 'unknown' && canSendCommands" class="git-card__hint" role="status">
         GitHub could not verify write access to this repository.
       </p>
 
@@ -313,6 +313,9 @@
             <p v-else-if="rerunPreview.target.action === 'rerun-failed-jobs'" class="git-card__hint">
               Includes dependent jobs.
             </p>
+            <p v-if="rerunPreview.target.action !== 'cancel-run'" class="git-card__hint">
+              A rerun can repeat a deployment if the run contains one.
+            </p>
             <dl class="github-actions-pane__facts">
               <dt>Account</dt>
               <dd>{{ rerunPreview.target.account }} · {{ rerunPreview.target.host }}</dd>
@@ -460,10 +463,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, effectScope, onBeforeUnmount, ref, watch } from "vue";
 import "./pipeline-catalogue.css";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
-import { isPeerWindow } from "../../window-backend.js";
+import { canRunRepositoryActions, isLocalDesktop } from "../../lib/repository-actions.js";
+import { mayHaveBeenCreated } from "../../lib/new-issue.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import GitHubActionsDispatch from "./GitHubActionsDispatch.vue";
@@ -576,13 +580,12 @@ const error = ref("");
 const canReadJobLog = computed(() => Boolean(appStore.getApi()?.getGitHubActionsJobLog));
 const selectedWorkflow = computed(() => workflows.value?.items.find((item) => item.id === Number(workflowId.value)));
 const repositoryWriteAccess = ref<GitHubActionsCatalogResult["repositoryWriteAccess"]>();
-const hasLocalCommandApi = computed(
-  () =>
-    !isPeerWindow() &&
-    typeof window.StridetermHost?.postMessage !== "function" &&
-    Boolean(appStore.getApi()?.runGitHubActionsCommand),
+const canSendCommands = computed(
+  () => canRunRepositoryActions() && Boolean(appStore.getApi()?.runGitHubActionsCommand),
 );
-const canWriteActions = computed(() => hasLocalCommandApi.value && repositoryWriteAccess.value === "confirmed");
+const canWriteActions = computed(() => canSendCommands.value && repositoryWriteAccess.value === "confirmed");
+// Starting a workflow stays on the desktop; a phone only reruns and cancels.
+const canDispatch = computed(() => canWriteActions.value && isLocalDesktop());
 const canCommand = computed(
   () => canWriteActions.value && Boolean(detail.value && detail.value.attempt === detail.value.run.attempt),
 );
@@ -797,33 +800,77 @@ async function runCommand(action: GitHubActionsCommand, jobId?: number, confirma
         throw new Error("The Actions confirmation did not match the selected command.");
       }
       rerunPreview.value = { ...result, target };
+    } else if (result.kind === "pending" && result.operationId) {
+      rerunPreview.value = undefined;
+      rerunOutcome.value = "Waiting for GitHub. The result appears here.";
+      awaitOutcome(result.operationId, action, targetRepository, attempt.run.id, current);
     } else {
       rerunPreview.value = undefined;
-      rerunOutcome.value = commandOutcomes(action)[result.kind];
-      rerunOutcomeFailed.value = result.kind !== "accepted" && result.kind !== "observed";
-      if (rerunOutcomeFailed.value) {
-        // Returned as a result, not thrown: log it here so the failure reaches strideterm.log.
-        rlog("warn", "[github-actions] command did not succeed", {
-          action,
-          repository: targetRepository,
-          runId: attempt.run.id,
-          kind: result.kind,
-        });
-      }
+      showCommandOutcome(action, targetRepository, attempt.run.id, result.kind);
     }
   } catch (cause) {
-    const message = userFacingMessage(cause, "Could not change the GitHub Actions run.");
+    // A confirmed command whose answer was lost may be running: no button to send it again until a refresh.
+    const lost = Boolean(confirmation) && mayHaveBeenCreated(cause);
+    const message = lost
+      ? "The request may have reached GitHub. Refresh the run before trying again."
+      : userFacingMessage(cause, "Could not change the GitHub Actions run.");
+    if (lost)
+      rlog("warn", "[github-actions] command answer lost", { action, repository: targetRepository, err: cause });
     if (generation !== current) {
       notifications.showError(commandFailureTitle(action, targetRepository, attempt.run.id), message);
       return;
     }
     rerunPreview.value = undefined;
-    rerunError.value = message;
+    if (lost) {
+      rerunOutcome.value = message;
+      rerunOutcomeFailed.value = true;
+    } else rerunError.value = message;
   } finally {
     rerunBusy.value = false;
     commandPending.value = "";
     commandPendingJobId.value = undefined;
   }
+}
+
+type CommandOutcomeKind = keyof ReturnType<typeof commandOutcomes>;
+
+function showCommandOutcome(
+  action: GitHubActionsCommand,
+  targetRepository: string,
+  runId: number,
+  kind: CommandOutcomeKind,
+) {
+  rerunOutcome.value = commandOutcomes(action)[kind];
+  rerunOutcomeFailed.value = kind !== "accepted" && kind !== "observed";
+  if (rerunOutcomeFailed.value) {
+    // Returned as a result, not thrown: log it here so the failure reaches strideterm.log.
+    rlog("warn", "[github-actions] command did not succeed", { action, repository: targetRepository, runId, kind });
+  }
+}
+
+// A phone is answered at once and the desktop reports the outcome in its state. The watcher is detached, so leaving
+// the view does not drop a failure.
+function awaitOutcome(
+  operationId: string,
+  action: GitHubActionsCommand,
+  targetRepository: string,
+  runId: number,
+  current: number,
+) {
+  const scope = effectScope(true);
+  scope.run(() =>
+    watch(
+      () => appStore.payload?.operations?.lastResults.find((entry) => entry.operationId === operationId),
+      (finished) => {
+        if (!finished) return;
+        scope.stop();
+        const kind = ("result" in finished ? finished.result.kind : "uncertain") as CommandOutcomeKind;
+        if (generation === current) showCommandOutcome(action, targetRepository, runId, kind);
+        else reportHiddenCommandOutcome(action, targetRepository, runId, kind);
+      },
+      { immediate: true },
+    ),
+  );
 }
 
 function commandOutcomes(action: GitHubActionsCommand) {

@@ -8,7 +8,7 @@ import GitLabIssueAttachmentUpload from "./GitLabIssueAttachmentUpload.vue";
 import CustomSelect from "../common/CustomSelect.vue";
 
 const peer = vi.hoisted(() => ({ value: false }));
-const mobile = vi.hoisted(() => ({ active: false, issueNotes: false, issueCreate: false }));
+const mobile = vi.hoisted(() => ({ active: false, issueNotes: false, issueCreate: false, repository: false }));
 type TestWorkspace = Pick<
   WorkspaceState,
   "id" | "name" | "kind" | "profileId" | "gitRoots" | "quickfix" | "review" | "gitlabIssueSource"
@@ -38,7 +38,11 @@ vi.mock("../../stores/app.js", () => ({
     myActiveProfileId: "profile-1",
     payload: {
       meta: {
-        capabilities: { mobileGitLabIssueNotes: mobile.issueNotes, mobileGitLabIssueCreate: mobile.issueCreate },
+        capabilities: {
+          mobileGitLabIssueNotes: mobile.issueNotes,
+          mobileGitLabIssueCreate: mobile.issueCreate,
+          mobileRepositoryActions: mobile.repository,
+        },
       },
       appState: {
         get workspaces() {
@@ -110,6 +114,7 @@ beforeEach(() => {
   mobile.active = false;
   mobile.issueNotes = false;
   mobile.issueCreate = false;
+  mobile.repository = false;
   openGitLabIssueDevelopment.mockReset();
   activateWorkspace.mockReset();
   workspaceState.value = [];
@@ -578,5 +583,54 @@ test("keeps the typed issue while the search text and the project search change"
   expect(api.createGitLabIssue).toHaveBeenCalledWith(
     expect.objectContaining({ projectId: 42, title: "Login fails", description: "Steps to reproduce" }),
   );
+  wrapper.unmount();
+});
+
+async function openIssueDetail() {
+  const wrapper = mount(GitLabIssuesPane, { props: { connections: [connection] } });
+  await flushPromises();
+  wrapper.findAllComponents(CustomSelect)[1]!.vm.$emit("update:modelValue", "42");
+  await flushPromises();
+  await wrapper.get('button[title="Show details for acme/payments issue #1"]').trigger("click");
+  await flushPromises();
+  return wrapper;
+}
+
+test.each([
+  ["a paired phone", true, true, false, true],
+  ["a phone on an older desktop", true, false, false, false],
+  ["a paired desktop", false, true, true, false],
+])("offers editing and closing to %s", async (_name, phone, capability, peerWindow, offered) => {
+  mobile.active = phone;
+  mobile.repository = capability;
+  peer.value = peerWindow;
+  const wrapper = await openIssueDetail();
+  expect(Boolean(buttonByText(wrapper, "Edit issue"))).toBe(offered);
+  expect(Boolean(buttonByText(wrapper, "Close issue…"))).toBe(offered);
+  wrapper.unmount();
+});
+
+test("keeps the typed edit when the phone lost the answer and says it may have been saved", async () => {
+  mobile.active = true;
+  mobile.repository = true;
+  api.updateGitLabIssue.mockRejectedValue(
+    Object.assign(new Error("Cannot reach the desktop right now."), {
+      isRemoteTransport: true,
+      kind: "network",
+      statusCode: 0,
+    }),
+  );
+  const wrapper = await openIssueDetail();
+  await buttonByText(wrapper, "Edit issue").trigger("click");
+  const title = () => wrapper.get<HTMLInputElement>(".gitlab-issues__form input");
+  await title().setValue("A retitled issue");
+  await title()
+    .element.closest("form")!
+    .dispatchEvent(new Event("submit", { cancelable: true }));
+  await flushPromises();
+  expect(wrapper.text()).toContain(
+    "The change may have reached GitLab. Refresh the issue and check it before trying again.",
+  );
+  expect(title().element.value).toBe("A retitled issue");
   wrapper.unmount();
 });

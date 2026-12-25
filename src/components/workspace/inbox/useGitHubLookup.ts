@@ -13,6 +13,7 @@ import type { useInboxPaneState } from "./useInboxPaneState.js";
 import type { useGitLabLookup } from "./useGitLabLookup.js";
 import type { SavedProviderSearch } from "./useInboxSavedSearches.js";
 import type { InboxShared } from "./inbox-context.js";
+import { canRunRepositoryActions, lostAnswerAs } from "../../../lib/repository-actions.js";
 
 export type SavedPullRequestReference = { url: string; nodeId?: string; restId?: number };
 export type PullRequestLookupPin = Pick<SavedProviderSearch, "head" | "base"> & { nodeId?: string; restId?: number };
@@ -86,7 +87,9 @@ export function useGitHubLookup(ctx: GitHubLookupDeps) {
   const lookupUnfollowed = ref(false);
   const lookupBusy = ref(false);
   const followLookupBusy = ref(false);
-  const canFollowLookup = computed(() => Boolean(appStore.getApi()?.setGitHubPullRequestFollow));
+  const canFollowLookup = computed(
+    () => canRunRepositoryActions() && Boolean(appStore.getApi()?.setGitHubPullRequestFollow),
+  );
   const lookupLinkCopied = ref(false);
   const lookupFiles = ref<GitHubPullRequestLookup["files"]>();
   const lookupFilesOpen = ref(false);
@@ -630,13 +633,15 @@ export function useGitHubLookup(ctx: GitHubLookupDeps) {
     if (!result || !api?.setGitHubPullRequestFollow || followLookupBusy.value) return;
     followLookupBusy.value = true;
     try {
-      const updated = await api.setGitHubPullRequestFollow({
-        connectionId: lookupConnection.value,
-        reference: result.webUrl,
-        follow: !result.followed,
-        ...(result.pullRequestNodeId && { expectedNodeId: result.pullRequestNodeId }),
-        ...(result.pullRequestRestId !== undefined && { expectedRestId: result.pullRequestRestId }),
-      });
+      const updated = await api
+        .setGitHubPullRequestFollow({
+          connectionId: lookupConnection.value,
+          reference: result.webUrl,
+          follow: !result.followed,
+          ...(result.pullRequestNodeId && { expectedNodeId: result.pullRequestNodeId }),
+          ...(result.pullRequestRestId !== undefined && { expectedRestId: result.pullRequestRestId }),
+        })
+        .catch(lostAnswerAs("The change may have been saved. Find the pull request again and check it."));
       if (lookupResult.value === result) result.followed = updated.followed;
     } catch (error) {
       if (lookupResult.value === result) notifications.showError("Could not update pull request following", error);
@@ -655,7 +660,9 @@ export function useGitHubLookup(ctx: GitHubLookupDeps) {
         : lookupText.value;
     followLookupBusy.value = true;
     try {
-      await api.setGitHubPullRequestFollow({ connectionId: lookupConnection.value, reference, follow: false });
+      await api
+        .setGitHubPullRequestFollow({ connectionId: lookupConnection.value, reference, follow: false })
+        .catch(lostAnswerAs("The change may have been saved. Find the pull request again and check it."));
       if (generation === shared.lookupGeneration) lookupUnfollowed.value = true;
     } catch (error) {
       if (generation === shared.lookupGeneration)

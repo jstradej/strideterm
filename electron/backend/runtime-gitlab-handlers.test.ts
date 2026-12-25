@@ -1104,3 +1104,51 @@ describe("refreshGitLabState — concurrent refresh coalescing", () => {
     await expect(handlers.refreshGitLabState()).resolves.toBeDefined();
   });
 });
+
+describe("GitLab repository actions from a paired phone", () => {
+  const connection = { id: "gl-1", profileId: "p1", tokenRef: "ref" };
+  const pipeline = { connectionId: "gl-1", projectId: 42, pipelineId: 9, expectedRef: "main", expectedSha: "a" };
+  const issue = { connectionId: "gl-1", projectId: 42, iid: 7, expectedUpdatedAt: "2026-03-01T04:20:00Z" };
+
+  function makeHandlers(profile: string | null) {
+    const gitlab = {
+      updateGitLabIssue: vi.fn(async () => ({})),
+      setGitLabIssueStatus: vi.fn(async () => ({})),
+      retryProjectPipeline: vi.fn(async () => ({ pipeline: { id: 9 } })),
+      cancelProjectPipeline: vi.fn(async () => ({ pipeline: { id: 9 } })),
+      withAuditConnection: (_id: string, _user: boolean, run: () => unknown) => run(),
+    };
+    const handlers = createGitLabHandlers({
+      gitlab,
+      // Never settles: a phone's answer must not wait for the inbox.
+      refreshGitLab: () => new Promise(() => {}),
+      getGitLabSettings: () => ({ connections: [connection] }),
+      getGitLabConnections: () => [connection],
+      getViewerProfileId: () => profile,
+      getState: () => ({ settings: { gitlab: { connections: [connection] } }, workspaces: [] }),
+      credentialStore: { getSecret: () => "test-token" },
+      log: { warn: vi.fn(), info: vi.fn() },
+      broadcastState: vi.fn(),
+      store: { mutate: vi.fn() },
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    const calls = {
+      update: (windowId: string, source?: "mobile") =>
+        handlers.updateGitLabIssue({ ...issue, title: "New" }, windowId, source),
+      status: (windowId: string, source?: "mobile") =>
+        handlers.setGitLabIssueStatus({ ...issue, action: "close" }, windowId, source),
+      retry: (windowId: string, source?: "mobile") => handlers.retryGitLabProjectPipeline(pipeline, windowId, source),
+      cancel: (windowId: string, source?: "mobile") => handlers.cancelGitLabProjectPipeline(pipeline, windowId, source),
+    };
+    return { handlers, gitlab, calls };
+  }
+
+  test.each(["update", "status", "retry", "cancel"] as const)(
+    "%s is refused without the phone route or a profile and runs with both",
+    async (name) => {
+      await expect(makeHandlers("p1").calls[name]("remote:p1")).rejects.toThrow(/desktop/);
+      await expect(makeHandlers(null).calls[name]("remote:p1", "mobile")).rejects.toThrow("bound to a profile");
+      await expect(makeHandlers("p2").calls[name]("remote:p2", "mobile")).rejects.toThrow();
+      await expect(makeHandlers("p1").calls[name]("remote:p1", "mobile")).resolves.toBeDefined();
+    },
+  );
+});

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi, onTestFinished } from "vitest";
 import { reactive } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 
@@ -1036,4 +1036,37 @@ describe("GitPullRequestTab — provider by remote", () => {
     expect(wrapper.text()).toContain("Connect Azure DevOps, GitHub or GitLab");
     expect(wrapper.find(".git-pr-form").exists()).toBe(false);
   });
+});
+
+test.each([
+  ["a browser session", false, true, false],
+  ["a phone on an older desktop", true, false, false],
+  ["a paired phone", true, true, true],
+])("offers pull request labels, assignees and reviewer to %s", async (_name, mobile, capable, offered) => {
+  const api = { ...jiraApi, isRemote: true };
+  const getApi = appStore.getApi;
+  const { payload } = appStore;
+  Object.assign(appStore, {
+    getApi: () => api,
+    isMobileSession: () => mobile,
+    payload: { ...payload, meta: { capabilities: { mobileRepositoryActions: capable } } },
+  });
+  onTestFinished(() => {
+    Object.assign(appStore, { getApi, payload, isMobileSession: undefined });
+  });
+  const wrapper = mountTab(
+    reactive({ lastResult: null }),
+    false,
+    {},
+    {
+      githubRepository: "acme/repo",
+      githubRepositoryUrl: "https://github.com/acme/repo",
+    },
+  );
+  await wrapper.setProps({
+    linkedGitHubPr: { number: 42, status: "open", webUrl: "https://github.com/acme/repo/pull/42" },
+    activeConnectionId: "conn-1",
+  } as Parameters<typeof wrapper.setProps>[0]);
+  expect(wrapper.findAll(".git-pr-meta-card")).toHaveLength(offered ? 3 : 0);
+  wrapper.unmount();
 });

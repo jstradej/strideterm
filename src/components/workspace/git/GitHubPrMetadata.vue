@@ -66,6 +66,8 @@ import type {
   GitHubPullRequestReviewerResult,
 } from "../../../../electron/shared/github-pr-lookup.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
+import { mayHaveBeenCreated } from "../../../lib/new-issue.js";
+import { rlog } from "../../../lib/renderer-log.js";
 
 const props = defineProps<{
   target: Omit<GitHubPullRequestLabelsRequest, "labels" | "confirmation">;
@@ -121,7 +123,11 @@ async function submit() {
     }
   } catch (error) {
     failed.value = true;
-    message.value = userFacingMessage(error, `Could not update GitHub ${props.field}.`);
+    message.value =
+      confirmation && mayHaveBeenCreated(error)
+        ? "The change may have reached GitHub. Check the pull request before trying again."
+        : userFacingMessage(error, `Could not update GitHub ${props.field}.`);
+    rlog("warn", "[github-pr] metadata change failed", { field: props.field, err: error });
   } finally {
     busy.value = false;
   }

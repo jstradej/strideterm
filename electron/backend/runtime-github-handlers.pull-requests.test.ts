@@ -721,9 +721,6 @@ test("mobile GitHub issue comments require a live profile and a repository in sc
   const note = { ...target, action: "comment", body: "Test", expectedCommentCount: 2 } as const;
   await expect(handlers.updateGitHubIssue(note, "remote:one", "mobile")).rejects.toThrow("bound to a profile");
   profileId = "default";
-  await expect(handlers.updateGitHubIssue({ ...target, action: "reopen" }, "remote:one", "mobile")).rejects.toThrow(
-    "Only posting a GitHub issue comment",
-  );
   await expect(
     handlers.updateGitHubIssue({ ...note, repository: "team/another" }, "remote:one", "mobile"),
   ).rejects.toThrow("configured GitHub scope");
@@ -1476,4 +1473,71 @@ test("a paired phone creates issues only for its own profile and inside the conf
   expect(createIssue).not.toHaveBeenCalled();
   await expect(handlers.createGitHubIssue(request, "remote:one", "mobile")).resolves.toEqual({ state: "uncertain" });
   expect(createIssue).toHaveBeenCalledExactlyOnceWith(account, "mock-token", request, expect.any(Function));
+});
+
+test("a paired phone closes and restates an issue in scope, and linked work follows", async () => {
+  const account = { id: "gh", profileId: "p1", tokenRef: "ref", repositoryFilters: ["acme/widgets"] };
+  const ref = { origin: "https://github.com", connectionId: "gh", issueId: "900" };
+  const state = { workspaces: [{ profileId: "p1", githubWorkItems: [{ ref, status: "open" }] }] };
+  const issue = { id: "900", state: "closed" };
+  const updateIssue = vi.fn().mockResolvedValue({ state: "confirmed", issue });
+  const setIssueStatus = vi.fn().mockResolvedValue({ state: "uncertain" });
+  let profileId: string | null = "p1";
+  const handlers = createGitHubHandlers({
+    github: { updateIssue, setIssueStatus },
+    getState: () => state,
+    getViewerProfileId: () => profileId,
+    getGitHubConnections: () => [account],
+    credentialStore: { getSecret: () => "mock-token" },
+    store: { mutate: async (mutator: (draft: typeof state) => void) => mutator(state) },
+    broadcastState: vi.fn(),
+  } as unknown as Parameters<typeof createGitHubHandlers>[0]);
+  const target = {
+    connectionId: "gh",
+    repository: "acme/widgets",
+    number: 42,
+    issueId: "900",
+    expectedUpdatedAt: "2026-03-01T04:20:00Z",
+  };
+  const close = { ...target, action: "close", reason: "completed" } as const;
+  const status = { ...target, statusId: "done" };
+  await expect(handlers.updateGitHubIssue(close, "remote:one")).rejects.toThrow("from the desktop");
+  await expect(handlers.setGitHubIssueStatus(status, "remote:one")).rejects.toThrow("from the desktop");
+  await expect(
+    handlers.updateGitHubIssue({ ...close, repository: "acme/other" }, "remote:one", "mobile"),
+  ).rejects.toThrow("configured GitHub scope");
+  await expect(
+    handlers.setGitHubIssueStatus({ ...status, repository: "acme/other" }, "remote:one", "mobile"),
+  ).rejects.toThrow("configured GitHub scope");
+  profileId = null;
+  await expect(handlers.setGitHubIssueStatus(status, "remote:one", "mobile")).rejects.toThrow("bound to a profile");
+  expect(updateIssue).not.toHaveBeenCalled();
+  expect(setIssueStatus).not.toHaveBeenCalled();
+  profileId = "p1";
+  await handlers.updateGitHubIssue(close, "remote:one", "mobile");
+  expect(state.workspaces[0].githubWorkItems[0].status).toBe("closed");
+  await expect(handlers.setGitHubIssueStatus(status, "remote:one", "mobile")).resolves.toEqual({ state: "uncertain" });
+});
+
+test("a paired phone follows a pull request only inside the connection scope", async () => {
+  const account = { id: "gh", profileId: "p1", tokenRef: "ref", repositoryFilters: ["acme/widgets"] };
+  const result = { prKey: "gh:acme/widgets:42", repository: "acme/widgets", number: 42 };
+  const setPullRequestFollow = vi.fn(async () => undefined);
+  const findPullRequestByReference = vi.fn(async () => ({ result }));
+  const handlers = createGitHubHandlers({
+    github: { findPullRequestByReference, setPullRequestFollow, isPullRequestFollowed: () => true },
+    getState: () => ({}),
+    getViewerProfileId: () => "p1",
+    getGitHubConnections: () => [account],
+    credentialStore: { getSecret: () => "mock-token" },
+  } as unknown as Parameters<typeof createGitHubHandlers>[0]);
+  const request = { connectionId: "gh", reference: "acme/widgets#42", follow: true };
+  await expect(
+    handlers.setGitHubPullRequestFollow({ ...request, reference: "acme/other#1" }, "remote:one", "mobile"),
+  ).rejects.toThrow("configured GitHub scope");
+  await expect(handlers.setGitHubPullRequestFollow(request, "desktop", "mobile")).rejects.toThrow("bound to a profile");
+  expect(findPullRequestByReference).not.toHaveBeenCalled();
+  await expect(handlers.setGitHubPullRequestFollow(request, "remote:one", "mobile")).resolves.toEqual({
+    followed: true,
+  });
 });

@@ -9,18 +9,37 @@ import GitHubActionsDispatch from "./GitHubActionsDispatch.vue";
 const rlog = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/renderer-log.js", () => ({ rlog }));
 
+const client = vi.hoisted(() => ({ remote: false, peer: false, mobile: false, capable: false }));
+const operations = vi.hoisted(() => ({ lastResults: null as unknown as { value: unknown[] } }));
 const api = vi.hoisted(() => ({
   getGitHubActionsCatalog: vi.fn(),
   getGitHubActionsJobLog: vi.fn(),
   runGitHubActionsCommand: vi.fn(),
   githubQuickFixListRepos: vi.fn(),
 }));
-vi.mock("../../stores/app.js", () => ({ useAppStore: () => ({ getApi: () => api }) }));
-vi.mock("../../window-backend.js", () => ({ isPeerWindow: () => false }));
+vi.mock("../../stores/app.js", async () => {
+  const { ref } = await import("vue");
+  operations.lastResults = ref([]);
+  return {
+    useAppStore: () => ({
+      getApi: () => ({ ...api, isRemote: client.remote }),
+      isMobileSession: () => client.mobile,
+      get payload() {
+        return {
+          meta: { capabilities: { mobileRepositoryActions: client.capable } },
+          operations: { running: [], lastResults: operations.lastResults.value },
+        };
+      },
+    }),
+  };
+});
+vi.mock("../../window-backend.js", () => ({ isPeerWindow: () => client.peer }));
 
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
+  Object.assign(client, { remote: false, peer: false, mobile: false, capable: false });
+  operations.lastResults.value = [];
 });
 
 test.each([
@@ -502,5 +521,123 @@ test("the workflow and repository controls are held while a workflow run request
   dispatch.vm.$emit("busy", false);
   await flushPromises();
   expect(loadWorkflows().attributes("disabled")).toBeUndefined();
+  wrapper.unmount();
+});
+
+// Who is looking: the transport has the methods everywhere, the desktop answers them only for itself and a phone.
+const clients = [
+  ["a browser session", { remote: true, peer: false, mobile: false, capable: true }, false],
+  ["a paired desktop", { remote: true, peer: true, mobile: false, capable: true }, false],
+  ["a phone on an older desktop", { remote: true, peer: false, mobile: true, capable: false }, false],
+  ["a paired phone", { remote: true, peer: false, mobile: true, capable: true }, true],
+] as const;
+
+const failedRun = {
+  id: 50,
+  workflowId: 16,
+  name: "Build",
+  branch: "feature/x",
+  headSha: "a".repeat(40),
+  event: "push",
+  state: "failure",
+  createdAt: "2026-03-17T10:00:00Z",
+  attempt: 2,
+  url: "https://github.com/acme/widgets/actions/runs/50",
+  pullRequestUrls: [],
+};
+
+async function openFailedRun() {
+  const access = { partial: false, repositoryWriteAccess: "confirmed" };
+  const workflow = { id: 16, name: "CI", state: "active" };
+  api.getGitHubActionsCatalog
+    .mockReset()
+    .mockResolvedValueOnce({ kind: "workflows", items: [workflow], ...access })
+    .mockResolvedValueOnce({ kind: "runs", items: [failedRun], ...access })
+    .mockResolvedValueOnce({ kind: "attempt", run: failedRun, attempt: 2, state: "failure", jobs: [], ...access });
+  api.runGitHubActionsCommand.mockReset();
+  const wrapper = mount(GitHubActionsPane, {
+    props: { connections: [{ id: "gh", repositoryFilters: ["acme/widgets"] }] },
+  });
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+  await wrapper.findAll("form")[1].trigger("submit");
+  await flushPromises();
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Build")!
+    .trigger("click");
+  await flushPromises();
+  return wrapper;
+}
+
+const rerunPreview = {
+  kind: "preview",
+  target: {
+    action: "rerun-failed-jobs",
+    repository: "acme/widgets",
+    runId: 50,
+    attempt: 2,
+    headSha: failedRun.headSha,
+    workflowId: 16,
+    workflow: "CI",
+    branch: "feature/x",
+    headRepository: "acme/widgets",
+    account: "operator",
+    host: "api.github.com",
+    event: "push",
+    actor: "author",
+  },
+  confirmation: "preview-token",
+};
+
+const press = async (wrapper: ReturnType<typeof mount>, label: string) => {
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === label)!
+    .trigger("click");
+  await flushPromises();
+};
+
+test.each(clients)("offers rerun to %s only where the desktop answers it", async (_name, who, offered) => {
+  Object.assign(client, who);
+  const wrapper = await openFailedRun();
+  expect(wrapper.findAll("button").some((button) => button.text() === "Rerun failed jobs")).toBe(offered);
+  // Starting a workflow stays on the desktop.
+  expect(wrapper.findComponent(GitHubActionsDispatch).exists()).toBe(false);
+  wrapper.unmount();
+});
+
+test("a phone confirms a rerun and reads the outcome when the desktop reports it", async () => {
+  Object.assign(client, { remote: true, mobile: true, capable: true });
+  const wrapper = await openFailedRun();
+  api.runGitHubActionsCommand
+    .mockResolvedValueOnce(rerunPreview)
+    .mockResolvedValueOnce({ kind: "pending", operationId: "op-1" });
+  await press(wrapper, "Rerun failed jobs");
+  const confirm = wrapper.get('[aria-label="Confirm GitHub Actions command"]').text();
+  for (const value of ["CI", "feature/x", "A rerun can repeat a deployment"]) expect(confirm).toContain(value);
+  await press(wrapper, "Confirm rerun");
+  expect(wrapper.text()).toContain("Waiting for GitHub");
+  operations.lastResults.value = [{ operationId: "op-1", result: { kind: "rejected" } }];
+  await flushPromises();
+  expect(wrapper.text()).toContain("GitHub rejected the request for this attempt.");
+  expect(rlog).toHaveBeenCalledWith("warn", "[github-actions] command did not succeed", expect.anything());
+  wrapper.unmount();
+});
+
+test("says a rerun may have started when the phone lost the answer", async () => {
+  Object.assign(client, { remote: true, mobile: true, capable: true });
+  const wrapper = await openFailedRun();
+  api.runGitHubActionsCommand.mockResolvedValueOnce(rerunPreview).mockRejectedValueOnce(
+    Object.assign(new Error("Cannot reach the desktop right now."), {
+      isRemoteTransport: true,
+      kind: "network",
+      statusCode: 0,
+    }),
+  );
+  await press(wrapper, "Rerun failed jobs");
+  await press(wrapper, "Confirm rerun");
+  expect(wrapper.text()).toContain("The request may have reached GitHub. Refresh the run before trying again.");
+  expect(wrapper.findAll("button").some((button) => button.text() === "Rerun failed jobs")).toBe(false);
   wrapper.unmount();
 });

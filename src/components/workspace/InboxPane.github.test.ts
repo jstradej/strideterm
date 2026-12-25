@@ -9,7 +9,7 @@
  * per test via `setMatchMediaResult` so we can flip into desktop or
  * mobile mode without touching the viewport.
  */
-import { describe, expect, test, beforeEach, vi } from "vitest";
+import { describe, expect, test, beforeEach, vi, onTestFinished } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import InboxPane from "./InboxPane.vue";
 import { useAppStore } from "../../stores/app.js";
@@ -64,6 +64,41 @@ describe("InboxPane (github) PR list", () => {
       global: { stubs: { PaneShell: true, AuditLog: true, AzurePipelinesTab: true } },
     });
   }
+
+  test.each([
+    ["a browser session", false, true, false],
+    ["a phone on an older desktop", true, false, false],
+    ["a paired phone", true, true, true],
+  ])("offers following a pull request to %s", async (_name, mobile, capable, offered) => {
+    if (mobile) vi.stubGlobal("StridetermHost", { postMessage: vi.fn() });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const wrapper = mountRealGitHub();
+    const appStore = useAppStore();
+    appStore.isRemoteTransport = true;
+    appStore.payload = { ...appStore.payload!, meta: { capabilities: { mobileRepositoryActions: capable } } } as never;
+    vi.spyOn(appStore, "getApi").mockReturnValue({
+      ...appStore.getApi(),
+      isRemote: true,
+      lookupGitHubPullRequest: vi.fn().mockResolvedValue({
+        prKey: "gh-1:mock-org/strideterm:42",
+        repository: "mock-org/strideterm",
+        number: 42,
+        title: "Sample GitHub PR",
+        state: "open",
+        webUrl: "https://github.com/mock-org/strideterm/pull/42",
+        followed: false,
+      }),
+      setGitHubPullRequestFollow: vi.fn(),
+    } as ReturnType<typeof appStore.getApi>);
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label)!;
+    await button("Find pull request").trigger("click");
+    await wrapper.get('input[aria-label="Pull request reference"]').setValue("mock-org/strideterm#42");
+    await wrapper.get(".github-pr-lookup__form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Sample GitHub PR");
+    expect(Boolean(button("Follow PR"))).toBe(offered);
+    wrapper.unmount();
+  });
 
   test("closes the pull request preview when another tab is chosen", async () => {
     const wrapper = mountRealGitHub();

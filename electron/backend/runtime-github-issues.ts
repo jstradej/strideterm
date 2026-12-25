@@ -59,7 +59,7 @@ import {
   type SavedGitHubProject,
 } from "../shared/github-project.js";
 import { isTemporaryProjectReadFailure } from "./github-projects.js";
-import type { GitHubIssueFilterOptions, GitHubIssueSearchResult } from "../shared/github-issue.js";
+import type { GitHubIssue, GitHubIssueFilterOptions, GitHubIssueSearchResult } from "../shared/github-issue.js";
 import {
   GITHUB_ATTACHMENT_MAX_TOTAL_BYTES,
   OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS,
@@ -179,6 +179,37 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
       }
     };
     return { connection, token, assertCurrent };
+  }
+
+  /**
+   * The state stored on linked work items follows an issue that was closed or reopened. The write itself succeeded:
+   * a failed sync is only logged, and the next link or read corrects the stored state.
+   */
+  async function syncLinkedIssueState(
+    connection: { hostUrl?: string },
+    connectionId: string,
+    issue: Pick<GitHubIssue, "id" | "state">,
+    windowId: string | undefined,
+    assertCurrent: () => void,
+  ) {
+    const origin = gitHubWorkItemOrigin(connection.hostUrl || "https://github.com");
+    const profileId = getViewerProfileId(windowId) || "default";
+    try {
+      await store.mutate((draft: AppState) => {
+        assertCurrent();
+        for (const workspace of draft.workspaces) {
+          if ((workspace.profileId || "default") !== profileId) continue;
+          for (const item of workspace.githubWorkItems || []) {
+            if (item.ref.origin === origin && item.ref.connectionId === connectionId && item.ref.issueId === issue.id) {
+              item.status = issue.state;
+            }
+          }
+        }
+      });
+      broadcastState();
+    } catch (error) {
+      log.warn("linked GitHub issue state not refreshed after a status change", { error: errorMessage(error) });
+    }
   }
 
   async function resolveGitHubIssueWorkItem(
@@ -509,9 +540,6 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
 
     async updateGitHubIssue(payload: GitHubIssueUpdateRequest, windowId?: string, source?: "mobile") {
       const request = githubIssueUpdateSchema.parse(payload);
-      if (source === "mobile" && request.action !== "comment") {
-        throw new Error("Only posting a GitHub issue comment is available to this mobile session.");
-      }
       const { connection, token, assertCurrent } = getCurrentGitHubIssueConnection(
         request.connectionId,
         windowId,
@@ -522,13 +550,21 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
         readGitHub({ connection, token }, () => github.updateIssue(connection, token, request, assertCurrent)),
       );
       assertCurrent();
+      // The desktop's linked-issue card links the issue again after closing it; a phone cannot link.
+      if (source === "mobile" && result.state === "confirmed" && request.action !== "comment") {
+        await syncLinkedIssueState(connection, request.connectionId, result.issue, windowId, assertCurrent);
+      }
       return result;
     },
 
-    /** Changes an issue's status. Desktop only, like every other issue write; the repository must be in scope. */
-    async setGitHubIssueStatus(payload: GitHubIssueStatusChangeRequest, windowId?: string) {
+    /** Changes an issue's status, for the desktop or a paired phone; the repository must be in scope. */
+    async setGitHubIssueStatus(payload: GitHubIssueStatusChangeRequest, windowId?: string, source?: "mobile") {
       const request = githubIssueStatusChangeSchema.parse(payload);
-      const { connection, token, assertCurrent } = getCurrentGitHubIssueConnection(request.connectionId, windowId);
+      const { connection, token, assertCurrent } = getCurrentGitHubIssueConnection(
+        request.connectionId,
+        windowId,
+        source,
+      );
       assertGitHubRepositoryScope(connection, request.repository);
       const result = await withIssueWrite(connection, token, () =>
         readGitHub({ connection, token }, () => github.setIssueStatus(connection, token, request, assertCurrent)),
@@ -537,29 +573,7 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
       if (result.state === "confirmed") {
         // A status can close or reopen the issue, so the state stored on linked work items follows it. The write
         // itself succeeded: a failed sync is only logged, and the next link or read corrects the stored state.
-        const origin = gitHubWorkItemOrigin(connection.hostUrl || "https://github.com");
-        const profileId = getViewerProfileId(windowId) || "default";
-        const { id: issueId, state } = result.issue;
-        try {
-          await store.mutate((draft: AppState) => {
-            assertCurrent();
-            for (const workspace of draft.workspaces) {
-              if ((workspace.profileId || "default") !== profileId) continue;
-              for (const item of workspace.githubWorkItems || []) {
-                if (
-                  item.ref.origin === origin &&
-                  item.ref.connectionId === request.connectionId &&
-                  item.ref.issueId === issueId
-                ) {
-                  item.status = state;
-                }
-              }
-            }
-          });
-          broadcastState();
-        } catch (error) {
-          log.warn("linked GitHub issue state not refreshed after a status change", { error: errorMessage(error) });
-        }
+        await syncLinkedIssueState(connection, request.connectionId, result.issue, windowId, assertCurrent);
       }
       return result;
     },
