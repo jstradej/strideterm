@@ -80,7 +80,7 @@ export function createRuntimeTaskAgents(ctx: RuntimeTaskAgentsCtx) {
   // coexist — the guard only fires when one of them is doing real work.
   // "capturing-context" is attached-mode-only (Companion loop) — included so
   // the same-cwd guard treats a mid-capture attached task as active, exactly
-  // like the runner's own #setTaskState ACTIVE set.
+  // like the runner's own _setTaskState ACTIVE set.
   const ACTIVE_TASK_STATES: ReadonlySet<string> = new Set([
     "running",
     "evaluating",

@@ -118,8 +118,8 @@ export interface RuntimeSharedState {
   // alongside their existing (unchanged) direct telegramManager.forwardAlert()
   // call. MobileManager is this event source's second subscriber; Telegram
   // itself is never rewired to consume it, so its formatting/behavior can't
-  // regress from adding a mobile listener (see runtime.test.ts's
-  // "external notification event" regression test).
+  // regress from adding a mobile listener (see the "ExternalNotificationEvent"
+  // tests in runtime.mobile.test.ts).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   externalNotificationEvents: EventEmitter<any>;
   remoteInfo: Record<string, unknown> | null;
