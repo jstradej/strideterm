@@ -1,0 +1,474 @@
+/* Continues jira-inbox.css: jira-inbox-all.css imports the parts in cascade order. */
+
+/* Status tones shared by board columns, status pills and linked issues. */
+.jira-inbox [data-tone],
+.jira-issue-preview [data-tone] {
+  --jira-tone: var(--status-muted);
+}
+.jira-inbox [data-tone="progress"],
+.jira-issue-preview [data-tone="progress"] {
+  --jira-tone: var(--status-review);
+}
+.jira-inbox [data-tone="waiting"],
+.jira-issue-preview [data-tone="waiting"] {
+  --jira-tone: var(--status-paused);
+}
+.jira-inbox [data-tone="blocked"],
+.jira-issue-preview [data-tone="blocked"] {
+  --jira-tone: var(--status-failed);
+}
+.jira-inbox [data-tone="review"],
+.jira-issue-preview [data-tone="review"] {
+  --jira-tone: var(--status-merged);
+}
+.jira-inbox [data-tone="testing"],
+.jira-issue-preview [data-tone="testing"] {
+  --jira-tone: color-mix(in srgb, var(--status-review) 55%, var(--status-success));
+}
+.jira-inbox [data-tone="done"],
+.jira-issue-preview [data-tone="done"] {
+  --jira-tone: var(--status-success);
+}
+.jira-inbox [data-tone="cancelled"],
+.jira-issue-preview [data-tone="cancelled"] {
+  --jira-tone: var(--status-muted);
+}
+.jira-inbox .jira-status-pill,
+.jira-issue-preview .jira-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  min-height: 22px;
+  padding: 2px 9px 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--jira-tone, var(--muted)) 38%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--jira-tone, var(--muted)) 15%, transparent);
+  color: color-mix(in srgb, var(--jira-tone, var(--muted)) 70%, var(--text) 30%);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.jira-inbox .jira-status-pill::before,
+.jira-issue-preview .jira-status-pill::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Assignee filter chips */
+.jira-inbox .jira-assignee-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 240px;
+  min-height: 30px;
+  padding: 3px 11px 3px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-control);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+.jira-inbox .jira-assignee-chip:first-child {
+  padding-inline: 13px;
+  font-weight: 600;
+}
+.jira-inbox .jira-assignee-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.jira-inbox .jira-assignee-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-control));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+
+/* Board */
+.jira-inbox .jira-board-columns {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 4px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+.jira-inbox .jira-board-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 240px;
+  min-width: 240px;
+  min-height: 0;
+  max-width: 360px;
+  scroll-snap-align: start;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--jira-tone);
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--jira-tone) 10%, transparent), transparent 160px),
+    rgba(var(--tint), 0.015);
+}
+.jira-inbox .jira-board-column__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px 9px;
+}
+.jira-inbox .jira-board-column__header strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.jira-inbox .jira-board-column__dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--jira-tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--jira-tone) 24%, transparent);
+}
+.jira-inbox .jira-board-column__count {
+  flex: 0 0 auto;
+  min-width: 22px;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--jira-tone) 18%, transparent);
+  color: color-mix(in srgb, var(--jira-tone) 70%, var(--text) 30%);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  text-align: center;
+}
+.jira-inbox .jira-board-column__statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: -3px 12px 8px;
+}
+.jira-inbox .jira-board-column__statuses span {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.05);
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-board-column__cards {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 8px;
+  padding: 2px 8px 10px;
+  overscroll-behavior-y: contain;
+}
+.jira-inbox .jira-board-column__cards:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.jira-inbox .jira-board-column__empty {
+  margin: 0;
+  padding: 18px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  text-align: center;
+}
+.jira-inbox .jira-board-issue {
+  --jira-type: var(--status-muted);
+  flex: 0 0 auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 11px 9px 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-card);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease,
+    transform 0.12s ease;
+}
+.jira-inbox .jira-board-issue::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--jira-type);
+}
+.jira-inbox .jira-board-issue:hover {
+  border-color: color-mix(in srgb, var(--jira-type) 50%, var(--border));
+  box-shadow: var(--menu-shadow);
+  transform: translateY(-1px);
+}
+.jira-inbox .jira-board-issue:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.jira-inbox .jira-board-issue--bug {
+  --jira-type: var(--status-failed);
+}
+.jira-inbox .jira-board-issue--story {
+  --jira-type: var(--status-success);
+}
+.jira-inbox .jira-board-issue--task {
+  --jira-type: var(--status-review);
+}
+.jira-inbox .jira-board-issue--subtask {
+  --jira-type: var(--status-paused);
+}
+.jira-inbox .jira-board-issue--epic {
+  --jira-type: var(--status-merged);
+}
+.jira-inbox .jira-board-issue__topline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.jira-inbox .jira-board-issue__key {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jira-inbox .jira-board-issue__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.jira-inbox .jira-board-issue[data-done] .jira-board-issue__summary {
+  color: color-mix(in srgb, var(--text) 72%, transparent);
+}
+.jira-inbox .jira-board-issue[data-done] .jira-board-issue__key {
+  text-decoration: line-through;
+}
+.jira-inbox .jira-board-issue__labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.jira-inbox .jira-board-issue__labels span {
+  max-width: 140px;
+  padding: 1px 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.06);
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jira-inbox .jira-board-issue__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-board-issue__footer > .jira-person {
+  margin-left: auto;
+}
+.jira-inbox .jira-board-unmapped {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+.jira-inbox .jira-board-unmapped h3,
+.jira-inbox .jira-board-unmapped p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.jira-inbox .jira-board-unmapped > p {
+  color: var(--muted);
+}
+
+/* Issue list */
+.jira-inbox .jira-issue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 12px 10px 11px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.jira-inbox .jira-issue:hover {
+  background: rgba(var(--tint), 0.035);
+}
+.jira-inbox .jira-issue.selected {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.jira-inbox .jira-issue > strong {
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.jira-inbox .jira-issue__summary,
+.jira-inbox .jira-native-issue-list__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.jira-inbox .jira-issue__updated {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.jira-inbox .jira-setup__choices {
+  display: grid;
+  gap: 14px;
+  margin: 12px 0;
+}
+.jira-inbox .jira-setup__choices > div {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.jira-inbox .jira-setup__choices p {
+  margin: 0;
+}
+.jira-inbox .jira-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jira-inbox .jira-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(var(--tint), 0.05);
+  color: var(--text);
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-filter-chip__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jira-inbox .jira-filter-chip__remove {
+  flex: 0 0 auto;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-filter-chip__remove:hover,
+.jira-inbox .jira-filter-chip__remove:focus-visible {
+  background: rgba(var(--tint), 0.1);
+  color: var(--text);
+}
+.jira-inbox .jira-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.jira-inbox .jira-issue__topline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+}
+.jira-inbox .jira-issue__key {
+  color: var(--accent);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.jira-inbox .jira-issue__topline .jira-status-pill {
+  margin-left: auto;
+  min-height: 18px;
+  padding: 1px 6px;
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-issue__footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+}
+
+/* Hover preview */
+.jira-issue-preview .jira-issue-preview__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: var(--font-size-caption);
+}

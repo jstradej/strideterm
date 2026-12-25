@@ -72,7 +72,7 @@ import JiraIssueBrowser from "./jira/JiraIssueBrowser.vue";
 import JiraIssuePreview from "./jira/JiraIssuePreview.vue";
 import { createJiraPaneContext } from "./jira/pane/createJiraPaneContext.js";
 import { jiraPaneContextKey } from "./jira/pane/jira-pane-context.js";
-import "./jira/jira-inbox.css";
+import "./jira/jira-inbox-all.css";
 
 const props = withDefaults(
   defineProps<{

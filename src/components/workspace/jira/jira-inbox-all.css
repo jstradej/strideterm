@@ -1,0 +1,6 @@
+/* jira-inbox.css and its parts, in cascade order. */
+@import "./jira-inbox.css";
+@import "./jira-inbox-connections.css";
+@import "./jira-inbox-board.css";
+@import "./jira-inbox-detail.css";
+@import "./jira-inbox-toolbar.css";

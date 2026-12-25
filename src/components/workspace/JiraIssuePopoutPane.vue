@@ -12,7 +12,7 @@ import JiraIssueDetail from "./jira/JiraIssueDetail.vue";
 import { createJiraPaneContext } from "./jira/pane/createJiraPaneContext.js";
 import { jiraPaneContextKey } from "./jira/pane/jira-pane-context.js";
 import { useNotificationStore } from "../../stores/notifications.js";
-import "./jira/jira-inbox.css";
+import "./jira/jira-inbox-all.css";
 
 const props = defineProps<{
   profileId: string;

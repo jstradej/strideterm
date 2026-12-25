@@ -1,0 +1,659 @@
+/* Continues jira-inbox.css: jira-inbox-all.css imports the parts in cascade order. */
+/* One toolbar row */
+.jira-inbox .jira-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.jira-inbox .jira-toolbar-row > .jira-quick-search,
+.jira-inbox .jira-toolbar-row > .jira-board-controls {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.jira-inbox .jira-toolbar-row .jira-board-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jira-inbox .jira-toolbar-row .jira-board-controls > label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.jira-inbox .jira-toolbar-row > .jira-extra-actions > summary,
+.jira-inbox .jira-toolbar-row .jira-save-board-tab {
+  min-height: 34px;
+}
+/* The caption sits beside the select, as "Connection" does in the head, so every control of the row shares one
+   centre line. Board options open as a popover over the board, like Views, so nothing below them moves. */
+.jira-inbox:not(.jira-inbox--compact) .jira-toolbar-row .jira-board-controls > label {
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-toolbar-row .jira-board-controls > label > .custom-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-controls > .jira-toolbar-row,
+.jira-inbox:not(.jira-inbox--compact) .jira-controls > .jira-board-options {
+  align-self: flex-start;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-controls > .jira-toolbar-row {
+  flex: 1 1 100%;
+}
+/* Few people write JQL: the editor stays out of the way until "Advanced JQL…" in ⋯ asks for it. */
+.jira-inbox .jira-search-details:not(.jira-search-details--requested) {
+  display: none;
+}
+.jira-inbox .jira-toolbar-row > .jira-save-board-tab {
+  margin-left: auto;
+}
+.jira-inbox .jira-board-options > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 11px;
+  list-style: none;
+  cursor: pointer;
+}
+.jira-inbox .jira-board-options > summary::-webkit-details-marker {
+  display: none;
+}
+.jira-inbox .jira-board-options > summary::before {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  content: "";
+  transform: translateY(-1px) rotate(45deg);
+  transition: transform 120ms ease;
+}
+.jira-inbox .jira-board-options[open] > summary::before {
+  transform: translateY(2px) rotate(225deg);
+}
+.jira-inbox .jira-board-options__panel {
+  display: grid;
+  gap: 10px;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-board-options {
+  position: relative;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-board-options__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  width: max-content;
+  min-width: 240px;
+  max-width: min(320px, 80vw);
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--menu-bg, var(--surface-card));
+  box-shadow: var(--menu-shadow);
+}
+/* Board toolbar: assignees are avatars on the toolbar itself, as on a Jira board, and Board filters open as a
+   popover, so neither needs a click to find nor pushes the columns down. */
+.jira-inbox:not(.jira-inbox--compact) .jira-board-toolbar {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-native-view-toolbar {
+  flex: 0 1 auto;
+  overflow: visible;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-native-view-toolbar__statuses {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+.jira-inbox .jira-board-people {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.jira-inbox .jira-board-people > .jira-assignee-chip--all {
+  min-height: 28px;
+  margin-right: 4px;
+  padding: 2px 11px;
+}
+.jira-inbox .jira-board-people > .jira-assignee-chip:not(.jira-assignee-chip--all) {
+  min-height: 0;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+}
+/* The chosen person becomes a named pill: an accent ring alone looked like the ring that marks your own avatar. */
+.jira-inbox .jira-board-people > .jira-assignee-chip:not(.jira-assignee-chip--all)[aria-pressed="true"] {
+  margin-inline: 2px;
+  padding: 2px 11px 2px 2px;
+  border-color: var(--accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-control));
+  font-weight: 600;
+}
+.jira-inbox
+  .jira-board-people:has(> .jira-assignee-chip:not(.jira-assignee-chip--all)[aria-pressed="true"])
+  > .jira-assignee-chip:not(.jira-assignee-chip--all)[aria-pressed="false"]:not(:hover, :focus-visible) {
+  opacity: 0.35;
+}
+.jira-inbox .jira-board-people__find {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 2px;
+  padding: 0;
+  border: 1px dashed var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.jira-inbox .jira-board-people__find:hover,
+.jira-inbox .jira-board-people__find:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text);
+}
+.jira-inbox .jira-board-people__find svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+/* The board's own settings sit at the right end of its toolbar: the sprint (or board view) with its progress, which
+   opens Board options, then board information and Board filters. No band above the columns is left for them. */
+.jira-inbox .jira-board-toolbar__end {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.jira-inbox .jira-board-toolbar__end + .jira-board-load-more {
+  margin-left: 0;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-board-toolbar__end > details {
+  position: relative;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-board-toolbar .jira-board-options__panel {
+  right: 0;
+  left: auto;
+}
+.jira-inbox .jira-board-options__sprint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-board-toolbar .jira-board-status-details > summary.jira-board-info__trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  list-style: none;
+}
+.jira-inbox .jira-board-info__trigger::-webkit-details-marker {
+  display: none;
+}
+.jira-inbox .jira-board-info__trigger:hover,
+.jira-inbox .jira-board-status-details[open] > .jira-board-info__trigger {
+  color: var(--text);
+}
+.jira-inbox .jira-board-info__trigger svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.jira-inbox .jira-board-info__panel {
+  display: grid;
+  gap: 6px;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-board-info__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: min(420px, 80vw);
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--menu-bg, var(--surface-card));
+  box-shadow: var(--menu-shadow);
+  overflow-wrap: anywhere;
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-board-filter-details > .jira-board-filter-content {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(440px, 80vw);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--menu-bg, var(--surface-card));
+  box-shadow: var(--menu-shadow);
+}
+.jira-inbox:not(.jira-inbox--compact) .jira-board-filter-content > * {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  max-width: none;
+}
+.jira-inbox .jira-views-menu__panel {
+  max-height: min(70vh, 460px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  min-width: 260px;
+  max-width: min(360px, 90vw);
+}
+.jira-inbox .jira-menu__heading {
+  margin: 6px 10px 2px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.jira-inbox .jira-menu__item > span,
+.jira-inbox .jira-menu__item > small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jira-inbox .jira-saved-queries__list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jira-inbox .jira-saved-queries__item {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.jira-inbox .jira-saved-queries__jql {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Board with the issue detail as a right-hand drawer (wide panes) */
+.jira-inbox .jira-board-split {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.jira-inbox .jira-board-split > .jira-board-columns {
+  min-width: 0;
+}
+.jira-inbox .jira-board-split--drawer {
+  position: relative;
+  gap: 0;
+  --jira-drawer-w: clamp(360px, 42%, 560px);
+}
+.jira-inbox .jira-board-split--drawer > .jira-board-columns {
+  flex: 1 1 0;
+  padding-right: 12px;
+}
+.jira-inbox .jira-board-split--drawer .jira-board-column {
+  flex: 1 1 200px;
+  min-width: 200px;
+}
+.jira-inbox .jira-board-drawer {
+  flex: 0 0 var(--jira-drawer-w);
+  max-width: calc(100% - 320px);
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+}
+.jira-inbox .jira-board-drawer__resizer {
+  flex: 0 0 6px;
+  margin-left: -6px;
+  position: relative;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+.jira-inbox .jira-board-drawer__resizer:hover,
+.jira-inbox .jira-board-drawer__resizer:active,
+.jira-inbox .jira-board-drawer__resizer:focus-visible {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  outline: none;
+}
+.jira-inbox .jira-board-drawer .jira-detail-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+.jira-inbox .jira-board-drawer .jira-detail__close {
+  align-self: flex-end;
+}
+.jira-inbox .jira-board-issue[data-nav-row][aria-current="true"],
+.jira-inbox .jira-board-issue:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: -2px;
+}
+/* Start development */
+.jira-inbox .jira-branch-start__fields {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.jira-inbox .jira-branch-start__fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-branch-start__progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-branch-start__spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: jira-branch-start-spin 0.8s linear infinite;
+}
+@keyframes jira-branch-start-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jira-inbox .jira-branch-start__spinner {
+    animation-duration: 2.4s;
+  }
+}
+.jira-inbox .jira-branch-agent-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+/* The Start development dialog is teleported out of the pane, so its root carries .jira-inbox for these rules. */
+.jira-inbox.jira-branch-start {
+  width: min(760px, 100%);
+}
+.jira-inbox .jira-branch-start code {
+  font-size: var(--font-size-caption);
+}
+.jira-inbox .jira-branch-task__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jira-inbox .jira-branch-mode {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(var(--tint), 0.04);
+}
+.jira-inbox .jira-branch-mode .segmented__btn {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.jira-inbox .jira-branch-mode .segmented__btn:hover:not(.segmented__btn--active) {
+  color: var(--text);
+}
+.jira-inbox .jira-branch-mode .segmented__btn--active {
+  background: rgba(var(--tint), 0.12);
+  color: var(--text);
+}
+.jira-inbox .jira-branch-task textarea {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+}
+.jira-inbox .jira-branch-start__add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.jira-inbox .jira-branch-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+.jira-inbox .jira-branch-badge .jira-menu__icon {
+  width: 100%;
+  height: 100%;
+}
+
+/* Compact Issues list: the pane is the one scroll, only the status groups stay pinned, and the narrowing tools
+   live in a bottom sheet (JiraFilterSheet) pinned to the bottom of the same scroll. */
+.jira-inbox.workspace-pane__body--git.jira-inbox.jira-inbox--filter-sheet > .jira-columns {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+.jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-results,
+.jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-detail {
+  overflow: visible;
+}
+.jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-list-toolbar {
+  top: -14px;
+  z-index: 3;
+  grid-template-columns: minmax(0, 1fr);
+}
+.jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-list-toolbar__row {
+  display: block;
+}
+.jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-list-toolbar__groups {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-list-toolbar__group {
+  flex: 0 0 auto;
+}
+@container (max-width: 680px) {
+  .jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-toolbar-row > .jira-quick-search {
+    flex: 1 1 100%;
+  }
+  .jira-inbox.jira-inbox.jira-inbox--filter-sheet .jira-primary-project-scope {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+.jira-inbox .jira-filter-sheet-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+.jira-inbox .jira-filter-sheet-toggle[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+.jira-inbox .jira-filter-sheet-toggle__count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.jira-inbox .jira-filter-sheet {
+  position: sticky;
+  bottom: -14px;
+  z-index: 8;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: 70%;
+  margin: auto -14px -14px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--tab-line);
+  border-radius: 14px 14px 0 0;
+  background: var(--surface-pane-raised);
+  box-shadow: var(--menu-shadow);
+  outline: none;
+}
+.jira-inbox .jira-filter-sheet__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.jira-inbox .jira-filter-sheet__head > strong {
+  margin-right: auto;
+}
+.jira-inbox .jira-filter-sheet__body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 12px 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.jira-inbox .jira-filter-sheet__body h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.jira-inbox.jira-inbox .jira-filter-sheet .jira-smart-filters,
+.jira-inbox.jira-inbox .jira-filter-sheet .jira-facets {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.jira-inbox.jira-inbox .jira-filter-sheet__search {
+  width: 100%;
+  min-height: 40px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.jira-inbox .jira-filter-sheet__sort {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.jira-inbox .jira-filter-sheet__sort > .custom-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.jira-inbox .jira-filter-sheet__count {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+
+/* Compact board: column chips to see where you are and jump; on a narrow pane one column at a time. */
+.jira-inbox .jira-board-jump {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.jira-inbox.jira-inbox--board-detail > .jira-board-jump {
+  display: none;
+}
+.jira-inbox .jira-board-jump__item {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jira-inbox .jira-board-jump__item[aria-current="true"] {
+  border-color: var(--jira-tone);
+  background: color-mix(in srgb, var(--jira-tone) 14%, transparent);
+  color: var(--text);
+}
+.jira-inbox .jira-board-jump__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--jira-tone);
+}
+.jira-inbox .jira-board-jump__count {
+  font-weight: 700;
+}
+.jira-inbox.jira-inbox--compact .jira-board-columns {
+  scroll-snap-type: x mandatory;
+}
+@container (max-width: 600px) {
+  .jira-inbox.jira-inbox--compact .jira-board-column {
+    flex: 0 0 calc(100cqw - 44px);
+    max-width: none;
+  }
+}
+/* A compact board scrolls the pane, not a squeezed strip: the toolbar scrolls away and the columns get a full
+   screen of height, so a short landscape phone still shows cards. */
+.jira-inbox.workspace-pane__body.workspace-pane__body--git.jira-inbox.jira-inbox--board-view.jira-inbox--compact {
+  overflow-y: auto;
+}
+.jira-inbox.workspace-pane__body.workspace-pane__body--git.jira-inbox.jira-inbox--board-view.jira-inbox--compact
+  > .jira-board-split {
+  flex: 0 0 auto;
+  height: 100%;
+  max-height: none;
+}
