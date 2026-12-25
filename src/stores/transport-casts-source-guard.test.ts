@@ -41,6 +41,10 @@ describe("stores call the transport with typed payloads", () => {
         "stores/app-dialog-actions.ts",
         "stores/app-workspace-actions.ts",
         "stores/git-ui.ts",
+        "stores/git-ui-branch-actions.ts",
+        "stores/git-ui-conflicts.ts",
+        "stores/git-ui-history.ts",
+        "stores/git-ui-support.ts",
       ]),
     );
   });
