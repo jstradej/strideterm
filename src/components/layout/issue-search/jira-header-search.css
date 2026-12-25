@@ -1,6 +1,78 @@
+.jira-header-search--standalone {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The Issues tab of the GitHub inbox: no popover chrome. The filter bar spans
+   the pane like .azure-inbox__filters and the content keeps the inbox's 20px
+   text inset (the panel's 12px plus the rows' own 8px). */
+.jira-header-search--standalone .jira-header-search__panel {
+  position: static;
+  z-index: auto;
+  max-height: none;
+  overflow: visible;
+  padding: 0 12px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* The panel fills the tab, so the filter bar stays in view: only the results scroll, or the form or the open issue
+   as a whole. The tab's section is a filling one (azure-section--fill). */
+.jira-header-search--standalone {
+  min-height: 0;
+}
+.jira-header-search--standalone .jira-header-search__panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.jira-header-search--standalone .jira-header-search__panel--list {
+  overflow-y: hidden;
+}
+
+.jira-header-search--standalone .jira-header-search__sources {
+  margin: 0 -12px 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.jira-header-search__sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+}
+
 .jira-header-search__sources .custom-select {
   min-width: 0;
   max-width: min(22ch, 100%);
+}
+
+/* The Jira source picker sits in the first row; without GitHub filters the
+   row adds no box, so the Jira panel keeps its plain flex row. */
+.jira-header-search__sources:not(.jira-header-search__sources--github) > .jira-header-search__filter-row {
+  display: contents;
+}
+
+/* GitHub filters: a toolbar row (query, account, repository, state, actions),
+   a row of "… by me" checkboxes and a grid of labelled fields. Every control
+   is 30px tall so the row lines up. */
+.jira-header-search__sources--github {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+
+.jira-header-search__filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .jira-header-search__sources--github .custom-select {
@@ -23,8 +95,20 @@
     padding: 0 10px;
   }
 
+  .jira-header-search__sources--github :deep(.custom-select__button) {
+    padding-block: 0;
+  }
+
   .jira-header-search__sources--github .button {
     padding-block: 0;
+  }
+
+  /* The repository combobox matches the inputs above: 30px, 12px text, 10px inset. */
+  .jira-header-search__sources--github .jira-header-search__repo-input,
+  .jira-header-search__sources--github .jira-header-search__field-input {
+    --combobox-height: 30px;
+    --combobox-padding-y: 0;
+    --combobox-font-size: 12px;
   }
 }
 
@@ -36,6 +120,59 @@
   .jira-header-search__sources--github .button {
     min-height: 34px;
   }
+}
+
+/* The header popover has no query field in the first row, so source,
+   account, repository and state share one line with the actions at its end. */
+.jira-header-search__sources--popover {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.jira-header-search__sources--popover > .jira-header-search__filter-row {
+  display: contents;
+}
+
+/* Quick search: the actions (Search, New issue, close) on top, the "by me" filters below, and the state filter on the
+   bottom row beside the saved filters. */
+.jira-header-search__sources--popover
+  > .jira-header-search__filter-row:first-child
+  > .jira-header-search__filter-actions {
+  order: 0;
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+
+.jira-header-search__sources--popover > .jira-header-search__filter-row + .jira-header-search__filter-row > * {
+  order: 3;
+}
+
+/* As specific as the rule above, which it has to override. */
+.jira-header-search__sources--popover
+  > .jira-header-search__filter-row
+  + .jira-header-search__filter-row
+  > .jira-header-search__checks {
+  order: 2;
+  flex-basis: 100%;
+}
+
+.jira-header-search__sources--popover
+  > .jira-header-search__filter-row
+  + .jira-header-search__filter-row
+  > .jira-header-search__filter-actions {
+  order: 3;
+  margin-left: auto;
+}
+
+/* The state filter sits in a wrapper with display: contents, so the order goes to the select inside it. */
+.jira-header-search__sources--popover .jira-header-search__state-filter > * {
+  order: 3;
+}
+
+.jira-header-search__sources--popover > .jira-header-search__more-filters {
+  order: 4;
+  flex-basis: 100%;
 }
 
 .jira-header-search__icon-button {
@@ -55,9 +192,36 @@
   stroke-linejoin: round;
 }
 
+.jira-header-search__pane-input {
+  flex: 1 1 220px;
+  min-width: 160px;
+  width: auto;
+}
+
+.jira-header-search__repo-input {
+  flex: 0 1 18ch;
+  min-width: 12ch;
+  width: auto;
+}
+
+/* Repository comboboxes take the metrics of the plain inputs beside them: 13px text at the
+   line height those inputs inherit (normal in the filter row, the card's 1.45 in the New issue form). */
+.jira-header-search__repo-input,
+.jira-header-search__field-input {
+  --combobox-font-size: 13px;
+  --combobox-line-height: normal;
+}
+
 .jira-header-search__github-edit {
   --combobox-font-size: 13px;
   --combobox-line-height: 1.45;
+}
+
+.jira-header-search__filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 
 /* The refresh icon and the close button are squares beside the text buttons. */
@@ -68,6 +232,37 @@
   padding-inline: 0;
   font-size: 15px;
   line-height: 1;
+}
+
+.jira-header-search__filter-actions:empty {
+  display: none;
+}
+
+/* A popover search without any toolbar action shows no empty first row. */
+.jira-header-search__filter-row:has(> .jira-header-search__filter-actions:only-child:empty) {
+  display: none;
+}
+
+.jira-header-search__more-filters > summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jira-header-search__more-filters > .jira-header-search__filter-fields {
+  margin-top: 8px;
+}
+
+.jira-header-search__filter-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
+}
+
+/* A label is itself a grid (overlay.css) whose column is at least as wide as its content, and a combobox's input is
+   wider than a column here: without both limits the fields would overlap their neighbours. */
+.jira-header-search__filter-fields > label {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .jira-header-search__filter-fields input {
@@ -104,8 +299,45 @@
   content: " · ";
 }
 
+.jira-header-search__more-menu {
+  position: relative;
+}
+
+.jira-header-search__more-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.jira-header-search__more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.jira-header-search__more-menu > summary {
+  gap: 6px;
+}
+
 .jira-header-search__more-menu[open] > summary > .disclosure-chevron {
   transform: rotate(-90deg);
+}
+
+.jira-header-search__state-filter {
+  display: contents;
+}
+
+.jira-header-search__more-menu-list {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  /* The button ends its row, so the menu opens towards the left and never runs past the pane. */
+  right: 0;
+  display: grid;
+  min-width: 200px;
+  white-space: nowrap;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-elevated, var(--panel));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .jira-header-search__more-menu-list > button {
@@ -142,6 +374,36 @@
 
 .jira-header-search__github-issue a:not(.button):hover {
   text-decoration: underline;
+}
+
+.jira-header-search__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.jira-header-search__workspace-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.jira-header-search__workspace-link .custom-select {
+  --cs-width: auto;
+  flex: 0 1 240px;
+  min-width: 0;
+}
+
+.jira-header-search__workspace-link p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .jira-header-search__github-card {
@@ -197,9 +459,21 @@
    least 34px. Jira rows and
    controls are left untouched. */
 @media (max-width: 768px), (max-height: 500px) {
+  .jira-header-search--standalone .jira-header-search__sources {
+    padding: 8px 12px;
+  }
+
+  .jira-header-search__result--github {
+    min-height: 34px;
+  }
+
   .jira-header-search__github-issue .button,
   .jira-header-search__github-issue > .disclosure > summary {
     min-height: 34px;
+  }
+
+  .jira-header-search__sources--github .button.jira-header-search__refresh {
+    width: 34px;
   }
 }
 
@@ -207,8 +481,60 @@
    control fills its row, so rows wrap into even columns instead of ragged
    half-rows; an odd last filter field spans both columns. Landscape keeps the desktop's content-sized toolbar rows. */
 @media (max-width: 560px) {
+  .jira-header-search__result--github .jira-header-search__summary {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .jira-header-search--standalone .jira-header-search__pane-input {
+    flex-basis: 100%;
+  }
+
+  .jira-header-search--standalone .jira-header-search__sources--github .jira-header-search__filter-actions {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .jira-header-search--standalone .jira-header-search__sources--github .jira-header-search__filter-actions > * {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .jira-header-search--standalone
+    .jira-header-search__sources--github
+    .jira-header-search__filter-actions
+    > .jira-header-search__refresh {
+    flex: 0 0 34px;
+  }
+
+  .jira-header-search--standalone .jira-header-search__filter-row > .custom-select,
+  .jira-header-search--standalone .jira-header-search__state-filter > .custom-select,
+  .jira-header-search--standalone .jira-header-search__repo-input {
+    flex: 1 1 100px;
+    max-width: none;
+  }
+
+  /* Header popover: source, state and New issue share the row evenly, or
+     New issue takes a full row when it wraps. */
+  .jira-header-search__sources--popover > .jira-header-search__filter-row > .custom-select,
+  .jira-header-search__sources--popover .jira-header-search__state-filter > .custom-select,
+  .jira-header-search__sources--popover .jira-header-search__filter-actions,
+  .jira-header-search__sources--popover .jira-header-search__filter-actions > * {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  /* The account name is the longest of the three; it gets the extra room. */
+  .jira-header-search--standalone .jira-header-search__filter-row > .custom-select:first-child {
+    flex-basis: 140px;
+  }
+
   .jira-header-search__actions > .button {
     flex: 1 1 auto;
+  }
+
+  .jira-header-search__workspace-link .custom-select {
+    flex: 1 1 180px;
   }
 
   .jira-header-search__workspace-link > .button {
@@ -230,9 +556,20 @@
   opacity: 0.5;
   cursor: default;
 }
+.jira-header-search__counters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .jira-header-search__counters .jira-header-search__mine-refresh {
   min-height: 32px;
   padding: 0 10px;
+}
+/* A result list: the panel stays put and only the results scroll, below the actions and filters. */
+.jira-header-search__panel--list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: hidden;
 }
 .jira-header-search__panel--list > * {
   flex: none;
@@ -257,6 +594,31 @@
 }
 .jira-header-search__state[data-category="indeterminate"] {
   color: var(--text);
+}
+/* GitHub rows: the title on top, repository#number, age and author below, and the state as a coloured pill. */
+.jira-header-search__result--github {
+  align-items: flex-start;
+  padding-block: 7px;
+}
+/* Labels are a hint, not a colour code: muted text on a faint tint, GitHub's own label colours are not used. */
+.jira-header-search__labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 4px;
+  min-width: 0;
+}
+.jira-header-search__label {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--muted) 30%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .jira-header-search__state[data-github-state] {
   min-width: 52px;
@@ -287,6 +649,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.jira-issue-row .azure-pr-row__info {
+  grid-template-columns: 56px minmax(0, 1fr) 84px 140px 64px;
+}
+.jira-issue-row .azure-pr-row__name {
+  font-weight: 600;
+}
+.jira-issue-row .azure-pr-row__title .jira-header-search__labels {
+  flex: 0 8 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.jira-issue-row .azure-pr-row__title .jira-header-search__label {
+  flex: 0 1 auto;
+}
 .jira-issue-row .jira-header-search__state[data-github-state] {
   box-sizing: border-box;
   width: 100%;
@@ -296,16 +672,46 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.jira-issue-row .azure-pr-row__btn {
+  white-space: nowrap;
+  text-decoration: none;
+}
 @container pr-row (max-width: 720px) {
+  /* There is no toggle before the number, so the second line starts under the title's own start. */
+  .jira-issue-row .azure-pr-row__info .azure-pr-row__id {
+    margin-left: 0;
+  }
   .jira-issue-row .jira-header-search__state[data-github-state] {
     order: 2;
     width: 84px;
   }
 }
+.jira-header-search__trigger,
+.jira-header-search__query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.jira-header-search__trigger {
+  min-width: 0;
+  flex: 1;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(var(--tint), 0.14);
+  border-radius: 999px;
+  background: rgba(var(--tint), 0.07);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
 .jira-header-search__trigger span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.jira-header-search__query {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
 }
 .jira-header-search__query input {
   min-width: 0;

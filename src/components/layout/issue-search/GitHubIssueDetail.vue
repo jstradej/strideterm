@@ -812,44 +812,11 @@ const {
   justify-content: flex-start;
 }
 
-.jira-header-search__more-menu {
-  position: relative;
-}
-
-.jira-header-search__more-menu > summary {
-  list-style: none;
-  cursor: pointer;
-}
-
-.jira-header-search__more-menu > summary::-webkit-details-marker {
-  display: none;
-}
-
-.jira-header-search__more-menu > summary {
-  gap: 6px;
-}
-
 /* A fixed gutter for the check, so every status name starts at the same place. */
 .jira-header-search__menu-check {
   display: inline-block;
   width: 1.25em;
   flex: none;
-}
-
-.jira-header-search__more-menu-list {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 4px);
-  /* The button ends its row, so the menu opens towards the left and never runs past the pane. */
-  right: 0;
-  display: grid;
-  min-width: 200px;
-  white-space: nowrap;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel-elevated, var(--panel));
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .jira-header-search__more-menu-list > .jira-header-search__more-menu-heading {
@@ -889,36 +856,6 @@ const {
   overflow-wrap: anywhere;
 }
 
-.jira-header-search__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0;
-}
-
-.jira-header-search__workspace-link {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0;
-}
-
-.jira-header-search__workspace-link .custom-select {
-  --cs-width: auto;
-  flex: 0 1 240px;
-  min-width: 0;
-}
-
-.jira-header-search__workspace-link p {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .jira-header-search__edit-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -947,15 +884,6 @@ const {
 
 .jira-header-search__comment .jira-header-search__body {
   margin: 4px 0 0;
-}
-
-/* Portrait phones: GitHub result rows give the title its own line, and every
-   control fills its row, so rows wrap into even columns instead of ragged
-   half-rows; an odd last filter field spans both columns. Landscape keeps the desktop's content-sized toolbar rows. */
-@media (max-width: 560px) {
-  .jira-header-search__workspace-link .custom-select {
-    flex: 1 1 180px;
-  }
 }
 
 /* overlay.css stacks every .dialog__footer at <= 820px; the close reason

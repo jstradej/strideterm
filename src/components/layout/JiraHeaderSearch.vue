@@ -682,88 +682,6 @@ onBeforeUnmount(() => {
   min-width: 160px;
   -webkit-app-region: no-drag;
 }
-.jira-header-search--standalone {
-  flex: 1 1 auto;
-  min-width: 0;
-  align-items: stretch;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* The Issues tab of the GitHub inbox: no popover chrome. The filter bar spans
-   the pane like .azure-inbox__filters and the content keeps the inbox's 20px
-   text inset (the panel's 12px plus the rows' own 8px). */
-.jira-header-search--standalone .jira-header-search__panel {
-  position: static;
-  z-index: auto;
-  max-height: none;
-  overflow: visible;
-  padding: 0 12px 16px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-/* The panel fills the tab, so the filter bar stays in view: only the results scroll, or the form or the open issue
-   as a whole. The tab's section is a filling one (azure-section--fill). */
-.jira-header-search--standalone {
-  min-height: 0;
-}
-.jira-header-search--standalone .jira-header-search__panel {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-.jira-header-search--standalone .jira-header-search__panel--list {
-  overflow-y: hidden;
-}
-
-.jira-header-search--standalone .jira-header-search__sources {
-  margin: 0 -12px 8px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.jira-header-search__sources {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px;
-}
-
-/* GitHub filters: a toolbar row (query, account, repository, state, actions),
-   a row of "… by me" checkboxes and a grid of labelled fields. Every control
-   is 30px tall so the row lines up. */
-.jira-header-search__sources--github {
-  flex-direction: column;
-  flex-wrap: nowrap;
-}
-
-/* Desktop only: the phone keeps the taller touch targets of mobile.css. */
-@media (min-width: 769px) and (min-height: 501px) {
-  .jira-header-search__sources--github :deep(.custom-select__button) {
-    padding-block: 0;
-  }
-}
-
-/* The header popover has no query field in the first row, so source,
-   account, repository and state share one line with the actions at its end. */
-.jira-header-search__sources--popover {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-/* Phones (portrait and landscape): the pane's filter bar takes the inbox's
-   phone inset (.azure-inbox__filters: 8px 12px) and touch targets are at
-   least 34px. Jira rows and
-   controls are left untouched. */
-@media (max-width: 768px), (max-height: 500px) {
-  .jira-header-search--standalone .jira-header-search__sources {
-    padding: 8px 12px;
-  }
-}
 
 .jira-header-search__badge {
   flex: 0 0 auto;
@@ -823,11 +741,6 @@ onBeforeUnmount(() => {
   padding: 0 12px;
   border-radius: 8px;
   font-size: 16px;
-}
-.jira-header-search__counters {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .jira-header-search__counter {
   flex: 0 0 auto;
@@ -901,33 +814,9 @@ onBeforeUnmount(() => {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   font-size: 12px;
 }
-/* A result list: the panel stays put and only the results scroll, below the actions and filters. */
-.jira-header-search__panel--list {
-  display: flex;
-  flex-direction: column;
-  overflow-y: hidden;
-}
 /* A form or an issue's detail is read and filled in, not scanned: give it more of the window than a result list. */
 .jira-header-search__panel--tall {
   max-height: min(680px, 86vh);
-}
-.jira-header-search__trigger,
-.jira-header-search__query {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.jira-header-search__trigger {
-  min-width: 0;
-  flex: 1;
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid rgba(var(--tint), 0.14);
-  border-radius: 999px;
-  background: rgba(var(--tint), 0.07);
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
 }
 .jira-header-search__backdrop {
   position: fixed;
@@ -946,10 +835,6 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   background: var(--panel-elevated, var(--bg));
   border-color: var(--border);
-}
-.jira-header-search__query {
-  padding: 6px 14px;
-  border-bottom: 1px solid var(--border);
 }
 .jira-header-search__panel--unified .jira-header-search__counters {
   flex-wrap: wrap;

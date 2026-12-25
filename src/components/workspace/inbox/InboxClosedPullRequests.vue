@@ -108,32 +108,6 @@ const {
 .github-inbox__closed-body > .github-inbox__more {
   justify-self: start;
 }
-.github-inbox__closed-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  padding: 8px 14px;
-}
-.github-inbox__closed-row + .github-inbox__closed-row {
-  border-top: 1px solid var(--border);
-}
-.github-inbox__closed-row:hover {
-  background: rgba(var(--tint), 0.03);
-}
-.github-inbox__closed-row h3 {
-  flex: 1 1 240px;
-  min-width: 0;
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.github-inbox__closed-row p {
-  margin: 0;
-  color: var(--inbox-soft);
-  white-space: nowrap;
-}
 @media (max-width: 768px), (max-height: 500px) {
   /* The bar sits inside the 4px-padded section, the lookup panel does not: both line up with the filter bar. */
   .github-inbox__bar {
@@ -143,9 +117,6 @@ const {
   .github-inbox__bar > .custom-select {
     flex: 1 1 0;
     --cs-width: 100%;
-  }
-  .github-inbox__closed-row {
-    padding: 8px 12px;
   }
   .github-inbox__closed-body {
     padding: 12px;

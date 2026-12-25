@@ -60,6 +60,9 @@
 .github-pr-lookup .disclosure > :not(summary) {
   margin-left: 18px;
 }
+.github-pr-lookup__search-form {
+  margin-bottom: 8px;
+}
 .github-pr-lookup__caption {
   margin: 0 0 2px;
   color: var(--inbox-mute, var(--muted));
@@ -164,8 +167,24 @@
   font-weight: 400;
   overflow-wrap: anywhere;
 }
+.github-pr-lookup__merge-scope {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  color: var(--muted);
+}
 .github-pr-lookup__merge-scope .plain-list li {
   display: block;
+}
+.github-pr-lookup__merge-request dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 8px 0 0;
+}
+.github-pr-lookup__merge-request dd {
+  margin: 0;
+  color: var(--text);
 }
 .github-pr-lookup__branches,
 .github-pr-lookup__merge-request code {
@@ -197,6 +216,16 @@
 .github-pr-lookup__link {
   text-decoration: none;
 }
+
+/* Text filter in the left slot of the filter bar, where the Azure inbox shows its author chips. */
+.github-inbox__query {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 360px;
+}
 .github-inbox__query .pr-icon {
   position: absolute;
   left: 8px;
@@ -204,6 +233,26 @@
   height: 13px;
   color: var(--inbox-mute);
   pointer-events: none;
+}
+.github-inbox__query input {
+  max-width: none;
+  padding-left: 27px;
+}
+.github-inbox__views-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 6px;
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-elevated, var(--panel));
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
 }
 .github-inbox__views-panel .github-pr-lookup__list {
   max-height: 240px;
@@ -221,6 +270,32 @@
 .github-inbox__views-panel .github-pr-lookup__form input {
   min-width: 0;
 }
+.github-inbox__closed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 8px 14px;
+}
+.github-inbox__closed-row + .github-inbox__closed-row {
+  border-top: 1px solid var(--border);
+}
+.github-inbox__closed-row:hover {
+  background: rgba(var(--tint), 0.03);
+}
+.github-inbox__closed-row h3 {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.github-inbox__closed-row p {
+  margin: 0;
+  color: var(--inbox-soft);
+  white-space: nowrap;
+}
 .github-inbox__closed-row .button {
   padding: 5px 12px;
   font-size: 12px;
@@ -230,10 +305,26 @@
   margin: 2px 0 0;
   font-size: 12px;
 }
+/* The pane's styles live in styles/review.css; these reach into its CustomSelects. */
+
+/* Invisible over the "+N more" chip, so its trigger takes the clicks and the keyboard;
+   the list is teleported to <body>, so it stays visible. */
+.azure-inbox__more .azure-inbox__more-select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
 .azure-inbox__more-select :deep(.custom-select__button) {
   height: 100%;
   padding: 0;
   border: 0;
+}
+
+/* Sized like the native select it replaced, and a fixed width so the row does not
+   shift with the picked option. */
+.azure-inbox__sort {
+  flex: 0 0 auto;
+  --cs-width: 160px;
 }
 .azure-inbox__sort :deep(.custom-select__button) {
   height: 28px;
@@ -266,6 +357,12 @@
     flex: 1 1 0;
     --cs-width: 100%;
   }
+  /* Search fields: keywords on their own row, the rest in two even columns, actions full width. */
+  .github-pr-lookup__search-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --cs-width: 100%;
+  }
   .github-pr-lookup__search-form > input:first-child,
   .github-pr-lookup__search-form > .github-pr-lookup__branch-filters,
   .github-pr-lookup__search-form > .github-pr-lookup__submit {
@@ -287,8 +384,14 @@
   .github-pr-lookup__actions .button {
     flex: 1 1 auto;
   }
+  .github-inbox__closed-row {
+    padding: 8px 12px;
+  }
   .github-inbox__closed-row .button {
     margin-left: auto;
+  }
+  .github-inbox__query {
+    max-width: none;
   }
   .github-pr-lookup__item,
   .github-pr-lookup__remove {

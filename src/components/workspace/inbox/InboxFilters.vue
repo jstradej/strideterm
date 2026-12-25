@@ -215,20 +215,6 @@ const {
 <style scoped src="./inbox-pane.css"></style>
 
 <style scoped>
-/* Text filter in the left slot of the filter bar, where the Azure inbox shows its author chips. */
-.github-inbox__query {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 140px;
-  min-width: 0;
-  max-width: 360px;
-}
-.github-inbox__query input {
-  max-width: none;
-  padding-left: 27px;
-}
-
 /* Saved views: a chip in the filter tools that opens a small menu. */
 .github-inbox__saved-views {
   position: relative;
@@ -246,42 +232,10 @@ const {
   background: rgba(var(--tint), 0.1);
   color: var(--text);
 }
-.github-inbox__views-panel {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 20;
-  display: grid;
-  gap: 6px;
-  width: 280px;
-  max-width: calc(100vw - 32px);
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel-elevated, var(--panel));
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
-}
 .github-inbox__views-caption {
   margin: 0 0 0 6px;
   color: var(--inbox-mute);
   font-size: 11px;
-}
-/* The pane's styles live in styles/review.css; these reach into its CustomSelects. */
-
-/* Invisible over the "+N more" chip, so its trigger takes the clicks and the keyboard;
-   the list is teleported to <body>, so it stays visible. */
-.azure-inbox__more .azure-inbox__more-select {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-}
-
-/* Sized like the native select it replaced, and a fixed width so the row does not
-   shift with the picked option. */
-.azure-inbox__sort {
-  flex: 0 0 auto;
-  --cs-width: 160px;
 }
 @media (max-width: 768px), (max-height: 500px) {
   /* Views shares the search row; Sort and Hide drafts take the next one. */
@@ -290,9 +244,6 @@ const {
   }
   .azure-inbox__filter-row--split:has(.github-inbox__saved-views) .azure-inbox__tool {
     order: 1;
-  }
-  .github-inbox__query {
-    max-width: none;
   }
   .github-inbox__saved-views > summary {
     height: 36px;

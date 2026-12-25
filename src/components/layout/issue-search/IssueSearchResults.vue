@@ -384,26 +384,6 @@ const {
   justify-content: space-between;
   gap: 2px 12px;
 }
-
-/* Phones (portrait and landscape): the pane's filter bar takes the inbox's
-   phone inset (.azure-inbox__filters: 8px 12px) and touch targets are at
-   least 34px. Jira rows and
-   controls are left untouched. */
-@media (max-width: 768px), (max-height: 500px) {
-  .jira-header-search__result--github {
-    min-height: 34px;
-  }
-}
-
-/* Portrait phones: GitHub result rows give the title its own line, and every
-   control fills its row, so rows wrap into even columns instead of ragged
-   half-rows; an odd last filter field spans both columns. Landscape keeps the desktop's content-sized toolbar rows. */
-@media (max-width: 560px) {
-  .jira-header-search__result--github .jira-header-search__summary {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-}
 .jira-header-search__mine-head {
   display: flex;
   align-items: baseline;
@@ -462,11 +442,6 @@ const {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* GitHub rows: the title on top, repository#number, age and author below, and the state as a coloured pill. */
-.jira-header-search__result--github {
-  align-items: flex-start;
-  padding-block: 7px;
-}
 .jira-header-search__github-row {
   display: flex;
   flex: 1 1 auto;
@@ -487,26 +462,6 @@ const {
 .jira-header-search__github-row-meta .jira-header-search__key {
   font-weight: 500;
 }
-/* Labels are a hint, not a colour code: muted text on a faint tint, GitHub's own label colours are not used. */
-.jira-header-search__labels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 4px;
-  min-width: 0;
-}
-.jira-header-search__label {
-  max-width: 100%;
-  overflow: hidden;
-  padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--muted) 30%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--muted) 8%, transparent);
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* The Issues tab: issues in the inbox's repository cards (review.css), one line per issue like a pull request row:
    number, title with its labels, status, author, age, then the actions. The row is its own container, so a narrow pane
    wraps the line as the inbox does. */
@@ -515,9 +470,6 @@ const {
   flex-direction: column;
   gap: 12px;
   padding: 8px 0 16px;
-}
-.jira-issue-row .azure-pr-row__info {
-  grid-template-columns: 56px minmax(0, 1fr) 84px 140px 64px;
 }
 .jira-issue-row--active {
   background: rgba(var(--tint), 0.1);
@@ -532,26 +484,7 @@ const {
   text-align: left;
   cursor: pointer;
 }
-.jira-issue-row .azure-pr-row__name {
-  font-weight: 600;
-}
-.jira-issue-row .azure-pr-row__title .jira-header-search__labels {
-  flex: 0 8 auto;
-  flex-wrap: nowrap;
-  overflow: hidden;
-}
-.jira-issue-row .azure-pr-row__title .jira-header-search__label {
-  flex: 0 1 auto;
-}
-.jira-issue-row .azure-pr-row__btn {
-  white-space: nowrap;
-  text-decoration: none;
-}
 @container pr-row (max-width: 720px) {
-  /* There is no toggle before the number, so the second line starts under the title's own start. */
-  .jira-issue-row .azure-pr-row__info .azure-pr-row__id {
-    margin-left: 0;
-  }
   .jira-issue-row .azure-pr-row__author {
     max-width: 40%;
   }

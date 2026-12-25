@@ -561,9 +561,6 @@ const {
 <style scoped src="./inbox-pane.css"></style>
 
 <style scoped>
-.github-pr-lookup__search-form {
-  margin-bottom: 8px;
-}
 .github-pr-lookup__stack summary,
 .github-pr-lookup__stack li > button {
   max-width: 100%;
@@ -571,29 +568,7 @@ const {
   white-space: normal;
   text-align: start;
 }
-.github-pr-lookup__merge-scope {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-  color: var(--muted);
-}
-.github-pr-lookup__merge-request dl {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 2px 12px;
-  margin: 8px 0 0;
-}
-.github-pr-lookup__merge-request dd {
-  margin: 0;
-  color: var(--text);
-}
 @media (max-width: 768px), (max-height: 500px) {
-  /* Search fields: keywords on their own row, the rest in two even columns, actions full width. */
-  .github-pr-lookup__search-form {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    --cs-width: 100%;
-  }
   .github-pr-lookup__search-form input,
   .github-pr-lookup__merge-request input {
     min-width: 0;
