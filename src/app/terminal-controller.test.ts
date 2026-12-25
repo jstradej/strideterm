@@ -3420,3 +3420,111 @@ describe("internal path opener — out-of-workspace fallback", () => {
     );
   });
 });
+
+describe("delta replay", () => {
+  const sessionId = "workspace-1:shell-1";
+
+  function open() {
+    const { controller, views } = buildAttachController({ isRemote: true });
+    controller.attachTerminalPane(sessionId, document.createElement("div"));
+    const term = views.value.get(sessionId)!.term;
+    controller.handleTerminalReplay({ sessionId, data: "REPLAY", throughSeq: 5, epoch: "e" });
+    term.reset.mockClear();
+    term.write.mockClear();
+    return { controller, term };
+  }
+  const delta = (data: string, fromSeq: number, throughSeq: number, onParsed?: () => void) => ({
+    sessionId,
+    data,
+    epoch: "e",
+    delta: true,
+    fromSeq,
+    throughSeq,
+    onParsed,
+  });
+
+  test("appends without a reset, reports parsed for an empty one, and advances with live frames", () => {
+    const resizeObserver = installFakeResizeObserver();
+    try {
+      const { controller, term } = open();
+      controller.handleTerminalData({ sessionId, data: "L", seq: 6 });
+      expect(controller.terminalHave(sessionId)).toEqual({ epoch: "e", seq: 6 });
+
+      const onParsed = vi.fn();
+      expect(controller.handleTerminalReplay(delta("", 6, 6, onParsed))).toBe(true);
+      expect(term.reset).not.toHaveBeenCalled();
+      expect(term.write).toHaveBeenLastCalledWith("", expect.any(Function));
+      term.write.mock.calls.at(-1)![1]();
+      expect(onParsed).toHaveBeenCalledOnce();
+
+      expect(controller.handleTerminalReplay(delta("MORE", 6, 8))).toBe(true);
+      expect(term.write).toHaveBeenLastCalledWith("MORE", expect.any(Function));
+      expect(term.reset).not.toHaveBeenCalled();
+      expect(controller.terminalHave(sessionId)).toEqual({ epoch: "e", seq: 8 });
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+
+  test("a full replay still resets", () => {
+    const resizeObserver = installFakeResizeObserver();
+    try {
+      const { controller, term } = open();
+      controller.handleTerminalReplay({ sessionId, data: "ALL", throughSeq: 9, epoch: "f" });
+      expect(term.reset).toHaveBeenCalledOnce();
+      expect(controller.terminalHave(sessionId)).toEqual({ epoch: "f", seq: 9 });
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+
+  test.each([
+    ["a gap", (c: ReturnType<typeof open>["controller"]) => c.handleTerminalData({ sessionId, data: "x", seq: 8 })],
+    ["a local line", (c: ReturnType<typeof open>["controller"]) => c.handleTerminalData({ sessionId, data: "x" })],
+    ["an exit", (c: ReturnType<typeof open>["controller"]) => c.handleTerminalExit({ sessionId, exitCode: 1 })],
+    ["a clear", (c: ReturnType<typeof open>["controller"]) => c.clearTerminalViewport(sessionId)],
+    ["disposal", (c: ReturnType<typeof open>["controller"]) => c.disposeTerminalView(sessionId)],
+  ])("claims nothing after %s, and refuses a delta for it", (_name, spoil) => {
+    const resizeObserver = installFakeResizeObserver();
+    try {
+      const { controller, term } = open();
+      term.clear = vi.fn();
+      spoil(controller);
+      expect(controller.terminalHave(sessionId)).toBeNull();
+      term.write.mockClear();
+      expect(controller.handleTerminalReplay(delta("MORE", 5, 7))).toBe(false);
+      expect(term.write).not.toHaveBeenCalled();
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+
+  test("claims nothing for a pane that is not open, or whose staged buffer was trimmed", () => {
+    const resizeObserver = installFakeResizeObserver();
+    try {
+      const { controller } = buildAttachController({}, { session: { replayMaxChars: 8 } });
+      controller.handleTerminalReplay({ sessionId, data: "HISTORY", throughSeq: 3, epoch: "e" });
+      expect(controller.terminalHave(sessionId)).toBeNull();
+      expect(controller.handleTerminalReplay(delta("x", 3, 4))).toBe(false);
+      controller.handleTerminalReplay({ sessionId, data: "HISTORY", throughSeq: 3, epoch: "e" });
+      controller.handleTerminalData({ sessionId, data: "LIVE", seq: 4 });
+      controller.attachTerminalPane(sessionId, document.createElement("div"));
+      expect(controller.terminalHave(sessionId)).toBeNull();
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+
+  test("a staged replay is claimed once the pane opens it", () => {
+    const resizeObserver = installFakeResizeObserver();
+    try {
+      const { controller } = buildAttachController();
+      controller.handleTerminalReplay({ sessionId, data: "HISTORY", throughSeq: 3, epoch: "e" });
+      controller.handleTerminalData({ sessionId, data: "LIVE", seq: 4 });
+      controller.attachTerminalPane(sessionId, document.createElement("div"));
+      expect(controller.terminalHave(sessionId)).toEqual({ epoch: "e", seq: 4 });
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+});

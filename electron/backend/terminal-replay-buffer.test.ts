@@ -248,3 +248,83 @@ describe("TerminalReplayStore", () => {
     expect(store.snapshot("ws2:a").data).toBe("2a");
   });
 });
+
+describe("TerminalReplayStore.update (delta replay)", () => {
+  const claimAt = (store: TerminalReplayStore, id: string) => {
+    const full = store.update(id);
+    return { epoch: full.epoch!, seq: full.throughSeq };
+  };
+
+  test("returns only what was added after the claim, without a mode preamble", () => {
+    const store = new TerminalReplayStore(1024);
+    store.append("s", "\x1b[?1049hfirst");
+    const have = claimAt(store, "s");
+    store.append("s", "second");
+    store.append("s", "third");
+    expect(store.update("s", have)).toEqual({
+      data: "secondthird",
+      throughSeq: 3,
+      epoch: have.epoch,
+      delta: true,
+      fromSeq: 1,
+    });
+  });
+
+  test("an up-to-date claim gets an empty delta", () => {
+    const store = new TerminalReplayStore(1024);
+    store.append("s", "a");
+    expect(store.update("s", claimAt(store, "s"))).toMatchObject({ data: "", delta: true, throughSeq: 1 });
+  });
+
+  test("a claim survives eviction of what it already has, and no further", () => {
+    const store = new TerminalReplayStore(10);
+    store.append("s", "aaaa");
+    const first = claimAt(store, "s");
+    store.append("s", "bbbb");
+    const second = claimAt(store, "s");
+    store.append("s", "cccc"); // evicts "aaaa": both claims already hold it
+    expect(store.update("s", first)).toMatchObject({ delta: true, data: "bbbbcccc" });
+    store.append("s", "dddd"); // evicts "bbbb": the first claim now has a hole
+    expect(store.update("s", first).delta).toBeUndefined();
+    expect(store.update("s", second)).toMatchObject({ delta: true, data: "ccccdddd" });
+  });
+
+  test("an over-budget chunk and disabled storage both count as evicted", () => {
+    for (const limit of [0, 4]) {
+      const store = new TerminalReplayStore(limit);
+      store.append("s", "ok");
+      const have = claimAt(store, "s");
+      store.append("s", "far too long");
+      expect(store.update("s", have).delta).toBeUndefined();
+    }
+  });
+
+  test("clear, delete-and-recreate and another store instance all end the epoch", () => {
+    const store = new TerminalReplayStore(1024);
+    store.append("s", "a");
+    const have = claimAt(store, "s");
+    store.clear("s");
+    store.append("s", "b");
+    expect(store.update("s", have)).toMatchObject({ data: "b", throughSeq: 2 });
+    expect(store.update("s", have).delta).toBeUndefined();
+
+    const beforeDelete = claimAt(store, "s");
+    store.delete("s");
+    store.append("s", "c");
+    store.append("s", "d");
+    expect(store.update("s", beforeDelete).delta).toBeUndefined();
+
+    const restarted = new TerminalReplayStore(1024);
+    restarted.append("s", "a");
+    restarted.append("s", "b");
+    expect(restarted.update("s", have).delta).toBeUndefined();
+  });
+
+  test("a claim ahead of the store, a non-integer one and an unknown session get a full answer", () => {
+    const store = new TerminalReplayStore(1024);
+    store.append("s", "a");
+    const { epoch } = claimAt(store, "s");
+    for (const seq of [2, 0.5, Number.NaN]) expect(store.update("s", { epoch, seq }).delta).toBeUndefined();
+    expect(store.update("nope", { epoch, seq: 0 })).toEqual({ data: "", throughSeq: 0 });
+  });
+});

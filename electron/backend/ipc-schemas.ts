@@ -3403,8 +3403,35 @@ export const wsTerminalSubscribeSchema = z.object({
   // them — the client lost its proof of having rendered them. Ignored for an id
   // the same message does not subscribe.
   replay: z.array(nonEmptyString).max(256).optional(),
+  // Present (even empty) when the client can append a delta replay: what it already shows, per id.
+  // A malformed value only loses the savings, never the subscription.
+  have: z
+    .array(
+      z.object({
+        sessionId: nonEmptyString,
+        epoch: z.string().min(1).max(64),
+        seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      }),
+    )
+    .max(256)
+    .optional()
+    .catch([]),
 });
 export type WsTerminalSubscribe = z.infer<typeof wsTerminalSubscribeSchema>;
+
+// Page-side timing of one connection's first parsed replay. Durations and sizes only.
+const timingMs = z.number().int().min(0).max(86_400_000);
+export const wsClientTerminalTimingSchema = z.object({
+  type: z.literal("client:terminal-timing"),
+  reconnect: z.boolean(),
+  delta: z.boolean(),
+  chars: z.number().int().min(0).max(10_000_000),
+  pageMs: timingMs,
+  openMs: timingMs,
+  subscribeMs: timingMs.optional(),
+  replayMs: timingMs,
+  parsedMs: timingMs,
+});
 
 // The complete set of slim-core DETAIL resources a remote client currently
 // renders (git panes, docker pane, provider inbox/review panes across every

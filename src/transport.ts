@@ -33,6 +33,7 @@ import type {
   TerminalReplayPayload,
   TerminalExitPayload,
   GitPushProgressPayload,
+  TerminalReplayClaim,
 } from "../electron/shared/ipc-bridge.js";
 import type {
   InstallationNote,
@@ -720,6 +721,13 @@ export interface Transport extends Partial<
   /** Declare the complete set of terminal sessions this client renders.
    *  Idempotent; remote-only (a no-op on the Electron transport). */
   subscribeTerminals: (sessionIds: string[]) => void;
+  /**
+   * Remote only. Registers where to read what a terminal view already shows, which opts the
+   * subscription into delta replays (see `TerminalReplayClaim`).
+   */
+  provideTerminalHave?: (provider: (sessionId: string) => TerminalReplayClaim | null) => void;
+  /** Remote only. The replay last delivered for this id has been parsed: closes its timing marks. */
+  noteTerminalReplayParsed?: (sessionId: string) => void;
   /** Ask the server to replay one already-subscribed session again on the current socket. Remote-only;
    *  false when the session is not subscribed or the socket is not open (nothing was sent). */
   requestTerminalReplay?: (sessionId: string) => boolean;
@@ -1671,6 +1679,57 @@ export function createRemoteTransport(
   // server's legacy (full-broadcast) mode until then.
   let lastTerminalSubscription: string[] = [];
   let hasSubscribedTerminals = false;
+  let terminalHaveProvider: ((sessionId: string) => TerminalReplayClaim | null) | null = null;
+  // Replays that arrived while nothing listened (the server may push one as soon as the socket opens).
+  // The server counts them as delivered, so the next subscribe has to ask for them again.
+  const missedReplays = new Set<string>();
+
+  // Timing marks of the current socket, in `performance.now()` milliseconds. Durations and sizes only.
+  let socketTiming = { startedAt: 0, openedAt: 0, subscribedAt: 0, reconnect: false, reported: false };
+  const replayMarks = new Map<string, { receivedAt: number; chars: number; delta: boolean }>();
+
+  /** Sends the remembered subscription; `replay` names ids to replay in full again. */
+  function sendTerminalSubscribe(socket: RemoteSocket, replay: string[] = []): void {
+    const forced = new Set([...replay, ...lastTerminalSubscription.filter((id) => missedReplays.has(id))]);
+    missedReplays.clear();
+    const have = terminalHaveProvider
+      ? lastTerminalSubscription.flatMap((sessionId) => {
+          const claim = forced.has(sessionId) ? null : terminalHaveProvider!(sessionId);
+          return claim ? [{ sessionId, epoch: claim.epoch, seq: claim.seq }] : [];
+        })
+      : undefined;
+    socketTiming.subscribedAt ||= performance.now();
+    socket.send(
+      JSON.stringify({
+        type: "terminal:subscribe",
+        sessionIds: lastTerminalSubscription,
+        ...(forced.size ? { replay: [...forced] } : {}),
+        ...(have ? { have } : {}),
+      }),
+    );
+  }
+
+  function noteTerminalReplayParsed(sessionId: string): void {
+    const mark = replayMarks.get(sessionId);
+    const timing = socketTiming;
+    if (!mark || timing.reported || !timing.openedAt || nativeShell) return;
+    timing.reported = true;
+    const since = (at: number) => Math.max(0, Math.round(at - timing.openedAt));
+    const report = {
+      reconnect: timing.reconnect,
+      delta: mark.delta,
+      chars: mark.chars,
+      // Clamped to what the desktop accepts: a page can live longer than a day.
+      pageMs: Math.min(86_400_000, Math.max(0, Math.round(timing.openedAt))),
+      openMs: Math.max(0, Math.round(timing.openedAt - timing.startedAt)),
+      ...(timing.subscribedAt ? { subscribeMs: since(timing.subscribedAt) } : {}),
+      replayMs: since(mark.receivedAt),
+      parsedMs: since(performance.now()),
+    };
+    // A new message type: an app that does not know it logs one ignored message and nothing else.
+    postHost({ type: "terminal-timing", connectionGeneration, ...report });
+    if (ws?.readyState === SOCKET_OPEN) ws.send(JSON.stringify({ type: "client:terminal-timing", ...report }));
+  }
   // The complete set of slim-core detail resources this client currently
   // renders — re-sent verbatim after every reconnect (the server drops
   // per-socket interests on close), so a fresh socket re-primes its
@@ -1907,6 +1966,12 @@ export function createRemoteTransport(
     // server holds bootstrap-once (no redundant initial frame) and lets the HTTP
     // /api/state bootstrap deliver the first snapshot.
     if (lastCoreRevision >= 0) params.rev = String(lastCoreRevision);
+    if (!nativeShell) {
+      // This page takes delta replays and re-sends its subscription on open: no broadcast before that.
+      if (hasSubscribedTerminals) params.trd = "1";
+      // A fresh document has subscribed to nothing yet: have its selected terminal pushed right away.
+      else if (!openedOnce) params.trp = "1";
+    }
     return params;
   }
 
@@ -2005,6 +2070,13 @@ export function createRemoteTransport(
       safeDispatch(listeners.stateUpdated, message.payload as CoreState, "stateUpdated");
     }
     if (message.type === "terminal:replay") {
+      const replay = message.payload as TerminalReplayPayload;
+      if (!listeners.terminalReplay.size && replay.sessionId) missedReplays.add(replay.sessionId);
+      replayMarks.set(replay.sessionId || "", {
+        receivedAt: performance.now(),
+        chars: replay.data?.length ?? 0,
+        delta: replay.delta === true,
+      });
       safeDispatch(
         listeners.terminalReplay,
         { ...(message.payload as TerminalReplayPayload), connectionGeneration: socketGeneration },
@@ -2160,6 +2232,14 @@ export function createRemoteTransport(
     invalidateTerminalReady("reconnecting");
     connectionGeneration += 1;
     const socketGeneration = connectionGeneration;
+    replayMarks.clear();
+    socketTiming = {
+      startedAt: performance.now(),
+      openedAt: 0,
+      subscribedAt: 0,
+      reconnect: openedOnce,
+      reported: false,
+    };
     const nextWs = io.openSocket(buildWsParams());
     ws = nextWs;
     const connectTimeout = window.setTimeout(() => {
@@ -2213,6 +2293,7 @@ export function createRemoteTransport(
       cancelWakeProbe();
       const reconnected = openedOnce;
       openedOnce = true;
+      socketTiming.openedAt = performance.now();
       // reconnectAttempt is deliberately NOT reset here — see `webSocketStableMs`.
       consecutiveConnectTimeouts = 0;
       clearStableTimer();
@@ -2231,7 +2312,7 @@ export function createRemoteTransport(
       // visibility owner has subscribed at least once, so a fresh connection
       // stays in legacy mode until the app knows what's visible.
       if (hasSubscribedTerminals && nextWs.readyState === SOCKET_OPEN) {
-        nextWs.send(JSON.stringify({ type: "terminal:subscribe", sessionIds: lastTerminalSubscription }));
+        sendTerminalSubscribe(nextWs);
       }
       // Re-declare detail-resource interest so the server re-primes invalidations
       // for this fresh socket (interests are per-socket and dropped on close).
@@ -2761,9 +2842,9 @@ export function createRemoteTransport(
        */
       isSessionLost: () => sessionLost,
     };
-    // `onPageFinished` can precede this assignment (notably while the one-time mobile bootstrap
-    // reload is still changing documents). Tell the native host when this document's callable
-    // bridge actually exists; it scopes the signal to its current navigation before selecting.
+    // `onPageFinished` can precede this assignment (the one-time mobile bootstrap exchanges its
+    // ticket before mounting). Tell the native host when this document's callable bridge actually
+    // exists; it scopes the signal to its current navigation before selecting.
     postHost({ type: "bridge-ready", terminalReadyProtocol: 1 });
   }
 
@@ -3869,7 +3950,7 @@ export function createRemoteTransport(
       hasSubscribedTerminals = true;
       const current = ws;
       if (current?.readyState === SOCKET_OPEN) {
-        current.send(JSON.stringify({ type: "terminal:subscribe", sessionIds }));
+        sendTerminalSubscribe(current);
       }
       // If not open, the connectWebSocket open handler re-sends the remembered
       // set — no need to queue it (and re-queuing would double-send).
@@ -3882,11 +3963,13 @@ export function createRemoteTransport(
       const current = ws;
       if (!sessionId || !hasSubscribedTerminals || !lastTerminalSubscription.includes(sessionId)) return false;
       if (current?.readyState !== SOCKET_OPEN) return false;
-      current.send(
-        JSON.stringify({ type: "terminal:subscribe", sessionIds: lastTerminalSubscription, replay: [sessionId] }),
-      );
+      sendTerminalSubscribe(current, [sessionId]);
       return true;
     },
+    provideTerminalHave: (provider: (sessionId: string) => TerminalReplayClaim | null) => {
+      terminalHaveProvider = provider;
+    },
+    noteTerminalReplayParsed,
     onRequestIssue: (handler: Handler<RemoteRequestIssue>) => listeners.requestIssue.add(handler),
     subscribeResources: (resources: string[]) => {
       // Idempotence at the source (panes recompute their interest set on every

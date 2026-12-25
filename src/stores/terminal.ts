@@ -235,19 +235,28 @@ export const useTerminalStore = defineStore("terminal", () => {
     // Remote-only: the server pushes terminal:replay on (re)subscribe as the
     // ordered reset point for a session. `seq`/`throughSeq` flow through so
     // the controller can drop live frames already covered by the replay.
-    api.onTerminalReplay?.(({ sessionId, data, throughSeq, connectionGeneration }) => {
+    api.provideTerminalHave?.((sessionId) => controller!.terminalHave(sessionId));
+    api.onTerminalReplay?.(({ sessionId, data, throughSeq, epoch, delta, fromSeq, connectionGeneration }) => {
       const replaySessionId = sessionId || "";
       parsedReplayGenerationBySession.delete(replaySessionId);
       lostReplayProofBySession.delete(replaySessionId);
-      controller!.handleTerminalReplay({
+      const applied = controller!.handleTerminalReplay({
         sessionId: replaySessionId,
         data,
         throughSeq,
+        epoch,
+        delta,
+        fromSeq,
         onParsed:
           api.isRemote && typeof connectionGeneration === "number"
-            ? () => completeTerminalReadyForReplay(replaySessionId, connectionGeneration)
+            ? () => {
+                api.noteTerminalReplayParsed?.(replaySessionId);
+                completeTerminalReadyForReplay(replaySessionId, connectionGeneration);
+              }
             : undefined,
       });
+      // A delta that does not fit what the view holds now: get the whole history instead.
+      if (applied === false) api.requestTerminalReplay?.(replaySessionId);
     });
 
     api.onTerminalExit!(({ sessionId, exitCode, intentional }) => {

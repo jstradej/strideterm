@@ -15528,6 +15528,10 @@ export async function createRuntime({
     getTerminalReplaySnapshot(sessionId: string) {
       return terminalReplay.snapshot(String(sessionId || ""));
     },
+    /** The subscribe answer for a renderer that opted into delta replay. */
+    getTerminalReplayUpdate(sessionId: string, have?: { epoch: string; seq: number }) {
+      return terminalReplay.update(String(sessionId || ""), have);
+    },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setRemoteInfo(nextRemoteInfo: any) {
       remoteInfo = nextRemoteInfo;

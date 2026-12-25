@@ -1,4 +1,5 @@
 import type { RemoteClientRegistry } from "./remote-client-registry.js";
+import { TerminalReplayStore } from "./terminal-replay-buffer.js";
 import { describe, expect, test, vi } from "vitest";
 import http from "node:http";
 import net from "node:net";
@@ -2345,6 +2346,7 @@ describe("terminal streaming — subscription routing + backpressure", () => {
     };
     const handlers: Record<string, ((p: unknown) => void)[]> = {};
     const replay = new Map<string, { data: string; throughSeq: number }>();
+    const replayStore = new TerminalReplayStore(1024);
     // Fired the instant the server snapshots a session's replay inside the
     // subscribe critical section — lets a test inject a live frame at exactly
     // that point to guard the no-`await`-before-set-add ordering invariant.
@@ -2640,6 +2642,15 @@ describe("terminal streaming — subscription routing + backpressure", () => {
         onSnapshot?.(sessionId);
         return snap;
       },
+      getTerminalReplayUpdate: (sessionId: string, have?: { epoch: string; seq: number }) => {
+        const update = replayStore.update(sessionId, have);
+        onSnapshot?.(sessionId);
+        return update;
+      },
+      _replayStore: replayStore,
+      _selectSlotSession: (sessionId: string) => {
+        Object.assign(payload.appState.windowSlots[0]!, { activeSessionId: sessionId });
+      },
       // test hooks
       _onSnapshot: (fn: (sessionId: string) => void) => {
         onSnapshot = fn;
@@ -2695,13 +2706,14 @@ describe("terminal streaming — subscription routing + backpressure", () => {
     clientId: string,
     profileId?: string,
     sp?: number,
-    opts?: { caps?: string; rev?: number },
+    opts?: { caps?: string; rev?: number; params?: Record<string, string> },
   ): WsClient {
     const q = new URLSearchParams({ token: auth, clientId });
     if (profileId) q.set("profileId", profileId);
     if (sp) q.set("sp", String(sp));
     if (opts?.caps !== undefined) q.set("caps", opts.caps);
     if (opts?.rev !== undefined) q.set("rev", String(opts.rev));
+    for (const [key, value] of Object.entries(opts?.params ?? {})) q.set(key, value);
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${q.toString()}`);
     const messages: { type: string; payload?: unknown }[] = [];
     let code: number | null = null;
@@ -2769,6 +2781,155 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       await server.close();
     }
   }
+
+  const replaysOf = (c: WsClient) =>
+    c.messages
+      .filter((m) => m.type === "terminal:replay")
+      .map((m) => m.payload as FramePayload & { epoch?: string; delta?: boolean; fromSeq?: number });
+  const subscribe = (c: WsClient, sessionIds: string[], extra: Record<string, unknown> = {}) =>
+    c.ws.send(JSON.stringify({ type: "terminal:subscribe", sessionIds, ...extra }));
+
+  test("delta replay: only for a client that sends `have`, and full on any mismatch", async () => {
+    await withServer("tok-delta", async ({ port, runtime }) => {
+      runtime._replayStore.append("ws1:a", "one");
+      runtime._setReplay("ws1:a", "one", 1);
+      const c = connectWs(port, "tok-delta", "delta-aa", "p1");
+      await c.opened;
+      subscribe(c, ["ws1:a"], { have: [] });
+      expect(await waitUntil(() => replaysOf(c).length === 1)).toBe(true);
+      const first = replaysOf(c)[0]!;
+      expect(first).toEqual({ sessionId: "ws1:a", data: "one", throughSeq: 1, epoch: expect.any(String) });
+
+      runtime._replayStore.append("ws1:a", "two");
+      const resubscribe = async (have: unknown, replay?: string[]) => {
+        const count = replaysOf(c).length;
+        subscribe(c, []);
+        subscribe(c, ["ws1:a"], { have, ...(replay ? { replay } : {}) });
+        expect(await waitUntil(() => replaysOf(c).length === count + 1)).toBe(true);
+        return replaysOf(c).at(-1)!;
+      };
+      const claim = { sessionId: "ws1:a", epoch: first.epoch, seq: 1 };
+      expect(await resubscribe([claim])).toEqual({
+        sessionId: "ws1:a",
+        data: "two",
+        throughSeq: 2,
+        epoch: first.epoch,
+        delta: true,
+        fromSeq: 1,
+      });
+      for (const have of [
+        [{ ...claim, epoch: "other" }],
+        [{ ...claim, seq: 3 }],
+        [{ ...claim, sessionId: "ws1:b" }],
+        [{ ...claim, seq: -1 }],
+        "nonsense",
+      ]) {
+        const full = await resubscribe(have);
+        expect(full.delta).toBeUndefined();
+        expect(full.data).toBe("onetwo");
+      }
+      // A forced replay ignores the claim.
+      const before = replaysOf(c).length;
+      subscribe(c, ["ws1:a"], { have: [claim], replay: ["ws1:a"] });
+      expect(await waitUntil(() => replaysOf(c).length === before + 1)).toBe(true);
+      expect(replaysOf(c).at(-1)!.delta).toBeUndefined();
+      // Without `have` the frame is exactly the old one.
+      expect(await resubscribe(undefined)).toEqual({ sessionId: "ws1:a", data: "one", throughSeq: 1 });
+      c.ws.close();
+    });
+  });
+
+  test("delta replay: a claim never reaches a session outside the profile", async () => {
+    await withServer("tok-delta-authz", async ({ port, runtime }) => {
+      runtime._replayStore.append("ws2:a", "SECRET");
+      const { epoch } = runtime._replayStore.update("ws2:a");
+      const c = connectWs(port, "tok-delta-authz", "delta-bb", "p1");
+      await c.opened;
+      subscribe(c, ["ws2:a"], { have: [{ sessionId: "ws2:a", epoch, seq: 0 }] });
+      await delay(80);
+      expect(replaysOf(c)).toEqual([]);
+      c.ws.close();
+    });
+  });
+
+  test("trp pushes the selected terminal once, and streams it from there", async () => {
+    await withServer("tok-push", async ({ port, runtime }) => {
+      runtime._selectSlotSession("ws1:a");
+      runtime._replayStore.append("ws1:a", "screen");
+      const c = connectWs(port, "tok-push", "push-aaaa", "p1", undefined, { params: { trp: "1" } });
+      expect(await waitUntil(() => replaysOf(c).length === 1)).toBe(true);
+      expect(replaysOf(c)[0]).toMatchObject({ sessionId: "ws1:a", data: "screen", epoch: expect.any(String) });
+      runtime._emit("terminal:data", { sessionId: "ws1:a", data: "live", seq: 2 });
+      expect(await waitUntil(() => terminalFrames(c).some((m) => framePayload(m).data === "live"))).toBe(true);
+      subscribe(c, ["ws1:a"], { have: [] });
+      await delay(60);
+      expect(replaysOf(c)).toHaveLength(1);
+      c.ws.close();
+    });
+  });
+
+  test("trp pushes nothing for a selection that no longer names an accessible panel", async () => {
+    await withServer("tok-push-authz", async ({ port, runtime }) => {
+      runtime._selectSlotSession("ws1:a");
+      runtime._replayStore.append("ws1:a", "SECRET");
+      const open = () => connectWs(port, "tok-push-authz", "push-bbbb", "p1", undefined, { params: { trp: "1" } });
+      // The client's view is seeded with the selection while it is still valid.
+      const first = open();
+      expect(await waitUntil(() => replaysOf(first).length === 1)).toBe(true);
+      first.ws.close();
+      for (const spoil of [
+        () => runtime._setWorkspaceProfile("ws1", "p2"),
+        () => {
+          runtime._setWorkspaceProfile("ws1", "p1");
+          runtime._removePanel("ws1", "a");
+        },
+      ]) {
+        spoil();
+        const c = open();
+        await c.opened;
+        await delay(80);
+        expect(replaysOf(c)).toEqual([]);
+        c.ws.close();
+      }
+    });
+  });
+
+  test("trd holds live frames back until the page has subscribed", async () => {
+    await withServer("tok-trd", async ({ port, runtime }) => {
+      const c = connectWs(port, "tok-trd", "trd-aaaaa", "p1", undefined, { params: { trd: "1" } });
+      const legacy = connectWs(port, "tok-trd", "trd-legacy", "p1");
+      await Promise.all([c.opened, legacy.opened]);
+      await delay(30);
+      runtime._emit("terminal:data", { sessionId: "ws1:a", data: "early", seq: 1 });
+      expect(await waitUntil(() => terminalFrames(legacy).length === 1)).toBe(true);
+      expect(terminalFrames(c)).toEqual([]);
+      c.ws.close();
+      legacy.ws.close();
+    });
+  });
+
+  test("client:terminal-timing is logged once per socket and breaks nothing", async () => {
+    await withServer("tok-timing", async ({ port }) => {
+      const c = connectWs(port, "tok-timing", "timing-aa", "p1");
+      await c.opened;
+      const report = {
+        type: "client:terminal-timing",
+        reconnect: true,
+        delta: true,
+        chars: 0,
+        pageMs: 1,
+        openMs: 2,
+        replayMs: 3,
+        parsedMs: 4,
+      };
+      c.ws.send(JSON.stringify(report));
+      c.ws.send(JSON.stringify(report));
+      c.ws.send(JSON.stringify({ ...report, chars: "x" }));
+      await delay(40);
+      expect(c.closeCode()).toBeNull();
+      c.ws.close();
+    });
+  });
 
   test("legacy socket (never subscribes) receives the full terminal broadcast", async () => {
     await withServer("tok-legacy", async ({ port, runtime }) => {
@@ -3161,7 +3322,10 @@ describe("terminal streaming — subscription routing + backpressure", () => {
     });
   });
 
-  test("a live frame racing the critical section still lands after replay (no-await invariant)", async () => {
+  test.each([
+    ["full", {}],
+    ["opted-in", { have: [] }],
+  ])("a live frame racing the critical section still lands after the %s replay", async (_name, extra) => {
     // Guards the load-bearing invariant: NO `await` between snapshotting replay
     // and adding the session to the live set. The moment the server snapshots
     // ws1:a we schedule a live frame as a microtask. In correct (synchronous)
@@ -3172,6 +3336,7 @@ describe("terminal streaming — subscription routing + backpressure", () => {
     // seq guard can't heal → this test fails.
     await withServer("tok-order2", async ({ port, runtime }) => {
       runtime._setReplay("ws1:a", "REPLAYED", 5);
+      runtime._replayStore.append("ws1:a", "REPLAYED");
       runtime._onSnapshot((sessionId) => {
         if (sessionId === "ws1:a") {
           queueMicrotask(() => runtime._emit("terminal:data", { sessionId: "ws1:a", data: "RACED", seq: 6 }));
@@ -3179,7 +3344,7 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       });
       const c = connectWs(port, "tok-order2", "order2-a", "p1");
       await c.opened;
-      c.ws.send(JSON.stringify({ type: "terminal:subscribe", sessionIds: ["ws1:a"] }));
+      c.ws.send(JSON.stringify({ type: "terminal:subscribe", sessionIds: ["ws1:a"], ...extra }));
       expect(await waitUntil(() => terminalFrames(c).some((m) => framePayload(m).data === "RACED"))).toBe(true);
       const frames = terminalFrames(c);
       const replayIdx = frames.findIndex((m) => m.type === "terminal:replay");
