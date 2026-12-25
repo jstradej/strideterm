@@ -26,7 +26,7 @@ import type { Transport, CallableTransport } from "../transport.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { userFacingMessage } from "../lib/error-message.js";
 
-import { useNotificationStore } from "./notifications.js";
+import { isMobileNotificationClient, useNotificationStore } from "./notifications.js";
 import { createOperationReports } from "./app-operation-reports.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -131,7 +131,12 @@ export function createWorkspaceActions(ctx: WorkspaceActionsCtx) {
     reportAutomationAgentChanges,
     subscribeReviewAgentPreparation,
     getReviewAgentPreparationResult,
-  } = createOperationReports(ctx);
+  } = createOperationReports({
+    payload: ctx.payload,
+    myActiveProfileId: ctx.myActiveProfileId,
+    useNotificationStore,
+    isMobileNotificationClient,
+  });
 
   // --- Workspace CRUD ----------------------------------------------------
 

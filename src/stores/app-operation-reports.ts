@@ -23,7 +23,7 @@ import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../../electron/shared/g
 import { OPERATION_KIND_AGENT_HANDOFF, type AgentHandoffOutcome } from "../../electron/shared/agent-handoff.js";
 import { describeAgentHandoff } from "../lib/agent-handoff-text.js";
 import { useAgentHandoffStore } from "./agent-handoffs.js";
-import { isMobileNotificationClient, useNotificationStore } from "./notifications.js";
+import type { isMobileNotificationClient, useNotificationStore } from "./notifications.js";
 import { fireNotificationAlert } from "../composables/useNotificationSound.js";
 import { automationAgentChangeSchema } from "../../electron/shared/automation-agent-change.js";
 import {
@@ -400,10 +400,15 @@ function describeAzureClosedPrCleanupRun(run: ClosedPrCleanupFinished): {
 export interface OperationReportsCtx {
   payload: ShallowRef<StatePayload | null>;
   myActiveProfileId: ComputedRef<string | null>;
+  /** Passed in, not imported: the notifications store imports `app.ts`, which leads back to this module. */
+  useNotificationStore: typeof useNotificationStore;
+  isMobileNotificationClient: typeof isMobileNotificationClient;
 }
 
 /** Turns finished operations, cleanup runs and automation events into Notification Center entries. */
 export function createOperationReports(ctx: OperationReportsCtx) {
+  const { useNotificationStore, isMobileNotificationClient } = ctx;
+
   /**
    * Runs this renderer has already handled. The in-memory line of defence
    * (every broadcast carries `lastRuns` again); the stored list below is the
