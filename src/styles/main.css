@@ -14,6 +14,7 @@
 @import "./overlay.css";
 @import "./mobile.css";
 @import "./notifications.css";
+@import "./notifications-toast.css";
 @import "./workspace-grid.css";
 @import "./form-validation.css";
 @import "./theme-light.css";

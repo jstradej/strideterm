@@ -1,0 +1,965 @@
+/* Continues notifications.css: main.css imports the parts in cascade order. */
+
+/* ── Toast popup ── */
+.notification-toast {
+  position: fixed;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  right: max(20px, env(safe-area-inset-right));
+  width: 320px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  background: var(--panel-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  padding: 12px 14px;
+  display: grid;
+  grid-template-columns: 24px 1fr 20px;
+  gap: 8px;
+  align-items: start;
+  cursor: pointer;
+  z-index: 9500;
+  backdrop-filter: blur(12px);
+}
+
+@media (any-pointer: coarse) {
+  .notification-toast {
+    grid-template-columns: 20px minmax(0, 1fr) 44px;
+    padding-inline: 8px;
+  }
+}
+
+.notification-toast--waiting {
+  border-left: 3px solid #ffb74d;
+}
+
+.notification-toast--success {
+  border-left: 3px solid var(--success-fg);
+}
+
+.notification-toast--success .notification-toast__icon {
+  color: var(--success-fg);
+}
+
+.notification-toast--urgent {
+  border-left: 3px solid #ff5a5a;
+  box-shadow: 0 4px 18px rgba(255, 90, 90, 0.3);
+}
+
+.notification-toast--urgent .notification-toast__title {
+  color: var(--danger-fg);
+}
+
+/* Use the same theme attention accent for terminal questions and their inbox actions. */
+.notification-toast--question {
+  border-left: 3px solid var(--accent);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+}
+
+.notification-toast--question .notification-toast__title {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.notification-toast--error {
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface-card));
+}
+
+.notification-toast--error .notification-toast__title,
+.notification-toast--error .notification-toast__icon {
+  color: var(--danger-fg);
+}
+
+.notification-toast--error .notification-toast__body {
+  color: var(--text);
+}
+
+.notification-toast__icon {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.notification-toast__content {
+  min-width: 0;
+}
+
+.notification-toast__title {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.notification-toast__title--event {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.notification-toast__pr-title {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.notification-toast__body {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.notification-toast__close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0;
+  line-height: 20px;
+  transition: color 0.12s;
+}
+
+.notification-toast__close:hover {
+  color: var(--text);
+}
+
+/* ── Panel slide transition ── */
+.notif-panel-enter-active,
+.notif-panel-leave-active {
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.notif-panel-enter-from,
+.notif-panel-leave-to {
+  transform: translateX(100%);
+}
+
+/* ── Toast transition ── */
+.toast-enter-active {
+  transition:
+    transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.3s ease;
+}
+
+.toast-leave-active {
+  transition:
+    transform 0.25s cubic-bezier(0.4, 0, 0.6, 1),
+    opacity 0.25s ease;
+}
+
+.toast-enter-from {
+  transform: translateX(100%) translateY(10px);
+  opacity: 0;
+}
+
+.toast-leave-to {
+  transform: translateX(30px);
+  opacity: 0;
+}
+
+/* ── Item list transition ── */
+.notif-item-enter-active {
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+
+.notif-item-leave-active {
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+}
+
+.notif-item-enter-from {
+  opacity: 0;
+  transform: translateX(20px);
+}
+
+.notif-item-leave-to {
+  opacity: 0;
+  transform: translateX(-20px);
+}
+
+/* ── Notification center tab bar ── */
+.notification-center__tabs {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  /* Yield space to __actions when the header is tight: the tab bar shrinks
+     (clipping its trailing edge) rather than pushing the right-aligned
+     pin/close controls off the panel. min-width: 0 lets the flex item shrink
+     below its content min-size; if a tab is ever added past the collapse
+     threshold the row scrolls sideways instead of overlapping the actions. */
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.notification-center__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.notification-center__tab {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+
+.notification-center__tab:hover {
+  color: var(--text);
+  background: rgba(var(--tint), 0.06);
+}
+
+.notification-center__tab--active {
+  color: var(--text);
+  background: rgba(var(--tint), 0.08);
+}
+
+/* Per-tab icon — hidden while labels fit, revealed in the icon-tab mode below. */
+.notification-center__tab-icon {
+  display: none;
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* Automations tab: the gear turns while a run works and glows orange while one
+   waits for the user. Shown even in label mode so activity is never hidden. */
+.notification-center__automation-extras,
+.notification-center__automation-extras .notification-center__automation-icon,
+.notification-center__tab-icon.notification-center__automation-icon--live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.notification-center__automation-icon svg {
+  transform-origin: 50% 50%;
+}
+.notification-center__automation-icon--live {
+  color: var(--accent);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent));
+}
+.notification-center__automation-icon--running svg {
+  animation: notif-automation-spin 2.4s linear infinite;
+}
+.notification-center__automation-icon--awaiting {
+  animation: notif-automation-blink 1.1s ease-in-out infinite;
+}
+@keyframes notif-automation-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes notif-automation-blink {
+  50% {
+    opacity: 0.35;
+    filter: drop-shadow(0 0 6px var(--accent));
+  }
+}
+
+/* Finished runs not checked yet: green, red when one of them failed. Keyed on
+   the count, so every newly finished run pops the badge once. */
+.notification-center__automation-badge {
+  background: var(--success);
+  color: #fff;
+  animation: notif-automation-badge-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.notification-center__automation-badge--failed {
+  background: var(--danger);
+}
+@keyframes notif-automation-badge-pop {
+  from {
+    transform: scale(0.3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notification-center__automation-icon--running svg,
+  .notification-center__automation-badge {
+    animation: none;
+  }
+  .notification-center__automation-icon--awaiting {
+    animation-duration: 2.4s;
+  }
+}
+
+/* Hamburger tab switcher — hidden until the panel is too narrow for even the
+   icon tabs (revealed by the ≤520px container query below). */
+.notification-center__tabmenu {
+  position: relative;
+  display: none;
+  min-width: 0;
+}
+
+.notification-center__tabmenu-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.06);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.notification-center__tabmenu-toggle:hover,
+.notification-center__tabmenu-toggle--open {
+  background: rgba(var(--tint), 0.1);
+}
+
+.notification-center__tabmenu-hamburger {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.notification-center__tabmenu-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notification-center__tabmenu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--panel-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.notification-center__tabmenu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.notification-center__tabmenu-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.notification-center__tabmenu-icon {
+  display: inline-flex;
+  justify-content: center;
+  width: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.notification-center__tabmenu-item--active .notification-center__tabmenu-icon {
+  color: var(--text);
+}
+.notification-center__tabmenu-item:hover {
+  background: rgba(var(--tint), 0.08);
+}
+
+.notification-center__tabmenu-item--active {
+  background: rgba(var(--tint), 0.1);
+  font-weight: 600;
+}
+
+.notification-center__tab--compact-notes,
+.notification-center__tab--compact-back {
+  display: none;
+}
+
+/* Icon tabs: all eight tab labels (Approvals included, it is not always shown),
+   the Ack/Clear labels and pin/close need about 830px, so below 860px each tab
+   drops to its icon (its title still names it). Placed after the base
+   .notification-center__tab rules so these win on equal specificity. */
+@container notif-dock (max-width: 860px) {
+  .notification-center__tab-label {
+    display: none;
+  }
+  .notification-center__tab-icon {
+    display: inline-flex;
+  }
+  .notification-center__tab {
+    padding: 4px 8px;
+  }
+}
+
+/* Collapse into the switcher when the icon tabs and dock actions cannot fit. */
+@container notif-dock (max-width: 560px) {
+  .notification-center__tabs {
+    display: none;
+  }
+  .notification-center__tabmenu {
+    display: flex;
+  }
+  .notification-center__tab--compact-notes,
+  .notification-center__tab--compact-back {
+    display: inline-flex;
+  }
+}
+
+/* ── Agents tab — running-agent rows ── */
+/* Same row model as the sidebar's RUNNING surface; the tab just has room for
+   the full ancestry and the elapsed. */
+.agent-run-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+}
+
+.agent-run-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-run-item:hover {
+  border-color: var(--border);
+  background: rgba(var(--tint), 0.05);
+}
+
+.agent-run-item--in-grid {
+  border-left: 2px solid color-mix(in srgb, var(--accent), transparent 50%);
+  opacity: 0.72;
+}
+
+.agent-run-item__icon {
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.agent-run-item__content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-run-item__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.agent-run-item__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-run-item__elapsed {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.agent-run-item__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.agent-run-item__ancestry {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-run-item__state,
+.agent-run-item__slot {
+  flex-shrink: 0;
+}
+
+.agent-run-item__slot {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+/* ── Running-agent chip in the workspace hero ── */
+/* Sits directly in .workspace-meta next to the bell (never inside
+   .workspace-meta__stats, which mobile.css hides below 768px / under 500px of
+   height), so it stays visible on remote/mobile without any new CSS
+   exception. */
+.agent-run-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  flex-shrink: 0;
+  transition: color 0.15s;
+}
+
+.agent-run-chip:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.agent-run-chip strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Telegram status list ── */
+.telegram-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.telegram-status-list {
+  display: grid;
+  gap: 6px;
+  padding: 8px 8px 0 8px;
+}
+
+.telegram-status-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(var(--tint), 0.02);
+}
+
+.telegram-status-item__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.telegram-status-item__label {
+  font-weight: 600;
+  font-size: 13px;
+  flex: 1;
+}
+
+.telegram-status-item__chat {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: monospace;
+}
+
+.telegram-status-item__badge {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 10px;
+}
+
+.telegram-status-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.telegram-status-item__chip {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.04);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.telegram-status__hint {
+  padding: 0 12px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.telegram-status__hint code {
+  font-size: 11px;
+  background: rgba(var(--tint), 0.05);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.telegram-status__actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 8px 8px 8px;
+}
+
+.connections-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-bottom: 14px;
+}
+
+.connections-section + .connections-section {
+  border-top: 1px solid var(--border, #333);
+  padding-top: 12px;
+}
+
+.connections-section h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.connections-section__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connections-section__settings {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border, #444);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #aaa);
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.connections-section__settings:hover {
+  border-color: var(--accent, #7aa2f7);
+  color: var(--text, #eee);
+}
+
+.connections-section__settings:focus-visible {
+  outline: 2px solid var(--accent, #7aa2f7);
+  outline-offset: 2px;
+}
+
+.connections-section__hint {
+  margin: 0;
+  color: var(--muted, #999);
+  font-size: 12px;
+}
+
+.telegram-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+}
+
+.telegram-empty__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.telegram-empty__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.telegram-empty__cta {
+  align-self: center;
+  margin-top: 4px;
+}
+
+.tg-badge--ok {
+  background: rgba(0, 200, 100, 0.15);
+  color: #0c6;
+}
+
+.tg-badge--warn {
+  background: rgba(255, 180, 0, 0.15);
+  color: #fa0;
+}
+
+/* --- Approvals tab: the permission auto-approval trail --------------------
+   Tabular in spirit, not a <table>. The dock is 360px by default and its
+   container queries go down to 240px, where five real columns truncate every
+   one of them; a grid can drop to two lines instead and keep the command —
+   the thing the row exists to show — readable. */
+.approvals {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.approvals__toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid rgba(var(--tint), 0.08);
+}
+.approvals__search {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  padding: 4px 6px;
+}
+.approvals__clear {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  font-size: 11px;
+  border: 1px solid rgba(var(--tint), 0.12);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.approvals__clear:hover:not(:disabled) {
+  color: #ff6b6b;
+  border-color: #ff6b6b;
+}
+.approvals__clear:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.approvals__empty,
+.approvals__error {
+  padding: 30px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.approvals__error {
+  color: #ff6b6b;
+}
+
+.approvals__end {
+  padding: 10px 14px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 10px;
+}
+.approvals__more {
+  margin: 8px 14px 16px;
+  padding: 5px 10px;
+  font-size: 11px;
+  border: 1px solid rgba(var(--tint), 0.12);
+  background: transparent;
+  color: var(--text);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.approvals__more:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.approval-row {
+  border-bottom: 1px solid rgba(var(--tint), 0.06);
+}
+.approval-row--open {
+  background: rgba(var(--tint), 0.03);
+}
+
+/* Wide dock: one line, four aligned columns. The two flexible tracks are
+   `minmax(0, …)` so a long command shrinks instead of forcing the row to
+   overflow the panel horizontally. */
+.approval-row__main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.1fr) auto minmax(0, 2fr);
+  grid-template-areas: "time where tool summary";
+  align-items: baseline;
+  gap: 4px 10px;
+  width: 100%;
+  padding: 7px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.approval-row__main:hover {
+  background: rgba(var(--tint), 0.05);
+}
+.approval-row__time {
+  grid-area: time;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.approval-row__where {
+  grid-area: where;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-row__tool {
+  grid-area: tool;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(var(--tint), 0.08);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.approval-row__summary {
+  grid-area: summary;
+  min-width: 0;
+  color: var(--muted);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Narrow dock: the command gets its own line rather than a few characters and
+   an ellipsis. Same four fields, same order, two rows. */
+@container notif-dock (max-width: 560px) {
+  .approval-row__main {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "time where tool"
+      "summary summary summary";
+  }
+}
+
+.approval-detail {
+  padding: 2px 14px 12px;
+}
+.approval-detail__command {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(var(--tint), 0.08);
+  border-radius: 3px;
+  background: rgba(var(--tint), 0.04);
+  color: var(--text);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-detail__fields {
+  display: grid;
+  gap: 3px;
+  margin: 0 0 8px;
+  font-size: 11px;
+}
+.approval-detail__fields > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+}
+.approval-detail__fields dt {
+  color: var(--muted);
+}
+.approval-detail__fields dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.approval-detail__mono {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10px;
+}
+.approval-detail__caveat {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.approval-detail__actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.quick-action--danger:hover:not(:disabled) {
+  border-color: #ff6b6b;
+  color: #ff6b6b;
+}
+.quick-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
