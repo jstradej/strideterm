@@ -123,7 +123,7 @@ interface TaskActionResult {
 /**
  * Runtime business methods this dispatcher calls — the exact same methods
  * Telegram/IPC/remote-server already call (runtime-task-handlers.ts,
- * runtime.ts's createCloudflareTunnel/getPayload). Typed as a narrow
+ * the runtime's createCloudflareTunnel/getPayload). Typed as a narrow
  * structural interface (not `typeof import("../runtime.js")`) so tests can
  * supply a lightweight fake instead of booting the full runtime.
  */

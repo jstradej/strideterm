@@ -6,7 +6,7 @@ import { createAuditLogStore } from "./shared/base-audit-log-store.js";
  * user's behalf (Settings → Agent hooks → Auto-approve permission prompts).
  *
  * Auto-approve is a deliberate bypass, so the trail is not optional — a
- * failed write BLOCKS the approval (see runtime.ts#commitPermissionDecision)
+ * failed write BLOCKS the approval (see runtime-permissions.ts#commitPermissionDecision)
  * rather than letting an unrecorded one through. The rolling Winston log
  * would not do on its own: it rotates, and the user needs to be able to ask
  * "what did it approve while I was away?" days later.

@@ -4,7 +4,7 @@
  * WHY THIS EXISTS. `notification.acknowledge` carries only `{eventId}` — the sealed command payload
  * is a mirrored, `additionalProperties: false` schema, so the phone cannot tell the desktop WHICH
  * alert it is acknowledging without a protocol change on both sides. But the desktop minted that
- * eventId itself (runtime.ts's raiseAlert wrapper) and knew the workspace and panel at the time, so
+ * eventId itself (the raiseAlert wrapper in runtime-attention-actions.ts) and knew the workspace and panel at the time, so
  * it can simply remember. That keeps the fix on this side of the wire: no schema change, no
  * drift-check entry, and older phones benefit without an app update.
  *

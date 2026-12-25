@@ -3,7 +3,7 @@
  *
  * Every call site that currently forwards an alert to Telegram (the
  * raiseAlert() wrapper, PR review activity forwarding, pipeline check
- * forwarding — all in runtime.ts) builds exactly ONE ExternalNotificationEvent
+ * forwarding — all in the runtime-*.ts modules) builds exactly ONE ExternalNotificationEvent
  * from the same local data it already uses for the Telegram payload, via this
  * single function. That is what keeps Telegram and Mobile from growing
  * parallel, time-diverging classification logic: there is one mapping table,

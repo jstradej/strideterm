@@ -652,7 +652,7 @@ export function createSessionSignal(sessionId: string): {
     // not running. Deliberately NOT derived from lastOutputAt/lastPromptAt &c —
     // those keep advancing while the agent works, so an elapsed computed from
     // them would read seconds for a six-hour run. Only the two controlled
-    // paths in runtime.ts (setSessionActivity / scheduleActivityFade) write it.
+    // paths in runtime-terminal-events.ts (setSessionActivity / scheduleActivityFade) write it.
     activityStartedAt: 0,
     lastExitCode: null,
     lastCommandFinishedAt: 0,

@@ -480,15 +480,15 @@ describe("syncAttentionContext — per-viewer visibility union (mobile flip-flop
 
 // ---------------------------------------------------------------------------
 // Regression tests: review-code-quality-2026-07.md — fire-and-forget /
-// silently-swallowed catches in runtime.ts now log instead of vanishing.
+// silently-swallowed catches in the runtime now log instead of vanishing.
 //
 // Several of these spy on the real winston logger rather than mocking
 // "./logger.js" wholesale (which would affect every test above). getLogger()
 // returns a proxy that dispatches to the CURRENT singleton at call time
 // (see logger.ts), so calling reconfigureLogger() here hands back a fresh
 // winston.Logger instance that every existing `log = getLogger(...)` proxy
-// (including runtime.ts's own module-level `log`) will use for its next
-// call — spying on that instance's methods captures runtime.ts's log calls
+// (including the runtime modules' own module-level `log`) will use for its next
+// call — spying on that instance's methods captures the runtime's log calls
 // without touching how any other test in this file logs.
 // ---------------------------------------------------------------------------
 

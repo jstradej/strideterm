@@ -416,7 +416,7 @@ export function createRemoteSocketHub(ctx: RemoteSocketHubCtx) {
    * they heal via resubscribe + replay after a 1013.
    *
    * `terminal:exit` is filtered exactly like data: the runtime folds the exit
-   * notice into replay for an unexpected exit (see runtime.ts), so a hidden pane
+   * notice into replay for an unexpected exit (see runtime-terminal-events.ts), so a hidden pane
    * still sees "[process exited]" when it later subscribes and replays. A
    * separate broadcast would only duplicate that, and would leak exit metadata
    * (plus grow a renderer buffer) on sockets that don't render the session.

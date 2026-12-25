@@ -7,7 +7,7 @@
  * without ever seeing the permanent `remoteAccess.token`. This module is
  * that "somewhere" — deliberately its own file (not living inside
  * remote-server.ts or mobile-command-dispatch.ts) so a single shared
- * instance can be constructed once in runtime.ts and handed to BOTH the
+ * instance can be constructed once in runtime-mobile-identity.ts and handed to BOTH the
  * command dispatcher (issues tickets) and remote-server.ts (consumes them)
  * without mobile-command-dispatch.ts ever importing remote-server.ts (which
  * would cycle back through runtime.ts, which constructs the dispatcher).

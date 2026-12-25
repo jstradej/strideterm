@@ -438,7 +438,7 @@ describe("error handling", () => {
   // review-code-quality-2026-07.md finding §3: onNotification is invoked
   // synchronously above (see the "throws" test right before this one) — that
   // try/catch can only ever see a SYNCHRONOUS throw. The real onNotification
-  // (runtime.ts's handleAgentHookNotification, wrapping the async
+  // (runtime-agent-hooks.ts's handleAgentHookNotification, wrapping the async
   // dispatchAgentHookEvent) is async under the hood, so before the fix a
   // rejection from it would have been an unhandled rejection this
   // synchronous catch could never observe. The fix never hands notify-server
@@ -449,7 +449,7 @@ describe("error handling", () => {
   test("does not crash or leak an unhandled rejection when a wrapped async onNotification's promise rejects", async () => {
     const caughtErrors: string[] = [];
     const onNotification = vi.fn((n) => {
-      // Mirrors runtime.ts's `void dispatchAgentHookEvent(event).catch(...)`
+      // Mirrors runtime-agent-hooks.ts's `void dispatchAgentHookEvent(event).catch(...)`
       // wrapper shape: onNotification itself stays synchronous/void, the
       // async rejection is caught by the wrapper, not left dangling.
       void Promise.reject(new Error(`boom: ${n.sessionId}`)).catch((err: Error) => {

@@ -298,7 +298,7 @@ describe("the master token in payload.remoteAccess.urls, per transport", () => {
         workspaces: [{ id: "ws1", name: "WS1", profileId: "default", panels: [{ id: "a" }] }],
         windowSlots: [{ id: "win-1", profileId: "default", activeWorkspaceId: "ws1" }],
       },
-      // What runtime.ts's getPayload spreads out of `remoteInfo` once the LAN listener is up. Note
+      // What runtime-payload.ts's getPayload spreads out of `remoteInfo` once the LAN listener is up. Note
       // this is the payload-level remoteAccess, NOT appState.settings.remoteAccess — the token strip
       // (invariant A1) only ever touched the latter.
       remoteAccess: {

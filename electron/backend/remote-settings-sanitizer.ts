@@ -28,7 +28,7 @@ export const REMOTE_BLOCKED_REMOTE_ACCESS_FIELDS: ReadonlyArray<string> = [
   // when they notice cloudflared running on next launch. Per invariant M1/S1,
   // any remoteAccess.* field that triggers process spawn is blocklisted; this
   // field is the trigger. Legitimate writers (createCloudflareTunnel /
-  // stopCloudflareTunnel in runtime.ts) flip it as a server-side side-effect,
+  // stopCloudflareTunnel in runtime-remote-access.ts) flip it as a server-side side-effect,
   // never via /api/settings/update, so the blocklist costs no UX.
   "autoTunnel",
   "paused",
@@ -340,7 +340,7 @@ function stripStateSecrets(state: Record<string, unknown>, opts: StripSecretsOpt
  *
  * Deliberately a SEPARATE pass from `stripStateToken` rather than a branch
  * inside it: the token lives at `appState.settings.remoteAccess.token` and the
- * URLs at the payload-level `remoteAccess.urls` (runtime.ts's `setRemoteInfo`
+ * URLs at the payload-level `remoteAccess.urls` (the runtime's `setRemoteInfo`
  * spread, not the settings subtree). `stripStateToken` returns early when a
  * payload carries no `settings.remoteAccess`, which would otherwise skip the
  * URLs on exactly the payload shape that still has them.

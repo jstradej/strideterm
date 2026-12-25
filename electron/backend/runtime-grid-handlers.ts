@@ -21,7 +21,7 @@ interface GridHandlerCtx<Payload> {
    *
    * A runtime can have more than one remote server (the LAN/tunnel listener and the managed relay's
    * internal origin), each with its own registry, so the caller's id is what decides which one
-   * answers — see `registryOwning` in runtime.ts.
+   * answers — see `registryOwning` in runtime-remote-access.ts.
    */
   getRemoteClientRegistry: (remoteSessionId: string) => RemoteClientRegistry | null;
 }
