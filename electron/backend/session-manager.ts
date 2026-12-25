@@ -6,7 +6,6 @@ import crypto from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { TerminalSize } from "../shared/ipc-bridge.js";
 import pty from "node-pty";
 import type { IPty } from "node-pty";
@@ -32,79 +31,18 @@ import { INTERNAL_MCP_ENV_PREFIX } from "../shared/internal-mcp.js";
 import { REVIEW_GIT_ENV_PREFIX } from "../shared/review-git-env.js";
 import { detectWslDistros } from "./ssh/ssh-wsl.js";
 import { resolveLoginShell } from "./fix-path.js";
+import {
+  getShellIntegrationDir,
+  type SessionStatus,
+  type PtySession,
+  type SshSession,
+  type RuntimeSession,
+  type HostRecord,
+  shellBasename,
+  withoutSessionIdentity,
+} from "./session-manager-support.js";
 
 const log = getLogger("session-mgr");
-
-/**
- * Resolves the directory containing shell-integration rc scripts. These
- * scripts are sourced by the user's shell (bash/zsh/pwsh) inside the PTY,
- * so the path **must** point to a real on-disk file — paths inside
- * `app.asar/` cannot be sourced (the shell can't read into asar archives
- * and bails with "not a directory").
- *
- * Resolution order:
- *  1. `STRIDETERM_RESOURCES_DIR` env var (set by main.ts; in packaged apps
- *     this is `process.resourcesPath`, where extraResources land).
- *  2. Walk up from this module to the nearest dir that has both
- *     `package.json` and `config/shell-integration/`. Works for TS source,
- *     compiled `dist-electron/`, and tests run from anywhere in the tree.
- *  3. Last-resort static fallback.
- */
-function getShellIntegrationDir(): string {
-  if (process.env.STRIDETERM_RESOURCES_DIR) {
-    return path.join(process.env.STRIDETERM_RESOURCES_DIR, "config", "shell-integration");
-  }
-  let dir = path.dirname(fileURLToPath(import.meta.url));
-  while (dir !== path.dirname(dir)) {
-    const candidate = path.join(dir, "config", "shell-integration");
-    if (existsSync(candidate)) return candidate;
-    dir = path.dirname(dir);
-  }
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../config/shell-integration");
-}
-
-// ------ Internal types -------
-
-type SessionStatus = "running" | "exited" | "idle";
-
-interface SessionBase {
-  cell?: TerminalSize["cell"];
-  id: string;
-  workspaceId: string;
-  panelId: string;
-  title: string;
-  command: string;
-  cols: number;
-  rows: number;
-  status: SessionStatus;
-}
-
-interface PtySession extends SessionBase {
-  kind?: string;
-  processHandle: IPty | null;
-  cleanupFn?: () => Promise<void>;
-  wslDistro?: string | null;
-  sshHostId?: string;
-  intentionalExit?: boolean;
-  /** Launched inside the sandbox. Fixed at spawn: turning isolation on later does not change a running process. */
-  sandboxed?: boolean;
-  /** The tab's command is typed into a shell, which takes the terminal back when the program ends. */
-  commandTypedIntoShell?: boolean;
-  /** Revokes this process's sandbox once, including when its exit arrives after a restart. */
-  releaseSandbox?: () => void;
-}
-
-interface SshSession extends SessionBase {
-  kind: "ssh";
-  processHandle: null;
-  sshHostId: string | null;
-  sshInline: boolean;
-  // Teardown intent belongs to this session object so it cannot leak into a
-  // later reconnect under the same id.
-  intentionalExit?: boolean;
-}
-
-type RuntimeSession = PtySession | SshSession;
 
 interface SessionEnvContext {
   state: AppState;
@@ -164,41 +102,6 @@ function prepareBracketedPaste(text: string): string {
 }
 
 export type SshTestPtySpawn = typeof pty.spawn;
-
-// Loosely-typed host record from ssh-manager (not exported from that module)
-interface HostRecord {
-  id: string;
-  host: string;
-  name?: string;
-  port?: number;
-  username?: string;
-  jump?: string[];
-  auth?: {
-    methods?: string[];
-    keyRef?: string;
-    agent?: string | null;
-    [key: string]: unknown;
-  };
-  advanced?: {
-    command?: string;
-    launchVia?: string;
-    portOverride?: boolean;
-    keepaliveIntervalMs?: number | null;
-    keepaliveCountMax?: number | null;
-    compression?: boolean | null;
-    agentForward?: boolean;
-    sshPath?: string;
-    env?: Record<string, string> | null;
-    wsl?: {
-      distro?: string | null;
-      user?: string | null;
-      exec?: string;
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    [key: string]: any;
-  };
-  hostKeyPolicy?: string;
-}
 
 export interface SessionStartOptions {
   /** One connect with the account password instead of keys; the saved host is not changed. */
@@ -311,13 +214,6 @@ export function viaLoginShell(
   return { file: loginShell, args: ["-ilc", 'exec "$0" "$@"', launcher.file, ...launcher.args] };
 }
 
-function shellBasename(filePath: string): string {
-  return path
-    .basename(filePath || "")
-    .toLowerCase()
-    .replace(/\.exe$/, "");
-}
-
 /** Whether a shell is the program that has this terminal now. Undefined on Windows, where the PTY does not say. */
 export function shellInForeground(
   pty: Pick<IPty, "process"> | null | undefined,
@@ -326,18 +222,6 @@ export function shellInForeground(
   if (platform === "win32" || !pty?.process) return undefined;
   // A login shell names itself with a leading dash.
   return SHELL_PROGRAMS.has(shellBasename(pty.process).replace(/^-/u, ""));
-}
-
-function isHookSessionIdentityKey(key: string): boolean {
-  const candidate = process.platform === "win32" ? key.toUpperCase() : key;
-  return candidate === "STRIDETERM_NOTIFY_URL" || candidate.startsWith("STRIDETERM_SESSION_");
-}
-
-function withoutSessionIdentity(env: Record<string, string | undefined> | null | undefined): Record<string, string> {
-  if (!env) return {};
-  return Object.fromEntries(
-    Object.entries(env).filter(([key, value]) => !isHookSessionIdentityKey(key) && value !== undefined),
-  ) as Record<string, string>;
 }
 
 /**
