@@ -18,6 +18,7 @@ import type { createRuntimeAttentionManager } from "./runtime-attention.js";
 import type { createOperationRegistry } from "./operation-registry.js";
 import type { AutomationJournal } from "./automations/automation-journal.js";
 import { getLogger } from "./logger.js";
+import type { createRuntimePrCleanup } from "./runtime-pr-cleanup.js";
 
 const log = getLogger("runtime");
 
@@ -47,7 +48,7 @@ export interface RuntimeWorkspaceRemovalCtx {
   getState: () => AppState;
   store: Untyped;
   broadcastState: () => void;
-  assertCleanupPath: Untyped;
+  assertCleanupPath: ReturnType<typeof createRuntimePrCleanup>["assertCleanupPath"];
   assertWorkspaceInViewerProfile: (workspaceId: string, windowId: string | undefined) => void;
   findActiveCompanionSource: (state: Untyped, sourceWorkspaceId: string, sourcePanelId?: string) => Untyped;
   findAttachedCompanionsFor: (state: Untyped, sourceWorkspaceId: string, sourcePanelId?: string) => Untyped[];
