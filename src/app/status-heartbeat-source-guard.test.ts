@@ -66,13 +66,17 @@ const GUARDED: Guarded[] = [
 const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Files in each split stylesheet family. */
-const STYLE_PARTS: Record<string, number> = { sidebar: 3, notifications: 2, review: 4 };
+const STYLE_PARTS = new Map([
+  ["sidebar", 3],
+  ["notifications", 2],
+  ["review", 4],
+]);
 
 function read(file: string): string {
   // A global stylesheet is read together with the `<name>-*.css` parts split out of it.
   const stem = /^styles\/(sidebar|notifications|review)\.css$/.exec(file)?.[1];
   return stem
-    ? readStyleFamily(resolve(SRC_DIR, "styles"), stem, STYLE_PARTS[stem]!)
+    ? readStyleFamily(resolve(SRC_DIR, "styles"), stem, STYLE_PARTS.get(stem)!)
     : readFileSync(resolve(SRC_DIR, file), "utf8");
 }
 
