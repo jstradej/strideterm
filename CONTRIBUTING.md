@@ -15,10 +15,12 @@ npm run dev
 
 ## Code quality
 
-Pre-commit hooks (husky + lint-staged) run automatically on every commit:
+A pre-commit hook (husky) checks the staged files on every commit:
 
 - **ESLint** — catches bugs and enforces code style
-- **Prettier** — formats code consistently
+- **Prettier** — checks formatting
+
+The hook never changes files. If it stops a commit, run `npx eslint --fix` and `npx prettier --write` on the reported files, stage them and commit again.
 
 Manual checks:
 

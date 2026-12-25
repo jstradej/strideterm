@@ -1,4 +1,13 @@
-npx lint-staged
+# Only check, never write. Several agents can work in this tree at once: lint-staged ran `git reset --hard`
+# when a check failed and staged files that changed while it was running. Fix findings
+# with `npx eslint --fix` and `npx prettier --write` on your own files.
+# A partially staged file is checked as it is on disk, CI checks the commit itself.
+staged() {
+  git diff --cached --name-only --diff-filter=ACMR -z -- "$@"
+}
+staged '*.js' '*.ts' '*.vue' '*.mts' | xargs -0 -r npx eslint --no-warn-ignored || exit 1
+staged '*.js' '*.ts' '*.vue' '*.mts' '*.json' '*.md' '*.yml' '*.yaml' '*.css' |
+  xargs -0 -r npx prettier --check || exit 1
 
 # If package-lock.json is staged, run security checks before allowing commit
 if git diff --cached --name-only | grep -q "package-lock.json"; then
