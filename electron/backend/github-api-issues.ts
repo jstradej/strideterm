@@ -55,7 +55,7 @@ export interface GitHubApiIssuesCtx {
       pageBudget?: { startPage?: number; pages: number; onExhausted: () => void };
       stopAfterPage?: (_items: unknown[]) => boolean;
     },
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- provider JSON is open-ended
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- provider JSON is open-ended
   ): Promise<any[]>;
   buildApiBase(connection: Connection): string;
   buildGraphqlUrl(connection: Connection): string;

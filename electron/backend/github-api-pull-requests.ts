@@ -35,7 +35,7 @@ export interface GitHubApiPullRequestsCtx {
       pageBudget?: { startPage?: number; pages: number; onExhausted: () => void };
       stopAfterPage?: (_items: unknown[]) => boolean;
     },
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- provider JSON is open-ended
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- provider JSON is open-ended
   ): Promise<any[]>;
   buildApiBase(connection: Connection): string;
   buildSearchIssuesUrl(connection: Connection, query: string, perPage?: number): string;
