@@ -1,3 +1,5 @@
+import type { CommanderSshTarget as RemoteSource } from "./commander-source.js";
+
 export interface CommanderEntry {
   name: string;
   kind: "file" | "directory";
@@ -245,4 +247,22 @@ export interface CompareViewState {
     language: string;
     ok: boolean;
   };
+}
+
+export interface PanelState {
+  remote?: RemoteSource;
+  path: string;
+  filter: string;
+  anchor: string | null;
+  truncated: boolean;
+  entries: CommanderEntry[];
+  cursor: number;
+  marked: Set<string>;
+  sortBy: CommanderSortKey;
+  sortAsc: boolean;
+  loading: boolean;
+  error: string;
+  loadToken: number;
+  history: string[];
+  historyIndex: number;
 }
