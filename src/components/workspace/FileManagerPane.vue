@@ -270,275 +270,38 @@
     </div>
 
     <!-- File context menu -->
-    <Teleport to="body">
-      <div
-        v-if="fileContextMenu && commanderRef?.remoteActive"
-        ref="fileMenuRef"
-        class="context-menu"
-        :style="{ position: 'fixed', left: fileContextMenu.x + 'px', top: fileContextMenu.y + 'px', zIndex: 9999 }"
-        @click.stop
-      >
-        <button
-          v-for="action in remoteActions"
-          :key="action.label"
-          type="button"
-          class="context-menu__item"
-          :title="action.label + ' on the SFTP server'"
-          :disabled="action.disabled"
-          @click="
-            dismissMenu();
-            action.run();
-          "
-        >
-          <span class="context-menu__icon" aria-hidden="true"><component :is="action.icon" :size="15" /></span>
-          <span>{{ action.label }}</span>
-        </button>
-      </div>
-      <div
-        v-else-if="fileContextMenu"
-        ref="fileMenuRef"
-        class="context-menu"
-        :style="{ position: 'fixed', left: fileContextMenu.x + 'px', top: fileContextMenu.y + 'px', zIndex: 9999 }"
-        @click.stop
-      >
-        <button
-          v-if="fileContextMenu.entry.kind === 'file'"
-          type="button"
-          class="context-menu__item"
-          title="Open the file in the editor"
-          @click="onCtxOpen"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><ExternalLink :size="15" /></span><span>Open</span>
-        </button>
-        <button
-          v-if="fileContextMenu.entry.kind === 'file' && isTextLikeEntry(fileContextMenu.entry)"
-          type="button"
-          class="context-menu__item"
-          title="Open the file in the editor, ready for typing"
-          @click="onCtxEdit"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Pencil :size="15" /></span><span>Edit</span>
-        </button>
-        <button
-          v-if="fileContextMenu.entry.kind === 'file'"
-          type="button"
-          class="context-menu__item"
-          title="Compare the saved file against HEAD, a branch or a commit"
-          @click="onCtxDiff"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><FileDiffIcon :size="15" /></span
-          ><span>Diff vs HEAD / branch / commit…</span>
-        </button>
-        <button
-          v-if="fileContextMenu.entry.kind === 'directory'"
-          type="button"
-          class="context-menu__item"
-          :title="
-            store.layoutMode === 'commander'
-              ? 'Open a terminal in this folder, in the other panel'
-              : 'Open a new terminal tab in this folder'
-          "
-          @click="onCtxOpenTerminal"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Terminal :size="15" /></span
-          ><span>Open in Terminal</span>
-        </button>
-        <button
-          v-if="
-            fileContextMenu.entry.kind === 'directory' &&
-            store.layoutMode === 'commander' &&
-            !commanderRef?.remoteActive
-          "
-          type="button"
-          class="context-menu__item"
-          title="Start the last used agent in this folder"
-          @click="onCtxOpenAgent"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Bot :size="15" /></span><span>Open Agent Here</span>
-        </button>
-        <details
-          v-if="
-            fileContextMenu.entry.kind === 'directory' &&
-            store.layoutMode !== 'commander' &&
-            folderAgentTemplates.length &&
-            !appStore.isRemoteTransport
-          "
-          @toggle="repositionAgentMenu"
-        >
-          <summary class="context-menu__item">
-            <span class="context-menu__icon" aria-hidden="true"><Bot :size="15" /></span>Open Agent Here…
-          </summary>
-          <button
-            v-for="agent in folderAgentTemplates"
-            :key="agent.command"
-            type="button"
-            class="context-menu__item"
-            :title="`Open ${agent.title} in this folder`"
-            @click="onCtxOpenAgentTemplate(agent)"
-          >
-            <span class="context-menu__icon" aria-hidden="true"><Bot :size="15" /></span>
-            <span>{{ agent.title || agent.command }}</span>
-          </button>
-        </details>
-        <button
-          v-if="!appStore.isRemoteTransport"
-          type="button"
-          class="context-menu__item"
-          :title="revealLabel"
-          @click="onCtxReveal"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><FolderOpen :size="15" /></span
-          ><span>{{ revealLabel }}</span>
-        </button>
-        <button
-          v-if="!appStore.isMobileSession?.()"
-          type="button"
-          class="context-menu__item"
-          :disabled="!!store.uploadStatus"
-          title="Choose files from this computer to add to the selected folder. Existing names are skipped."
-          @click="onCtxUpload"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Upload :size="15" /></span
-          ><span>Upload files here…</span>
-        </button>
-        <button
-          v-if="canCopyToThisComputer && fileContextMenu.entry.kind === 'file'"
-          type="button"
-          class="context-menu__item"
-          data-role="copy-to-this-computer"
-          title="Download the file from the other computer and save it on this one"
-          @click="onCtxCopyToThisComputer"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Download :size="15" /></span
-          ><span>Copy to this computer</span>
-        </button>
-        <div class="context-menu__divider"></div>
-        <button
-          type="button"
-          class="context-menu__item"
-          title="Copy the full path to the clipboard"
-          @click="onCtxCopyPath"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><ClipboardCopy :size="15" /></span
-          ><span>Copy Absolute Path</span>
-        </button>
-        <button
-          v-if="!fileContextMenu.background || fileContextMenu.entry.relativePath"
-          type="button"
-          class="context-menu__item"
-          title="Copy the path relative to the workspace folder"
-          @click="onCtxCopyRelativePath"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Link :size="15" /></span><span>Copy Relative Path</span>
-        </button>
-        <button
-          v-if="!fileContextMenu.background"
-          type="button"
-          class="context-menu__item"
-          title="Copy the file or folder name"
-          @click="onCtxCopyName(fileContextMenu.entry.name)"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Copy :size="15" /></span><span>Copy Name</span>
-        </button>
-        <div class="context-menu__divider"></div>
-        <button
-          v-if="!fileContextMenu.background"
-          type="button"
-          class="context-menu__item"
-          title="Paste a copy elsewhere and keep the original."
-          @click="onCtxCopy"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Copy :size="15" /></span><span>Copy</span>
-        </button>
-        <button
-          v-if="!fileContextMenu.background"
-          type="button"
-          class="context-menu__item"
-          title="Move this item when you choose Paste here."
-          @click="onCtxCut"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Scissors :size="15" /></span><span>Cut</span>
-        </button>
-        <button
-          v-if="commanderRef?.copied"
-          type="button"
-          class="context-menu__item"
-          title="Copy the Commander selection into this folder"
-          @click="onCtxPaste"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><ClipboardPaste :size="15" /></span
-          ><span>Paste here</span>
-        </button>
-        <button
-          v-else-if="store.clipboard"
-          type="button"
-          class="context-menu__item"
-          :title="`${store.clipboard.op === 'cut' ? 'Move' : 'Copy'} ${store.clipboard.entry.name} into this folder`"
-          @click="onCtxPaste"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><ClipboardPaste :size="15" /></span
-          ><span>Paste here</span>
-        </button>
-        <button
-          v-if="!fileContextMenu.background"
-          type="button"
-          class="context-menu__item"
-          title="Rename this item (F2)"
-          @click="onCtxRename"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><TextCursorInput :size="15" /></span><span>Rename</span
-          ><kbd class="fm-menu__shortcut">F2</kbd>
-        </button>
-        <div
-          v-if="!fileContextMenu.background || store.clipboard || commanderRef?.copied"
-          class="context-menu__divider"
-        ></div>
-        <button type="button" class="context-menu__item" title="Create a new file in this folder" @click="onCtxNewFile">
-          <span class="context-menu__icon" aria-hidden="true"><FilePlus :size="15" /></span><span>New File…</span>
-        </button>
-        <button
-          type="button"
-          class="context-menu__item"
-          title="Create a new folder in this folder"
-          @click="onCtxNewFolder"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><FolderPlus :size="15" /></span><span>New Folder…</span>
-        </button>
-        <button
-          v-if="fileContextMenu.background"
-          type="button"
-          class="context-menu__item"
-          title="Reload the folder listing"
-          @click="onCtxRefresh"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><RefreshCw :size="15" /></span><span>Refresh</span>
-        </button>
-        <button
-          v-if="fileContextMenu.background && commanderRef?.allowParent"
-          type="button"
-          class="context-menu__item"
-          :disabled="!!store.uploadStatus || store.transfer?.running"
-          title="Revoke outside folder access in all windows for this workspace and return to the workspace"
-          @click="onCtxForgetAccess"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><ShieldOff :size="15" /></span
-          ><span>Forget folder access</span>
-        </button>
-        <div v-if="!fileContextMenu.background" class="context-menu__divider"></div>
-        <button
-          v-if="!fileContextMenu.background"
-          type="button"
-          class="context-menu__item context-menu__item--danger"
-          :disabled="store.layoutMode === 'commander' && !commanderRef?.deleteTarget"
-          :title="commanderRef?.deleteProblem || 'Delete it after a confirmation'"
-          @click="onCtxDelete"
-        >
-          <span class="context-menu__icon" aria-hidden="true"><Trash2 :size="15" /></span
-          ><span>Delete{{ commanderRef?.deleteTarget ? " " + commanderRef.deleteTarget.name : "" }}</span
-          ><kbd class="fm-menu__shortcut">{{ store.layoutMode === "commander" ? "F8" : "Del" }}</kbd>
-        </button>
-      </div>
-    </Teleport>
+    <FileContextMenu
+      ref="fileContextMenuView"
+      :file-context-menu="fileContextMenu"
+      :commander-ref="commanderRef"
+      :remote-actions="remoteActions"
+      :folder-agent-templates="folderAgentTemplates"
+      :can-copy-to-this-computer="canCopyToThisComputer"
+      :is-text-like-entry="isTextLikeEntry"
+      @open="onCtxOpen"
+      @edit="onCtxEdit"
+      @diff="onCtxDiff"
+      @open-terminal="onCtxOpenTerminal"
+      @open-agent="onCtxOpenAgent"
+      @reveal="onCtxReveal"
+      @upload="onCtxUpload"
+      @copy-to-this-computer="onCtxCopyToThisComputer"
+      @copy-path="onCtxCopyPath"
+      @copy-relative-path="onCtxCopyRelativePath"
+      @copy="onCtxCopy"
+      @cut="onCtxCut"
+      @paste="onCtxPaste"
+      @rename="onCtxRename"
+      @new-file="onCtxNewFile"
+      @new-folder="onCtxNewFolder"
+      @refresh="onCtxRefresh"
+      @forget-access="onCtxForgetAccess"
+      @delete="onCtxDelete"
+      @open-agent-template="onCtxOpenAgentTemplate"
+      @copy-name="onCtxCopyName"
+      @reposition-agent-menu="repositionAgentMenu"
+      @dismiss="dismissMenu"
+    />
 
     <!-- Toast for ephemeral feedback (copy path success, etc.) -->
     <Teleport to="body">
@@ -656,42 +419,15 @@
 </template>
 
 <script setup lang="ts">
-import {
-  ClipboardCopy,
-  ClipboardPaste,
-  Copy,
-  Download,
-  ExternalLink,
-  FileDiff as FileDiffIcon,
-  FilePlus,
-  Bot,
-  FolderOpen,
-  FolderPlus,
-  Link,
-  Pencil,
-  Pin,
-  Undo2,
-  CopyMinus,
-  ListX,
-  CheckCheck,
-  RefreshCw,
-  ShieldOff,
-  Scissors,
-  Terminal,
-  TextCursorInput,
-  Trash2,
-  Upload,
-} from "@lucide/vue";
-import { revealLabel, commanderActionKey } from "./file-manager/file-shortcuts.js";
+import { Pin, Undo2, CopyMinus, ListX, CheckCheck } from "@lucide/vue";
+import { commanderActionKey } from "./file-manager/file-shortcuts.js";
 import { ref, watch, onMounted, onBeforeUnmount, nextTick, provide, computed, inject } from "vue";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
 import { useAppStore } from "../../stores/app.js";
-import { agentTemplatesForPlatform, type TabTemplate } from "../../app/tab-templates.js";
+import { agentTemplatesForPlatform } from "../../app/tab-templates.js";
 import { useFileManagerStore } from "../../stores/file-manager.js";
 import { rlog } from "../../lib/renderer-log.js";
-import { canSaveHostFiles, readHostFile, saveBlobAsDownload } from "../../lib/attachment-download.js";
-import { useNotificationStore } from "../../stores/notifications.js";
 import PaneShell from "../layout/PaneShell.vue";
 import { getDroppedFiles } from "./file-manager/file-drop.js";
 import FileToolbar from "./file-manager/FileToolbar.vue";
@@ -699,6 +435,8 @@ import FileBreadcrumb from "./file-manager/FileBreadcrumb.vue";
 import FileTree from "./file-manager/FileTree.vue";
 import FileList from "./file-manager/FileList.vue";
 import FileContentSearch from "./file-manager/FileContentSearch.vue";
+import FileContextMenu from "./file-manager/FileContextMenu.vue";
+import { useFileContextActions } from "./file-manager/useFileContextActions.js";
 import FileCommander from "./file-manager/FileCommander.vue";
 import type { CommanderEntry } from "./file-manager/commander-helpers.js";
 import FilePreview from "./file-manager/FilePreview.vue";
@@ -825,7 +563,8 @@ watch(
 // Context menu
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const fileContextMenu = ref<{ x: number; y: number; background?: boolean; entry: Record<string, any> } | null>(null);
-const fileMenuRef = ref<HTMLElement | null>(null);
+const fileContextMenuView = ref<InstanceType<typeof FileContextMenu> | null>(null);
+const fileMenuRef = computed(() => fileContextMenuView.value?.fileMenuRef ?? null);
 
 // Drag-drop state shared via provide
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -914,6 +653,60 @@ const headerActions = computed(() => [
   },
 ]);
 
+const {
+  onCtxForgetAccess,
+  remoteActions,
+  onCtxRefresh,
+  repositionAgentMenu,
+  dismissMenu,
+  onCtxOpen,
+  onCtxEdit,
+  onCtxDiff,
+  onCtxCopyPath,
+  onCtxCopyRelativePath,
+  onCtxCopyName,
+  onCtxOpenTerminal,
+  onCtxOpenAgent,
+  onCtxOpenAgentTemplate,
+  onCtxCopy,
+  onCtxCut,
+  onCtxPaste,
+  onCtxRename,
+  onCtxDelete,
+  canCopyToThisComputer,
+  onCtxCopyToThisComputer,
+  onCtxReveal,
+  onCtxNewFile,
+  onCtxNewFolder,
+  onHeaderAction,
+  setLayout,
+  onEditorTreeFileSelect,
+  onMobileBrowserDirectory,
+  onMobileBrowserNavigate,
+  onMobileBrowserSelect,
+  onMobileBrowserOpenEdit,
+  toggleHidden,
+  onCreateFile,
+  onCreateDir,
+  onCtxUpload,
+} = useFileContextActions({
+  appStore,
+  store,
+  ownerWorkspaceId,
+  commanderRef,
+  fileContextMenu,
+  createDialog,
+  createInput,
+  renameDialog,
+  renameInput,
+  deleteDialog,
+  isNarrow,
+  mobilePane,
+  showToast,
+  onOpenEdit,
+  openUploadPicker,
+});
+
 provide("fm-folder-menu", (event: MouseEvent, path: string) => {
   if (!store.rootPath) return;
   fileContextMenu.value = {
@@ -924,50 +717,8 @@ provide("fm-folder-menu", (event: MouseEvent, path: string) => {
   };
 });
 
-async function onCtxForgetAccess() {
-  dismissMenu();
-  if (await commanderRef.value?.forgetFolderAccess()) showToast("Folder access forgotten for this workspace");
-}
-
-const remoteActions = computed(() => {
-  const commander = commanderRef.value;
-  const menu = fileContextMenu.value;
-  if (!menu || !commander?.remoteActive) return [];
-  return [
-    ...(!menu.background && menu.entry.kind === "file"
-      ? [
-          { label: "Quick View (F3)", icon: ExternalLink, run: commander.toggleQuickView },
-          { label: "Edit (F4)", icon: Pencil, run: commander.toggleEditor },
-        ]
-      : []),
-    ...(!menu.background
-      ? [
-          {
-            label: "Copy to other panel (F5)",
-            icon: Download,
-            run: commander.copyToOther,
-            disabled: !commander.transferable,
-          },
-          { label: "Rename (F2)", icon: TextCursorInput, run: commander.renameCursor },
-          { label: "Delete (F8)", icon: Trash2, run: commander.deleteCursor, disabled: !commander.deleteTarget },
-        ]
-      : []),
-    { label: "Upload files here…", icon: Upload, run: commander.remoteUpload },
-    { label: "Copy Remote Path", icon: ClipboardCopy, run: () => copyText("/" + menu.entry.relativePath) },
-    ...(!menu.background ? [{ label: "Copy Name", icon: Copy, run: () => onCtxCopyName(menu.entry.name) }] : []),
-    { label: "New File…", icon: FilePlus, run: commander.remoteCreateFile },
-    { label: "New Folder…", icon: FolderPlus, run: commander.createFolder },
-    { label: "Refresh", icon: RefreshCw, run: commander.refreshRemote },
-  ];
-});
-
 function refreshFiles() {
   commanderRef.value?.refreshRemote();
-  void store.refresh();
-}
-
-function onCtxRefresh() {
-  dismissMenu();
   void store.refresh();
 }
 
@@ -998,10 +749,6 @@ provide("fm-create-file", onCreateFile);
 provide("fm-create-dir", onCreateDir);
 provide("fm-toast", showToast);
 
-function repositionAgentMenu() {
-  if (fileContextMenu.value) fileContextMenu.value = { ...fileContextMenu.value };
-}
-
 // Viewport-clamp the context menu
 watch(
   fileContextMenu,
@@ -1025,284 +772,7 @@ watch(
   { flush: "post" },
 );
 
-// Context menu actions
-function dismissMenu() {
-  fileContextMenu.value = null;
-}
-
 useContextMenu({ isOpen: () => !!fileContextMenu.value, menuRef: fileMenuRef, onClose: dismissMenu });
-
-function onCtxOpen() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (!entry) return;
-  if (entry.kind === "directory") store.navigate(entry.relativePath as string);
-  else if (store.layoutMode === "commander") void commanderRef.value?.openInEditor(entry as CommanderEntry);
-  else {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    store.selectEntry(entry as any);
-  }
-}
-
-function onCtxEdit() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (entry?.kind === "file" && store.layoutMode === "commander")
-    void commanderRef.value?.openInEditor(entry as CommanderEntry);
-  else if (entry?.kind === "file")
-    store
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .selectEntry(entry as any)
-      .then((selected) => (selected ? store.startEdit() : undefined))
-      .catch((err: unknown) => {
-        rlog("warn", "file-manager: selectEntry before edit failed", { err: (err as Error)?.message || String(err) });
-      });
-}
-
-function onCtxDiff() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (entry?.kind !== "file") return;
-  // The diff view lives in the editor layout, so a diff started from the commander switches to it.
-  if (store.layoutMode === "commander") applyLayout("editor");
-  store.openDiff(entry as Parameters<typeof store.openDiff>[0]);
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function absolutePathFor(entry: Record<string, any> | null | undefined) {
-  const root = store.rootPath.replace(/\\/g, "/");
-  return entry?.relativePath ? `${root.replace(/\/$/, "")}/${entry.relativePath as string}` : root;
-}
-
-function onCtxCopyPath() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (!entry) return;
-  const path = absolutePathFor(entry);
-  copyText(path).then((ok) => showToast(ok ? `Copied: ${path}` : "Could not copy path"));
-}
-
-function onCtxCopyRelativePath() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (!entry) return;
-  const rel = entry.relativePath as string;
-  copyText(rel).then((ok) => showToast(ok ? `Copied: ${rel}` : "Could not copy path"));
-}
-
-async function onCtxCopyName(name: string) {
-  dismissMenu();
-  if (!name) return;
-  showToast((await copyText(name)) ? `Copied: ${name}` : "Could not copy name");
-}
-
-async function onCtxOpenTerminal() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (!entry || entry.kind !== "directory") return;
-  try {
-    if (store.layoutMode === "commander" && commanderRef.value) {
-      await commanderRef.value.openTerminalAt(absolutePathFor(entry));
-      return;
-    }
-    await appStore.quickAddTab(absolutePathFor(entry));
-  } catch (err) {
-    const message = (err as Error)?.message || String(err);
-    rlog("warn", "file-manager: opening a terminal failed", { err: message });
-    await store.notifyOpError("Could not open a terminal", message);
-  }
-}
-
-async function onCtxOpenAgent() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (!entry || entry.kind !== "directory") return;
-  try {
-    await commanderRef.value?.openAgentAt(absolutePathFor(entry));
-  } catch (err) {
-    const message = (err as Error)?.message || String(err);
-    rlog("warn", "file-manager: opening an agent failed", { err: message });
-    await store.notifyOpError("Could not open an agent", message);
-  }
-}
-
-async function onCtxOpenAgentTemplate(agent: TabTemplate) {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (!entry || entry.kind !== "directory") return;
-  try {
-    await appStore.quickAddTemplateTab(agent.command || "", agent.title || "Agent", absolutePathFor(entry), {
-      workspaceId: ownerWorkspaceId?.value || appStore.myActiveWorkspaceId,
-    });
-  } catch (err) {
-    const message = (err as Error)?.message || String(err);
-    rlog("warn", "file-manager: opening an agent failed", { err: message });
-    await store.notifyOpError("Could not open an agent", message);
-  }
-}
-
-function onCtxCopy() {
-  commanderRef.value?.clearCopied();
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (entry) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    store.copyToClipboard(entry as any);
-    showToast(`Copied "${entry.name as string}" to clipboard`);
-  }
-}
-
-function onCtxCut() {
-  commanderRef.value?.clearCopied();
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (entry) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    store.cutToClipboard(entry as any);
-    showToast(`Cut "${entry.name as string}"`);
-  }
-}
-
-function onCtxPaste() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  const targetDir = entry
-    ? entry.kind === "directory"
-      ? (entry.relativePath as string)
-      : parentPath(entry.relativePath as string)
-    : store.currentPath;
-  if (commanderRef.value?.copied) commanderRef.value.pasteCopied(targetDir);
-  else void store.pasteEntry(targetDir);
-}
-
-function onCtxRename() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (entry) {
-    renameDialog.value = { entry, newName: entry.name as string };
-    nextTick(() => renameInput.value?.focus());
-  }
-}
-
-function onCtxDelete() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (store.layoutMode === "commander") commanderRef.value?.deleteCursor();
-  else if (entry) deleteDialog.value = { entry };
-}
-
-const canCopyToThisComputer = canSaveHostFiles(appStore.getApi());
-
-async function onCtxCopyToThisComputer() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (entry?.kind !== "file") return;
-  const name = entry.name as string;
-  const notifications = useNotificationStore();
-  const progress = notifications.pushEphemeralToast({ title: "Copying to this computer", body: name, durationMs: 0 });
-  try {
-    const blob = await readHostFile(appStore.getApi(), {
-      rootPath: store.rootPath,
-      relativePath: entry.relativePath as string,
-    });
-    saveBlobAsDownload(blob, name);
-    notifications.pushEphemeralToast({ title: "Saved to this computer", body: name });
-  } catch (cause) {
-    notifications.showError("Copy to this computer failed", cause);
-  } finally {
-    notifications.dismissPersistentToast(progress);
-  }
-}
-
-function onCtxReveal() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  if (entry) store.openInExplorer(entry as any);
-}
-
-function onCtxNewFile() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  onCreateFile(
-    entry ? (entry.kind === "directory" ? entry.relativePath : parentPath(entry.relativePath)) : store.currentPath,
-  );
-}
-
-function onCtxNewFolder() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  onCreateDir(
-    entry ? (entry.kind === "directory" ? entry.relativePath : parentPath(entry.relativePath)) : store.currentPath,
-  );
-}
-
-function parentPath(path: string) {
-  return path.split("/").filter(Boolean).slice(0, -1).join("/");
-}
-
-function onHeaderAction(action: { action: string }) {
-  if (action.action === "refresh") store.refresh();
-}
-
-function applyLayout(mode: "editor" | "browser" | "commander") {
-  store.layoutMode = mode;
-  try {
-    localStorage.setItem("files.layoutMode", mode);
-  } catch {
-    // Layout remains available for this session when storage is disabled.
-  }
-}
-
-function setLayout(mode: "editor" | "browser" | "commander") {
-  if (store.layoutMode === mode) return;
-  applyLayout(mode);
-  if (mode === "editor" && store.activeTabPath) void store.activateTab(store.activeTabPath);
-  if (mode !== "editor") void store.navigate(store.currentPath);
-  if (mode === "commander") nextTick(() => commanderRef.value?.focus());
-}
-
-function onEditorTreeFileSelect() {
-  if (isNarrow.value) mobilePane.value = "editor";
-}
-
-function onMobileBrowserDirectory() {
-  if (isNarrow.value && store.layoutMode === "browser") mobilePane.value = "list";
-}
-
-async function onMobileBrowserNavigate(path: string) {
-  await store.navigate(path);
-  if (isNarrow.value && store.layoutMode === "browser") mobilePane.value = "list";
-}
-
-async function onMobileBrowserSelect(entry: Parameters<typeof store.selectEntry>[0]) {
-  await store.selectEntry(entry);
-  if (isNarrow.value && store.layoutMode === "browser" && entry.kind === "file") mobilePane.value = "preview";
-}
-
-function onMobileBrowserOpenEdit(entry: Parameters<typeof onOpenEdit>[0]) {
-  onOpenEdit(entry);
-  if (isNarrow.value && store.layoutMode === "browser") mobilePane.value = "preview";
-}
-
-async function toggleHidden() {
-  store.showHidden = !store.showHidden;
-  for (const [path, node] of store.treeNodes) {
-    if (node.expanded) await store.expandTreeNode(path);
-  }
-}
-
-function onCreateFile(targetPath = commanderRef.value?.uploadPath ?? store.currentPath) {
-  if (commanderRef.value?.remoteActive) return commanderRef.value.remoteCreateFile();
-  createDialog.value = { type: "file", name: "", targetPath };
-  nextTick(() => createInput.value?.focus());
-}
-
-function onCreateDir(targetPath = commanderRef.value?.uploadPath ?? store.currentPath) {
-  if (commanderRef.value?.remoteActive) return commanderRef.value.createFolder();
-  createDialog.value = { type: "dir", name: "", targetPath };
-  nextTick(() => createInput.value?.focus());
-}
 
 async function confirmCreate() {
   if (!createDialog.value?.name.trim()) return;
@@ -1372,12 +842,6 @@ function onOpenEdit(entry: Record<string, any>) {
 
 const uploadPicker = ref<HTMLInputElement | null>(null);
 let uploadDestination: { root: string; path: string } | null = null;
-
-function onCtxUpload() {
-  const entry = fileContextMenu.value?.entry;
-  dismissMenu();
-  if (entry) openUploadPicker(entry.kind === "directory" ? entry.relativePath : parentPath(entry.relativePath));
-}
 
 function openUploadPicker(
   path = store.layoutMode === "commander" ? commanderRef.value?.uploadPath : store.currentPath,
@@ -1594,31 +1058,6 @@ function onKeydownPane(event: KeyboardEvent) {
     parts.pop();
     store.navigate(parts.join("/"));
     return;
-  }
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through to legacy path
-  }
-  const el = document.createElement("textarea");
-  el.value = text;
-  el.setAttribute("readonly", "");
-  el.style.position = "fixed";
-  el.style.opacity = "0";
-  document.body.appendChild(el);
-  el.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    el.remove();
   }
 }
 
@@ -2084,23 +1523,6 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 12px;
-}
-
-.fm-menu__shortcut {
-  margin-left: auto;
-  padding-left: 18px;
-  color: var(--muted);
-  font: inherit;
-  font-size: 11px;
-}
-
-.context-menu {
-  max-height: calc(100dvh - 8px);
-  overflow-y: auto;
-}
-.context-menu__item--danger .fm-menu__shortcut {
-  color: inherit;
-  opacity: 0.7;
 }
 
 .fm-toast {
