@@ -12,12 +12,15 @@ name: Retry jobs that got no runner
 # run somebody cancelled are all left alone. The re-run covers the run's failed
 # and cancelled jobs, at most twice per run.
 #
+# Release is covered too: its macOS jobs hit the same shortage. A retry repeats
+# the same tag and commit, and the result is still only a draft release.
+#
 # It checks out nothing and runs no code from the triggering branch: the token
 # uses read-only lookups and only requests a retry for the triggering run.
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Release]
     types: [completed]
 
 permissions:

@@ -54,11 +54,15 @@ jobs:
         run: npm run lint
         # eslint's type-aware + security static analysis needs more than 4 GB of
         # old-space heap (OOM, exit 134, at 4096; passes at 5120). Give it
-        # headroom on every OS.
+        # headroom on every OS. `npm run lint` runs ESLint in three processes
+        # that together cover `eslint .`. Measured locally, that lowers the peak
+        # memory from 6.5 GB to 4.2 GB; the hosted Mac has the least to spare.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
       # Share compiled dependencies between isolated test processes for this job only.
+      # Windows runs the same tests in test-windows below.
       - run: npm test
+        if: runner.os != 'Windows'
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
       # Reuse the Mac for both E2E suites. Keep them independent of lint,
@@ -82,3 +86,6 @@ jobs:
         uses: ./.github/actions/electron-tests
         with:
           os: ${{ matrix.os }}
+
+  test-windows:
+    uses: ./.github/workflows/windows-tests.yml
