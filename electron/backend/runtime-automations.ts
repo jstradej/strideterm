@@ -17,7 +17,9 @@ import {
   gitLabIssuePollFailure,
 } from "./automations/gitlab-issue-polling.js";
 import { isRepositoryIssueEventKind } from "../shared/automation-events.js";
-import { automationRunSummary, type AutomationJournal } from "./automations/automation-journal.js";
+import { automationRunSummary, AutomationJournal } from "./automations/automation-journal.js";
+import { AutomationCreateKeys } from "./automations/automation-create-keys.js";
+import { rm, realpath } from "node:fs/promises";
 import {
   automationSubjectLabel,
   AutomationEventRouter,
@@ -132,6 +134,69 @@ export interface RuntimeAutomationsCtx {
     }?: { richErrorHandling?: boolean; baseCommit?: string; requireNewBranch?: boolean },
   ) => Promise<string>;
   getPayload: ReturnType<typeof createRuntimePayload>["getPayload"];
+}
+/** The journal of automation runs, with the removal of old run files and the transition log. */
+export function createAutomationJournal(ctx: {
+  userDataPath: string;
+  broadcastState: () => void;
+  getState: () => AppState;
+}) {
+  const { userDataPath, broadcastState, getState } = ctx;
+  return new AutomationJournal(
+    path.join(userDataPath, "automations"),
+    (message) => log.warn(message),
+    broadcastState,
+    async (workspaceId, runs) => {
+      const workspace = getState().workspaces.find((item) => item.id === workspaceId && item.kind === "automation");
+      if (!workspace?.cwd || !/^[A-Za-z0-9_-]+$/u.test(workspaceId)) return;
+      const root = await realpath(workspace.cwd).catch(() => "");
+      const runsDir = await realpath(path.join(workspace.cwd, ".strideterm", "automations", workspaceId, "runs")).catch(
+        () => "",
+      );
+      if (!root || !runsDir) return;
+      const relative = path.relative(root, runsDir);
+      if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return;
+      for (const run of runs) {
+        if (!/^[A-Za-z0-9_-]+$/u.test(run.runId)) continue;
+        await rm(path.join(runsDir, run.runId), {
+          recursive: true,
+          force: true,
+        }).catch((error) =>
+          log.warn("old automation run files could not be removed", {
+            workspaceId,
+            runId: run.runId,
+            error: error instanceof Error ? error.name : "error",
+          }),
+        );
+      }
+    },
+    (workspaceId, run) => {
+      const fields = {
+        workspaceId,
+        runId: run.runId,
+        trigger: run.trigger.type,
+        state: run.state,
+        reason: run.reason,
+        exitCode: run.exitCode,
+      };
+      if (["failed", "timed-out", "interrupted"].includes(run.state)) log.warn("automation run transition", fields);
+      else log.info("automation run transition", fields);
+    },
+  );
+}
+
+/** The automation creation history; a key counts while its automation workspace still exists. */
+export function createAutomationCreateKeys(ctx: { userDataPath: string; getState: () => AppState }) {
+  const { userDataPath, getState } = ctx;
+  return new AutomationCreateKeys(path.join(userDataPath, "automation-create-keys.json"), (item) =>
+    getState().workspaces.some(
+      (workspace) =>
+        workspace.id === item.workspaceId &&
+        workspace.kind === "automation" &&
+        (workspace.profileId || "default") === item.profileId &&
+        workspace.automation?.parentWorkspaceId === item.parentId,
+    ),
+  );
 }
 
 export function createRuntimeAutomations(ctx: RuntimeAutomationsCtx) {

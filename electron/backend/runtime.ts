@@ -2,9 +2,7 @@
 import http from "node:http";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { rm, realpath } from "node:fs/promises";
 import { createStore } from "./store.js";
-import { AutomationJournal } from "./automations/automation-journal.js";
 import * as fm from "./file-manager.js";
 import { SessionManager } from "./session-manager.js";
 import { createSessionId, parseSessionId, JIRA_POLLING_STATE_FILE_MIGRATION } from "./default-state.js";
@@ -51,7 +49,6 @@ import type { CredentialStore } from "./shared/credential-store.js";
 import { createTelegramDispatch } from "./runtime-telegram-dispatch.js";
 import { createProviderLifecycle } from "./runtime-provider-lifecycle.js";
 import { AutomationAgentChanges } from "./automations/automation-agent-changes.js";
-import { AutomationCreateKeys } from "./automations/automation-create-keys.js";
 import { createReviewPrActionService } from "./review-git/pr-actions.js";
 import {
   findWorkspace,
@@ -89,7 +86,11 @@ import { createRuntimeInstallationClient } from "./runtime-installation-client.j
 import { createRuntimeMobileManager } from "./runtime-mobile-manager.js";
 import { createRuntimeAccount } from "./runtime-account.js";
 import { createRuntimeMobileRelay } from "./runtime-mobile-relay.js";
-import { createRuntimeAutomations } from "./runtime-automations.js";
+import {
+  createRuntimeAutomations,
+  createAutomationJournal,
+  createAutomationCreateKeys,
+} from "./runtime-automations.js";
 import { createRuntimeJiraPolling } from "./runtime-jira-polling.js";
 import { createRuntimeInternalMcp } from "./runtime-internal-mcp.js";
 import { createRuntimeModules } from "./runtime-modules.js";
@@ -1294,62 +1295,12 @@ export async function createRuntime({
   );
 
   // Automation state belongs to the runtime rather than a window or profile view.
-  const automationJournal = new AutomationJournal(
-    path.join(userDataPath, "automations"),
-    (message) => log.warn(message),
-    broadcastState,
-    async (workspaceId, runs) => {
-      const workspace = getState().workspaces.find((item) => item.id === workspaceId && item.kind === "automation");
-      if (!workspace?.cwd || !/^[A-Za-z0-9_-]+$/u.test(workspaceId)) return;
-      const root = await realpath(workspace.cwd).catch(() => "");
-      const runsDir = await realpath(path.join(workspace.cwd, ".strideterm", "automations", workspaceId, "runs")).catch(
-        () => "",
-      );
-      if (!root || !runsDir) return;
-      const relative = path.relative(root, runsDir);
-      if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return;
-      for (const run of runs) {
-        if (!/^[A-Za-z0-9_-]+$/u.test(run.runId)) continue;
-        await rm(path.join(runsDir, run.runId), {
-          recursive: true,
-          force: true,
-        }).catch((error) =>
-          log.warn("old automation run files could not be removed", {
-            workspaceId,
-            runId: run.runId,
-            error: error instanceof Error ? error.name : "error",
-          }),
-        );
-      }
-    },
-    (workspaceId, run) => {
-      const fields = {
-        workspaceId,
-        runId: run.runId,
-        trigger: run.trigger.type,
-        state: run.state,
-        reason: run.reason,
-        exitCode: run.exitCode,
-      };
-      if (["failed", "timed-out", "interrupted"].includes(run.state)) log.warn("automation run transition", fields);
-      else log.info("automation run transition", fields);
-    },
-  );
+  const automationJournal = createAutomationJournal({ userDataPath, broadcastState, getState });
   const automationAgentChanges = new AutomationAgentChanges(path.join(userDataPath, "automation-agent-changes.json"));
   await automationAgentChanges
     .load()
     .catch((error) => log.warn("automation change history could not be read", { err: String(error) }));
-  const automationCreateKeys = new AutomationCreateKeys(
-    path.join(userDataPath, "automation-create-keys.json"),
-    (item) =>
-      getState().workspaces.some(
-        (workspace) =>
-          workspace.id === item.workspaceId &&
-          workspace.kind === "automation" &&
-          (workspace.profileId || "default") === item.profileId &&
-          workspace.automation?.parentWorkspaceId === item.parentId,
-      ),
-  );
+  const automationCreateKeys = createAutomationCreateKeys({ userDataPath, getState });
   await automationCreateKeys.load().catch((error) => {
     shared.automationCreateKeysAvailable = false;
     log.warn("automation creation history could not be read", { err: String(error) });
