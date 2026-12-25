@@ -1,0 +1,16 @@
+/* Phone touch targets of the buttons in the review pane and in its Files tab. */
+
+/* Phone layouts (the app's mobile query, as in review.css): 34px touch targets,
+   full-width fields, and banners that leave the tab content room in landscape. */
+@media (max-width: 768px), (max-height: 500px) {
+  .review-notice .button,
+  .review-sync-failed__head .button,
+  .review-uncertain-drafts .button,
+  .review-checkpoint .button,
+  .review-move-hint .button,
+  .review-diff-list__row .button,
+  .review-diff-toolbar > .button,
+  .github-inline-review__footer .button {
+    min-height: 34px;
+  }
+}

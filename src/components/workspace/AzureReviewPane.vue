@@ -71,95 +71,7 @@
       ></div>
 
       <!-- Toolbar -->
-      <div class="git-view__toolbar">
-        <div class="git-view__summary">
-          <span class="workspace-chip"
-            ><strong>{{ prNounShort }} {{ prIdPrefix }}{{ pullRequest.id }}</strong></span
-          >
-          <span class="workspace-chip review-repo-chip" :title="repoChipText">{{ repoChipText }}</span>
-          <span class="workspace-chip">{{ detail.role }}</span>
-          <button
-            v-if="checks.failedCount"
-            type="button"
-            class="workspace-chip workspace-chip--alert"
-            @click="gitUiStore.reviewSwitchTab(workspaceId, 'pipelines')"
-          >
-            {{ checks.failedCount }} failed checks
-          </button>
-          <span v-if="checks.pendingCount" class="workspace-chip">{{ checks.pendingCount }} pending checks</span>
-          <span v-if="detail.hasAttention" class="workspace-chip workspace-chip--alert">{{
-            detail.attentionReason || "attention"
-          }}</span>
-          <span v-if="pendingSyncCount" class="workspace-chip">{{ pendingSyncCount }} queued drafts</span>
-        </div>
-        <div class="git-view__actions" style="margin-left: auto">
-          <button
-            type="button"
-            :class="['button', 'button--ghost', busyAction === 'refresh' && 'button--busy']"
-            :disabled="!!busyAction || gitOperationRunning"
-            :title="`Fetch the latest ${prNounShort} data from ${providerLabel}`"
-            @click="handleRefresh"
-          >
-            {{ busyAction === "refresh" ? "Refreshing…" : "Refresh"
-            }}<span v-if="newCommentsCount" class="azure-tab__count" style="margin-left: 4px">{{
-              newCommentsCount
-            }}</span>
-          </button>
-          <button
-            type="button"
-            :class="['button', busyAction === 'pushPublish' && 'button--busy']"
-            :disabled="!!busyAction || gitOperationRunning || (!pendingSyncCount && !aheadCount)"
-            :title="pushPublishTitle"
-            @click="handlePushAndPublish"
-          >
-            {{
-              busyAction === "pushPublish"
-                ? pushNeedsForce
-                  ? "Force pushing & publishing…"
-                  : "Pushing & publishing…"
-                : pushPublishLabel
-            }}
-          </button>
-          <button
-            type="button"
-            :class="['button', 'button--ghost', busyAction === 'publish' && 'button--busy']"
-            :disabled="!!busyAction || !pendingSyncCount"
-            :title="`Publish queued drafts to ${providerLabel} without pushing`"
-            @click="handlePublish"
-          >
-            {{ busyAction === "publish" ? "Publishing…" : "Publish only" }}
-          </button>
-          <button
-            v-if="gitlabTools"
-            type="button"
-            :class="['button', 'button--ghost', sendReviewOpen && 'button--active']"
-            :aria-expanded="sendReviewOpen"
-            :disabled="!!busyAction"
-            title="Publish the queued drafts and record your review decision on GitLab in one go"
-            @click="sendReviewOpen = !sendReviewOpen"
-          >
-            Send as review…
-          </button>
-          <button
-            v-if="showGitHubInlineReview && batchInlineDrafts.length"
-            type="button"
-            class="button button--ghost"
-            :disabled="!!busyAction || gitOperationRunning"
-            :aria-expanded="batchReviewOpen"
-            @click="batchReviewOpen = !batchReviewOpen"
-          >
-            Submit inline review
-          </button>
-          <button
-            type="button"
-            class="button button--ghost"
-            :title="`Open this ${prNoun} in the browser`"
-            @click="openBrowser"
-          >
-            Browser
-          </button>
-        </div>
-      </div>
+      <ReviewPaneToolbar />
 
       <form
         v-if="showGitHubInlineReview && batchReviewOpen"
@@ -485,281 +397,7 @@
         </ReviewSummaryTab>
 
         <!-- Files panel -->
-        <template v-else-if="activeTab === 'files'">
-          <div class="review-files-split">
-            <Splitpanes :horizontal="isNarrow && isPortrait" class="default-theme review-files-split__panes">
-              <Pane :size="32" :min-size="16" :max-size="60">
-                <div class="review-files-split__left">
-                  <div class="section-head" style="padding: 0 6px">
-                    <div>
-                      <p class="eyebrow">Changed files</p>
-                      <h3>{{ changedFiles.length }} files</h3>
-                    </div>
-                  </div>
-                  <section
-                    v-if="checkpointKey && !reviewCommitFilter"
-                    class="review-checkpoint"
-                    aria-label="Local review progress"
-                  >
-                    <button
-                      v-if="currentCheckpoint"
-                      type="button"
-                      class="button button--ghost button--small"
-                      :title="`Saved only in this app; ${providerLabel} review state is not changed.`"
-                      @click="saveReviewCheckpoint"
-                    >
-                      Mark revision reviewed locally
-                    </button>
-                    <button
-                      v-if="selectedCheckpointFile"
-                      type="button"
-                      class="button button--ghost button--small"
-                      :title="`Saved only in this app; ${providerLabel} review state is not changed.`"
-                      @click="saveSelectedCheckpointFile"
-                    >
-                      Mark selected file reviewed locally
-                    </button>
-                    <button
-                      v-if="checkpointComparison"
-                      type="button"
-                      class="button button--ghost button--small"
-                      :aria-pressed="showCheckpointChanges"
-                      @click="showCheckpointChanges = !showCheckpointChanges"
-                    >
-                      {{ showCheckpointChanges ? "Show all files" : "Changes since my review" }}
-                    </button>
-                    <button
-                      v-if="showCheckpointChanges && checkpointThreadChanges?.size"
-                      type="button"
-                      class="button button--ghost button--small"
-                      @click="openCheckpointThreads"
-                    >
-                      Open changed threads ({{ checkpointThreadChanges.size }})
-                    </button>
-                    <p v-if="checkpointMessage" role="status" class="git-card__hint">{{ checkpointMessage }}</p>
-                    <p v-if="checkpointComparison && showCheckpointChanges" class="git-card__hint">
-                      {{ checkpointComparison.changed.size }} changed · {{ checkpointComparison.removed }} no longer in
-                      the diff · {{ checkpointComparison.unverified.size }} unverified
-                      <template v-if="checkpointComparison.unreviewed.size">
-                        · {{ checkpointComparison.unreviewed.size }} not reviewed
-                      </template>
-                    </p>
-                    <p v-else-if="savedCheckpoint && !currentCheckpoint" class="git-card__hint">
-                      {{ checkpointUnavailableMessage }}
-                    </p>
-                    <p
-                      v-if="checkpointComparison && showCheckpointChanges && checkpointHistoryHint"
-                      role="status"
-                      class="git-card__hint"
-                    >
-                      {{ checkpointHistoryHint }}
-                    </p>
-                    <p
-                      v-if="
-                        checkpointComparison &&
-                        showCheckpointChanges &&
-                        (detail?.githubThreadsPartial || detail?.threadsPartial)
-                      "
-                      class="git-card__hint"
-                    >
-                      The discussion list is incomplete. All files are visible.
-                    </p>
-                  </section>
-                  <p v-if="isGitHub && detail?.githubFileListPartial" class="git-card__hint" role="status">
-                    Showing a partial GitHub file list. Open the PR on GitHub to see the rest.
-                  </p>
-                  <div v-if="visibleReviewTreeFiles.length" class="review-file-tree" style="margin-top: 8px">
-                    <GitChangeTree
-                      :files="visibleReviewTreeFiles"
-                      :selected-path="hostedGitHubFilePath || reviewUi.reviewSelectedFile"
-                      selected-scope="review"
-                      :context-menu-enabled="false"
-                      @select="onSelectFile"
-                    />
-                  </div>
-                  <p v-else class="git-card__hint" style="padding: 6px">
-                    {{
-                      checkpointComparison && showCheckpointChanges
-                        ? "No files need attention."
-                        : "No changed files found."
-                    }}
-                  </p>
-                </div>
-              </Pane>
-              <Pane :size="68" :min-size="40">
-                <div class="review-files-split__right">
-                  <p
-                    v-if="gitlabTools && detail.diffRefsPending"
-                    class="git-card__hint review-diff-stale-hint"
-                    role="status"
-                    data-testid="gitlab-diff-pending"
-                  >
-                    GitLab is still preparing the diff. Inline comments are available once it is ready.
-                  </p>
-                  <div v-if="draftToReanchor && !reviewCommitFilter" class="git-card__hint review-move-hint">
-                    <p role="status">Choose a file and a line or range on the current diff to move the draft.</p>
-                    <button type="button" class="button button--ghost button--small" @click="draftToReanchor = null">
-                      Cancel move
-                    </button>
-                  </div>
-                  <template v-if="selectedGitHubFile">
-                    <div class="review-diff-toolbar">
-                      <div class="review-diff-toolbar__title" :title="selectedGitHubFile.path">
-                        <p class="eyebrow review-diff-toolbar__path">GitHub PR diff</p>
-                        <h3 class="review-diff-toolbar__name">{{ selectedGitHubFile.path }}</h3>
-                        <span
-                          v-if="!reviewCommitFilter && selectedGitHubFile.viewerViewedState === 'VIEWED'"
-                          class="workspace-chip workspace-chip--local review-viewed-chip"
-                        >
-                          Viewed
-                        </span>
-                        <span
-                          v-else-if="!reviewCommitFilter && selectedGitHubFile.viewerViewedState === 'DISMISSED'"
-                          class="workspace-chip workspace-chip--local review-viewed-chip"
-                        >
-                          Changed since viewed
-                        </span>
-                      </div>
-                      <button
-                        v-if="!reviewCommitFilter && selectedGitHubFile.viewerViewedState"
-                        type="button"
-                        class="button button--ghost button--small"
-                        :disabled="fileViewedBusy"
-                        @click="toggleGitHubFileViewed"
-                      >
-                        {{ selectedGitHubFile.viewerViewedState === "VIEWED" ? "Mark as unviewed" : "Mark as viewed" }}
-                      </button>
-                      <CustomSelect
-                        v-model="reviewCommitFilter"
-                        :options="commitFilterOptions"
-                        class="review-diff-toolbar__commit-select"
-                      />
-                    </div>
-                    <details
-                      v-if="!reviewCommitFilter && selectedGitHubFileThreads.length"
-                      class="disclosure review-diff-disclosure git-card__hint"
-                    >
-                      <summary>Review threads ({{ selectedGitHubFileThreads.length }})</summary>
-                      <ul class="plain-list review-diff-list">
-                        <li v-for="thread in selectedGitHubFileThreads" :key="thread.id">
-                          <button
-                            type="button"
-                            class="review-diff-list__row review-diff-list__row--link"
-                            @click="openGitHubReviewThread(thread.id)"
-                          >
-                            <span class="review-diff-list__location">{{ thread.location }}</span><span
-                              v-if="thread.preview"
-                              class="review-diff-list__text"
-                            >
-                              · {{ thread.preview }}</span
-                            >
-                          </button>
-                        </li>
-                      </ul>
-                    </details>
-                    <details
-                      v-if="!reviewCommitFilter && selectedGitHubFileDrafts.length"
-                      class="disclosure review-diff-disclosure git-card__hint"
-                    >
-                      <summary>Local drafts ({{ selectedGitHubFileDrafts.length }})</summary>
-                      <ul class="plain-list review-diff-list">
-                        <li
-                          v-for="draft in selectedGitHubFileDrafts"
-                          :key="draft.commentKey"
-                          class="review-diff-list__row"
-                        >
-                          <button
-                            v-if="draft.target"
-                            type="button"
-                            class="review-diff-list__location"
-                            @click="openReviewCommentLocation(draft.target)"
-                          >
-                            {{ draft.location }}
-                          </button>
-                          <span v-else class="review-diff-list__location review-diff-list__location--stale"
-                            >{{ draft.location }}<template v-if="draft.hasLine"> · Needs a new anchor</template></span
-                          >
-                          <span class="review-diff-list__text">{{ draft.body }}</span>
-                          <button
-                            v-if="draft.move"
-                            type="button"
-                            class="button button--ghost button--small"
-                            :disabled="inlineCommentBusy || Boolean(draftToReanchor)"
-                            @click="draftToReanchor = draft.move"
-                          >
-                            Move anchor
-                          </button>
-                        </li>
-                      </ul>
-                    </details>
-                    <GitHubReviewPatch
-                      v-if="!reviewCommitFilter"
-                      v-model:split="splitGitHubDiff"
-                      v-model:hide-whitespace="hideGitHubWhitespace"
-                      v-model:wrap="wrapGitHubDiff"
-                      :file="selectedGitHubFile"
-                      :target="reviewCommentTarget"
-                      :move-mode="Boolean(draftToReanchor)"
-                      @request-comment="createInlineReviewDraft"
-                    />
-                  </template>
-                  <div v-if="!selectedGitHubFile && reviewUi.reviewFileDiffPreview" class="review-diff-toolbar">
-                    <div class="review-diff-toolbar__title" :title="reviewUi.reviewFileDiffPreview.path">
-                      <p class="eyebrow review-diff-toolbar__path">{{ diffFileDir || "Diff" }}</p>
-                      <h3 class="review-diff-toolbar__name">
-                        {{ diffFileName
-                        }}<span
-                          v-for="badge in selectedFileBadges"
-                          :key="badge"
-                          class="workspace-chip review-diff-badge"
-                          :title="`GitLab marks this file as ${badge}`"
-                          >{{ badge }}</span
-                        >
-                      </h3>
-                    </div>
-                    <CustomSelect
-                      v-model="reviewCommitFilter"
-                      :options="commitFilterOptions"
-                      class="review-diff-toolbar__commit-select"
-                    />
-                  </div>
-                  <ReviewFileDiffPreview
-                    v-if="!selectedGitHubFile || reviewCommitFilter"
-                    :diff-preview="reviewUi.reviewFileDiffPreview"
-                    :monaco-payload="monacoDiffPayload"
-                    :monaco-loading="monacoDiffLoading"
-                    :target-line="reviewCommentTarget?.line ?? -1"
-                    :target-side="reviewCommentTarget?.side"
-                    :target-stale="reviewCommentTarget?.stale"
-                    :line-annotations="inlineReviewAnnotations.lines"
-                    :file-annotations="inlineReviewAnnotations.fileLevel"
-                    :selected-annotation-id="reviewCommentTarget?.annotationId"
-                    annotation-actions-enabled
-                    :allow-inline-comments="inlineCommentsAllowed"
-                    empty-hint="Click on a file in the list to view its diff."
-                    @request-comment="createInlineReviewDraft"
-                  />
-                  <p
-                    v-if="gitlabTools && selectedInlineBlockReason && !detail.diffRefsPending"
-                    class="git-card__hint review-diff-stale-hint"
-                    role="status"
-                    data-testid="gitlab-inline-blocked"
-                  >
-                    {{ selectedInlineBlockReason }}
-                  </p>
-                  <p
-                    v-else-if="gitlabTools && !gitlabRangeSupported"
-                    class="git-card__hint"
-                    data-testid="gitlab-range-note"
-                  >
-                    GitLab: a comment on several selected lines is posted on the last line, with the selected range
-                    quoted in the text.
-                  </p>
-                </div>
-              </Pane>
-            </Splitpanes>
-          </div>
-        </template>
+        <ReviewFilesTab v-else-if="activeTab === 'files'" />
 
         <!-- Comments panel -->
         <ReviewCommentsTab
@@ -800,91 +438,7 @@
         />
 
         <!-- Conflicts panel -->
-        <template v-else-if="activeTab === 'conflicts'">
-          <!-- No conflicts — simple card -->
-          <div v-if="!conflictInfo.hasConflicts" class="review-panel">
-            <article class="git-card review-card">
-              <div class="section-head">
-                <div>
-                  <p class="eyebrow">Merge Status</p>
-                  <h3>{{ conflictInfo.label }}</h3>
-                </div>
-                <div class="docker-card__actions">
-                  <button
-                    type="button"
-                    :class="['button', 'button--ghost', busyAction === 'refresh' && 'button--busy']"
-                    :disabled="!!busyAction || gitOperationRunning"
-                    @click="handleRefresh"
-                  >
-                    {{ busyAction === "refresh" ? "Refreshing…" : "Refresh" }}
-                  </button>
-                </div>
-              </div>
-              <div style="display: flex; align-items: center; gap: 10px; padding: 8px 0">
-                <span style="font-size: 1.2em; color: #6edfb6">✓</span>
-                <p style="margin: 0">
-                  <strong>{{ stripRef(pullRequest.sourceRefName) }}</strong> can be merged without conflicts into
-                  <strong>{{ stripRef(pullRequest.targetRefName) }}</strong>.
-                </p>
-              </div>
-            </article>
-          </div>
-
-          <!-- Has conflicts — split layout like Files tab -->
-          <div v-else class="review-files-split">
-            <div class="review-files-split__left">
-              <div
-                :class="[
-                  'review-conflict-banner',
-                  conflictInfo.resolvedHere ? 'review-conflict-banner--ok' : 'review-conflict-banner--danger',
-                ]"
-                style="margin: 0 0 8px"
-              >
-                <span class="review-conflict-banner__icon">{{ conflictInfo.resolvedHere ? "✓" : "✗" }}</span>
-                <div>
-                  <strong>{{ conflictInfo.label }}</strong>
-                  <p class="review-conflict-banner__hint">
-                    <code>{{ stripRef(pullRequest.sourceRefName) }}</code> &rarr;
-                    <code>{{ stripRef(pullRequest.targetRefName) }}</code>
-                  </p>
-                  <p v-if="conflictInfo.localNote" class="review-conflict-banner__hint" data-testid="local-merge-note">
-                    {{ conflictInfo.localNote }}
-                  </p>
-                </div>
-              </div>
-              <div class="section-head" style="padding: 0 6px">
-                <div>
-                  <p class="eyebrow">{{ conflictInfo.filesSource }}</p>
-                  <h3>{{ conflictTreeFiles.length }} {{ conflictTreeFiles.length === 1 ? "file" : "files" }}</h3>
-                </div>
-              </div>
-              <div v-if="conflictTreeFiles.length" class="review-file-tree" style="margin-top: 6px">
-                <ReviewFileTree
-                  :files="conflictTreeFiles"
-                  :selected-file="reviewUi.reviewSelectedFile"
-                  @select-file="onSelectFile"
-                />
-              </div>
-              <p v-else class="git-card__hint" style="padding: 0 6px">
-                {{ providerLabel }} does not say which files conflict, and this checkout could not tell either.
-              </p>
-            </div>
-            <div class="review-files-split__right">
-              <div v-if="reviewUi.reviewFileDiffPreview" class="section-head" style="padding: 0 6px">
-                <div>
-                  <p class="eyebrow">Diff preview</p>
-                  <h3>{{ reviewUi.reviewFileDiffPreview.path }}</h3>
-                </div>
-              </div>
-              <ReviewFileDiffPreview
-                :diff-preview="reviewUi.reviewFileDiffPreview"
-                :monaco-payload="monacoDiffPayload"
-                :monaco-loading="monacoDiffLoading"
-                empty-hint="Click a file to see its diff. Resolve conflicts in your local worktree."
-              />
-            </div>
-          </div>
-        </template>
+        <ReviewConflictsTab v-else-if="activeTab === 'conflicts'" />
 
         <!-- Pipelines panel -->
         <ReviewPipelinesTab
@@ -928,8 +482,7 @@
 <script setup lang="ts">
 import GiteaActionsPanel from "./gitea/GiteaActionsPanel.vue";
 
-import { computed, ref, inject, watch, nextTick } from "vue";
-import { Splitpanes, Pane } from "splitpanes";
+import { computed, ref, inject, watch, nextTick, provide } from "vue";
 import "splitpanes/dist/splitpanes.css";
 import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
@@ -949,10 +502,6 @@ import ReviewCommentsTab from "./azure/ReviewCommentsTab.vue";
 import ReviewAgentTab from "./azure/ReviewAgentTab.vue";
 
 import ReviewPipelinesTab from "./shared/ReviewPipelinesTab.vue";
-import ReviewFileTree from "./azure/ReviewFileTree.vue";
-import GitHubReviewPatch from "./azure/GitHubReviewPatch.vue";
-import ReviewFileDiffPreview from "./azure/ReviewFileDiffPreview.vue";
-import GitChangeTree from "./git/GitChangeTree.vue";
 import PrePrWorkspaceView from "./azure/PrePrWorkspaceView.vue";
 import { hasAcknowledgeableChange } from "./prRowFormat.js";
 import CustomSelect from "../common/CustomSelect.vue";
@@ -969,6 +518,10 @@ import { useInlineReviewDrafts } from "./azure/useInlineReviewDrafts.js";
 import { useReviewPublish } from "./azure/useReviewPublish.js";
 import { useGitHubReviewFiles } from "./azure/useGitHubReviewFiles.js";
 import { type ReviewBridgeDraft } from "./azure/review-pane-shapes.js";
+import ReviewPaneToolbar from "./azure/ReviewPaneToolbar.vue";
+import ReviewFilesTab from "./azure/ReviewFilesTab.vue";
+import ReviewConflictsTab from "./azure/ReviewConflictsTab.vue";
+import { reviewPaneContextKey } from "./azure/review-pane-context.js";
 
 const props = withDefaults(defineProps<{ workspaceId: string; showHeader?: boolean }>(), { showHeader: false });
 
@@ -1850,7 +1403,87 @@ function openAzureComment() {
     },
   });
 }
+provide(reviewPaneContextKey, {
+  prNounShort,
+  prIdPrefix,
+  pullRequest,
+  repoChipText,
+  detail,
+  checks,
+  gitUiStore,
+  workspaceId: computed(() => props.workspaceId),
+  pendingSyncCount,
+  busyAction,
+  gitOperationRunning,
+  providerLabel,
+  handleRefresh,
+  newCommentsCount,
+  aheadCount,
+  pushPublishTitle,
+  handlePushAndPublish,
+  pushNeedsForce,
+  pushPublishLabel,
+  handlePublish,
+  gitlabTools,
+  sendReviewOpen,
+  showGitHubInlineReview,
+  batchInlineDrafts,
+  batchReviewOpen,
+  prNoun,
+  openBrowser,
+  isNarrow,
+  isPortrait,
+  changedFiles,
+  checkpointKey,
+  reviewCommitFilter,
+  currentCheckpoint,
+  saveReviewCheckpoint,
+  selectedCheckpointFile,
+  saveSelectedCheckpointFile,
+  checkpointComparison,
+  showCheckpointChanges,
+  checkpointThreadChanges,
+  openCheckpointThreads,
+  checkpointMessage,
+  savedCheckpoint,
+  checkpointUnavailableMessage,
+  checkpointHistoryHint,
+  isGitHub,
+  visibleReviewTreeFiles,
+  hostedGitHubFilePath,
+  reviewUi,
+  onSelectFile,
+  draftToReanchor,
+  selectedGitHubFile,
+  fileViewedBusy,
+  toggleGitHubFileViewed,
+  commitFilterOptions,
+  selectedGitHubFileThreads,
+  openGitHubReviewThread,
+  selectedGitHubFileDrafts,
+  openReviewCommentLocation,
+  inlineCommentBusy,
+  splitGitHubDiff,
+  hideGitHubWhitespace,
+  wrapGitHubDiff,
+  reviewCommentTarget,
+  createInlineReviewDraft,
+  diffFileDir,
+  diffFileName,
+  selectedFileBadges,
+  monacoDiffPayload,
+  monacoDiffLoading,
+  inlineReviewAnnotations,
+  inlineCommentsAllowed,
+  selectedInlineBlockReason,
+  gitlabRangeSupported,
+  conflictInfo,
+  stripRef,
+  conflictTreeFiles,
+});
 </script>
+
+<style scoped src="./azure/azure-review-pane.css"></style>
 
 <style scoped>
 /* GitHub actions in the Summary tab: the right-aligned row of the Azure vote
@@ -1870,27 +1503,6 @@ function openAzureComment() {
   font-size: 12px;
   text-align: right;
   overflow-wrap: anywhere;
-}
-
-/* Checkpoint actions under the file list: compact buttons that wrap, hints
-   on their own line. */
-.review-checkpoint {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px 6px;
-}
-
-.review-checkpoint .git-card__hint {
-  flex: 1 0 100%;
-  margin: 0;
-  font-size: 11px;
-}
-
-.review-viewed-chip {
-  align-self: flex-start;
-  font-size: 10px;
 }
 
 .review-sync-failed {
@@ -2073,99 +1685,6 @@ button.review-sync-failed__item:focus-visible .review-sync-failed__link {
   gap: 8px;
 }
 
-/* Same side inset as the diff toolbar above. */
-.review-diff-disclosure {
-  padding: 4px 8px;
-}
-
-.review-diff-disclosure > summary {
-  font-size: 12px;
-}
-
-.review-move-hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  font-size: 12px;
-}
-
-.review-move-hint p {
-  margin: 0;
-}
-
-.review-diff-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  font-size: 12px;
-}
-
-/* Location, then the text truncated to the rest of the line, then actions. */
-.review-diff-list__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 2px 0 2px 18px;
-}
-
-.review-diff-list__location {
-  all: unset;
-  flex: 0 0 auto;
-  font-family: "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-button.review-diff-list__location,
-.review-diff-list__row--link {
-  cursor: pointer;
-}
-
-.review-diff-list__row--link {
-  all: unset;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  padding: 2px 0 2px 18px;
-  cursor: pointer;
-}
-
-.review-diff-list__row--link:hover .review-diff-list__location,
-.review-diff-list__row--link:focus-visible .review-diff-list__location {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
-button.review-diff-list__location:hover,
-button.review-diff-list__location:focus-visible {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
-.review-diff-list__location--stale {
-  color: var(--muted);
-}
-
-.review-diff-list__text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-}
-
-.review-diff-list__row .button {
-  flex: 0 0 auto;
-}
-
 /* Phone layouts (the app's mobile query, as in review.css): 34px touch targets,
    full-width fields, and banners that leave the tab content room in landscape. */
 @media (max-width: 768px), (max-height: 500px) {
@@ -2179,17 +1698,6 @@ button.review-diff-list__location:focus-visible {
   .review-sync-failed,
   .review-uncertain-drafts {
     padding: 2px 12px;
-  }
-
-  .review-notice .button,
-  .review-sync-failed__head .button,
-  .review-uncertain-drafts .button,
-  .review-checkpoint .button,
-  .review-move-hint .button,
-  .review-diff-list__row .button,
-  .review-diff-toolbar > .button,
-  .github-inline-review__footer .button {
-    min-height: 34px;
   }
 
   .review-sync-failed__head {
@@ -2215,11 +1723,6 @@ button.review-diff-list__location:focus-visible {
     min-height: 34px;
   }
 
-  .review-diff-list__row,
-  .review-diff-list__row--link {
-    min-height: 34px;
-  }
-
   .github-pr-actions {
     --cs-width: 100%;
   }
@@ -2231,15 +1734,6 @@ button.review-diff-list__location:focus-visible {
 
   .github-pr-actions__hint {
     text-align: left;
-  }
-
-  /* Shares a row with Mark as viewed and fills it, instead of floating right. */
-  .review-diff-toolbar__commit-select {
-    --cs-width: 100%;
-    flex: 1 1 200px;
-    min-width: 0;
-    max-width: none;
-    margin-left: 0;
   }
 
   /* The form sits above the tab content; it scrolls rather than pushing its
