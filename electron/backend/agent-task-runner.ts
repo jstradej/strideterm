@@ -8,15 +8,7 @@ import type { VerificationRecord } from "./agent-task-files.js";
 import type { AppState, RecoveryCandidate } from "../shared/types/state.js";
 import type { CompanionRole, TaskState } from "../shared/types/task.js";
 import type { TaskBindingRole } from "../shared/task-states.js";
-import {
-  log,
-  COMPANION_ROLE_DISPLAY_NAMES,
-  foldTerminalInput,
-  shouldUseProgrammaticCopilotJudge,
-  buildProgrammaticCopilotJudgeCommand,
-  isTaskWorkspace,
-  sessionIdFor,
-} from "./agent-task-runner-support.js";
+import { log, shouldUseProgrammaticCopilotJudge, isTaskWorkspace, sessionIdFor } from "./agent-task-runner-support.js";
 import type {
   RuntimeTaskState,
   TaskWorkspaceState,
