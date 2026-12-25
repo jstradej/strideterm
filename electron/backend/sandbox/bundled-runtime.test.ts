@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SANDBOX_SRT_VERSION } from "../../shared/sandbox.js";
 import type { SandboxGateway } from "./gateway.js";
@@ -36,10 +36,8 @@ function makeBundle(root: string, version = SANDBOX_SRT_VERSION): string {
 
 describe("the sandbox runtime dependency", () => {
   it("is installed at exactly the version the sandbox pins", () => {
-    const manifest = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../../../node_modules/@anthropic-ai/sandbox-runtime/package.json",
-    );
+    // Resolved as Node does it: a git worktree has no node_modules of its own and uses the parent checkout's.
+    const manifest = createRequire(import.meta.url).resolve("@anthropic-ai/sandbox-runtime/package.json");
     expect(JSON.parse(readFileSync(manifest, "utf8")).version).toBe(SANDBOX_SRT_VERSION);
   });
 });
