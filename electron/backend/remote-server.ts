@@ -675,6 +675,37 @@ export async function startRemoteServer({
     });
   }
 
+  // Mutable state that several of the server's modules read and write.
+  const serverState = {
+    // Set by close(): a CLOSING socket still delivers messages until the peer answers the close frame.
+    closing: false,
+    // Monotonic revision bumped once per state:updated broadcast and stamped onto
+    // every core (HTTP bootstrap + WS). The client applies a snapshot only when its
+    // revision is newer than the last one it applied, so the post-bootstrap WS
+    // stream provably delivers only newer state (bootstrap→WS handoff).
+    coreRevision: 0,
+    // Test-only: how many times a congestion close-timer actually fired terminate().
+    // A graceful close must clearTimeout the armed timer, so this stays 0 for a
+    // client that acks the 1013 in time — lets a test prove the timer was cleared,
+    // which the routing snapshot alone cannot (routing is gone the moment it closes).
+    congestionTerminateCount: 0,
+    // Cheap workspace→profile map for per-frame authz re-checks in
+    // routeTerminalFrame (rebuilt on every state:updated, not per frame — getPayload
+    // is a deep clone). A remote client that switches profile must stop receiving
+    // its old profile's sessions immediately, before the renderer resubscribes.
+    cachedWorkspaceProfiles: new Map<string, string>(),
+  };
+  const wss = new WebSocketServer({ noServer: true });
+  const sockets = new Set<import("ws").WebSocket>();
+  // Maps each WS socket to its cookie session ID so per-client payloads can
+  // be composed on every state:updated event.
+  const socketSession = new WeakMap<import("ws").WebSocket, string>();
+  // Includes token-client identities that are not composed through activeSessions.
+  // Used only to detect other sockets for the same auth session during cleanup.
+  const socketIdentitySession = new WeakMap<import("ws").WebSocket, string>();
+  // Sockets of profile-confined paired phones; kept per socket so an ended session cannot widen one.
+  const phoneSockets = new WeakSet<import("ws").WebSocket>();
+
   /** Constant-time compare of the connector guard header against this server's own secret. */
   function relayGuardPassed(headers: IncomingMessage["headers"]): boolean {
     const presented = headers[RELAY_ORIGIN_GUARD_HEADER];
@@ -1341,7 +1372,7 @@ export async function startRemoteServer({
     for (const workspaceId of Object.keys((decisions as object) || {})) {
       const candidate = candidates.find((item) => item.workspaceId === workspaceId);
       const owners = [
-        cachedWorkspaceProfiles.get(workspaceId),
+        serverState.cachedWorkspaceProfiles.get(workspaceId),
         candidate && String(candidate.profileId || "default"),
       ].filter(Boolean);
       if (!owners.length || owners.some((owner) => owner !== profileId)) {
@@ -2288,7 +2319,7 @@ export async function startRemoteServer({
       capabilities: mobileDeviceId
         ? runtime.getMobileAttachmentContext?.(mobileDeviceId)?.device?.capabilities || []
         : undefined,
-      workspaceProfile: (workspaceId) => cachedWorkspaceProfiles.get(workspaceId),
+      workspaceProfile: (workspaceId) => serverState.cachedWorkspaceProfiles.get(workspaceId),
       connectionProfile: (connectionId) => {
         const integrations = ((runtime.getPayload() as { appState?: { settings?: { integrations?: unknown } } })
           ?.appState?.settings?.integrations || {}) as Record<string, { connections?: Array<Record<string, unknown>> }>;
@@ -2557,7 +2588,7 @@ export async function startRemoteServer({
             apiForcesCore ? [] : requestCapabilities(requestUrl, request.headers),
             httpProtocol,
           ),
-          coreRevision,
+          coreRevision: serverState.coreRevision,
           deliverCore: deliversCore,
           sessionId: apiSessionId,
           registry,
@@ -3054,19 +3085,6 @@ export async function startRemoteServer({
       }
     }
   }
-
-  const wss = new WebSocketServer({ noServer: true });
-  const sockets = new Set<import("ws").WebSocket>();
-  // Maps each WS socket to its cookie session ID so per-client payloads can
-  // be composed on every state:updated event.
-  const socketSession = new WeakMap<import("ws").WebSocket, string>();
-  // Includes token-client identities that are not composed through activeSessions.
-  // Used only to detect other sockets for the same auth session during cleanup.
-  const socketIdentitySession = new WeakMap<import("ws").WebSocket, string>();
-  // Sockets of profile-confined paired phones; kept per socket so an ended session cannot widen one.
-  const phoneSockets = new WeakSet<import("ws").WebSocket>();
-  // Set by close(): a CLOSING socket still delivers messages until the peer answers the close frame.
-  let closing = false;
   // Sockets we've already debug-logged a raw (uncomposed) broadcast for, so the
   // diagnostic below fires at most once per socket instead of once per broadcast.
   const rawBroadcastLogged = new WeakSet<import("ws").WebSocket>();
@@ -3452,35 +3470,18 @@ export async function startRemoteServer({
   const socketProtocol = new WeakMap<import("ws").WebSocket, number>();
   // Maps each WS socket to its negotiated capability set (see selectCapabilities).
   const socketCapabilities = new WeakMap<import("ws").WebSocket, string[]>();
-  // Monotonic revision bumped once per state:updated broadcast and stamped onto
-  // every core (HTTP bootstrap + WS). The client applies a snapshot only when its
-  // revision is newer than the last one it applied, so the post-bootstrap WS
-  // stream provably delivers only newer state (bootstrap→WS handoff).
-  let coreRevision = 0;
   // Upper bound on resource-interest keys one message may carry — a defence
   // against a buggy/hostile client, sized well above any real visible grid.
   const MAX_INTERESTS = 128;
-
-  // Test-only: how many times a congestion close-timer actually fired terminate().
-  // A graceful close must clearTimeout the armed timer, so this stays 0 for a
-  // client that acks the 1013 in time — lets a test prove the timer was cleared,
-  // which the routing snapshot alone cannot (routing is gone the moment it closes).
-  let congestionTerminateCount = 0;
 
   // Diagnostics only — frame sizes, coalescing counts, backlog high-water and
   // drain times. Never a hard pass/fail limit (see the backpressure policy in
   // plan-remote-payload-slim.md). Logged periodically and on close.
   const telemetry = createRemoteTelemetry();
-
-  // Cheap workspace→profile map for per-frame authz re-checks in
-  // routeTerminalFrame (rebuilt on every state:updated, not per frame — getPayload
-  // is a deep clone). A remote client that switches profile must stop receiving
-  // its old profile's sessions immediately, before the renderer resubscribes.
-  let cachedWorkspaceProfiles = new Map<string, string>();
   function rebuildWorkspaceProfiles(): void {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const appState = ((runtime.getPayload() as any)?.appState || {}) as any;
-    cachedWorkspaceProfiles = new Map<string, string>(
+    serverState.cachedWorkspaceProfiles = new Map<string, string>(
       ((appState.workspaces as { id?: string; profileId?: string }[]) || [])
         .filter((ws) => ws?.id)
         .map((ws) => [String(ws.id), String(ws.profileId || "default")]),
@@ -3532,7 +3533,7 @@ export async function startRemoteServer({
       // already closing/closed
     }
     routing.closeTimer = setTimeout(() => {
-      congestionTerminateCount++;
+      serverState.congestionTerminateCount++;
       try {
         socket.terminate();
       } catch {
@@ -3640,7 +3641,7 @@ export async function startRemoteServer({
       const payload = adaptRemoteResponse(baseInitial, {
         protocol: socketProto,
         capabilities: socketCapabilities.get(socket) ?? selectCapabilities(null, socketProto),
-        coreRevision,
+        coreRevision: serverState.coreRevision,
         deliverCore: true, // a catch-up frame IS a core push, not a mutation ack
         sessionId: wsSessionId || "",
         registry,
@@ -3710,7 +3711,7 @@ export async function startRemoteServer({
         if (
           runtime.isReviewAgentPreparationSessionId?.(sessionId)
             ? !viewerMayTouchReviewSetup(routing.clientSessionId || "", sessionId)
-            : !canAccessTerminalSession(client, cachedWorkspaceProfiles, sessionId)
+            : !canAccessTerminalSession(client, serverState.cachedWorkspaceProfiles, sessionId)
         ) {
           routing.sessions.delete(sessionId);
           continue;
@@ -3720,7 +3721,7 @@ export async function startRemoteServer({
         // A phone is held to its profile here too; every other legacy viewer keeps the full broadcast.
         if (phoneSockets.has(socket)) {
           const client = registry.get(socketSession.get(socket) || "");
-          if (!client || !canAccessTerminalSession(client, cachedWorkspaceProfiles, sessionId)) continue;
+          if (!client || !canAccessTerminalSession(client, serverState.cachedWorkspaceProfiles, sessionId)) continue;
         }
         checkedSend(socket, serialized);
       }
@@ -3760,7 +3761,7 @@ export async function startRemoteServer({
    */
   function viewerMayTouchTerminal(clientSessionId: string, terminalSessionId: string): boolean {
     const client = clientSessionId ? registry.get(clientSessionId) : undefined;
-    return canAccessTerminalSession(client, cachedWorkspaceProfiles, terminalSessionId);
+    return canAccessTerminalSession(client, serverState.cachedWorkspaceProfiles, terminalSessionId);
   }
 
   function viewerMayTouchReviewSetup(clientSessionId: string, terminalSessionId: string): boolean {
@@ -4034,7 +4035,7 @@ export async function startRemoteServer({
       const rawPayload = payload as Record<string, unknown>;
       // One revision per broadcast — every socket's core this frame carries the
       // same coreRevision, and the next broadcast is strictly newer.
-      coreRevision += 1;
+      serverState.coreRevision += 1;
       for (const socket of sockets) {
         if (socket.readyState !== socket.OPEN) continue;
         const sessionId = socketSession.get(socket);
@@ -4051,7 +4052,7 @@ export async function startRemoteServer({
         const adapted = adaptRemoteResponse(payload, {
           protocol: socketProto,
           capabilities: socketCapabilities.get(socket) ?? selectCapabilities(null, socketProto),
-          coreRevision,
+          coreRevision: serverState.coreRevision,
           deliverCore: true, // a WS state:updated frame IS the authoritative core push
           sessionId: sessionId || "",
           registry,
@@ -4415,7 +4416,7 @@ export async function startRemoteServer({
       // listener during that await — the subscribe would be silently dropped
       // and the socket stuck in legacy mode with no replay.
       ws.on("message", (raw: Buffer) => {
-        if (closing) return;
+        if (serverState.closing) return;
         // Every incoming message counts as activity — bump TTL.
         if (wsSessionId) registry.bumpLastSeen(wsSessionId);
         try {
@@ -4661,7 +4662,7 @@ export async function startRemoteServer({
             // catch-up core so no update is missed. Reconnects carry `?rev=` in
             // the URL and are handled by the open handoff instead.
             const rev = Number((message as { rev?: unknown }).rev);
-            if (servesRemoteCore(wsCapabilities) && Number.isFinite(rev) && rev < coreRevision) {
+            if (servesRemoteCore(wsCapabilities) && Number.isFinite(rev) && rev < serverState.coreRevision) {
               log.debug("WebSocket state:sync catch-up", { sessionRef: remoteSessionRef(wsSessionId), rev });
               void sendCoreCatchUp(ws, wsSessionId);
             }
@@ -4751,7 +4752,7 @@ export async function startRemoteServer({
       // message listener.
       const wsServesCore = servesRemoteCore(wsCapabilities);
       const wsBootstrapRev = requestBootstrapRevision(request.url || "/");
-      const needsCatchUp = wsServesCore ? wsBootstrapRev !== null && wsBootstrapRev !== coreRevision : true;
+      const needsCatchUp = wsServesCore ? wsBootstrapRev !== null && wsBootstrapRev !== serverState.coreRevision : true;
       if (needsCatchUp) await sendCoreCatchUp(ws, wsSessionId);
     } catch (err) {
       log.error("unhandled WebSocket upgrade error", { err: (err as Error)?.message || String(err) });
@@ -4936,7 +4937,7 @@ export async function startRemoteServer({
     address: { host, port: boundPort },
     ...(isPeerOrigin ? { revokePeerDevice } : {}),
     async close() {
-      closing = true;
+      serverState.closing = true;
       unregisterMobileRemoteSessionRevoker?.();
       clearInterval(heartbeat);
       clearInterval(stallSweep);
@@ -4987,7 +4988,7 @@ export async function startRemoteServer({
     // Test-only: total congestion close-timers that fired terminate() over this
     // server's lifetime. Stays 0 when every congested client acks its 1013 in
     // time (the close handler clears the armed timer).
-    _debugCongestionTerminates: () => congestionTerminateCount,
+    _debugCongestionTerminates: () => serverState.congestionTerminateCount,
     // Test-only: current telemetry snapshot (frame sizes, coalescing counts,
     // backlog high-water, drain times).
     _debugTelemetry: () => telemetry.snapshot(),
