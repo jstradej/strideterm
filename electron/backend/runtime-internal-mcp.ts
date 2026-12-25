@@ -64,7 +64,6 @@ export interface RuntimeInternalMcpCtx {
   shared: RuntimeSharedState;
   sessions: Untyped;
   syncSessionSignalsWithState: () => void;
-  dependencies: RuntimeDependencies;
   taskService: ReturnType<ReturnType<typeof createRuntimeTaskAgents>["createRuntimeTaskService"]>;
   gitlab: ReturnType<typeof createRuntimeProviderManagers>["gitlab"];
   getGitLabSettings: ReturnType<typeof createRuntimeProviderManagers>["getGitLabSettings"];
@@ -94,7 +93,6 @@ export function createRuntimeInternalMcp(ctx: RuntimeInternalMcpCtx) {
     shared,
     sessions,
     syncSessionSignalsWithState,
-    dependencies,
     taskService,
     gitlab,
     getGitLabSettings,

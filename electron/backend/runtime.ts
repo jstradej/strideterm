@@ -2419,7 +2419,6 @@ export async function createRuntime({
     shared,
     sessions,
     syncSessionSignalsWithState,
-    dependencies,
     taskService,
     gitlab,
     getGitLabSettings,
