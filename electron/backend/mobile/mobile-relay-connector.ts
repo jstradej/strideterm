@@ -54,48 +54,28 @@ import {
 } from "./mobile-relay-protocol.js";
 import { MobileRelayGrantDefinitiveRefusalError } from "./mobile-firebase-transport.js";
 import type { RelayInstallationIdentity } from "./mobile-relay-identity.js";
-import {
-  RELAY_E2E_NONCE_BYTES,
-  openRelayE2eFrame,
-  relayE2eCounterOf,
-  sealRelayE2eFrame,
-  type RelayE2eKeys,
-} from "./mobile-crypto.js";
+import { RELAY_E2E_NONCE_BYTES, openRelayE2eFrame, relayE2eCounterOf, sealRelayE2eFrame } from "./mobile-crypto.js";
 import type { RelayE2eSessionStore } from "./mobile-relay-e2e-session-store.js";
 import type { SystemChannelConnection } from "./mobile-system-channel.js";
+import {
+  E2E_AEAD_TAG_BYTES,
+  E2E_OUT_COUNTER_LIMIT,
+  e2eCountersFor,
+  isCompressibleResponse,
+  sliceBody,
+  streamScopedCloseReason,
+} from "./mobile-relay-connector-support.js";
+import type {
+  E2eDeviceSession,
+  E2eStreamOwner,
+  HttpStream,
+  RelayConnectorState,
+  WsStream,
+} from "./mobile-relay-connector-support.js";
+
+export type { RelayConnectorState } from "./mobile-relay-connector-support.js";
 
 const log = getLogger("mobile-relay-connector");
-
-/**
- * The AEAD counters of one derived-key object, shared by EVERY connector instance in this process.
- *
- * WHY THEY LIVE HERE AND NOT IN THE CONNECTOR. The keys live in the process-wide session store for the
- * ticket's whole TTL, but the counters used to live in each connector instance. Pausing and re-enabling
- * the relay builds a new connector over the same store: its counters restarted at 0 under the SAME
- * `desktopToPhone` key, so the desktop sealed a second, different frame under nonce 0 — AES-GCM nonce
- * reuse, which leaks the XOR of the plaintexts and the GHASH key. (The same hole opened whenever
- * `endDeviceStreams` dropped the connector's entry while the store still held the keys.) Keyed by the
- * key object itself, in a WeakMap, the counters are exactly as long-lived as the key they belong to: a
- * new connector continues them, a replaced key starts fresh ones, and nothing outlives the key.
- * The inbound side is shared for the same reason: the phone keeps counting across our restart, and a
- * restarted -1 would refuse its next frame as a gap.
- */
-interface E2eKeyCounters {
-  /** Next counter used to seal a desktop→phone frame under the key. */
-  out: bigint;
-  /** Highest counter accepted from the phone under the key; -1 (none yet). */
-  in: bigint;
-}
-const e2eCountersByKeys = new WeakMap<RelayE2eKeys, E2eKeyCounters>();
-function e2eCountersFor(keys: RelayE2eKeys): E2eKeyCounters {
-  let counters = e2eCountersByKeys.get(keys);
-  if (!counters) {
-    counters = { out: 0n, in: -1n };
-    e2eCountersByKeys.set(keys, counters);
-  }
-  return counters;
-}
-const E2E_OUT_COUNTER_LIMIT = 1n << 64n;
 
 /**
  * The relay's own short reference for an identifier (`relay/worker/src/log.ts` `relayRef`, FNV-1a, 8 hex
@@ -116,67 +96,6 @@ function relayRef(value: string): string {
 function sanitizeCloseReason(reason: Buffer | string | undefined): string | undefined {
   const text = typeof reason === "string" ? reason : reason?.toString("utf8");
   return text && /^[a-z][a-z0-9-]{0,39}$/.test(text) ? text : undefined;
-}
-
-/**
- * The reason an OUTER `e2e.close` from this side may carry. The phone treats `unauthorized` and
- * `protocol-error` from the connector as "the whole session is refused" and re-keys (relay_e2e_proxy.dart),
- * which is right for a counter gap and wrong for one stream that merely ended badly here (an upload past
- * its bound, an early reply, a queue overflow). Those map to `normal`: the phone still fails that one
- * stream on ANY `e2e.close`, and the real cause is in this side's log.
- */
-function streamScopedCloseReason(reason: RelayReason): RelayReason {
-  return reason === "protocol-error" || reason === "unauthorized" ? "normal" : reason;
-}
-
-/** The largest slice of a body this connector puts in one frame. */
-const BODY_CHUNK_BYTES = 256 * 1024;
-
-/** AES-GCM authentication tag appended by `sealRelayE2eFrame` (the nonce is `RELAY_E2E_NONCE_BYTES`). */
-const E2E_AEAD_TAG_BYTES = 16;
-
-/**
- * Whether an HTTP response's body is worth deflating before it crosses the e2e boundary (plan
- * 2026-09-23, decision 4): the static client bundle — JavaScript, CSS, SVG and fonts — which is where
- * the bytes are and which the browser will otherwise receive uncompressed, since the request into this
- * connector's own internal origin already asks for `identity` (`inboundHeaders`) and nothing upstream
- * of it compresses on the connector's behalf.
- *
- * NOT dynamic responses (`application/json`, `text/html`, `text/plain`, `+json`): compressing before
- * encrypting makes the ciphertext length depend on the content, which leaks it to anyone who can vary
- * part of a response that sits next to a secret (CRIME/BREACH). `/api/state` carries names and paths
- * a terminal user can choose. The gain on those is kilobytes against a megabyte bundle, so the trade
- * is all risk. Never a `Content-Encoding` this response already carries — this connector does not
- * re-encode an encoding it does not understand.
- */
-const COMPRESSIBLE_ESSENCES = new Set([
-  "application/javascript",
-  "text/javascript",
-  "application/x-javascript",
-  "text/css",
-  "image/svg+xml",
-  "application/vnd.ms-fontobject",
-  "application/x-font-ttf",
-  "application/x-font-opentype",
-  "application/x-font-truetype",
-  "application/font-sfnt",
-]);
-
-/**
- * Font formats that are compressed containers already — WOFF2 is Brotli inside, WOFF zlib. Deflating
- * them again spends CPU on both ends to make the body slightly larger.
- */
-const PRECOMPRESSED_FONT_ESSENCES = new Set(["font/woff", "font/woff2", "application/font-woff"]);
-
-function isCompressibleResponse(response: IncomingMessage): boolean {
-  if (response.headers["content-encoding"]) return false;
-  const contentType = response.headers["content-type"];
-  const essence = (Array.isArray(contentType) ? contentType[0] : contentType)?.split(";")[0]?.trim().toLowerCase();
-  if (!essence) return false;
-  if (PRECOMPRESSED_FONT_ESSENCES.has(essence)) return false;
-  // Every other `font/*` subtype (ttf, otf, sfnt, collection): listing them one by one is how one gets
-  // missed.
-  return essence.startsWith("font/") || COMPRESSIBLE_ESSENCES.has(essence);
 }
 
 /**
@@ -220,23 +139,6 @@ const DROPPED_INBOUND_HEADERS = new Set([
   "sec-websocket-extensions",
   "sec-websocket-accept",
 ]);
-
-export type RelayConnectorState =
-  | "idle"
-  | "connecting"
-  | "authenticating"
-  /**
-   * The key is proven and the relay has asked for this desktop's revocations (protocol v2, plan §3).
-   *
-   * A state of its own rather than a longer `authenticating`, because the two fail for different
-   * reasons and a diagnostic that cannot tell them apart is a diagnostic that sends someone looking
-   * at the wrong half: `authenticating` means the relay has not accepted the key, `syncing` means it
-   * has and this side has not finished answering.
-   */
-  | "syncing"
-  | "ready"
-  | "draining"
-  | "closed";
 
 export interface RelayInternalOrigin {
   host: string;
@@ -322,56 +224,6 @@ export interface RelayConnectorOptions {
    * it without waiting 30 real seconds.
    */
   httpRequestTimeoutMs?: number;
-}
-
-interface HttpStream {
-  request: http.ClientRequest;
-  /** Flow-control window towards the relay, in bytes. */
-  window: number;
-  /** Bytes queued because the window is exhausted. */
-  queue: Buffer[];
-  queuedBytes: number;
-  /** Next sequence number for an outbound `http.response.body`. */
-  outSeq: number;
-  /** Highest sequence accepted from the relay on this stream. */
-  inSeq: number;
-  response: IncomingMessage | null;
-  bytesOut: number;
-  /**
-   * Cumulative request-body bytes accepted so far. The plaintext path is already bounded by the
-   * Worker before a byte reaches this connector; an e2e-wrapped one is not — the Worker cannot see
-   * an inner frame at all (plan 2026-09-23, §P3 acceptance) — so this is the ONLY enforcement of
-   * `RELAY_MAX_HTTP_REQUEST_BODY_BYTES` for that path, and it costs the plaintext path nothing to
-   * share it.
-   */
-  bytesIn: number;
-  ended: boolean;
-  timer: NodeJS.Timeout | null;
-  /**
-   * Non-null while this response's body is being accumulated for deflate (plan 2026-09-23,
-   * decision 4) rather than relayed as it arrives — set once, at `http.response.start` time, for an
-   * e2e-wrapped stream whose response is text-typed and carries no `Content-Encoding` of its own.
-   * Null for every other stream: the ordinary flow-controlled pass-through this connector already
-   * did before decision 4 existed, byte for byte.
-   */
-  pendingRawChunks: Buffer[] | null;
-}
-
-interface WsStream {
-  socket: WebSocket;
-  window: number;
-  /** `final` is false on every fragment but the last of one browser message. */
-  queue: { data: Buffer; binary: boolean; final: boolean }[];
-  queuedBytes: number;
-  outSeq: number;
-  inSeq: number;
-  opened: boolean;
-  /**
-   * An e2e stream's own end (local socket closed or errored), held until the data queued before it
-   * has gone out and the window can take it: sealed without that check, the relay may drop the frame
-   * and the phone's single per-session counter is left with a hole.
-   */
-  pendingClose: RelayFrameHeader | null;
 }
 
 export interface RelayConnector {
@@ -478,18 +330,7 @@ export function createRelayConnector(options: RelayConnectorOptions): RelayConne
   // advancing rather than resetting, or the same key could seal two different frames under one nonce.
   // ---------------------------------------------------------------------------
 
-  interface E2eDeviceSession {
-    keys: RelayE2eKeys;
-    /** Local, non-secret identity for this derived-key generation. Never reset on counter wrap. */
-    generation: bigint;
-    /** Counters of `keys`, shared with every other connector instance in this process. */
-    counters: E2eKeyCounters;
-  }
   const e2eDeviceSessions = new Map<string, E2eDeviceSession>();
-  interface E2eStreamOwner {
-    deviceId: string;
-    generation: bigint;
-  }
   /** The outer e2e stream id → device and key generation from its relay-stamped `e2e.open`. */
   const e2eOuterDeviceId = new Map<string, E2eStreamOwner>();
   /**
@@ -2266,16 +2107,6 @@ export function defaultReconnectDelay(attempt: number): number {
 export function defaultDefinitiveRefusalRetryDelay(): number {
   const jitter = (randomBytes(1)[0] as number) / 255;
   return Math.round(RELAY_GRANT_DEFINITIVE_REFUSAL_RETRY_DELAY_MS * (0.9 + 0.2 * jitter));
-}
-
-function* sliceBody(chunk: Buffer): Generator<Buffer> {
-  if (chunk.length <= BODY_CHUNK_BYTES) {
-    yield chunk;
-    return;
-  }
-  for (let offset = 0; offset < chunk.length; offset += BODY_CHUNK_BYTES) {
-    yield chunk.subarray(offset, Math.min(offset + BODY_CHUNK_BYTES, chunk.length));
-  }
 }
 
 /** WebSocket close codes 1005/1006/1015 may not be sent on the wire; map them to a legal one. */
