@@ -277,7 +277,7 @@ describe("/tunnel command", () => {
     // without a signed viewer grant, which only the paired app can obtain. So this command must
     // keep knowing nothing about the relay — and "must keep" is why this is a test and not a
     // comment. Wiring it in later would be a product decision, and this is where it gets made.
-    const source = readSourceFamily("electron/backend/telegram-manager.ts", "telegram-", 3);
+    const source = readSourceFamily("electron/backend/telegram-manager.ts", "telegram-", 9);
     expect(source).not.toMatch(/relay/i);
 
     // And the one input it has still carries only the two transports it always carried.
