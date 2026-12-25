@@ -10,6 +10,10 @@ export class ClaudeProvider extends BaseProvider {
 
   static defaultSkipPermissions = true;
 
+  override get reportsTurns(): boolean {
+    return true;
+  }
+
   override buildCommand({ model, effort, extra, skipPermissions = true }: ProviderConfig = {}): string {
     const parts = ["claude"];
     if (skipPermissions) parts.push("--dangerously-skip-permissions");

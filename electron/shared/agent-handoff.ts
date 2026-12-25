@@ -73,7 +73,8 @@ export interface AgentHandoffOptions {
 export const AGENT_HANDOFF_STEPS = {
   "writing-snapshot": "Saving the state of the workspace…",
   "waiting-turn": "Waiting for the agent to finish its turn…",
-  "waiting-user": "Waiting: the tab has unsent text, or a menu or question may be open in it.",
+  "waiting-user":
+    "Waiting: the tab may hold unsent text, an open menu or a question. After a slash command, send the agent a message or choose Don't wait.",
   "waiting-agent": "The agent is writing its summary…",
   "waiting-permission": "The agent asks for permission. Answer it in its tab.",
   "starting-target": "Starting the next agent…",

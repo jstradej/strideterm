@@ -10,6 +10,10 @@ export class CodexProvider extends BaseProvider {
 
   static defaultSkipPermissions = true;
 
+  override get reportsTurns(): boolean {
+    return true;
+  }
+
   override buildCommand({ model, effort, skipPermissions = true }: ProviderConfig = {}): string {
     const parts = ["codex"];
     if (skipPermissions) parts.push("--dangerously-bypass-approvals-and-sandbox", "-s", "danger-full-access");

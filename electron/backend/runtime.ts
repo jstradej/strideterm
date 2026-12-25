@@ -11091,6 +11091,7 @@ export async function createRuntime({
         submitDelayMs: provider.promptSubmitDelayMs,
       };
     },
+    reportsTurns: (id) => getProvider(id).reportsTurns,
     describe: async (tab) => {
       const topic = sessionSignals.get(tab.sessionId)?.agentTopic?.text;
       const conversation = liveConversations.get(tab.sessionId);

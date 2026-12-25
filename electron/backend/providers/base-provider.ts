@@ -80,6 +80,14 @@ export class BaseProvider {
     return true;
   }
 
+  /**
+   * Whether the CLI's hooks tell when a turn of its main agent starts and ends, and nothing else looks the same.
+   * Without that strIDEterm cannot know that an Enter in the user's own tab is safe, so it never sends one there.
+   */
+  get reportsTurns(): boolean {
+    return false;
+  }
+
   /** Milliseconds of silence before the session is considered idle. */
   get idleTimeoutMs(): number {
     return 8000;

@@ -20,7 +20,7 @@ Right-click an agent tab (in the mobile app, open the tab list and tap **⋯**) 
 - **An open agent tab** gets the message in its input line. Nothing is sent: press Enter in that tab yourself.
 - **Only the files** writes them and starts nothing.
 
-With **Ask the agent for a summary first**, strIDEterm sends one message to the agent asking it to write a summary file. Answering it uses some of the agent's limit. strIDEterm sends it only when the agent is between turns and nothing is typed or open in its tab. Asking needs the agent's hooks turned on in Settings and a conversation that has already started.
+With **Ask the agent for a summary first**, strIDEterm sends one message to the agent asking it to write a summary file. Answering it uses some of the agent's limit. strIDEterm sends it only when the agent is between turns and nothing is typed or open in its tab. After a slash command such as `/usage` it cannot tell whether a menu is still open, so it waits until you send the agent a message or choose **Don't wait**. Asking works with Claude Code, Codex and Gemini CLI. It needs the agent's hooks turned on in Settings and a conversation that has already started. GitHub Copilot and OpenCode do not report reliably when they are working, so they hand over the snapshot only.
 
 While the handoff waits, you can close the dialog; opening it again from the same tab shows the step, until the page or window is reloaded. **Don't wait** goes on without the summary. The handoff also goes on without it if the agent is interrupted, hits its limit, does not write the file in time or its tab is closed. The notification says which happened.
 

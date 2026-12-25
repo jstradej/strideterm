@@ -160,6 +160,8 @@ export interface AgentHandoffDeps {
   operations: ReturnType<typeof createOperationRegistry>;
   installedProviders: () => Promise<AgentCliProvider[]>;
   strategy: (provider: AgentCliProvider) => LivePromptStrategy;
+  /** Whether the CLI's hooks tell reliably when a turn starts and ends. */
+  reportsTurns: (provider: AgentCliProvider) => boolean;
   /** Topic, resume command and rendered terminal of a tab. */
   describe: (tab: HandoffTab) => Promise<Pick<HandoffSnapshot, "topic" | "resumeCommand" | "terminal">>;
   git: (cwd: string) => HandoffGit;
@@ -197,6 +199,8 @@ export function createAgentHandoffs(deps: AgentHandoffDeps) {
 
   function askUnavailable(tab: HandoffTab): string | undefined {
     if (tab.companionPrimary) return `${COMPANION_REFUSAL} Save a snapshot instead.`;
+    if (!deps.reportsTurns(tab.provider))
+      return `${AGENT_NAMES[tab.provider]} does not report reliably when it is working, so strIDEterm cannot ask it safely. Use the snapshot.`;
     const facts = deps.facts(tab.sessionId);
     if (!facts?.hookCapable)
       return `strIDEterm has not seen this agent report a finished turn. Turn on the ${AGENT_NAMES[tab.provider]} hooks in Settings, or use the snapshot.`;

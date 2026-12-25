@@ -12,6 +12,10 @@ export class GeminiProvider extends BaseProvider {
 
   static defaultSkipPermissions = false;
 
+  override get reportsTurns(): boolean {
+    return true;
+  }
+
   override buildCommand({ model, skipPermissions = false }: ProviderConfig = {}): string {
     const parts = ["gemini"];
     if (skipPermissions) parts.push("--yolo");

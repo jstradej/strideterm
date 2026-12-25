@@ -7,6 +7,7 @@ import type { AppState } from "../shared/types/state.js";
 import { checkHandoffTab, createAgentHandoffs, type AgentHandoffDeps } from "./agent-handoff.js";
 import type { AgentLivePrompts, LivePromptFacts } from "./agent-live-prompt.js";
 import { createOperationRegistry } from "./operation-registry.js";
+import { getProvider } from "./providers/provider-registry.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -84,6 +85,7 @@ async function setup() {
     operations,
     installedProviders: async () => ["claude", "codex"],
     strategy: () => ({ style: "paste", typingGapMs: 0, submitDelayMs: 0 }),
+    reportsTurns: (provider) => getProvider(provider).reportsTurns,
     describe: async () => ({ terminal: "" }),
     git: () => async () => {
       throw new Error("no git");
@@ -118,6 +120,7 @@ async function setup() {
   };
   return {
     root,
+    panel: state.workspaces[0]!.panels[0]!,
     shell,
     clock,
     facts,
@@ -315,6 +318,25 @@ describe("asking", () => {
     Object.assign(fixture.facts, change);
     await expect(fixture.handoffs.start(fixture.input())).rejects.toThrow(message);
     await expect(fixture.handoffs.options({ sessionId: SOURCE })).resolves.toMatchObject({ canAsk: false });
+  });
+
+  test.each([
+    ["claude", true],
+    ["codex", true],
+    ["gemini", true],
+    // Its only end signal is the end of the whole session.
+    ["copilot", false],
+    // Its subagents report prompts and ends of their own, with nothing to tell them apart.
+    ["opencode", false],
+  ])("%s can be asked: %s", async (command, canAsk) => {
+    const fixture = await setup();
+    fixture.panel.command = command;
+    const options = await fixture.handoffs.options({ sessionId: SOURCE });
+    expect(options).toMatchObject({ provider: command, canAsk });
+    if (canAsk) return;
+    await expect(fixture.handoffs.start(fixture.input())).rejects.toThrow("does not report reliably");
+    // The files alone still work.
+    await expect(fixture.run({ mode: "snapshot" })).resolves.toMatchObject({ result: { target: "new-tab" } });
   });
 
   test("is refused when the agent has exited to its shell", async () => {

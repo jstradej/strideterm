@@ -2,7 +2,8 @@
  * Sends one line to an agent tab the user works in, and presses Enter only when that is safe.
  *
  * The rule above everything else: an Enter from strIDEterm must never answer a dialog, submit text the user typed,
- * or run in a shell. Every doubt therefore means "not ready"; the caller can always go on without the agent.
+ * or run in a shell. Every doubt therefore means "not ready"; the caller can always go on without the agent. The one
+ * gap is an agent that crashed in a shell that does not say so, see `atShell`.
  *
  * The task runner has its own injection for its own sessions and does not track ordinary tabs, which is why this
  * is a separate, much stricter thing that only shares its reading of the user's input.
