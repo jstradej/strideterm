@@ -23,12 +23,18 @@
  * clock only formats countdown text; it never decides whether access is active. The backend refuses
  * a request regardless, so a UI that disagreed with it would only ever lie to its user.
  */
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, provide, ref, watch } from "vue";
 
 import { useAccountStore } from "../../../stores/account.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 
 import { useAccountCopy } from "./account-copy.js";
+
+import AccountOverviewCard from "./AccountOverviewCard.vue";
+import AccountConfirmForm from "./AccountConfirmForm.vue";
+import AccountInstallationSection from "./AccountInstallationSection.vue";
+import AccountDangerZone from "./AccountDangerZone.vue";
+import { accountTabContextKey } from "./account-tab-context.js";
 
 type AccountView = "overview" | "account" | "hidden";
 
@@ -549,6 +555,80 @@ async function closeDelete(): Promise<void> {
   showDelete.value = false;
   confirmationPhrase.value = "";
 }
+provide(accountTabContextKey, {
+  completingPurpose,
+  props,
+  auth,
+  requestedAuth,
+  trialEndingSoon,
+  trialEnded,
+  countdownTone,
+  trialCountdown,
+  finiteAccessExpired,
+  phase,
+  stateCopy,
+  account,
+  intent,
+  email,
+  busy,
+  bootstrapPreparing,
+  act,
+  submitContinue,
+  pendingAction,
+  signInUnavailableReason,
+  entitlement,
+  countdownDeadline,
+  endedFiniteAccess,
+  accessEnded,
+  countdownAmount,
+  countdownUnit,
+  formatDateTime,
+  endedTrialDeadline,
+  countdownUsesHours,
+  countdownSegmentsTotal,
+  countdownSegmentsFilled,
+  cancellationAt,
+  cancellationCountdown,
+  formatDate,
+  hasActiveHostedAccess,
+  openPhones,
+  emit,
+  confirmNextStepCopy,
+  confirmButtonLabel,
+  signInNextStepCopy,
+  expiresInMinutes,
+  resendInSeconds,
+  showPaste,
+  pastedLink,
+  submitPastedLink,
+  rememberedOwnerEmail,
+  overview,
+  canChoosePlan,
+  startPurchase,
+  canStartTrial,
+  startTrialFlow,
+  trialIneligibilityMessage,
+  retryPendingCheckout,
+  copyCheckoutLink,
+  checkoutLinkCopied,
+  startPortal,
+  showSignOut,
+  showDelete,
+  signOutConfirmation,
+  deleteConfirmation,
+  acceptedDeletion,
+  openSignOut,
+  openDelete,
+  needsReauth,
+  closeSignOut,
+  requestSignOutReauth,
+  errorMessage,
+  submitSignOut,
+  confirmationPhrase,
+  closeDelete,
+  requestDeleteReauth,
+  submitDelete,
+});
 </script>
 
 <template>
@@ -775,216 +855,7 @@ async function closeDelete(): Promise<void> {
       </div>
     </div>
 
-    <div
-      v-if="!completingPurpose && props.view === 'overview' && !auth && !requestedAuth"
-      class="account-overview-card"
-      :class="{
-        'account-overview-card--trial-ending': trialEndingSoon && props.view === 'overview',
-        'account-overview-card--trial-ended': trialEnded && props.view === 'overview',
-        'account-overview-card--access-ending':
-          countdownTone === 'orange' && !trialCountdown && props.view === 'overview',
-        'account-overview-card--access-ended': finiteAccessExpired && props.view === 'overview',
-      }"
-    >
-      <div>
-        <p class="account-kicker">strIDEterm Mobile</p>
-        <h3 v-if="phase === 'ready'">{{ stateCopy.title }}</h3>
-        <h3 v-else>Take your desktop with you</h3>
-        <p v-if="phase !== 'ready'" class="account-lead">
-          Open terminals, follow tasks, and receive notifications on your phone.
-        </p>
-      </div>
-      <template v-if="!account.available">
-        <p class="account-note">Mobile account features are available in the desktop app.</p>
-      </template>
-      <template v-else-if="phase === 'unconfigured'">
-        <p class="account-note account-note--warn">Mobile access is not configured in this build.</p>
-      </template>
-      <template v-else-if="phase === 'signed-out' || (phase === 'signing-in' && !auth)">
-        <div class="onboarding-choice">
-          <label :class="['onboarding-option', { 'onboarding-option--selected': intent === 'enrol-with-trial' }]">
-            <input v-model="intent" type="radio" value="enrol-with-trial" />
-            <span
-              ><strong>Start with 14 days free</strong
-              ><small>Set up this desktop and explore Mobile first.</small></span
-            >
-          </label>
-          <label :class="['onboarding-option', { 'onboarding-option--selected': intent === 'enrol' }]">
-            <input v-model="intent" type="radio" value="enrol" />
-            <span><strong>Sign in to an existing account</strong><small>Add this desktop to your account.</small></span>
-          </label>
-        </div>
-        <label class="account-field"
-          ><span>Email</span
-          ><input v-model="email" type="email" autocomplete="username" :disabled="busy || bootstrapPreparing"
-        /></label>
-        <button
-          type="button"
-          class="button account-overview-card__action"
-          :disabled="busy || bootstrapPreparing || !email || !account.state.signInAvailable"
-          @click="act('continue', submitContinue)"
-        >
-          <span v-if="pendingAction === 'continue'" class="button-spinner" aria-hidden="true"></span>
-          Continue with email
-        </button>
-        <p class="account-note">
-          We'll email you a one-time sign-in link. The desktop app is free; Mobile includes a 14-day trial and requires
-          a plan afterwards.
-        </p>
-        <button type="button" class="link account-restore" @click="intent = 'recover-uid'">
-          Restore a previous enrolment
-        </button>
-        <p v-if="!account.state.signInAvailable" class="account-note account-note--warn">
-          Signing in is not available in this build.<span v-if="signInUnavailableReason">
-            {{ signInUnavailableReason }}</span
-          >
-        </p>
-      </template>
-      <template v-else-if="phase === 'enrolling'">
-        <p class="account-note">
-          Signed in as <strong>{{ account.state.ownerEmail }}</strong>. Finish adding this desktop.
-        </p>
-        <div class="account-actions">
-          <button type="button" class="button" :disabled="busy" @click="act('enrol', () => account.enrol('register'))">
-            Add this desktop
-          </button>
-          <button
-            type="button"
-            class="button button--ghost"
-            :disabled="busy"
-            @click="act('recover', () => account.enrol('recover-uid'))"
-          >
-            Restore enrolment
-          </button>
-        </div>
-      </template>
-      <template v-else-if="phase === 'ready'">
-        <div class="account-overview-card__facts">
-          <span>{{ account.state.ownerEmail }}</span>
-          <span v-if="entitlement?.planLabel">{{ entitlement.planLabel }}</span>
-        </div>
-        <div
-          v-if="countdownDeadline !== null || trialEnded || endedFiniteAccess"
-          :class="[
-            'trial-indicator',
-            {
-              'trial-indicator--ending': trialEndingSoon,
-              'trial-indicator--warning': countdownTone === 'orange',
-              'trial-indicator--critical': countdownTone === 'red' && !accessEnded,
-              'trial-indicator--expired': accessEnded,
-            },
-          ]"
-          role="status"
-        >
-          <div class="trial-indicator__heading">
-            <span v-if="!accessEnded"
-              ><strong>{{ countdownAmount }}</strong
-              ><small>{{ countdownUnit }}</small></span
-            >
-            <span v-else class="trial-indicator__ended">
-              {{ trialEnded ? "Mobile access has ended" : "Access has ended" }}
-            </span>
-            <small
-              >{{ accessEnded ? "Ended" : trialCountdown ? "Ends" : "Access until" }}
-              {{ formatDateTime(countdownDeadline ?? endedTrialDeadline ?? undefined) }}</small
-            >
-          </div>
-          <div
-            class="trial-indicator__track"
-            :class="[`trial-indicator__track--${countdownTone}`, countdownUsesHours && 'trial-indicator__track--hours']"
-            role="img"
-            :aria-label="
-              accessEnded
-                ? `${trialCountdown ? 'Trial' : 'Mobile access'} ended; 0 of ${countdownSegmentsTotal} ${countdownUsesHours ? 'hours' : 'days'} remain.`
-                : `${countdownAmount} ${countdownUnit}; ${countdownSegmentsFilled} of ${countdownSegmentsTotal} ${countdownUsesHours ? 'hour' : 'day'} segments filled.`
-            "
-          >
-            <span
-              v-for="segment in countdownSegmentsTotal"
-              :key="segment"
-              class="trial-indicator__segment"
-              :class="{ 'trial-indicator__segment--filled': segment <= countdownSegmentsFilled }"
-              aria-hidden="true"
-            ></span>
-          </div>
-          <small v-if="accessEnded">Review your account to restore mobile access.</small>
-          <small v-else>{{
-            props.phoneCount > 0 ? "Manage your connected phones below." : "Connect your phone to get started."
-          }}</small>
-        </div>
-        <div
-          v-else-if="cancellationAt !== undefined && cancellationCountdown"
-          class="trial-indicator cancellation-indicator"
-          role="status"
-        >
-          <div class="trial-indicator__heading">
-            <span
-              ><strong v-if="cancellationCountdown.amount">{{ cancellationCountdown.amount }}</strong
-              ><small>{{ cancellationCountdown.unit }}</small></span
-            >
-            <small>Cancels {{ formatDateTime(cancellationAt) }}</small>
-          </div>
-          <small>Mobile remains available until cancellation. The subscription will not renew.</small>
-        </div>
-        <p v-else-if="entitlement?.state === 'active' && entitlement?.renewalAt" class="account-note">
-          Renews {{ formatDate(entitlement.renewalAt) }}
-        </p>
-        <p
-          v-else-if="entitlement?.state === 'active' && entitlement?.source !== 'subscription' && entitlement?.notAfter"
-          class="account-note"
-        >
-          Access until {{ formatDate(entitlement.notAfter) }}
-        </p>
-        <p v-if="entitlement?.state === 'past_due'" class="account-note account-note--warn">
-          Update your payment details to keep Mobile access.
-        </p>
-        <p
-          v-else-if="entitlement?.state === 'lapsed' || entitlement?.state === 'revoked'"
-          class="account-note account-note--warn"
-        >
-          Mobile access has ended. Review your plan to restore it.
-        </p>
-        <p v-else-if="!entitlement" :class="['account-note', { 'account-note--warn': !busy }]">
-          {{
-            busy
-              ? "Fetching your account details."
-              : "Account details are unavailable right now. Try loading them again."
-          }}
-        </p>
-        <div v-if="entitlement" class="account-actions">
-          <button
-            v-if="hasActiveHostedAccess && !accessEnded"
-            type="button"
-            class="button account-overview-card__action"
-            @click="openPhones"
-          >
-            {{ props.phoneCount > 0 ? "Manage phones" : "Connect first phone" }}
-          </button>
-          <button
-            type="button"
-            :class="['button', { 'button--ghost': hasActiveHostedAccess && !accessEnded }]"
-            @click="emit('navigate-account')"
-          >
-            {{
-              accessEnded || (entitlement?.state !== "trial" && !hasActiveHostedAccess)
-                ? "Review account"
-                : entitlement?.state === "trial"
-                  ? "View plans"
-                  : "Plan and account"
-            }}
-          </button>
-        </div>
-        <button
-          v-else-if="!busy"
-          type="button"
-          class="button button--ghost account-overview-card__action"
-          :disabled="busy"
-          @click="account.refreshOverview()"
-        >
-          Retry
-        </button>
-      </template>
-    </div>
+    <AccountOverviewCard v-if="!completingPurpose && props.view === 'overview' && !auth && !requestedAuth" />
 
     <div v-if="!completingPurpose && (props.view === 'account' || auth)" class="account-detail">
       <p v-if="!account.available" class="account-note">The hosted account is only available in the desktop app.</p>
@@ -1001,130 +872,7 @@ async function closeDelete(): Promise<void> {
            Rendered in EVERY phase that can have one, and deliberately not as a phase of its own for
            an enrolled desktop: reauthenticating must not hide the device list and the entitlement
            this page exists to show (plan §8, Fáze 3). -->
-        <div
-          v-if="auth && !['signout-installation', 'delete-account'].includes(auth.purpose)"
-          class="account-confirm account-auth"
-          tabindex="-1"
-        >
-          <template v-if="auth.phase === 'sending'">
-            <h4>Sending a sign-in link…</h4>
-            <p class="account-note">To {{ auth.email }}.</p>
-          </template>
-
-          <template v-else-if="auth.phase === 'awaiting-confirmation'">
-            <h4>Email confirmed — finish on this computer</h4>
-            <p class="account-note">
-              You opened the link sent to <strong>{{ auth.email }}</strong>, so that address is confirmed. Nothing has
-              happened on this computer yet.
-            </p>
-            <p class="account-note">{{ confirmNextStepCopy }}</p>
-            <p class="account-note account-note--muted">
-              Not your address, or you did not ask for this link? Choose Cancel — nothing on this computer changes.
-            </p>
-            <div class="account-actions">
-              <button
-                type="button"
-                class="button"
-                :disabled="busy"
-                @click="act('confirm', () => account.confirmSignIn())"
-              >
-                <span v-if="pendingAction === 'confirm'" class="button-spinner" aria-hidden="true"></span>
-                {{ confirmButtonLabel }}
-              </button>
-              <button type="button" class="button button--ghost" :disabled="busy" @click="account.cancelSignIn()">
-                Cancel
-              </button>
-            </div>
-          </template>
-
-          <template v-else-if="auth.phase === 'verifying'">
-            <h4>Signing in…</h4>
-            <p class="account-note">Checking the link and this computer's account.</p>
-          </template>
-
-          <template v-else>
-            <h4>Check your email</h4>
-            <!-- "SENT", NEVER "DELIVERED" (plan §8, Fáze 3). A successful request to the identity
-               service is not evidence that a message arrived — and with enumeration protection on,
-               it is not even evidence that the address exists. -->
-            <!-- AND "UNKNOWN" IS A THIRD ANSWER (F03). When the send request went out and no answer
-               came back, this desktop cannot claim it was sent and must not claim it failed: the
-               message may be in the mailbox, and the attempt is still completable. Asking for another
-               one invalidates whatever did arrive (phase-0 row 26), so checking comes first. -->
-            <p v-if="auth.sendOutcome === 'unknown'" class="account-note account-note--warn">
-              The sign-in service did not confirm whether the link to <strong>{{ auth.email }}</strong> was sent. It may
-              have arrived anyway — check that mailbox, including the spam folder, and open the newest message. Only ask
-              for another link if nothing is there: a new one stops the older link working.
-            </p>
-            <p v-else class="account-note">
-              A sign-in link was sent to <strong>{{ auth.email }}</strong>. Open it on this computer or on your phone —
-              either finishes the sign-in here. If it is not there, check the spam folder.
-            </p>
-            <p v-if="signInNextStepCopy" class="account-note">{{ signInNextStepCopy }}</p>
-            <p class="account-note account-note--muted">
-              The link works for about {{ expiresInMinutes }} more minute{{ expiresInMinutes === 1 ? "" : "s" }}. If you
-              ask for another one, only the newest message works.
-            </p>
-            <p v-if="auth.manualOnly" class="account-note account-note--warn">
-              The sign-in service could not be reached, so this link cannot be confirmed in the browser. Paste the whole
-              link below instead.
-            </p>
-            <div class="account-actions">
-              <button
-                type="button"
-                class="button button--ghost"
-                :disabled="busy || resendInSeconds > 0"
-                @click="act('resend', () => account.resendSignIn())"
-              >
-                <span v-if="pendingAction === 'resend'" class="button-spinner" aria-hidden="true"></span>
-                {{ resendInSeconds > 0 ? `Send it again in ${resendInSeconds}s` : "Send it again" }}
-              </button>
-              <button type="button" class="button button--ghost" :disabled="busy" @click="account.cancelSignIn()">
-                Use a different address
-              </button>
-              <button type="button" class="link" @click="showPaste = !showPaste">
-                {{ showPaste ? "Hide" : "Paste the link from the email" }}
-              </button>
-            </div>
-            <div v-if="showPaste || auth.manualOnly" class="account-paste">
-              <label class="account-field">
-                <span>Paste the whole sign-in link from the email</span>
-                <input
-                  v-model="pastedLink"
-                  type="text"
-                  autocomplete="off"
-                  spellcheck="false"
-                  :disabled="busy"
-                  placeholder="https://…"
-                />
-              </label>
-              <button
-                type="button"
-                class="button"
-                :disabled="busy || !pastedLink"
-                @click="act('paste', submitPastedLink)"
-              >
-                <span v-if="pendingAction === 'paste'" class="button-spinner" aria-hidden="true"></span>
-                Use this link
-              </button>
-              <!-- WHERE THE LINK ACTUALLY IS, because selecting the words does not get it. Phase 0's
-                 delivery step read a real message: the sign-in mail is `multipart/alternative`, its
-                 HTML part carries the whole URL in ONE anchor whose text is "Sign in to …", and its
-                 plain-text alternative carries that same text and NO URL at all. So a person who
-                 selects and copies what they can see pastes a sentence here and meets `invalid-code`
-                 for a reason nothing on this page would have explained. -->
-              <p class="account-note account-note--muted">
-                The message shows the link as words to click, not as an address — copy the link itself (right-click it
-                and choose to copy the address). strIDEterm reads the link and never opens it. The field is cleared as
-                soon as it is used.
-              </p>
-            </div>
-            <p class="account-note account-note--muted">
-              Cancelling stops this computer waiting for the link. It does not make the link itself stop working — only
-              the sign-in service decides that.
-            </p>
-          </template>
-        </div>
+        <AccountConfirmForm v-if="auth && !['signout-installation', 'delete-account'].includes(auth.purpose)" />
 
         <!-- Signed out ------------------------------------------------------------------------- -->
         <template v-if="props.view === 'account' && (phase === 'signed-out' || (phase === 'signing-in' && !auth))">
@@ -1206,161 +954,7 @@ async function closeDelete(): Promise<void> {
 
         <!-- Ready --------------------------------------------------------------------------------- -->
         <template v-else-if="props.view === 'account' && phase === 'ready'">
-          <section class="account-section account-section--plan">
-            <header class="account-header">
-              <div>
-                <p class="account-section__eyebrow">Plan and billing</p>
-                <h4 :class="`account-state account-state--${stateCopy.tone}`">{{ stateCopy.title }}</h4>
-                <p class="account-note account-owner-identity">
-                  <strong v-if="account.state.ownerEmail">Signed in as {{ account.state.ownerEmail }}</strong>
-                  <strong v-else-if="rememberedOwnerEmail">Signed in as {{ rememberedOwnerEmail }}</strong>
-                  <strong v-else-if="overview?.accountDisplay">Account {{ overview.accountDisplay }}</strong>
-                  <span v-else>Account email unavailable</span>
-                  <small v-if="!account.state.ownerEmail && rememberedOwnerEmail"
-                    >Login email remembered on this computer</small
-                  >
-                  <small v-else-if="!account.state.ownerEmail && overview?.accountDisplay"
-                    >Email partly hidden for privacy</small
-                  >
-                  <span>{{ entitlement?.planLabel ?? "strIDEterm" }}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                class="button button--ghost button--small"
-                :disabled="busy"
-                @click="account.refreshOverview()"
-              >
-                Refresh
-              </button>
-            </header>
-
-            <!-- The dates, as dates -->
-            <dl class="account-facts">
-              <template v-if="entitlement?.state === 'trial'">
-                <dt>Trial ends</dt>
-                <dd>{{ formatDate(entitlement?.notAfter) }}</dd>
-              </template>
-              <template v-else-if="cancellationAt !== undefined">
-                <dt>Cancels on</dt>
-                <dd>{{ formatDateTime(cancellationAt) }}</dd>
-              </template>
-              <template v-else-if="entitlement?.renewalAt">
-                <dt>Renews</dt>
-                <dd>{{ formatDate(entitlement?.renewalAt) }}</dd>
-              </template>
-              <template
-                v-else-if="
-                  entitlement?.notAfter && (entitlement?.state !== 'active' || entitlement?.source !== 'subscription')
-                "
-              >
-                <dt>Access until</dt>
-                <dd>{{ formatDate(entitlement?.notAfter) }}</dd>
-              </template>
-            </dl>
-
-            <p
-              v-if="cancellationCountdown"
-              class="account-note account-note--warn cancellation-countdown"
-              role="status"
-            >
-              <strong v-if="cancellationCountdown.amount"
-                >{{ cancellationCountdown.amount }} {{ cancellationCountdown.unit }}.</strong
-              >
-              <strong v-else>{{ cancellationCountdown.unit }}.</strong>
-              Mobile remains available until cancellation; this subscription will not renew.
-            </p>
-
-            <p v-if="entitlement?.state === 'past_due'" class="account-note account-note--warn">
-              A payment did not go through. Everything local keeps working; update the payment method in the billing
-              portal to keep the hosted features.
-            </p>
-            <p
-              v-else-if="entitlement?.state === 'lapsed' || entitlement?.state === 'revoked'"
-              class="account-note account-note--warn"
-            >
-              The hosted features are off. Your terminals, workspaces, the LAN server and Quick Tunnel are free and
-              unaffected.
-            </p>
-
-            <!-- Offers: server-supplied, never a price this client assembled -->
-            <div v-if="overview?.billingConfigured && canChoosePlan" class="account-offers">
-              <button
-                v-for="(offer, index) in overview?.offers ?? []"
-                :key="offer.offerId"
-                type="button"
-                :class="['button', { 'button--ghost': index > 0 }]"
-                :disabled="busy || account.checkoutRequestInFlight || account.checkoutPendingOfferId !== null"
-                @click="startPurchase(offer.offerId)"
-              >
-                {{ offer.billingPeriod === "annual" ? "Subscribe yearly" : "Subscribe monthly" }} —
-                {{ offer.formattedPrice }}
-              </button>
-              <button
-                v-if="canStartTrial"
-                type="button"
-                class="button button--ghost"
-                :disabled="busy"
-                @click="startTrialFlow"
-              >
-                Start 14-day trial
-              </button>
-            </div>
-            <p v-if="trialIneligibilityMessage" class="account-note account-note--warn">
-              {{ trialIneligibilityMessage }}
-            </p>
-            <p
-              v-if="account.checkoutRequestInFlight && canChoosePlan"
-              class="account-note"
-              role="status"
-              aria-live="polite"
-            >
-              Preparing checkout…
-            </p>
-            <div v-else-if="account.checkoutPendingOfferId && canChoosePlan" class="account-offers">
-              <p class="account-note account-note--warn" role="status" aria-live="polite">
-                A checkout request is still pending. Another plan cannot be started until this one is resolved.
-              </p>
-              <button
-                type="button"
-                class="button button--ghost"
-                :disabled="busy || account.checkoutRequestInFlight"
-                @click="retryPendingCheckout"
-              >
-                Retry this checkout
-              </button>
-            </div>
-            <div v-if="account.checkoutLinkAvailable && canChoosePlan" class="account-offers">
-              <p class="account-note">
-                The checkout opened in your browser. If the page could not start, copy the link and try it in another
-                browser.
-              </p>
-              <button
-                type="button"
-                class="button button--ghost"
-                :disabled="busy || account.checkoutRequestInFlight"
-                @click="copyCheckoutLink"
-              >
-                {{ checkoutLinkCopied ? "Checkout link copied" : "Copy checkout link" }}
-              </button>
-            </div>
-            <button
-              v-if="overview?.billingConfigured && entitlement?.source === 'subscription'"
-              type="button"
-              :class="['button', { 'button--ghost': canChoosePlan }]"
-              :disabled="busy"
-              @click="startPortal"
-            >
-              Manage billing
-            </button>
-            <p v-else-if="!overview?.billingConfigured" class="account-note">
-              Subscriptions are not available in this build.
-            </p>
-
-            <p v-if="entitlement?.source === 'subscription'" class="account-note account-note--muted">
-              Payment methods, invoices and cancellation are handled in the billing portal.
-            </p>
-          </section>
+          <AccountInstallationSection />
 
           <!-- Usage -->
           <section class="account-section">
@@ -1550,288 +1144,7 @@ async function closeDelete(): Promise<void> {
           </details>
 
           <!-- Destructive -->
-          <details
-            class="account-section account-disclosure account-disclosure--danger"
-            :open="showSignOut || showDelete || signOutConfirmation || deleteConfirmation || acceptedDeletion"
-          >
-            <summary>
-              <span
-                ><strong>Sign out or close account</strong
-                ><small>Actions that disconnect devices or remove data</small></span
-              >
-            </summary>
-            <p class="account-owner-identity">
-              <strong v-if="account.state.ownerEmail">Signed in as {{ account.state.ownerEmail }}</strong>
-              <strong v-else-if="rememberedOwnerEmail">Signed in as {{ rememberedOwnerEmail }}</strong>
-              <strong v-else-if="overview?.accountDisplay">Account {{ overview.accountDisplay }}</strong>
-              <span v-else>The account email is unavailable. Enter it when asked to sign in again.</span>
-              <small v-if="!account.state.ownerEmail && rememberedOwnerEmail"
-                >Login email remembered on this computer</small
-              >
-              <small v-else-if="!account.state.ownerEmail && overview?.accountDisplay"
-                >Email partly hidden for privacy</small
-              >
-            </p>
-            <div v-if="!acceptedDeletion" class="account-danger">
-              <div class="account-action-choice">
-                <div>
-                  <strong>Sign out</strong><small>Remove hosted access from this desktop; keep the account open.</small>
-                </div>
-                <button
-                  type="button"
-                  class="button button--ghost"
-                  :disabled="busy || pendingAction !== null"
-                  title="Removes hosted access from this desktop. Your account remains open."
-                  @click="openSignOut"
-                >
-                  Sign out of this desktop
-                </button>
-              </div>
-              <div class="account-action-choice account-action-choice--delete">
-                <div>
-                  <strong>Delete account</strong><small>Permanently close the account and remove its data.</small>
-                </div>
-                <button
-                  type="button"
-                  class="button button--danger"
-                  :disabled="busy || pendingAction !== null"
-                  title="Permanently closes the account and removes its data."
-                  @click="openDelete"
-                >
-                  Delete account
-                </button>
-              </div>
-            </div>
-
-            <div v-if="showSignOut" class="account-confirm">
-              <h5>Sign out of this desktop?</h5>
-              <p v-if="(overview?.mobileDevices ?? []).some((device) => device.state === 'active')">
-                This removes this desktop from the account. Any phones paired to this desktop will disconnect and need
-                to be paired again if you sign it back in. Local terminals keep working.
-              </p>
-              <p v-else>
-                This removes hosted access from this desktop. Your account, subscription and other devices stay as they
-                are. Local terminals keep working.
-              </p>
-              <div v-if="needsReauth || signOutConfirmation" class="account-reauth account-reauth--inline">
-                <p class="account-note account-note--warn">
-                  Confirm the link in the email to sign out this desktop automatically.
-                </p>
-                <p v-if="signOutConfirmation" class="account-note" role="status" aria-live="polite">
-                  {{
-                    auth?.phase === "sending"
-                      ? "Sending confirmation email…"
-                      : auth?.phase === "verifying"
-                        ? "Verifying email and signing out…"
-                        : `Confirm the link sent to ${auth?.email}; this desktop will sign out automatically.`
-                  }}
-                </p>
-                <button
-                  v-if="signOutConfirmation"
-                  type="button"
-                  class="button button--ghost"
-                  :disabled="busy"
-                  @click="closeSignOut"
-                >
-                  Cancel confirmation
-                </button>
-                <label v-if="!signOutConfirmation && !account.state.ownerEmail" class="account-field">
-                  <span>Your account email</span>
-                  <input v-model="email" type="email" autocomplete="username" :disabled="busy" />
-                </label>
-                <button
-                  v-if="!signOutConfirmation"
-                  type="button"
-                  class="button"
-                  :disabled="busy || pendingAction !== null || (!account.state.ownerEmail && !email)"
-                  @click="requestSignOutReauth"
-                >
-                  <span v-if="pendingAction === 'signout-reauth'" class="button-spinner" aria-hidden="true"></span>
-                  Send confirmation and sign out
-                </button>
-                <div
-                  v-if="signOutConfirmation && auth && auth.phase !== 'sending' && auth.phase !== 'verifying'"
-                  class="account-actions account-action-followup"
-                >
-                  <button
-                    type="button"
-                    class="button button--ghost"
-                    :disabled="busy || resendInSeconds > 0"
-                    @click="act('resend', () => account.resendSignIn())"
-                  >
-                    {{ resendInSeconds > 0 ? `Resend in ${resendInSeconds}s` : "Resend email" }}
-                  </button>
-                  <button type="button" class="button button--ghost" :disabled="busy" @click="showPaste = !showPaste">
-                    {{ showPaste ? "Hide link field" : "Paste email link" }}
-                  </button>
-                </div>
-                <div v-if="signOutConfirmation && auth && (showPaste || auth.manualOnly)" class="account-paste">
-                  <label class="account-field"
-                    ><span>Paste the whole sign-in link</span
-                    ><input v-model="pastedLink" type="text" autocomplete="off" :disabled="busy"
-                  /></label>
-                  <button
-                    type="button"
-                    class="button button--ghost"
-                    :disabled="busy || !pastedLink"
-                    @click="submitPastedLink"
-                  >
-                    Verify link
-                  </button>
-                </div>
-              </div>
-              <p v-if="errorMessage" class="account-error account-error--inline" role="alert">
-                {{ errorMessage }}
-              </p>
-              <p v-if="pendingAction === 'signout'" class="account-note" role="status">Signing out of this desktop…</p>
-              <div class="account-actions">
-                <button
-                  v-if="!needsReauth && !auth && !signOutConfirmation"
-                  type="button"
-                  class="button button--danger"
-                  title="Signs out this desktop and removes its hosted access."
-                  :disabled="busy || pendingAction !== null || needsReauth"
-                  @click="act('signout', submitSignOut)"
-                >
-                  <span v-if="pendingAction === 'signout'" class="button-spinner" aria-hidden="true"></span>
-                  Sign out of this desktop
-                </button>
-                <button
-                  v-if="!signOutConfirmation"
-                  type="button"
-                  class="button button--ghost"
-                  :disabled="pendingAction !== null"
-                  @click="closeSignOut"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-
-            <div v-if="showDelete" class="account-confirm account-confirm--danger">
-              <template v-if="acceptedDeletion">
-                <h5>Account deletion submitted</h5>
-                <p class="account-note" role="status" aria-live="polite">
-                  The deletion request was accepted.
-                  {{
-                    account.state.accountAction?.providerCancellationRequired
-                      ? "Subscription cancellation is still being processed."
-                      : "The account and its data are being removed."
-                  }}
-                </p>
-              </template>
-              <template v-else>
-                <h5>Delete this account permanently?</h5>
-                <p>
-                  This closes the account for every device, cancels the subscription and deletes the personal data. It
-                  cannot be undone. Type <code>DELETE MY ACCOUNT</code> to confirm.
-                </p>
-                <label v-if="!deleteConfirmation" class="account-field">
-                  <span>Type DELETE MY ACCOUNT to confirm</span>
-                  <input v-model="confirmationPhrase" type="text" :disabled="busy || deleteConfirmation" />
-                </label>
-                <div v-if="needsReauth || deleteConfirmation" class="account-reauth account-reauth--inline">
-                  <p class="account-note account-note--warn">
-                    Confirm the link in the email to permanently delete this account automatically.
-                  </p>
-                  <p v-if="deleteConfirmation" class="account-note" role="status" aria-live="polite">
-                    {{
-                      auth?.phase === "sending"
-                        ? "Sending confirmation email…"
-                        : auth?.phase === "verifying"
-                          ? "Verifying email and deleting the account…"
-                          : `Confirm the link sent to ${auth?.email}; the account will be deleted automatically.`
-                    }}
-                  </p>
-                  <button
-                    v-if="deleteConfirmation"
-                    type="button"
-                    class="button button--ghost"
-                    :disabled="busy"
-                    @click="closeDelete"
-                  >
-                    Cancel confirmation
-                  </button>
-                  <label v-if="!deleteConfirmation && !account.state.ownerEmail" class="account-field">
-                    <span>Your account email</span>
-                    <input v-model="email" type="email" autocomplete="username" :disabled="busy" />
-                  </label>
-                  <button
-                    v-if="!deleteConfirmation && !acceptedDeletion"
-                    type="button"
-                    class="button button--danger"
-                    :disabled="
-                      busy ||
-                      pendingAction !== null ||
-                      (!account.state.ownerEmail && !email) ||
-                      confirmationPhrase !== 'DELETE MY ACCOUNT'
-                    "
-                    @click="requestDeleteReauth"
-                  >
-                    <span v-if="pendingAction === 'delete-reauth'" class="button-spinner" aria-hidden="true"></span>
-                    Send confirmation and delete account
-                  </button>
-                  <div
-                    v-if="deleteConfirmation && auth && auth.phase !== 'sending' && auth.phase !== 'verifying'"
-                    class="account-actions account-action-followup"
-                  >
-                    <button
-                      type="button"
-                      class="button button--ghost"
-                      :disabled="busy || resendInSeconds > 0"
-                      @click="act('resend', () => account.resendSignIn())"
-                    >
-                      {{ resendInSeconds > 0 ? `Resend in ${resendInSeconds}s` : "Resend email" }}
-                    </button>
-                    <button type="button" class="button button--ghost" :disabled="busy" @click="showPaste = !showPaste">
-                      {{ showPaste ? "Hide link field" : "Paste email link" }}
-                    </button>
-                  </div>
-                  <div v-if="deleteConfirmation && auth && (showPaste || auth.manualOnly)" class="account-paste">
-                    <label class="account-field"
-                      ><span>Paste the whole sign-in link</span
-                      ><input v-model="pastedLink" type="text" autocomplete="off" :disabled="busy"
-                    /></label>
-                    <button
-                      type="button"
-                      class="button button--ghost"
-                      :disabled="busy || !pastedLink"
-                      @click="submitPastedLink"
-                    >
-                      Verify link
-                    </button>
-                  </div>
-                </div>
-                <p v-if="errorMessage" class="account-error account-error--inline" role="alert">
-                  {{ errorMessage }}
-                </p>
-                <p v-if="pendingAction === 'delete-account'" class="account-note" role="status">Deleting account…</p>
-                <div class="account-actions">
-                  <button
-                    v-if="!needsReauth && !auth && !deleteConfirmation"
-                    type="button"
-                    class="button button--danger"
-                    :disabled="
-                      busy || pendingAction !== null || confirmationPhrase !== 'DELETE MY ACCOUNT' || needsReauth
-                    "
-                    @click="act('delete-account', submitDelete)"
-                  >
-                    <span v-if="pendingAction === 'delete-account'" class="button-spinner" aria-hidden="true"></span>
-                    Delete account
-                  </button>
-                  <button
-                    v-if="!deleteConfirmation && !acceptedDeletion"
-                    type="button"
-                    class="button button--ghost"
-                    :disabled="pendingAction !== null"
-                    @click="closeDelete"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </template>
-            </div>
-          </details>
+          <AccountDangerZone />
         </template>
       </template>
 
@@ -1882,323 +1195,12 @@ async function closeDelete(): Promise<void> {
   </section>
 </template>
 
+<style scoped src="./settings-account-tab.css"></style>
+
 <style scoped>
-.account-tab {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(100%, 820px);
-  max-width: 820px;
-}
-.account-tab h3,
-.account-tab h4,
-.account-tab h5 {
-  margin: 0;
-}
-.account-overview-card {
-  display: grid;
-  gap: 14px;
-  padding: clamp(18px, 3vw, 28px);
-  border: 1px solid color-mix(in srgb, var(--accent, #f2a63b) 28%, var(--border, #333));
-  border-radius: 12px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent, #f2a63b) 9%, transparent), transparent 65%);
-}
-.account-overview-card--trial-ending {
-  border-color: color-mix(in srgb, var(--warn, #d08a34) 60%, var(--border, #333));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--warn, #d08a34) 10%, transparent), transparent 65%);
-}
-.account-overview-card--access-ending {
-  border-color: color-mix(in srgb, var(--warn, #d08a34) 60%, var(--border, #333));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--warn, #d08a34) 10%, transparent), transparent 65%);
-}
-.account-overview-card--trial-ended {
-  border-color: color-mix(in srgb, var(--danger, #e05252) 68%, var(--border, #333));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--danger, #e05252) 13%, transparent), transparent 65%);
-}
-.account-overview-card--access-ended {
-  border-color: color-mix(in srgb, var(--danger, #e05252) 68%, var(--border, #333));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--danger, #e05252) 13%, transparent), transparent 65%);
-}
-.account-overview-card--trial-ended .account-kicker,
-.account-overview-card--trial-ended h3,
-.account-overview-card--access-ended .account-kicker,
-.account-overview-card--access-ended h3 {
-  color: var(--danger, #e05252);
-}
-.account-kicker {
-  margin: 0 0 5px;
-  color: var(--accent, #f2a63b);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.account-overview-card h3 {
-  font-size: 21px;
-  font-weight: 650;
-}
-.account-lead {
-  max-width: 54ch;
-  margin: 7px 0 0;
-  color: var(--text, #f2f2f2);
-  font-size: 13px;
-  line-height: 1.55;
-}
-.onboarding-choice {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.onboarding-option {
-  display: flex;
-  gap: 9px;
-  min-width: 0;
-  padding: 11px;
-  border: 1px solid var(--border, #333);
-  border-radius: 8px;
-  cursor: pointer;
-  background: color-mix(in srgb, var(--panel) 94%, rgba(var(--tint), 0.04));
-}
-.onboarding-option--selected {
-  border-color: color-mix(in srgb, var(--accent, #f2a63b) 72%, var(--border, #333));
-  background: color-mix(in srgb, var(--accent, #f2a63b) 10%, transparent);
-}
-.onboarding-option input[type="radio"] {
-  flex: 0 0 16px;
-  align-self: center;
-  width: 16px;
-  min-width: 16px;
-  max-width: 16px;
-  height: 16px;
-  min-height: 16px;
-  max-height: 16px;
-  margin: 0;
-  padding: 0;
-  accent-color: var(--accent, #f2a63b);
-}
-.onboarding-option span {
-  display: grid;
-  gap: 3px;
-  color: var(--text);
-  letter-spacing: normal;
-  text-transform: none;
-}
-.onboarding-option strong,
-.onboarding-option small {
-  letter-spacing: normal;
-  text-transform: none;
-}
-.onboarding-option small {
-  color: var(--muted);
-  line-height: 1.35;
-}
-.account-restore {
-  justify-self: start;
-}
-.account-overview-card__action {
-  justify-self: start;
-}
-.account-overview-card__facts {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  color: color-mix(in srgb, var(--muted) 45%, var(--text));
-  font-size: 12px;
-}
-.trial-indicator {
-  display: grid;
-  gap: 6px;
-  font-size: 12px;
-}
-.trial-indicator--ending {
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--warn, #d08a34) 45%, var(--border, #333));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--warn, #d08a34) 8%, transparent);
-}
-.trial-indicator--ending .trial-indicator__heading > span :is(strong, small) {
-  color: var(--warn, #d08a34);
-}
-.trial-indicator--warning {
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--warn, #d08a34) 45%, var(--border, #333));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--warn, #d08a34) 8%, transparent);
-}
-.trial-indicator--warning .trial-indicator__heading > span :is(strong, small) {
-  color: var(--warn, #d08a34);
-}
-.trial-indicator--critical {
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--danger, #e05252) 55%, var(--border, #333));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--danger, #e05252) 9%, transparent);
-}
-.trial-indicator--critical .trial-indicator__heading > span :is(strong, small) {
-  color: var(--danger, #e05252);
-}
-.trial-indicator--expired {
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--danger, #e05252) 55%, var(--border, #333));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--danger, #e05252) 9%, transparent);
-}
-.trial-indicator--expired .trial-indicator__ended,
-.trial-indicator--expired .trial-indicator__heading > small {
-  color: var(--danger, #e05252);
-}
-.trial-indicator__ended {
-  font-weight: 600;
-}
-.trial-indicator__heading {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 12px;
-}
-.trial-indicator__heading > span {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.trial-indicator__heading > span strong {
-  color: var(--text, #f2f2f2);
-  font-size: 30px;
-  line-height: 1;
-}
-.trial-indicator__heading > span small {
-  color: var(--text, #f2f2f2);
-  font-weight: 600;
-}
-.trial-indicator__track {
-  display: grid;
-  grid-template-columns: repeat(14, minmax(0, 1fr));
-  gap: 3px;
-  height: 9px;
-}
-.trial-indicator__track--hours {
-  grid-template-columns: repeat(24, minmax(0, 1fr));
-  gap: 2px;
-}
-.trial-indicator__segment {
-  height: 100%;
-  min-width: 0;
-  border-radius: 2px;
-  background: var(--border, #333);
-}
-.trial-indicator__track--red .trial-indicator__segment {
-  background: color-mix(in srgb, var(--danger, #e05252) 30%, var(--border, #333));
-}
-.trial-indicator__track--green .trial-indicator__segment--filled {
-  background: var(--success, #49a876);
-}
-.trial-indicator__track--orange .trial-indicator__segment--filled {
-  background: var(--warn, #d08a34);
-}
-.trial-indicator__track--red .trial-indicator__segment--filled {
-  background: var(--danger, #e05252);
-}
-.trial-indicator small {
-  color: color-mix(in srgb, var(--muted) 45%, var(--text));
-  font-size: 11px;
-}
-.cancellation-indicator {
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--warn, #d08a34) 45%, var(--border, #333));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--warn, #d08a34) 8%, transparent);
-}
-.cancellation-indicator .trial-indicator__heading > span :is(strong, small) {
-  color: var(--warn, #d08a34);
-}
-.cancellation-countdown {
-  margin-top: 10px;
-}
-.account-state--warn {
-  color: var(--warn, #d08a34);
-}
-.account-state--muted {
-  color: var(--muted);
-}
-.account-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-}
 .account-detail {
   display: grid;
   gap: 12px;
-}
-.account-section {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 14px;
-  border: 1px solid var(--border, #333);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--panel) 96%, rgba(var(--tint), 0.03));
-}
-.account-section--plan {
-  border-color: color-mix(in srgb, var(--accent, #f2a63b) 24%, var(--border, #333));
-}
-.account-section__eyebrow {
-  margin: 0 0 3px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.account-section__heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.account-section__heading span {
-  color: var(--muted);
-  font-size: 11px;
-}
-.account-disclosure {
-  display: block;
-}
-.account-disclosure > summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  cursor: pointer;
-  list-style: none;
-}
-.account-disclosure > summary::-webkit-details-marker {
-  display: none;
-}
-.account-disclosure > summary::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  flex: none;
-  margin-left: 2px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
-  transform: rotate(-45deg);
-}
-.account-disclosure[open] > summary::before {
-  transform: rotate(45deg);
-}
-.account-disclosure > summary span {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.account-disclosure > summary small {
-  color: var(--muted);
-  font-weight: 400;
-}
-.account-disclosure[open] > summary {
-  margin-bottom: 12px;
-}
-.account-disclosure--danger[open] {
-  border-color: color-mix(in srgb, var(--danger, #c0392b) 45%, var(--border, #333));
 }
 .account-support-reference {
   display: grid;
@@ -2216,106 +1218,9 @@ async function closeDelete(): Promise<void> {
 .account-support-reference code {
   overflow-wrap: anywhere;
 }
-.account-reauth {
-  display: grid;
-  gap: 10px;
-}
-.account-disclosure .account-field {
-  max-width: 480px;
-}
-.account-disclosure > .account-danger {
-  margin-top: 14px;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.account-owner-identity {
-  display: grid;
-  gap: 3px;
-  margin: 8px 0 12px;
-}
-.account-owner-identity strong {
-  color: var(--text, inherit);
-  font-size: 13px;
-}
-.account-owner-identity small {
-  color: var(--muted);
-}
-.account-note {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.55;
-  margin: 0;
-}
-.account-note--warn {
-  color: var(--warn, #d08a34);
-}
-.account-note--muted {
-  opacity: 0.8;
-}
-.account-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-}
-.account-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.account-offers {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 .account-connect-phone {
   min-height: 32px;
   justify-self: start;
-}
-.account-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 2px 12px;
-  margin: 0;
-  font-size: 12px;
-}
-.account-usage {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
-  margin: 0;
-  padding: 0;
-}
-.account-usage > div {
-  display: grid;
-  gap: 2px;
-  padding: 9px;
-  border: 1px solid var(--border, #333);
-  border-radius: 7px;
-}
-.account-usage strong {
-  font-size: 14px;
-}
-.account-usage span {
-  color: var(--muted);
-  font-size: 10px;
-}
-.account-devices {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.account-devices td {
-  padding: 7px 6px;
-  border-bottom: 1px solid var(--border, #333);
-}
-.account-devices td:first-child {
-  padding-left: 0;
-}
-.account-devices td:last-child {
-  padding-right: 0;
-  text-align: right;
 }
 .account-badge {
   font-size: 10px;
@@ -2365,60 +1270,6 @@ async function closeDelete(): Promise<void> {
     justify-self: start;
   }
 }
-.account-danger {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
-  gap: 10px;
-  margin-top: 14px;
-  flex-wrap: wrap;
-}
-.account-action-choice {
-  display: grid;
-  gap: 11px;
-  padding: 13px;
-  border: 1px solid var(--border, #333);
-  border-radius: 8px;
-  min-width: 0;
-}
-.account-action-choice > div {
-  display: grid;
-  gap: 4px;
-}
-.account-action-choice strong {
-  font-size: 13px;
-}
-.account-action-choice small {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.account-action-choice--delete {
-  border-color: color-mix(in srgb, var(--danger, #c0392b) 48%, var(--border, #333));
-}
-.account-confirm {
-  border: 1px solid var(--border, #333);
-  border-radius: 8px;
-  padding: 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  margin-top: 14px;
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.account-confirm p {
-  margin: 0;
-}
-.account-action-followup {
-  margin-top: 8px;
-}
-.account-confirm .account-field {
-  min-width: 0;
-}
-.account-confirm input {
-  max-width: 100%;
-}
 .account-diagnostics {
   display: grid;
   gap: 12px;
@@ -2429,13 +1280,6 @@ async function closeDelete(): Promise<void> {
 }
 .account-diagnostics .account-field {
   gap: 6px;
-}
-.account-confirm h5 {
-  margin: 0 0 8px;
-  font-size: 13px;
-}
-.account-reauth--inline {
-  margin: 12px 0;
 }
 .account-auth--requested {
   border-color: color-mix(in srgb, var(--accent, #f2a63b) 42%, var(--border, #333));
@@ -2461,24 +1305,6 @@ async function closeDelete(): Promise<void> {
 .account-bootstrap .account-actions {
   margin-top: 8px;
 }
-.account-confirm--danger {
-  border-color: var(--danger, #c0392b);
-}
-/* The waiting panel, which is rendered above the rest of the page rather than instead of it. */
-.account-auth {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.account-auth h4 {
-  margin: 0;
-}
-.account-paste {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 4px;
-}
 /* The progress line. Sits with the alert at the top of the panel, so both are where the eye is. */
 .account-busy {
   display: flex;
@@ -2487,116 +1313,5 @@ async function closeDelete(): Promise<void> {
   margin: 0;
   font-size: 12px;
   color: var(--muted);
-}
-.account-completing {
-  min-height: 220px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  text-align: center;
-}
-.account-completing .account-spinner {
-  width: 28px;
-  height: 28px;
-}
-.account-spinner {
-  width: 12px;
-  height: 12px;
-  flex: none;
-  border: 2px solid var(--border, #333);
-  border-top-color: var(--accent, #ffa424);
-  border-radius: 50%;
-  animation: account-spin 0.8s linear infinite;
-}
-/* The same spinner, inside the button that is waiting. `currentColor` so it works on the accent
-   button and the ghost one without either knowing about the other's palette; the transparent top
-   is what makes the rotation visible. */
-.button-spinner {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  margin-right: 6px;
-  vertical-align: -1px;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  opacity: 0.8;
-  animation: account-spin 0.8s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .button-spinner {
-    animation: none;
-  }
-}
-@keyframes account-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-/* A spinner that cannot stop is a distraction for somebody who has asked the system not to move. */
-@media (prefers-reduced-motion: reduce) {
-  .account-spinner {
-    animation: none;
-  }
-}
-.account-error {
-  color: var(--danger, #c0392b);
-  font-size: 12px;
-  margin: 0;
-}
-/*
- * The inline text affordances — Dismiss, Copy, Hide, and the two disclosure toggles. Everything that
- * DOES something is a `.button` from the app's own set (sidebar.css / git.css); this is only for the
- * ones that read as part of a sentence. Muted rather than accent-coloured: the accent belongs to the
- * one primary action on screen.
- */
-.link {
-  background: none;
-  border: none;
-  color: var(--muted);
-  cursor: pointer;
-  padding: 0;
-  font: inherit;
-  text-decoration: underline;
-}
-.link:hover:not(:disabled) {
-  color: var(--text);
-}
-.link:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.account-tab :is(button, input, select, summary):focus-visible {
-  outline: 2px solid var(--accent, #f2a63b);
-  outline-offset: 2px;
-}
-@media (max-width: 620px) {
-  .onboarding-choice,
-  .account-usage {
-    grid-template-columns: 1fr;
-  }
-  .account-section__heading,
-  .account-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .account-devices,
-  .account-devices tbody,
-  .account-devices tr,
-  .account-devices td {
-    display: block;
-    width: 100%;
-  }
-  .account-devices tr {
-    padding: 7px 0;
-    border-bottom: 1px solid var(--border, #333);
-  }
-  .account-devices td {
-    padding: 2px 0;
-    border: 0;
-    text-align: left !important;
-  }
 }
 </style>
