@@ -1,31 +1,18 @@
 /// <reference types="node" />
-import path from "node:path";
-import { reviewProviderInfo } from "../shared/review-providers.js";
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Effect } from "effect";
-import { execFileText, spawnTextStreaming } from "./process-utils.js";
+import { execFileText } from "./process-utils.js";
 import type { GitWorktreeIntegratePayload } from "./ipc-schemas.js";
-import { reportGitReadProgress } from "./git-read-progress.js";
-import {
-  authHeaderConfigKeys,
-  connectionGitAuthScopes,
-  fallbackGitLogin,
-  createGitConfigEnvProbe,
-  encodeAuthHeader,
-  gitAuthEnvironment,
-  sanitizeGitEnvironment,
-} from "./shared/git-auth-utils.js";
-import { getLogger, redactSecrets } from "./logger.js";
+import { createGitConfigEnvProbe, sanitizeGitEnvironment } from "./shared/git-auth-utils.js";
+import { getLogger } from "./logger.js";
 import { GitCommandError, GitAuthError } from "./effect/errors/git-errors.js";
-import { errorMessage } from "../shared/error-message.js";
 import { httpRetry } from "./effect/schedules.js";
 import { canonicalLockKey, sharedReviewGitLocks } from "./review-git/locks.js";
 import { GitCheckoutWatch, type GitInvalidationScope } from "./git-checkout-watch.js";
 import { GitProcessScheduler, type GitReadPriority } from "./git-process-scheduler.js";
 import type { GitCacheEntry, GitCacheStore } from "./git-cache-store.js";
-import { parseDiffStatLine, parseGitLog, extractErrorMessage } from "./git-parsers.js";
+import { parseDiffStatLine, parseGitLog } from "./git-parsers.js";
 import type {
   StashEntry,
   StashFile,
@@ -52,6 +39,7 @@ import * as gitCommitActions from "./git-commit-actions.js";
 import * as gitBaseBranch from "./git-base-branch.js";
 import * as gitInspect from "./git-inspect.js";
 import * as gitSnapshotCache from "./git-snapshot-cache.js";
+import * as gitExec from "./git-exec.js";
 
 const log = getLogger("git");
 const SNAPSHOT_CACHE_TTL_MS = 8000;
@@ -95,7 +83,8 @@ export class GitManager extends EventEmitter {
   snapshots: Map<string, Record<string, unknown>>;
   execGitImpl: ExecGitImpl | null;
   // Memoized "git >= 2.31" (GIT_CONFIG_* support); see execAuthGit.
-  private supportsGitConfigEnv: () => Promise<boolean>;
+  /** @internal */
+  supportsGitConfigEnv: () => Promise<boolean>;
   now: () => Date;
   worktreeDirtyCache: Map<string, WorktreeDirtyCacheEntry>;
   snapshotCache: Map<string, SnapshotCacheEntry>;
@@ -265,264 +254,68 @@ export class GitManager extends EventEmitter {
     });
   }
 
-  async execGit(
+  execGit(
     cwd: string,
     args: string[],
     opts: { extraEnv?: Record<string, string>; stdin?: string } = {},
   ): Promise<GitExecResult> {
-    return this.scheduleGit(cwd, args, async () => {
-      if (this.execGitImpl) {
-        if (opts.stdin !== undefined) throw new Error("The configured Git runner does not support standard input.");
-        return this.execGitImpl(cwd, args);
-      }
-      const env = opts.extraEnv ? { ...sanitizeGitEnvironment(), ...opts.extraEnv } : sanitizeGitEnvironment();
-      return execFileText("git", args, {
-        cwd,
-        env,
-        ...(this.refreshReason.getStore() || this.gitReadPriority.getStore() === "background"
-          ? { timeout: 15_000 }
-          : {}),
-        ...(opts.stdin === undefined ? {} : { input: opts.stdin }),
-      });
-    });
+    return gitExec.execGit.call(this, cwd, args, opts);
   }
 
-  private scheduleGit<T>(cwd: string, args: string[], task: () => Promise<T>): Promise<T> {
-    const priority = this.gitReadPriority.getStore() ?? "foreground";
-    const area = args.includes("status")
-      ? "status"
-      : args.some((arg) => ["log", "rev-list"].includes(arg))
-        ? "history"
-        : args.includes("diff")
-          ? "diff"
-          : args.includes("rev-parse")
-            ? "discovery"
-            : "refs-or-action";
-    const queuedAt = performance.now();
-    const checkout = createHash("sha256").update(path.resolve(cwd)).digest("hex").slice(0, 12);
-    reportGitReadProgress(1);
-    return this.gitProcessScheduler.run(
-      async () => {
-        reportGitReadProgress(-1);
-        const started = performance.now();
-        let success = false;
-        try {
-          const result = await task();
-          success = true;
-          return result;
-        } finally {
-          reportGitReadProgress(0);
-          log.debug("git command completed", {
-            checkout,
-            reason: this.refreshReason.getStore() || "user-action",
-            area,
-            priority,
-            queueMs: Math.round(started - queuedAt),
-            durationMs: Math.round(performance.now() - started),
-            success,
-          });
-        }
-      },
-      priority,
-      checkout,
-    );
-  }
-
-  private invalidationLogAt = new Map<string, { at: number; suppressed: number }>();
-
-  /** One line per checkout per second at most; polls are periodic by design and not logged. */
   /** @internal */
+  scheduleGit<T>(cwd: string, args: string[], task: () => Promise<T>): Promise<T> {
+    return (gitExec.scheduleGit<T>).call(this, cwd, args, task);
+  }
+
+  /** @internal */
+  invalidationLogAt = new Map<string, { at: number; suppressed: number }>();
+
   logInvalidation(key: string, scope: GitInvalidationScope, paths: string[], reason: string): void {
-    if (reason === "poll") return;
-    const now = this.now().getTime();
-    const last = this.invalidationLogAt.get(key);
-    if (last && now - last.at < 1000) {
-      last.suppressed++;
-      return;
-    }
-    if (this.invalidationLogAt.size > 256) this.invalidationLogAt.clear();
-    this.invalidationLogAt.set(key, { at: now, suppressed: 0 });
-    log.debug("git checkout invalidated", {
-      rootPath: this.watchedBindings.get(key)?.[0]?.root || null,
-      scope,
-      reason,
-      paths: paths.slice(0, 3),
-      suppressed: last?.suppressed || 0,
-    });
+    return gitExec.logInvalidation.call(this, key, scope, paths, reason);
+  }
+
+  scheduleMutationRefresh(key: string): void {
+    return gitExec.scheduleMutationRefresh.call(this, key);
   }
 
   /** @internal */
-  scheduleMutationRefresh(key: string): void {
-    if (this.disposed) return;
-    this.mutationRefreshKeys.add(key);
-    if (this.mutationRefreshTimer) return;
-    this.mutationRefreshTimer = setTimeout(() => {
-      this.mutationRefreshTimer = null;
-      const workspaces = [...this.mutationRefreshKeys]
-        .flatMap((physicalKey) => this.watchedBindings.get(physicalKey) || [])
-        .map(({ workspace, root }) => ({ ...workspace, cwd: root, gitRoots: [root] }));
-      this.mutationRefreshKeys.clear();
-      if (workspaces.length && !this.disposed)
-        void this.refreshWorkspaces(workspaces, { reason: "mutation" }).catch((error: unknown) => {
-          log.warn("git refresh after mutation failed", { err: redactSecrets(extractErrorMessage(error)) });
-        });
-    }, 250);
-    this.mutationRefreshTimer.unref();
+  resolveAuthCredentials(connection: Connection | null): { login: string; token: string; scopes: string[] } | null {
+    return gitExec.resolveAuthCredentials.call(this, connection);
   }
 
-  // Login + token for a connection, or null when there is no usable token and
-  // callers fall back to plain (unauthenticated) git. `scopes` are the connection's
-  // own Git hosts: `fetch --all`, a repointed origin or an added remote elsewhere
-  // gets no token.
-  private resolveAuthCredentials(
-    connection: Connection | null,
-  ): { login: string; token: string; scopes: string[] } | null {
-    if (!connection?.tokenRef || !this.credentialStore) return null;
-    const token = this.credentialStore.getSecret(connection.tokenRef);
-    if (!token) return null;
-    const scopes = connectionGitAuthScopes(connection);
-    if (!scopes.length) return null;
-    // Per provider (registry): GitLab takes any non-empty user, so its fallback is `oauth2`, never GitHub's
-    // `x-access-token` or the web username. A connection without a provider is a legacy GitHub / Azure one.
-    const providerInfo = reviewProviderInfo(connection.provider);
-    const fromCurrentUser = providerInfo?.gitLoginFromCurrentUser ?? true;
-    const login = String(
-      connection.login || (fromCurrentUser ? connection.currentUserLogin : "") || fallbackGitLogin(connection.provider),
-    );
-    return { login, token, scopes };
+  /** @internal */
+  authLongpathsArgs(): string[] {
+    return gitExec.authLongpathsArgs.call(this);
   }
 
-  private authLongpathsArgs(): string[] {
-    return process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
-  }
-
-  // Build the `git -c …` prefix args that inject token-based auth on the
-  // command line (the pre-2.31 fallback). Returns an empty prefix when there's
-  // no usable token.
   buildAuthArgs(connection: Connection | null): string[] {
-    const credentials = this.resolveAuthCredentials(connection);
-    if (!credentials) return [];
-    return [
-      ...this.authLongpathsArgs(),
-      ...authHeaderConfigKeys(credentials.scopes).flatMap((key) => [
-        "-c",
-        `${key}=${encodeAuthHeader(credentials.login, credentials.token)}`,
-      ]),
-    ];
+    return gitExec.buildAuthArgs.call(this, connection);
   }
 
-  // The argv prefix and (git >= 2.31) env that carry the token, or null for
-  // plain git. Shared by execAuthGit and execAuthGitStreaming.
-  private async buildAuthInvocation(connection: Connection | null): Promise<{ args: string[]; env?: GitEnv } | null> {
-    const credentials = this.resolveAuthCredentials(connection);
-    if (!credentials) return null;
-    if (!(await this.supportsGitConfigEnv())) return { args: this.buildAuthArgs(connection) };
-    return {
-      args: this.authLongpathsArgs(),
-      env: gitAuthEnvironment(credentials.login, credentials.token, sanitizeGitEnvironment(), credentials.scopes),
-    };
+  /** @internal */
+  buildAuthInvocation(connection: Connection | null): Promise<{ args: string[]; env?: GitEnv } | null> {
+    return gitExec.buildAuthInvocation.call(this, connection);
   }
 
-  /**
-   * Run a git command with optional token-based authentication.
-   * When a connection provides login + tokenRef, the PAT is injected as
-   * `http.extraheader` so the operation is audited under the correct Azure
-   * DevOps / provider identity. On git >= 2.31 the header travels in the child's
-   * environment (GIT_CONFIG_*), not on its command line where process listings
-   * would show it; older or unidentifiable gits keep `-c http.extraheader=…`.
-   */
-  async execAuthGit(
+  execAuthGit(cwd: string, args: string[], options: { connection?: Connection | null } = {}): Promise<GitExecResult> {
+    return gitExec.execAuthGit.call(this, cwd, args, options);
+  }
+
+  execAuthGitStreaming(
     cwd: string,
     args: string[],
-    { connection = null }: { connection?: Connection | null } = {},
+    options: { connection?: Connection | null; onData?: (chunk: string) => void } = {},
   ): Promise<GitExecResult> {
-    const auth = await this.buildAuthInvocation(connection);
-    if (!auth) {
-      return this.execGit(cwd, args);
-    }
-
-    const fullArgs = [...auth.args, ...args];
-    return this.scheduleGit(cwd, args, () =>
-      this.execGitImpl
-        ? auth.env
-          ? this.execGitImpl(cwd, fullArgs, { env: auth.env })
-          : this.execGitImpl(cwd, fullArgs)
-        : execFileText("git", fullArgs, { cwd, env: auth.env ?? sanitizeGitEnvironment() }),
-    );
+    return gitExec.execAuthGitStreaming.call(this, cwd, args, options);
   }
 
-  /**
-   * Streaming counterpart to execAuthGit: forwards each output chunk to `onData`
-   * as it arrives (so a slow pre-push hook's output shows live) while still
-   * resolving/rejecting with the full buffers at the end. Honours the
-   * execGitImpl test seam — under test there is no real subprocess, so the
-   * mocked output is emitted once via `onData`.
-   */
-  async execAuthGitStreaming(
-    cwd: string,
-    args: string[],
-    { connection = null, onData }: { connection?: Connection | null; onData?: (chunk: string) => void } = {},
-  ): Promise<GitExecResult> {
-    const auth = await this.buildAuthInvocation(connection);
-    const fullArgs = [...(auth?.args ?? []), ...args];
-    return this.scheduleGit(cwd, args, async () => {
-      if (this.execGitImpl) {
-        try {
-          const result = auth?.env
-            ? await this.execGitImpl(cwd, fullArgs, { env: auth.env })
-            : await this.execGitImpl(cwd, fullArgs);
-          if (result?.stdout) onData?.(result.stdout);
-          if (result?.stderr) onData?.(result.stderr);
-          return result;
-        } catch (e) {
-          const err = e as { stdout?: string; stderr?: string };
-          if (err?.stdout) onData?.(err.stdout);
-          if (err?.stderr) onData?.(err.stderr);
-          throw e;
-        }
-      }
-      return spawnTextStreaming("git", fullArgs, { cwd, env: auth?.env ?? sanitizeGitEnvironment(), onData });
-    });
+  /** @internal */
+  toGitError(cwd: string, args: string[], e: unknown): GitCommandError | GitAuthError {
+    return gitExec.toGitError.call(this, cwd, args, e);
   }
 
-  // Map a rejected git-exec promise into a tagged error. Preserves BOTH stdout
-  // and stderr — a failing hook (e.g. pre-push `npm run check`) writes its real
-  // diagnostics to stdout, so dropping it hid the reason a push failed.
-  private toGitError(cwd: string, args: string[], e: unknown): GitCommandError | GitAuthError {
-    const err = e !== null && typeof e === "object" ? (e as Record<string, unknown>) : {};
-    const stdout = typeof err.stdout === "string" ? err.stdout : "";
-    const stderr = typeof err.stderr === "string" ? err.stderr : errorMessage(e, "Git command failed.");
-    if (/authentication failed|401|403|invalid credentials/i.test(stderr)) {
-      return new GitAuthError({ cwd, remote: cwd, cause: e });
-    }
-    return new GitCommandError({
-      cwd,
-      cmd: "git",
-      args,
-      stdout,
-      stderr,
-      exitCode: typeof err.exitCode === "number" ? err.exitCode : 1,
-      cause: e,
-    });
-  }
-
-  // Effect-based wrapper for git subprocess calls with tagged error typing.
   execGitEffect(cwd: string, args: string[]): Effect.Effect<GitExecResult, GitCommandError> {
-    return Effect.tryPromise({
-      try: () => this.execGit(cwd, args),
-      catch: (e) => {
-        const err = e !== null && typeof e === "object" ? (e as Record<string, unknown>) : {};
-        return new GitCommandError({
-          cwd,
-          cmd: "git",
-          args,
-          stdout: typeof err.stdout === "string" ? err.stdout : "",
-          stderr: typeof err.stderr === "string" ? err.stderr : errorMessage(e, "Git command failed."),
-          exitCode: typeof err.exitCode === "number" ? err.exitCode : 1,
-          cause: e,
-        });
-      },
-    });
+    return gitExec.execGitEffect.call(this, cwd, args);
   }
 
   // Only retry transient/network-shaped failures. Deterministic failures
@@ -530,45 +323,36 @@ export class GitManager extends EventEmitter {
   // merge/rebase specifically, retrying re-runs the command against an
   // already-started operation, turning a clear conflict message into a confusing
   // "MERGE_HEAD exists" error after a pointless backoff delay.
-  private static readonly RETRY_TRANSIENT = {
+  /** @internal */
+  static readonly RETRY_TRANSIENT = {
     schedule: httpRetry,
     while: (error: GitCommandError | GitAuthError) =>
       error._tag === "GitCommandError" && TRANSIENT_GIT_ERROR_RE.test(error.stderr),
   };
 
-  // Effect-based wrapper with auth support and HTTP retry policy.
+  /** @internal */
+  get limits(): typeof GitManager {
+    return GitManager;
+  }
+
   execAuthGitEffect(
     cwd: string,
     args: string[],
-    { connection = null }: { connection?: Connection | null } = {},
+    options: { connection?: Connection | null } = {},
   ): Effect.Effect<GitExecResult, GitCommandError | GitAuthError> {
-    return Effect.retry(
-      Effect.tryPromise({
-        try: () => this.execAuthGit(cwd, args, { connection }),
-        catch: (e) => this.toGitError(cwd, args, e),
-      }),
-      GitManager.RETRY_TRANSIENT,
-    );
+    return gitExec.execAuthGitEffect.call(this, cwd, args, options);
   }
 
-  // Streaming counterpart to execAuthGitEffect: same auth + retry semantics, but
-  // forwards live output chunks to `onData` while the command runs.
   execAuthGitStreamingEffect(
     cwd: string,
     args: string[],
-    { connection = null, onData }: { connection?: Connection | null; onData?: (chunk: string) => void } = {},
+    options: { connection?: Connection | null; onData?: (chunk: string) => void } = {},
   ): Effect.Effect<GitExecResult, GitCommandError | GitAuthError> {
-    return Effect.retry(
-      Effect.tryPromise({
-        try: () => this.execAuthGitStreaming(cwd, args, { connection, onData }),
-        catch: (e) => this.toGitError(cwd, args, e),
-      }),
-      GitManager.RETRY_TRANSIENT,
-    );
+    return gitExec.execAuthGitStreamingEffect.call(this, cwd, args, options);
   }
 
   _cacheKey(workspaceId: string, rootPath: string | null): string {
-    return rootPath ? `${workspaceId}:${path.resolve(rootPath)}` : workspaceId;
+    return gitExec._cacheKey.call(this, workspaceId, rootPath);
   }
 
   getWorkspaceMap(): Record<string, unknown> {
