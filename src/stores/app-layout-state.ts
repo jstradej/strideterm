@@ -4,6 +4,7 @@ import { LAYOUTS } from "../app/layout-geometry.js";
 import { isContainerRunning } from "../app/helpers.js";
 import { isMobileViewport } from "../composables/useIsNarrow.js";
 import type { StatePayload } from "../../electron/shared/types/state.js";
+import type { ReviewProviderId, ReviewWorkspaceKind } from "../../electron/shared/review-providers.js";
 import type { Transport, CallableTransport } from "../transport.js";
 import type { SplitGroup } from "./app.js";
 
@@ -24,7 +25,7 @@ export interface AppLayoutStateCtx {
   activateWorkspace: (workspaceId: string) => Promise<void>;
   getGitSummary: (workspaceId: string) => AnyApi;
   dockerCounts: () => { available: boolean; total: number; running: number };
-  providerInbox: (provider: "github" | "azure" | "gitlab" | "gitea") => AnyApi;
+  providerInbox: (provider: ReviewProviderId | ReviewWorkspaceKind) => AnyApi;
 }
 
 export function createAppLayoutState(ctx: AppLayoutStateCtx) {

@@ -48,7 +48,11 @@ export interface AppActivationCtx {
   rlog: (level: "debug" | "info" | "warn" | "error", msg: string, meta?: Record<string, unknown>) => void;
   resolveHostedView: (viewId: string) => { hostViewId: string; panelId: string } | null;
   applyOptimisticWorkspaceActivation: (workspaceId: string) => boolean;
-  applyWorkspaceUIStateFromEntry: (wsEntry: AnyApi, workspaceId: string) => void;
+  applyWorkspaceUIStateFromEntry: (
+    wsEntry: AnyApi,
+    workspaceId: string,
+    options?: { optimisticOnly?: boolean },
+  ) => void;
   getWindowWorkspaceIdFromPayload: (sourcePayload: StatePayload | null) => string;
   scopePayloadToWindow: (sourcePayload: StatePayload) => StatePayload;
   _cacheCurrentWorkspace: () => void;
