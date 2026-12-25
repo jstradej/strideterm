@@ -26,7 +26,7 @@ import { realpath, stat, lstat, mkdir, writeFile, readFile } from "node:fs/promi
 import { constants as fsConstants } from "node:fs";
 import { open as openFileHandle } from "node:fs/promises";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import type { createRuntime } from "./runtime.js";
+import { describeIpcFailure, type FolderGrant, type Runtime } from "./ipc-support.js";
 import {
   startPullRequestReviewSchema,
   TRUST_REVIEW_FOLDER_CHANNEL,
@@ -402,8 +402,6 @@ import { toPeerIpcFailure } from "../shared/peer-ipc-failure.js";
 import { JiraRequestError } from "./jira/jira-manager.js";
 import { jiraErrorFields } from "./jira/jira-request-error.js";
 
-type Runtime = Awaited<ReturnType<typeof createRuntime>>;
-
 function jiraUploadMediaType(fileName: string): string {
   const extension = path.extname(fileName).toLowerCase();
   const known: Record<string, string> = {
@@ -434,11 +432,6 @@ function jiraUploadMediaType(fileName: string): string {
  */
 function osClipboardFormat(name: string): string {
   return `electron application/osclipboard;format="${name}"`;
-}
-
-/** A rejection's message for the log. */
-function describeIpcFailure(err: unknown): string {
-  return errorMessage(err, "IPC request failed");
 }
 
 function normalizeIpcFailure(err: unknown): Error {
@@ -698,7 +691,6 @@ export function registerIpc(
     return true;
   }
   const access = new CommanderAccess(() => path.join(app.getPath("userData"), "commander-access"));
-  type FolderGrant = { scope: string; version: number; root: string };
   const commanderGrants = new WeakMap<Electron.WebContents, FolderGrant>();
   function localWorkspace(sender: Electron.WebContents) {
     const id = getWindowIdByWebContentsId?.(sender.id);
