@@ -127,7 +127,7 @@ export function useIssueSearchPanel(ctx: IssueSearchPanelDeps) {
     },
   };
   function chooseSource(source: string) {
-    if (source === "files") quickOpen?.();
+    if (source === "files" || source === "sessions") quickOpen?.(source);
     else issueSearch.open(source);
   }
   function selectIssueSource(value: string | number) {

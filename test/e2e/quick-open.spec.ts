@@ -523,7 +523,7 @@ for (const width of [390, 1280]) {
         });
         await page.setViewportSize({ width, height: 844 });
         await openApp(page, mock);
-        const trigger = page.getByRole("button", { name: "Search files and issues", exact: true });
+        const trigger = page.getByRole("button", { name: "Search files, sessions and issues", exact: true });
         await expect(trigger).toBeVisible();
         if (width === 390) await trigger.click();
         else {
@@ -533,16 +533,29 @@ for (const width of [390, 1280]) {
         const group = page.getByRole("group", { name: "Search in", exact: true });
         const file = page.getByRole("combobox", { name: "Find file" });
         await expect(file).toBeFocused();
-        await expect(group.getByRole("button")).toHaveText(["Files", "Jira", "GitHub", "GitLab", "Gitea"]);
+        await expect(group.getByRole("button")).toHaveText(["Files", "Sessions", "Jira", "GitHub", "GitLab", "Gitea"]);
         await file.fill("internal-only.ts");
         await expect.poll(() => actions).toEqual(["start"]);
         await page.screenshot({ path: testInfo.outputPath("files.png") });
+        const filesBox = (await page.locator("dialog.project-search").boundingBox())!;
+        const expectSamePlace = async (panel: string) => {
+          const box = (await page.locator(panel).boundingBox())!;
+          for (const side of ["x", "y", "width"] as const)
+            expect(Math.abs(box[side] - filesBox[side]), panel + " " + side).toBeLessThanOrEqual(1);
+        };
         if (width === 1280) await file.press("Shift+Tab");
-        else await group.getByRole("button", { name: "Jira" }).click();
+        else await group.getByRole("button", { name: "Sessions" }).click();
         await expect.poll(() => actions).toEqual(["start", "cancel"]);
+        const sessions = page.getByRole("combobox", { name: "Search workspaces and tabs" });
+        await expect(sessions).toBeFocused();
+        await expectSamePlace(".navigator");
+        await page.screenshot({ path: testInfo.outputPath("sessions.png") });
+        if (width === 1280) await sessions.press("Shift+Tab");
+        else await group.getByRole("button", { name: "Jira" }).click();
         const jira = page.getByRole("searchbox", { name: "Search Jira" });
         await expect(jira).toBeFocused();
         await expect(jira).toHaveValue("");
+        await expectSamePlace(".jira-header-search__panel--unified");
         await jira.fill("login");
         await Promise.all([page.waitForRequest("**/api/jira/search"), jira.press("Enter")]);
         await page.screenshot({ path: testInfo.outputPath("jira.png") });
@@ -577,10 +590,16 @@ for (const width of [390, 1280]) {
         ]);
         await gitea.press("Shift+Tab");
         await expect(file).toBeFocused();
-        for (const name of ["Jira", "GitHub", "GitLab", "Gitea", "Files"]) {
+        for (const name of ["Sessions", "Jira", "GitHub", "GitLab", "Gitea", "Files"]) {
           await page.keyboard.press("Shift+Tab");
           await expect(group.getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");
-          await expect(name === "Files" ? file : page.getByRole("searchbox", { name: "Search " + name })).toBeFocused();
+          const field =
+            name === "Files"
+              ? file
+              : name === "Sessions"
+                ? sessions
+                : page.getByRole("searchbox", { name: "Search " + name });
+          await expect(field).toBeFocused();
         }
         await page.keyboard.press("Tab");
         await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
@@ -600,6 +619,112 @@ for (const width of [390, 1280]) {
       }
     },
   );
+}
+
+test("Sessions is a source of the central search without any issue connection", async ({ page }) => {
+  const mock = await startMockServer({
+    fixture: "workspace-grid",
+    patchState: (payload) => {
+      payload.appState.workspaceGrid = null;
+    },
+  });
+  try {
+    await openApp(page, mock);
+    await expect(page.getByRole("button", { name: "Search files and sessions", exact: true })).toBeVisible();
+    const terminal = page.locator(".xterm-helper-textarea:visible").first();
+    await terminal.focus();
+    await page.keyboard.press("Control");
+    await page.keyboard.press("Control");
+    const file = page.getByRole("combobox", { name: "Find file" });
+    const sessions = page.getByRole("combobox", { name: "Search workspaces and tabs" });
+    const group = page.getByRole("group", { name: "Search in", exact: true });
+    await expect(file).toBeFocused();
+    await expect(group.getByRole("button")).toHaveText(["Files", "Sessions"]);
+    await file.press("Shift+Tab");
+    await expect(sessions).toBeFocused();
+    await expect(file).toHaveCount(0);
+    await sessions.press("Tab");
+    await expect(sessions).toBeFocused();
+    await group.getByRole("button", { name: "Sessions" }).focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(group.getByRole("button", { name: "Files" })).toBeFocused();
+    await sessions.focus();
+    await sessions.press("Shift+Tab");
+    await expect(file).toBeFocused();
+    await file.press("Escape");
+    await expect(group).toBeHidden();
+    await expect(terminal).toBeFocused();
+    await page.keyboard.press("Control");
+    await page.keyboard.press("Control");
+    await file.press("Shift+Tab");
+    await sessions.press("Escape");
+    await expect(group).toBeHidden();
+    await expect(terminal).toBeFocused();
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});
+
+for (const tracker of [false, true]) {
+  const name = tracker ? "Search files, sessions and issues" : "Search files and sessions";
+  test(`a workspace without a folder opens Sessions directly${tracker ? " beside its issue tracker" : ""}`, async ({
+    page,
+  }) => {
+    const mock = await startMockServer({
+      fixture: "workspace-grid",
+      patchState: (payload) => {
+        payload.appState.workspaceGrid = null;
+        payload.workspace.workspace.cwd = "";
+        for (const ws of payload.appState.workspaces) ws.cwd = "";
+        if (tracker)
+          payload.github = { connections: [{ id: "gh-1", label: "GitHub", profileId: "default", enabled: true }] };
+      },
+    });
+    try {
+      await openApp(page, mock);
+      const sessions = page.getByRole("combobox", { name: "Search workspaces and tabs" });
+      const group = page.getByRole("group", { name: "Search in", exact: true });
+      await page.keyboard.press("Control");
+      await page.keyboard.press("Control");
+      await expect(sessions).toBeFocused();
+      await expect(group.getByRole("button")).toHaveText(tracker ? ["Sessions", "GitHub"] : ["Sessions"]);
+      if (tracker) {
+        const github = page.getByRole("searchbox", { name: "Search GitHub" });
+        await sessions.press("Shift+Tab");
+        await expect(github).toBeFocused();
+        await github.press("Shift+Tab");
+        await expect(sessions).toBeFocused();
+        // The issue panel keeps its own dismissal: focus goes to the header button, not to the terminal.
+        await sessions.press("Escape");
+        await page.locator(".xterm-helper-textarea:visible").first().focus();
+        await page.keyboard.press("Control");
+        await page.keyboard.press("Control");
+        await sessions.press("Shift+Tab");
+        await github.press("Escape");
+        await expect(page.getByRole("button", { name, exact: true })).toBeFocused();
+        await page.keyboard.press("Control");
+        await page.keyboard.press("Control");
+        await expect(sessions).toBeFocused();
+      }
+      await sessions.press("Escape");
+      await expect(group).toBeHidden();
+      const trigger = page.getByRole("button", { name, exact: true });
+      await trigger.click();
+      await expect(sessions).toBeFocused();
+      await sessions.press("Escape");
+      await expect(trigger).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".mobile-tab-picker__trigger").click();
+      await page.getByRole("button", { name: "Search sessions" }).click();
+      await expect(sessions).toBeFocused();
+      assertNoErrors(page);
+    } finally {
+      await page.close();
+      await mock.close();
+    }
+  });
 }
 
 test.describe("Mobile search with the keyboard open", () => {
@@ -649,7 +774,7 @@ test.describe("Mobile search with the keyboard open", () => {
           r.fulfill({ json: { isRepo: false, entries: {}, directories: {} } }),
         );
         await openApp(page, mock);
-        await page.getByRole("button", { name: "Search files and issues", exact: true }).tap();
+        await page.getByRole("button", { name: "Search files, sessions and issues", exact: true }).tap();
         const input = page.getByRole("combobox", { name: "Find file" });
         await input.fill("component");
         await page.evaluate(

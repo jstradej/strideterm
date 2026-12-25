@@ -108,7 +108,7 @@ test("searches private issues, uploads files and starts a branch through the rea
     const inbox = runtime.getPayload().appState.workspaces.find((workspace) => workspace.kind === "gitea");
     expect(inbox).toBeDefined();
     await page.locator(`[data-workspace-id="${inbox!.id}"]`).click();
-    await page.getByRole("button", { name: "Search files and issues", exact: true }).click();
+    await page.getByRole("button", { name: "Search files, sessions and issues", exact: true }).click();
     await page
       .getByRole("group", { name: "Search in", exact: true })
       .getByRole("button", { name: "Gitea", exact: true })

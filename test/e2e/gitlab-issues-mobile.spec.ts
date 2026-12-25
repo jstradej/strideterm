@@ -65,8 +65,8 @@ test.describe("GitLab Issues pane — mocked", () => {
     test(`finds GitLab issues from the workspace header at ${viewport.name} size`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await openApp(page, mock);
-      const chip = page.locator('[data-role="jira-header-chip"]');
-      if (await chip.isVisible()) await chip.click();
+      await page.getByRole("button", { name: "Search files, sessions and issues", exact: true }).click();
+      await page.getByRole("group", { name: "Search in", exact: true }).getByRole("button", { name: "GitLab" }).click();
       const input = page.getByLabel("Search GitLab", { exact: true });
       await input.fill("retry failed");
       await input.press("Enter");

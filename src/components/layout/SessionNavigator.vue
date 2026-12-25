@@ -1,5 +1,5 @@
 <template>
-  <div v-if="open" v-show="!confirming" class="navigator-backdrop" @mousedown.self="close">
+  <div v-if="open" v-show="!confirming" class="navigator-backdrop project-search" @mousedown.self.prevent="close">
     <section
       class="navigator"
       @keydown.esc.stop.prevent="close"
@@ -8,20 +8,24 @@
       aria-modal="true"
       aria-label="Session navigator"
     >
+      <SearchSources ref="searchSources" active="sessions" :disabled="opening" @choose="switchSource" />
       <header>
-        <strong>Sessions</strong><button type="button" aria-label="Close session navigator" @click="close">×</button>
+        <Search :size="17" aria-hidden="true" />
+        <input
+          ref="input"
+          role="combobox"
+          aria-controls="session-navigator-results"
+          aria-expanded="true"
+          :aria-activedescendant="allRows.length ? 'session-option-' + selected : undefined"
+          v-model="query"
+          aria-label="Search workspaces and tabs"
+          placeholder="Workspace, tab, branch, agent…"
+          autocomplete="off"
+          spellcheck="false"
+          @keydown="onKeydown"
+        />
+        <button type="button" aria-label="Close" @click="close"><X :size="16" aria-hidden="true" /></button>
       </header>
-      <input
-        ref="input"
-        role="combobox"
-        aria-controls="session-navigator-results"
-        aria-expanded="true"
-        :aria-activedescendant="allRows.length ? 'session-option-' + selected : undefined"
-        v-model="query"
-        aria-label="Search workspaces and tabs"
-        placeholder="Search workspaces, tabs, folders, branches, agents…"
-        @keydown="onKeydown"
-      />
       <div
         id="session-navigator-results"
         ref="resultsEl"
@@ -64,13 +68,21 @@
           {{ agentLoading ? "Loading recent agent conversations…" : "No matching sessions" }}
         </p>
       </div>
-      <footer>↑ ↓ Navigate · Enter Open · Esc Close</footer>
+      <footer>
+        <span v-if="hasOtherSources" class="source-hint">Shift+Tab Next source</span>
+        <span v-if="allRows.length">↑ ↓ Navigate</span>
+        <span v-if="allRows.length">↵ Open</span>
+        <span>Esc Close</span>
+      </footer>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
+import { Search, X } from "@lucide/vue";
+import SearchSources from "../common/SearchSources.vue";
+import { quickOpenKey, searchSourcesKey } from "../../app/quick-open.js";
 import { isPeerWindow } from "../../window-backend.js";
 import { useAppStore } from "../../stores/app.js";
 import { completedTaskForAlert } from "../../app/completed-task.js";
@@ -84,6 +96,15 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [opened?: boolean] }>();
 const store = useAppStore();
 const input = ref<HTMLInputElement | null>(null);
+const openSearch = inject(quickOpenKey, null);
+const sources = inject(searchSourcesKey, null);
+const hasOtherSources = computed(() => (sources?.value.length ?? 0) > 1);
+const searchSources = ref<InstanceType<typeof SearchSources> | null>(null);
+function switchSource(source: string) {
+  if (source === "sessions") input.value?.focus();
+  // The opener closes this panel. Emitting close here would send focus back behind the next one.
+  else openSearch?.(source);
+}
 const query = ref("");
 const selected = ref(0);
 type Row = {
@@ -336,6 +357,7 @@ async function choose(row: Row) {
   }
 }
 async function onKeydown(event: KeyboardEvent) {
+  if (searchSources.value?.cycle(event)) return;
   if (event.isComposing || !allRows.value.length) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
@@ -349,80 +371,145 @@ async function onKeydown(event: KeyboardEvent) {
 </script>
 
 <style scoped>
+/* The same place and look as the Files and issue panels, so switching sources does not move anything. */
 .navigator-backdrop {
   position: fixed;
   inset: 0;
   z-index: 1000;
   display: grid;
-  place-items: start center;
-  padding: 12vh 1rem 1rem;
-  background: #0008;
+  justify-items: center;
+  align-content: start;
+  padding-top: var(--search-top);
+  background: #080b124d;
 }
 .navigator {
-  width: min(42rem, 100%);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(660px, 94vw);
+  max-height: var(--search-space);
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel-elevated, var(--bg));
-  box-shadow: 0 16px 48px #0008;
+  color: var(--text);
+  box-shadow: 0 18px 70px #0006;
 }
-.navigator header {
+.navigator header,
+.navigator footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1rem 0;
+  padding: 0 14px;
+}
+.navigator header {
+  gap: 10px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--border);
+}
+.navigator header svg {
+  flex-shrink: 0;
 }
 .navigator header button {
-  font-size: 1.2rem;
-  background: transparent;
+  display: grid;
+  place-items: center;
+  padding: 6px;
   border: 0;
+  border-radius: 4px;
+  background: none;
   color: var(--muted);
   cursor: pointer;
 }
+.navigator header button:hover {
+  background: var(--border);
+}
 .navigator input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 1rem;
+  flex: 1;
+  min-width: 0;
   border: 0;
-  border-bottom: 1px solid var(--border);
   color: inherit;
   background: transparent;
   font: inherit;
+  font-size: 15px;
   outline: none;
 }
 .navigator__results {
-  max-height: 55vh;
+  min-height: 0;
+  max-height: 52dvh;
   overflow: auto;
-  padding: 0.35rem;
+  padding: 0 6px;
 }
 .navigator__results button {
   display: flex;
   width: 100%;
+  min-height: 34px;
   flex-direction: column;
   align-items: flex-start;
-  gap: 0.2rem;
-  padding: 0.65rem 0.75rem;
+  gap: 2px;
+  padding: 6px 9px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   color: inherit;
   background: transparent;
+  font: inherit;
+  font-size: 14px;
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 .navigator__results button.navigator__row--selected {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 2px 0 var(--accent);
 }
-.navigator__results small,
-.navigator footer {
-  opacity: 0.7;
+.navigator__results small {
+  color: var(--muted);
+  font-size: 12px;
 }
-.navigator__results p,
-.navigator footer {
-  padding: 0.5rem 0.75rem;
+.navigator__section {
+  display: block;
+  padding: 8px 9px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.navigator__results p {
+  padding: 10px 10px;
+  color: var(--muted);
+  font-size: 14px;
 }
 .navigator footer {
+  flex-wrap: wrap;
+  gap: 18px;
+  min-height: 32px;
+  margin-top: 6px;
   border-top: 1px solid var(--border);
-  font-size: 0.8rem;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 540px) {
+  .source-hint {
+    display: none;
+  }
+  .navigator input {
+    font-size: 16px;
+  }
+  .navigator header button,
+  .navigator__results button {
+    min-height: 40px;
+  }
+}
+@media (pointer: coarse), (max-height: 440px) {
+  .navigator footer {
+    display: none;
+  }
+  .navigator input {
+    font-size: 16px;
+  }
+  .navigator__results button {
+    min-height: 44px;
+  }
+}
+@media (max-height: 440px) {
+  .navigator header {
+    min-height: 40px;
+  }
 }
 </style>

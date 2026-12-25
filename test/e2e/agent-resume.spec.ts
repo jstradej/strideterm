@@ -61,7 +61,10 @@ test("resume agent conversations from the session navigator with keyboard and co
       };
     });
 
-    const openNavigator = () => page.getByRole("button", { name: "Search sessions", exact: true }).click();
+    const openNavigator = async () => {
+      await page.getByRole("button", { name: /^Search files/ }).click();
+      await page.getByRole("button", { name: "Sessions", exact: true }).click();
+    };
     await openNavigator();
     const search = page.getByRole("combobox", { name: "Search workspaces and tabs" });
     await search.fill("12345678-1234-1234-1234-123456789abc");

@@ -40,9 +40,8 @@ export function useIssueSources(ctx: IssueSourcesDeps) {
   });
   const bridge = githubPane ? null : inject(issueSearchKey, null);
   const quickOpen = inject(quickOpenKey, null);
-  const unified = computed(() =>
-    Boolean(bridge && quickOpen && store.activeWorkspace?.cwd && store.activeWorkspace.kind !== "docker"),
-  );
+  // Search is never tied to a tracker or a folder: those only decide which sources it offers.
+  const unified = computed(() => Boolean(bridge && quickOpen));
   const githubLinkBusy = ref(false);
 
   function sourcePreference(): string {

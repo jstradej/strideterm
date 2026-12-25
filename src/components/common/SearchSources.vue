@@ -14,11 +14,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from "vue";
-import type { IssueSource } from "../../app/quick-open.js";
-const props = defineProps<{ active: string; issues: readonly IssueSource[]; disabled?: boolean }>();
+import { computed, inject } from "vue";
+import { searchSourcesKey } from "../../app/quick-open.js";
+const props = defineProps<{ active: string; disabled?: boolean }>();
 const emit = defineEmits<{ choose: [source: string] }>();
-const sources = computed(() => [{ value: "files", label: "Files" }, ...props.issues]);
+const injected = inject(searchSourcesKey, null);
+const sources = computed(() => injected?.value ?? []);
 function cycle(event: KeyboardEvent) {
   if (
     event.key !== "Tab" ||

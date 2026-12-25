@@ -1798,7 +1798,7 @@ html.native-keyboard-viewport .mobile-input-bar:not(.mobile-input-bar--landscape
 html.mobile-keyboard-open .navigator-backdrop {
   height: var(--strideterm-visible-height);
   grid-template-rows: minmax(0, 1fr);
-  padding-block: 4px;
+  padding-block: var(--search-top) 4px;
 }
 html.mobile-keyboard-open .navigator {
   display: flex;

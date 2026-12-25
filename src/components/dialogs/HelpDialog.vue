@@ -27,8 +27,8 @@
           <dd style="color: var(--muted)">New workspace</dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl twice</dt>
           <dd style="color: var(--muted)">
-            Search files and connected issue trackers. Press Shift+Tab to switch sources. In Files, press ↓ on an empty
-            list to browse, or → to complete a path and enter line:column.
+            Search files, sessions and connected issue trackers. Press Shift+Tab to switch sources. In Files, press ↓ on
+            an empty list to browse, or → to complete a path and enter line:column.
           </dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + R</dt>
           <dd style="color: var(--muted)">Restart active terminal or refresh Commander panels</dd>

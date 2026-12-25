@@ -67,8 +67,8 @@ for (const { width, height, bottom } of [
     test("keeps session search and scrollable results above the keyboard", async ({ page }) => {
       await page.setViewportSize({ width, height });
       await open(page);
-      await page.locator(".mobile-hamburger").tap();
-      await page.getByRole("button", { name: "Search sessions" }).tap();
+      // This workspace has no folder, so the header button opens Sessions directly.
+      await page.getByRole("button", { name: /^Search files/ }).tap();
       await expect(page.getByRole("combobox", { name: "Search workspaces and tabs" })).toBeFocused();
       await keyboard(page, bottom);
       const results = page.locator(".navigator__results");

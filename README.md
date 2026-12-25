@@ -309,13 +309,11 @@ The four hook-based providers share a single notification script (`~/.strideterm
 
 **Without hooks** the Task Runner falls back to a silence-based heuristic (8 s default) for all five providers. OSC 133 shell integration only fires when a _shell_ returns to its prompt, so for interactive agent sessions (which never return to a prompt between turns) it doesn't help — hooks carry the primary signal. Hooks are optional but strongly recommended for long Judge reasoning passes where silence timers add up. Use a current CLI for the full event list. Codex handles its own approvals. strIDEterm moves answered requests to Activity when it receives a matching tool result. If you decline a request and the CLI sends no matching outcome, the question can remain visible until the turn ends.
 
-## Search sessions
+## Search files, sessions and issues
 
-Select the magnifying glass in the sidebar to search the current profile by workspace, folder, branch, agent or tab title. Enter opens the selected session. Choose **Review task result** to [check completed work and integrate local worktree branches](docs/agent-task-runner.md#find-a-session-and-check-its-result).
+Press **Ctrl twice** or use the search button in the project header. In a project, search starts in **Files**. Choose **Sessions** or a connected service to search issues in Jira, GitHub, GitLab or Gitea. Press **Shift+Tab** in the search box to cycle through the available sources. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search. Workspaces without a folder have no **Files** source and start in **Sessions**.
 
-## Search files and issues
-
-Press **Ctrl twice** or click **Search files and issues** in the project header. In a project, search starts in **Files**. Choose a connected service to search issues in Jira, GitHub, GitLab or Gitea. Press **Shift+Tab** in the search box to cycle through available sources and back to Files. Switching away from Files stops the scan. The file query stays private to the project and is never copied into an issue search. Workspaces without a folder open their available issue search directly.
+**Sessions** searches the current profile by workspace, folder, branch, agent or tab title. Enter opens the selected session. Choose **Review task result** to [check completed work and integrate local worktree branches](docs/agent-task-runner.md#find-a-session-and-check-its-result).
 
 ### Find and open files
 

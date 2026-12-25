@@ -109,9 +109,10 @@ test.describe("Sidebar activity surfaces — responsive containment", () => {
     assertNoErrors(page);
   });
 
-  test("session search and header controls stay clickable next to the resize handle", async ({ page }) => {
+  test("header controls stay clickable next to the resize handle", async ({ page }) => {
     const tools = page.locator(".sidebar__tools");
-    await expect(tools.getByRole("button", { name: "Search sessions" })).toBeVisible();
+    // Session search is a source of the central search, not a second magnifier here.
+    await expect(tools.getByRole("button", { name: "Search sessions" })).toHaveCount(0);
     for (const width of [248, 220, 180]) {
       await setSidebarWidth(page, width);
       const handle = (await page.locator(".sidebar-resize-handle").boundingBox())!;

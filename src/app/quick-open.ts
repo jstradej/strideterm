@@ -1,6 +1,7 @@
-import type { InjectionKey, ShallowRef } from "vue";
+import type { InjectionKey, Ref, ShallowRef } from "vue";
 
-export const quickOpenKey: InjectionKey<() => void> = Symbol("quick-open");
+// Opens the central search. Without a source it starts in Files, or in Sessions when the workspace has no folder.
+export const quickOpenKey: InjectionKey<(source?: string) => void> = Symbol("quick-open");
 
 // Only the workspace header registers issue search. The separate Inbox keeps its own filters and drafts.
 export interface IssueSource {
@@ -13,6 +14,8 @@ export interface IssueSearch {
   leave(): boolean;
 }
 export const issueSearchKey: InjectionKey<ShallowRef<IssueSearch | null>> = Symbol("issue-search");
+// Every source the central search can switch to, in tab order.
+export const searchSourcesKey: InjectionKey<Readonly<Ref<readonly IssueSource[]>>> = Symbol("search-sources");
 
 export function parseFileQuery(input: string) {
   let query = input.trim();

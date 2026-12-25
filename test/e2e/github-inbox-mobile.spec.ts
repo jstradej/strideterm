@@ -357,34 +357,57 @@ test.describe("GitHub Inbox — mocked", () => {
           webUrl: "https://jira.example",
           issueKeyPrefixes: ["WEB"],
         };
-        await route.fulfill({ json: path === "/api/jira/connections" ? [jira] : { issues: [], nudged: 0 } });
+        const mine = {
+          ref: { connectionId: "jira-work", issueId: "1", issueKey: "WEB-1" },
+          summary: "Fix the login",
+          status: "To Do",
+          statusCategory: "new",
+          updated: "2026-03-01T04:20:00Z",
+        };
+        const mineRow = {
+          connectionId: "jira-work",
+          label: "Work Jira",
+          issues: [mine],
+          hasMore: false,
+          cache: { fetchedAt: Date.now(), stale: false },
+        };
+        await route.fulfill({
+          json:
+            path === "/api/jira/connections"
+              ? [jira]
+              : path === "/api/jira/my-issues"
+                ? { connections: [mineRow] }
+                : { issues: [], nudged: 0 },
+        });
       });
       await page.route("**/api/github/issue-search", (route) =>
         route.fulfill({ json: { issues: [], exact: false, partial: false } }),
       );
       await page.setViewportSize({ width, height: 844 });
       await openApp(page, mock);
-      const mobile = width === 390;
-      const chip = page.locator("button.jira-header-search__chip");
+      // The counters stay reachable in a workspace without a folder: in the header on desktop.
+      const badge = page.getByRole("button", { name: "My To Do issues: 1", exact: true });
+      if (width === 1280) await expect(badge).toBeVisible();
       const panel = page.locator(".jira-header-search__panel");
-      const input = mobile ? panel.getByRole("searchbox") : page.locator(".jira-header-search__field input");
-      if (mobile) {
-        await expect(chip).toHaveText("Jira");
-        await chip.click();
-      } else {
-        await input.focus();
-      }
-      const source = panel.getByRole("button", { name: "Issue source" });
-      await expect(source).toHaveText("Jira");
+      const input = panel.getByRole("searchbox");
+      // This workspace has no folder, so search starts in Sessions.
+      await page.getByRole("button", { name: "Search files, sessions and issues", exact: true }).click();
+      const group = page.getByRole("group", { name: "Search in", exact: true });
+      const jira = group.getByRole("button", { name: "Jira", exact: true });
+      const github = group.getByRole("button", { name: "GitHub", exact: true });
+      await jira.click();
+      await expect(jira).toHaveAttribute("aria-pressed", "true");
       await expect(input).toHaveAttribute("placeholder", "Search Jira…");
+      // And inside the panel on a phone.
+      if (width === 390) await expect(panel.locator(".jira-header-search__counter")).toHaveCount(2);
       await input.fill("login");
       await Promise.all([page.waitForRequest("**/api/jira/search"), input.press("Enter")]);
-      await pickOption(source, "GitHub");
-      if (mobile) await expect(chip).toHaveText("GitHub");
+      await github.click();
+      await expect(github).toHaveAttribute("aria-pressed", "true");
       await expect(input).toHaveAttribute("placeholder", "Search GitHub…");
       await input.fill("#44");
       await Promise.all([page.waitForRequest("**/api/github/issue-search"), input.press("Enter")]);
-      if (mobile) await page.setViewportSize({ width: 320, height: 844 });
+      if (width === 390) await page.setViewportSize({ width: 320, height: 844 });
       await expect
         .poll(() =>
           panel.evaluate((element) => {
@@ -393,8 +416,8 @@ test.describe("GitHub Inbox — mocked", () => {
           }),
         )
         .toBe(true);
-      await pickOption(source, "Jira");
-      if (mobile) await expect(chip).toHaveText("Jira");
+      await jira.click();
+      await expect(jira).toHaveAttribute("aria-pressed", "true");
       await expect(input).toHaveAttribute("placeholder", "Search Jira…");
       assertNoErrors(page);
     });
@@ -430,7 +453,8 @@ test.describe("GitHub Inbox — mocked", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, mock);
-    await page.locator("button.jira-header-search__chip").click();
+    await page.getByRole("button", { name: "Search files, sessions and issues", exact: true }).click();
+    await page.getByRole("group", { name: "Search in", exact: true }).getByRole("button", { name: "GitHub" }).click();
     const panel = page.getByRole("dialog", { name: "GitHub", exact: true });
     const input = panel.getByRole("searchbox");
     try {

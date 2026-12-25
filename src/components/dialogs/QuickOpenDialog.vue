@@ -8,10 +8,9 @@
   >
     <section>
       <SearchSources
-        v-if="issues?.sources.length"
+        v-if="hasOtherSources"
         ref="searchSources"
         active="files"
-        :issues="issues.sources"
         :disabled="opening"
         @choose="switchSource"
       />
@@ -130,7 +129,7 @@
       </div>
       <p v-if="copyError" class="copy-error" role="alert">{{ copyError }}</p>
       <footer>
-        <span v-if="issues?.sources.length" class="source-hint">Shift+Tab Next source</span>
+        <span v-if="hasOtherSources" class="source-hint">Shift+Tab Next source</span>
         <span v-if="matches.length">↑ ↓ Navigate</span>
         <span v-if="matches.length && !completedPath">→ Complete path</span>
         <span v-if="completedPath && !parsed.line">Type a line number</span>
@@ -160,7 +159,7 @@ import {
 import { apiKey } from "../../types/keys.js";
 import { useAppStore } from "../../stores/app.js";
 import SearchSources from "../common/SearchSources.vue";
-import { issueSearchKey, parseFileQuery, type FileMatch } from "../../app/quick-open.js";
+import { parseFileQuery, quickOpenKey, searchSourcesKey, type FileMatch } from "../../app/quick-open.js";
 import { ensureFilesTab } from "../../app/ensure-files-tab.js";
 import { openPathInFilesTab } from "../../app/open-in-files-tab.js";
 import { rlog } from "../../lib/renderer-log.js";
@@ -168,12 +167,14 @@ import { userFacingMessage } from "../../lib/error-message.js";
 
 const props = defineProps<{ workspaceId: string; root: string; label: string; recent: string[] }>();
 const emit = defineEmits<{ close: []; opened: [path: string] }>();
-const issues = inject(issueSearchKey, null);
+const openSearch = inject(quickOpenKey, null);
+const sources = inject(searchSourcesKey, null);
+const hasOtherSources = computed(() => (sources?.value.length ?? 0) > 1);
 function switchSource(source: string) {
   if (source === "files") return input.value?.focus();
-  if (!issues?.value?.sources.some((item) => item.value === source)) return;
+  if (!openSearch) return;
   close();
-  issues.value.open(source);
+  openSearch(source);
 }
 const api = inject(apiKey);
 const app = useAppStore();

@@ -188,15 +188,11 @@ async function mockIssueSearch(page: Page, { withComments = true } = {}) {
   });
 }
 
-async function openGitHubPanel(page: Page, mobile: boolean) {
-  const chip = page.locator("button.jira-header-search__chip");
+async function openGitHubPanel(page: Page) {
   const panel = page.locator(".jira-header-search__panel");
-  const input = mobile ? panel.getByRole("searchbox") : page.locator(".jira-header-search__field input");
-  if (mobile) await chip.click();
-  else await input.focus();
-  const source = panel.getByRole("button", { name: "Issue source" });
-  if (await source.count()) await pickOption(source, "GitHub");
-  return { panel, input };
+  await page.getByRole("button", { name: "Search files, sessions and issues", exact: true }).click();
+  await page.getByRole("group", { name: "Search in", exact: true }).getByRole("button", { name: "GitHub" }).click();
+  return { panel, input: panel.getByRole("searchbox") };
 }
 
 const sizes = [
@@ -227,7 +223,7 @@ for (const size of sizes) {
         await openApp(page, mock);
         await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
         await patchApi(page, st);
-        const opened = await openGitHubPanel(page, size.mobile);
+        const opened = await openGitHubPanel(page);
         return opened;
       }
 

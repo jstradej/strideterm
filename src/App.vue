@@ -41,16 +41,6 @@
         <h1 class="brand">str<em>IDE</em>term</h1>
         <div class="sidebar__tools">
           <button
-            ref="navigatorTrigger"
-            type="button"
-            class="sidebar__icon-btn"
-            aria-label="Search sessions"
-            title="Search workspaces and terminal tabs"
-            @click="sessionNavigatorOpen = true"
-          >
-            <Search :size="15" aria-hidden="true" />
-          </button>
-          <button
             type="button"
             class="sidebar__icon-btn sidebar__icon-btn--primary"
             title="Open the New Workspace picker — pick an empty workspace, an Agent Task Runner, or one of the installed plugin templates (Azure DevOps, GitHub, GitLab, Docker, System Monitor)."
@@ -258,15 +248,15 @@
               "
             >
               <button
-                v-if="store.activeWorkspace?.cwd && store.activeWorkspace.kind !== 'docker'"
                 type="button"
                 class="mobile-tab-picker__item mobile-tab-picker__search"
                 @click="
                   mobileTabOpen = false;
-                  showQuickOpen();
+                  openSearch();
                 "
               >
-                <Search :size="17" aria-hidden="true" /> Find file in project
+                <Search :size="17" aria-hidden="true" />
+                {{ projectFolderWorkspace ? "Find file in project" : "Search sessions" }}
               </button>
               <div
                 v-for="tab in store.workspaceTabs"
@@ -422,7 +412,7 @@
     v-bind="quickOpenWorkspace"
     :recent="recentFiles"
     @opened="rememberFile"
-    @close="quickOpenWorkspace = null"
+    @close="closeQuickOpen"
   />
 
   <!-- SSH modal prompts rendered as teleported overlays driven by the SSH
@@ -495,7 +485,7 @@ import RemoteAccessPanel from "./components/layout/RemoteAccessPanel.vue";
 import BootstrapError from "./components/layout/BootstrapError.vue";
 import PeerHostFailure from "./components/peers/PeerHostFailure.vue";
 import { isWebClient } from "./lib/client-kind.js";
-import { quickOpenKey, issueSearchKey, type IssueSearch } from "./app/quick-open.js";
+import { quickOpenKey, issueSearchKey, searchSourcesKey, type IssueSearch } from "./app/quick-open.js";
 import { commanderWindowKey, openCommander } from "./app/open-commander.js";
 import { macCommanderCommands, type MenuAction } from "../electron/shared/menu-actions.js";
 import { isPeerWindow, windowBackend } from "./window-backend.js";
@@ -540,14 +530,52 @@ const recentFiles = ref<string[]>([]);
 function rememberFile(path: string) {
   recentFiles.value = [path, ...recentFiles.value.filter((p) => p !== path)].slice(0, 20);
 }
-function showQuickOpen() {
+const sessionNavigatorOpen = ref(false);
+const projectFolderWorkspace = computed(() => {
   const ws = store.activeWorkspace;
-  if (!ws?.cwd || ws.kind === "docker") {
-    if (issueSearch.value?.sources.length) return issueSearch.value.open();
-    notifStore.showError("Find files", "Choose a workspace with a project folder first.");
+  return ws?.cwd && ws.kind !== "docker" ? ws : null;
+});
+const searchSources = computed(() => [
+  ...(projectFolderWorkspace.value ? [{ value: "files", label: "Files" }] : []),
+  { value: "sessions", label: "Sessions" },
+  ...(issueSearch.value?.sources ?? []),
+]);
+provide(searchSourcesKey, searchSources);
+// Where focus returns when a search panel closes without a result. Switching panels keeps the first one.
+let searchOpener: HTMLElement | null = null;
+function restoreSearchFocus() {
+  if (searchOpener?.isConnected) searchOpener.focus({ preventScroll: true });
+  searchOpener = null;
+}
+function closeQuickOpen() {
+  quickOpenWorkspace.value = null;
+  restoreSearchFocus();
+}
+function closeSessionNavigator(opened = false) {
+  sessionNavigatorOpen.value = false;
+  if (!opened) return restoreSearchFocus();
+  searchOpener = null;
+  closeSidebar();
+}
+function openSearch(source?: string) {
+  const ws = projectFolderWorkspace.value;
+  const target = source ?? (ws ? "files" : "sessions");
+  if (!searchSources.value.some((item) => item.value === target)) return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body && !active.closest(".project-search"))
+    searchOpener = active;
+  if (target !== "files" && target !== "sessions") {
+    quickOpenWorkspace.value = null;
+    sessionNavigatorOpen.value = false;
+    issueSearch.value?.open(target);
     return;
   }
   if (issueSearch.value && !issueSearch.value.leave()) return;
+  sessionNavigatorOpen.value = target === "sessions";
+  if (target === "sessions" || !ws?.cwd) {
+    quickOpenWorkspace.value = null;
+    return;
+  }
   const key = JSON.stringify([store.myActiveProfileId, ws.id, ws.cwd]);
   if (recentRoot !== key) {
     recentRoot = key;
@@ -555,7 +583,7 @@ function showQuickOpen() {
   }
   quickOpenWorkspace.value = { workspaceId: ws.id, root: ws.cwd, label: ws.name || ws.title || ws.cwd };
 }
-provide(quickOpenKey, showQuickOpen);
+provide(quickOpenKey, openSearch);
 const SettingsPage = defineAsyncComponent(() => import("./components/dialogs/SettingsDialog.vue"));
 const WorkspaceDashboard = defineAsyncComponent(() => import("./components/layout/WorkspaceDashboard.vue"));
 
@@ -682,17 +710,6 @@ const frameRef = ref<HTMLElement | null>(null);
 const sidebarRef = ref<HTMLElement | null>(null);
 const settingsTrigger = ref<HTMLButtonElement | null>(null);
 const drawerTrigger = ref<HTMLButtonElement | null>(null);
-const navigatorTrigger = ref<HTMLButtonElement | null>(null);
-const sessionNavigatorOpen = ref(false);
-async function closeSessionNavigator(opened = false) {
-  sessionNavigatorOpen.value = false;
-  if (opened) {
-    closeSidebar();
-    return;
-  }
-  await nextTick();
-  navigatorTrigger.value?.focus({ preventScroll: true });
-}
 const sidebarOpen = ref(false);
 function openDashboard() {
   if (sidebarOpen.value) drawerTrigger.value?.focus({ preventScroll: true });
@@ -1318,7 +1335,7 @@ useGlobalEvents();
 const inboxCount = useAttentionSync(api as Transport);
 usePeerWindowAttention(inboxCount);
 useKeyboardShortcuts(api as Transport, {
-  onQuickOpen: showQuickOpen,
+  onQuickOpen: openSearch,
   onNewWorkspace: () => store.openNewWorkspaceFlow(),
 });
 useSidebarResize(frameRef, sidebarRef);

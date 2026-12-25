@@ -1,7 +1,8 @@
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DefineComponent } from "vue";
+import { ref, type DefineComponent } from "vue";
+import { quickOpenKey, searchSourcesKey } from "../../app/quick-open.js";
 import { useAppStore } from "../../stores/app.js";
 import SessionNavigator from "./SessionNavigator.vue";
 
@@ -166,6 +167,57 @@ describe("SessionNavigator", () => {
     await wrapper.findAll('[role="option"]').at(-1)!.trigger("click");
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3));
     expect(confirm).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  function mountWithSources() {
+    const openSearch = vi.fn();
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, {
+      props: { open: true },
+      attachTo: document.body,
+      global: {
+        provide: {
+          [quickOpenKey as symbol]: openSearch,
+          [searchSourcesKey as symbol]: ref([
+            { value: "files", label: "Files" },
+            { value: "sessions", label: "Sessions" },
+            { value: "jira", label: "Jira" },
+          ]),
+        },
+      },
+    });
+    const strip = () => wrapper.findAll('[aria-label="Search in"] button');
+    return { wrapper, openSearch, strip };
+  }
+
+  it("shows the central search sources with Sessions selected", () => {
+    const { wrapper, strip } = mountWithSources();
+    expect(strip().map((button) => button.text())).toEqual(["Files", "Sessions", "Jira"]);
+    expect(strip()[1].attributes("aria-pressed")).toBe("true");
+    expect(wrapper.text()).toContain("Shift+Tab Next source");
+    wrapper.unmount();
+  });
+
+  it("requests the next source on Shift+Tab even without results, without refocusing its own input", async () => {
+    const { wrapper, openSearch } = mountWithSources();
+    const input = wrapper.get("input");
+    await input.setValue("no such session");
+    (input.element as HTMLInputElement).blur();
+    await input.trigger("keydown", { key: "Tab", shiftKey: true });
+    expect(openSearch).toHaveBeenCalledExactlyOnceWith("jira");
+    expect(document.activeElement).not.toBe(input.element);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    await input.trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(input.element);
+    wrapper.unmount();
+  });
+
+  it("requests the clicked source and keeps its own", async () => {
+    const { wrapper, openSearch, strip } = mountWithSources();
+    await strip()[1].trigger("click");
+    expect(openSearch).not.toHaveBeenCalled();
+    await strip()[0].trigger("click");
+    expect(openSearch).toHaveBeenCalledExactlyOnceWith("files");
     wrapper.unmount();
   });
 });

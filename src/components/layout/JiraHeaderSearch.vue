@@ -1,9 +1,13 @@
 <template>
   <div
-    v-if="githubPane || issueSourceOptions.length"
+    v-if="githubPane || issueSourceOptions.length || unified"
     ref="rootRef"
     class="jira-header-search"
-    :class="{ 'jira-header-search--mobile': isMobile, 'jira-header-search--standalone': githubPane }"
+    :class="{
+      'jira-header-search--mobile': isMobile,
+      'jira-header-search--standalone': githubPane,
+      'jira-header-search--plain': !isMobile && !githubPane && !issueSourceOptions.length,
+    }"
   >
     <button
       v-if="unified"
@@ -11,12 +15,12 @@
       type="button"
       class="jira-header-search__trigger"
       :class="{ 'workspace-chip': isMobile }"
-      aria-label="Search files and issues"
-      title="Search files and issues (press Ctrl twice)"
+      :aria-label="triggerLabel"
+      :title="`${triggerLabel} (press Ctrl twice)`"
       aria-haspopup="dialog"
       @click="quickOpen?.()"
     >
-      <Search :size="14" aria-hidden="true" /> <span v-if="!isMobile">Search files and issues…</span>
+      <Search :size="14" aria-hidden="true" /> <span v-if="!isMobile">{{ triggerLabel }}…</span>
     </button>
     <button
       v-else-if="isMobile"
@@ -68,9 +72,9 @@
       {{ badge.text }}
     </button>
     <Teleport to="body" :disabled="githubPane">
-      <div v-if="unified && open" class="jira-header-search__backdrop" />
+      <div v-if="unified && open && issueSourceOptions.length" class="jira-header-search__backdrop" />
       <div
-        v-if="open"
+        v-if="open && (githubPane || issueSourceOptions.length)"
         ref="listRef"
         class="jira-header-search__panel"
         :class="{
@@ -88,7 +92,6 @@
           <SearchSources
             ref="searchSources"
             :active="issueProvider"
-            :issues="issueSourceOptions"
             :disabled="gitlabIssuePane?.busy || savingIssueState"
             @choose="chooseSource"
           />
@@ -203,7 +206,7 @@
 <script setup lang="ts">
 import { Search, X } from "@lucide/vue";
 import SearchSources from "../common/SearchSources.vue";
-import { onBeforeUnmount, onMounted, watch, provide } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch, provide } from "vue";
 import GitLabIssuesPane from "../workspace/GitLabIssuesPane.vue";
 import GiteaHeaderSearch from "./GiteaHeaderSearch.vue";
 import { useDismissable } from "../../composables/useDismissable.js";
@@ -343,6 +346,9 @@ const {
   searchSources,
   onKeydown,
 } = searchContext;
+const triggerLabel = computed(() =>
+  issueSourceOptions.value.length ? "Search files, sessions and issues" : "Search files and sessions",
+);
 // A restored or saved filter opens the fields, so a set filter is never hidden.
 watch(
   githubFieldFilterCount,
@@ -718,6 +724,13 @@ onBeforeUnmount(() => {
 .jira-header-search--mobile {
   flex: 0 0 auto;
   min-width: 0;
+}
+/* With no tracker the button only takes spare room. A header that wraps for one workspace and not for the next
+   moves the grid under the pointer while a click on a cell activates it. */
+.jira-header-search--plain {
+  flex: 1 1 0;
+  min-width: 32px;
+  max-width: 300px;
 }
 .jira-header-search.jira-header-search--standalone {
   flex: 1 1 auto;
