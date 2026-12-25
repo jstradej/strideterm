@@ -85,7 +85,6 @@ import type {
   JiraBoardQuickFilter,
 } from "./jira-manager-support.js";
 import {
-  jiraErrorDetail,
   sameJiraAuthor,
   hashWriteText,
   boundedRenderedHtml,
