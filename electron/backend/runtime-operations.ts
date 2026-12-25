@@ -11,6 +11,9 @@ import { isReviewProviderId } from "../shared/review-providers.js";
 import { buildExternalNotificationEvent } from "./notifications/external-notification-event.js";
 import { recoverReviewPrActionResult } from "./review-git/pr-actions.js";
 import { OPERATION_KIND_AGENT_HANDOFF, HANDOFF_DIR } from "../shared/agent-handoff.js";
+import { OPERATION_KIND_DEVELOPMENT_BATCH, OPERATION_KIND_ISSUE_DEVELOPMENT } from "../shared/issue-development.js";
+import { OPERATION_KIND_JIRA_DEVELOPMENT } from "../shared/jira-development.js";
+import { createSessionId } from "./default-state.js";
 import { OPERATION_KIND_GITHUB_MCP_DEVELOPMENT } from "../shared/internal-mcp.js";
 import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../shared/github-issue-attachments.js";
 import { OPERATION_KIND_PIPELINE_AGENT } from "../shared/pipeline-agent.js";
@@ -100,6 +103,40 @@ export function createRuntimeOperations(ctx: RuntimeOperationsCtx) {
       if (event.kind !== "review-pr-inspect" && event.kind !== "review-pr-action-proposal") {
         shared.events.emit(OPERATION_FINISHED_CHANNEL, event);
       }
+      if (
+        event.kind === OPERATION_KIND_ISSUE_DEVELOPMENT ||
+        event.kind === OPERATION_KIND_JIRA_DEVELOPMENT ||
+        event.kind === OPERATION_KIND_GITHUB_MCP_DEVELOPMENT
+      ) {
+        const workspace = getState().workspaces.find(
+          (w) => w.id === event.workspaceId && (w.profileId || "default") === event.profileId,
+        );
+        if (!workspace) return;
+        const result = "result" in event ? event.result : undefined;
+        const requestedSession = result?.sessionId ?? result?.agentRunId;
+        const sessionId = typeof requestedSession === "string" ? requestedSession : "";
+        const panel = workspace.panels.find((p) => createSessionId(workspace.id, p.id) === sessionId);
+        const label = String(result?.issueKey || workspace.name);
+        shared.externalNotificationEvents.emit(
+          "event",
+          buildExternalNotificationEvent({
+            eventId: "development-" + event.operationId,
+            dedupeKey: "development-" + event.operationId,
+            profileId: event.profileId,
+            workspaceId: workspace.id,
+            workspaceName: workspace.name,
+            ...(panel ? { sessionId, panelId: panel.id, tab: panel.title } : {}),
+            kind: result ? "progress" : "error",
+            title: result ? (panel ? "Agent started" : "Workspace ready") + " · " + label : "Check the issue workspace",
+            detail: result
+              ? panel
+                ? "Open the agent to follow progress or answer questions."
+                : "Open the prepared workspace."
+              : "Setup stopped after creating the workspace. Open it for details.",
+          }),
+        );
+        return;
+      }
       if (event.kind !== OPERATION_KIND_REVIEW_START) return;
       const record = operations.find(event.operationId);
       const provider = isReviewProviderId(record?.intent.provider) ? record.intent.provider : undefined;
@@ -144,6 +181,24 @@ export function createRuntimeOperations(ctx: RuntimeOperationsCtx) {
           message: `The runtime stopped during the handoff. Any files written so far are in ${HANDOFF_DIR} of the tab's folder; the next agent may not have been started.`,
         },
       };
+    if (
+      [OPERATION_KIND_ISSUE_DEVELOPMENT, OPERATION_KIND_JIRA_DEVELOPMENT, OPERATION_KIND_DEVELOPMENT_BATCH].includes(
+        record.kind,
+      )
+    ) {
+      return {
+        status: "interrupted",
+        workspaceId: record.workspaceId,
+        error: {
+          code: "interrupted",
+          classification: "interrupted",
+          message:
+            record.kind === OPERATION_KIND_DEVELOPMENT_BATCH
+              ? "The app stopped. Check the created workspaces before resubmitting remaining issues."
+              : "The app stopped during development setup. Check for an existing branch workspace before trying again.",
+        },
+      };
+    }
     if (record.kind === OPERATION_KIND_GITHUB_MCP_DEVELOPMENT)
       return {
         status: "interrupted" as const,

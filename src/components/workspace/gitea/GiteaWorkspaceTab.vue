@@ -263,7 +263,13 @@
           <button type="button" class="button button--ghost" :disabled="busy" @click="toggleIssue">
             {{ selected.issue.state === "open" ? "Close issue" : "Reopen issue" }}
           </button>
-          <button type="button" class="button button--ghost" :disabled="busy" @click="startDevelopment">
+          <button
+            v-if="canStartIssueDevelopment"
+            type="button"
+            class="button button--ghost"
+            :disabled="busy"
+            @click="startDevelopment"
+          >
             Start development
           </button>
           <button type="button" class="button button--ghost" @click="openExternal(selected.webUrl)">
@@ -431,6 +437,7 @@ import { giteaPullRequestKey, giteaWebPath, parseGiteaHost } from "../../../../e
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
+import { canStartProviderIssueDevelopment } from "../../../lib/issue-development.js";
 import GiteaActionsPanel from "./GiteaActionsPanel.vue";
 import MarkdownContent from "../azure/MarkdownContent.vue";
 import IssueAttachmentStrip from "../../common/IssueAttachmentStrip.vue";
@@ -453,6 +460,7 @@ type Projects = { available: boolean; disabled?: boolean; items?: GiteaProject[]
 type Board = { project: GiteaProject; columns: Array<GiteaProjectColumn & { items: GiteaIssue[] }>; partial: boolean };
 const props = defineProps<{ mode: string; connections: Connection[] }>();
 const app = useAppStore();
+const canStartIssueDevelopment = computed(() => canStartProviderIssueDevelopment("gitea", app.getApi(), app.payload));
 const notifications = useNotificationStore();
 const actionsPanel = ref<InstanceType<typeof GiteaActionsPanel>>();
 const enabledConnections = computed(() => props.connections.filter((connection) => connection.enabled !== false));
@@ -1029,11 +1037,15 @@ function uploadAttachment(event: Event) {
 
 function startDevelopment() {
   if (!selected.value) return;
-  app.openGiteaIssueDevelopment({
-    ...itemTarget(selected.value),
-    title: selected.value.issue.title,
-    url: selected.value.webUrl,
-  });
+  try {
+    app.openGiteaIssueDevelopment({
+      ...itemTarget(selected.value),
+      title: selected.value.issue.title,
+      url: selected.value.webUrl,
+    });
+  } catch (error) {
+    notifications.showError("Could not start development on the Gitea issue", error);
+  }
 }
 
 function openBoardItem(item: GiteaIssue) {

@@ -1,3 +1,4 @@
+import { startJudgedDevelopment } from "./issue-development-judge.js";
 import {
   type StartPipelineAgentResult,
   type StartPipelineAgentInput,
@@ -39,7 +40,33 @@ import { APP_CONFIG } from "../../config/app-config.js";
 import type { RuntimeSharedState } from "./runtime-shared-state.js";
 import type { createRuntimeProviderManagers } from "./runtime-provider-managers.js";
 import type { createRuntimeReviewStart } from "./runtime-review-start.js";
-import type { createOperationRegistry } from "./operation-registry.js";
+import {
+  OperationIdempotencyConflictError,
+  type AcceptInput,
+  type createOperationRegistry,
+  type OperationHandle,
+  type OperationRecord,
+  type OperationRunner,
+} from "./operation-registry.js";
+import {
+  OPERATION_KIND_ISSUE_DEVELOPMENT,
+  startIssueDevelopmentSchema,
+  type StartIssueDevelopmentInput,
+  type StartIssueDevelopmentResult,
+} from "../shared/issue-development.js";
+import { writeIssueDevelopmentFiles, type IssueDevelopmentSnapshot } from "./issue-development-files.js";
+import { assertSafeBranchName } from "./gitlab-manager-support.js";
+import { agentProfileViewerId, parseRemoteViewerId } from "./viewer-id.js";
+import type { AcceptedQuickFixContext } from "./runtime-utils.js";
+import type { DevelopmentWorkspaceLimit } from "./internal-mcp/github-mcp-api.js";
+
+export interface DevelopmentStartOptions {
+  suppressActivation?: boolean;
+  originWorkspaceId?: string;
+  assertGrant?: () => void;
+  limitWorkspace?: DevelopmentWorkspaceLimit;
+  unattended?: boolean;
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Untyped = any;
@@ -50,6 +77,10 @@ export interface RuntimeDevelopmentStartLate {
   readonly syncSessionSignalsWithState: () => void;
   readonly providerHandlers: Untyped;
   readonly giteaHandlers: Untyped;
+  readonly taskHandlers: Pick<
+    ReturnType<typeof import("./runtime-task-handlers.js").createTaskHandlers>,
+    "createTaskWorkspace" | "startTask"
+  >;
 }
 
 export interface RuntimeDevelopmentStartCtx {
@@ -368,7 +399,247 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
       if (pipelineAgentFlights.get(flightKey) === flight) pipelineAgentFlights.delete(flightKey);
     }
   }
-  const jiraDevelopmentFlights = new Map<string, Promise<StartJiraDevelopmentResult>>();
+  async function launchDevelopmentAgent({
+    input,
+    windowId,
+    profileId,
+    written,
+    summary,
+    selected,
+    handle,
+    kickoff,
+    options,
+    pinAgentCwd,
+  }: {
+    input: Pick<StartJiraDevelopmentInput, "model" | "effort" | "judge">;
+    windowId?: string;
+    profileId: string;
+    written: { relativeDir: string };
+    summary: { workspaceId: string; issueKey: string; filesDir: string; attachments: number; comments: number };
+    selected: Awaited<ReturnType<RuntimeDevelopmentStartCtx["selectInstalledAgentTemplate"]>>;
+    handle: OperationHandle;
+    kickoff: string;
+    options?: DevelopmentStartOptions;
+    pinAgentCwd?: boolean;
+  }) {
+    const { workspaceId } = summary;
+    let agentPanelId = "";
+    options?.assertGrant?.();
+    await store.mutate((draft: AppState) => {
+      const workspace = draft.workspaces.find(
+        (item) => item.id === workspaceId && String(item.profileId || "default") === profileId,
+      );
+      options?.assertGrant?.();
+      if (!workspace) throw new Error("The branch workspace changed before the agent could be added.");
+      if (selected && !input.judge) {
+        let panel = workspace.panels.find(
+          (item) => !item.launch && parseAgentCommand(item.command)?.provider === selected.parsed.provider,
+        );
+        if (!panel) {
+          panel = {
+            id: `panel-${randomUUID()}`,
+            title: selected.template.title,
+            command: selected.template.command,
+            startup: "manual",
+            cwd: workspace.cwd,
+          };
+          workspace.panels = [...workspace.panels, panel];
+        }
+        const command = agentCommandWithModel(panel.command, selected.parsed.provider as JiraDevelopmentAgent, {
+          model: input.model,
+          effort: input.effort,
+        });
+        if (!command) throw new Error(`The ${selected.parsed.provider} tab command could not take the chosen model.`);
+        panel.command = command;
+        if (options?.unattended || pinAgentCwd) panel.cwd = workspace.cwd;
+        agentPanelId = panel.id;
+        workspace.activePanelId = panel.id;
+        workspace.activeViewId = createSessionId(workspace.id, panel.id);
+      }
+      if (!workspace.panels.some((item) => item.command === "__files__")) {
+        workspace.panels = [
+          ...workspace.panels,
+          { id: `panel-${randomUUID()}`, title: "Files", command: "__files__", cwd: workspace.cwd },
+        ];
+      }
+    });
+    // The window switches only now: a renderer reads the workspace's active tab when it activates the workspace,
+    // so switching at creation showed the quick-fix's first tab (a held agent) instead of the one given the issue.
+    const showWorkspace = async (targetId = workspaceId) => {
+      if (options?.suppressActivation || options?.unattended) {
+        broadcastState();
+        return;
+      }
+      if (windowId && getWindowProfileId(windowId) !== profileId) return;
+      if (!parseRemoteViewerId(windowId)) {
+        await store.mutate((draft: AppState) => {
+          if (windowId && getWindowProfileId(windowId) !== profileId) return;
+          const workspace = draft.workspaces.find(
+            (item) => item.id === targetId && (item.profileId || "default") === profileId,
+          );
+          if (!workspace) return;
+          draft.activeWorkspaceId = workspace.id;
+          mirrorActivationIntoSlot(draft, windowId, workspace);
+        });
+      }
+      if (!windowId || getWindowProfileId(windowId) === profileId) mirrorRemoteViewerWorkspace(windowId, targetId);
+      broadcastState();
+    };
+    if (!selected) {
+      await showWorkspace();
+      return { ...summary, launched: false };
+    }
+    const agentName = selected.parsed.provider;
+    if (input.judge) {
+      const reviewer =
+        input.judge === agentName ? selected : await selectInstalledAgentTemplate(getState(), input.judge);
+      if (!reviewer)
+        throw new Error("The selected Judge is no longer available. Open the branch workspace to continue.");
+      const reviewed = await startJudgedDevelopment({
+        workerArgs: selected.parsed.args,
+        judgeArgs: reviewer.parsed.args,
+        handlers: late.taskHandlers,
+        getState,
+        handle,
+        branchWorkspaceId: workspaceId,
+        profileId,
+        issueKey: summary.issueKey,
+        kickoff,
+        worker: agentName as JiraDevelopmentAgent,
+        judge: input.judge,
+        model: input.model,
+        effort: input.effort,
+        assertGrant: options?.assertGrant,
+      });
+      await showWorkspace(reviewed.workspaceId);
+      return { ...summary, ...reviewed };
+    }
+    const sessionId = createSessionId(workspaceId, agentPanelId);
+    await handle.update({ step: "agent", workspaceId, artifacts: { workspaceId, sessionId, agentName } });
+    options?.assertGrant?.();
+    shared.pendingAgentInitialPrompt.set(sessionId, {
+      prompt: kickoff,
+      agentName,
+      executable: selected.parsed.executable,
+    });
+    try {
+      sessions.syncWithState(getState());
+      late.syncSessionSignalsWithState();
+      broadcastState();
+      // The quick-fix workspace may already run this agent tab; only a fresh start reads the first message.
+      const startedSession = await sessions.restartSession(getState, sessionId);
+      if (!startedSession || startedSession.status !== "running")
+        throw new Error(
+          `The ${agentName} session did not start. Check its CLI installation and sign-in state, then start it in the branch workspace and point it at ${written.relativeDir}/TASK.md.`,
+        );
+      // Held while the workspace was created; from now on the tab starts with the workspace like any other.
+      await store.mutate((draft: AppState) => {
+        const panel = draft.workspaces
+          .find((item) => item.id === workspaceId)
+          ?.panels.find((item) => item.id === agentPanelId);
+        if (panel && !options?.unattended) panel.startup = APP_CONFIG.ui.defaultPanelStartup;
+      });
+      await showWorkspace();
+    } catch (error) {
+      shared.pendingAgentInitialPrompt.delete(sessionId);
+      throw error;
+    }
+    return { ...summary, agentName, sessionId, launched: true };
+  }
+
+  const developmentFlights = new Map<
+    string,
+    {
+      input: AcceptInput;
+      promise: Promise<StartJiraDevelopmentResult>;
+    }
+  >();
+  async function acceptDevelopment(
+    issueScope: string,
+    request: AcceptInput,
+    runner: OperationRunner,
+  ): Promise<StartJiraDevelopmentResult> {
+    const replay = (record: OperationRecord): StartJiraDevelopmentResult => ({
+      started: true,
+      operationId: record.operationId,
+      replayed: true,
+      ...(record.finishedAt
+        ? {
+            outcome: {
+              operationId: record.operationId,
+              kind: record.kind,
+              profileId: record.profileId,
+              ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
+              finishedAt: record.finishedAt,
+              ...(record.status === "succeeded"
+                ? { result: record.result || {} }
+                : { error: record.error || { code: record.status, message: "Development could not be started." } }),
+            },
+          }
+        : {}),
+    });
+    const checkOrigin = ({ originWorkspaceId, intent }: Pick<AcceptInput, "originWorkspaceId" | "intent">) => {
+      if (originWorkspaceId !== request.originWorkspaceId || intent.actor !== request.intent.actor) {
+        throw new Error("Development is already starting for this issue.");
+      }
+    };
+    const exact = late.operations.findByKey(request.profileId, request.originWorkspaceId, request.idempotencyKey);
+    if (exact) {
+      checkOrigin(exact);
+      if (exact.kind !== request.kind || exact.inputHash !== request.inputHash) {
+        throw new OperationIdempotencyConflictError(exact.operationId);
+      }
+    }
+    const key = JSON.stringify([request.profileId, issueScope]);
+    const inFlight = developmentFlights.get(key);
+    if (exact && inFlight?.input.idempotencyKey !== request.idempotencyKey) return replay(exact);
+    if (inFlight) {
+      checkOrigin(inFlight.input);
+      if (inFlight.input.inputHash !== request.inputHash) {
+        throw new Error("Development is already starting for this issue with different settings.");
+      }
+      return { ...(await inFlight.promise), replayed: true };
+    }
+    const running = late.operations
+      .list(request.profileId)
+      .find(
+        (record) =>
+          record.kind === request.kind &&
+          !record.finishedAt &&
+          (record.intent.issueScope || record.originWorkspaceId) === issueScope,
+      );
+    if (running) {
+      checkOrigin(running);
+      if (running.inputHash !== request.inputHash) {
+        throw new Error("Development is already starting for this issue with different settings.");
+      }
+      return replay(running);
+    }
+    const flight = late.operations
+      .accept(request, runner)
+      .then((accepted) =>
+        accepted.replayed
+          ? replay(accepted.record)
+          : { started: true as const, operationId: accepted.record.operationId, replayed: false },
+      );
+    developmentFlights.set(key, { input: request, promise: flight });
+    try {
+      return await flight;
+    } finally {
+      if (developmentFlights.get(key)?.promise === flight) developmentFlights.delete(key);
+    }
+  }
+
+  async function assertDevelopmentAgents(input: Pick<StartJiraDevelopmentInput, "agent" | "judge">, state: AppState) {
+    for (const agent of new Set([input.agent, input.judge])) {
+      if (agent && !(await selectInstalledAgentTemplate(state, agent))) {
+        throw new Error(
+          `No installed ${agent} tab template is available. Add one in Settings, or choose another agent.`,
+        );
+      }
+    }
+  }
+
   /**
    * Start development on a Jira issue: a branch workspace (the Azure DevOps / GitHub quick-fix checkout, linked to the
    * issue), the issue with every comment and its attachments under `.strideterm/jira/<KEY>/` of the checkout, and —
@@ -378,6 +649,7 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
   async function startJiraDevelopment(
     input: StartJiraDevelopmentInput,
     windowId?: string,
+    options?: DevelopmentStartOptions,
   ): Promise<StartJiraDevelopmentResult> {
     const profileId = windowId ? getWindowProfileId(windowId) : "default";
     if (!profileId) throw new Error("The calling profile is no longer available.");
@@ -400,54 +672,51 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
       String(providerConnection.profileId || "default") !== profileId
     )
       throw new Error(`The ${REVIEW_PROVIDERS[targetProvider].label} connection is not available in this profile.`);
-    if (input.agent && !(await selectInstalledAgentTemplate(initialState, input.agent)))
-      throw new Error(
-        `No installed ${input.agent} tab template is available. Add one in Settings, or start without an agent.`,
-      );
-    const originWorkspaceId = `jira:${jiraIssueRef.connectionId}:${jiraIssueRef.issueId}`;
-
-    const replay = (record: import("./operation-registry.js").OperationRecord): StartJiraDevelopmentResult => ({
-      started: true,
-      operationId: record.operationId,
-      replayed: true,
-      ...(record.finishedAt
-        ? {
-            outcome: {
-              operationId: record.operationId,
-              kind: record.kind,
-              profileId: record.profileId,
-              ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
-              finishedAt: record.finishedAt,
-              ...(record.status === "succeeded"
-                ? { result: record.result || {} }
-                : { error: record.error || { code: record.status, message: "Development could not be started." } }),
-            },
-          }
-        : {}),
-    });
-    const exactRetry = late.operations.findByKey(profileId, originWorkspaceId, input.idempotencyKey);
-    if (exactRetry) return replay(exactRetry);
-    // One start per issue at a time: a second click while it runs leads to that one.
-    const running = late.operations
-      .list(profileId)
-      .find(
-        (record) =>
-          record.kind === OPERATION_KIND_JIRA_DEVELOPMENT &&
-          record.originWorkspaceId === originWorkspaceId &&
-          !record.finishedAt,
-      );
-    if (running) return replay(running);
-    const flightKey = `${profileId}:${originWorkspaceId}`;
-    const inFlight = jiraDevelopmentFlights.get(flightKey);
-    if (inFlight) return { ...(await inFlight), replayed: true };
+    await assertDevelopmentAgents(input, initialState);
+    if (windowId && getWindowProfileId(windowId) !== profileId) {
+      throw new Error("The calling profile changed while starting development.");
+    }
+    const issueScope = `jira:${jiraIssueRef.connectionId}:${jiraIssueRef.issueId}`;
+    const assertGrant = options?.assertGrant;
+    const scopedCheckout = Boolean(
+      options?.originWorkspaceId ||
+      ((target.provider === "github" || target.provider === "gitlab") &&
+        (parseRemoteViewerId(windowId) || options?.suppressActivation)),
+    );
+    if (scopedCheckout) {
+      assertSafeBranchName(target.baseBranch, "base branch");
+      assertSafeBranchName(target.newBranchName, "new branch name");
+    }
+    assertGrant?.();
 
     const runner = async (handle: import("./operation-registry.js").OperationHandle) => {
+      assertGrant?.();
       await handle.update({ step: "checkout" });
       const source = await late.providerHandlers.jiraDevelopmentSource(jiraIssueRef, profileId);
+      assertGrant?.();
       const linkedPayload = { ...target, holdAgentTabs: true, deferActivation: true };
       const accepted = {
         profileId,
         workItem: { ref: source.issue.ref, summary: source.issue.summary, status: source.issue.status },
+        ...(scopedCheckout && {
+          development: {
+            assertCurrent: () => assertGrant?.(),
+            prepareWorkspace: (workspace: WorkspaceState) => {
+              if (
+                (workspace.profileId || "default") !== profileId ||
+                workspace.review?.provider !== targetProvider ||
+                workspace.review.checkout?.mode !== "managed-worktree" ||
+                workspace.review.checkout.rootPath !== workspace.cwd ||
+                workspace.quickfix?.connectionId !== target.connectionId ||
+                workspace.quickfix.branchName !== target.newBranchName ||
+                workspace.quickfix.baseBranch !== target.baseBranch
+              ) {
+                throw new Error("The checkout does not match the authorized Jira destination.");
+              }
+              options?.limitWorkspace?.(workspace, false);
+            },
+          },
+        }),
       };
       const quickFixCreateWorkspace = {
         "azure-devops": late.providerHandlers.azureQuickFixCreateWorkspace,
@@ -464,6 +733,7 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
       }[targetProvider];
       const { workspaceId } = await quickFixCreateWorkspace(linkedPayload, windowId, accepted);
       await handle.update({ step: "issue", workspaceId, artifacts: { workspaceId } });
+      assertGrant?.();
       const created = getState().workspaces.find((item) => item.id === workspaceId);
       if (!created) throw new Error("The branch workspace disappeared before the Jira issue was copied into it.");
       // The repository the agent is told about: Azure DevOps' name, GitLab's full path, GitHub's `owner/repo`.
@@ -481,18 +751,20 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
             return assertNever(target);
         }
       })();
+      const generatedTask = jiraDevelopmentTask(
+        {
+          issueKey: source.issue.ref.issueKey,
+          summary: options?.originWorkspaceId ? "Issue development" : source.issue.summary,
+          branch: target.newBranchName,
+          baseBranch: target.baseBranch,
+          repository,
+        },
+        input.mode,
+      );
       const task =
-        input.task ||
-        jiraDevelopmentTask(
-          {
-            issueKey: source.issue.ref.issueKey,
-            summary: source.issue.summary,
-            branch: target.newBranchName,
-            baseBranch: target.baseBranch,
-            repository,
-          },
-          input.mode,
-        );
+        options?.originWorkspaceId && input.task
+          ? `${generatedTask}\n## Additional instructions from the user\n\n${input.task}\n`
+          : input.task || generatedTask;
       const runGit = async (args: string[]) =>
         String((await execFileTextImpl("git", args, { cwd: created.cwd, timeout: 60_000 }))?.stdout || "");
       await excludeLocalDir(created.cwd, runGit, JIRA_DEVELOPMENT_DIR);
@@ -502,7 +774,10 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
         comments: source.comments,
         commentsTotal: source.commentsTotal,
         task,
-        fetchAttachment: (attachment) => source.readAttachment(attachment.id, JIRA_ATTACHMENT_MAX_BYTES),
+        fetchAttachment: (attachment) => {
+          assertGrant?.();
+          return source.readAttachment(attachment.id, JIRA_ATTACHMENT_MAX_BYTES);
+        },
       });
       const summary = {
         workspaceId,
@@ -517,90 +792,18 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
         throw new Error(
           `The ${input.agent} tab template is no longer available. The branch workspace and ${written.relativeDir} are ready without it.`,
         );
-      let agentPanelId = "";
-      await store.mutate((draft: AppState) => {
-        const workspace = draft.workspaces.find(
-          (item) => item.id === workspaceId && String(item.profileId || "default") === profileId,
-        );
-        if (!workspace) throw new Error("The branch workspace changed before the agent could be added.");
-        if (selected) {
-          let panel = workspace.panels.find(
-            (item) => !item.launch && parseAgentCommand(item.command)?.provider === selected.parsed.provider,
-          );
-          if (!panel) {
-            panel = {
-              id: `panel-${randomUUID()}`,
-              title: selected.template.title,
-              command: selected.template.command,
-              startup: "manual",
-              cwd: workspace.cwd,
-            };
-            workspace.panels = [...workspace.panels, panel];
-          }
-          const command = agentCommandWithModel(panel.command, selected.parsed.provider as JiraDevelopmentAgent, {
-            model: input.model,
-            effort: input.effort,
-          });
-          if (!command) throw new Error(`The ${selected.parsed.provider} tab command could not take the chosen model.`);
-          panel.command = command;
-          agentPanelId = panel.id;
-          workspace.activePanelId = panel.id;
-          workspace.activeViewId = createSessionId(workspace.id, panel.id);
-        }
-        if (!workspace.panels.some((item) => item.command === "__files__")) {
-          workspace.panels = [
-            ...workspace.panels,
-            { id: `panel-${randomUUID()}`, title: "Files", command: "__files__", cwd: workspace.cwd },
-          ];
-        }
+      return launchDevelopmentAgent({
+        input,
+        windowId,
+        profileId,
+        written,
+        summary,
+        selected,
+        handle,
+        options,
+        pinAgentCwd: Boolean(options?.originWorkspaceId),
+        kickoff: jiraDevelopmentKickoff(source.issue.ref.issueKey),
       });
-      // The window switches only now: a renderer reads the workspace's active tab when it activates the workspace,
-      // so switching at creation showed the quick-fix's first tab (a held agent) instead of the one given the issue.
-      const showWorkspace = async () => {
-        await store.mutate((draft: AppState) => {
-          const workspace = draft.workspaces.find((item) => item.id === workspaceId);
-          if (!workspace) return;
-          draft.activeWorkspaceId = workspace.id;
-          mirrorActivationIntoSlot(draft, windowId, workspace);
-        });
-        mirrorRemoteViewerWorkspace(windowId, workspaceId);
-        broadcastState();
-      };
-      if (!selected) {
-        await showWorkspace();
-        return { ...summary, launched: false };
-      }
-      const agentName = selected.parsed.provider;
-      const sessionId = createSessionId(workspaceId, agentPanelId);
-      await handle.update({ step: "agent", workspaceId, artifacts: { workspaceId, sessionId, agentName } });
-      shared.pendingAgentInitialPrompt.set(sessionId, {
-        prompt: jiraDevelopmentKickoff(source.issue.ref.issueKey),
-        agentName,
-        executable: selected.parsed.executable,
-      });
-      try {
-        sessions.syncWithState(getState());
-        late.syncSessionSignalsWithState();
-        broadcastState();
-        // The quick-fix workspace may already run this agent tab; only a fresh start reads the first message.
-        const startedSession = await sessions.restartSession(getState, sessionId);
-        if (!startedSession || startedSession.status !== "running")
-          throw new Error(
-            `The ${agentName} session did not start. Check its CLI installation and sign-in state, then start it in the branch workspace and point it at ${written.relativeDir}/TASK.md.`,
-          );
-        // Held while the workspace was created; from now on the tab starts with the workspace like any other.
-        await store.mutate((draft: AppState) => {
-          const panel = draft.workspaces
-            .find((item) => item.id === workspaceId)
-            ?.panels.find((item) => item.id === agentPanelId);
-          if (panel) panel.startup = APP_CONFIG.ui.defaultPanelStartup;
-        });
-        await showWorkspace();
-      } catch (error) {
-        shared.pendingAgentInitialPrompt.delete(sessionId);
-        throw error;
-      }
-      return { ...summary, agentName, sessionId, launched: true };
     };
 
     const inputHash = createHash("sha256")
@@ -613,43 +816,209 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
           effort: input.effort || "",
           mode: input.mode || "",
           task: input.task || "",
+          ...(input.judge ? { judge: input.judge } : {}),
+          ...(options?.originWorkspaceId ? { actor: "internal-mcp" } : {}),
           profileId,
         }),
       )
       .digest("hex");
-    const flight = (async () => {
-      const accepted = await late.operations.accept(
-        {
-          kind: OPERATION_KIND_JIRA_DEVELOPMENT,
+    return acceptDevelopment(
+      issueScope,
+      {
+        kind: OPERATION_KIND_JIRA_DEVELOPMENT,
+        profileId,
+        originWorkspaceId: options?.originWorkspaceId || issueScope,
+        idempotencyKey: input.idempotencyKey,
+        inputHash,
+        initialStep: "checkout",
+        intent: {
+          issueScope,
+          ...(options?.originWorkspaceId ? { actor: "internal-mcp" } : {}),
+          jiraIssueRef,
+          provider: target.provider,
+          connectionId: target.connectionId,
+          branch: target.newBranchName,
+          agent: input.agent,
+          ...(input.judge ? { judge: input.judge } : {}),
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.effort ? { effort: input.effort } : {}),
+          ...(input.mode ? { mode: input.mode } : {}),
           profileId,
-          originWorkspaceId,
-          idempotencyKey: input.idempotencyKey,
-          inputHash,
-          initialStep: "checkout",
-          intent: {
-            jiraIssueRef,
-            provider: target.provider,
-            connectionId: target.connectionId,
-            branch: target.newBranchName,
-            agent: input.agent,
-            ...(input.model ? { model: input.model } : {}),
-            ...(input.effort ? { effort: input.effort } : {}),
-            ...(input.mode ? { mode: input.mode } : {}),
-            profileId,
+        },
+      },
+      runner,
+    );
+  }
+
+  async function startIssueDevelopment(
+    raw: StartIssueDevelopmentInput,
+    windowId?: string,
+    options?: DevelopmentStartOptions,
+  ): Promise<StartIssueDevelopmentResult> {
+    const input = startIssueDevelopmentSchema.parse(raw);
+    const { source, target } = input;
+    const profileId = windowId ? getWindowProfileId(windowId) : "default";
+    if (!profileId) throw new Error("The calling profile is no longer available.");
+    assertSafeBranchName(target.baseBranch, "base branch");
+    assertSafeBranchName(target.newBranchName, "new branch name");
+    if (target.initialCommit && target.baseBranch !== target.newBranchName) {
+      throw new Error("The first commit goes on the branch it creates.");
+    }
+    const assertConnection = () => {
+      options?.assertGrant?.();
+      const state = getState();
+      assertProfileExists(state, profileId);
+      const settings = getProviderSettings(source.provider, state);
+      const connections = settings.connections || [];
+      if (
+        !settings.enabled ||
+        !connections.some(
+          (item) =>
+            item.id === source.connectionId && item.enabled !== false && (item.profileId || "default") === profileId,
+        )
+      ) {
+        throw new Error(`The ${REVIEW_PROVIDERS[source.provider].label} connection is not available in this profile.`);
+      }
+    };
+    assertConnection();
+    await assertDevelopmentAgents(input, getState());
+    if (windowId && getWindowProfileId(windowId) !== profileId) {
+      throw new Error("The calling profile changed while starting development.");
+    }
+    assertConnection();
+
+    const sourceIdentity = (() => {
+      switch (source.provider) {
+        case "github":
+          return [source.origin, source.issueId];
+        case "gitlab":
+          return [source.projectId, source.iid];
+        case "gitea":
+          return [source.repository.toLowerCase(), source.number];
+        default:
+          return assertNever(source);
+      }
+    })();
+    const issueScope = `issue:${JSON.stringify([source.provider, source.connectionId, ...sourceIdentity])}`;
+    const actor = options?.originWorkspaceId ? "internal-mcp" : undefined;
+    const runner = async (handle: OperationHandle) => {
+      assertConnection();
+      // The authorized start keeps its original profile even when the caller disconnects during checkout.
+      const sourceViewer = agentProfileViewerId(profileId);
+      const snapshot: IssueDevelopmentSnapshot = await (() => {
+        switch (source.provider) {
+          case "github":
+            if (target.provider !== "github") break;
+            return late.providerHandlers.githubDevelopmentSource(source, target, sourceViewer, profileId);
+          case "gitlab":
+            if (target.provider !== "gitlab") break;
+            return late.providerHandlers.gitlabDevelopmentSource(source, target, sourceViewer, profileId);
+          case "gitea":
+            if (target.provider !== "gitea") break;
+            return late.giteaHandlers.giteaDevelopmentSource(source, target, sourceViewer, profileId);
+          default:
+            return assertNever(source);
+        }
+        throw new Error("Use the same provider as the issue.");
+      })();
+      const assertCurrent = () => {
+        assertConnection();
+        snapshot.assertCurrent();
+      };
+      assertCurrent();
+      await handle.update({ step: "checkout" });
+      const accepted: AcceptedQuickFixContext = {
+        profileId,
+        development: {
+          assertCurrent,
+          prepareWorkspace: (workspace) => {
+            if (
+              (workspace.profileId || "default") !== profileId ||
+              workspace.review?.provider !== source.provider ||
+              workspace.review.checkout?.mode !== "managed-worktree" ||
+              workspace.review.checkout.rootPath !== workspace.cwd ||
+              workspace.quickfix?.connectionId !== source.connectionId ||
+              workspace.quickfix.branchName !== target.newBranchName ||
+              workspace.quickfix.baseBranch !== target.baseBranch ||
+              workspace.review.repository?.fullName?.toLowerCase() !== snapshot.repository.toLowerCase()
+            ) {
+              throw new Error("The checkout does not match the authorized issue destination.");
+            }
+            options?.limitWorkspace?.(workspace, false);
+            snapshot.linkWorkspace(workspace);
           },
         },
-        runner,
+      };
+      const payload = { ...target, holdAgentTabs: true, deferActivation: true };
+      const checkoutForProvider = {
+        github: late.providerHandlers.githubQuickFixCreateWorkspace,
+        gitlab: late.providerHandlers.gitlabQuickFixCreateWorkspace,
+        gitea: late.giteaHandlers.giteaQuickFixCreateWorkspace,
+      };
+      const { workspaceId } = await checkoutForProvider[source.provider](payload, windowId, accepted);
+      await handle.update({ step: "issue", workspaceId, artifacts: { workspaceId } });
+      assertCurrent();
+      const created = getState().workspaces.find(
+        (item) => item.id === workspaceId && (item.profileId || "default") === profileId,
       );
-      return accepted.replayed
-        ? replay(accepted.record)
-        : { started: true as const, operationId: accepted.record.operationId, replayed: false };
-    })();
-    jiraDevelopmentFlights.set(flightKey, flight);
-    try {
-      return await flight;
-    } finally {
-      if (jiraDevelopmentFlights.get(flightKey) === flight) jiraDevelopmentFlights.delete(flightKey);
-    }
+      if (!created) throw new Error("The branch workspace disappeared before the issue was copied.");
+      const runGit = async (args: string[]) =>
+        String((await execFileTextImpl("git", args, { cwd: created.cwd, timeout: 60_000 }))?.stdout || "");
+      const written = await writeIssueDevelopmentFiles(created.cwd, runGit, input, { ...snapshot, assertCurrent });
+      const selected = input.agent ? await selectInstalledAgentTemplate(getState(), input.agent) : null;
+      if (input.agent && !selected)
+        throw new Error(
+          `The ${input.agent} tab template is unavailable. The issue files are ready in ${written.relativeDir}.`,
+        );
+      return launchDevelopmentAgent({
+        input,
+        windowId,
+        profileId,
+        written,
+        selected,
+        handle,
+        options: { ...options, assertGrant: assertCurrent },
+        pinAgentCwd: true,
+        summary: {
+          workspaceId,
+          issueKey: snapshot.issueKey,
+          filesDir: written.relativeDir,
+          attachments: written.attachments,
+          comments: written.comments,
+        },
+        kickoff: `Read ${written.relativeDir}/TASK.md first and follow its instructions for this issue.`,
+      });
+    };
+    const { idempotencyKey, ...settings } = input;
+    const inputHash = createHash("sha256")
+      .update(JSON.stringify({ kind: OPERATION_KIND_ISSUE_DEVELOPMENT, settings, actor }))
+      .digest("hex");
+    return acceptDevelopment(
+      issueScope,
+      {
+        kind: OPERATION_KIND_ISSUE_DEVELOPMENT,
+        profileId,
+        originWorkspaceId: options?.originWorkspaceId || issueScope,
+        idempotencyKey,
+        inputHash,
+        initialStep: "reading-issue",
+        intent: {
+          issueScope,
+          ...(actor ? { actor } : {}),
+          source,
+          provider: target.provider,
+          connectionId: target.connectionId,
+          branch: target.newBranchName,
+          agent: input.agent,
+          ...(input.judge ? { judge: input.judge } : {}),
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.effort ? { effort: input.effort } : {}),
+          ...(input.mode ? { mode: input.mode } : {}),
+          profileId,
+        },
+      },
+      runner,
+    );
   }
 
   return {
@@ -670,8 +1039,11 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
       startPipelineAgent(input: StartPipelineAgentInput, windowId?: string) {
         return startPipelineAgent(input, windowId);
       },
-      startJiraDevelopment(input: StartJiraDevelopmentInput, windowId?: string) {
-        return startJiraDevelopment(input, windowId);
+      startIssueDevelopment(input: StartIssueDevelopmentInput, windowId?: string, options?: DevelopmentStartOptions) {
+        return startIssueDevelopment(input, windowId, options);
+      },
+      startJiraDevelopment(input: StartJiraDevelopmentInput, windowId?: string, options?: DevelopmentStartOptions) {
+        return startJiraDevelopment(input, windowId, options);
       },
     },
   };

@@ -46,6 +46,14 @@
         /></label>
       </div>
       <JiraResultFacets v-if="!filterSheetMode" />
+      <JiraBatchSelectionToolbar
+        v-if="canSelectBatch && (visibleIssueList.length > 1 || selecting)"
+        :selecting="selecting"
+        :count="batchSelection.length"
+        :preparing="preparingBatch"
+        @toggle="toggleSelection"
+        @configure="configureBatch"
+      />
       <p
         v-if="!filterSheetMode || visibleIssueList.length < issues.length"
         class="jira-list-toolbar__count"
@@ -154,50 +162,65 @@
         Clear filter
       </button>
     </p>
-    <button
+    <div
       v-for="issue in visibleIssueList"
       :key="`${issue.ref?.connectionId || ''}:${issue.ref?.issueId || issue.id || issue.ref?.issueKey || issue.key}`"
-      type="button"
-      class="jira-issue"
-      v-bind="navRow(issue)"
-      :class="{
-        selected:
-          (selected?.ref?.connectionId === issue.ref?.connectionId && selected?.ref?.issueId === issue.ref?.issueId) ||
-          issuePendingKey === `${issue.ref?.connectionId}:${issue.ref?.issueId}`,
-      }"
-      :title="`Show the details of ${issue.ref?.issueKey || issue.key}. Use j/k or the arrow keys to move between issues.`"
-      @click="openIssue(issue, $event)"
+      class="jira-batch-row"
+      :class="{ 'jira-batch-row--selecting': selecting }"
     >
-      <span class="jira-issue__topline">
-        <JiraIssueBadges
-          v-if="issue.issueType"
-          :issue-type="issue.issueType"
-          only="type"
-          minimal
-          class="jira-issue__type"
+      <label v-if="selecting" class="jira-batch-row__check">
+        <input
+          type="checkbox"
+          :checked="isSelected(issue)"
+          :disabled="preparingBatch || !canSelect(issue)"
+          :aria-label="`Select ${issue.ref?.issueKey || issue.key}`"
+          @change="toggleIssue(issue)"
         />
-        <JiraIssueBadges v-if="issue.priority" :priority="issue.priority" only="priority" minimal />
-        <span class="jira-issue__key">{{ issue.ref?.issueKey || issue.key }}</span>
-        <JiraBranchBadge :issue-ref="issue.ref" />
-        <span class="jira-status-pill" :data-tone="jiraStatusTone(issue.status, issue.statusCategory)">{{
-          issue.status || "Open"
-        }}</span>
-      </span>
-      <strong class="jira-issue__summary" :title="issue.summary || issue.title">{{
-        issue.summary || issue.title || issue.ref?.issueKey || issue.key
-      }}</strong>
-      <span class="jira-issue__footer">
-        <JiraPerson :display-name="issue.assignee" size="sm" :me="isOwnJiraAssignee(issue)" />
-        <small v-if="issue.sourceLabel">Source: {{ issue.sourceLabel }}</small>
-        <time
-          v-if="issue.updated"
-          class="jira-issue__updated"
-          :datetime="issue.updated"
-          :title="formatJiraDate(issue.updated)"
-          >{{ formatJiraRelativeTime(issue.updated) }}</time
-        >
-      </span>
-    </button>
+      </label>
+      <button
+        type="button"
+        class="jira-issue"
+        v-bind="navRow(issue)"
+        :class="{
+          selected:
+            (selected?.ref?.connectionId === issue.ref?.connectionId &&
+              selected?.ref?.issueId === issue.ref?.issueId) ||
+            issuePendingKey === `${issue.ref?.connectionId}:${issue.ref?.issueId}`,
+        }"
+        :title="`Show the details of ${issue.ref?.issueKey || issue.key}. Use j/k or the arrow keys to move between issues.`"
+        @click="openIssue(issue, $event)"
+      >
+        <span class="jira-issue__topline">
+          <JiraIssueBadges
+            v-if="issue.issueType"
+            :issue-type="issue.issueType"
+            only="type"
+            minimal
+            class="jira-issue__type"
+          />
+          <JiraIssueBadges v-if="issue.priority" :priority="issue.priority" only="priority" minimal />
+          <span class="jira-issue__key">{{ issue.ref?.issueKey || issue.key }}</span>
+          <JiraBranchBadge :issue-ref="issue.ref" />
+          <span class="jira-status-pill" :data-tone="jiraStatusTone(issue.status, issue.statusCategory)">{{
+            issue.status || "Open"
+          }}</span>
+        </span>
+        <strong class="jira-issue__summary" :title="issue.summary || issue.title">{{
+          issue.summary || issue.title || issue.ref?.issueKey || issue.key
+        }}</strong>
+        <span class="jira-issue__footer">
+          <JiraPerson :display-name="issue.assignee" size="sm" :me="isOwnJiraAssignee(issue)" />
+          <small v-if="issue.sourceLabel">Source: {{ issue.sourceLabel }}</small>
+          <time
+            v-if="issue.updated"
+            class="jira-issue__updated"
+            :datetime="issue.updated"
+            :title="formatJiraDate(issue.updated)"
+            >{{ formatJiraRelativeTime(issue.updated) }}</time
+          >
+        </span>
+      </button>
+    </div>
     <JiraBusyButton
       v-if="searchHasMore && !boardId"
       class="button button--ghost"
@@ -219,6 +242,7 @@
 import { computed } from "vue";
 import CustomSelect from "../../common/CustomSelect.vue";
 import JiraBranchBadge from "./JiraBranchBadge.vue";
+import JiraBatchSelectionToolbar from "./JiraBatchSelectionToolbar.vue";
 import JiraBusyButton from "./JiraBusyButton.vue";
 import JiraIssueBadges from "./JiraIssueBadges.vue";
 import JiraPerson from "./JiraPerson.vue";
@@ -226,6 +250,7 @@ import JiraResultFacets from "./JiraResultFacets.vue";
 import { formatJiraRelativeTime, jiraStatusTone } from "./jiraPeople";
 
 import { useJiraPaneContext } from "./pane/jira-pane-context.js";
+import { useJiraBatchSelection } from "./pane/useJiraBatchSelection.js";
 import { useJiraFilterSheetMode } from "./pane/useJiraFilterSheetMode.js";
 
 const {
@@ -258,13 +283,23 @@ const {
   searchFailed,
   searchHasMore,
   searchHasRun,
-  searchRefreshing,
   searchTruncated,
   selected,
   selectedSprintId,
   visibleIssueList,
 } = useJiraPaneContext();
 const filterSheetMode = useJiraFilterSheetMode();
+const {
+  selecting,
+  batchSelection,
+  isSelected,
+  canSelect,
+  toggleIssue,
+  toggleSelection,
+  canSelectBatch,
+  preparingBatch,
+  configureBatch,
+} = useJiraBatchSelection();
 
 const hasEmptyResultFilters = computed(
   () => Boolean(emptyResultScope.value.query) || emptyResultScope.value.projectKeys.length > 0,

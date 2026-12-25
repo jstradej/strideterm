@@ -2,6 +2,8 @@
 import http from "node:http";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { remoteIssueConnections } from "./remote-client-registry.js";
+import { createDevelopmentBatch } from "./issue-development-batch.js";
 import { createStore } from "./store.js";
 import * as fm from "./file-manager.js";
 import { SessionManager } from "./session-manager.js";
@@ -1629,6 +1631,7 @@ export async function createRuntime({
   const { syncJiraPolling, loadJiraPollingStateFile, saveJiraPollingStateFile } = jiraPollingModule;
   const internalMcp = createRuntimeInternalMcp({
     getState,
+    sessionSignals,
     jiraManagerForMcp: jiraPollingModule.jiraManagerForMcp,
     jiraConnections: jiraPollingModule.jiraConnections,
     store,
@@ -1695,6 +1698,17 @@ export async function createRuntime({
   if (mobileManager.isRunning()) shared.replayRecentReviewStartOutcomes();
 
   const sandboxApi = createRuntimeSandboxApi({ getState, runtimeSandbox, runtimeCredentials });
+  const batch = createDevelopmentBatch({
+    operations,
+    getWindowProfileId,
+    getState,
+    signals: sessionSignals,
+    sessions: sessions.sessions,
+    start: (item, viewer) =>
+      "jiraIssueRef" in item
+        ? developmentStart.api.startJiraDevelopment(item, viewer, { suppressActivation: true })
+        : developmentStart.api.startIssueDevelopment(item, viewer, { suppressActivation: true }),
+  });
   const returnObj = {
     ...providerHandlers,
     ...giteaHandlers,
@@ -1711,6 +1725,8 @@ export async function createRuntime({
     ...automations.api,
     ...typedHookProviderHandlers,
     ...ssh.api,
+    getIssueConnectionsForRemote: (profileId: string) => remoteIssueConnections(getState(), profileId),
+    developmentBatch: batch.developmentBatch,
     ...developmentStart.api,
     ...reviewStart.api,
     ...nativeWorkspaces.api,
@@ -1777,6 +1793,7 @@ export async function createRuntime({
           log.info("runtime stop step", { step: name, ms: Date.now() - stepStartedAt });
         }
       };
+      batch.stop();
       peerWindows.stopActivityTimers();
       runtimePeers.dispose();
       automations.stopSystemResume();

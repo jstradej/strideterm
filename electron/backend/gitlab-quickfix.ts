@@ -172,6 +172,8 @@ export async function openQuickFixWorkspace(
     initialCommit = false,
     gitLabIssueRef,
     assertIssueCurrent,
+    refuseExistingWorktree,
+    expectedProjectPath,
   }: OpenQuickFixWorkspaceOptions,
 ): Promise<{
   workspace: Record<string, unknown>;
@@ -188,6 +190,24 @@ export async function openQuickFixWorkspace(
   this.assertCloneUrlInScope(remoteUrl, connection);
   const numericId = Number(project.id);
   const fullName = String(project.path_with_namespace || "");
+  if (expectedProjectPath) {
+    const remote = parseGitLabRemote(remoteUrl, connection.hostUrl);
+    const parsedUrl = URL.parse(remoteUrl);
+    if (
+      Number(projectId) !== numericId ||
+      fullName.toLowerCase() !== expectedProjectPath.toLowerCase() ||
+      remote?.path.toLowerCase() !== fullName.toLowerCase() ||
+      !parsedUrl ||
+      !["http:", "https:"].includes(parsedUrl.protocol) ||
+      parsedUrl.username ||
+      parsedUrl.password ||
+      parsedUrl.search ||
+      parsedUrl.hash ||
+      !matchesProjectFilters(fullName, connection.projectFilters)
+    ) {
+      throw new Error("The clone URL does not match the authorized GitLab project.");
+    }
+  }
   let issueSource: GitLabIssueWorkspaceSource | undefined;
   if (gitLabIssueRef) {
     if (gitLabIssueRef.connectionId !== connectionId || Number(gitLabIssueRef.projectId) !== numericId) {
@@ -226,8 +246,8 @@ export async function openQuickFixWorkspace(
             );
           }
           this.assertProjectIssueScopeUnchanged(connectionId, connection, token, fullName);
-          await assertIssueCurrent?.();
         }
+        await assertIssueCurrent?.();
         return this.prepareQuickFixCheckout({
           connection: conn,
           token: tok,
@@ -235,6 +255,7 @@ export async function openQuickFixWorkspace(
           baseBranch,
           newBranchName,
           initialCommit,
+          refuseExistingWorktree,
           repoPathSegment: `${numericId}-${String(project.path || "project")}`,
           remoteUrl,
           ensureCacheRepo: () =>

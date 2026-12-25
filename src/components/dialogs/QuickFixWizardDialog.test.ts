@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
+import { createPinia, setActivePinia } from "pinia";
+import CustomSelect from "../common/CustomSelect.vue";
 import QuickFixWizardDialog from "./QuickFixWizardDialog.vue";
 import { apiKey } from "../../types/keys.js";
+import { useAppStore } from "../../stores/app.js";
+import { developmentBatchSchema, startIssueDevelopmentSchema } from "../../../electron/shared/issue-development.js";
 
 beforeEach(() => {
+  setActivePinia(createPinia());
   localStorage.clear();
 });
 
@@ -20,6 +25,105 @@ async function createWorkspace(wrapper: ReturnType<typeof mountWizard>) {
     .trigger("click");
   await flushPromises();
 }
+
+test("a GitHub issue batch shares the chosen base and agent while using one branch per issue", async () => {
+  const origin = "https://github.com";
+  const repository = "acme/widgets";
+  const githubBatchIssues = [44, 45].map((number) => ({
+    ref: { connectionId: "gh", issueId: String(100 + number), repository, number, origin },
+    summary: `Fix issue ${number}`,
+    status: "open",
+  }));
+  let acceptBatch = () => {};
+  const developmentBatch = vi.fn(
+    (_input: unknown) =>
+      new Promise((resolve) => {
+        acceptBatch = () => resolve({ operationId: "batch-started", replayed: false });
+      }),
+  );
+  vi.spyOn(useAppStore(), "getApi").mockReturnValue({ developmentBatch } as never);
+  const onCreate = vi.fn();
+  const onCancel = vi.fn();
+  const wrapper = mountWizard(
+    {
+      provider: "github",
+      issueDevelopment: true,
+      githubBatchIssues,
+      gitHubIssue: githubBatchIssues[0],
+      connections: [{ id: "gh", hostUrl: origin }],
+      agentTemplates: [
+        { title: "Codex", command: "codex" },
+        { title: "Claude", command: "claude" },
+      ],
+      onCreate,
+      onCancel,
+    },
+    {
+      githubQuickFixListRepos: vi.fn().mockResolvedValue({
+        repositories: [{ owner: "acme", name: "widgets", fullName: repository, defaultBranch: "main" }],
+      }),
+      githubQuickFixListBranches: vi.fn().mockResolvedValue({ branches: ["main"] }),
+    },
+  );
+  await flushPromises();
+  const choose = async (label: string, value: string) => {
+    const select = wrapper
+      .findAllComponents(CustomSelect)
+      .find((entry) => entry.find(`button[aria-label="${label}"]`).exists())!;
+    await select.vm.$emit("update:modelValue", value);
+  };
+  await choose("Agent", "codex");
+  await choose("Development mode", "implement");
+  await choose("Effort", "high");
+  await choose("Judge", "claude");
+  expect(wrapper.text()).toContain("The Worker and Judge share the checkout.");
+  await wrapper.get('input[aria-label="Model"]').setValue("gpt-5.3-codex");
+  await wrapper.get(".issue-agent textarea").setValue("Run the focused tests.");
+  await wrapper.get(".batch select").setValue("2");
+  await wrapper
+    .findAll("button")
+    .find((button) => button.text() === "Start 2 issues")!
+    .trigger("click");
+  expect(wrapper.attributes("aria-busy")).toBe("true");
+  expect(wrapper.get(".qf-body").attributes("inert")).toBeDefined();
+  expect(
+    wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Cancel")!
+      .attributes("disabled"),
+  ).toBeDefined();
+  (wrapper.vm as unknown as { requestClose: () => void }).requestClose();
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(onCreate).not.toHaveBeenCalled();
+  acceptBatch();
+  await flushPromises();
+  expect(developmentBatch).toHaveBeenCalledOnce();
+  const sent = developmentBatchSchema.parse(developmentBatch.mock.calls[0][0]);
+  expect(sent).toMatchObject({
+    action: "start",
+    concurrency: 2,
+    items: githubBatchIssues.map(({ ref }) => ({
+      source: { provider: "github", ...ref },
+      target: {
+        provider: "github",
+        owner: "acme",
+        repo: "widgets",
+        baseBranch: "main",
+        newBranchName: `fix/issue-${ref.number}-fix-issue-${ref.number}`,
+      },
+      agent: "codex",
+      mode: "implement",
+      effort: "high",
+      model: "gpt-5.3-codex",
+      judge: "claude",
+      task: "Run the focused tests.",
+    })),
+  });
+  if (sent.action !== "start") throw new Error("Expected batch start");
+  expect(new Set(sent.items.map(({ idempotencyKey }) => idempotencyKey)).size).toBe(2);
+  expect(onCreate).toHaveBeenCalledOnce();
+  wrapper.unmount();
+});
 
 describe("QuickFixWizardDialog — GitLab", () => {
   const gitlabApi = () => ({
@@ -159,6 +263,55 @@ describe("QuickFixWizardDialog — GitLab", () => {
       newBranchName: "main",
       initialCommit: true,
     });
+  });
+
+  test("a remote issue with no agent still prepares an issue workspace through the scoped operation", async () => {
+    const api = {
+      ...gitlabApi(),
+      isRemote: true,
+      startIssueDevelopment: vi.fn().mockResolvedValue({
+        started: true,
+        operationId: "op-started",
+        outcome: { result: {} },
+      }),
+    };
+    const onCreate = vi.fn();
+    const wrapper = mountWizard(
+      {
+        issueDevelopment: true,
+        provider: "gitlab",
+        connections: [connection],
+        gitLabIssue: {
+          connectionId: "gl-1",
+          project: "acme/platform/web",
+          projectId: 4242,
+          iid: 7,
+          title: "Retry payments",
+          webUrl: `${connection.hostUrl}/acme/platform/web/-/issues/7`,
+          updatedAt: "2026-03-17T10:05:00Z",
+        },
+        onCreate,
+      },
+      api,
+    );
+    await flushPromises();
+    expect(wrapper.findAll("button").some((button) => button.text() === "Change…")).toBe(false);
+    await createWorkspace(wrapper);
+    expect(api.startIssueDevelopment).toHaveBeenCalledOnce();
+    expect(startIssueDevelopmentSchema.parse(api.startIssueDevelopment.mock.calls[0][0])).toMatchObject({
+      source: {
+        provider: "gitlab",
+        connectionId: "gl-1",
+        projectId: 4242,
+        iid: 7,
+        expectedUpdatedAt: "2026-03-17T10:05:00Z",
+      },
+      target: { provider: "gitlab", projectId: "4242", baseBranch: "develop", newBranchName: "fix/login" },
+      agent: null,
+    });
+    expect(api.gitlabQuickFixCreate).not.toHaveBeenCalled();
+    expect(onCreate).toHaveBeenCalledOnce();
+    wrapper.unmount();
   });
 
   test("a project whose branches could not be loaded is not treated as empty", async () => {

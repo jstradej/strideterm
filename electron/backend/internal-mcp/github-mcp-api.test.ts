@@ -903,6 +903,7 @@ describe("github_start_development", () => {
       },
     });
     expect(h.api.operationGet({ profileId: "p2", workspaceId: "other" }, "op-1")).toBeNull();
+    expect(h.api.operationGet({ profileId: "p1", workspaceId: "other" }, "op-1")).toBeNull();
   });
 
   it("refuses a destination or issue outside the connection's scope before starting anything", async () => {

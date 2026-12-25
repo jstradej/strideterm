@@ -79,6 +79,7 @@ import {
   type GitHubWorkItem,
 } from "../../../electron/shared/github-work-item.js";
 import { userFacingMessage } from "../../lib/error-message.js";
+import { canStartProviderIssueDevelopment } from "../../lib/issue-development.js";
 import { useAppStore } from "../../stores/app.js";
 import { rlog } from "../../lib/renderer-log.js";
 import GitHubFailureCallout from "../common/GitHubFailureCallout.vue";
@@ -151,12 +152,15 @@ const unavailableText = computed(() => {
 
 const webHost = computed(() => (url.value ? URL.parse(url.value)?.host : undefined) || "github.com");
 
-const canStartDevelopment = computed(() => {
-  const api = store.getApi();
-  return Boolean(
-    url.value && issue.value && !loading.value && !error.value && api?.githubQuickFixCreate && !api.isRemote,
-  );
-});
+const canStartDevelopment = computed(() =>
+  Boolean(
+    url.value &&
+    issue.value &&
+    !loading.value &&
+    !error.value &&
+    canStartProviderIssueDevelopment("github", store.getApi(), store.payload),
+  ),
+);
 
 function startDevelopment() {
   const detail = issue.value;

@@ -125,6 +125,8 @@ export interface OpenQuickFixWorkspaceOptions {
   initialCommit?: boolean;
   gitLabIssueRef?: { connectionId: string; projectId: number; iid: number; expectedUpdatedAt: string };
   assertIssueCurrent?: () => void | Promise<void>;
+  refuseExistingWorktree?: boolean;
+  expectedProjectPath?: string;
 }
 
 export const PROJECT_CACHE_TTL_MS = 10 * 60_000;

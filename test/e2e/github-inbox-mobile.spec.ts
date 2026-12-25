@@ -549,6 +549,152 @@ test.describe("GitHub Inbox — mocked", () => {
     assertNoErrors(page);
   });
 
+  for (const batch of [false, true]) {
+    test(
+      batch
+        ? "queues two GitHub issues on a paired phone"
+        : "starts implementation from a GitHub result on a paired phone",
+      async ({ page }) => {
+        await page.setViewportSize({ width: batch ? 320 : 390, height: 844 });
+        const phone = await startMockServer({
+          fixture: "github-pr-inbox-rich",
+          patchState(state) {
+            state.meta.capabilities = { ...state.meta.capabilities, issueDevelopment: true };
+            state.appState.tabTemplates = [{ id: "agent", title: "Codex", command: "codex" }];
+          },
+        });
+        try {
+          const repository = "acme/widgets";
+          await page.route("**/api/github/issue-search", (route) =>
+            route.fulfill({
+              json: {
+                exact: true,
+                partial: false,
+                issues: [
+                  {
+                    provider: "github",
+                    id: "700",
+                    connectionId: "gh-1",
+                    repository,
+                    number: 44,
+                    title: "Handle expired sessions",
+                    state: "open",
+                    url: "https://github.com/acme/widgets/issues/44",
+                    updatedAt: "2026-03-01T04:20:00Z",
+                    body: "Reproduce by logging out",
+                  },
+                  ...(batch
+                    ? [
+                        {
+                          provider: "github",
+                          id: "701",
+                          connectionId: "gh-1",
+                          repository,
+                          number: 45,
+                          title: "Handle sign-in",
+                          state: "open",
+                          url: "https://github.com/acme/widgets/issues/45",
+                          updatedAt: "2026-03-01T04:20:00Z",
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            }),
+          );
+          await page.route("**/api/github/quickfix/list-repos", (route) =>
+            route.fulfill({
+              json: {
+                repositories: [
+                  {
+                    name: "widgets",
+                    fullName: repository,
+                    owner: "acme",
+                    remoteUrl: "https://github.com/acme/widgets.git",
+                    defaultBranch: "main",
+                  },
+                  ...(batch
+                    ? [
+                        {
+                          provider: "github",
+                          id: "701",
+                          connectionId: "gh-1",
+                          repository,
+                          number: 45,
+                          title: "Handle sign-in",
+                          state: "open",
+                          url: "https://github.com/acme/widgets/issues/45",
+                          updatedAt: "2026-03-01T04:20:00Z",
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            }),
+          );
+          await page.route("**/api/github/quickfix/list-branches", (route) =>
+            route.fulfill({ json: { branches: ["main"] } }),
+          );
+          const submissions: unknown[] = [];
+          await page.route(batch ? "**/api/issue/development/batch" : "**/api/issue/development/start", (route) => {
+            submissions.push(route.request().postDataJSON());
+            return route.fulfill({ json: { started: true, operationId: "op-started", replayed: false } });
+          });
+          await openApp(page, phone);
+          await page.locator(".azure-inbox__tabs-trigger").click();
+          await page
+            .locator(".azure-inbox--tabs-menu-open .azure-inbox__toolbar")
+            .getByRole("button", { name: "Issues", exact: true })
+            .click();
+          const results = page.getByRole("region", { name: "GitHub search results" });
+          if (batch) {
+            await results.getByRole("button", { name: "Select issues" }).click();
+            await results.getByLabel("Select acme/widgets#44").check();
+            await results.getByLabel("Select acme/widgets#45").check();
+            await results.getByRole("button", { name: /Configure batch/ }).click();
+          } else {
+            await results.getByRole("button", { name: /Handle expired sessions/ }).click();
+            await results.getByRole("button", { name: "Start development" }).click();
+          }
+          const fields = page.locator(".issue-agent");
+          await expect(fields).toBeVisible();
+          await fields.getByLabel("Development mode").click();
+          await page.getByText("Implement", { exact: true }).click();
+          await fields.locator("textarea").fill("Test session expiry");
+          if (batch) {
+            await page.getByLabel("Parallel issues").selectOption("1");
+            await page.getByRole("button", { name: "Start 2 issues" }).click();
+            await expect.poll(() => submissions.length).toBe(1);
+            expect(submissions[0]).toMatchObject({
+              action: "start",
+              concurrency: 1,
+              items: [
+                { source: { number: 44 }, mode: "implement", agent: "codex" },
+                { source: { number: 45 }, mode: "implement", agent: "codex" },
+              ],
+            });
+          } else {
+            await page.locator("footer").getByRole("button", { name: "Start development" }).click();
+            await expect.poll(() => submissions.length).toBe(1);
+            expect(submissions[0]).toMatchObject({
+              source: { provider: "github", connectionId: "gh-1", repository, number: 44, issueId: "700" },
+              target: { provider: "github", connectionId: "gh-1", owner: "acme", repo: "widgets", baseBranch: "main" },
+              mode: "implement",
+              agent: "codex",
+              task: "Test session expiry",
+              idempotencyKey: expect.any(String),
+            });
+          }
+          await expect(fields).toHaveCount(0);
+          assertNoErrors(page);
+        } finally {
+          await page.close();
+          await phone.close();
+        }
+      },
+    );
+  }
+
   test("loads saved Projects on demand and retries a failed page without losing cards on mobile", async ({ page }) => {
     const repository = "mock-org/" + "long-repository-name".repeat(4);
     const card = (id: string, title: string) => ({

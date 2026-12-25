@@ -66,7 +66,7 @@ On desktop, **New issue** creates an issue in the selected project. Open an issu
 
 ### Start work from an issue
 
-On desktop, select **Start development**. The branch wizard fills in the connection and project and suggests a branch name. Choose the base branch and review the new branch name, or reopen a workspace already linked to this issue.
+On desktop or a paired phone, select [Start development](issue-development.md) to prepare a checkout or start an agent. The agent gets a copy of supported attachments from the same project. The branch wizard fills in the connection and project and suggests a branch name. Choose the base branch and review the new branch name, or reopen a workspace already linked to this issue.
 
 To use an existing checkout, open **Development workspaces**, choose a Git workspace in the current profile and select **Link workspace**. Each workspace can hold one GitLab issue link. Select its name to reopen it or **Unlink** to remove the association. If the link belongs to a previous host or account, use **Unlink saved link**.
 

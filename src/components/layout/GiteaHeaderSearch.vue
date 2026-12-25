@@ -86,6 +86,7 @@ import type { GiteaIssue } from "../../../electron/backend/gitea-api.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { userFacingMessage } from "../../lib/error-message.js";
+import { canStartProviderIssueDevelopment } from "../../lib/issue-development.js";
 import CustomSelect from "../common/CustomSelect.vue";
 
 type GiteaConnection = {
@@ -123,7 +124,7 @@ const busy = ref(false);
 const error = ref("");
 const partial = ref(false);
 const searchedQuery = ref("");
-const canStartDevelopment = computed(() => Boolean(store.openGiteaIssueDevelopment));
+const canStartDevelopment = computed(() => canStartProviderIssueDevelopment("gitea", store.getApi(), store.payload));
 let repositoryGeneration = 0;
 let searchGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;

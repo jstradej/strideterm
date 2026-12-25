@@ -671,6 +671,7 @@
   top: -4px;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 3px 0 7px;
@@ -679,6 +680,9 @@
 .jira-inbox .jira-native-issue-list__toolbar .jira-list-toolbar__search {
   flex: 1 1 auto;
   min-width: 0;
+}
+.jira-inbox .jira-native-issue-list__toolbar .jira-batch-controls {
+  flex: 1 1 100%;
 }
 .jira-inbox .jira-native-issue-list__count {
   flex: 0 0 auto;
@@ -1406,4 +1410,24 @@
   border-radius: 6px;
   background: var(--surface-card);
   cursor: pointer;
+}
+.jira-inbox .jira-batch-row {
+  display: contents;
+}
+
+.jira-inbox .jira-batch-row--selecting {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+}
+
+.jira-inbox .jira-batch-row--selecting .jira-issue {
+  flex: 1;
+  min-width: 0;
+}
+
+.jira-inbox .jira-batch-row__check {
+  display: grid;
+  flex: 0 0 44px;
+  place-items: center;
 }

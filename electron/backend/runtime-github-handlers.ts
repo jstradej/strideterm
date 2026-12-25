@@ -859,6 +859,7 @@ export function createGitHubHandlers(ctx: GitHubHandlerCtx) {
     retryGitHubStackRegistration: pullRequestHandlers.api.retryGitHubStackRegistration,
 
     setGitHubPullRequestFollow: pullRequestHandlers.api.setGitHubPullRequestFollow,
+    githubDevelopmentSource: issueHandlers.githubDevelopmentSource,
     manageGitHubProject: issueHandlers.api.manageGitHubProject,
     getGitHubProjectBoard: issueHandlers.api.getGitHubProjectBoard,
     setGitHubProjectCardField: issueHandlers.api.setGitHubProjectCardField,

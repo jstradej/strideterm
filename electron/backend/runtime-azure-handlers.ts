@@ -732,7 +732,7 @@ export function createAzureHandlers(ctx: AzureHandlerCtx) {
       await registerGitWorkspaces();
       await refreshGit(result.workspace.id);
       sessions.syncWithState(getState());
-      ensureVisibleSession(result.workspace.id);
+      if (!accepted?.development) ensureVisibleSession(result.workspace.id);
       broadcastState();
       return { workspaceId: result.workspace.id as string };
     },

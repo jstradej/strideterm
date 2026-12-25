@@ -11,6 +11,8 @@ import {
   type InternalMcpErrorCode,
   type InternalMcpAutomationCreateInput,
 } from "../../shared/internal-mcp.js";
+import { isInternalMcpDevelopmentRequest } from "../../shared/internal-mcp-development.js";
+import type { DevelopmentInternalMcpApi } from "./development-mcp-api.js";
 import { InternalMcpError } from "./errors.js";
 import { isGitLabMcpRequest, type GitLabMcpRequest } from "../../shared/internal-mcp-gitlab.js";
 import { jiraMcpCallSucceeded, jiraUnavailableError } from "./jira-mcp-errors.js";
@@ -56,6 +58,7 @@ export interface InternalMcpBrokerOptions {
     _assertGrant: () => void,
   ) => Promise<unknown>;
   automation?: AutomationInternalMcpApi;
+  development?: DevelopmentInternalMcpApi;
   isGrantLive: (_grant: Readonly<InternalMcpGrantContext>) => boolean | Promise<boolean>;
   onError?: (message: string, details: Record<string, unknown>) => void;
 }
@@ -197,6 +200,7 @@ export function createInternalMcpBroker({
   gitlab: gitlabApi,
   gitea: giteaApi,
   automation,
+  development,
   isGrantLive,
   onError,
 }: InternalMcpBrokerOptions) {
@@ -270,6 +274,15 @@ export function createInternalMcpBroker({
         throw jiraUnavailableError(error, jiraCall);
       }
     };
+    if (isInternalMcpDevelopmentRequest(request)) {
+      if (!grant.context.tasksEnabled)
+        throw new InternalMcpError("scope_denied", "Enable task tools to use issue development.");
+      if (!development) throw new InternalMcpError("internal_error", "Issue development is unavailable.");
+      return development.execute(grant.context, request, () => {
+        if (signal.aborted || grants.get(capability) !== grant)
+          throw new InternalMcpError("scope_denied", "The development grant has expired.");
+      });
+    }
     if (isGitLabMcpRequest(request)) {
       if (!grant.context.gitlabEnabled) {
         throw new InternalMcpError("scope_denied", "GitLab tools are not enabled for this workspace.");

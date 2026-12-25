@@ -97,6 +97,7 @@ export function createRuntimeWorkspaceSave(ctx: RuntimeWorkspaceSaveCtx) {
         windowId?: string,
         options: {
           runtimeOwned?: boolean;
+          deferActivation?: boolean;
           automationTaskGuard?: { id: string; profileId: string; cwd: string; updatedAt: string };
           mobileCreation?: { profileId: string; directoryChecked?: boolean };
         } = {},
@@ -508,7 +509,7 @@ export function createRuntimeWorkspaceSave(ctx: RuntimeWorkspaceSaveCtx) {
             }
           }
 
-          if (!mobileCreation && !draft.activeWorkspaceId && normalized.kind !== "group") {
+          if (!mobileCreation && !options.deferActivation && !draft.activeWorkspaceId && normalized.kind !== "group") {
             draft.activeWorkspaceId = normalized.id;
           }
         });

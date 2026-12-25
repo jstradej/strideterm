@@ -1,14 +1,22 @@
 <template>
-  <div class="dialog" style="width: min(680px, 100%); position: relative; z-index: 10">
+  <div class="dialog qf-dialog" :aria-busy="isBatch && busy ? 'true' : undefined">
     <div class="dialog__header">
       <div>
         <p class="eyebrow">{{ providerLabel }}</p>
         <h2>
           {{
-            gitHubIssue || gitLabIssue || gitHubPullRequest || gitHubProjectDraft ? "Start development" : "New Branch"
+            isBatch
+              ? `Start development on ${githubBatchIssues.length} issues`
+              : source
+                ? "Start development"
+                : "New Branch"
           }}
         </h2>
-        <template v-if="gitHubIssue">
+        <p v-if="isBatch" class="qf-source">
+          <strong>{{ gitHubIssue?.ref.repository }}</strong>
+          <span>{{ githubBatchIssues.map(({ ref }) => `#${ref.number}`).join(", ") }}</span>
+        </p>
+        <template v-else-if="gitHubIssue">
           <p class="qf-source">
             <strong>{{ gitHubIssue.summary }}</strong>
             <span
@@ -22,6 +30,10 @@
             <span>GitLab issue {{ gitLabIssue.project }}#{{ gitLabIssue.iid }} · {{ gitLabIssue.webUrl }}</span>
           </p>
         </template>
+        <p v-else-if="giteaIssue" class="qf-source">
+          <strong>{{ giteaIssue.title }}</strong>
+          <span>Issue {{ giteaIssue.repository }}#{{ giteaIssue.number }} · {{ source?.origin }}</span>
+        </p>
         <template v-else-if="gitHubPullRequest">
           <p>Pull request · {{ gitHubPullRequest.repository }}#{{ gitHubPullRequest.number }} · {{ source?.origin }}</p>
           <p>{{ gitHubPullRequest.title }}</p>
@@ -49,11 +61,11 @@
       >
     </div>
 
-    <div style="margin-top: 16px; min-height: 220px; max-height: 60vh; overflow-y: auto">
+    <div class="qf-body" :inert="isBatch && busy">
       <div v-if="linkedWorkspaces.length" class="form" style="margin-bottom: 12px">
         <p class="eyebrow">
           {{
-            gitHubIssue || gitLabIssue
+            source?.label === "issue"
               ? "Workspaces linked to this issue"
               : gitHubProjectDraft
                 ? "Workspaces started from this draft"
@@ -163,6 +175,7 @@
             <small v-if="source">{{ selectedHost }}</small>
           </div>
           <button
+            v-if="!requiresSourceRepository"
             type="button"
             class="button button--ghost button--small"
             :disabled="loading || busy"
@@ -184,14 +197,17 @@
             </p>
           </div>
         </div>
+        <label v-if="issueDevelopment && gitHubIssue && differentRepository && !loading" class="qf-confirm">
+          <input v-model="confirmDifferentRepository" type="checkbox" :disabled="busy" />
+          Use {{ selectedRepositoryName }} for development
+        </label>
         <p v-if="loading" style="color: var(--muted)">Loading branches…</p>
         <div v-else-if="emptyRepository" class="qf-empty" data-testid="qf-no-branches">
           <p class="qf-notice" role="note">
             <span class="qf-notice__icon" aria-hidden="true">ℹ</span>
             <span>
               <strong class="qf-notice__title">{{ selectedRepositoryName }} is empty</strong>
-              The workspace starts its first commit on the branch below, and publishing it creates that branch. A
-              {{ prNoun }} needs a branch to merge into, so the first commit is published without one.
+              The workspace starts its first commit on the branch below.
             </span>
           </p>
           <label class="form qf-field">
@@ -249,7 +265,7 @@
             </div>
           </label>
           <label>
-            <span>New branch name</span>
+            <span>{{ isBatch ? `Branch for #${gitHubIssue?.ref.number}` : "New branch name" }}</span>
             <div class="qf-branch-name">
               <input
                 v-model="branchPrefix"
@@ -263,7 +279,7 @@
                 v-model="branchSuffix"
                 placeholder="my-branch-name"
                 class="qf-branch-name__suffix"
-                title="Slug part of the branch name. Use lowercase, dashes between words. The full branch name shown below is what will be pushed to the remote."
+                title="Use lowercase and separate words with dashes. The full branch name is shown below."
                 @keydown.enter.prevent="canCreate && handleCreate()"
               />
             </div>
@@ -275,7 +291,14 @@
         </div>
       </div>
 
-      <label v-if="gitHubIssue && currentStep === 'branch' && !loading" class="form">
+      <IssueDevelopmentAgentFields
+        v-if="issueDevelopment && currentStep === 'branch' && !loading && hasIssueAgentOptions"
+        v-model="developmentChoices"
+        :templates="agentTemplates"
+        :disabled="busy"
+      />
+
+      <label v-if="!isBatch && showSaveIssueContext && currentStep === 'branch' && !loading" class="form">
         <span class="check-label"
           ><input v-model="storeIssueContext" type="checkbox" :disabled="busy" /> Save the issue title and description
           as a local file</span
@@ -283,7 +306,15 @@
         <small class="qf-hint">The file is ignored by Git and can be opened from the workspace.</small>
       </label>
 
-      <template v-if="gitHubIssue && currentStep === 'branch' && storeIssueContext && gitHubIssueAgentOptions.length">
+      <template
+        v-if="
+          !issueDevelopment &&
+          gitHubIssue &&
+          currentStep === 'branch' &&
+          storeIssueContext &&
+          gitHubIssueAgentOptions.length
+        "
+      >
         <div class="form qf-field">
           <span class="qf-label">Agent for the new workspace</span>
           <CustomSelect
@@ -301,6 +332,9 @@
       </template>
 
       <!-- Error -->
+      <p v-if="isBatch && currentStep === 'branch' && batchUnavailable" class="qf-hint" role="status">
+        {{ batchUnavailable }}
+      </p>
       <p v-if="errorMessage" class="qf-error" role="alert">{{ errorMessage }}</p>
     </div>
 
@@ -321,12 +355,19 @@
         class="button button--ghost"
         :disabled="Boolean(source && busy)"
         title="Discard your selections and close the wizard."
-        @click="emit('cancel')"
+        @click="requestClose"
       >
         Cancel
       </button>
+      <IssueBatchConfirm
+        v-if="isBatch && currentStep === 'branch' && batchIssueInputs.length"
+        :items="batchIssueInputs"
+        :disabled="busy || Boolean(batchUnavailable)"
+        @busy-change="busy = $event"
+        @started="completeBatch"
+      />
       <button
-        v-if="currentStep === 'branch'"
+        v-else-if="!isBatch && currentStep === 'branch'"
         type="button"
         :class="['button', busy && 'button--busy']"
         :disabled="!canCreate || busy"
@@ -341,7 +382,15 @@
         "
         @click="handleCreate"
       >
-        {{ busy && !openingLinkedWorkspace ? "Creating…" : "Create workspace" }}
+        {{
+          busy && !openingLinkedWorkspace
+            ? sendDevelopmentOperation
+              ? "Starting…"
+              : "Creating…"
+            : sendDevelopmentOperation && developmentChoices.agent
+              ? "Start development"
+              : "Create workspace"
+        }}
       </button>
     </footer>
   </div>
@@ -353,8 +402,10 @@ import type { GitHubPullRequestLookup } from "../../../electron/shared/github-pr
 import type { GitLabIssue } from "../../../electron/shared/gitlab-issues.js";
 import { ref, computed, inject, onMounted, onBeforeUnmount, nextTick, useAttrs } from "vue";
 import { parseAgentCommand } from "../../../electron/shared/agent-ssh.js";
+import { isValidModelId } from "../../../electron/shared/agent-provider-catalog.js";
 import { gitHubIssueDevelopmentPrompt } from "../../../electron/shared/github-issue.js";
 import type { JiraDevelopmentAgent } from "../../../electron/shared/jira-development.js";
+import type { StartIssueDevelopmentInput } from "../../../electron/shared/issue-development.js";
 import { apiKey } from "../../types/keys.js";
 import { gitHubWorkItemOrigin, type GitHubWorkItem } from "../../../electron/shared/github-work-item.js";
 import type { Transport } from "../../transport.js";
@@ -366,9 +417,20 @@ import {
   type ReviewProviderInfo,
 } from "../../../electron/shared/review-providers.js";
 import CustomSelect from "../common/CustomSelect.vue";
+import IssueBatchConfirm from "../common/IssueBatchConfirm.vue";
+import IssueDevelopmentAgentFields from "../common/IssueDevelopmentAgentFields.vue";
 import { userFacingMessage } from "../../lib/error-message.js";
+import {
+  issueDevelopmentAgentInput,
+  issueDevelopmentAgentOptions,
+  issueDevelopmentBranchSuffix,
+  loadIssueDevelopmentChoices,
+  saveIssueDevelopmentChoices,
+  type IssueDevelopmentTemplate,
+} from "../../lib/issue-development.js";
 import { readableGitHubFailure } from "../../lib/github-failure.js";
 import { rlog } from "../../lib/renderer-log.js";
+import { useNotificationStore } from "../../stores/notifications.js";
 
 defineOptions({ inheritAttrs: false });
 
@@ -408,9 +470,11 @@ interface Props {
   /** Workspace kind of the provider; required, so an omitted value is an error and never Azure DevOps. */
   provider: "azure" | "github" | "gitlab" | "gitea";
   gitHubIssue?: GitHubWorkItem;
+  githubBatchIssues?: GitHubWorkItem[];
   gitLabIssue?: GitLabIssue;
   giteaIssue?: { connectionId: string; repository: string; number: number; title: string; url: string };
-  agentTemplates?: Array<{ command?: string; title?: string; launch?: unknown; sshMcpEnabled?: boolean }>;
+  issueDevelopment?: boolean;
+  agentTemplates?: IssueDevelopmentTemplate[];
   gitHubPullRequest?: GitHubPullRequestLookup & { connectionId: string };
   gitHubProjectDraft?: GitHubProjectDraftIdentity & { viewId?: string; title: string };
   getLinkedWorkspaces?: () => Array<{ id: string; name: string }>;
@@ -419,6 +483,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   connections: () => [],
+  githubBatchIssues: () => [],
 });
 
 const emit = defineEmits<{
@@ -499,6 +564,10 @@ const PREFIX_STORAGE_KEY = "strideterm:newbranch:prefix";
 const currentStep = ref("connection");
 const loading = ref(false);
 const busy = ref(false);
+function requestClose() {
+  if (!source.value || !busy.value) emit("cancel");
+}
+defineExpose({ requestClose });
 const errorMessage = ref("");
 const linkedWorkspaces = computed(() => props.getLinkedWorkspaces?.() || []);
 const openingLinkedWorkspace = ref(false);
@@ -556,18 +625,44 @@ const source = computed<WizardSource | undefined>(() => {
   return pr ? { ...pr, origin: gitHubWorkItemOrigin(pr.webUrl) || "", label: "pr" } : undefined;
 });
 const branchSuffix = ref(
-  source.value
-    ? [
-        source.value.number ? `${source.value.label}-${source.value.number}` : source.value.label,
-        ...(source.value.title.toLowerCase().match(/[a-z0-9]+/g) || []),
-      ]
-        .join("-")
-        .slice(0, 64)
-        .replace(/-+$/, "")
-    : "",
+  source.value?.label === "issue" && source.value.number
+    ? issueDevelopmentBranchSuffix(source.value.number, source.value.title)
+    : source.value
+      ? [
+          source.value.number ? `${source.value.label}-${source.value.number}` : source.value.label,
+          ...(source.value.title.toLowerCase().match(/[a-z0-9]+/g) || []),
+        ]
+          .join("-")
+          .slice(0, 64)
+          .replace(/-+$/, "")
+      : "",
 );
+const isBatch = computed(() => props.githubBatchIssues.length > 1);
 const storeIssueContext = ref(false);
 const issueAgent = ref<JiraDevelopmentAgent | "">("");
+const issuePreferenceKey =
+  source.value?.label === "issue"
+    ? JSON.stringify([
+        providerId,
+        source.value.connectionId,
+        source.value.origin,
+        props.gitLabIssue?.projectId ?? source.value.repository.toLowerCase(),
+      ])
+    : "";
+const developmentChoices = ref(loadIssueDevelopmentChoices(issuePreferenceKey, props.agentTemplates));
+const hasIssueAgentOptions = computed(() => issueDevelopmentAgentOptions(props.agentTemplates).length > 0);
+const sendDevelopmentOperation = computed(() =>
+  Boolean(
+    props.issueDevelopment &&
+    (api?.isRemote ||
+      developmentChoices.value.agent ||
+      (providerId === "github" && !api?.githubQuickFixCreate) ||
+      (providerId === "gitlab" && !api?.gitlabQuickFixCreate)),
+  ),
+);
+const showSaveIssueContext = computed(() => props.gitHubIssue && !sendDevelopmentOperation.value);
+const requiresSourceRepository = computed(() => props.issueDevelopment && (props.gitLabIssue || props.giteaIssue));
+const confirmDifferentRepository = ref(false);
 const gitHubIssueAgentOptions = computed(() => {
   const available: JiraDevelopmentAgent[] = ["claude", "codex", "copilot", "opencode"];
   const templates = props.agentTemplates || [];
@@ -641,12 +736,6 @@ const selectedHost = computed(() =>
     props.connections.find(({ id }) => id === selected.value.connectionId)?.hostUrl || "https://github.com",
   ),
 );
-// Where the issue, pull request or draft lives, for the "different repository" checkbox.
-const sourceLocation = computed(() => {
-  const item = source.value;
-  if (!item) return "";
-  return item.repository ? `${item.repository} on ${item.origin}` : item.origin;
-});
 /** What the workspace starts from, as the notice names it. */
 const sourceNoun = computed(() =>
   source.value?.label === "issue" ? "issue" : source.value?.label === "pr" ? "pull request" : "draft",
@@ -669,7 +758,41 @@ const emptyRepository = computed(
 const branchToCreate = computed(() => (emptyRepository.value ? initialBranch.value.trim() : fullBranchName.value));
 // The first commit's branch is its own base: there is nothing to start from.
 const baseForCreate = computed(() => (emptyRepository.value ? branchToCreate.value : selected.value.baseBranch));
-const canCreate = computed(() => baseForCreate.value && branchToCreate.value && !validationError.value);
+const canCreate = computed(
+  () =>
+    !loading.value &&
+    !branchesLoadFailed.value &&
+    baseForCreate.value &&
+    branchToCreate.value &&
+    !validationError.value &&
+    (!props.issueDevelopment ||
+      ((!props.gitHubIssue || !differentRepository.value || confirmDifferentRepository.value) &&
+        (!developmentChoices.value.agent || isValidModelId(developmentChoices.value.model.trim())))),
+);
+const batchIssueInputs = computed<StartIssueDevelopmentInput[]>(() => {
+  if (!isBatch.value || emptyRepository.value || !developmentChoices.value.agent) return [];
+  const initial = buildIssueDevelopmentInput();
+  if (!initial || initial.source.provider !== "github" || initial.target.provider !== "github") return [];
+  return props.githubBatchIssues.map((issue, index) => {
+    if (index === 0) return initial;
+    return {
+      ...initial,
+      source: { provider: "github", ...issue.ref },
+      target: {
+        ...initial.target,
+        newBranchName: `${branchPrefix.value}${issueDevelopmentBranchSuffix(issue.ref.number, issue.summary)}`,
+      },
+      idempotencyKey: `${initial.idempotencyKey}-${issue.ref.number}`,
+    };
+  });
+});
+const batchUnavailable = computed(() => {
+  if (emptyRepository.value) return "An empty repository needs its first commit before you can start a batch.";
+  if (!developmentChoices.value.agent && !loading.value) return "Choose an agent to start a batch.";
+  if (new Set(batchIssueInputs.value.map(({ target }) => target.newBranchName)).size !== batchIssueInputs.value.length)
+    return "Each issue needs a different branch name.";
+  return "";
+});
 
 // --- Branch filtering ---
 const filteredBranches = computed(() => {
@@ -792,12 +915,16 @@ async function loadRepositories() {
           connectionId: selected.value.connectionId,
         })) as typeof result;
         break;
-      case "gitlab":
+      case "gitlab": {
+        const search =
+          repoSearch.value.trim() ||
+          (requiresSourceRepository.value ? props.gitLabIssue?.project.split("/").at(-1) : "");
         result = (await api?.gitlabQuickFixListRepos?.({
           connectionId: selected.value.connectionId,
-          ...(repoSearch.value.trim() ? { search: repoSearch.value.trim() } : {}),
+          ...(search ? { search } : {}),
         })) as { repositories?: RepositoryEntry[]; partial?: boolean } | undefined;
         break;
+      }
       case "github":
         result = (await api?.githubQuickFixListRepos?.({ connectionId: selected.value.connectionId })) as
           { repositories?: RepositoryEntry[] } | undefined;
@@ -808,10 +935,20 @@ async function loadRepositories() {
     repositories.value = result?.repositories || [];
     repositoriesPartial.value = repoSearchMode === "server" && result?.partial === true;
     sourceRepositoryHint.value = "";
-    const sourceRepo =
+    let sourceRepo =
       source.value?.repository && selected.value.connectionId === source.value.connectionId
-        ? repositories.value.find((repo) => repo.fullName?.toLowerCase() === source.value?.repository.toLowerCase())
+        ? repositories.value.find((repo) =>
+            props.issueDevelopment && props.gitLabIssue
+              ? String(repo.id) === String(props.gitLabIssue.projectId)
+              : repo.fullName?.toLowerCase() === source.value?.repository.toLowerCase(),
+          )
         : undefined;
+    if (!sourceRepo && props.issueDevelopment && props.gitLabIssue) {
+      // The project list may be partial. The issue's numeric project ID can go directly to the branch read.
+      const { projectId, project } = props.gitLabIssue;
+      sourceRepo = { id: projectId, name: project, fullName: project };
+    }
+    if (requiresSourceRepository.value) repositories.value = sourceRepo ? [sourceRepo] : [];
     if (
       !sourceRepo &&
       source.value?.repository &&
@@ -863,6 +1000,7 @@ onBeforeUnmount(() => {
 });
 
 async function selectRepository(repo: RepositoryEntry) {
+  confirmDifferentRepository.value = false;
   switch (providerId) {
     case "azure-devops":
       selected.value.repositoryId = repo.id === undefined ? "" : String(repo.id);
@@ -876,9 +1014,9 @@ async function selectRepository(repo: RepositoryEntry) {
       selected.value.remoteUrl = repo.remoteUrl ?? "";
       break;
     case "github":
-      selected.value.owner = repo.owner ?? "";
+      selected.value.owner = repo.owner || repo.fullName?.split("/")[0] || "";
       selected.value.repo = repo.name;
-      selected.value.fullName = repo.fullName ?? "";
+      selected.value.fullName = repo.fullName || `${selected.value.owner}/${repo.name}`;
       selected.value.remoteUrl = repo.remoteUrl ?? "";
       break;
     default:
@@ -944,16 +1082,87 @@ async function loadBranches(preferredBranch = "", defaultBranch = ""): Promise<v
   } finally {
     loading.value = false;
     await nextTick();
-    branchNameRef.value?.focus();
+    if (!props.issueDevelopment || !window.matchMedia?.("(max-width: 768px), (max-height: 500px)").matches)
+      branchNameRef.value?.focus();
   }
 }
 
 // --- Create ---
+let lastDevelopmentRequest: { signature: string; key: string } | undefined;
+
+function buildIssueDevelopmentInput(): StartIssueDevelopmentInput | null {
+  if (!props.issueDevelopment || !canCreate.value) return null;
+  const { connectionId, owner, repo, fullName, projectId, remoteUrl } = selected.value;
+  const branch = {
+    connectionId,
+    baseBranch: baseForCreate.value,
+    newBranchName: branchToCreate.value,
+    ...(emptyRepository.value && { initialCommit: true as const }),
+  };
+  let issueSource: StartIssueDevelopmentInput["source"];
+  let target: StartIssueDevelopmentInput["target"];
+  if (props.gitHubIssue) {
+    issueSource = { provider: "github", ...props.gitHubIssue.ref };
+    target = { provider: "github", ...branch, owner, repo, ...(remoteUrl && { remoteUrl }) };
+  } else if (props.gitLabIssue) {
+    const { connectionId: sourceConnectionId, projectId: sourceProjectId, iid, updatedAt } = props.gitLabIssue;
+    issueSource = {
+      provider: "gitlab",
+      connectionId: sourceConnectionId,
+      projectId: sourceProjectId,
+      iid,
+      ...(updatedAt && { expectedUpdatedAt: updatedAt }),
+    };
+    target = { provider: "gitlab", ...branch, projectId, projectPath: fullName, ...(remoteUrl && { remoteUrl }) };
+  } else if (props.giteaIssue) {
+    const { connectionId: sourceConnectionId, repository, number } = props.giteaIssue;
+    issueSource = { provider: "gitea", connectionId: sourceConnectionId, repository, number };
+    target = { provider: "gitea", ...branch, repository: fullName };
+  } else {
+    return null;
+  }
+  const request = {
+    source: issueSource,
+    target,
+    ...issueDevelopmentAgentInput(developmentChoices.value),
+    ...(confirmDifferentRepository.value && { confirmDifferentRepository: true }),
+  };
+  const signature = JSON.stringify(request);
+  if (lastDevelopmentRequest?.signature !== signature) lastDevelopmentRequest = { signature, key: crypto.randomUUID() };
+  return { ...request, idempotencyKey: lastDevelopmentRequest.key };
+}
+
+async function startIssueDevelopment() {
+  const input = buildIssueDevelopmentInput();
+  if (!api?.startIssueDevelopment || !input) throw new Error("Starting development is unavailable.");
+  const started = await api.startIssueDevelopment(input);
+  if (started.outcome && "error" in started.outcome) {
+    lastDevelopmentRequest = undefined;
+    throw new Error(started.outcome.error.message);
+  }
+  saveIssueDevelopmentChoices(issuePreferenceKey, developmentChoices.value);
+  if (!started.outcome)
+    useNotificationStore().pushEphemeralToast({
+      title: "Preparing development workspace",
+      body: "Follow the result in Notification Center.",
+    });
+  (attrs.onCreate as (() => void) | undefined)?.();
+}
+
+function completeBatch() {
+  saveIssueDevelopmentChoices(issuePreferenceKey, developmentChoices.value);
+  (attrs.onCreate as (() => void) | undefined)?.();
+}
+
 async function handleCreate() {
-  if (!canCreate.value || busy.value) return;
+  if (!canCreate.value || busy.value || isBatch.value) return;
   busy.value = true;
   errorMessage.value = "";
   try {
+    if (sendDevelopmentOperation.value) {
+      await startIssueDevelopment();
+      return;
+    }
     let result: unknown;
     switch (providerId) {
       case "azure-devops":
@@ -1052,6 +1261,7 @@ async function handleCreate() {
       default:
         return assertNever(providerId, "Unhandled quick-fix provider");
     }
+    if (props.issueDevelopment) saveIssueDevelopmentChoices(issuePreferenceKey, developmentChoices.value);
     (attrs.onCreate as ((result: unknown) => void) | undefined)?.(result);
   } catch (err) {
     errorMessage.value = readableGitHubFailure(userFacingMessage(err, "Failed to create workspace."));
@@ -1074,10 +1284,35 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.qf-dialog {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: min(680px, 100%);
+  max-height: 90dvh;
+}
+
+.qf-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 16px;
+  overflow-y: auto;
+}
+
+.qf-confirm {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
 .qf-source {
   display: grid;
   gap: 2px;
   margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 
 .qf-source strong {
@@ -1205,10 +1440,10 @@ onMounted(() => {
   overflow-wrap: anywhere;
 }
 
-/* Separate the footer from the scrolling body (the repo/branch list caps at
-   60vh and scrolls). Without this the Back/Cancel/Create buttons glue to the
-   last list row when the list is long. */
 .qf-footer {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--border);

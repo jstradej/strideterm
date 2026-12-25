@@ -98,6 +98,7 @@ export interface Runtime {
   /** Shared quota snapshot; sessionId scopes terminal-observed Gemini data. */
   readAgentUsage?(sessionId?: string, forceRefresh?: boolean): Promise<AgentUsage[]>;
   getWorkspaceProfileId?: (workspaceId: string) => string | null;
+  getIssueConnectionsForRemote?: import("./remote-client-registry.js").ReadRemoteIssueConnections;
   getWindowFocusedAt?: (windowId: string) => number | undefined;
   isPrivateSshOperationSessionId?: (sessionId: unknown) => boolean;
   isSshTestSessionId?: (sessionId: unknown) => boolean;

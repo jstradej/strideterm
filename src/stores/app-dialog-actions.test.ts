@@ -37,6 +37,46 @@ function makeCtx(payloadValue: AnyApi) {
 }
 
 describe("createDialogActions.openGitHubIssueDevelopment", () => {
+  it("uses the issue's own account on a remote host that advertises issue development", () => {
+    const account = { id: "gh", enabled: true, profileId: "profile-a", hostUrl: "https://github.com" };
+    const otherAccount = { ...account, id: "gh-other" };
+    const issue: GitHubIssue = {
+      provider: "github",
+      connectionId: account.id,
+      repository: "acme/widgets",
+      id: "100",
+      number: 44,
+      url: "https://github.com/acme/widgets/issues/44",
+      title: "Handle expired sessions",
+      state: "open",
+      updatedAt: "",
+    };
+    const payload = {
+      meta: {},
+      github: { connections: [otherAccount, account] },
+      appState: { tabTemplates: [{ title: "Codex", command: "codex" }] },
+    };
+    const ctx = makeCtx(payload);
+    ctx.resolveViewerProfileId = () => "profile-a";
+    ctx.getApi = () => ({ isRemote: true, startIssueDevelopment: vi.fn(), developmentBatch: vi.fn() });
+    const actions = createDialogActions(ctx);
+    actions.openGitHubIssueDevelopment(issue);
+    expect(ctx.overlay.value).toBeNull();
+
+    ctx.payload.value = { ...payload, meta: { capabilities: { issueDevelopment: true } } };
+    actions.openGitHubIssueDevelopment(issue, [
+      { ...issue, id: "101", number: 45, url: "https://github.com/acme/widgets/issues/45" },
+      { ...issue, id: "102", number: 46, repository: "acme/foreign", url: "https://github.com/acme/foreign/issues/46" },
+    ]);
+    expect(ctx.overlay.value).toBe("QuickFixWizardDialog");
+    expect(ctx.overlayProps.value).toMatchObject({
+      issueDevelopment: true,
+      connections: [account],
+      agentTemplates: payload.appState.tabTemplates,
+      githubBatchIssues: [{ ref: { issueId: "100" } }, { ref: { issueId: "101" } }],
+    });
+  });
+
   it("reopens a linked GitHub issue workspace only while the link and account remain in scope", async () => {
     (window as AnyApi).strideterm = { startupFlags: { windowId: "win-a" } };
     const account = { id: "gh", enabled: true, profileId: "profile-a", hostUrl: "https://ghe.example" };

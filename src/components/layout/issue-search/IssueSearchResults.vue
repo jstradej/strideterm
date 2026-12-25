@@ -72,6 +72,26 @@
     >
       Showing {{ results.length }} · GitHub reports {{ githubTotalCount }} matches{{ githubTitleScanText }}
     </p>
+    <div v-if="canSelectGitHubBatch && (visibleRows.length > 1 || selecting)" class="github-issue-batch">
+      <button
+        type="button"
+        class="button button--ghost button--small"
+        :aria-pressed="selecting"
+        @click="toggleSelection"
+      >
+        {{ selecting ? "Cancel selection" : "Select issues" }}
+      </button>
+      <button
+        v-if="selecting"
+        type="button"
+        class="button button--small"
+        :disabled="batchSelection.length < 2"
+        @click="configureBatch"
+      >
+        Configure batch ({{ batchSelection.length }})
+      </button>
+      <span v-if="selecting" class="github-issue-batch__hint">Select issues from one repository.</span>
+    </div>
     <!-- The Issues tab lists issues by repository, as the inbox does pull requests: the same cards, one line per
          issue. -->
     <div v-if="githubGrouped" class="jira-header-search__groups">
@@ -110,6 +130,15 @@
             }"
           >
             <div class="azure-pr-row__line">
+              <label v-if="selecting && issue.github" class="github-issue-batch__check">
+                <input
+                  type="checkbox"
+                  :aria-label="`Select ${issue.github.repository}#${issue.github.number}`"
+                  :checked="isSelected(issue.github)"
+                  :disabled="!canSelect(issue.github)"
+                  @change="toggleIssue(issue.github)"
+                />
+              </label>
               <!-- The row opens the issue; the actions are siblings of it, as a button cannot hold buttons. -->
               <button
                 type="button"
@@ -164,7 +193,7 @@
               </button>
               <div class="azure-pr-row__actions">
                 <button
-                  v-if="canStartGitHubDevelopment"
+                  v-if="canStartGitHubDevelopment && !selecting"
                   type="button"
                   class="azure-pr-row__btn azure-pr-row__btn--primary"
                   :disabled="savingIssueState"
@@ -315,9 +344,13 @@
 </template>
 
 <script setup lang="ts">
+import { computed, watch } from "vue";
 import Spinner from "../../common/Spinner.vue";
 import { PR_ICONS } from "../../workspace/prRowFormat.js";
-import { gitHubIssuePill } from "../../../../electron/shared/github-issue.js";
+import { gitHubIssuePill, type GitHubIssue } from "../../../../electron/shared/github-issue.js";
+import { gitHubWorkItemOrigin } from "../../../../electron/shared/github-work-item.js";
+import { useDevelopmentIssueSelection } from "../../../composables/useDevelopmentIssueSelection.js";
+import { supportsDevelopmentBatch } from "../../../lib/issue-development.js";
 import { formatExactTime, formatRelativeAge, formatRelativeAgeLong } from "../../../app/relative-age.js";
 import { formatRelative } from "../../workspace/azure/azurePipelineFormat.js";
 import { useIssueSearchContext } from "./issue-search-context.js";
@@ -373,11 +406,47 @@ const {
   githubReachedResultLimit,
   moreSentinel,
 } = useIssueSearchContext();
+
+const canSelectGitHubBatch = computed(
+  () => githubGrouped.value && supportsDevelopmentBatch(store.getApi(), store.payload),
+);
+const { selecting, batchSelection, isSelected, canSelect, toggleIssue, clearSelection, toggleSelection } =
+  useDevelopmentIssueSelection<GitHubIssue>(
+    (issue) => `${issue.connectionId}:${issue.id}`,
+    (issue) => JSON.stringify([issue.connectionId, gitHubWorkItemOrigin(issue.url), issue.repository.toLowerCase()]),
+  );
+watch([() => store.myActiveProfileId, githubAccountId, canSelectGitHubBatch], clearSelection);
+
+function configureBatch() {
+  const [first, ...rest] = batchSelection.value;
+  if (!first || !rest.length || !canSelectGitHubBatch.value) return;
+  store.openGitHubIssueDevelopment(first, rest);
+  clearSelection();
+}
 </script>
 
 <style scoped src="./jira-header-search.css"></style>
 
 <style scoped>
+.github-issue-batch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 8px 8px;
+}
+
+.github-issue-batch__hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.github-issue-batch__check {
+  display: grid;
+  flex: 0 0 36px;
+  place-items: center;
+  align-self: stretch;
+}
 .jira-header-search__result-meta {
   display: flex;
   flex-wrap: wrap;

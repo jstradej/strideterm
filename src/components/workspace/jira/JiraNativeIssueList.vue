@@ -20,6 +20,14 @@
       <p class="jira-native-issue-list__count" role="status">
         Showing {{ nativeVisibleIssues.length }} of {{ nativeIssueSource.length }} loaded issues
       </p>
+      <JiraBatchSelectionToolbar
+        v-if="canSelectBatch && (nativeVisibleIssues.length > 1 || selecting)"
+        :selecting="selecting"
+        :count="batchSelection.length"
+        :preparing="preparingBatch"
+        @toggle="toggleSelection"
+        @configure="configureBatch"
+      />
     </div>
     <template v-if="!nativeIssueSource.length && (contentPending || nativeViewSync?.state === 'syncing')">
       <div class="jira-skeleton" aria-hidden="true">
@@ -47,54 +55,70 @@
         Clear filter
       </button>
     </p>
-    <button
+    <div
       v-for="issue in nativeVisibleIssues"
       :key="`${issue.ref.connectionId}:${issue.ref.issueId}`"
-      class="jira-issue jira-native-issue-list__item"
-      v-bind="navRow(issue)"
-      :data-issue-id="issue.ref.issueId"
-      :class="{
-        selected:
-          (selected?.ref?.connectionId === issue.ref.connectionId && selected?.ref?.issueId === issue.ref.issueId) ||
-          issuePendingKey === `${issue.ref.connectionId}:${issue.ref.issueId}`,
-      }"
-      type="button"
-      :title="`Show the details of ${issue.ref.issueKey}. Use j/k or the arrow keys to move between issues.`"
-      @click="openIssue(issue, $event)"
+      class="jira-batch-row"
+      :class="{ 'jira-batch-row--selecting': selecting }"
     >
-      <span class="jira-issue__topline">
-        <JiraIssueBadges v-if="issue.issueType" :issue-type="issue.issueType" only="type" minimal />
-        <strong class="jira-issue__key">{{ issue.ref.issueKey }}</strong>
-        <JiraBranchBadge :issue-ref="issue.ref" />
-        <span class="jira-status-pill" :data-tone="jiraStatusTone(issue.status, issue.statusCategory)">{{
-          issue.status || "Unknown status"
-        }}</span>
-        <JiraIssueBadges v-if="issue.priority" :priority="issue.priority" only="priority" minimal />
-      </span>
-      <strong class="jira-native-issue-list__summary" :title="issue.summary">{{
-        issue.summary || issue.ref.issueKey
-      }}</strong>
-      <span class="jira-issue__footer">
-        <JiraPerson :display-name="issue.assignee" size="sm" :me="isOwnJiraAssignee(issue)" />
-        <time
-          v-if="issue.updated"
-          class="jira-issue__updated"
-          :datetime="issue.updated"
-          :title="formatJiraDate(issue.updated)"
-          >{{ formatJiraRelativeTime(issue.updated) }}</time
-        >
-      </span>
-    </button>
+      <label v-if="selecting" class="jira-batch-row__check">
+        <input
+          type="checkbox"
+          :checked="isSelected(issue)"
+          :disabled="preparingBatch || !canSelect(issue)"
+          :aria-label="`Select ${issue.ref.issueKey}`"
+          @change="toggleIssue(issue)"
+        />
+      </label>
+      <button
+        class="jira-issue jira-native-issue-list__item"
+        v-bind="navRow(issue)"
+        :data-issue-id="issue.ref.issueId"
+        :class="{
+          selected:
+            (selected?.ref?.connectionId === issue.ref.connectionId && selected?.ref?.issueId === issue.ref.issueId) ||
+            issuePendingKey === `${issue.ref.connectionId}:${issue.ref.issueId}`,
+        }"
+        type="button"
+        :title="`Show the details of ${issue.ref.issueKey}. Use j/k or the arrow keys to move between issues.`"
+        @click="openIssue(issue, $event)"
+      >
+        <span class="jira-issue__topline">
+          <JiraIssueBadges v-if="issue.issueType" :issue-type="issue.issueType" only="type" minimal />
+          <strong class="jira-issue__key">{{ issue.ref.issueKey }}</strong>
+          <JiraBranchBadge :issue-ref="issue.ref" />
+          <span class="jira-status-pill" :data-tone="jiraStatusTone(issue.status, issue.statusCategory)">{{
+            issue.status || "Unknown status"
+          }}</span>
+          <JiraIssueBadges v-if="issue.priority" :priority="issue.priority" only="priority" minimal />
+        </span>
+        <strong class="jira-native-issue-list__summary" :title="issue.summary">{{
+          issue.summary || issue.ref.issueKey
+        }}</strong>
+        <span class="jira-issue__footer">
+          <JiraPerson :display-name="issue.assignee" size="sm" :me="isOwnJiraAssignee(issue)" />
+          <time
+            v-if="issue.updated"
+            class="jira-issue__updated"
+            :datetime="issue.updated"
+            :title="formatJiraDate(issue.updated)"
+            >{{ formatJiraRelativeTime(issue.updated) }}</time
+          >
+        </span>
+      </button>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
 import JiraBranchBadge from "./JiraBranchBadge.vue";
+import JiraBatchSelectionToolbar from "./JiraBatchSelectionToolbar.vue";
 import JiraIssueBadges from "./JiraIssueBadges.vue";
 import JiraPerson from "./JiraPerson.vue";
 import { formatJiraRelativeTime, jiraStatusTone } from "./jiraPeople";
 
 import { useJiraPaneContext } from "./pane/jira-pane-context.js";
+import { useJiraBatchSelection } from "./pane/useJiraBatchSelection.js";
 
 const {
   boardIssueDetailOpen,
@@ -114,4 +138,15 @@ const {
   rememberNativeListScroll,
   selected,
 } = useJiraPaneContext();
+const {
+  selecting,
+  batchSelection,
+  isSelected,
+  canSelect,
+  toggleIssue,
+  toggleSelection,
+  canSelectBatch,
+  preparingBatch,
+  configureBatch,
+} = useJiraBatchSelection();
 </script>

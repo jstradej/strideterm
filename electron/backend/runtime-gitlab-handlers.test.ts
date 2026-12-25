@@ -720,6 +720,11 @@ describe("GitLab handlers — profile guards on reads, listings and audit", () =
       rerunCheck: vi.fn(async () => ({})),
       cancelCheck: vi.fn(async () => ({})),
       markPullRequestSeen: vi.fn(async () => {}),
+      withDevelopmentConnection: vi.fn(<T>(_id: string, current: () => unknown, action: () => T) => {
+        current();
+        return action();
+      }),
+      resolveProjectIssueScope: vi.fn(),
       listQuickFixRepositoryPage: vi.fn(async () => ({ repositories: [{ projectId: 1 }], partial: true })),
       listQuickFixBranches: vi.fn(async () => ["main"]),
       listProjectPipelines: vi.fn(async () => ({ items: [], partial: false })),
@@ -739,7 +744,11 @@ describe("GitLab handlers — profile guards on reads, listings and audit", () =
       getStats: vi.fn(() => ({ total: 0 })),
     };
     const connections = [connection("gl-a", "profile-a"), connection("gl-b", "profile-b")];
-    const state = { settings: { integrations: { gitlab: { connections } } }, workspaces: [] };
+    const state = {
+      profiles: [{ id: "profile-a" }, { id: "profile-b" }],
+      settings: { integrations: { gitlab: { enabled: true, connections } } },
+      workspaces: [],
+    };
     const handlers = createGitLabHandlers({
       gitlab,
       gitlabAuditLogStore,

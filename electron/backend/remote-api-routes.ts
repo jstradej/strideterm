@@ -322,8 +322,6 @@ const API_ROUTES: Record<string, ApiRouteHandler> = {
   // from the remote-client registry and reject cross-profile PRs.
   // /api/github/rerun-check is handled in the outer dispatch (slotAwareRoute)
   // so it resolves the caller's viewer id and refuses a cross-profile prKey.
-  "/api/github/quickfix/list-repos": (runtime, body) => runtime.githubQuickFixListRepos(body),
-  "/api/github/quickfix/list-branches": (runtime, body) => runtime.githubQuickFixListBranches(body),
   // /api/github/quickfix/create is handled in the outer dispatch (slot-aware).
 
   // --- GitLab ---

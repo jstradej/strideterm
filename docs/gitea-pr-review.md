@@ -61,7 +61,7 @@ In the Gitea inbox, open **Issues** to filter by state, label, milestone or auth
 
 - To create an issue, select **New issue**, enter a title and description, then select **Create issue**.
 - To update an issue, select **Open issue → Edit**. Make your changes and select **Save issue**. You can also add a comment, close the issue or reopen it.
-- To create a branch for an issue, select **Start development**. When you create a pull request in the same repository, strIDEterm can include `Closes #N` in the description.
+- To create a branch or start an agent on an issue, select [Start development](issue-development.md) on desktop or a paired phone. When you create a pull request in the same repository, you can choose to close the issue when the pull request merges.
 - To use an existing checkout, select **Link to workspace…**, choose a Git workspace in the same profile and select **Link issue**. To remove the link, choose that workspace again and select **Unlink issue**.
 
 ### Attach files

@@ -390,7 +390,10 @@ export async function startRemoteServer({
 
   // Per-session remote client contexts — profile / workspace / session the
   // browser is currently looking at.  Never persisted; wiped on restart.
-  const registry = new RemoteClientRegistry((windowId) => runtime.getWindowFocusedAt?.(windowId));
+  const registry = new RemoteClientRegistry(
+    (windowId) => runtime.getWindowFocusedAt?.(windowId),
+    runtime.getIssueConnectionsForRemote,
+  );
   registry.startCleanupSweep();
   // Expose the registry so runtime can call fallback helpers when profiles /
   // workspaces are deleted (runtime.setRemoteClientRegistry).

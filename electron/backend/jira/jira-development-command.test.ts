@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { agentCommandWithModel, startJiraDevelopmentSchema } from "../../shared/jira-development.js";
+import {
+  agentCommandWithModel,
+  developmentTemplateSettings,
+  startJiraDevelopmentSchema,
+} from "../../shared/jira-development.js";
 
 const base = {
   jiraIssueRef: { connectionId: "c", issueId: "1", issueKey: "ENG-1" },
@@ -109,5 +113,17 @@ describe("startJiraDevelopmentSchema initialCommit", () => {
         },
       }).success,
     ).toBe(true);
+  });
+});
+
+test("reviewed development takes only model and supported effort from an agent template", () => {
+  expect(
+    developmentTemplateSettings("codex", ["--yolo", "-m", "example", "-c", "model_reasoning_effort=high"]),
+  ).toEqual({ model: "example", effort: "high" });
+  expect(
+    developmentTemplateSettings("claude", ["--model=opus", "--effort", "low", "--dangerously-skip-permissions"]),
+  ).toEqual({ model: "opus", effort: "low" });
+  expect(developmentTemplateSettings("copilot", ["--model", "not valid", "--reasoning-effort", "invalid"])).toEqual({
+    model: "",
   });
 });

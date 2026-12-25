@@ -200,6 +200,7 @@ export async function openQuickFixWorkspace(
     newBranchName,
     callerProfileId = "",
     refuseExistingWorktree,
+    assertCurrent,
     recoverCheckout,
     reserveCheckout,
     initialCommit = false,
@@ -222,8 +223,9 @@ export async function openQuickFixWorkspace(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     { state: state as any, connectionId, baseBranch, newBranchName, callerProfileId },
     {
-      prepareQuickFixCheckout: ({ connection, token, reviewRoot }) =>
-        recoverCheckout
+      prepareQuickFixCheckout: ({ connection, token, reviewRoot }) => {
+        assertCurrent?.();
+        return recoverCheckout
           ? this.recoverQuickFixCheckout(recoverCheckout, newBranchName, remoteUrl)
           : this.prepareQuickFixCheckout({
               connection,
@@ -237,7 +239,8 @@ export async function openQuickFixWorkspace(
               repoPathSegment: `${owner}-${repo}`,
               remoteUrl,
               ensureCacheRepo: () => this.ensureCacheRepo({ connection, token, owner, repo, remoteUrl, reviewRoot }),
-            }),
+            });
+      },
       buildQuickFixMetadata: ({ connection, checkout, parentWorkspaceId }) => {
         const connRec = connection as Record<string, unknown>;
         return {

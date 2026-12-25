@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import os from "node:os";
+import type { AppState, WorkspaceState } from "../shared/types/state.js";
 import { isInputBlockingKind, isPassiveTerminalWait } from "../shared/attention-kinds.js";
 
 /**
@@ -848,5 +849,45 @@ export function createIntervalGate(intervalMs = 10_000, now: () => number = () =
  */
 export interface AcceptedQuickFixContext {
   profileId: string;
-  workItem?: NonNullable<import("../shared/types/state.js").WorkspaceState["workItems"]>[number];
+  workItem?: NonNullable<WorkspaceState["workItems"]>[number];
+  development?: {
+    assertCurrent: () => void;
+    prepareWorkspace: (_workspace: WorkspaceState) => void;
+  };
+}
+
+/** Only this read or checkout sees the connection. The polling snapshot still follows the desktop window slots. */
+export function scopedDevelopmentConnection(
+  getState: () => AppState,
+  provider: "github" | "gitlab",
+  connectionId: string,
+  profileId: string,
+) {
+  function resolve() {
+    const state = getState();
+    const { github, gitlab } = state.settings.integrations;
+    // eslint-disable-next-line security/detect-object-injection -- the key is one of the two typed providers
+    const settings = { github, gitlab }[provider];
+    const connection = settings.connections.find(
+      (item) => item.id === connectionId && (item.profileId || "default") === profileId,
+    );
+    if (
+      !settings.enabled ||
+      !connection ||
+      connection.enabled === false ||
+      !state.profiles.some(({ id }) => id === profileId)
+    ) {
+      throw new Error("The connection is not available in this profile.");
+    }
+    return {
+      ...connection,
+      reviewRoot: "reviewRoot" in connection ? connection.reviewRoot || settings.reviewRoot : settings.reviewRoot,
+    };
+  }
+  const key = JSON.stringify(resolve());
+  return () => {
+    const current = resolve();
+    if (JSON.stringify(current) !== key) throw new Error("The connection changed while preparing development.");
+    return current;
+  };
 }

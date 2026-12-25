@@ -13,6 +13,7 @@ import { useGitHubIssuesNavigation } from "../../../stores/github-issues-navigat
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { readableGitHubFailure } from "../../../lib/github-failure.js";
 import { rlog } from "../../../lib/renderer-log.js";
+import { canStartProviderIssueDevelopment } from "../../../lib/issue-development.js";
 import type { useIssueSearchState } from "./useIssueSearchState.js";
 import type { useIssueSources } from "./useIssueSources.js";
 import type { useGitHubIssueEdit } from "./useGitHubIssueEdit.js";
@@ -437,9 +438,8 @@ export function useGitHubIssueDetail(ctx: GitHubIssueDetailDeps) {
     }
   }
 
-  /** Starting development clones on this machine: desktop only, and only where the transport offers it. */
   const canStartGitHubDevelopment = computed(() =>
-    Boolean(store.getApi()?.githubQuickFixCreate && !store.getApi()?.isRemote),
+    canStartProviderIssueDevelopment("github", store.getApi(), store.payload),
   );
 
   function startDevelopmentFromCreatedGitHubIssue(): void {

@@ -1451,6 +1451,7 @@ export interface MetaState {
     telegramPreferencesAutosave?: boolean;
     mobileGitLabProjectJobLogs?: boolean;
     mobileGitLabIssueNotes?: boolean;
+    issueDevelopment?: boolean;
     mobileGitHubIssueComments?: boolean;
     mobileJiraInboxCreation?: boolean;
   };

@@ -5,6 +5,7 @@ import { useNotificationStore } from "../../stores/notifications.js";
 import { jiraWriteExecuteSchema, jiraWritePreviewSchema } from "../../../electron/backend/ipc-schemas.js";
 import JiraInboxPane from "./JiraInboxPane.vue";
 import { startJiraDevelopmentSchema } from "../../../electron/shared/jira-development.js";
+import { developmentBatchSchema } from "../../../electron/shared/issue-development.js";
 import { mockStoreState, transport } from "../../../test/helpers/JiraInboxPane-mocks.js";
 import {
   registerJiraInboxPaneHooks,
@@ -57,6 +58,81 @@ describe("JiraInboxPane", () => {
       azureDevops: { connections: [{ id: "az-1", label: "Azure", profileId: "default" }] },
     };
   }
+
+  test("selects Jira issues from one project and prepares a distinct branch and task for each", async () => {
+    onlyAzureConnection();
+    let acceptBatch = () => {};
+    const developmentBatch = vi.fn(
+      (_input: unknown) =>
+        new Promise((resolve) => {
+          acceptBatch = () => resolve({ operationId: "batch-started", replayed: false });
+        }),
+    );
+    mockStoreState.transportApi = new Proxy(mockStoreState.transportApi as object, {
+      get(target, key, receiver) {
+        return key === "developmentBatch" ? developmentBatch : Reflect.get(target, key, receiver);
+      },
+    });
+    (mockStoreState.payload as { appState: { tabTemplates: unknown[] } }).appState.tabTemplates = [
+      {
+        title: "Codex",
+        command: "codex",
+      },
+    ];
+    transport.searchJiraIssues.mockResolvedValue([
+      { ref: BRANCH_ISSUE_REF, summary: "Fix login" },
+      { ref: { ...BRANCH_ISSUE_REF, issueId: "1002", issueKey: "ENG-2" }, summary: "Refresh sessions" },
+      { ref: { ...BRANCH_ISSUE_REF, issueId: "1003", issueKey: "OPS-1" }, summary: "Update dashboard" },
+    ]);
+    const wrapper = mount(JiraInboxPane, { props: { workspaceId: "jira:ws" }, attachTo: document.body });
+    await flushPromises();
+    await wrapper.find("form.jira-search").trigger("submit");
+    await flushPromises();
+    const button = (label: string) => wrapper.findAll("button").find((entry) => entry.text() === label)!;
+    await button("Select issues").trigger("click");
+    await wrapper.get('input[aria-label="Select ENG-1"]').setValue(true);
+    expect(wrapper.get('input[aria-label="Select OPS-1"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('input[aria-label="Select ENG-2"]').setValue(true);
+    await button("Configure batch (2)").trigger("click");
+    await flushPromises();
+    const panel = branchPanel(wrapper);
+    expect(panel.text()).toContain("2 Jira issues");
+    await panel.get(".jira-branch-task textarea").setValue("Run focused tests.");
+    await panel
+      .findAll("button")
+      .find((entry) => entry.text() === "Start 2 issues")!
+      .trigger("click");
+    expect(panel.attributes("aria-busy")).toBe("true");
+    expect(panel.get(".jira-branch-start__fields").attributes("inert")).toBeDefined();
+    document
+      .querySelector(".jira-branch-overlay")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flushPromises();
+    expect(branchPanel(wrapper).exists()).toBe(true);
+    acceptBatch();
+    await flushPromises();
+    expect(developmentBatch).toHaveBeenCalledOnce();
+    const payload = developmentBatchSchema.parse(developmentBatch.mock.calls[0][0]);
+    expect(payload).toMatchObject({
+      action: "start",
+      items: [
+        {
+          jiraIssueRef: { issueKey: "ENG-1" },
+          target: { provider: "azure", baseBranch: "main", newBranchName: "feature/ENG-1-fix-login" },
+          task: expect.stringMatching(/ENG-1[\s\S]*Run focused tests\./u),
+          agent: "codex",
+        },
+        {
+          jiraIssueRef: { issueKey: "ENG-2" },
+          target: { provider: "azure", baseBranch: "main", newBranchName: "feature/ENG-2-refresh-sessions" },
+          task: expect.stringMatching(/ENG-2[\s\S]*Run focused tests\./u),
+          agent: "codex",
+        },
+      ],
+    });
+    expect(transport.startJiraDevelopment).not.toHaveBeenCalled();
+    expect(branchPanel(wrapper).exists()).toBe(false);
+  });
 
   test("Start development: several connections ask for one, the branch is suggested, and one call creates and links it", async () => {
     const wrapper = await openStartDevelopment();

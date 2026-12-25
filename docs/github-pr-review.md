@@ -66,7 +66,7 @@ Where a repository uses issue statuses (**Backlog**, **In progress**, **Done**, 
 
 To tie an issue to work you already have, choose **More → Link to workspace…**, pick a Git workspace in **Git workspace for this issue** and select **Link issue**. **Unlink issue** removes the link.
 
-**Start development** opens **New Branch** for the issue and lists workspaces already linked to it so you can reopen one instead. You can save the issue title and description as a local file that Git ignores, and optionally start an agent in the new workspace.
+[Start development](issue-development.md) opens a branch wizard on desktop and paired phones. Reopen a linked workspace or select a new branch. Choose an agent to analyze or implement the issue with comments and supported attachments. Use **Select issues** in the Issues list to queue several branches from one repository.
 
 The **Pull request** tab of such a workspace lists its linked GitHub issues, which may belong to another repository. Each shows its current state or status and offers **Open in inbox**, ↗, the status picker (or **Close** / **Reopen**, desktop only) and **Unlink**.
 

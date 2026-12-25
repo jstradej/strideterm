@@ -1076,6 +1076,33 @@ describe("start development on a Jira issue", () => {
     expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(plainOutcome);
     expect(await fs.readFile(path.join(dir, "TASK.md"), "utf8")).toBe("Only look, do not change anything.\n");
 
+    // A queued review must leave the preceding branch selected.
+    const beforeReview = fixture.store.getState();
+    const judged = await fixture.runtime.startJiraDevelopment(
+      { ...input, mode: "implement", judge: "claude", model: "opus", effort: "high", idempotencyKey: "with-judge" },
+      "win-a",
+      { suppressActivation: true },
+    );
+    const reviewed = await finished(judged.operationId);
+    expect(fixture.store.getState().activeWorkspaceId).toBe(beforeReview.activeWorkspaceId);
+    expect(fixture.store.getState().windowSlots).toEqual(beforeReview.windowSlots);
+    expect(reviewed).toMatchObject({
+      result: { branchWorkspaceId: "jira-dev-ws-3", judge: "claude", launched: true },
+    });
+    const child = fixture.store.getState().workspaces.find((item) => item.id === reviewed.workspaceId);
+    expect(child).toMatchObject({
+      profileId: "profile-a",
+      cwd: checkoutDir,
+      task: {
+        parentWorkspaceId: "jira-dev-ws-3",
+        workerProviderConfig: { providerId: "claude", model: "opus", effort: "high", skipPermissions: false },
+        judgeProviderConfig: { providerId: "claude", skipPermissions: false },
+      },
+    });
+    expect(child?.task?.worktreeBranch).toBeFalsy();
+    expect("result" in reviewed && reviewed.result.sessionId).toBe(child?.id + ":" + child?.task?.workerPanelId);
+    expect(quickFixRequests).toHaveLength(3);
+
     // An accepted run does not depend on the window that asked: its slot is gone before the run reaches the
     // quick-fix, and the branch is still created in the profile captured at the start, with the issue linked.
     onJiraRead = async () => {
@@ -1092,7 +1119,7 @@ describe("start development on a Jira issue", () => {
     expect(fixture.runtime.getPayload().operations.lastResults).toContainEqual(orphanedOutcome);
     expect(fixture.store.getState().windowSlots?.some((slot) => slot.id === "win-a")).toBe(false);
     expect(quickFixRequests.at(-1)).toMatchObject({ callerProfileId: "profile-a" });
-    const orphanWorkspace = fixture.store.getState().workspaces.find((item) => item.id === "jira-dev-ws-3");
+    const orphanWorkspace = fixture.store.getState().workspaces.find((item) => item.id === "jira-dev-ws-4");
     expect(orphanWorkspace?.profileId).toBe("profile-a");
     expect(orphanWorkspace?.workItems).toEqual([
       expect.objectContaining({ ref: expect.objectContaining({ issueKey: "ABC-1" }) }),

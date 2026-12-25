@@ -167,6 +167,7 @@ export interface OpenQuickFixWorkspaceOptions {
    * keeps a remote/mobile client on profile B from spawning a profile-A
    * quickfix workspace on disk. */
   callerProfileId?: string;
+  assertCurrent?: () => void;
   refuseExistingWorktree?: boolean;
   recoverCheckout?: GitHubQuickFixCheckout & { expectedHeadSha?: string };
   reserveCheckout?: (_checkout: GitHubReservedQuickFixCheckout) => Promise<void>;

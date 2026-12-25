@@ -1,5 +1,12 @@
+import { gitLabIssueUploads } from "./gitlab-issue-attachments.js";
+import {
+  type IssueDevelopmentSnapshot,
+  type ProviderIssueSource,
+  type ProviderIssueTarget,
+} from "./issue-development-files.js";
+import type { GitLabManager } from "./gitlab-manager.js";
 import { randomUUID } from "node:crypto";
-import { markWorkspaceWorked, type AcceptedQuickFixContext } from "./runtime-utils.js";
+import { markWorkspaceWorked, scopedDevelopmentConnection, type AcceptedQuickFixContext } from "./runtime-utils.js";
 import { normalizeWorkspace } from "./default-state.js";
 import { holdAgentTabs } from "../shared/jira-development.js";
 import { carryOverPrePrBaseline } from "../shared/review-source-identity.js";
@@ -20,6 +27,7 @@ import {
   createPullRequestKey,
   deriveApiBaseUrl,
   normalizeConnectionInput,
+  parseGitLabRemote,
 } from "./gitlab-utils.js";
 import type { WorkspaceState, AppState } from "../shared/types/state.js";
 import { REVIEW_PROVIDERS, REVIEW_PROVIDER_IDS } from "../shared/review-providers.js";
@@ -50,7 +58,7 @@ import type {
   GitLabIssueWorkspaceLinkRequest,
   GitLabIssueWorkspaceUnlinkRequest,
 } from "../shared/gitlab-issues.js";
-import { canLinkGitLabIssueToWorkspace } from "../shared/gitlab-issues.js";
+import { canLinkGitLabIssueToWorkspace, parseGitLabIssueTarget } from "../shared/gitlab-issues.js";
 import { gitLabIssueAttachmentUploadSchema } from "../shared/gitlab-issues.js";
 import { gitLabIssueWorkspaceLinkSchema, gitLabIssueWorkspaceUnlinkSchema } from "./ipc-schemas.js";
 
@@ -278,6 +286,20 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
     readOnly: boolean,
     operation: (options: { callerProfileId: string; assertCurrent: () => void }) => Promise<T>,
   ): Promise<T> {
+    if (
+      readOnly &&
+      windowId?.startsWith("remote:") &&
+      !getGitLabConnections().some((connection) => connection.id === connectionId)
+    ) {
+      return gitlabReadForProfile(connectionId, windowId, (profileId) =>
+        gitlab.withAuditConnection(connectionId, true, () =>
+          operation({
+            callerProfileId: profileId,
+            assertCurrent: scopedDevelopmentConnection(getState, "gitlab", connectionId, profileId),
+          }),
+        ),
+      );
+    }
     assertConnectionInCallerProfile(connectionId, windowId);
     const callerProfileId = callerProfileOf(windowId);
     const assertCurrent = gitLabIssueAssertCurrent(connectionId, windowId, callerProfileId);
@@ -286,6 +308,23 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
       if (readOnly) assertCurrent();
       return result;
     });
+  }
+
+  async function gitlabReadForProfile<T>(
+    connectionId: string,
+    windowId: string,
+    action: (_profileId: string) => Promise<T>,
+  ): Promise<T> {
+    const profileId = callerProfileOf(windowId);
+    if (!profileId) throw new Error("The calling profile is no longer available.");
+    const read = scopedDevelopmentConnection(getState, "gitlab", connectionId, profileId);
+    const current = () => {
+      if (callerProfileOf(windowId) !== profileId) throw new Error("The calling profile changed.");
+      return read();
+    };
+    const result = await gitlab.withDevelopmentConnection(connectionId, current, () => action(profileId));
+    current();
+    return result;
   }
 
   /**
@@ -980,7 +1019,8 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
     async gitlabQuickFixListRepos(payload: any, windowId?: string) {
       assertConnectionInCallerProfile(payload.connectionId, windowId);
       // `partial: true` means GitLab had more projects than were read; the list is cut.
-      return await gitlab.listQuickFixRepositoryPage(payload.connectionId, payload.search || "");
+      const read = () => gitlab.listQuickFixRepositoryPage(payload.connectionId, payload.search || "");
+      return windowId ? gitlabReadForProfile(payload.connectionId, windowId, read) : read();
     },
     async listGitLabProjectPipelines(payload: GitLabProjectPipelinesList, windowId?: string) {
       assertConnectionInCallerProfile(payload.connectionId, windowId);
@@ -1081,6 +1121,91 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
     async searchGitLabIssues(payload: GitLabIssueSearch, windowId?: string) {
       return gitLabIssueCall(payload.connectionId, windowId, true, (options) =>
         gitlab.searchGitLabIssues(payload, options),
+      );
+    },
+    async gitlabDevelopmentSource(
+      ref: ProviderIssueSource<"gitlab">,
+      target: ProviderIssueTarget<"gitlab">,
+      windowId: string | undefined,
+      profileId: string,
+    ): Promise<IssueDevelopmentSnapshot> {
+      const manager: GitLabManager = gitlab;
+      const current = scopedDevelopmentConnection(getState, "gitlab", ref.connectionId, profileId);
+      const assertConnectionCurrent = () => {
+        if (windowId && callerProfileOf(windowId) !== profileId) {
+          throw new Error("The profile changed while loading the GitLab issue.");
+        }
+        current();
+      };
+      assertConnectionCurrent();
+      return manager.withDevelopmentConnection(ref.connectionId, current, () =>
+        manager.withAuditConnection(ref.connectionId, true, async () => {
+          const { connection, token, project } = await manager.resolveProjectIssueScope(
+            ref.connectionId,
+            ref.projectId,
+            profileId,
+          );
+          const repository = String(project.path_with_namespace || "");
+          const remote = target.remoteUrl ? parseGitLabRemote(target.remoteUrl, connection.hostUrl) : undefined;
+          if (
+            target.projectPath.toLowerCase() !== repository.toLowerCase() ||
+            (target.remoteUrl && remote?.path.toLowerCase() !== repository.toLowerCase())
+          ) {
+            throw new Error("The destination does not match the selected GitLab project.");
+          }
+          const assertCurrent = () => {
+            assertConnectionCurrent();
+            manager.withDevelopmentConnection(ref.connectionId, current, () =>
+              manager.assertProjectIssueScopeUnchanged(ref.connectionId, connection, token, repository),
+            );
+          };
+          assertCurrent();
+          const { issue, notes, notesPartial } = await manager.getGitLabIssueDetail(
+            { connectionId: ref.connectionId, projectId: ref.projectId, iid: ref.iid },
+            { callerProfileId: profileId },
+          );
+          const parsed = parseGitLabIssueTarget(issue.webUrl, connection.hostUrl);
+          if (
+            issue.connectionId !== ref.connectionId ||
+            issue.projectId !== ref.projectId ||
+            issue.project.toLowerCase() !== repository.toLowerCase() ||
+            issue.iid !== ref.iid ||
+            parsed?.iid !== ref.iid ||
+            parsed.projectPath.toLowerCase() !== repository.toLowerCase() ||
+            (ref.expectedUpdatedAt !== undefined && issue.updatedAt !== ref.expectedUpdatedAt)
+          ) {
+            throw new Error("The selected GitLab issue changed. Reload it before starting development.");
+          }
+          const linked = await manager.buildGitLabIssueWorkspaceSource(connection, token, issue);
+          assertCurrent();
+          const text = [issue.description, ...notes.map((note) => note.body)].join("\n");
+          const uploads = gitLabIssueUploads(text, connection.hostUrl, ref.projectId, repository);
+          return {
+            issueKey: `${repository}#${ref.iid}`,
+            number: ref.iid,
+            repository,
+            title: issue.title,
+            url: issue.webUrl,
+            body: issue.description,
+            status: issue.state,
+            comments: notes,
+            commentsPartial: notesPartial,
+            attachments: uploads.map((upload) => ({
+              name: upload.fileName,
+              read: async () => {
+                assertCurrent();
+                const file = await manager.gl.downloadProjectMarkdownFile(connection, token, ref.projectId, upload);
+                assertCurrent();
+                return file;
+              },
+            })),
+            assertCurrent,
+            linkWorkspace: (workspace) => {
+              workspace.gitlabIssueSource = linked;
+              if (workspace.quickfix) workspace.quickfix.gitlabIssueSource = linked;
+            },
+          };
+        }),
       );
     },
     async getGitLabIssueDetail(payload: GitLabIssueRef, windowId?: string) {
@@ -1227,7 +1352,12 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async gitlabQuickFixListBranches(payload: any, windowId?: string) {
       assertConnectionInCallerProfile(payload.connectionId, windowId);
-      return { branches: await gitlab.listQuickFixBranches(payload.connectionId, payload.projectId) };
+      const read = () => gitlab.listQuickFixBranches(payload.connectionId, payload.projectId);
+      const scoped = async (profileId: string) => {
+        await gitlab.resolveProjectIssueScope(payload.connectionId, Number(payload.projectId), profileId);
+        return read();
+      };
+      return { branches: await (windowId ? gitlabReadForProfile(payload.connectionId, windowId, scoped) : read()) };
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async gitlabQuickFixCreateWorkspace(payload: any, windowId?: string, accepted?: AcceptedQuickFixContext) {
@@ -1250,19 +1380,35 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
         ? gitLabIssueAssertCurrent(issueRef.connectionId, windowId, callerProfileId)
         : undefined;
       assertIssueCurrent?.();
-      const result = await gitlab.openQuickFixWorkspace({
-        state,
-        connectionId: payload.connectionId,
-        projectId: payload.projectId,
-        baseBranch: payload.baseBranch,
-        newBranchName: payload.newBranchName,
-        callerProfileId,
-        ...(issueRef ? { gitLabIssueRef: issueRef, assertIssueCurrent } : {}),
-        ...(payload.initialCommit === true && { initialCommit: true }),
-      });
+      accepted?.development?.assertCurrent();
+      const create = () =>
+        gitlab.openQuickFixWorkspace({
+          state,
+          connectionId: payload.connectionId,
+          projectId: payload.projectId,
+          baseBranch: payload.baseBranch,
+          newBranchName: payload.newBranchName,
+          callerProfileId,
+          ...(issueRef ? { gitLabIssueRef: issueRef, assertIssueCurrent } : {}),
+          ...(accepted?.development && {
+            refuseExistingWorktree: true,
+            expectedProjectPath: payload.projectPath,
+            assertIssueCurrent: accepted.development.assertCurrent,
+          }),
+          ...(payload.initialCommit === true && { initialCommit: true }),
+        });
+      const result = accepted?.development
+        ? await gitlab.withDevelopmentConnection(
+            payload.connectionId,
+            scopedDevelopmentConnection(getState, "gitlab", payload.connectionId, callerProfileId),
+            create,
+          )
+        : await create();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await store.mutate((draft: any) => {
         const normalized = normalizeWorkspace(result.workspace);
+        accepted?.development?.assertCurrent();
+        accepted?.development?.prepareWorkspace(normalized);
         if (issueRef && normalized.quickfix?.gitlabIssueSource) {
           normalized.gitlabIssueSource = normalized.quickfix.gitlabIssueSource;
         }
@@ -1288,7 +1434,7 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
       await registerGitWorkspaces();
       await refreshGit(result.workspace.id);
       sessions.syncWithState(getState());
-      ensureVisibleSession(result.workspace.id);
+      if (!accepted?.development) ensureVisibleSession(result.workspace.id);
       broadcastState();
       return { workspaceId: result.workspace.id as string };
     },

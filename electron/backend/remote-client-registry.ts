@@ -13,7 +13,7 @@
  * activeSessions set in remote-server.ts).
  */
 
-import type { WorkspaceGridState } from "../shared/types/state.js";
+import type { AppState, WorkspaceGridState } from "../shared/types/state.js";
 
 /** 7 days — aligned with the session cookie expiry. */
 const CLIENT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -36,8 +36,32 @@ type WindowFocusTimestamp = (windowId: string) => number | undefined;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
 
+/** Display fields only. An authenticated viewer may have no desktop window polling its profile. */
+export function remoteIssueConnections(state: AppState, profileId: string) {
+  const summary = (provider: "github" | "gitlab") => {
+    const settings = state.settings.integrations[provider];
+    if (!settings?.enabled) return [];
+    return (settings.connections || [])
+      .filter((item) => item.enabled !== false && (item.profileId || "default") === profileId)
+      .map(({ id, label, hostUrl, currentUserLogin }) => ({
+        id,
+        label: label || id,
+        hostUrl,
+        currentUserLogin,
+        profileId,
+        enabled: true,
+      }));
+  };
+  return { github: summary("github"), gitlab: summary("gitlab") };
+}
+
+export type ReadRemoteIssueConnections = (_profileId: string) => ReturnType<typeof remoteIssueConnections>;
+
 export class RemoteClientRegistry {
-  constructor(private readonly getWindowFocusedAt?: WindowFocusTimestamp) {}
+  constructor(
+    private readonly getWindowFocusedAt?: WindowFocusTimestamp,
+    private readonly issueConnections?: ReadRemoteIssueConnections,
+  ) {}
 
   private readonly clients = new Map<string, RemoteClientContext>();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -390,8 +414,27 @@ export class RemoteClientRegistry {
       };
     }
     this.revalidate(client, appState);
+    const summaries: Record<string, unknown> = {};
+    if (
+      this.issueConnections &&
+      slots.length &&
+      !slots.some((slot) => (slot.profileId || "default") === client.profileId)
+    ) {
+      // The global snapshots contain only accounts in open desktop profiles. Supply the bound
+      // phone's issue pickers without changing polling, desktop settings or the shared payload.
+      const accounts = this.issueConnections(client.profileId);
+      const settings = remoteAppState.settings as AppState["settings"] | undefined;
+      const integrations = { ...settings?.integrations };
+      for (const provider of ["github", "gitlab"] as const) {
+        const connections = accounts[provider];
+        summaries[provider] = { ...(payload[provider] as object), connections };
+        Object.assign(integrations, { [provider]: { ...integrations[provider], connections } });
+      }
+      remoteAppState.settings = { ...settings, integrations };
+    }
     return {
       ...payload,
+      ...summaries,
       appState: { ...remoteAppState, windowSlots: reducedSlots },
       ...ownNotesRevisions(client.profileId),
       remoteClient: {

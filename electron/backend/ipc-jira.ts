@@ -4,6 +4,12 @@ import { lstat, writeFile } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { open as openFileHandle } from "node:fs/promises";
 import { type Runtime } from "./ipc-support.js";
+import {
+  DEVELOPMENT_BATCH_CHANNEL,
+  developmentBatchSchema,
+  START_ISSUE_DEVELOPMENT_CHANNEL,
+  startIssueDevelopmentSchema,
+} from "../shared/issue-development.js";
 import { START_JIRA_DEVELOPMENT_CHANNEL, startJiraDevelopmentSchema } from "../shared/jira-development.js";
 import { withOperationPromise } from "./effect/runtime.js";
 import { parseRemoteViewerId } from "./viewer-id.js";
@@ -502,6 +508,21 @@ export function registerJiraIpc(ctx: JiraIpcCtx): void {
       });
     }),
   );
+  handle(DEVELOPMENT_BATCH_CHANNEL, async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("Open an issue list in a workspace window to manage the queue.");
+    return runtime.developmentBatch(validateIpc(developmentBatchSchema, payload, DEVELOPMENT_BATCH_CHANNEL), windowId);
+  });
+  handle(START_ISSUE_DEVELOPMENT_CHANNEL, async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("Open an issue in a workspace window to start development.");
+    return withOperationPromise({ opId: START_ISSUE_DEVELOPMENT_CHANNEL }, () =>
+      runtime.startIssueDevelopment(
+        validateIpc(startIssueDevelopmentSchema, payload, START_ISSUE_DEVELOPMENT_CHANNEL),
+        windowId,
+      ),
+    );
+  });
   handle(START_JIRA_DEVELOPMENT_CHANNEL, async (event, payload) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id) ?? "";
     return withOperationPromise({ opId: START_JIRA_DEVELOPMENT_CHANNEL }, () =>

@@ -1,7 +1,13 @@
+import {
+  type IssueDevelopmentSnapshot,
+  type ProviderIssueSource,
+  type ProviderIssueTarget,
+} from "./issue-development-files.js";
+import { extractGitHubAttachmentReferences } from "../shared/github-issue-attachments.js";
 import type { GitHubReactionRequest } from "../shared/github-reaction.js";
 import type { OperationRunner } from "./operation-registry.js";
 import { randomUUID } from "node:crypto";
-import { findWorkspace } from "./runtime-utils.js";
+import { findWorkspace, scopedDevelopmentConnection } from "./runtime-utils.js";
 import type { GitHubIssueLoaded } from "./github-issue-reads.js";
 import { errorMessage } from "../shared/error-message.js";
 import { findOwnedConnection } from "./shared/connection-secret.js";
@@ -213,6 +219,124 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
     };
     assertCurrent();
     return { item, assertCurrent, issue };
+  }
+
+  async function githubDevelopmentSource(
+    ref: ProviderIssueSource<"github">,
+    target: ProviderIssueTarget<"github">,
+    windowId: string | undefined,
+    profileId: string,
+  ): Promise<IssueDevelopmentSnapshot> {
+    const resolve = scopedDevelopmentConnection(getState, "github", ref.connectionId, profileId);
+    const connection = resolve();
+    const token = credentialStore.getSecret(connection.tokenRef || "");
+    if (!token) throw new Error("The GitHub connection has no token.");
+    const origin = gitHubWorkItemOrigin(connection.hostUrl || "https://github.com");
+    if (!origin || ref.origin !== origin) throw new Error("The GitHub issue host changed. Open the issue again.");
+    const scope = gitHubLookupConnectionScope(connection);
+    const assertCurrent = () => {
+      if (windowId && getViewerProfileId(windowId) !== profileId) {
+        throw new Error("The profile changed while loading the GitHub issue.");
+      }
+      const current = resolve();
+      if (
+        credentialStore.getSecret(current.tokenRef || "") !== token ||
+        gitHubLookupConnectionScope(current) !== scope
+      ) {
+        throw new Error("The GitHub connection changed while loading the issue.");
+      }
+    };
+    const repository = `${target.owner}/${target.repo}`;
+    const remote = parseGitHubRepositoryRemote(target.remoteUrl || `${origin}/${repository}.git`, origin);
+    if (!remote || `${remote.owner}/${remote.repo}`.toLowerCase() !== repository.toLowerCase()) {
+      throw new Error("The destination URL does not match the selected GitHub repository.");
+    }
+    assertGitHubRepositoryScope(connection, repository);
+    assertGitHubRepositoryScope(connection, ref.repository);
+    const sourceUrl = new URL(`/${ref.repository}/issues/${ref.number}`, origin).href;
+    async function readIssue(discussionPage?: number) {
+      assertCurrent();
+      const result: GitHubIssueSearchResult = await readGitHub({ connection, token }, () =>
+        github.searchIssues(connection, token, {
+          query: `${ref.repository}#${ref.number}`,
+          expectedIssueId: ref.issueId,
+          ...(discussionPage ? { discussionPage } : { includeBody: true, lean: "read" as const }),
+        }),
+      );
+      assertCurrent();
+      const issue = result.exact && result.issues.length === 1 && result.issues[0];
+      if (
+        !issue ||
+        issue.connectionId !== ref.connectionId ||
+        issue.id !== ref.issueId ||
+        issue.number !== ref.number ||
+        issue.url.toLowerCase() !== sourceUrl.toLowerCase() ||
+        issue.repository.toLowerCase() !== ref.repository.toLowerCase()
+      ) {
+        throw new Error("GitHub did not return the selected issue.");
+      }
+      return issue;
+    }
+    const issue = await readIssue();
+    const comments = new Map((issue.discussion?.comments || []).map((comment) => [comment.id, comment]));
+    let next = issue.discussion?.nextPage;
+    let discussionIncomplete = issue.discussion?.state !== "complete" && !next;
+    while (next && next <= 5 && !discussionIncomplete) {
+      const page = (await readIssue(next)).discussion;
+      for (const comment of page?.comments || []) comments.set(comment.id, comment);
+      if (!page || (page.nextPage !== undefined && page.nextPage <= next)) {
+        discussionIncomplete = true;
+        break;
+      }
+      next = page.nextPage;
+      discussionIncomplete = page.state !== "complete" && !next;
+    }
+    const text = [issue.body || "", ...Array.from(comments.values(), (comment) => comment.body)].join("\n");
+    const refs = extractGitHubAttachmentReferences(text, new URL(origin).host);
+    const item: GitHubWorkItem = {
+      ref: {
+        connectionId: ref.connectionId,
+        repository: issue.repository,
+        number: ref.number,
+        issueId: ref.issueId,
+        origin,
+      },
+      summary: issue.title.slice(0, 500),
+      status: issue.state,
+    };
+    return {
+      issueKey: `${issue.repository}#${ref.number}`,
+      number: ref.number,
+      repository,
+      title: issue.title,
+      url: sourceUrl,
+      body: issue.body,
+      bodyTruncated: issue.bodyTruncated,
+      status: issue.state,
+      comments: [...comments.values()],
+      commentsPartial: discussionIncomplete || comments.size < (issue.discussion?.total || 0),
+      attachments: refs.map((asset) => ({
+        name: asset.alt || asset.url,
+        read: async () => {
+          assertCurrent();
+          const result = await readGitHub({ connection, token }, () =>
+            github.fetchIssueAttachment(
+              connection,
+              token,
+              { repository: ref.repository, issueNumber: ref.number, assetUrl: asset.url },
+              assertCurrent,
+            ),
+          );
+          assertCurrent();
+          if (result.state !== "ok") throw new Error("The GitHub attachment could not be read.");
+          return { bytes: Buffer.from(result.data, "base64"), contentType: result.contentType };
+        },
+      })),
+      assertCurrent,
+      linkWorkspace: (workspace) => {
+        workspace.githubWorkItems = [item];
+      },
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -686,12 +810,18 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
       signal?: AbortSignal,
     ): Promise<GitHubIssueSearchResult> {
       const request = githubIssueSearchSchema.parse(payload);
-      const profileId = getViewerProfileId(windowId) || "default";
+      const remote = windowId?.startsWith("remote:") === true;
+      const viewerProfile = getViewerProfileId(windowId);
+      if (remote && !viewerProfile) throw new Error("The calling profile is no longer available.");
+      const profileId = viewerProfile || "default";
       const tokenForConnection = () => {
-        if ((getViewerProfileId(windowId) || "default") !== profileId) {
+        if ((getViewerProfileId(windowId) || (remote ? null : "default")) !== profileId) {
           throw new Error("The active profile changed while searching GitHub.");
         }
-        const connection = findOwnedConnection(getGitHubConnections(getState()), request.connectionId, profileId);
+        const polled = findOwnedConnection(getGitHubConnections(getState()), request.connectionId, profileId);
+        const connection =
+          polled ||
+          (remote ? scopedDevelopmentConnection(getState, "github", request.connectionId, profileId)() : undefined);
         if (!connection || connection.enabled === false) throw new Error("The GitHub connection is unavailable.");
         const token = credentialStore.getSecret(connection.tokenRef || "");
         if (!token) throw new Error("The GitHub connection has no token.");
@@ -856,5 +986,12 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
       return result;
     },
   };
-  return { api, getCurrentGitHubIssueConnection, resolveGitHubIssueWorkItem, agentGitHubSession, scheduleAgentRefresh };
+  return {
+    api,
+    githubDevelopmentSource,
+    getCurrentGitHubIssueConnection,
+    resolveGitHubIssueWorkItem,
+    agentGitHubSession,
+    scheduleAgentRefresh,
+  };
 }

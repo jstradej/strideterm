@@ -105,6 +105,12 @@ import type {
   StartAgentHandoffInput,
   StartAgentHandoffResult,
 } from "./agent-handoff.js";
+import type {
+  DevelopmentBatchInput,
+  DevelopmentBatchReceipt,
+  StartIssueDevelopmentInput,
+  StartIssueDevelopmentResult,
+} from "./issue-development.js";
 import type { StartJiraDevelopmentInput, StartJiraDevelopmentResult } from "./jira-development.js";
 import type { ReviewWorkspaceKind } from "./review-providers.js";
 import type {
@@ -876,7 +882,10 @@ export interface StridetermAPI {
   startAgentHandoff: (input: StartAgentHandoffInput) => Promise<StartAgentHandoffResult>;
   /** What the handoff dialog can offer for one agent tab. */
   getAgentHandoffOptions: (input: AgentHandoffOptionsInput) => Promise<AgentHandoffOptions>;
-  /** Starts development on a Jira issue and resolves at once; the outcome arrives as `operation:finished`. */
+  /** Start or stop the issue queue in the current profile. */
+  developmentBatch: (payload: DevelopmentBatchInput) => Promise<DevelopmentBatchReceipt>;
+  /** Issue starts return immediately and report the outcome through `operation:finished`. */
+  startIssueDevelopment: (payload: StartIssueDevelopmentInput) => Promise<StartIssueDevelopmentResult>;
   startJiraDevelopment: (payload: StartJiraDevelopmentInput) => Promise<StartJiraDevelopmentResult>;
 
   // GitHub integration

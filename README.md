@@ -21,6 +21,7 @@
 - **GitHub PR Review** - browse pull requests, review changes with AI agents, and publish updates — see the [GitHub review guide](docs/github-pr-review.md)
 - **GitLab** - search, follow and review merge requests on GitLab.com or self-managed GitLab, track changes since your last review, work with issues, inspect project pipelines, and give agents or automations GitLab tools. [GitLab guide](docs/gitlab-mr-review.md)
 - **Gitea PR Review** - browse pull requests, issues, repository projects and Actions on a Gitea instance, and review changes with AI agents. See the [Gitea review guide](docs/gitea-pr-review.md).
+- **[Start development](docs/issue-development.md)** from a Jira, GitHub, GitLab or Gitea issue on desktop or a paired phone. Prepare a branch, ask an agent to analyze or implement the change, or queue multiple Jira or GitHub issues.
 - **Jira** - search issues and boards in Jira Cloud or Data Center, comment and change status, and start development on an issue in a new branch workspace with an AI agent — see the [Jira guide](docs/jira.md)
 - **Working in isolation** - run a workspace's AI agents in a sandbox that cannot read your home folder or reach the network except through strIDEterm — see the [isolation guide](docs/agent-isolation.md)
 - **Agent Task Runner** - supervise coding tasks with Worker and Judge agents from supported AI coding tools — see the [Agent Task Runner guide](docs/agent-task-runner.md)

@@ -1,6 +1,5 @@
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch } from "vue";
-import { parseAgentCommand } from "../../../../../electron/shared/agent-ssh.js";
-import { PROVIDER_CHOICES } from "../../../../../electron/shared/agent-provider-catalog.js";
+import { PROVIDER_CHOICES, isValidModelId } from "../../../../../electron/shared/agent-provider-catalog.js";
 import {
   JIRA_DEVELOPMENT_DEFAULT_MODE,
   OPERATION_KIND_JIRA_DEVELOPMENT,
@@ -10,6 +9,7 @@ import {
   type JiraDevelopmentAgent,
   type StartJiraDevelopmentInput,
 } from "../../../../../electron/shared/jira-development.js";
+import { MAX_BATCH_SIZE } from "../../../../../electron/shared/issue-development.js";
 import {
   REVIEW_PROVIDERS,
   assertNever,
@@ -19,10 +19,16 @@ import {
 import type { OperationFinished } from "../../../../../electron/shared/operation-events.js";
 import { openPathInFilesTab } from "../../../../app/open-in-files-tab.js";
 import { userFacingMessage } from "../../../../lib/error-message.js";
+import {
+  issueDevelopmentAgentOptions,
+  loadIssueDevelopmentChoices,
+  saveIssueDevelopmentChoices,
+  type IssueDevelopmentChoices,
+} from "../../../../lib/issue-development.js";
 import { useNotificationStore } from "../../../../stores/notifications.js";
-import { type TaskRepo, type TaskProject, type TaskConnection } from "./jira-pane-types.js";
+import { type TaskRepo, type TaskProject, type TaskConnection, type JiraIssue } from "./jira-pane-types.js";
 import type { JiraPaneContext } from "./jira-pane-context.js";
-import { jiraBranchName } from "../jira-branch-name.js";
+import { jiraBranchName, jiraIssueProjectKey } from "../jira-branch-name.js";
 
 const TARGET_KEY_PREFIX = "strideterm.jira.branchTarget.";
 const AGENT_KEY = "strideterm.jira.developmentAgent";
@@ -198,6 +204,10 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   const branchRepoSearch = ref("");
   const branchBasesLoading = ref(false);
   const branchAgent = ref<JiraDevelopmentAgent | "">("");
+  const branchJudge = ref<JiraDevelopmentAgent | "">("");
+  const branchBatchIssues = ref<JiraIssue[]>([]);
+  const branchBatchTask = ref("");
+  const branchBatchSubmitting = ref(false);
   const branchModel = ref("");
   const branchEffort = ref("");
   const branchAgentChoice = computed(() => PROVIDER_CHOICES.find((choice) => choice.id === branchAgent.value));
@@ -222,7 +232,7 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
         ? remembered.effort
         : "";
     },
-    { immediate: true },
+    { immediate: true, flush: "sync" },
   );
   const branchMode = ref<JiraDevelopmentMode>(JIRA_DEVELOPMENT_DEFAULT_MODE);
   // One text per mode, so switching tabs keeps what the user wrote in the other.
@@ -312,17 +322,17 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   });
   const branchBaseOptions = computed(() => branchBases.value.map((branch) => ({ value: branch, label: branch })));
   /** One entry per agent CLI that has a plain tab template, labelled with the template's own title. */
-  const branchAgentOptions = computed<Array<{ value: JiraDevelopmentAgent | ""; label: string }>>(() => {
-    const templates =
-      (store.payload as { appState?: { tabTemplates?: Array<{ title?: string; command?: string; launch?: unknown }> } })
-        ?.appState?.tabTemplates || [];
-    const options: Array<{ value: JiraDevelopmentAgent | ""; label: string }> = [];
-    for (const provider of AGENT_PROVIDERS) {
-      const template = templates.find((item) => !item.launch && parseAgentCommand(item.command)?.provider === provider);
-      if (template) options.push({ value: provider, label: template.title || provider });
-    }
-    return [...options, { value: "", label: "No agent — only the branch and the issue files" }];
-  });
+  const agentTemplates = computed(() => store.payload?.appState?.tabTemplates);
+  const agents = computed(() => issueDevelopmentAgentOptions(agentTemplates.value));
+  const branchAgentOptions = computed(() => [
+    ...agents.value,
+    { value: "" as const, label: "No agent — only the branch and the issue files" },
+  ]);
+  const branchJudgeOptions = computed(() => [{ value: "" as const, label: "No judge" }, ...agents.value]);
+  const issueProjectKey = computed(() => jiraIssueProjectKey(selected.value));
+  const issuePreferencesKey = computed(() =>
+    JSON.stringify(["jira", selected.value?.ref?.connectionId || "", issueProjectKey.value]),
+  );
   const branchTaskFacts = computed(() => {
     const issue = selected.value;
     const repo = currentRepo();
@@ -354,11 +364,19 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
   function resetBranchTask() {
     applyDefaultTask(branchMode.value);
   }
-  function applyDefaultAgent() {
-    const values = branchAgentOptions.value.map((option) => option.value);
-    if (values.includes(branchAgent.value) && branchAgent.value) return;
-    const remembered = rememberedAgent();
-    branchAgent.value = remembered !== null && values.includes(remembered) ? remembered : values[0] || "";
+  function applyDevelopmentDefaults() {
+    const agent = rememberedAgent() ?? agents.value[0]?.value ?? "";
+    const savedModel = agent ? rememberedModel(agent) : null;
+    const preferences = loadIssueDevelopmentChoices(issuePreferencesKey.value, agentTemplates.value, {
+      agent,
+      model: savedModel?.model,
+      effort: savedModel?.effort as IssueDevelopmentChoices["effort"] | undefined,
+    });
+    branchAgent.value = preferences.agent;
+    branchModel.value = preferences.model;
+    branchEffort.value = preferences.effort;
+    branchMode.value = preferences.mode;
+    branchJudge.value = preferences.judge;
   }
   const canStartBranch = computed(() =>
     Boolean(
@@ -366,7 +384,8 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       activeConnection.value &&
       branchRepoId.value &&
       baseForCreate.value &&
-      branchToCreate.value,
+      branchToCreate.value &&
+      (!branchAgent.value || isValidModelId(branchModel.value.trim())),
     ),
   );
   const startBranchDisabledReason = computed(() => {
@@ -661,11 +680,12 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       end();
     }
   }
-  async function startBranch() {
+  let lastDevelopmentRequest: { signature: string; key: string } | undefined;
+  function buildJiraDevelopmentInput(): StartJiraDevelopmentInput | null {
     const issue = selected.value;
     const connection = activeConnection.value;
     const repo = currentRepo();
-    if (!canStartBranch.value || !issue?.ref || !connection || !repo || isBusy("branch-start")) return;
+    if (!canStartBranch.value || !issue?.ref || !connection || !repo) return null;
     const issueRef = {
       connectionId: issue.ref.connectionId,
       issueId: issue.ref.issueId,
@@ -678,7 +698,11 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     const model = agent ? branchModel.value.trim() : "";
     const effort = agent ? branchEffort.value : "";
     const mode = branchMode.value;
-    const task = branchTaskEdited(mode) ? branchTasks.value[mode].trim() : undefined;
+    const judge = agent && mode === "implement" ? branchJudge.value : "";
+    const task =
+      agent && branchBatchIssues.value.length < 2 && branchTaskEdited(mode)
+        ? branchTasks.value[mode].trim()
+        : undefined;
     const target = buildStartTarget(connection, repo, {
       baseBranch,
       newBranchName,
@@ -686,44 +710,118 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       repoId: branchRepoId.value,
       ...(initialCommit && { initialCommit: true as const }),
     });
+    const request = {
+      jiraIssueRef: issueRef,
+      target,
+      agent,
+      mode,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort: effort as NonNullable<StartJiraDevelopmentInput["effort"]> } : {}),
+      ...(judge ? { judge } : {}),
+      ...(task ? { task } : {}),
+    };
+    const signature = JSON.stringify(request);
+    if (lastDevelopmentRequest?.signature !== signature)
+      lastDevelopmentRequest = { signature, key: crypto.randomUUID() };
+    return { ...request, idempotencyKey: lastDevelopmentRequest.key };
+  }
+  const branchBatchInputs = computed<StartJiraDevelopmentInput[]>(() => {
+    if (branchBatchIssues.value.length < 2 || emptyRepository.value) return [];
+    const initial = buildJiraDevelopmentInput();
+    if (!initial?.agent) return [];
+    return branchBatchIssues.value.map((issue, index) => {
+      const { connectionId, issueId, issueKey } = issue.ref;
+      const newBranchName =
+        index === 0 ? initial.target.newBranchName : jiraBranchName(issueKey, issue.summary || issue.title);
+      const task = branchBatchTask.value.trim();
+      const defaultTask = task
+        ? jiraDevelopmentTask(
+            {
+              issueKey,
+              summary: issue.summary || issue.title || issueKey,
+              branch: newBranchName,
+              baseBranch: initial.target.baseBranch,
+              repository: branchRepoName.value,
+            },
+            initial.mode,
+          )
+        : "";
+      return {
+        ...initial,
+        jiraIssueRef: { connectionId, issueId, issueKey },
+        target: { ...initial.target, newBranchName },
+        ...(task && { task: `${defaultTask}\n## Additional instructions from the user\n\n${task}` }),
+        idempotencyKey: crypto.randomUUID(),
+      };
+    });
+  });
+  const branchBatchUnavailable = computed(() => {
+    if (emptyRepository.value) return "An empty repository needs its first commit before you can start a batch.";
+    if (!branchAgent.value) return "Choose an agent to start a batch.";
+    if (
+      new Set(branchBatchInputs.value.map(({ target }) => target.newBranchName)).size !== branchBatchInputs.value.length
+    )
+      return "Each issue needs a different branch name.";
+    return "";
+  });
+
+  function rememberDevelopmentDefaults(input: StartJiraDevelopmentInput) {
+    const connection = activeConnection.value;
+    if (!connection) return () => {};
+    const { jiraIssueRef, agent, model = "", effort = "" } = input;
+    const projectKey = issueProjectKey.value;
+    const preferencesKey = issuePreferencesKey.value;
+    const branchTarget = {
+      connectionKey: connection.key,
+      projectId: registryInfoOf(connection.provider).capabilities.hasProjectLevel ? branchProjectId.value : undefined,
+      repoId: branchRepoId.value,
+      baseBranch: input.target.baseBranch,
+    };
+    const preferences: IssueDevelopmentChoices = {
+      agent: agent || "",
+      mode: branchMode.value,
+      model,
+      effort,
+      judge: branchJudge.value,
+      task: "",
+    };
+    return () => {
+      rememberTarget(jiraIssueRef.connectionId, projectKey, branchTarget);
+      saveIssueDevelopmentChoices(preferencesKey, preferences);
+      rememberAgent(preferences.agent);
+      if (agent) rememberModel(agent, { model, effort });
+    };
+  }
+  async function startBranch() {
+    if (isBusy("branch-start") || branchBatchIssues.value.length > 1) return;
+    const input = buildJiraDevelopmentInput();
+    if (!input) return;
+    const { jiraIssueRef: issueRef, agent } = input;
+    const rememberDefaults = rememberDevelopmentDefaults(input);
     const endStart = beginBusy("branch-start");
     try {
       branchError.value = "";
       if (!dynamicApi.startJiraDevelopment) throw new Error("Starting development is not available here.");
-      const started = await dynamicApi.startJiraDevelopment({
-        jiraIssueRef: issueRef,
-        target,
-        agent,
-        mode,
-        ...(model ? { model } : {}),
-        ...(effort ? { effort: effort as NonNullable<StartJiraDevelopmentInput["effort"]> } : {}),
-        ...(task ? { task } : {}),
-        idempotencyKey: crypto.randomUUID(),
-      });
+      const started = await dynamicApi.startJiraDevelopment(input);
       // The dialog stays open with the run's progress until the workspace is ready: closing it at once left the
       // user looking at an unchanged inbox while the repository was cloned.
       branchStartOperationId.value = started.operationId;
       const outcome = started.outcome ?? (await operationOutcome(started.operationId));
       if (!outcome && scopeDisposed) return;
-      if (outcome && "error" in outcome) throw new Error(outcome.error.message);
+      if (outcome && "error" in outcome) {
+        lastDevelopmentRequest = undefined;
+        throw new Error(outcome.error.message);
+      }
       if (!outcome)
         useNotificationStore().pushEphemeralToast({
           title: `Development on ${issueRef.issueKey} is still being set up`,
           body: "The result will appear in the Notification Center.",
           durationMs: 10_000,
         });
-      rememberTarget(issueRef.connectionId, issue.projectKey || issueRef.issueKey.replace(/-\d+$/, ""), {
-        connectionKey: connection.key,
-        projectId: registryInfoOf(connection.provider).capabilities.hasProjectLevel ? branchProjectId.value : undefined,
-        repoId: branchRepoId.value,
-        baseBranch,
-      });
-      rememberAgent(branchAgent.value);
-      if (agent) rememberModel(agent, { model, effort });
+      rememberDefaults();
       branchDialogOpen.value = false;
       branchName.value = "";
       branchNameDefault = "";
-      branchMode.value = JIRA_DEVELOPMENT_DEFAULT_MODE;
       applyDefaultTask("analyze");
       applyDefaultTask("implement");
       if (!agent && outcome) openIssueFileWhenReady(issueRef.issueKey, outcome);
@@ -832,6 +930,11 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     branchName.value = "";
     branchNameDefault = "";
     branchError.value = "";
+    lastDevelopmentRequest = undefined;
+    branchBatchIssues.value = [];
+    branchBatchTask.value = "";
+    applyDefaultTask("analyze");
+    applyDefaultTask("implement");
   }
   watch(
     () => (selected.value?.ref ? `${selected.value.ref.connectionId}:${selected.value.ref.issueId}` : ""),
@@ -844,20 +947,54 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
       resetBranchIssueFields();
     },
   );
+  watch(issuePreferencesKey, resetBranchTarget);
   async function openBranchStart() {
+    branchBatchIssues.value = [];
+    branchBatchTask.value = "";
+    await configureBranchStart();
+  }
+  async function openBranchBatch(issues: JiraIssue[]) {
+    const first = issues[0]?.ref;
+    if (
+      !first ||
+      issues.length < 2 ||
+      issues.length > MAX_BATCH_SIZE ||
+      selected.value?.ref?.connectionId !== first.connectionId ||
+      selected.value?.ref?.issueId !== first.issueId ||
+      issues.some(
+        (issue) =>
+          issue.ref.connectionId !== first.connectionId || jiraIssueProjectKey(issue) !== issueProjectKey.value,
+      )
+    )
+      return;
+    branchBatchIssues.value = issues;
+    branchBatchTask.value = "";
+    await configureBranchStart();
+  }
+  async function configureBranchStart() {
+    lastDevelopmentRequest = undefined;
     branchDialogOpen.value = true;
     applyDefaultBranchName();
-    applyDefaultAgent();
+    applyDevelopmentDefaults();
     await nextTick();
-    document.querySelector<HTMLElement>(".jira-branch-start .jira-branch-name input")?.focus();
+    const focusBranchName = () => {
+      if (!window.matchMedia?.("(max-width: 768px), (max-height: 500px)").matches)
+        document.querySelector<HTMLElement>(".jira-branch-start .jira-branch-name input")?.focus();
+    };
+    focusBranchName();
     await prefillBranchTarget();
     await nextTick();
-    document.querySelector<HTMLElement>(".jira-branch-start .jira-branch-name input")?.focus();
+    focusBranchName();
   }
   function closeBranchStart() {
     // Once the run is accepted it no longer needs the dialog; it reports to the Notification Center when done.
-    if (isBusy("branch-start") && !branchStartOperationId.value) return;
+    if (branchBatchSubmitting.value || (isBusy("branch-start") && !branchStartOperationId.value)) return;
     branchDialogOpen.value = false;
+  }
+  function finishBranchBatch() {
+    const input = branchBatchInputs.value[0];
+    if (input) rememberDevelopmentDefaults(input)();
+    closeBranchStart();
   }
   return {
     branchConnectionKey,
@@ -888,12 +1025,22 @@ export function useJiraBranchStart(ctx: JiraPaneContext) {
     onBranchConnectionChange,
     loadBranchRepos,
     selectBranchRepo,
+    buildJiraDevelopmentInput,
     startBranch,
     addBranchConnection,
     openBranchStart,
+    openBranchBatch,
     closeBranchStart,
     branchAgent,
     branchAgentOptions,
+    branchJudge,
+    branchJudgeOptions,
+    branchBatchIssues,
+    branchBatchInputs,
+    branchBatchTask,
+    branchBatchSubmitting,
+    branchBatchUnavailable,
+    finishBranchBatch,
     branchModel,
     branchModelChoices,
     branchEffort,

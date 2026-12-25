@@ -708,6 +708,7 @@ export function createTaskHandlers<Payload>(ctx: TaskHandlerCtx<Payload>) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         await (this as any).saveWorkspace(workspace, undefined, {
           runtimeOwned: true,
+          ...(config.activate === false && { deferActivation: true }),
           automationTaskGuard: internal?.automationParent,
         });
         if (config.repoBinding && jiraIssueRefs?.length && resolvedJiraIssues.length === jiraIssueRefs.length) {

@@ -201,6 +201,7 @@
 
     <main v-show="!settingsLayer" class="workspace" :class="{ 'workspace--usage-status-bar': showUsageStatusBar }">
       <UsageLimitBanner />
+      <IssueBatchBanner />
       <section class="workspace-main" :class="{ 'workspace-main--grid': store.isGridVisible }">
         <WorkspaceHero />
 
@@ -500,6 +501,7 @@ import { macCommanderCommands, type MenuAction } from "../electron/shared/menu-a
 import { isPeerWindow, windowBackend } from "./window-backend.js";
 import { usePeerWindowAttention } from "./composables/usePeerWindowAttention.js";
 import ContextMenu from "./components/layout/ContextMenu.vue";
+import IssueBatchBanner from "./components/layout/IssueBatchBanner.vue";
 import UsageLimitBanner from "./components/layout/UsageLimitBanner.vue";
 import LayoutPicker from "./components/layout/LayoutPicker.vue";
 import TabPickerDropdown from "./components/layout/TabPickerDropdown.vue";

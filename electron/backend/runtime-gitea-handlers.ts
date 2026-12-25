@@ -1,3 +1,5 @@
+import type { IssueDevelopmentSnapshot, ProviderIssueSource, ProviderIssueTarget } from "./issue-development-files.js";
+import { giteaRepositoryRef } from "./gitea-pr-summary.js";
 import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import { GiteaHttpError } from "./gitea-api.js";
@@ -93,6 +95,7 @@ export function createGiteaHandlers(ctx: Context) {
     await store.mutate((draft) => {
       if (!draft.profiles.some((profile) => profile.id === profileId))
         throw new ClientRequestError("The Gitea workspace profile was removed.", 403);
+      accepted?.development?.assertCurrent();
       if (!accepted && profileOf(windowId) !== profileId) throw new ClientRequestError("The viewer changed profiles.");
       const current = draft.workspaces.find((item) => item.id === workspace.id);
       if (
@@ -107,6 +110,7 @@ export function createGiteaHandlers(ctx: Context) {
       if (current) {
         current.review = workspace.review;
       } else {
+        accepted?.development?.prepareWorkspace(workspace);
         insertWorkspace(draft.workspaces, workspace, ctx.getViewerActiveWorkspaceId(windowId) || "");
         markWorkspaceWorked(draft, workspace.id);
       }
@@ -648,6 +652,96 @@ export function createGiteaHandlers(ctx: Context) {
   }
 
   return {
+    async giteaDevelopmentSource(
+      ref: ProviderIssueSource<"gitea">,
+      target: ProviderIssueTarget<"gitea">,
+      windowId: string | undefined,
+      profileId: string,
+    ): Promise<IssueDevelopmentSnapshot> {
+      const session = gitea.session(ref.connectionId, profileId);
+      const assertCurrent = () => {
+        if (profileOf(windowId) !== profileId) throw new Error("The viewer changed profiles.");
+        session.assertCurrent();
+      };
+      assertCurrent();
+      const repo = session.repository(ref.repository);
+      const repository = giteaRepositoryRef(session.connection.hostUrl, await repo.get());
+      const remote = target.remoteUrl?.replace(/\/$/u, "");
+      if (
+        repository.fullName.toLowerCase() !== ref.repository.toLowerCase() ||
+        repository.fullName.toLowerCase() !== target.repository.toLowerCase() ||
+        (remote && remote !== repository.remoteUrl && `${remote}.git` !== repository.remoteUrl)
+      ) {
+        throw new Error("The destination does not match the selected Gitea repository.");
+      }
+      const url = `${session.connection.hostUrl}/${repository.fullName}/issues/${ref.number}`;
+      const [issue, comments] = await Promise.all([repo.issue(ref.number), repo.comments(ref.number)]);
+      assertCurrent();
+      if (
+        !Number.isSafeInteger(issue.id) ||
+        issue.id <= 0 ||
+        issue.pull_request ||
+        issue.number !== ref.number ||
+        issue.html_url?.toLowerCase() !== url.toLowerCase() ||
+        (issue.repository && issue.repository.full_name.toLowerCase() !== repository.fullName.toLowerCase())
+      ) {
+        throw new Error("Gitea did not return the selected issue.");
+      }
+      const validComments = comments.items.filter((comment) => {
+        if (!comment.issue_url) return true;
+        const path = URL.parse(comment.issue_url)?.pathname.toLowerCase();
+        return path?.endsWith(`/${repository.fullName.toLowerCase()}/issues/${ref.number}`) === true;
+      });
+      const attachments = [
+        ...(issue.assets || []).map((asset) => ({ asset, commentId: undefined })),
+        ...validComments.flatMap((comment) =>
+          (comment.assets || []).map((asset) => ({ asset, commentId: comment.id })),
+        ),
+      ];
+      return {
+        issueKey: `${repository.fullName}#${ref.number}`,
+        number: ref.number,
+        repository: repository.fullName,
+        title: issue.title,
+        url,
+        body: issue.body,
+        status: issue.state,
+        comments: validComments.map((comment) => ({
+          author: comment.user?.login || "",
+          createdAt: comment.created_at,
+          body: comment.body,
+        })),
+        commentsPartial:
+          comments.partial || validComments.length !== comments.items.length || issue.comments > validComments.length,
+        attachments: attachments.map(({ asset, commentId }) => ({
+          name: asset.name,
+          size: asset.size,
+          read: async () => {
+            assertCurrent();
+            const file = commentId ? await repo.commentAttachment(commentId, asset.id) : asset;
+            if (file.id !== asset.id || file.uuid !== asset.uuid) {
+              throw new Error("The Gitea attachment changed while loading the issue.");
+            }
+            const result = await repo.attachment(ref.number, file);
+            assertCurrent();
+            return { bytes: Buffer.from(result.data, "base64"), contentType: result.contentType };
+          },
+        })),
+        assertCurrent,
+        linkWorkspace: (workspace) => {
+          if (workspace.review?.repository?.id !== repository.id) {
+            throw new Error("The Gitea repository changed while preparing the checkout.");
+          }
+          workspace.giteaIssue = {
+            connectionId: ref.connectionId,
+            repository: repository.fullName,
+            number: ref.number,
+            title: issue.title.slice(0, 255),
+            url,
+          };
+        },
+      };
+    },
     async giteaQuickFixCreateWorkspace(
       input: {
         connectionId: string;
@@ -663,7 +757,13 @@ export function createGiteaHandlers(ctx: Context) {
     ) {
       const profileId = accepted?.profileId ?? profileOf(windowId);
       const session = gitea.session(input.connectionId, profileId);
-      const result = await gitea.openQuickFix({ ...input, state: ctx.getState(), callerProfileId: profileId });
+      accepted?.development?.assertCurrent();
+      const result = await gitea.openQuickFix({
+        ...input,
+        state: ctx.getState(),
+        callerProfileId: profileId,
+        assertCurrent: accepted?.development?.assertCurrent,
+      });
       session.assertCurrent();
       const workspace = normalizeWorkspace(result.workspace);
       if (input.holdAgentTabs) workspace.panels = holdAgentTabs(workspace.panels);

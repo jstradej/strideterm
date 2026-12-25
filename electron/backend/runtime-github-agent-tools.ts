@@ -1,3 +1,4 @@
+import { scopedDevelopmentConnection } from "./runtime-utils.js";
 import { deriveApiBaseUrl, normalizeConnectionInput as normalizeGH } from "./github-utils.js";
 import { randomUUID } from "node:crypto";
 import { ClientRequestError } from "./shared/client-request-error.js";
@@ -154,6 +155,23 @@ export function createGitHubAgentToolHandlers(ctx: GitHubAgentToolCtx) {
       );
     }
     return { ...filters, connectionIds: ids };
+  }
+
+  async function githubQuickFixRead<T>(
+    connectionId: string,
+    windowId: string,
+    action: (_connection: ReturnType<ReturnType<typeof scopedDevelopmentConnection>>) => Promise<T>,
+  ): Promise<T> {
+    const profileId = getViewerProfileId(windowId);
+    if (!profileId) throw new Error("The calling profile is no longer available.");
+    const read = scopedDevelopmentConnection(getState, "github", connectionId, profileId);
+    const current = () => {
+      if (getViewerProfileId(windowId) !== profileId) throw new Error("The calling profile changed.");
+      return read();
+    };
+    const result = await github.withDevelopmentConnection(connectionId, current, () => action(current()));
+    current();
+    return result;
   }
 
   const api = {
@@ -416,12 +434,18 @@ export function createGitHubAgentToolHandlers(ctx: GitHubAgentToolCtx) {
     },
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async githubQuickFixListRepos(payload: any) {
-      return { repositories: await github.listQuickFixRepositories(payload.connectionId, { fresh: true }) };
+    async githubQuickFixListRepos(payload: any, windowId?: string) {
+      const read = () => github.listQuickFixRepositories(payload.connectionId, { fresh: true });
+      return { repositories: await (windowId ? githubQuickFixRead(payload.connectionId, windowId, read) : read()) };
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async githubQuickFixListBranches(payload: any) {
-      return { branches: await github.listQuickFixBranches(payload.connectionId, payload.owner, payload.repo) };
+    async githubQuickFixListBranches(payload: any, windowId?: string) {
+      const read = () => github.listQuickFixBranches(payload.connectionId, payload.owner, payload.repo);
+      const scoped = (connection: ReturnType<ReturnType<typeof scopedDevelopmentConnection>>) => {
+        assertGitHubRepositoryScope(connection, `${payload.owner}/${payload.repo}`);
+        return read();
+      };
+      return { branches: await (windowId ? githubQuickFixRead(payload.connectionId, windowId, scoped) : read()) };
     },
   };
   return { api, gitHubDevelopmentCheckoutFlights, checkConnection, scopeAuditFilters };

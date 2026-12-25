@@ -1,6 +1,10 @@
 const BRANCH_PREFIX = "feature/";
 const MAX_NAME_LENGTH = 50;
 
+export function jiraIssueProjectKey(issue: { projectKey?: string; ref?: { issueKey: string } } | null | undefined) {
+  return issue?.projectKey || issue?.ref?.issueKey.replace(/-\d+$/, "") || "";
+}
+
 /**
  * A git-ref safe branch name for an issue: `feature/<KEY>-<summary words>`. The key keeps its case so Jira links the
  * branch to the issue; the summary part is lowercase ASCII. The part after `feature/` is cut at a word boundary to at

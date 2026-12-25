@@ -74,6 +74,14 @@ import {
   type StartAgentHandoffResult,
 } from "../electron/shared/agent-handoff.js";
 import {
+  developmentBatchSchema,
+  type DevelopmentBatchInput,
+  type DevelopmentBatchReceipt,
+  startIssueDevelopmentSchema,
+  type StartIssueDevelopmentInput,
+  type StartIssueDevelopmentResult,
+} from "../electron/shared/issue-development.js";
+import {
   startJiraDevelopmentSchema,
   type StartJiraDevelopmentInput,
   type StartJiraDevelopmentResult,
@@ -510,6 +518,16 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
       fetchJson(START_AGENT_HANDOFF_ROUTE, startAgentHandoffSchema.parse(input)) as Promise<StartAgentHandoffResult>,
     getAgentHandoffOptions: (input: AgentHandoffOptionsInput) =>
       fetchJson(AGENT_HANDOFF_OPTIONS_ROUTE, agentHandoffOptionsSchema.parse(input)) as Promise<AgentHandoffOptions>,
+    developmentBatch: (payload: DevelopmentBatchInput) =>
+      fetchJson(
+        "/api/issue/development/batch",
+        developmentBatchSchema.parse(payload),
+      ) as Promise<DevelopmentBatchReceipt>,
+    startIssueDevelopment: (payload: StartIssueDevelopmentInput) =>
+      fetchJson(
+        "/api/issue/development/start",
+        startIssueDevelopmentSchema.parse(payload),
+      ) as Promise<StartIssueDevelopmentResult>,
     startJiraDevelopment: (payload: StartJiraDevelopmentInput) =>
       fetchJson(
         "/api/jira/development/start",

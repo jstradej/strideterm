@@ -1338,7 +1338,8 @@ export function createGitHubInternalMcpApi(options: GitHubMcpApiOptions): GitHub
 
     operationGet(scope, operationId) {
       const record = options.operations.get(operationId, scope.profileId);
-      if (!record || !GITHUB_OPERATION_KINDS.has(record.kind)) return null;
+      if (!record || record.originWorkspaceId !== scope.workspaceId || !GITHUB_OPERATION_KINDS.has(record.kind))
+        return null;
       return operationView(record);
     },
   };

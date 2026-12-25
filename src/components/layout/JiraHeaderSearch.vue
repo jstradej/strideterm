@@ -112,7 +112,7 @@
               :disabled="savingIssueState || gitlabIssuePane?.busy"
               @click="dismissSearch"
             >
-              <X :size="16" />
+              <X :size="16" aria-hidden="true" />
             </button>
           </div>
         </template>
@@ -201,6 +201,7 @@
 </template>
 
 <script setup lang="ts">
+import { Search, X } from "@lucide/vue";
 import SearchSources from "../common/SearchSources.vue";
 import { onBeforeUnmount, onMounted, watch, provide } from "vue";
 import GitLabIssuesPane from "../workspace/GitLabIssuesPane.vue";
@@ -717,6 +718,11 @@ onBeforeUnmount(() => {
 .jira-header-search--mobile {
   flex: 0 0 auto;
   min-width: 0;
+}
+.jira-header-search.jira-header-search--standalone {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: stretch;
 }
 .jira-header-search__chip {
   display: inline-flex;

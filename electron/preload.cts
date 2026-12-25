@@ -282,6 +282,8 @@ contextBridge.exposeInMainWorld("strideterm", {
   startAzurePipelineAgent: (payload) => ipcRenderer.invoke("azure:pipelines:agent-start", payload),
   startAgentHandoff: (input) => ipcRenderer.invoke("agent-handoff:start", input),
   getAgentHandoffOptions: (input) => ipcRenderer.invoke("agent-handoff:options", input),
+  developmentBatch: (payload) => ipcRenderer.invoke("issue:development:batch", payload),
+  startIssueDevelopment: (payload) => ipcRenderer.invoke("issue:development:start", payload),
   startJiraDevelopment: (payload) => invokeJira("jira:development:start", payload),
   verifyGitHubConnection: (connection) => ipcRenderer.invoke("github:verify-connection", connection),
   saveGitHubConnection: (connection) => ipcRenderer.invoke("github:save-connection", connection),

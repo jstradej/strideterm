@@ -3,7 +3,6 @@ import {
   jiraMcpWorkspaceSupported,
   githubMcpWorkspaceSupported,
   internalMcpWorkspaceSupported,
-  type RuntimeDependencies,
 } from "./runtime-context.js";
 import path from "node:path";
 import { strideDataDir, createSessionId } from "./default-state.js";
@@ -16,6 +15,8 @@ import {
   type GitHubDevelopmentFinish,
 } from "./internal-mcp/github-mcp-api.js";
 import { callerIsolationOf, assertWithinCaller, isolateForCaller } from "./internal-mcp/caller-isolation.js";
+import { createRuntimeDevelopmentMcp } from "./internal-mcp/runtime-development-mcp.js";
+import type { InternalMcpGrantContext } from "./internal-mcp/internal-mcp-broker.js";
 import { createInternalMcpBroker } from "./internal-mcp/internal-mcp-broker.js";
 import { createGitLabInternalMcpApi } from "./internal-mcp/gitlab-mcp-api.js";
 import { agentViewerId } from "./viewer-id.js";
@@ -63,6 +64,7 @@ export interface RuntimeInternalMcpCtx {
   selectInstalledAgentTemplate: ReturnType<typeof createRuntimeReviewStart>["selectInstalledAgentTemplate"];
   shared: RuntimeSharedState;
   sessions: Untyped;
+  sessionSignals?: ReadonlyMap<string, { activity: string; turnActive: boolean }>;
   syncSessionSignalsWithState: () => void;
   taskService: ReturnType<ReturnType<typeof createRuntimeTaskAgents>["createRuntimeTaskService"]>;
   gitlab: ReturnType<typeof createRuntimeProviderManagers>["gitlab"];
@@ -266,6 +268,42 @@ export function createRuntimeInternalMcp(ctx: RuntimeInternalMcpCtx) {
         shared.pendingAgentInitialPrompt.delete(sessionId);
     }
     return { path: cwd, agentRunId: sessionId };
+  }
+
+  function isGrantLive(grant: Readonly<InternalMcpGrantContext>): boolean {
+    const state = getState();
+    const workspace = state.workspaces.find((item) => item.id === grant.workspaceId);
+    const panel = workspace?.panels.find((item) => item.id === grant.panelId);
+    const session = sessions.sessions.get(grant.sessionId);
+    return Boolean(
+      workspace &&
+      String(workspace.profileId || "default") === grant.profileId &&
+      state.profiles.some((profile) => profile.id === grant.profileId) &&
+      ((grant.giteaEnabled === true && workspace.giteaMcpEnabled === true && githubMcpWorkspaceSupported(workspace)) ||
+        (grant.tasksEnabled === true &&
+          workspace.internalMcpEnabled === true &&
+          internalMcpWorkspaceSupported(workspace)) ||
+        (grant.jiraEnabled === true && workspace.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
+        (grant.githubEnabled === true &&
+          workspace.githubMcpEnabled === true &&
+          githubMcpWorkspaceSupported(workspace)) ||
+        (grant.gitlabEnabled === true &&
+          workspace.gitlabMcpEnabled === true &&
+          jiraMcpWorkspaceSupported(workspace))) &&
+      grant.tasksEnabled === (workspace.internalMcpEnabled === true) &&
+      grant.jiraEnabled === (workspace.jiraMcpEnabled === true) &&
+      (grant.githubEnabled === true) === (workspace.githubMcpEnabled === true) &&
+      (grant.gitlabEnabled === true) === (workspace.gitlabMcpEnabled === true) &&
+      (grant.giteaEnabled === true) === (workspace.giteaMcpEnabled === true) &&
+      panel &&
+      !panel.launch &&
+      panel.command === grant.command &&
+      getInternalMcpEligibility(panel.command).supported &&
+      session?.status === "running" &&
+      session.workspaceId === grant.workspaceId &&
+      session.panelId === grant.panelId &&
+      session.kind !== "ssh",
+    );
   }
 
   async function startBroker(): Promise<void> {
@@ -496,43 +534,8 @@ export function createRuntimeInternalMcp(ctx: RuntimeInternalMcpCtx) {
         },
       }),
       onError: (message, details) => log.warn(message, details),
-      isGrantLive: (grant) => {
-        const state = getState();
-        const workspace = state.workspaces.find((item) => item.id === grant.workspaceId);
-        const panel = workspace?.panels.find((item) => item.id === grant.panelId);
-        const session = sessions.sessions.get(grant.sessionId);
-        return Boolean(
-          workspace &&
-          String(workspace.profileId || "default") === grant.profileId &&
-          state.profiles.some((profile) => profile.id === grant.profileId) &&
-          ((grant.giteaEnabled === true &&
-            workspace.giteaMcpEnabled === true &&
-            githubMcpWorkspaceSupported(workspace)) ||
-            (grant.tasksEnabled === true &&
-              workspace.internalMcpEnabled === true &&
-              internalMcpWorkspaceSupported(workspace)) ||
-            (grant.jiraEnabled === true && workspace.jiraMcpEnabled === true && jiraMcpWorkspaceSupported(workspace)) ||
-            (grant.githubEnabled === true &&
-              workspace.githubMcpEnabled === true &&
-              githubMcpWorkspaceSupported(workspace)) ||
-            (grant.gitlabEnabled === true &&
-              workspace.gitlabMcpEnabled === true &&
-              jiraMcpWorkspaceSupported(workspace))) &&
-          grant.tasksEnabled === (workspace.internalMcpEnabled === true) &&
-          grant.jiraEnabled === (workspace.jiraMcpEnabled === true) &&
-          (grant.githubEnabled === true) === (workspace.githubMcpEnabled === true) &&
-          (grant.gitlabEnabled === true) === (workspace.gitlabMcpEnabled === true) &&
-          (grant.giteaEnabled === true) === (workspace.giteaMcpEnabled === true) &&
-          panel &&
-          !panel.launch &&
-          panel.command === grant.command &&
-          getInternalMcpEligibility(panel.command).supported &&
-          session?.status === "running" &&
-          session.workspaceId === grant.workspaceId &&
-          session.panelId === grant.panelId &&
-          session.kind !== "ssh",
-        );
-      },
+      isGrantLive,
+      development: createRuntimeDevelopmentMcp(ctx, isGrantLive),
     });
     await shared.internalMcpBroker.start();
   }

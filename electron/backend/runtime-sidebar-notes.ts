@@ -104,12 +104,19 @@ export function createRuntimeSidebarNotes(ctx: RuntimeSidebarNotesCtx) {
     if (!savedNote) throw new Error("The note could not be saved.");
     return { note: savedNote, changed };
   }
-  async function persistSidebarNote(input: SaveSidebarNote | UndoSidebarNote, windowId?: string): Promise<SidebarNote> {
+  async function persistSidebarNote(
+    input: SaveSidebarNote | UndoSidebarNote,
+    windowId?: string,
+    assertCurrent?: () => void,
+  ): Promise<SidebarNote> {
     const owner = input.workspaceId === null ? "profile" : "workspace";
     const { note, changed } = await persistNoteRecord(
       { owner, ownerId: input.workspaceId ?? input.profileId, id: input.id },
       { text: "text" in input ? input.text : undefined, expectedRevision: input.expectedRevision },
-      (draft) => assertSidebarNotesScope(draft, input, windowId),
+      (draft) => {
+        assertSidebarNotesScope(draft, input, windowId);
+        assertCurrent?.();
+      },
     );
     if (changed) {
       shared.sidebarNotesRevisions.set(
@@ -163,8 +170,8 @@ export function createRuntimeSidebarNotes(ctx: RuntimeSidebarNotesCtx) {
       undoInstallationNote(input: UndoInstallationNote): Promise<InstallationNote> {
         return persistInstallationNote(input);
       },
-      saveSidebarNote(input: SaveSidebarNote, windowId?: string): Promise<SidebarNote> {
-        return persistSidebarNote(input, windowId);
+      saveSidebarNote(input: SaveSidebarNote, windowId?: string, assertCurrent?: () => void): Promise<SidebarNote> {
+        return persistSidebarNote(input, windowId, assertCurrent);
       },
       undoSidebarNote(input: UndoSidebarNote, windowId?: string): Promise<SidebarNote> {
         return persistSidebarNote(input, windowId);

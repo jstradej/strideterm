@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { EventEmitter } from "node:events";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { mkdir, rm } from "node:fs/promises";
@@ -128,6 +129,10 @@ export type { ReviewGitRequester, ReviewGitConfirmation };
  *   - `this.getDefaultReviewRoot` — provider-specific default review root path function
  */
 export class BaseProviderManager extends EventEmitter {
+  private readonly developmentConnection = new AsyncLocalStorage<{
+    connectionId: string;
+    current: () => SnapshotConnection;
+  }>();
   credentialStore: CredentialStore;
   reviewStore: ReviewStore;
   reviewBridgeStore: ReviewBridgeStore | null;
@@ -553,7 +558,14 @@ export class BaseProviderManager extends EventEmitter {
     return all.find((item) => item.prKey === prKey) || null;
   }
 
+  /** A verified quick-fix read or checkout may target a profile without a desktop window polling it. */
+  withDevelopmentConnection<T>(connectionId: string, current: () => SnapshotConnection, action: () => T): T {
+    return this.developmentConnection.run({ connectionId, current }, action);
+  }
+
   findConnection(connectionId: string): SnapshotConnection | null {
+    const development = this.developmentConnection.getStore();
+    if (development?.connectionId === connectionId) return development.current();
     return this.snapshot.connections.find((connection) => connection.id === connectionId) || null;
   }
 

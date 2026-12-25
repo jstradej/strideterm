@@ -290,10 +290,7 @@
           <p v-if="issueDetail.labels?.length" class="github-projects__meta">
             Labels · {{ issueDetail.labels.join(", ") }}
           </p>
-          <div
-            v-if="store.getApi()?.githubQuickFixCreate && !store.getApi()?.isRemote"
-            class="github-projects__actions"
-          >
+          <div v-if="canStartIssueDevelopment" class="github-projects__actions">
             <button
               type="button"
               class="button button--ghost button--small"
@@ -402,6 +399,7 @@ import type { GitHubProjectsNavigation } from "../../stores/github-projects-navi
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { userFacingMessage } from "../../lib/error-message.js";
+import { canStartProviderIssueDevelopment } from "../../lib/issue-development.js";
 import { rlog } from "../../lib/renderer-log.js";
 
 type Card = GitHubProjectBoard["items"][number];
@@ -423,6 +421,9 @@ interface Account {
 const props = defineProps<{ connections: Account[]; initialView?: GitHubProjectsNavigation | null }>();
 const emit = defineEmits<{ "view-consumed": [view: GitHubProjectsNavigation] }>();
 const store = useAppStore();
+const canStartIssueDevelopment = computed(() =>
+  canStartProviderIssueDevelopment("github", store.getApi(), store.payload),
+);
 const notifications = useNotificationStore();
 const accountOptions = computed(() =>
   props.connections

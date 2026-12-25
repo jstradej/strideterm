@@ -811,6 +811,7 @@ export class GiteaManager extends BaseProviderManager {
     callerProfileId: string;
     initialCommit?: boolean;
     issueNumber?: number;
+    assertCurrent?: () => void;
   }) {
     const target = this.session(options.connectionId, options.callerProfileId);
     const repo = target.repository(options.repository);
@@ -829,6 +830,7 @@ export class GiteaManager extends BaseProviderManager {
     return this.openQuickFixWorkspaceCore(options, {
       prepareQuickFixCheckout: async ({ connection, token, reviewRoot, baseBranch, newBranchName }) => {
         target.assertCurrent();
+        options.assertCurrent?.();
         await this.runGit(process.cwd(), ["check-ref-format", `refs/heads/${baseBranch}`]);
         await this.runGit(process.cwd(), ["check-ref-format", "--branch", newBranchName]);
         const login = target.connection.currentUserLogin;

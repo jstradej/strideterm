@@ -351,6 +351,7 @@ export function registerGitHubIpc(ctx: GitHubIpcCtx): () => void {
     withOperationPromise({ opId: "github:quickfix:list-repos" }, () =>
       runtime.githubQuickFixListRepos(
         validateIpc(githubQuickFixListReposSchema, payload, "github:quickfix:list-repos"),
+        getWindowIdByWebContentsId?.(_event.sender.id),
       ),
     ),
   );
@@ -358,6 +359,7 @@ export function registerGitHubIpc(ctx: GitHubIpcCtx): () => void {
     withOperationPromise({ opId: "github:quickfix:list-branches" }, () =>
       runtime.githubQuickFixListBranches(
         validateIpc(githubQuickFixListBranchesSchema, payload, "github:quickfix:list-branches"),
+        getWindowIdByWebContentsId?.(_event.sender.id),
       ),
     ),
   );

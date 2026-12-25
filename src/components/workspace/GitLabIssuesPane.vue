@@ -552,6 +552,7 @@ import MarkdownContent from "./azure/MarkdownContent.vue";
 import GitLabIssueAttachmentUpload from "./GitLabIssueAttachmentUpload.vue";
 import { useAppStore } from "../../stores/app.js";
 import { userFacingMessage } from "../../lib/error-message.js";
+import { canStartProviderIssueDevelopment } from "../../lib/issue-development.js";
 import { rlog } from "../../lib/renderer-log.js";
 import { isPeerWindow } from "../../window-backend.js";
 import "./pipeline-catalogue.css";
@@ -825,8 +826,9 @@ const canManageWorkspaceLinks = computed(
 );
 const canStartDevelopment = computed(
   () =>
-    localCommandApi.value &&
-    Boolean(api().gitlabQuickFixListRepos && api().gitlabQuickFixCreate && store.openGitLabIssueDevelopment),
+    Boolean(store.openGitLabIssueDevelopment) &&
+    (localCommandApi.value || api().isRemote) &&
+    canStartProviderIssueDevelopment("gitlab", store.getApi(), store.payload),
 );
 const error = ref("");
 const notice = ref("");

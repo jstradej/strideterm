@@ -86,7 +86,7 @@ export interface RuntimeModulesLate {
   readonly jiraPollingModule: ReturnType<typeof createRuntimeJiraPolling>;
   readonly operations: ReturnType<typeof createOperationRegistry>;
   readonly automationJournal: AutomationJournal;
-  readonly returnObj: {
+  readonly returnObj: Pick<ReturnType<typeof createTaskHandlers>, "createTaskWorkspace" | "startTask"> & {
     saveWorkspace: Parameters<typeof createRuntimeNativeWorkspaces>[0]["saveWorkspace"];
     deleteWorkspace: Parameters<typeof createRuntimeNativeWorkspaces>[0]["deleteWorkspace"] &
       Parameters<typeof createRuntimePrCleanup>[0]["deleteWorkspace"];
@@ -729,6 +729,10 @@ export function createRuntimeModules(ctx: RuntimeModulesCtx) {
     getProviderSettings,
     mirrorRemoteViewerWorkspace,
     late: {
+      get taskHandlers() {
+        // createTaskWorkspace calls this.saveWorkspace, so it needs the assembled runtime as its receiver.
+        return late.returnObj;
+      },
       get operations() {
         return late.operations;
       },

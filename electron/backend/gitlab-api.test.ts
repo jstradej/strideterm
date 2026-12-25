@@ -1,3 +1,5 @@
+import { gitLabIssueUploads } from "./gitlab-issue-attachments.js";
+import { gitLabIssueAttachmentMaxBytes } from "../shared/gitlab-issues.js";
 import { describe, expect, it } from "vitest";
 import { createProviderFetchStub, loadGitLabFixture } from "../../test/helpers/provider-fetch-stub.js";
 import {
@@ -162,6 +164,56 @@ describe("gitlab-api transport", () => {
       headers: { "private-token": TOKEN },
     });
     expect(stub.calls[0]!.headers["content-type"]).toBeUndefined();
+  });
+
+  it("downloads a referenced Markdown upload through the issue's own API project", async () => {
+    const { stub, api } = setup();
+    const secret = "a".repeat(32);
+    const references = [
+      `![screen](/uploads/${secret}/screen%20%231.png)`,
+      `https://gitlab.example.com/-/project/55/uploads/${secret}/screen%20%231.png`,
+      `https://gitlab.example.com/-/project/99/uploads/${secret}/secret.png`,
+      `https://external.example/-/project/55/uploads/${secret}/secret.png`,
+      `[escape](/uploads/${secret}/%2E%2E%2Fsecret)`,
+    ].join("\n");
+    const uploads = gitLabIssueUploads(references, "https://gitlab.example.com", 55, "acme/project");
+    expect(uploads).toEqual([{ secret, fileName: "screen #1.png" }]);
+    stub.on({
+      match: /projects\/55\/uploads\//,
+      respond: { body: "data", headers: { "content-type": "text/plain; charset=utf-8" } },
+    });
+    const asset = await api.downloadProjectMarkdownFile(conn, TOKEN, 55, uploads[0]);
+    expect(asset).toEqual({ bytes: Buffer.from("data"), contentType: "text/plain" });
+    expect(stub.calls).toMatchObject([
+      {
+        url: `${API}/projects/55/uploads/${secret}/screen%20%231.png`,
+        redirect: "manual",
+        headers: { "private-token": TOKEN },
+      },
+    ]);
+  });
+
+  it("refuses attachment redirects, unsafe filenames and oversized streams", async () => {
+    const { stub, api } = setup();
+    const secret = "a".repeat(32);
+    stub.on({
+      match: /\/redirect$/,
+      respond: { status: 302, headers: { location: "https://external.example/attachment" } },
+    });
+    stub.on({
+      match: /\/large$/,
+      respond: { body: new Uint8Array(gitLabIssueAttachmentMaxBytes + 1) },
+    });
+    await expect(api.downloadProjectMarkdownFile(conn, TOKEN, 55, { secret, fileName: "redirect" })).rejects.toThrow(
+      "unavailable",
+    );
+    await expect(api.downloadProjectMarkdownFile(conn, TOKEN, 55, { secret, fileName: "../escape" })).rejects.toThrow(
+      "invalid",
+    );
+    await expect(api.downloadProjectMarkdownFile(conn, TOKEN, 55, { secret, fileName: "large" })).rejects.toThrow(
+      "size limit",
+    );
+    expect(stub.calls).toHaveLength(2);
   });
 
   it("scopes issue reads and writes to a numeric project, encodes filters, and orders bounded notes", async () => {

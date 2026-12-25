@@ -1,3 +1,4 @@
+import { githubQuickFixListReposSchema, githubQuickFixListBranchesSchema } from "./ipc-schemas.js";
 import * as fm from "./file-manager.js";
 import type { createRemoteSessionRegistry } from "./remote-session-registry.js";
 import {
@@ -119,6 +120,11 @@ import {
   agentHandoffOptionsSchema,
   AGENT_HANDOFF_OPTIONS_ROUTE,
 } from "../shared/agent-handoff.js";
+import {
+  developmentBatchSchema,
+  startIssueDevelopmentSchema,
+  START_ISSUE_DEVELOPMENT_ROUTE,
+} from "../shared/issue-development.js";
 import { startJiraDevelopmentSchema, START_JIRA_DEVELOPMENT_ROUTE } from "../shared/jira-development.js";
 import { withinJiraCallBudget } from "./jira/jira-manager.js";
 import { fileReadChunkSchema } from "../shared/file-download.js";
@@ -615,6 +621,16 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
         validateIpc(gitPayloadSchema, body, "POST /api/gitlab/create-pull-request"),
         windowId,
       ),
+    "/api/github/quickfix/list-repos": (body, windowId) =>
+      runtime.githubQuickFixListRepos(
+        validateIpc(githubQuickFixListReposSchema, body, "POST /api/github/quickfix/list-repos"),
+        windowId,
+      ),
+    "/api/github/quickfix/list-branches": (body, windowId) =>
+      runtime.githubQuickFixListBranches(
+        validateIpc(githubQuickFixListBranchesSchema, body, "POST /api/github/quickfix/list-branches"),
+        windowId,
+      ),
     "/api/gitlab/quickfix/list-repos": (body, windowId) =>
       runtime.gitlabQuickFixListRepos(
         validateIpc(gitlabQuickFixListReposSchema, body, "POST /api/gitlab/quickfix/list-repos"),
@@ -679,8 +695,17 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
         validateIpc(agentHandoffOptionsSchema, body, `POST ${AGENT_HANDOFF_OPTIONS_ROUTE}`),
         windowId,
       ),
-    // A branch workspace for a Jira issue with the issue copied into it, optionally an agent on it; answers at once
-    // with an operation id. The runtime refuses a Jira or Azure DevOps / GitHub connection outside the caller's profile.
+    // Each accepted issue start is bound to the calling profile, including queued jobs.
+    "/api/issue/development/batch": (body, windowId) =>
+      runtime.developmentBatch(
+        validateIpc(developmentBatchSchema, body, "POST /api/issue/development/batch"),
+        windowId,
+      ),
+    "/api/issue/development/start": (body, windowId) =>
+      runtime.startIssueDevelopment(
+        validateIpc(startIssueDevelopmentSchema, body, `POST ${START_ISSUE_DEVELOPMENT_ROUTE}`),
+        windowId,
+      ),
     "/api/jira/development/start": (body, windowId) =>
       runtime.startJiraDevelopment(
         validateIpc(startJiraDevelopmentSchema, body, `POST ${START_JIRA_DEVELOPMENT_ROUTE}`),

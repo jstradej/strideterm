@@ -40,6 +40,10 @@ import {
   internalMcpAutomationCreateInputSchema,
   type InternalMcpRequest,
 } from "../../shared/internal-mcp.js";
+import {
+  internalMcpDevelopmentInputSchemas,
+  type InternalMcpDevelopmentRequest,
+} from "../../shared/internal-mcp-development.js";
 import { gitlabMcpTools, type GitLabMcpOperation } from "../../shared/internal-mcp-gitlab.js";
 import { serveOverStdio } from "../mcp-stdio-lifecycle.js";
 import { sandboxAwareFetch } from "../../shared/sandbox-fetch.js";
@@ -160,6 +164,49 @@ export async function runInternalMcpStdioServer(config = readInternalMcpStdioCon
   const disconnected = new AbortController();
   const withDisconnect = (signal?: AbortSignal): AbortSignal =>
     signal ? AbortSignal.any([signal, disconnected.signal]) : disconnected.signal;
+
+  if (config.tasksEnabled && (config.githubEnabled || config.gitlabEnabled || config.giteaEnabled)) {
+    const tools = {
+      development_prepare: {
+        title: "Prepare issue development",
+        description:
+          "Resolve a real Jira, GitHub, GitLab, or Gitea issue and destination. Present the issue, branch, agent and instructions to the operator for confirmation.",
+      },
+      development_start: {
+        title: "Start issue development",
+        description:
+          "Start an approved development plan. Set confirm to true only after the operator has approved the issue, destination, branch, agent and instructions. A different GitHub destination also needs explicit confirmation. Use the same idempotency key on retry.",
+      },
+      development_get: {
+        title: "Get issue development status",
+        description:
+          "Read one run from this workspace by operationId. startStatus describes checkout and agent launch. agentStatus describes the current session when available.",
+      },
+      development_list: {
+        title: "List issue development runs",
+        description: "List recent issue development runs started from this workspace.",
+      },
+      development_continue: {
+        title: "Draft issue development continuation",
+        description:
+          "Propose a follow-up for a completed start in this workspace. Saves an editable draft in the development workspace's Sidebar Notes for operator review and delivery.",
+      },
+      jira_start_development: {
+        title: "Start development on a Jira issue",
+        description:
+          "Start an explicitly approved Jira issue in a repository the current tab can access. Set confirm to true only after the operator approves the issue, destination, branch, agent and instructions. Use the same idempotency key on retry.",
+      },
+    } satisfies Record<InternalMcpDevelopmentRequest["operation"], { title: string; description: string }>;
+    for (const operation of Object.keys(tools) as Array<keyof typeof tools>) {
+      if (operation === "jira_start_development" && !config.jiraEnabled) continue;
+      server.registerTool(
+        operation,
+        { ...tools[operation], inputSchema: internalMcpDevelopmentInputSchemas[operation].shape as z.ZodRawShape },
+        async (input, extra) =>
+          send({ operation, input } as InternalMcpDevelopmentRequest, withDisconnect(extra.signal)),
+      );
+    }
+  }
 
   if (config.tasksEnabled) {
     server.registerTool(

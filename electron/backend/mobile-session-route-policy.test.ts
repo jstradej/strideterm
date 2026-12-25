@@ -197,6 +197,8 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/agent-handoff/options": "guarded",
   "/api/agent-handoff/start": "guarded",
   "/api/azure/pipelines/agent-start": "guarded",
+  "/api/issue/development/batch": "guarded",
+  "/api/issue/development/start": "guarded",
   "/api/jira/development/start": "guarded",
   "/api/azure/pipelines/build-log": "guarded",
   "/api/azure/pipelines/cancel": "guarded",

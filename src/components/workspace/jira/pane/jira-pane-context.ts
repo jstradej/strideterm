@@ -1339,9 +1339,12 @@ export interface JiraPaneContext {
   onBranchConnectionChange: () => Promise<void>;
   loadBranchRepos: () => Promise<void>;
   selectBranchRepo: () => Promise<void>;
+  buildJiraDevelopmentInput: () =>
+    import("../../../../../electron/shared/jira-development.js").StartJiraDevelopmentInput | null;
   startBranch: () => Promise<void>;
   addBranchConnection: (provider: "azure" | "github" | "gitlab" | "gitea") => void;
   openBranchStart: () => Promise<void>;
+  openBranchBatch: (issues: JiraIssue[]) => Promise<void>;
   closeBranchStart: () => void;
   branchAgent: Ref<import("../../../../../electron/shared/jira-development.js").JiraDevelopmentAgent | "">;
   branchAgentOptions: ComputedRef<
@@ -1350,6 +1353,16 @@ export interface JiraPaneContext {
       label: string;
     }>
   >;
+  branchJudge: JiraPaneContext["branchAgent"];
+  branchJudgeOptions: JiraPaneContext["branchAgentOptions"];
+  branchBatchIssues: Ref<JiraIssue[]>;
+  branchBatchInputs: ComputedRef<
+    Array<import("../../../../../electron/shared/jira-development.js").StartJiraDevelopmentInput>
+  >;
+  branchBatchTask: Ref<string>;
+  branchBatchSubmitting: Ref<boolean>;
+  branchBatchUnavailable: ComputedRef<string>;
+  finishBranchBatch: () => void;
   branchModel: Ref<string>;
   branchModelChoices: ComputedRef<Array<{ id: string; name: string }>>;
   branchEffort: Ref<string>;

@@ -27,6 +27,8 @@ import type { ConnectionDraft } from "./app-api-actions.js";
 import type { StartReviewAgentPreparation } from "../../electron/backend/ipc-schemas.js";
 import { isPluginTemplateAvailable } from "../app/helpers.js";
 import { rlog } from "../lib/renderer-log.js";
+import { supportsDevelopmentBatch, supportsIssueDevelopment } from "../lib/issue-development.js";
+import { MAX_BATCH_SIZE } from "../../electron/shared/issue-development.js";
 import {
   isProviderInboxKind,
   providerFromWorkspaceKind,
@@ -219,6 +221,7 @@ interface QuickFixWizardConfig {
   settingsKey: ReviewSettingsKey;
   dialogProvider: ReviewWorkspaceKind;
   openConnectionDialog: (connectionId?: string) => void;
+  supportsIssueDevelopment?: () => boolean;
 }
 type GitHubProjectDraftDevelopment = GitHubProjectDraftIdentity & { viewId?: string; title: string };
 
@@ -239,6 +242,7 @@ export function makeOpenQuickFixWizard(
     workspaceOptions?: GitHubDevelopmentWorkspaceOptions,
     gitHubPullRequest?: GitHubPullRequestLookup & { connectionId: string },
     gitHubProjectDraft?: GitHubProjectDraftDevelopment,
+    githubBatchIssues: GitHubWorkItem[] = [],
   ): void {
     const settings = (ctx.payload.value?.appState?.settings as AnyApi)?.integrations?.[config.settingsKey] || {};
     // Scope to this window's profile — the raw settings list aggregates
@@ -248,10 +252,17 @@ export function makeOpenQuickFixWizard(
     // connection and have the resulting workspace appear in a different
     // window's sidebar.
     const myProfileId = currentProfileId();
-    const connections = ((settings as AnyApi).connections || [])
-      .filter((c: AnyApi) => c.enabled !== false)
-      .filter((c: AnyApi) => (c.profileId || "default") === myProfileId);
+    const issueDevelopment = Boolean(gitHubIssue && config.supportsIssueDevelopment?.());
+    const connections = (
+      (issueDevelopment ? ctx.payload.value?.github?.connections : undefined) ||
+      (settings as AnyApi).connections ||
+      []
+    )
+      .filter((c: AnyApi) => c.enabled !== false && c.accessDenied !== true)
+      .filter((c: AnyApi) => (c.profileId || "default") === myProfileId)
+      .filter((c: AnyApi) => !issueDevelopment || c.id === gitHubIssue?.ref.connectionId);
     if (!connections.length) {
+      if (issueDevelopment) return;
       config.openConnectionDialog("");
       return;
     }
@@ -262,7 +273,9 @@ export function makeOpenQuickFixWizard(
       ...(config.dialogProvider === "github" &&
         gitHubIssue && {
           gitHubIssue,
+          issueDevelopment,
           agentTemplates: ctx.payload.value?.appState?.tabTemplates,
+          ...(githubBatchIssues.length > 1 && { githubBatchIssues }),
         }),
       ...(config.dialogProvider === "github" && gitHubPullRequest && { gitHubPullRequest }),
       ...(config.dialogProvider === "github" && gitHubProjectDraft && { gitHubProjectDraft }),
@@ -1075,6 +1088,10 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     openConnectionDialog: openGiteaConnectionDialog,
   });
 
+  function issueDevelopmentSupported(): boolean {
+    return supportsIssueDevelopment(ctx.getApi(), ctx.payload.value);
+  }
+
   function openGiteaIssueDevelopment(issue: {
     connectionId: string;
     repository: string;
@@ -1082,15 +1099,25 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     title: string;
     url: string;
   }) {
-    const connections = ctx.payload.value?.appState?.settings?.integrations?.gitea?.connections || [];
+    const issueDevelopment = issueDevelopmentSupported();
+    if (ctx.getApi().isRemote && !issueDevelopment) return;
+    const connections =
+      ctx.payload.value?.gitea?.connections ||
+      ctx.payload.value?.appState?.settings?.integrations?.gitea?.connections ||
+      [];
     const connection = connections.find(
-      (item) => item.id === issue.connectionId && item.profileId === currentProfileId() && item.enabled,
+      (item) =>
+        item.id === issue.connectionId &&
+        (item.profileId || "default") === currentProfileId() &&
+        item.enabled !== false,
     );
     if (!connection) throw new Error("The Gitea connection for this issue is unavailable.");
     openDialog("QuickFixWizardDialog", {
       provider: "gitea",
       connections: [connection],
       giteaIssue: issue,
+      issueDevelopment,
+      agentTemplates: ctx.payload.value?.appState?.tabTemplates,
       onCancel: closeDialog,
       onCreate: (result: StatePayload) => {
         if (result) ctx.adoptPayload(result);
@@ -1110,6 +1137,7 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     settingsKey: "github",
     dialogProvider: "github",
     openConnectionDialog: openGitHubConnectionDialog,
+    supportsIssueDevelopment: issueDevelopmentSupported,
   });
 
   const openGitLabQuickFixWizard = makeOpenQuickFixWizard(ctx, openDialog, closeDialog, currentProfileId, {
@@ -1194,21 +1222,41 @@ export function createDialogActions(ctx: DialogActionsCtx) {
     });
   }
 
-  function openGitHubIssueDevelopment(issue: GitHubIssue): void {
-    const origin = gitHubWorkItemOrigin(issue.url);
-    if (!origin) return;
-    const item: GitHubWorkItem = {
-      ref: {
-        connectionId: issue.connectionId,
-        issueId: issue.id,
-        repository: issue.repository,
-        number: issue.number,
-        origin,
-      },
-      summary: issue.title,
-      status: issue.state,
-    };
-    if (!gitHubWorkItemUrl(item, issue.url)) return;
+  function openGitHubIssueDevelopment(issue: GitHubIssue, additionalIssues: GitHubIssue[] = []): void {
+    if (ctx.getApi().isRemote && !issueDevelopmentSupported()) return;
+    function workItem(entry: GitHubIssue): GitHubWorkItem | undefined {
+      const origin = gitHubWorkItemOrigin(entry.url);
+      if (!origin) return;
+      const item: GitHubWorkItem = {
+        ref: {
+          connectionId: entry.connectionId,
+          issueId: entry.id,
+          repository: entry.repository,
+          number: entry.number,
+          origin,
+        },
+        summary: entry.title,
+        status: entry.state,
+      };
+      return gitHubWorkItemUrl(item, entry.url) ? item : undefined;
+    }
+    const item = workItem(issue);
+    if (!item) return;
+    const { origin } = item.ref;
+    const batch = [item];
+    if (supportsDevelopmentBatch(ctx.getApi(), ctx.payload.value)) {
+      for (const candidate of additionalIssues.slice(0, MAX_BATCH_SIZE - 1)) {
+        const next = workItem(candidate);
+        if (
+          next &&
+          next.ref.origin === origin &&
+          next.ref.connectionId === item.ref.connectionId &&
+          next.ref.repository.toLowerCase() === item.ref.repository.toLowerCase() &&
+          !batch.some(({ ref }) => ref.issueId === next.ref.issueId || ref.number === next.ref.number)
+        )
+          batch.push(next);
+      }
+    }
     const workspaceOptions = linkedGitHubDevelopmentWorkspaces(item.ref, (workspace) =>
       Boolean(
         workspace.githubWorkItems?.some(
@@ -1217,12 +1265,13 @@ export function createDialogActions(ctx: DialogActionsCtx) {
         ),
       ),
     );
-    openGitHubQuickFixWizard(item, workspaceOptions);
+    openGitHubQuickFixWizard(item, batch.length === 1 ? workspaceOptions : undefined, undefined, undefined, batch);
   }
 
   function openGitLabIssueDevelopment(issue: GitLabIssue): void {
+    const issueDevelopment = issueDevelopmentSupported();
     if (
-      ctx.getApi().isRemote ||
+      (ctx.getApi().isRemote && !issueDevelopment) ||
       issue.provider !== "gitlab" ||
       !Number.isSafeInteger(issue.projectId) ||
       !issue.projectId ||
@@ -1304,6 +1353,8 @@ export function createDialogActions(ctx: DialogActionsCtx) {
       provider: "gitlab",
       connections: [connection],
       gitLabIssue: sourceIssue,
+      issueDevelopment,
+      agentTemplates: ctx.payload.value?.appState?.tabTemplates,
       getLinkedWorkspaces: linked,
       openLinkedWorkspace,
       onCancel: closeDialog,

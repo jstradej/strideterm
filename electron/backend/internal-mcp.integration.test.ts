@@ -88,6 +88,64 @@ async function connect(env: Record<string, string>) {
 }
 
 describe("internal MCP stdio end-to-end", () => {
+  test("exposes development tools only with task and provider grants and accepts runtime operation IDs", async () => {
+    const operationId = "op-94b354f4-f56f-4710-a0af-48bbf99a6911";
+    const execute = vi.fn(async (_grant: InternalMcpGrantContext, _request: unknown, assertGrant: () => void) => {
+      assertGrant();
+      return { operationId, startStatus: "succeeded" };
+    });
+    const broker = createInternalMcpBroker({
+      service: createService() as never,
+      development: { execute },
+      isGrantLive: () => true,
+    });
+    await broker.start();
+    cleanups.push(() => broker.close());
+    const authorized = broker.mintGrant({ ...context, githubEnabled: true });
+    const client = await connect({
+      [INTERNAL_MCP_URL_ENV]: authorized.url,
+      [INTERNAL_MCP_CAPABILITY_ENV]: authorized.capability,
+      [INTERNAL_MCP_GITHUB_ENABLED_ENV]: "1",
+    });
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "development_prepare",
+        "development_start",
+        "development_get",
+        "development_list",
+        "development_continue",
+        "jira_start_development",
+        "github_start_development",
+      ]),
+    );
+    const result = toolText(await client.callTool({ name: "development_get", arguments: { operationId } }));
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text)).toEqual({ operationId, startStatus: "succeeded" });
+    expect(execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspaceId: context.workspaceId, profileId: context.profileId }),
+      { operation: "development_get", input: { operationId } },
+      expect.any(Function),
+    );
+
+    const readOnly = broker.mintGrant({ ...context, tasksEnabled: false });
+    const jiraClient = await connect({
+      [INTERNAL_MCP_URL_ENV]: readOnly.url,
+      [INTERNAL_MCP_CAPABILITY_ENV]: readOnly.capability,
+      [INTERNAL_MCP_TASKS_ENABLED_ENV]: "0",
+    });
+    const readOnlyNames = (await jiraClient.listTools()).tools.map((tool) => tool.name);
+    expect(readOnlyNames).toContain("jira_get_issue");
+    expect(readOnlyNames.filter((name) => name.includes("development"))).toEqual([]);
+    const denied = await fetch(readOnly.url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${readOnly.capability}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ operation: "development_get", input: { operationId } }),
+    });
+    expect(denied.status).toBe(403);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   test("lists only GitLab tools for a GitLab grant and carries a write through to the GitLab API", async () => {
     const connection = makeConnection({ profileId: context.profileId, projectFilters: ["acme/sub"] });
     const project = { ...fixture("project"), path_with_namespace: "acme/sub/widgets" };

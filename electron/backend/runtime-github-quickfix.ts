@@ -6,7 +6,7 @@ import {
   type GitHubReservedQuickFixCheckout,
 } from "./github-manager.js";
 import { createHash } from "node:crypto";
-import { markWorkspaceWorked, type AcceptedQuickFixContext } from "./runtime-utils.js";
+import { markWorkspaceWorked, scopedDevelopmentConnection, type AcceptedQuickFixContext } from "./runtime-utils.js";
 import { normalizeWorkspace } from "./default-state.js";
 import { holdAgentTabs, type JiraDevelopmentAgent } from "../shared/jira-development.js";
 import { isFullSha } from "../shared/review-source-identity.js";
@@ -324,34 +324,57 @@ export function createGitHubQuickFixHandlers(ctx: GitHubQuickFixCtx) {
         recordCheckout?: (_checkout: GitHubQuickFixCheckout) => Promise<void>;
       } = {}) => {
         const assertCheckoutCurrent = () => {
+          accepted?.development?.assertCurrent();
           issue?.assertCurrent();
           assertPrSourceCurrent?.();
           assertDraftSourceCurrent?.();
           assertDestinationCurrent?.();
         };
         assertCheckoutCurrent();
-        const created = existingWorkspaceId
-          ? undefined
-          : await github.openQuickFixWorkspace({
-              state,
-              connectionId: payload.connectionId,
-              owner: payload.owner,
-              repo: payload.repo,
-              remoteUrl: payload.remoteUrl,
-              baseBranch: payload.baseBranch,
-              newBranchName: payload.newBranchName,
-              callerProfileId,
-              ...(payload.initialCommit === true && { initialCommit: true }),
-              ...((issue || pullRequestRef || draftRef) && { refuseExistingWorktree: true }),
-              ...(recoverCheckout && { recoverCheckout }),
-              ...(reserveCheckout && {
-                reserveCheckout: async (checkout: GitHubReservedQuickFixCheckout) => {
-                  assertCheckoutCurrent();
-                  await reserveCheckout(checkout);
-                  assertCheckoutCurrent();
-                },
-              }),
-            });
+        const create = () =>
+          github.openQuickFixWorkspace({
+            state,
+            connectionId: payload.connectionId,
+            owner: payload.owner,
+            repo: payload.repo,
+            remoteUrl: payload.remoteUrl,
+            baseBranch: payload.baseBranch,
+            newBranchName: payload.newBranchName,
+            callerProfileId,
+            ...(payload.initialCommit === true && { initialCommit: true }),
+            ...((issue || pullRequestRef || draftRef || accepted?.development) && { refuseExistingWorktree: true }),
+            ...(accepted?.development && { assertCurrent: accepted.development.assertCurrent }),
+            ...(recoverCheckout && { recoverCheckout }),
+            ...(reserveCheckout && {
+              reserveCheckout: async (checkout: GitHubReservedQuickFixCheckout) => {
+                assertCheckoutCurrent();
+                await reserveCheckout(checkout);
+                assertCheckoutCurrent();
+              },
+            }),
+          });
+        const createScoped = () => {
+          const resolveConnection = scopedDevelopmentConnection(
+            getState,
+            "github",
+            payload.connectionId,
+            callerProfileId,
+          );
+          const current = () => {
+            const connection = resolveConnection();
+            assertGitHubRepositoryScope(connection, repository);
+            if (payload.remoteUrl) {
+              const remote = parseGitHubRepositoryRemote(payload.remoteUrl, connection.hostUrl || "https://github.com");
+              if (!remote || `${remote.owner}/${remote.repo}`.toLowerCase() !== repository) {
+                throw new Error("The destination URL does not match the authorized GitHub repository.");
+              }
+            }
+            return connection;
+          };
+          current();
+          return github.withDevelopmentConnection(payload.connectionId, current, create);
+        };
+        const created = existingWorkspaceId ? undefined : await (accepted?.development ? createScoped() : create());
         const newWorkspace = created ? normalizeWorkspace(created.workspace) : undefined;
         const workspaceId = existingWorkspaceId || newWorkspace?.id;
         if (!workspaceId) throw new Error("The development workspace is unavailable.");
@@ -384,6 +407,7 @@ export function createGitHubQuickFixHandlers(ctx: GitHubQuickFixCtx) {
             );
           }
           if (newWorkspace) {
+            accepted?.development?.prepareWorkspace(workspace);
             if (workItem) workspace.workItems = [workItem];
             if (issue) workspace.githubWorkItems = [issue.item];
             if (draftRef && workspace.quickfix) workspace.quickfix.githubProjectDraftSource = draftRef;
@@ -614,7 +638,7 @@ export function createGitHubQuickFixHandlers(ctx: GitHubQuickFixCtx) {
         await registerGitWorkspaces();
         await refreshGit(workspaceId);
         sessions.syncWithState(getState());
-        ensureVisibleSession(workspaceId);
+        if (!accepted?.development) ensureVisibleSession(workspaceId);
         broadcastState();
         // `resumed`: the workspace existed before this call (same source and branch). A caller must not re-configure it.
         return { workspaceId, resumed: Boolean(existingWorkspaceId) };

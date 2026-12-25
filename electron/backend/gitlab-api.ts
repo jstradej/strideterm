@@ -41,6 +41,9 @@ import {
 } from "./shared/etag-json-client.js";
 import { GITLAB_JOB_LOG_DEFAULT_MAX_BYTES } from "../shared/gitlab-types.js";
 import { stripTerminalControl } from "./gitlab-utils.js";
+import { gitLabIssueAttachmentMaxBytes } from "../shared/gitlab-issues.js";
+import { githubAttachmentTypeInfo, sniffGitHubAttachmentType } from "../shared/github-issue-attachments.js";
+import { validGitLabIssueUploadName, type GitLabIssueUpload } from "./gitlab-issue-attachments.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- GitLab responses are open-ended JSON decoded by the summary builders */
 
@@ -1418,6 +1421,60 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     });
   };
 
+  async function downloadProjectMarkdownFile(
+    connection: GitLabApiConnection,
+    token: string,
+    projectId: number,
+    upload: GitLabIssueUpload,
+  ): Promise<{ bytes: Uint8Array; contentType: string }> {
+    if (!token)
+      throw new GitLabRequestError({
+        status: 401,
+        kind: "auth",
+        message: "No GitLab token is configured for this connection.",
+      });
+    if (!/^[a-f0-9]{32}$/iu.test(upload.secret) || !validGitLabIssueUploadName(upload.fileName)) {
+      throw new Error("The GitLab upload reference is invalid.");
+    }
+    const base = apiBase(connection);
+    const path = `${projectPath(projectId)}/uploads/${upload.secret}/${encodeURIComponent(upload.fileName)}`;
+    const signal = AbortSignal.timeout(15_000);
+    const key = scopeKeyOf(connection);
+    await pace(key, signal);
+    const response = await fetchImpl(`${base}${path}`, {
+      headers: { Accept: "application/octet-stream", "PRIVATE-TOKEN": token },
+      // The upload route is scoped to the verified project. Do not follow an externally hosted redirect.
+      redirect: "manual",
+      signal,
+    });
+    recordRateLimit(key, response.headers, response.status);
+    if (response.status !== 200 || Number(response.headers.get("content-length")) > gitLabIssueAttachmentMaxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error("The GitLab upload is unavailable or exceeds the size limit.");
+    }
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("The GitLab upload was empty.");
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > gitLabIssueAttachmentMaxBytes) throw new Error("The GitLab upload exceeds the size limit.");
+        chunks.push(value);
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+    const bytes = Buffer.concat(chunks);
+    const type = sniffGitHubAttachmentType(bytes);
+    const contentType = type
+      ? githubAttachmentTypeInfo[type].mime
+      : response.headers.get("content-type")?.split(";", 1)[0].toLowerCase() || "application/octet-stream";
+    return { bytes, contentType };
+  }
+
   const updateProjectIssue = (
     c: GitLabApiConnection,
     t: string,
@@ -1569,6 +1626,7 @@ export function createGitLabApi(fetchImpl: typeof globalThis.fetch, options: Cre
     getProjectIssue,
     createProjectIssue,
     uploadProjectMarkdownFile,
+    downloadProjectMarkdownFile,
     updateProjectIssue,
     listIssueNotes,
     createIssueNote,

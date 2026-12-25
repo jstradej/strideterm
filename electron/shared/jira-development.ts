@@ -14,7 +14,8 @@ const id = z.string().trim().min(1).max(500);
 const branch = z.string().trim().min(1).max(250);
 
 /** Start development on a Jira issue: a branch workspace, the issue in its checkout, and optionally an agent on it. */
-export const startJiraDevelopmentSchema = z
+export const developmentAgentSchema = z.enum(["claude", "codex", "copilot", "opencode"]);
+export const jiraDevelopmentFields = z
   .object({
     jiraIssueRef: z
       .object({
@@ -82,7 +83,8 @@ export const startJiraDevelopmentSchema = z
         .strict(),
     ]),
     /** The agent to start on the issue, or none: the workspace and the issue files are prepared either way. */
-    agent: z.enum(["claude", "codex", "copilot", "opencode"]).nullable(),
+    agent: developmentAgentSchema.nullable(),
+    judge: developmentAgentSchema.optional(),
     /** Which default instructions apply when `task` is absent: analyse and specify first, or implement straight away. */
     mode: z.enum(["analyze", "implement"]).optional(),
     /** Overrides the model of the agent's tab template; absent keeps the template's own. */
@@ -94,18 +96,25 @@ export const startJiraDevelopmentSchema = z
     /** Stable per user action so a retry does not create a second workspace. */
     idempotencyKey: z.string().trim().min(1).max(200),
   })
-  .strict()
-  .superRefine((input, ctx) => {
-    if (!input.agent && (input.model || input.effort))
-      ctx.addIssue({ code: "custom", path: ["model"], message: "A model or effort needs an agent." });
-    const levels = PROVIDER_CHOICES.find((choice) => choice.id === input.agent)?.effortLevels ?? [];
-    if (input.effort && !levels.includes(input.effort))
-      ctx.addIssue({
-        code: "custom",
-        path: ["effort"],
-        message: `${input.agent} does not take effort ${input.effort}.`,
-      });
-  });
+  .strict();
+
+export function validateDevelopmentAgent(
+  input: Pick<z.infer<typeof jiraDevelopmentFields>, "agent" | "judge" | "mode" | "model" | "effort">,
+  ctx: z.RefinementCtx,
+) {
+  if (input.judge && (!input.agent || input.mode !== "implement"))
+    ctx.addIssue({ code: "custom", path: ["judge"], message: "Independent review requires an implementation agent." });
+  if (!input.agent && (input.model || input.effort))
+    ctx.addIssue({ code: "custom", path: ["model"], message: "A model or effort needs an agent." });
+  const levels = PROVIDER_CHOICES.find((choice) => choice.id === input.agent)?.effortLevels ?? [];
+  if (input.effort && !levels.includes(input.effort))
+    ctx.addIssue({
+      code: "custom",
+      path: ["effort"],
+      message: `${input.agent} does not take effort ${input.effort}.`,
+    });
+}
+export const startJiraDevelopmentSchema = jiraDevelopmentFields.superRefine(validateDevelopmentAgent);
 
 export type StartJiraDevelopmentInput = z.infer<typeof startJiraDevelopmentSchema>;
 export type JiraDevelopmentAgent = NonNullable<StartJiraDevelopmentInput["agent"]>;
@@ -221,6 +230,27 @@ const EFFORT_FLAGS: Record<JiraDevelopmentAgent, string[]> = {
   copilot: ["--reasoning-effort"],
   opencode: [],
 };
+
+/** Task runner commands are rebuilt by the provider. Carry over just the template's
+ * model and effort, without passing permission flags or shell fragments to the other agent. */
+export function developmentTemplateSettings(agent: JiraDevelopmentAgent, args: readonly string[]) {
+  let model = "";
+  let effort = "";
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index];
+    if (token === "--") break;
+    const flag = token.split("=", 1)[0];
+    const value = () => (token.includes("=") ? token.slice(flag.length + 1) : args[++index] || "");
+    if (MODEL_FLAGS[agent].includes(flag)) model = value();
+    else if (EFFORT_FLAGS[agent].includes(flag)) effort = value();
+    else if (agent === "codex" && (flag === "-c" || flag === "--config")) {
+      const match = /^model_reasoning_effort=["']?([a-z]+)["']?$/u.exec(value());
+      if (match) effort = match[1];
+    }
+  }
+  const level = EFFORT_LEVELS.find((item) => item === effort && effortArgs(agent, item).length > 0);
+  return { model: isValidModelId(model) ? model : "", ...(level && { effort: level }) };
+}
 
 function quoteArg(arg: string): string {
   return /^[A-Za-z0-9._:/@+=,\\-]+$/u.test(arg) ? arg : `"${arg.replace(/(["\\])/gu, "\\$1")}"`;

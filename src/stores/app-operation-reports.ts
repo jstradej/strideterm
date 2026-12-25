@@ -18,6 +18,10 @@ import {
 } from "../../electron/shared/operation-events.js";
 import { reviewPrActionOutcomeSchema } from "../../electron/shared/review-pr-actions.js";
 import { OPERATION_KIND_PIPELINE_AGENT, pipelineRunRelativeDir } from "../../electron/shared/pipeline-agent.js";
+import {
+  OPERATION_KIND_DEVELOPMENT_BATCH,
+  OPERATION_KIND_ISSUE_DEVELOPMENT,
+} from "../../electron/shared/issue-development.js";
 import { OPERATION_KIND_JIRA_DEVELOPMENT } from "../../electron/shared/jira-development.js";
 import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../../electron/shared/github-issue-attachments.js";
 import { OPERATION_KIND_AGENT_HANDOFF, type AgentHandoffOutcome } from "../../electron/shared/agent-handoff.js";
@@ -181,11 +185,28 @@ function describeOperationFinished(operation: OperationFinished): { title: strin
       failed: false,
     };
   }
-  if (operation.kind === OPERATION_KIND_JIRA_DEVELOPMENT) {
+  if (operation.kind === OPERATION_KIND_DEVELOPMENT_BATCH) {
+    if ("error" in operation) return { title: "Issue batch interrupted", body: operation.error.message, failed: true };
+    const result = operation.result;
+    const failures = Array.isArray(result.failures) ? result.failures.map(String) : [];
+    return {
+      title: result.cancelled
+        ? "Issue queue stopped"
+        : failures.length
+          ? "Some issues could not start"
+          : "Issue batch finished",
+      body: [
+        `${result.submitted} of ${result.count} requests submitted. Check individual workspaces for implementation results.`,
+        ...failures,
+      ].join("\n"),
+      failed: failures.length > 0,
+    };
+  }
+  if (operation.kind === OPERATION_KIND_JIRA_DEVELOPMENT || operation.kind === OPERATION_KIND_ISSUE_DEVELOPMENT) {
     if ("error" in operation) {
       return { title: "Development could not be started", body: operation.error.message, failed: true };
     }
-    const issueKey = String(operation.result.issueKey || "the Jira issue");
+    const issueKey = String(operation.result.issueKey || "the issue");
     const filesDir = String(operation.result.filesDir || "");
     const count = (value: unknown, word: string) => {
       const n = Number(value) || 0;
@@ -197,7 +218,7 @@ function describeOperationFinished(operation: OperationFinished): { title: strin
     return operation.result.launched
       ? {
           title: `Development started · ${issueKey}`,
-          body: `${String(operation.result.agentName || "The agent")} is working on ${issueKey} in its branch workspace.${copied}`,
+          body: `${String(operation.result.agentName || "The agent")} started on ${issueKey}${operation.result.judge ? " with an independent Judge" : ""}.${copied}`,
           failed: false,
         }
       : {
