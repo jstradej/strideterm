@@ -11,6 +11,7 @@ import { parseAgentCommand } from "../shared/agent-ssh.js";
 import type { RuntimeSharedState } from "./runtime-shared-state.js";
 import type { createRuntimePayload } from "./runtime-payload.js";
 import type { RuntimeDependencies } from "./runtime-context.js";
+import type { createRuntimeReviewStart } from "./runtime-review-start.js";
 import { getLogger } from "./logger.js";
 
 const log = getLogger("runtime");
@@ -36,7 +37,7 @@ export interface RuntimeTaskAgentsCtx {
   getState: () => AppState;
   store: Untyped;
   getPayload: ReturnType<typeof createRuntimePayload>["getPayload"];
-  selectInstalledAgentTemplate: Untyped;
+  selectInstalledAgentTemplate: ReturnType<typeof createRuntimeReviewStart>["selectInstalledAgentTemplate"];
   broadcastState: () => void;
   ensureSessionSafe: (sessionId: string) => void;
   execFileTextImpl: (...args: Untyped[]) => Untyped;
