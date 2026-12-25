@@ -56,7 +56,7 @@ regexes = ['^(?:2967a686380249c4b7d63f52c77c21832e3670e1906c26d5a7915f0585b75958
 description = "audited deterministic fixtures: electron/backend/mobile/mobile-manager\\\\.test\\\\.ts"
 condition = "AND"
 regexTarget = "secret"
-paths = ['^electron/backend/mobile/mobile-manager\.test\.ts$']
+paths = ['^electron/backend/mobile/mobile-manager(?:\.devices)?\.test\.ts$']
 regexes = ['^(?:eyJhbGciOiJIUzI1NiJ9\.e30\.sig)$']
 
 [[allowlists]]
