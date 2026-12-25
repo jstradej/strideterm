@@ -1,9 +1,4 @@
 /// <reference types="node" />
-import {
-  continuityPhoneIdentity,
-  DESKTOP_ACTIVITY_TTL_MS,
-  PEER_DESKTOP_ACTIVITY_PATH,
-} from "./mobile/mobile-continuity.js";
 import { AUTOMATION_RUN_FINISHED_CHANNEL } from "../shared/automation-events-channel.js";
 import { cloneSandboxHostCommands } from "../shared/sandbox.js";
 import http from "node:http";
@@ -13,7 +8,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, writeFile, rm, realpath } from "node:fs/promises";
 import { createStore } from "./store.js";
-import type { SaveInstallationNote, UndoInstallationNote } from "../shared/sidebar-notes.js";
 import { readAutomationResult } from "./automations/automation-result.js";
 import { AutomationJournal, automationRunSummary } from "./automations/automation-journal.js";
 import { AutomationRunner } from "./automations/automation-runner.js";
@@ -83,8 +77,6 @@ import { CloudflareTunnelManager, canReconnectTunnel } from "./tunnel-manager.js
 import { createPluginManager } from "./plugin-loader.js";
 import { createCredentialStore } from "./credential-store.js";
 import { createRuntimePeers } from "./runtime-peers.js";
-import type { AttachmentReadRequest } from "../shared/attachment-upload.js";
-import type { PeerAttachmentCopyRequest, PeerHostingSettings, PeerListenerInfo } from "../shared/peers.js";
 import { createAzureReviewStore } from "./azure-review-store.js";
 import { createReviewBridgeStore } from "./review-bridge-store.js";
 import { createAzureAuditLogStore } from "./azure-audit-log-store.js";
@@ -284,6 +276,7 @@ import { createRuntimeWorkspaceSave } from "./runtime-workspace-save.js";
 import { createRuntimeSettings } from "./runtime-settings.js";
 import { createRuntimeProfiles } from "./runtime-profiles.js";
 import { adoptRemoteAccessToken, createRuntimeRemoteAccess } from "./runtime-remote-access.js";
+import { createRuntimePeerWindows } from "./runtime-peer-windows.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -1527,6 +1520,18 @@ export async function createRuntime({
     },
   });
   const { registryOwning, requireRemoteClientRegistry, ensureRemoteOriginReady } = remoteAccess;
+  const peerWindows = createRuntimePeerWindows({
+    getState,
+    broadcastState,
+    late: {
+      get runtimePeers() {
+        return runtimePeers;
+      },
+      get mobileManager() {
+        return mobileManager;
+      },
+    },
+  });
   // --- Mobile integration ---
   // Desktop's own device identity: a stable device id + long-lived X25519
   // keypair, persisted via credential-store (never in state.json/Firebase —
@@ -5298,87 +5303,6 @@ export async function createRuntime({
     });
   }
 
-  const nativeDesktopInput = new Map<string, number>();
-  const peerActivitySent = new Map<string, { at: number; hostId: string; profileId: string }>();
-  const peerActivityHosts = new Map<string, { clientId: string; at: number }>();
-  const peerLockedAt = new Map<string, number>();
-  const peerInputAt = new Map<string, number>();
-  const peerActivityTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  let desktopActivityLocked = false;
-  const peerWindowNavigation = new Set([
-    "/api/workspace/activate",
-    "/api/project/activate",
-    "/api/session/activate",
-    "/api/session/activate-in-window",
-    "/api/profile/activate",
-    "/api/remote-client/profile/activate",
-    "/api/remote-client/session/activate",
-    "/api/remote-client/target/activate",
-    "/api/remote-client/workspace/activate",
-  ]);
-
-  function desktopActivityTarget(profileId: string, workspaceId: string, sessionId: string) {
-    const state = getState();
-    if (state.settings.remoteAccess.paused || !state.profiles.some((profile) => profile.id === profileId)) return null;
-    const workspace = state.workspaces.find((item) => item.id === workspaceId && item.kind !== "group");
-    if (!workspace || (workspace.profileId || "default") !== profileId) return null;
-    const descriptor = parseSessionId(sessionId);
-    const panel =
-      descriptor?.workspaceId === workspaceId
-        ? workspace.panels.find((item) => item.id === descriptor.panelId && !item.hostedBy)
-        : undefined;
-    return { profileId, workspaceId, ...(panel ? { panelId: panel.id } : {}) };
-  }
-
-  function publishPeerDesktopInput(windowId: string, at: number, navigated = false): void {
-    const backend = runtimePeers.getWindowBackend(windowId);
-    if (backend.kind !== "peer" || desktopActivityLocked || getState().settings.remoteAccess.paused) return;
-    const sent = peerActivitySent.get(windowId);
-    if (
-      sent?.hostId === backend.hostId &&
-      sent.profileId === backend.remoteProfileId &&
-      at - sent.at < 60_000 &&
-      !navigated
-    ) {
-      if (!peerActivityTimers.has(windowId)) {
-        const timer = setTimeout(
-          () => {
-            peerActivityTimers.delete(windowId);
-            const pendingAt = nativeDesktopInput.get(windowId);
-            const binding = runtimePeers.getWindowBackend(windowId);
-            if (
-              pendingAt &&
-              pendingAt > sent.at &&
-              binding.kind === "peer" &&
-              binding.hostId === sent.hostId &&
-              binding.remoteProfileId === sent.profileId
-            ) {
-              publishPeerDesktopInput(windowId, pendingAt, true);
-            }
-          },
-          Math.max(0, sent.at + 60_000 - Date.now()),
-        );
-        timer.unref?.();
-        peerActivityTimers.set(windowId, timer);
-      }
-      return;
-    }
-    clearTimeout(peerActivityTimers.get(windowId));
-    peerActivityTimers.delete(windowId);
-    const phones = mobileManager.desktopActivityRecipients(true).map(continuityPhoneIdentity);
-    if (!phones.length) return;
-    peerActivitySent.set(windowId, { at, hostId: backend.hostId, profileId: backend.remoteProfileId });
-    peerActivityHosts.set(backend.hostId, { clientId: backend.clientId, at });
-    void runtimePeers
-      .peerWindowRequest(windowId, {
-        method: "POST",
-        pathname: PEER_DESKTOP_ACTIVITY_PATH,
-        body: JSON.stringify({ at, ageMs: Date.now() - at, phones }),
-        headers: { "content-type": "application/json" },
-      })
-      .catch(() => undefined);
-  }
-
   const returnObj = {
     ...providerHandlers,
     ...giteaHandlers,
@@ -6325,7 +6249,7 @@ export async function createRuntime({
           log.info("runtime stop step", { step: name, ms: Date.now() - stepStartedAt });
         }
       };
-      for (const timer of peerActivityTimers.values()) clearTimeout(timer);
+      peerWindows.stopActivityTimers();
       runtimePeers.dispose();
       unsubscribeSystemResume?.();
       shared.automationScheduler.stop();
@@ -6468,154 +6392,7 @@ export async function createRuntime({
     // Attaching profiles between desktops (host side). Desktop IPC only; the remote server gets `peerHost` for its
     // own listener and registers no route for any of the rest.
     peerHost: runtimePeers.peerHost,
-    getPeerHostState: () => runtimePeers.getHostState(),
-    setPeerHosting: (input: PeerHostingSettings) => runtimePeers.setHosting(input),
-    approvePeerPairing: (input: { pairingId: string; code: string }) => runtimePeers.approvePairing(input),
-    rejectPeerPairing: (pairingId: string) => runtimePeers.rejectPairing(pairingId),
-    removePeerDevice: (deviceId: string) => runtimePeers.removeDevice(deviceId),
-    renamePeerDevice: (input: { deviceId: string; name: string }) => runtimePeers.renameDevice(input),
-    peerHello: () => runtimePeers.hello(),
-    peerAttention: () => runtimePeers.attention(),
-    peerListDirectories: (requested: string) => runtimePeers.listDirectories(requested),
-    peerListAttachments: () => runtimePeers.listAttachments(),
-    peerReadAttachment: (request: AttachmentReadRequest) => runtimePeers.readAttachment(request),
-    getPeerHostAttention: () => runtimePeers.getPeerHostAttention(),
-    setPeerListenerInfo: (info: PeerListenerInfo) => runtimePeers.setListenerInfo(info),
-    // Attaching profiles between desktops (device side). Desktop IPC only: no remote route reaches any of these, and
-    // the window-bound ones resolve the host from the window's binding, never from the caller's request.
-    listPeerHosts: () => runtimePeers.listHosts(),
-    listPeerAttachments: (hostId: string) => runtimePeers.listHostAttachments(hostId),
-    getPeerGlobalNote: (hostId: string) => runtimePeers.getHostGlobalNote(hostId),
-    savePeerGlobalNote: (hostId: string, input: SaveInstallationNote) => runtimePeers.saveHostGlobalNote(hostId, input),
-    undoPeerGlobalNote: (hostId: string, input: UndoInstallationNote) => runtimePeers.undoHostGlobalNote(hostId, input),
-    startPeerAttachmentCopy: (request: PeerAttachmentCopyRequest, windowId: string) =>
-      runtimePeers.startAttachmentCopy(request, windowId),
-    cancelPeerAttachmentCopy: (copyId: string, windowId: string) => runtimePeers.cancelAttachmentCopy(copyId, windowId),
-    refreshPeerHost: (hostId: string, options?: { force?: boolean }) => runtimePeers.refreshHost(hostId, options),
-    startPeerPairing: (target: { address: string; port: number }) => runtimePeers.startPairing(target),
-    cancelPeerPairing: (attemptId: string) => runtimePeers.cancelPairing(attemptId),
-    removePeerHost: (hostId: string) => runtimePeers.removeHost(hostId),
-    updatePeerHostAddress: (target: { hostId: string; address: string; port: number }) =>
-      runtimePeers.updateHostAddress(target),
-    renamePeerHost: (input: { hostId: string; label: string }) => runtimePeers.renameHost(input),
-    acceptPeerHostVersion: (input: { hostId: string; hostAppVersion: string }) => runtimePeers.acceptHostVersion(input),
-    getWindowBackend: (windowId: string) => runtimePeers.getWindowBackend(windowId),
-    hasNativeDesktopActivityRecipients(): boolean {
-      return !getState().settings.remoteAccess.paused && mobileManager.desktopActivityRecipients().length > 0;
-    },
-    recordNativeDesktopInput(windowId: string, at: number): void {
-      if (desktopActivityLocked) return;
-      const now = Date.now();
-      for (const [id, timestamp] of nativeDesktopInput) {
-        if (now - timestamp > DESKTOP_ACTIVITY_TTL_MS) nativeDesktopInput.delete(id);
-      }
-      for (const [id, sample] of peerActivitySent) {
-        if (now - sample.at > DESKTOP_ACTIVITY_TTL_MS) peerActivitySent.delete(id);
-      }
-      for (const [id, sample] of peerActivityHosts) {
-        if (now - sample.at > DESKTOP_ACTIVITY_TTL_MS) peerActivityHosts.delete(id);
-      }
-      const previous = nativeDesktopInput.get(windowId);
-      nativeDesktopInput.set(windowId, at);
-      if (runtimePeers.isPeerWindow(windowId)) {
-        publishPeerDesktopInput(windowId, at, previous === undefined || at - previous >= DESKTOP_ACTIVITY_TTL_MS);
-        return;
-      }
-      const slot = getState().windowSlots.find((item) => item.id === windowId);
-      if (!slot) return;
-      const target = desktopActivityTarget(slot.profileId, slot.activeWorkspaceId, slot.activeSessionId);
-      if (target) mobileManager.recordDesktopInput("local", target, at);
-    },
-    setNativeDesktopActivityLocked(locked: boolean): void {
-      desktopActivityLocked = locked;
-      if (!locked) return;
-      mobileManager.lockDesktopActivity("local");
-      const at = Date.now();
-      for (const [hostId, { clientId }] of peerActivityHosts) {
-        void runtimePeers.peerClient
-          .request(hostId, {
-            method: "POST",
-            pathname: PEER_DESKTOP_ACTIVITY_PATH,
-            body: JSON.stringify({ at, locked: true }),
-            headers: { "content-type": "application/json", "x-strideterm-client-id": clientId },
-          })
-          .catch(() => undefined);
-      }
-      for (const timer of peerActivityTimers.values()) clearTimeout(timer);
-      peerActivityTimers.clear();
-      nativeDesktopInput.clear();
-      peerActivitySent.clear();
-      peerActivityHosts.clear();
-    },
-    recordPeerDesktopInput(
-      deviceId: string,
-      view: { profileId: string; activeWorkspaceId: string; activeSessionId: string },
-      at: number,
-      phones: string[],
-    ): void {
-      if (!getState().settings.integrations.peers.devices.some((device) => device.id === deviceId)) return;
-      if (at <= (peerLockedAt.get(deviceId) ?? 0) || at < (peerInputAt.get(deviceId) ?? 0)) return;
-      peerLockedAt.delete(deviceId);
-      for (const [id, timestamp] of peerInputAt) {
-        if (Date.now() - timestamp > DESKTOP_ACTIVITY_TTL_MS) peerInputAt.delete(id);
-      }
-      peerInputAt.set(deviceId, at);
-      const target = desktopActivityTarget(view.profileId, view.activeWorkspaceId, view.activeSessionId);
-      if (target)
-        mobileManager.recordDesktopInput(`peer:${deviceId}`, target, Math.min(at, Date.now()), new Set(phones));
-    },
-    lockPeerDesktopActivity(deviceId: string, at = Date.now()): void {
-      if (at < (peerInputAt.get(deviceId) ?? 0)) return;
-      peerInputAt.delete(deviceId);
-      const now = Date.now();
-      for (const [id, timestamp] of peerLockedAt) {
-        if (now - timestamp > DESKTOP_ACTIVITY_TTL_MS) peerLockedAt.delete(id);
-      }
-      peerLockedAt.set(deviceId, Math.max(at, peerLockedAt.get(deviceId) ?? 0));
-      mobileManager.lockDesktopActivity(`peer:${deviceId}`);
-    },
-    isPeerWindow: (windowId: string) => runtimePeers.isPeerWindow(windowId),
-    getLocalProfilesOverview: () => runtimePeers.getLocalProfilesOverview(),
-    createPeerWindowSlot: (input: { hostId: string; profileId: string; cloneFromWindowId?: string }) =>
-      runtimePeers.createPeerWindowSlot(input),
-    requirePeerHostOnline: (hostId: string) => runtimePeers.requireHostOnline(hostId),
-    retargetPeerWindow: (windowId: string, target: { hostId: string; profileId: string }) =>
-      runtimePeers.retargetPeerWindow(windowId, target),
-    async setPeerWindowFontSize(size: number): Promise<void> {
-      await runtimePeers.setTerminalFontSize(size);
-      broadcastState();
-    },
-    removePeerWindowSlot: (windowId: string) => runtimePeers.removePeerWindowSlot(windowId),
-    updatePeerWindowSlotBounds: (
-      windowId: string,
-      bounds: { x: number; y: number; width: number; height: number },
-      displayId?: number,
-    ) => runtimePeers.updatePeerWindowSlotBounds(windowId, bounds, displayId),
-    setPeerWindowProfile: (windowId: string, profileId: string) =>
-      runtimePeers.setPeerWindowProfile(windowId, profileId),
-    async peerWindowRequest(
-      windowId: string,
-      request: { method: string; pathname: string; headers?: Record<string, string>; body?: string },
-    ) {
-      const pathname = new URL(request.pathname, "http://localhost").pathname;
-      if (pathname === PEER_DESKTOP_ACTIVITY_PATH) throw new Error("Desktop activity requires native input");
-      const startedAt = Date.now();
-      const result = await runtimePeers.peerWindowRequest(windowId, request);
-      const at = nativeDesktopInput.get(windowId);
-      if (
-        result.status === 200 &&
-        request.method === "POST" &&
-        peerWindowNavigation.has(pathname) &&
-        at !== undefined &&
-        Math.abs(startedAt - at) < 400 &&
-        Date.now() - at < 2_000
-      ) {
-        publishPeerDesktopInput(windowId, at, true);
-      }
-      return result;
-    },
-    peerWindowOpenSocket: (windowId: string, query: Record<string, string>) =>
-      runtimePeers.peerWindowOpenSocket(windowId, query),
+    ...peerWindows.api,
 
     async checkForUpdates() {
       const result = await versionChecker.checkForUpdates(true);
