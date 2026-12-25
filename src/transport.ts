@@ -55,7 +55,6 @@ import {
   type TerminalReadyReason,
   terminalReadyReason,
   type RemoteTerminalReadyResult,
-  type RemoteRequestIssue,
   TERMINAL_READY_MAX_DISPATCH_ATTEMPTS,
   resolveRemoteSelection,
   type RemotePanelSelectionDetail,
@@ -63,10 +62,7 @@ import {
   REMOTE_PANEL_SELECTION_EVENT,
   REMOTE_PANEL_SELECTION_READY_EVENT,
   REMOTE_PANEL_SELECTION_READY_TIMEOUT_MS,
-  type ResourceDetail,
-  type ResourceInvalidate,
   type Transport,
-  type CallableTransport,
   type RemoteIssueOptions,
   type RemoteError,
   type WsMessage,
@@ -76,7 +72,6 @@ import { createRemoteMethods } from "./transport-remote-methods.js";
 import { createRemoteFetch } from "./transport-remote-fetch.js";
 import { createEventHub, bindElectronTransport } from "./transport-electron.js";
 import {
-  type RemoteResponse,
   type RemoteSocketEventMap,
   type RemoteSocket,
   type RemoteTransportIo,
