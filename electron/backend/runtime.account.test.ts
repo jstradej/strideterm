@@ -327,7 +327,7 @@ describe("the runtime's passwordless sign-in wiring", () => {
     // A source check because the failure lives in a wiring decision rather than in a branch: what
     // went wrong was WHERE the client was constructed, and a behavioural test would need a live
     // emulator plus an owner session to reach the token at all.
-    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 57);
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 58);
     // One construction site, reachable without the transport.
     expect(source).toMatch(/const ensureInstallationRestClient = \(config: MobileFirebaseConfig\)/);
     expect(source.match(/createMobileFirebaseRestClient\(\{/g) ?? []).toHaveLength(1);
@@ -339,7 +339,7 @@ describe("the runtime's passwordless sign-in wiring", () => {
   });
 
   test("starts the claims listener when the shared installation client is first created", async () => {
-    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 57);
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 58);
     const clientConstruction = source.indexOf("installationRestClient ??= createMobileFirebaseRestClient({");
     const listenerKick = source.indexOf("startInstallationTokenRefresh?.();");
     const listenerFactory = source.indexOf("startInstallationTokenRefresh = () => {");
