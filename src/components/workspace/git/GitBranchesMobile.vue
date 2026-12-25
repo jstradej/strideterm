@@ -115,19 +115,13 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from "vue";
-import DiffLoadingIndicator from "../../shared/DiffLoadingIndicator.vue";
+import { ref } from "vue";
+import { MonacoDiffPanel } from "./commit-diff-panel.js";
 import BranchTreePane, { type BranchTreeNode } from "./BranchTreePane.vue";
 import GitTreeGraph from "./GitTreeGraph.vue";
 import GitChangeTree from "./GitChangeTree.vue";
 import Spinner from "../../common/Spinner.vue";
 import type { GraphCommit } from "./useBranchTree.js";
-
-const MonacoDiffPanel = defineAsyncComponent({
-  loader: () => import("../../shared/MonacoDiffPanel.vue"),
-  loadingComponent: DiffLoadingIndicator,
-  delay: 0,
-});
 
 defineProps<{
   historySplit: boolean;

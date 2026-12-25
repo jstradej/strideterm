@@ -393,8 +393,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import DiffLoadingIndicator from "../../shared/DiffLoadingIndicator.vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { MonacoDiffPanel } from "./commit-diff-panel.js";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
 import { useAppStore } from "../../../stores/app.js";
@@ -415,12 +415,6 @@ import { useGitPaneLayout } from "./useGitPaneLayout.js";
 import { useBranchTree, type GraphCommit } from "./useBranchTree.js";
 import { useBranchTabActions } from "./useBranchActions.js";
 import { REVIEW_PROVIDERS, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
-
-const MonacoDiffPanel = defineAsyncComponent({
-  loader: () => import("../../shared/MonacoDiffPanel.vue"),
-  loadingComponent: DiffLoadingIndicator,
-  delay: 0,
-});
 
 const props = withDefaults(
   defineProps<{
