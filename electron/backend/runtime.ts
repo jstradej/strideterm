@@ -344,7 +344,7 @@ export async function createRuntime({
       },
     },
   });
-  const { getPayload, broadcastState, schedulePersist } = payload;
+  const { getPayload, broadcastState } = payload;
 
   // A draft publish this runtime claimed before it last stopped never got its
   // outcome recorded; release it (as failed, with a reason) before anything
@@ -387,8 +387,7 @@ export async function createRuntime({
     },
   });
   notifyServer.start();
-  const { notifySecret, registerNotifyUrl, unregisterNotifyUrl, startAgentNotifyServer, stopAgentNotifyServer } =
-    notifyServer;
+  const { notifySecret, startAgentNotifyServer, stopAgentNotifyServer } = notifyServer;
 
   const ssh = createRuntimeSsh({
     dependencies,
@@ -412,17 +411,7 @@ export async function createRuntime({
       },
     },
   });
-  const {
-    sshFileService,
-    sshManager,
-    enableAgentSshMcp,
-    isSshMcpSessionId,
-    isSshTestSessionId,
-    isSshKeyTransferSessionId,
-    sshFileApi,
-    sshFile,
-    stopAllSshTests,
-  } = ssh;
+  const { sshFileService, sshManager, enableAgentSshMcp, sshFileApi, sshFile, stopAllSshTests } = ssh;
   if (enableAgentSshMcp) await ssh.startMcpBroker();
 
   const terminalIo = createRuntimeTerminalIo({
@@ -457,19 +446,10 @@ export async function createRuntime({
       },
     },
   });
-  const {
-    terminalReplay,
-    clearTerminalReplay,
-    destroyTerminalReplay,
-    appendTerminalReplay,
-    replyFrames,
-    isInInteractionGrace,
-    clearWorkspaceTerminalReplay,
-    dropViewerFocus,
-  } = terminalIo;
+  const { terminalReplay, clearTerminalReplay } = terminalIo;
   const sessionModule = createRuntimeSessions({
     shared,
-    unregisterNotifyUrl,
+    unregisterNotifyUrl: notifyServer.unregisterNotifyUrl,
     discardPermissionOffers: (...args) => permissions.discardPermissionOffers(...args),
     terminalReplay,
     broadcastState,
@@ -483,7 +463,7 @@ export async function createRuntime({
     SessionManagerImpl,
     sshManager,
     notifySecret,
-    registerNotifyUrl,
+    registerNotifyUrl: notifyServer.registerNotifyUrl,
     reviewBridgeStore,
     processInfo,
     enableAgentSshMcp,
@@ -525,15 +505,7 @@ export async function createRuntime({
       },
     },
   });
-  const {
-    runtimeSandbox,
-    sessions,
-    reviewTrust,
-    retireSession,
-    recheckClaudeAvailability,
-    ensureSessionSafe,
-    runtimeCredentials,
-  } = sessionModule;
+  const { runtimeSandbox, sessions, reviewTrust, runtimeCredentials } = sessionModule;
   // Turns as the monitor sees them. The signal is not enough: the task runner consumes `UserPromptSubmit` of its
   // tabs before the signal learns of it, and automation consumes the idle `Stop`.
   const usageTurns = new Map<string, { promptAt: number; turnActive: boolean }>();
@@ -571,7 +543,7 @@ export async function createRuntime({
       },
     },
   });
-  const { agentPromptFacts, trackShellMarks } = agentHandoff;
+  const { agentPromptFacts } = agentHandoff;
   // What strIDEterm itself may send into an agent tab the user works in (agent handoff).
   const agentLivePrompts = createAgentLivePrompts({
     facts: (sessionId) => agentPromptFacts(sessionId),
@@ -632,8 +604,6 @@ export async function createRuntime({
     getGitHubConnections,
     getGitLabConnections,
     getGiteaSettings,
-    getAllProviderConnections,
-    getReviewBridgeSnapshot,
     azure,
     github,
     gitlab,
@@ -643,17 +613,11 @@ export async function createRuntime({
     getAzureSettings,
     getGitHubSettings,
     getGitLabSettings,
-    parseAzureReviewWorkspaceHint,
-    normalizeFsPath,
     createAzureWorkspaceReviewPanels,
     githubAuditLogStore,
     gitlabAuditLogStore,
     giteaAuditLogStore,
-    providerConnectionsFromSettings,
     automationEventBus,
-    resolveGitConnection,
-    getProviderSettings,
-    refreshProvider,
   } = providerManagers;
   ssh.subscribe();
   const terminalEnvironment = getTerminalEnvironmentImpl();
@@ -696,11 +660,7 @@ export async function createRuntime({
       },
     },
   });
-  const {
-    checkAndForwardPrNotificationsToTelegram,
-    checkAndForwardPipelineNotificationsToTelegram,
-    reconfigureTelegram,
-  } = telegram;
+  const { reconfigureTelegram } = telegram;
   telegram.start();
 
   const {
@@ -783,13 +743,13 @@ export async function createRuntime({
     telegramManager,
     store,
     conversationHistory,
-    dropViewerFocus,
-    getProviderSettings,
+    dropViewerFocus: terminalIo.dropViewerFocus,
+    getProviderSettings: providerManagers.getProviderSettings,
     gitea,
     getGiteaConnections,
     gitlab,
     getPayload,
-    ensureSessionSafe,
+    ensureSessionSafe: sessionModule.ensureSessionSafe,
     refreshDocker,
     reviewBridgeStore,
     git,
@@ -803,19 +763,19 @@ export async function createRuntime({
     startAgentNotifyServer,
     notifySecret,
     shellMarkTails,
-    isSshMcpSessionId,
+    isSshMcpSessionId: ssh.isSshMcpSessionId,
     clearTerminalReplay,
-    retireSession,
-    destroyTerminalReplay,
-    isSshTestSessionId,
-    isSshKeyTransferSessionId,
-    appendTerminalReplay,
-    replyFrames,
-    trackShellMarks,
-    isInInteractionGrace,
+    retireSession: sessionModule.retireSession,
+    destroyTerminalReplay: terminalIo.destroyTerminalReplay,
+    isSshTestSessionId: ssh.isSshTestSessionId,
+    isSshKeyTransferSessionId: ssh.isSshKeyTransferSessionId,
+    appendTerminalReplay: terminalIo.appendTerminalReplay,
+    replyFrames: terminalIo.replyFrames,
+    trackShellMarks: agentHandoff.trackShellMarks,
+    isInInteractionGrace: terminalIo.isInInteractionGrace,
     execFileTextImpl,
     rmPathImpl,
-    clearWorkspaceTerminalReplay,
+    clearWorkspaceTerminalReplay: terminalIo.clearWorkspaceTerminalReplay,
     getAzureSettings,
     azure,
     getGitLabSettings,
@@ -826,7 +786,7 @@ export async function createRuntime({
     managerForProvider,
     reviewBridgeRoot,
     azureReviewStore,
-    refreshProvider,
+    refreshProvider: providerManagers.refreshProvider,
     tunnel,
     stopAgentNotifyServer,
     reconfigureTelegram,
@@ -1016,11 +976,7 @@ export async function createRuntime({
     mobileDeviceStore,
     mobileRelayE2eSessionStore,
     mobileAuditLogStore,
-    mobileCommandDispatcher,
     mobileWebSessionTicketStore,
-    mobileNotificationOrigins,
-    setLiveMobileSessions,
-    RELAY_OFF,
     mobileAuditFileLogger,
     mobileIdempotencyStore,
   } = mobileIdentity;
@@ -1034,20 +990,7 @@ export async function createRuntime({
     reconfigureMobile: (...args) => mobileRelay.reconfigureMobile(...args),
     userDataPath,
   });
-  const {
-    ensureInstallationRestClient,
-    declaredEnvironment,
-    MOBILE_FIREBASE_REFRESH_TOKEN_REF,
-    MOBILE_ACCOUNT_BINDING_REF,
-    MOBILE_REGISTRATION_ONBOARDING_REF,
-    readInstallationBinding,
-    writeInstallationBinding,
-    bootstrapTrust,
-    environmentMismatch,
-    bootstrapClient,
-    configuredFirebase,
-    registrationOnboarding,
-  } = installationClient;
+  const { ensureInstallationRestClient, declaredEnvironment, readInstallationBinding } = installationClient;
 
   const mobileManagerModule = createRuntimeMobileManager({
     shared,
@@ -1058,13 +1001,13 @@ export async function createRuntime({
     mobileOwnPublicKeyBase64,
     mobileOwnKeyPair,
     getState,
-    mobileCommandDispatcher,
+    mobileCommandDispatcher: mobileIdentity.mobileCommandDispatcher,
     mobileWebSessionTicketStore,
-    mobileNotificationOrigins,
+    mobileNotificationOrigins: mobileIdentity.mobileNotificationOrigins,
     mobileRelayE2eSessionStore,
     getPayload,
   });
-  const { mobileManager, mobileTransportDeps, mobileTransport, mobileSystemChannel } = mobileManagerModule;
+  const { mobileManager, mobileSystemChannel } = mobileManagerModule;
 
   // THE ACCOUNT MANAGER (plan §8.1). Built once, like MobileManager, and for the same reason: one
   // per installation whatever the window count, so every window renders the same derived state
@@ -1090,20 +1033,20 @@ export async function createRuntime({
     mobileManager,
     credentialStore,
     MOBILE_DEVICE_ID_REF,
-    MOBILE_FIREBASE_REFRESH_TOKEN_REF,
-    MOBILE_ACCOUNT_BINDING_REF,
-    MOBILE_REGISTRATION_ONBOARDING_REF,
+    MOBILE_FIREBASE_REFRESH_TOKEN_REF: installationClient.MOBILE_FIREBASE_REFRESH_TOKEN_REF,
+    MOBILE_ACCOUNT_BINDING_REF: installationClient.MOBILE_ACCOUNT_BINDING_REF,
+    MOBILE_REGISTRATION_ONBOARDING_REF: installationClient.MOBILE_REGISTRATION_ONBOARDING_REF,
     readInstallationBinding,
-    writeInstallationBinding,
+    writeInstallationBinding: installationClient.writeInstallationBinding,
     mobileAuditLogStore,
-    bootstrapTrust,
-    environmentMismatch,
+    bootstrapTrust: installationClient.bootstrapTrust,
+    environmentMismatch: installationClient.environmentMismatch,
     getState,
     mobileSecureStorageAvailable,
     userDataPath,
-    bootstrapClient,
-    configuredFirebase,
-    mobileTransportDeps,
+    bootstrapClient: installationClient.bootstrapClient,
+    configuredFirebase: installationClient.configuredFirebase,
+    mobileTransportDeps: mobileManagerModule.mobileTransportDeps,
   });
   const { cancelOnlineBootstrap, accountManager, ensureOnlineServicesReady } = account;
 
@@ -1113,7 +1056,7 @@ export async function createRuntime({
     shared,
     dependencies,
     credentialStore,
-    mobileTransport,
+    mobileTransport: mobileManagerModule.mobileTransport,
     declaredEnvironment,
     readInstallationBinding,
     getState,
@@ -1124,15 +1067,15 @@ export async function createRuntime({
     mobileManager,
     ensureOnlineServicesReady,
     mobileAuditLogStore,
-    setLiveMobileSessions,
+    setLiveMobileSessions: mobileIdentity.setLiveMobileSessions,
     mobileOwnKeyPair,
     mobileWebSessionTicketStore,
-    RELAY_OFF,
+    RELAY_OFF: mobileIdentity.RELAY_OFF,
     accountManager,
     broadcastState,
     getPayload,
     MOBILE_SECURE_STORAGE_REQUIRED_MESSAGE,
-    registrationOnboarding,
+    registrationOnboarding: installationClient.registrationOnboarding,
     store,
   });
   const { reconfigureMobile } = mobileRelay;
@@ -1203,23 +1146,19 @@ export async function createRuntime({
     getGitHubConnections,
     getGitLabSettings,
     getGitLabConnections,
-    parseAzureReviewWorkspaceHint,
-    normalizeFsPath,
+    parseAzureReviewWorkspaceHint: providerManagers.parseAzureReviewWorkspaceHint,
+    normalizeFsPath: providerManagers.normalizeFsPath,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     createAzureWorkspaceReviewPanels: createAzureWorkspaceReviewPanels as (templates: any[]) => any[],
     findWorkspace: findWorkspace as unknown as (state: AppState, workspaceId: string) => WorkspaceState | null,
   });
   const {
-    ensureAzureWorkspace,
     refreshAzure,
     scheduleAzurePolling,
-    ensureGitHubWorkspace,
     refreshGitHub,
     scheduleGitHubPolling,
-    ensureGitLabWorkspace,
     refreshGitLab,
     scheduleGitLabPolling,
-    ensureGiteaWorkspace,
     refreshGitea,
     scheduleGiteaPolling,
   } = providerLifecycle;
@@ -1340,7 +1279,7 @@ export async function createRuntime({
       clearTerminalReplay,
       shared,
       resetSessionSignal,
-      schedulePersist,
+      schedulePersist: payload.schedulePersist,
       sessionSignals,
       projectAlerts,
       clearProjectAlerts,
@@ -1421,7 +1360,7 @@ export async function createRuntime({
     telegramManager,
     resolveProfileDisplayName,
     automationJournal,
-    providerConnectionsFromSettings,
+    providerConnectionsFromSettings: providerManagers.providerConnectionsFromSettings,
     store,
     terminalReplay,
     sessions,
@@ -1462,7 +1401,6 @@ export async function createRuntime({
   const {
     reportAutomationError,
     stopAutomationRuns,
-    automationDefinitionsFor,
     githubIssuePoller,
     gitlabIssuePoller,
     giteaIssuePoller,
@@ -1714,7 +1652,7 @@ export async function createRuntime({
     broadcastState,
     refreshGit,
     resolveGitWorkspace,
-    resolveGitConnection,
+    resolveGitConnection: providerManagers.resolveGitConnection,
     resolveGitRootPath,
     runGitWorkspaceAction,
     recordWorkspaceWork,
@@ -1735,7 +1673,7 @@ export async function createRuntime({
     getState,
     gitea,
     giteaAuditLogStore,
-    ensureGiteaWorkspace,
+    ensureGiteaWorkspace: providerLifecycle.ensureGiteaWorkspace,
     refreshGitea,
     scheduleGiteaPolling,
     getWindowProfileId,
@@ -1756,9 +1694,9 @@ export async function createRuntime({
     refreshAzure,
     refreshGitHub,
     refreshGitLab,
-    ensureAzureWorkspace,
-    ensureGitHubWorkspace,
-    ensureGitLabWorkspace,
+    ensureAzureWorkspace: providerLifecycle.ensureAzureWorkspace,
+    ensureGitHubWorkspace: providerLifecycle.ensureGitHubWorkspace,
+    ensureGitLabWorkspace: providerLifecycle.ensureGitLabWorkspace,
     scheduleAzurePolling,
     scheduleGitHubPolling,
     scheduleGitLabPolling,
@@ -1774,7 +1712,7 @@ export async function createRuntime({
     finalizeWorkspaceRemoval,
     taskRunner,
     execFileTextImpl,
-    recheckClaudeAvailability,
+    recheckClaudeAvailability: sessionModule.recheckClaudeAvailability,
     resolveCallerProfileId,
     assertNoConflictingActiveTask,
     worktreeTreePath,
@@ -1786,7 +1724,6 @@ export async function createRuntime({
     providerHandlers,
     giteaHandlers,
     jiraCache,
-    jiraManager,
     gitHandlers,
     sshHandlers,
     dockerHandlers,
@@ -1796,7 +1733,7 @@ export async function createRuntime({
 
   const taskService = taskAgents.createRuntimeTaskService();
   const jiraPollingModule = createRuntimeJiraPolling({
-    jiraManager,
+    jiraManager: handlers.jiraManager,
     getState,
     userDataPath,
     shared,
@@ -1804,12 +1741,11 @@ export async function createRuntime({
     automationEventBus,
     raiseAlertBase,
   });
-  const { syncJiraPolling, jiraManagerForMcp, jiraConnections, loadJiraPollingStateFile, saveJiraPollingStateFile } =
-    jiraPollingModule;
+  const { syncJiraPolling, loadJiraPollingStateFile, saveJiraPollingStateFile } = jiraPollingModule;
   const internalMcp = createRuntimeInternalMcp({
     getState,
-    jiraManagerForMcp,
-    jiraConnections,
+    jiraManagerForMcp: jiraPollingModule.jiraManagerForMcp,
+    jiraConnections: jiraPollingModule.jiraConnections,
     store,
     broadcastState,
     providerHandlers,
@@ -1830,7 +1766,7 @@ export async function createRuntime({
     automationJournal,
     automationAgentChanges,
     automationCreateKeys,
-    automationDefinitionsFor,
+    automationDefinitionsFor: automations.automationDefinitionsFor,
     late: {
       get returnObj() {
         return returnObj;
