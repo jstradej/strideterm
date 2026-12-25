@@ -26,6 +26,7 @@ import { reviewBridgeCliPath, type RuntimeDependencies } from "./runtime-context
 import { randomUUID } from "node:crypto";
 import { APP_CONFIG } from "../../config/app-config.js";
 import type { RuntimeSharedState } from "./runtime-shared-state.js";
+import type { createAzureAuditLogStore } from "./azure-audit-log-store.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Untyped = any;
@@ -46,7 +47,7 @@ export interface RuntimeProviderManagersCtx {
   credentialStore: Untyped;
   azureReviewStore: Untyped;
   reviewBridgeStore: Untyped;
-  auditLogStore: Untyped;
+  auditLogStore: ReturnType<typeof createAzureAuditLogStore>;
   dependencies: RuntimeDependencies;
   execFileTextImpl: Untyped;
   reviewBridgeRoot: string;

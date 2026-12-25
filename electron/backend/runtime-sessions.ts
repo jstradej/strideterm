@@ -45,6 +45,9 @@ import type { RuntimeSharedState } from "./runtime-shared-state.js";
 import type { AgentTaskRunner } from "./agent-task-runner.js";
 import { getLogger } from "./logger.js";
 
+import type { createReviewGitService } from "./review-git/service.js";
+import type { TerminalReplayStore } from "./terminal-replay-buffer.js";
+
 const log = getLogger("runtime");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,7 +58,7 @@ export interface RuntimeSessionsLate {
   readonly taskRunner: AgentTaskRunner;
   readonly deleteSessionSignal: (sessionId: string) => void;
   readonly reportAutomationError: (workspaceId: string, error: unknown) => void;
-  readonly reviewGitService: Untyped;
+  readonly reviewGitService: ReturnType<typeof createReviewGitService>;
   readonly clearAlertSession: (sessionId: string, expectedAlertId?: string) => boolean;
   readonly clearProjectAlerts: (projectId: string, panelId?: string | null) => void;
   readonly resetSessionSignal: (sessionId: string) => void;
@@ -68,7 +71,7 @@ export interface RuntimeSessionsCtx {
   shared: RuntimeSharedState;
   unregisterNotifyUrl: (sessionId: string) => void;
   discardPermissionOffers: (match: (record: { sessionId?: string }) => boolean, reason: string) => void;
-  terminalReplay: Untyped;
+  terminalReplay: TerminalReplayStore;
   broadcastState: () => void;
   userDataPath: string;
   reviewBridgeRoot: string;
