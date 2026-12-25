@@ -17,18 +17,9 @@
 
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { Effect } from "effect";
 import type { CredentialStore } from "./shared/credential-store.js";
 import { getLogger } from "./logger.js";
 import { REVIEW_WORKSPACE_KINDS } from "../shared/review-providers.js";
-import { runEffect } from "./effect/runtime.js";
-import {
-  TelegramApiError,
-  TelegramAuthError,
-  TelegramRateLimitError,
-  TelegramNetworkError,
-} from "./effect/errors/telegram-errors.js";
-import type { TelegramError } from "./effect/errors/telegram-errors.js";
 import type { TelegramAuditLogStore } from "./telegram-audit-log-store.js";
 import {
   type TelegramConnectionConfig,
@@ -48,14 +39,10 @@ import {
   sortWorkspacesStarredFirst,
   type PendingRequest,
   type ProfileResolutionSource,
-  MAX_CONTEXT_AGE_MS,
-  MAX_CONTEXT_ENTRIES,
   PENDING_TIMEOUT_MS,
   TASK_COMMAND_COOLDOWN_MS,
   GETUPDATES_LONG_POLL_SEC,
   GETUPDATES_HTTP_TIMEOUT_MS,
-  DEFAULT_HTTP_TIMEOUT_MS,
-  telegramRetry,
   truncateAlertMessage,
   isAbortError,
   type CallbackAction,
@@ -63,6 +50,7 @@ import {
   escapeInlineCode,
   normalizeBranchName,
 } from "./telegram-manager-support.js";
+import * as telegramApiClient from "./telegram-api-client.js";
 export {
   type TelegramConnectionConfig,
   type TelegramAlertContext,
@@ -83,30 +71,40 @@ const log = getLogger("telegram"); // 10 minutes
 const MAX_FORWARDED_PR_KEYS = 1000;
 
 export class TelegramManager extends EventEmitter {
-  private credentialStore: CredentialStore;
-  private auditLogStore: TelegramAuditLogStore | null;
-  private connections: TelegramConnectionConfig[] = [];
-  private pollTimer: ReturnType<typeof setTimeout> | null = null;
-  private pollOffsets: Map<string, number> = new Map();
-  private running: boolean = false;
-  private currentPollAbort: AbortController | null = null;
+  /** @internal */
+  credentialStore: CredentialStore;
+  /** @internal */
+  auditLogStore: TelegramAuditLogStore | null;
+  /** @internal */
+  connections: TelegramConnectionConfig[] = [];
+  /** @internal */
+  pollTimer: ReturnType<typeof setTimeout> | null = null;
+  /** @internal */
+  pollOffsets: Map<string, number> = new Map();
+  /** @internal */
+  running: boolean = false;
+  /** @internal */
+  currentPollAbort: AbortController | null = null;
   /** Consecutive poll failures per connection — used to back off when the
    * network is flaky so we don't hammer Telegram with `getUpdates` calls
    * that are about to fail anyway. Reset on the first successful poll. */
-  private consecutivePollFailures: Map<string, number> = new Map();
+  /** @internal */
+  consecutivePollFailures: Map<string, number> = new Map();
 
   /** Maps Telegram message_id → alert context, per connection */
-  private contextByMessageId: Map<number, { context: TelegramAlertContext; connectionId: string; at: number }> =
-    new Map();
+  /** @internal */
+  contextByMessageId: Map<number, { context: TelegramAlertContext; connectionId: string; at: number }> = new Map();
 
   /** Pending text input requests (awaiting user's next message in chat) */
-  private pendingRequests: Map<string, PendingRequest> = new Map(); // chatId → PendingRequest
+  /** @internal */
+  pendingRequests: Map<string, PendingRequest> = new Map(); // chatId → PendingRequest
 
   /** Bounded LRU of PR keys already forwarded so we don't double-notify */
   private forwardedPrKeys: Map<string, number> = new Map();
 
   /** Per-chat cooldown for /task (and similar destructive commands) */
-  private lastTaskCommandAt: Map<string, number> = new Map();
+  /** @internal */
+  lastTaskCommandAt: Map<string, number> = new Map();
 
   /** Per-chat profile pin (chatId → profileId), set when the user answers the
    * profile picker or runs /profile. Lets follow-up commands skip the picker
@@ -114,15 +112,19 @@ export class TelegramManager extends EventEmitter {
    * restart (the only-open-profile default below covers the common case
    * across restarts) and validated against the current profile list at use
    * time so a deleted profile can never be silently targeted. */
-  private pinnedProfileByChat: Map<string, string> = new Map();
+  /** @internal */
+  pinnedProfileByChat: Map<string, string> = new Map();
 
   /** Last auto-resolved profile announced per chat ("Acting on profile X")
    * so the notice is sent once per change, not on every command. */
-  private announcedProfileByChat: Map<string, string> = new Map();
+  /** @internal */
+  announcedProfileByChat: Map<string, string> = new Map();
 
   /** Runtime-provided getter for current workspace list — used by /status and /task commands */
-  private getWorkspaces: (() => TelegramWorkspaceInfo[]) | null = null;
-  private getWindowSlots:
+  /** @internal */
+  getWorkspaces: (() => TelegramWorkspaceInfo[]) | null = null;
+  /** @internal */
+  getWindowSlots:
     (() => { id: string; profileId: string; activeWorkspaceId?: string; lastFocusedAt?: number }[]) | null = null;
 
   /** Runtime-provided getter for the active profile id — used by /task to filter candidates */
@@ -130,18 +132,22 @@ export class TelegramManager extends EventEmitter {
   private getProfiles: (() => TelegramProfileInfo[]) | null = null;
 
   /** Runtime-provided getter for current PR list — used by /prs command */
-  private getPrInfos: (() => TelegramPrInfo[]) | null = null;
+  /** @internal */
+  getPrInfos: (() => TelegramPrInfo[]) | null = null;
 
   /** Runtime-provided getter for tunnel/remote-access info — used by /tunnel command */
-  private getTunnelInfo: (() => TelegramTunnelInfo) | null = null;
+  /** @internal */
+  getTunnelInfo: (() => TelegramTunnelInfo) | null = null;
 
   /** Runtime-provided action that re-establishes the Cloudflare tunnel —
    * used by the /tunnel "Reconnect" button and `/tunnel reconnect`. */
-  private reconnectTunnel: (() => Promise<void>) | null = null;
+  /** @internal */
+  reconnectTunnel: (() => Promise<void>) | null = null;
 
   /** Guards against double-taps on the Reconnect button while a reconnect
    * is still in flight (cloudflared restart takes several seconds). */
-  private tunnelReconnectInFlight = false;
+  /** @internal */
+  tunnelReconnectInFlight = false;
 
   constructor({
     credentialStore,
@@ -202,7 +208,8 @@ export class TelegramManager extends EventEmitter {
     this.reconnectTunnel = fn;
   }
 
-  private _profileChoices(): TelegramProfileInfo[] {
+  /** @internal */
+  _profileChoices(): TelegramProfileInfo[] {
     // Commands are PROFILE-scoped, not window-scoped: every existing profile
     // is a valid target, even one with no desktop window (runtime-only
     // commands work headless; window-needing commands resolve/spawn a window
@@ -227,7 +234,8 @@ export class TelegramManager extends EventEmitter {
     return [{ id: active, name: active }];
   }
 
-  private _resolveCommandProfile(
+  /** @internal */
+  _resolveCommandProfile(
     conn: TelegramConnectionConfig,
     explicitProfileId?: string,
   ): { profileId: string; source: ProfileResolutionSource } | null {
@@ -264,7 +272,8 @@ export class TelegramManager extends EventEmitter {
     return null;
   }
 
-  private _profileName(profileId: string): string {
+  /** @internal */
+  _profileName(profileId: string): string {
     const profile = this._profileChoices().find((p) => p.id === profileId);
     return profile?.name || profileId;
   }
@@ -290,7 +299,8 @@ export class TelegramManager extends EventEmitter {
     );
   }
 
-  private async _resolveProfileOrPrompt(
+  /** @internal */
+  async _resolveProfileOrPrompt(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -411,7 +421,8 @@ export class TelegramManager extends EventEmitter {
    * `getSecret` is only invoked when a connection was found, matching every
    * call site's original short-circuit behavior.
    */
-  private _tokenForChat(chatId: string): { conn: TelegramConnectionConfig | undefined; token: string } {
+  /** @internal */
+  _tokenForChat(chatId: string): { conn: TelegramConnectionConfig | undefined; token: string } {
     const conn = this.connections.find((c) => c.chatId === chatId);
     const token = conn ? this.credentialStore.getSecret(conn.botTokenRef) : "";
     return { conn, token };
@@ -467,9 +478,8 @@ export class TelegramManager extends EventEmitter {
   }
 
   /** Same-profile windows labeled by their 1-based index + active workspace name. */
-  private _screenshotWindowCandidates(
-    profileId: string,
-  ): { windowId: string; label: string; lastFocusedAt?: number }[] {
+  /** @internal */
+  _screenshotWindowCandidates(profileId: string): { windowId: string; label: string; lastFocusedAt?: number }[] {
     const slots = this.getWindowSlots?.() ?? [];
     const workspaces = this.getWorkspaces?.() ?? [];
     return slots
@@ -486,7 +496,8 @@ export class TelegramManager extends EventEmitter {
    * same-profile window labeled by its active workspace, and a workspace
    * picker. Never silently picks one of several windows.
    */
-  private async _sendScreenshotWindowMenu(
+  /** @internal */
+  async _sendScreenshotWindowMenu(
     token: string,
     chatId: string,
     profileId: string,
@@ -886,7 +897,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private async _sendAlertToConnection(conn: TelegramConnectionConfig, payload: TelegramAlertPayload): Promise<void> {
+  /** @internal */
+  async _sendAlertToConnection(conn: TelegramConnectionConfig, payload: TelegramAlertPayload): Promise<void> {
     const token = this.credentialStore.getSecret(conn.botTokenRef);
     if (!token) {
       log.warn("telegram alert skipped: no token for connection", { connectionId: conn.id });
@@ -965,7 +977,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private _buildAlertText(payload: TelegramAlertPayload): string {
+  /** @internal */
+  _buildAlertText(payload: TelegramAlertPayload): string {
     const icon = this._kindIcon(payload.kind);
     const message = truncateAlertMessage(payload.message || "");
     const workspace = payload.workspaceName ? escapeMarkdown(payload.workspaceName) : "";
@@ -1036,7 +1049,8 @@ export class TelegramManager extends EventEmitter {
     return lines.join("\n");
   }
 
-  private _buildKeyboard(payload: TelegramAlertPayload): Array<Array<{ text: string; callback_data: string }>> | null {
+  /** @internal */
+  _buildKeyboard(payload: TelegramAlertPayload): Array<Array<{ text: string; callback_data: string }>> | null {
     // Callback data is just the action code; full context is looked up via
     // contextByMessageId on the message the button is attached to.
     const { kind, prKey, provider } = payload;
@@ -1078,7 +1092,8 @@ export class TelegramManager extends EventEmitter {
     return null;
   }
 
-  private _kindIcon(kind: string): string {
+  /** @internal */
+  _kindIcon(kind: string): string {
     switch (kind) {
       case "completed":
         return "✅";
@@ -1107,7 +1122,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private _humanizeDetail(detail: string): string {
+  /** @internal */
+  _humanizeDetail(detail: string): string {
     if (detail.startsWith("rate-limited:")) {
       const rest = detail.slice("rate-limited:".length);
       return `Rate limited${rest ? `: ${rest}` : ""}`;
@@ -1329,7 +1345,8 @@ export class TelegramManager extends EventEmitter {
     log.info("telegram polling stopped");
   }
 
-  private _scheduleNextPoll(): void {
+  /** @internal */
+  _scheduleNextPoll(): void {
     if (!this.running) return;
     if (this.pollTimer !== null) {
       clearTimeout(this.pollTimer);
@@ -1364,7 +1381,8 @@ export class TelegramManager extends EventEmitter {
     }, delay);
   }
 
-  private async _poll(): Promise<void> {
+  /** @internal */
+  async _poll(): Promise<void> {
     if (!this.running) return;
 
     for (const conn of this.connections) {
@@ -1389,7 +1407,8 @@ export class TelegramManager extends EventEmitter {
     this._scheduleNextPoll();
   }
 
-  private async _pollConnection(conn: TelegramConnectionConfig): Promise<void> {
+  /** @internal */
+  async _pollConnection(conn: TelegramConnectionConfig): Promise<void> {
     const token = this.credentialStore.getSecret(conn.botTokenRef);
     if (!token) {
       log.debug("telegram poll skipped: no token", { connectionId: conn.id });
@@ -1446,7 +1465,8 @@ export class TelegramManager extends EventEmitter {
    * are preserved unchanged here rather than merged into one, to avoid
    * silently changing either call site's behavior.
    */
-  private _helpText(variant: "full" | "short"): string {
+  /** @internal */
+  _helpText(variant: "full" | "short"): string {
     if (variant === "short") {
       return [
         "📖 *strIDEterm bot commands:*",
@@ -1478,7 +1498,8 @@ export class TelegramManager extends EventEmitter {
     ].join("\n");
   }
 
-  private async _handleMessage(msg: TgMessage, conn: TelegramConnectionConfig, token: string): Promise<void> {
+  /** @internal */
+  async _handleMessage(msg: TgMessage, conn: TelegramConnectionConfig, token: string): Promise<void> {
     const chatId = String(msg.chat.id);
     if (chatId !== conn.chatId) {
       log.debug("telegram message ignored: chatId mismatch", { expected: conn.chatId, got: chatId });
@@ -1893,7 +1914,8 @@ export class TelegramManager extends EventEmitter {
 
   // --- Command handlers ---
 
-  private async _handleStatusCommand(
+  /** @internal */
+  async _handleStatusCommand(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -1941,7 +1963,8 @@ export class TelegramManager extends EventEmitter {
     });
   }
 
-  private async _handleWorkspacesCommand(
+  /** @internal */
+  async _handleWorkspacesCommand(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -1975,7 +1998,8 @@ export class TelegramManager extends EventEmitter {
     await this._sendText(token, chatId, lines.join("\n"), true);
   }
 
-  private async _handleTaskCommand(
+  /** @internal */
+  async _handleTaskCommand(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -2073,7 +2097,8 @@ export class TelegramManager extends EventEmitter {
    *   - Pick workspace → present workspace-selection (numbered list);
    *     after pick, emit `screenshot-workspace`
    */
-  private async _handleScreenshotCommand(
+  /** @internal */
+  async _handleScreenshotCommand(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -2175,7 +2200,8 @@ export class TelegramManager extends EventEmitter {
    * Help row at the bottom. Telegram renders this nicely on mobile and
    * desktop alike.
    */
-  private async _handleMenuCommand(chatId: string, token: string): Promise<void> {
+  /** @internal */
+  async _handleMenuCommand(chatId: string, token: string): Promise<void> {
     const workspaces = this.getWorkspaces?.() ?? [];
     const profileCount =
       this._profileChoices().length || new Set(workspaces.map((w) => w.profileId || "default")).size || 1;
@@ -2228,7 +2254,8 @@ export class TelegramManager extends EventEmitter {
    * chat pin. Connection-bound profiles (Settings → Telegram) always win and
    * can't be changed from chat — that binding also scopes alert delivery.
    */
-  private async _handleProfileCommand(
+  /** @internal */
+  async _handleProfileCommand(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -2323,7 +2350,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private async _handleTunnelCommand(
+  /** @internal */
+  async _handleTunnelCommand(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -2498,7 +2526,8 @@ export class TelegramManager extends EventEmitter {
    * enforced again inside the runtime handler. On success the fresh public
    * URL is delivered the same way /tunnel does.
    */
-  private async _handleTunnelReconnect(
+  /** @internal */
+  async _handleTunnelReconnect(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -2608,7 +2637,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private async _handlePrsCommand(
+  /** @internal */
+  async _handlePrsCommand(
     chatId: string,
     token: string,
     conn: TelegramConnectionConfig,
@@ -2645,7 +2675,8 @@ export class TelegramManager extends EventEmitter {
     await this._sendText(token, chatId, lines.join("\n"), true);
   }
 
-  private async _presentPrActionsMenu(token: string, chatId: string, pr: TelegramPrInfo): Promise<void> {
+  /** @internal */
+  async _presentPrActionsMenu(token: string, chatId: string, pr: TelegramPrInfo): Promise<void> {
     const providerLabel = telegramProviderLabel(pr.provider);
     const checksLine =
       (pr.checksFailedCount ?? 0) > 0
@@ -2703,7 +2734,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private _buildStartTaskConfirmText(
+  /** @internal */
+  _buildStartTaskConfirmText(
     taskDescription: string,
     ws?: TelegramWorkspaceInfo,
     draft?: PendingRequest["draftTask"],
@@ -2723,7 +2755,8 @@ export class TelegramManager extends EventEmitter {
     return lines.join("\n");
   }
 
-  private _taskStateIcon(state: string): string {
+  /** @internal */
+  _taskStateIcon(state: string): string {
     switch (state) {
       case "running":
         return "🔄";
@@ -2744,12 +2777,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private async _dispatchTextReply(
-    text: string,
-    ctx: TelegramAlertContext,
-    chatId: string,
-    token: string,
-  ): Promise<void> {
+  /** @internal */
+  async _dispatchTextReply(text: string, ctx: TelegramAlertContext, chatId: string, token: string): Promise<void> {
     const lower = text.toLowerCase().trim();
 
     if (lower === "dismiss" || lower === "ok" || lower === "done") {
@@ -2862,11 +2891,8 @@ export class TelegramManager extends EventEmitter {
     await this._sendText(token, chatId, "✓ Message received\\.", true);
   }
 
-  private async _handleCallbackQuery(
-    query: TgCallbackQuery,
-    conn: TelegramConnectionConfig,
-    token: string,
-  ): Promise<void> {
+  /** @internal */
+  async _handleCallbackQuery(query: TgCallbackQuery, conn: TelegramConnectionConfig, token: string): Promise<void> {
     if (!query.data || !query.message) {
       log.debug("telegram callback ignored: empty data or message");
       return;
@@ -3168,7 +3194,8 @@ export class TelegramManager extends EventEmitter {
    *   g → edit + start (reset → edit → start)
    *   b → back to /status list
    */
-  private async _handleTaskActionCallback(
+  /** @internal */
+  async _handleTaskActionCallback(
     data: string,
     chatId: string,
     token: string,
@@ -3339,7 +3366,8 @@ export class TelegramManager extends EventEmitter {
    * id and they carry `notes: "Worktree of <parent name>"`. We match by name
    * prefix `<parent>/` AND notes prefix to be robust to either signal alone.
    */
-  private _findExistingWorktrees(parent: TelegramWorkspaceInfo): TelegramWorkspaceInfo[] {
+  /** @internal */
+  _findExistingWorktrees(parent: TelegramWorkspaceInfo): TelegramWorkspaceInfo[] {
     const all = this.getWorkspaces?.() ?? [];
     const namePrefix = `${parent.name} / `;
     const notesNeedle = `Worktree of ${parent.name}`;
@@ -3359,7 +3387,8 @@ export class TelegramManager extends EventEmitter {
     return sortWorkspacesStarredFirst(matches);
   }
 
-  private async _presentWorktreeModeMenu(token: string, chatId: string, parent: TelegramWorkspaceInfo): Promise<void> {
+  /** @internal */
+  async _presentWorktreeModeMenu(token: string, chatId: string, parent: TelegramWorkspaceInfo): Promise<void> {
     const existing = this._findExistingWorktrees(parent);
     const draft: PendingRequest["draftTask"] = {
       parentWorkspaceId: parent.id,
@@ -3419,7 +3448,8 @@ export class TelegramManager extends EventEmitter {
    * callers that need to consume it still call `pendingRequests.delete`
    * themselves, exactly as before this extraction.
    */
-  private async _takePendingOrExpire(
+  /** @internal */
+  async _takePendingOrExpire(
     chatId: string,
     token: string,
     messageId: number,
@@ -3443,12 +3473,8 @@ export class TelegramManager extends EventEmitter {
     return pending!;
   }
 
-  private async _handleWorktreeModeCallback(
-    data: string,
-    chatId: string,
-    token: string,
-    messageId: number,
-  ): Promise<void> {
+  /** @internal */
+  async _handleWorktreeModeCallback(data: string, chatId: string, token: string, messageId: number): Promise<void> {
     const parts = data.split(":");
     const op = parts[1] || "";
     const arg = parts.slice(2).join(":");
@@ -3569,7 +3595,8 @@ export class TelegramManager extends EventEmitter {
    * whether to honor extension-based auto-detection or force document
    * delivery.
    */
-  private async _handleFileModeCallback(data: string, chatId: string, token: string, messageId: number): Promise<void> {
+  /** @internal */
+  async _handleFileModeCallback(data: string, chatId: string, token: string, messageId: number): Promise<void> {
     const op = data.split(":")[1] || "";
     const pending = await this._takePendingOrExpire(
       chatId,
@@ -3622,12 +3649,8 @@ export class TelegramManager extends EventEmitter {
    *     emit `screenshot-workspace` so the runtime briefly activates that
    *     workspace, captures, then switches back
    */
-  private async _handleScreenshotModeCallback(
-    data: string,
-    chatId: string,
-    token: string,
-    messageId: number,
-  ): Promise<void> {
+  /** @internal */
+  async _handleScreenshotModeCallback(data: string, chatId: string, token: string, messageId: number): Promise<void> {
     const op = data.split(":")[1] || "";
     // `ss:w` (workspace pick) is also offered from the multi-window menu and
     // the no-window prompt — both carry workspaceChoices, so accept them too.
@@ -3702,12 +3725,8 @@ export class TelegramManager extends EventEmitter {
    *   - `ssn:f` → capture the most recently focused window of the profile
    *   - `ssn:<idx>` → capture the picked window (explicit windowId)
    */
-  private async _handleScreenshotWindowCallback(
-    data: string,
-    chatId: string,
-    token: string,
-    messageId: number,
-  ): Promise<void> {
+  /** @internal */
+  async _handleScreenshotWindowCallback(data: string, chatId: string, token: string, messageId: number): Promise<void> {
     const op = data.split(":")[1] || "";
     const pending = await this._takePendingOrExpire(
       chatId,
@@ -3762,7 +3781,8 @@ export class TelegramManager extends EventEmitter {
    * command handler. Each button is the same as typing the command —
    * no separate behaviour, single source of truth for each flow.
    */
-  private async _handleMenuCallback(
+  /** @internal */
+  async _handleMenuCallback(
     data: string,
     chatId: string,
     token: string,
@@ -3818,7 +3838,8 @@ export class TelegramManager extends EventEmitter {
     await this._sendPhoto(token, chatId, png, filename, caption);
   }
 
-  private _emitTaskCommand(cmd: TelegramCommandEvent): void {
+  /** @internal */
+  _emitTaskCommand(cmd: TelegramCommandEvent): void {
     this._audit({
       chatId: cmd.chatId,
       workspaceId: cmd.workspaceId,
@@ -3834,7 +3855,8 @@ export class TelegramManager extends EventEmitter {
     this.emit("command", cmd);
   }
 
-  private _buildConfirmAcknowledgment(cmd: TelegramCommandEvent): string {
+  /** @internal */
+  _buildConfirmAcknowledgment(cmd: TelegramCommandEvent): string {
     switch (cmd.type) {
       case "start-task":
         return `🚀 Creating task:\n_${escapeMarkdown((cmd.taskDescription || "").slice(0, 200))}_`;
@@ -3851,7 +3873,8 @@ export class TelegramManager extends EventEmitter {
     }
   }
 
-  private async _sendTaskActionMenu(chatId: string, token: string, ws: TelegramWorkspaceInfo): Promise<void> {
+  /** @internal */
+  async _sendTaskActionMenu(chatId: string, token: string, ws: TelegramWorkspaceInfo): Promise<void> {
     const state = ws.task?.state || "unknown";
     const icon = this._taskStateIcon(state);
     const isRunning =
@@ -3911,64 +3934,34 @@ export class TelegramManager extends EventEmitter {
     });
   }
 
-  private async _answerText(token: string, chatId: string, replyToMessageId: number, text: string): Promise<void> {
-    await this._sendText(token, chatId, text, true, replyToMessageId);
+  /** @internal */
+  _answerText(token: string, chatId: string, replyToMessageId: number, text: string): Promise<void> {
+    return telegramApiClient._answerText.call(this, token, chatId, replyToMessageId, text);
   }
 
-  private async _sendConfirmation(token: string, chatId: string, promptText: string): Promise<void> {
-    await this._apiCall(token, "sendMessage", {
-      chat_id: chatId,
-      text: promptText,
-      parse_mode: "MarkdownV2",
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: "✅ Confirm", callback_data: "c" },
-            { text: "❌ Cancel", callback_data: "x" },
-          ],
-        ],
-      },
-    }).catch((err) => {
-      log.warn("telegram sendConfirmation failed", { err: (err as Error).message });
-    });
+  /** @internal */
+  _sendConfirmation(token: string, chatId: string, promptText: string): Promise<void> {
+    return telegramApiClient._sendConfirmation.call(this, token, chatId, promptText);
   }
 
-  private async _sendText(
+  /** @internal */
+  _sendText(
     token: string,
     chatId: string,
     text: string,
     useMarkdown = false,
     replyToMessageId?: number,
   ): Promise<void> {
-    const body: Record<string, unknown> = {
-      chat_id: chatId,
-      text,
-    };
-    if (useMarkdown) {
-      body.parse_mode = "MarkdownV2";
-    }
-    if (replyToMessageId) {
-      body.reply_to_message_id = replyToMessageId;
-    }
-    await this._sendMessage(token, body).catch((err) => {
-      log.warn("telegram sendText failed", { err: (err as Error).message });
-    });
+    return telegramApiClient._sendText.call(this, token, chatId, text, useMarkdown, replyToMessageId);
   }
 
-  private _sendMessage(token: string, body: Record<string, unknown>): Promise<TgSendMessageResult> {
-    return this._apiCall<TgSendMessageResult>(token, "sendMessage", body);
+  /** @internal */
+  _sendMessage(token: string, body: Record<string, unknown>): Promise<TgSendMessageResult> {
+    return telegramApiClient._sendMessage.call(this, token, body);
   }
 
-  /**
-   * Multipart file upload to Telegram (sendPhoto / sendDocument). Bypasses
-   * the JSON path used by sendMessage because Telegram requires
-   * multipart/form-data for file uploads.
-   *
-   * Caption is sent with parse_mode=MarkdownV2 so workspace name and path
-   * formatting survive. Telegram caps caption at 1024 chars; we trim
-   * defensively to keep within that even after escapes.
-   */
-  private async _uploadFile(
+  /** @internal */
+  _uploadFile(
     token: string,
     method: "sendPhoto" | "sendDocument",
     chatId: string,
@@ -3977,163 +3970,30 @@ export class TelegramManager extends EventEmitter {
     filename: string,
     caption: string,
   ): Promise<void> {
-    const fd = new FormData();
-    fd.append("chat_id", chatId);
-    // Buffer → Blob is fine in Node 18+; FormData accepts it.
-    const blob = new Blob([new Uint8Array(buf)]);
-    fd.append(fileField, blob, filename);
-    if (caption) {
-      fd.append("caption", caption.slice(0, 1024));
-      fd.append("parse_mode", "MarkdownV2");
-    }
-    try {
-      const url = `https://api.telegram.org/bot${token}/${method}`;
-      const response = await fetch(url, {
-        method: "POST",
-        body: fd,
-        signal: AbortSignal.timeout(60_000),
-      });
-      const json = (await response.json()) as { ok?: boolean; description?: string };
-      if (!response.ok || !json.ok) {
-        log.warn("telegram file upload failed", {
-          method,
-          status: response.status,
-          description: json.description,
-        });
-        // Best-effort caption-as-text fallback so the user still sees something
-        await this._sendText(
-          token,
-          chatId,
-          `⚠️ ${escapeMarkdown(method)} failed: \`${escapeInlineCode(json.description?.slice(0, 200) || "unknown")}\``,
-          true,
-        );
-      }
-    } catch (err) {
-      log.warn("telegram file upload threw", { method, err: (err as Error).message });
-      await this._sendText(token, chatId, `⚠️ Could not send file \\(network error\\)\\.`, true);
-    }
+    return telegramApiClient._uploadFile.call(this, token, method, chatId, fileField, buf, filename, caption);
   }
 
-  private _sendPhoto(token: string, chatId: string, buf: Buffer, filename: string, caption: string): Promise<void> {
-    return this._uploadFile(token, "sendPhoto", chatId, "photo", buf, filename, caption);
+  /** @internal */
+  _sendPhoto(token: string, chatId: string, buf: Buffer, filename: string, caption: string): Promise<void> {
+    return telegramApiClient._sendPhoto.call(this, token, chatId, buf, filename, caption);
   }
 
   private _sendDocument(token: string, chatId: string, buf: Buffer, filename: string, caption: string): Promise<void> {
-    return this._uploadFile(token, "sendDocument", chatId, "document", buf, filename, caption);
+    return telegramApiClient._sendDocument.call(this, token, chatId, buf, filename, caption);
   }
 
-  // ---------------------------------------------------------------------------
-  // Low-level API call (Effect-based with retry, tracing spans, and tagged errors)
-  // ---------------------------------------------------------------------------
-
-  private _apiCall<T>(
+  /** @internal */
+  _apiCall<T>(
     token: string,
     method: string,
     body: Record<string, unknown>,
     opts: { httpTimeoutMs?: number; retry?: boolean; signal?: AbortSignal } = {},
   ): Promise<T> {
-    const httpTimeoutMs = opts.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
-    const shouldRetry = opts.retry !== false;
-    const callerSignal = opts.signal;
-
-    const fetchEff: Effect.Effect<T, TelegramError> = Effect.gen(function* () {
-      const { status, parsed, raw } = yield* Effect.tryPromise({
-        try: async () => {
-          const url = `https://api.telegram.org/bot${token}/${method}`;
-          const timeoutSignal = AbortSignal.timeout(httpTimeoutMs);
-          const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal;
-          const response = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-            signal,
-          });
-          const text = await response.text();
-          let parsed: {
-            ok?: boolean;
-            error_code?: number;
-            description?: string;
-            parameters?: { retry_after?: number };
-          };
-          try {
-            parsed = text ? JSON.parse(text) : {};
-          } catch {
-            parsed = {};
-          }
-          return { status: response.status, parsed: parsed as T & typeof parsed, raw: text };
-        },
-        catch: (e) => new TelegramNetworkError({ method, cause: e }),
-      });
-
-      // Map Telegram-level errors to tagged errors so retry policy can act on them.
-      if (status === 401 || status === 403 || parsed.error_code === 401 || parsed.error_code === 403) {
-        return yield* new TelegramAuthError({ method, description: parsed.description || raw.slice(0, 200) });
-      }
-      if (status === 429 || parsed.error_code === 429) {
-        return yield* new TelegramRateLimitError({
-          method,
-          retryAfterSec: parsed.parameters?.retry_after ?? 1,
-          description: parsed.description || raw.slice(0, 200),
-        });
-      }
-      if (status >= 400) {
-        // Includes 5xx (retryable) and other 4xx (non-retryable); the retry
-        // schedule's `while` clause distinguishes them by statusCode.
-        return yield* new TelegramApiError({
-          method,
-          statusCode: status,
-          description: parsed.description || raw.slice(0, 200),
-        });
-      }
-
-      return parsed as T;
-    }).pipe(Effect.withSpan("Telegram.apiCall", { attributes: { method } }));
-
-    const retryable = shouldRetry
-      ? Effect.retry(fetchEff, {
-          schedule: telegramRetry,
-          // Retry only network errors and 5xx — auth, rate-limit, and 4xx fail fast.
-          while: (err: TelegramError) =>
-            err._tag === "TelegramNetworkError" || (err._tag === "TelegramApiError" && err.statusCode >= 500),
-        })
-      : fetchEff;
-
-    return runEffect(
-      Effect.catch(retryable, (err: TelegramError) => {
-        // Translate tagged errors back to plain Errors at the boundary —
-        // existing callers use try/catch and rely on Error.message.
-        const message = (() => {
-          switch (err._tag) {
-            case "TelegramAuthError":
-              return `Telegram auth failed: ${err.description}`;
-            case "TelegramRateLimitError":
-              return `Telegram rate limited (retry after ${err.retryAfterSec}s): ${err.description}`;
-            case "TelegramApiError":
-              return `Telegram API ${err.statusCode}: ${err.description}`;
-            case "TelegramNetworkError":
-              return `Telegram network error: ${(err.cause as Error)?.message || String(err.cause)}`;
-          }
-        })();
-        // Deliberate aborts (settings update, shutdown, restart) come through
-        // as TelegramNetworkError → "This operation was aborted". They are
-        // expected control flow, not failures — keep them out of warn-level
-        // logs to avoid drowning real problems in restart noise.
-        if (err._tag === "TelegramNetworkError" && isAbortError(err.cause)) {
-          log.debug("telegram apiCall aborted", { method });
-        } else {
-          log.warn("telegram apiCall failed", { method, tag: err._tag, message });
-        }
-        return Effect.fail(new Error(message)) as Effect.Effect<T, Error>;
-      }),
-      (error) => error,
-    );
+    return (telegramApiClient._apiCall<T>).call(this, token, method, body, opts);
   }
 
-  // ---------------------------------------------------------------------------
-  // Helpers
-  // ---------------------------------------------------------------------------
-
-  private _audit(entry: {
+  /** @internal */
+  _audit(entry: {
     chatId?: string;
     workspaceId?: string;
     operation: string;
@@ -4149,47 +4009,11 @@ export class TelegramManager extends EventEmitter {
     summary?: string;
     userInitiated?: boolean;
   }): void {
-    if (!this.auditLogStore) return;
-    try {
-      this.auditLogStore.logEntry({
-        timestamp: new Date().toISOString(),
-        connectionId: "",
-        chatId: entry.chatId || "",
-        workspaceId: entry.workspaceId || "",
-        operation: entry.operation,
-        category: entry.category,
-        method: entry.method || "POST",
-        url: entry.url || "",
-        statusCode: entry.statusCode ?? null,
-        success: entry.success !== false,
-        errorMessage: entry.errorMessage || null,
-        durationMs: entry.durationMs ?? null,
-        resourceType: entry.resourceType || "",
-        resourceId: entry.resourceId || "",
-        summary: entry.summary || "",
-        userInitiated: entry.userInitiated || false,
-      });
-    } catch (err) {
-      log.warn("telegram audit log failed", { err: (err as Error).message });
-    }
+    return telegramApiClient._audit.call(this, entry);
   }
 
-  private _pruneContextMap(): void {
-    const cutoff = Date.now() - MAX_CONTEXT_AGE_MS;
-
-    if (this.contextByMessageId.size <= MAX_CONTEXT_ENTRIES) return;
-    for (const [key, entry] of this.contextByMessageId) {
-      if (entry.at < cutoff) {
-        this.contextByMessageId.delete(key);
-      }
-    }
-    // If still too large, remove oldest entries
-    if (this.contextByMessageId.size > MAX_CONTEXT_ENTRIES) {
-      const sorted = [...this.contextByMessageId.entries()].sort((a, b) => a[1].at - b[1].at);
-      const toRemove = sorted.slice(0, sorted.length - MAX_CONTEXT_ENTRIES);
-      for (const [key] of toRemove) {
-        this.contextByMessageId.delete(key);
-      }
-    }
+  /** @internal */
+  _pruneContextMap(): void {
+    return telegramApiClient._pruneContextMap.call(this);
   }
 }
