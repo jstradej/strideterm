@@ -100,6 +100,25 @@ export interface RuntimeNativeWorkspacesCtx {
   findActiveCompanionSource: (state: Untyped, sourceWorkspaceId: string, sourcePanelId?: string) => Untyped;
 }
 
+/** The folders a file-manager caller may read, taken from the workspaces its profile can see. */
+export function createAllowedRootsResolver(getState: () => AppState) {
+  return (callerProfileId?: string) => {
+    const roots: string[] = [];
+    for (const ws of getState().workspaces || []) {
+      if (callerProfileId && (ws.profileId || "default") !== callerProfileId) continue;
+      if (ws.cwd) roots.push(ws.cwd);
+      if (Array.isArray(ws.gitRoots)) roots.push(...ws.gitRoots.filter(Boolean));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const review = (ws as any).review?.checkout?.rootPath;
+      if (review) roots.push(review);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const quickfix = (ws as any).quickfix?.rootPath;
+      if (quickfix) roots.push(quickfix);
+    }
+    return roots;
+  };
+}
+
 export function createRuntimeNativeWorkspaces(ctx: RuntimeNativeWorkspacesCtx) {
   const {
     late,

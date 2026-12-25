@@ -98,6 +98,7 @@ import { createRuntimeAgentHandoff } from "./runtime-agent-handoff.js";
 import { createRuntimeOperations } from "./runtime-operations.js";
 import { createTaskRunnerInit } from "./runtime-task-agents.js";
 import { createRuntimeHandlers } from "./runtime-handlers.js";
+import { createAllowedRootsResolver } from "./runtime-native-workspaces.js";
 import { createRuntimeSandboxApi } from "./runtime-sandbox-api.js";
 import { createRuntimeStartup } from "./runtime-startup.js";
 
@@ -1111,21 +1112,7 @@ export async function createRuntime({
   //
   // A caller bound to a profile (a remote / mobile client) gets only the roots of
   // that profile's workspaces; an unbound caller keeps every workspace's.
-  fm.setAllowedRootsResolver((callerProfileId?: string) => {
-    const roots: string[] = [];
-    for (const ws of getState().workspaces || []) {
-      if (callerProfileId && (ws.profileId || "default") !== callerProfileId) continue;
-      if (ws.cwd) roots.push(ws.cwd);
-      if (Array.isArray(ws.gitRoots)) roots.push(...ws.gitRoots.filter(Boolean));
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const review = (ws as any).review?.checkout?.rootPath;
-      if (review) roots.push(review);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const quickfix = (ws as any).quickfix?.rootPath;
-      if (quickfix) roots.push(quickfix);
-    }
-    return roots;
-  });
+  fm.setAllowedRootsResolver(createAllowedRootsResolver(getState));
 
   function getNotificationConfig(state = getState()) {
     return state.settings?.notifications || APP_CONFIG.notifications;
