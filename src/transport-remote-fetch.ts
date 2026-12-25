@@ -5,9 +5,10 @@ import {
   type RemoteIssueOptions,
   type RemoteError,
   type WsMessage,
+  type EventHub,
+  type RemoteTransportShared,
 } from "./transport-types.js";
 import { type RemoteResponse, type RemoteTransportIo, SOCKET_OPEN } from "./transport-remote-io.js";
-import type { EventHub, RemoteTransportShared } from "./transport-types.js";
 
 /** What `fetchJson`, `browseDirectory` and `send` need from `createRemoteTransport`, which keeps the connection state. */
 export interface RemoteFetchCtx {

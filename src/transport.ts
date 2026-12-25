@@ -70,10 +70,10 @@ import {
   type RemoteIssueOptions,
   type RemoteError,
   type WsMessage,
+  type RemoteTransportShared,
 } from "./transport-types.js";
 import { createRemoteMethods } from "./transport-remote-methods.js";
 import { createRemoteFetch } from "./transport-remote-fetch.js";
-import type { RemoteTransportShared } from "./transport-types.js";
 import { createEventHub, bindElectronTransport } from "./transport-electron.js";
 import {
   type RemoteResponse,
