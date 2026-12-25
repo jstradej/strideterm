@@ -1,3 +1,6 @@
+import { watch } from "node:fs";
+import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -5,7 +8,13 @@ import {
   makeProfileSwitchState,
   createFixture,
   fixtures,
+  tempPaths,
 } from "../../test/helpers/runtime-harness.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs")>();
+  return { ...original, watch: vi.fn(original.watch) };
+});
 
 vi.mock("./logger.js", async (importOriginal) =>
   (await import("../../test/helpers/runtime-mocks.js")).mockLogger(importOriginal),
@@ -267,6 +276,38 @@ describe("Git root path authorization", () => {
         /root is not part/,
       );
     }
+  });
+});
+
+describe("worktree folder watchers", () => {
+  test("stop() closes them and drops a change that was still waiting to be synced", async () => {
+    const parentDir = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-tree-watch-"));
+    tempPaths.push(parentDir);
+    const treeDir = path.join(parentDir, ".strideterm", "tree");
+    await fs.mkdir(treeDir, { recursive: true });
+    vi.mocked(watch).mockClear();
+    const fixture = await createFixture({
+      initialState: {
+        workspaces: [{ id: "parent", name: "Parent", kind: "terminal", cwd: parentDir, panels: [] }],
+      },
+    });
+    tempPaths.push(fixture.userDataPath);
+    const index = vi.mocked(watch).mock.calls.findIndex(([dir]) => dir === treeDir);
+    expect(index).toBeGreaterThanOrEqual(0);
+    const onChange = vi.mocked(watch).mock.calls[index].at(-1) as unknown as () => void;
+    const close = vi.spyOn(vi.mocked(watch).mock.results[index].value, "close");
+
+    const branchDir = path.join(treeDir, "late-branch");
+    await fs.mkdir(branchDir);
+    onChange();
+    await fixture.runtime.stop();
+    expect(close).toHaveBeenCalledTimes(1);
+
+    // Longer than the watcher's 500 ms debounce.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(fixture.store.getState().workspaces.map((workspace: { cwd: string }) => workspace.cwd)).not.toContain(
+      branchDir,
+    );
   });
 });
 /* eslint-enable @typescript-eslint/no-explicit-any */

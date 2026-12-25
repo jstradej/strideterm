@@ -140,6 +140,7 @@ export function createRuntimeGitRefresh(ctx: RuntimeGitRefreshCtx) {
     // Krok 2/3: cancel pending shell-triggered git refresh timers too.
     for (const timer of shared.gitRefreshDebounceMap.values()) clearTimeout(timer);
     shared.gitRefreshDebounceMap.clear();
+    for (const treeDir of treeDirWatchers.keys()) stopTreeDirWatcher(treeDir);
     if (reviewBridgeWatcher) {
       reviewBridgeWatcher.close();
       reviewBridgeWatcher = null;
@@ -448,6 +449,7 @@ export function createRuntimeGitRefresh(ctx: RuntimeGitRefreshCtx) {
   function stopTreeDirWatcher(treeDir: string) {
     const entry = treeDirWatchers.get(treeDir);
     if (entry) {
+      clearTimeout(entry.debounceTimer);
       try {
         entry.watcher.close();
       } catch {
