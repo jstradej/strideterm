@@ -1,3 +1,4 @@
+import type { RemoteSocket } from "./transport-remote-io.js";
 import type { AutomationRunFinished } from "../electron/shared/automation-events-channel.js";
 import type {
   StridetermAPI,
@@ -717,4 +718,19 @@ export interface WsMessage {
   text?: string;
   sessionIds?: string[];
   resources?: string[];
+}
+
+/** The mutable state of `createRemoteTransport` that its extracted modules read and write. */
+export interface RemoteTransportShared {
+  readonly ws: RemoteSocket | null;
+  readonly suspended: boolean;
+  readonly reconnectTimer: number;
+  readonly selectedProfileId: string | null;
+  readonly selectedWorkspaceId: string | null;
+  lastTerminalSubscription: string[];
+  hasSubscribedTerminals: boolean;
+  terminalHaveProvider: ((sessionId: string) => TerminalReplayClaim | null) | null;
+  lastResourceInterest: string[];
+  hasDeclaredInterest: boolean;
+  cancelActiveBrowse: (() => void) | null;
 }
