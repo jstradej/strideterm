@@ -65,10 +65,15 @@ const GUARDED: Guarded[] = [
 // that pattern into an asset request, which resolves to an http:// URL here.
 const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** Files in each split stylesheet family. */
+const STYLE_PARTS: Record<string, number> = { sidebar: 3, notifications: 1, review: 1 };
+
 function read(file: string): string {
   // A global stylesheet is read together with the `<name>-*.css` parts split out of it.
   const stem = /^styles\/(sidebar|notifications|review)\.css$/.exec(file)?.[1];
-  return stem ? readStyleFamily(resolve(SRC_DIR, "styles"), stem, 1) : readFileSync(resolve(SRC_DIR, file), "utf8");
+  return stem
+    ? readStyleFamily(resolve(SRC_DIR, "styles"), stem, STYLE_PARTS[stem]!)
+    : readFileSync(resolve(SRC_DIR, file), "utf8");
 }
 
 /** The declaration block of the rule that starts with exactly `selector`. */

@@ -1,0 +1,634 @@
+/* Continues sidebar.css: main.css imports the parts in cascade order. */
+
+/* "In split" sidebar group ─────────────────────────────────────────── */
+
+.workspace-list__split-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent), transparent 94%);
+  margin-bottom: 6px;
+  position: relative;
+}
+
+.workspace-list__split-group::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 12px;
+  width: 3px;
+  background: color-mix(in srgb, var(--accent), transparent 50%);
+  border-radius: 0 2px 2px 0;
+}
+
+.workspace-list__split-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 2px 8px 4px 12px;
+  padding: 0;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.workspace-list__split-disband {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: 3px;
+}
+
+.workspace-list__split-disband:hover {
+  color: var(--text);
+  background: rgba(var(--tint), 0.08);
+}
+
+.workspace-list__divider {
+  border: none;
+  border-top: 1px dashed var(--border);
+  margin: 4px 8px 0;
+}
+
+.workspace-list__split-group .workspace-card {
+  margin-left: 8px;
+}
+
+/* Slot index badge inside the workspace card (shown only when card is in
+   grid; expressed via the workspace.slotIndex prop). The parent
+   .workspace-card__badge is already position: relative — see further down
+   in this file — so absolute positioning anchors to the badge. Anchored
+   top-right so it doesn't collide with the status dot (bottom-right) when a
+   grid workspace is also running/done — the index badge owns top-left. */
+.workspace-card__slot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  font-size: 9px;
+  font-weight: 700;
+  background: var(--accent);
+  color: var(--bg);
+  border-radius: 2px;
+  padding: 0 3px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.project--attention,
+.workspace-card--attention {
+  box-shadow: inset 2px 0 0 rgba(255, 111, 141, 0.55);
+}
+
+.project--active.project--attention,
+.workspace-card--active.workspace-card--attention {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.project--attention-fresh,
+.workspace-card--attention-fresh {
+  animation: project-attention-pulse 0.9s ease-out 4;
+}
+
+.project__badge,
+.workspace-card__badge {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 10px;
+  background: color-mix(in srgb, var(--accent), transparent 76%);
+  position: relative;
+}
+
+.project__index,
+.workspace-card__index {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 13px;
+  height: 13px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.workspace-card__cleanup-spinner {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--panel);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-radius: 50%;
+  animation: workspace-cleanup-spin 0.8s linear infinite;
+}
+
+@keyframes workspace-cleanup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.project__meta,
+.workspace-card__meta {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  flex: 1;
+}
+
+.project__meta small,
+.workspace-card__meta small {
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-card__age {
+  margin-left: 4px;
+  opacity: 0.75;
+}
+
+.workspace-card__subline {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workspace-card__summary {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-card__meta--inline-items {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+}
+.workspace-card__meta--inline-items .workspace-card__title-row {
+  grid-column: 1 / -1;
+}
+.workspace-card__meta--inline-items .workspace-card__jira-items {
+  grid-row: 2;
+  grid-column: 1;
+  align-self: center;
+}
+.workspace-card__meta--inline-items .workspace-card__subline {
+  grid-row: 2;
+  grid-column: 2;
+}
+
+.workspace-card__meta--inline-items .workspace-card__pr-items {
+  grid-column: 1 / -1;
+}
+
+.workspace-card__jira-items,
+.workspace-card__pr-items {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.workspace-card__jira-chip,
+.workspace-card__jira-more {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+a.workspace-card__jira-chip {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+a.workspace-card__jira-chip:hover {
+  border-color: var(--accent);
+}
+
+.workspace-card__jira-chip strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+.workspace-card__jira-more {
+  flex: none;
+}
+
+.workspace-card__last-activity {
+  flex-shrink: 0;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.project__title-row,
+.workspace-card__title-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  overflow: hidden;
+}
+
+/* Only the bell goes to the right end; the shield and the checks dot stay beside the name. */
+.workspace-card__title-row > .workspace-card__attention {
+  margin-left: auto;
+}
+
+.project__title-row strong,
+.workspace-card__title-row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.workspace-card__isolated {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  margin-left: 2px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.workspace-card__checks-action {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.workspace-card__checks-action:hover,
+.workspace-card__checks-action:focus-visible {
+  background: var(--selection-bg, var(--panel-elevated));
+}
+
+.workspace-card__checks-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+.workspace-card__checks-dot--passed {
+  background: var(--status-success-soft);
+}
+
+.workspace-card__checks-dot--failed {
+  background: var(--status-failed);
+}
+
+/* Pending checks: the amber dot alone says "still running"; the shared
+   heartbeat (v-heartbeat in WorkspaceCard.vue) adds the liveness beat. */
+.workspace-card__checks-dot--pending {
+  background: var(--status-running);
+  --heartbeat-on-opacity: 0.68;
+}
+
+.project__attention,
+.workspace-card__attention {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #ffd7df;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.workspace-card__attention-count {
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(255, 111, 141, 0.28);
+  color: #ffd7df;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.project--attention-fresh .project__attention,
+.workspace-card--attention-fresh .workspace-card__attention {
+  animation: project-bell-ring 0.9s ease-out 4;
+  transform-origin: 68% 12%;
+}
+
+.project__actions,
+.workspace-card__actions {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.project__action,
+.workspace-card__action {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(var(--tint), 0.1);
+  border-radius: 3px;
+  background: rgba(var(--tint), 0.06);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.8;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    opacity 0.12s;
+}
+
+.project__action:hover,
+.workspace-card__action:hover {
+  background: rgba(var(--tint), 0.14);
+  color: var(--text);
+  opacity: 1;
+}
+
+.project--dragging,
+.workspace-card--dragging {
+  opacity: 0.3;
+  cursor: grabbing;
+}
+
+.workspace-card--drag-before,
+.workspace-card--drag-after {
+  position: relative;
+}
+
+.workspace-card--drag-before::before,
+.workspace-card--drag-after::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  z-index: 2;
+}
+
+.workspace-card--drag-before::before {
+  top: -1px;
+}
+
+.workspace-card--drag-after::after {
+  bottom: -1px;
+}
+
+/* Dropping a workspace on a group header files it in the group — the whole header lights up instead of a line. */
+.workspace-card--drop-into {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.workspace-card--sub {
+  border-left: 2px solid color-mix(in srgb, var(--accent), transparent 50%);
+  font-size: 0.95em;
+}
+
+/* A group header: the folder the workspaces under it are filed in. It is never opened, so it carries no index, star or
+   grid-slot; the collapse chevron sits at the right end, after the menu. */
+.workspace-card--group {
+  background: color-mix(in srgb, var(--accent), transparent 90%);
+  border-style: dashed;
+}
+.workspace-card--group .workspace-card__actions {
+  align-items: center;
+}
+.workspace-card--group .workspace-card__actions .disclosure-chevron {
+  width: 16px;
+  height: 16px;
+  margin-right: -3px;
+  color: var(--muted);
+}
+
+.workspace-card__glyph {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  fill-rule: evenodd;
+}
+
+/* A new branch with no pull request yet, among the reviews of its inbox: a shade of the workspace colour, towards the
+   text colour, so lighter on dark and darker on light. Two classes so the stripe also wins over the grid stripe and the
+   light theme's restated sub-card border. */
+.workspace-card--new-branch {
+  --branch-shade: color-mix(in srgb, var(--accent), var(--text) 45%);
+}
+.workspace-card.workspace-card--new-branch {
+  border-left: 3px solid var(--branch-shade);
+}
+.workspace-card--new-branch .workspace-card__badge {
+  background: color-mix(in srgb, var(--branch-shade), transparent 72%);
+  color: var(--branch-shade);
+}
+
+/* Workspace status dot — replaces the old corner triangles */
+.workspace-card__status-dot {
+  position: absolute;
+  bottom: -5px;
+  right: -5px;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--panel);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 700;
+  color: #fff;
+}
+.workspace-card__status-dot--running {
+  background: var(--status-running);
+  --heartbeat-on-opacity: 0.72;
+  --heartbeat-on-scale: 1.23;
+}
+.workspace-card__status-dot--completed {
+  background: var(--status-success);
+}
+.workspace-card__status-dot--completed::before {
+  content: "✓";
+}
+.workspace-card__status-dot--merged {
+  background: var(--status-merged);
+}
+.workspace-card__status-dot--merged::before {
+  content: "✓";
+}
+.workspace-card__status-dot--failed {
+  background: var(--status-failed);
+}
+.workspace-card__status-dot--failed::before {
+  content: "✕";
+}
+.workspace-card__status-dot--stopped {
+  background: var(--status-stopped);
+  opacity: 0.8;
+}
+.workspace-card__status-dot--paused {
+  background: var(--status-paused);
+}
+/* Pause glyph drawn as two CSS bars — unicode ‖ renders inconsistently at 9px. */
+.workspace-card__status-dot--paused::before,
+.workspace-card__status-dot--paused::after {
+  content: "";
+  display: block;
+  width: 2px;
+  height: 7px;
+  background: #2a1a00;
+  border-radius: 1px;
+}
+.workspace-card__status-dot--paused::after {
+  margin-left: 2px;
+}
+.workspace-card__status-dot--pr-active {
+  background: var(--status-review);
+  --heartbeat-on-opacity: 0.72;
+  --heartbeat-on-scale: 1.23;
+}
+.workspace-card__status-dot--abandoned {
+  background: var(--status-muted);
+}
+
+/* PR completed: subtle dim */
+.workspace-card--pr-completed {
+  opacity: 0.7;
+}
+
+/* PR abandoned: strikethrough name + dim */
+.workspace-card--pr-abandoned {
+  opacity: 0.55;
+}
+.workspace-card--pr-abandoned .workspace-card__meta strong {
+  text-decoration: line-through;
+  text-decoration-color: var(--danger);
+}
+
+.project__action--danger,
+.workspace-card__action--danger {
+  color: var(--danger);
+  border-color: rgba(255, 111, 141, 0.2);
+}
+
+.project__action--danger:hover,
+.workspace-card__action--danger:hover {
+  background: rgba(255, 111, 141, 0.14);
+  color: var(--danger);
+}
+
+.workspace-card__action--pause {
+  transform: translateY(-1px);
+}
+
+.workspace-card__action--menu {
+  font-size: 16px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  /* Hidden by default on inactive cards — pops in on hover so the user can
+     open the menu without activating the workspace first. Kept visible on
+     the active card for quick access. */
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+.workspace-card:hover .workspace-card__action--menu,
+.workspace-card--active .workspace-card__action--menu,
+.workspace-card__action--menu:focus-visible {
+  opacity: 1;
+}
+@media (hover: none), (max-width: 768px), (max-height: 500px) {
+  .workspace-card__action--menu {
+    opacity: 1;
+  }
+}
+
+/* Star toggle on workspace card */
+.workspace-card__star {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    color 0.12s;
+}
+
+.workspace-card:hover .workspace-card__star,
+.workspace-card--active .workspace-card__star,
+.workspace-card__star--active {
+  opacity: 1;
+}
+
+.workspace-card__star--active {
+  color: #f5c542;
+}
+
+.workspace-card__star:hover {
+  color: #f5c542;
+  opacity: 1;
+}
+
+.workspace-list__no-match {
+  margin: 8px 4px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}

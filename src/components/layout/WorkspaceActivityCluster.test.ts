@@ -166,7 +166,7 @@ describe("WorkspaceActivityCluster", () => {
   // overlay or a fixed slot — never something that can resize a row or move
   // the hit target the user is aiming at.
   it("shows the parent's attention on the CONTEXT row too, out of the row's flow", async () => {
-    const css = readStyleFamily("src/styles", "sidebar", 1);
+    const css = readStyleFamily("src/styles", "sidebar", 3);
 
     const wrapper = mountCluster([{ ...CONTEXT, attentionCount: 3 }, row({ depth: 1 })]);
     const context = wrapper.get('[data-role="activity-context-row"]');
@@ -179,7 +179,7 @@ describe("WorkspaceActivityCluster", () => {
 
   // Hit targets are a CSS contract, so they are asserted where they live.
   it("declares a real hit target for both roles, larger on a coarse pointer", async () => {
-    const css = readStyleFamily("src/styles", "sidebar", 1);
+    const css = readStyleFamily("src/styles", "sidebar", 3);
 
     const block = (selector: string, from = 0): string => {
       const start = css.indexOf(selector, from);
@@ -239,7 +239,7 @@ describe("WorkspaceActivityCluster", () => {
   });
 
   it("keeps the status dot out of flow, so a background change cannot move the row", async () => {
-    const css = readStyleFamily("src/styles", "sidebar", 1);
+    const css = readStyleFamily("src/styles", "sidebar", 3);
 
     const start = css.indexOf(".activity-row__status-dot {");
     expect(start).toBeGreaterThan(-1);
@@ -259,7 +259,7 @@ describe("WorkspaceActivityCluster", () => {
   });
 
   it("lays the row out as badge + flexible text + tail, so only the text can shrink", async () => {
-    const css = readStyleFamily("src/styles", "sidebar", 1);
+    const css = readStyleFamily("src/styles", "sidebar", 3);
 
     const block = (selector: string): string => {
       const start = css.indexOf(selector);
@@ -287,7 +287,7 @@ describe("WorkspaceActivityCluster", () => {
   });
 
   it("adapts to a narrow panel with a container query and never offers a horizontal scrollbar", async () => {
-    const css = readStyleFamily("src/styles", "sidebar", 1);
+    const css = readStyleFamily("src/styles", "sidebar", 3);
 
     expect(css).toContain("container-name: workspace-list");
 

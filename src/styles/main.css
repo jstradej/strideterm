@@ -1,6 +1,8 @@
 /* strIDEterm global styles — split into domain-specific files */
 @import "./base.css";
 @import "./sidebar.css";
+@import "./sidebar-tabs.css";
+@import "./sidebar-activity.css";
 @import "./dialogs.css";
 @import "./git.css";
 @import "./review.css";
