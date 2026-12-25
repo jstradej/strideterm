@@ -18,6 +18,7 @@ import {
   type useNotificationStore,
   type NotificationInboxSession as NotificationSession,
 } from "../../stores/notifications.js";
+import type { useGitUiStore } from "../../stores/git-ui.js";
 import type { useAppStore } from "../../stores/app.js";
 import type { useNotificationProfileScope } from "../../composables/useNotificationProfileScope.js";
 import { type usePullRequestReviewAction, isStartReviewTarget } from "../../composables/usePullRequestReviewAction.js";
@@ -174,6 +175,37 @@ export function attentionDestinationLabel(s: NotificationSession): string {
 export function sessionDetails(s: NotificationSession): NotificationSession["events"][number]["details"] {
   return s.events?.[0]?.details;
 }
+
+/** What a timeline row takes from the panel: its formatting, its actions and the state its rows share. */
+export type NotificationItemContext = Pick<
+  ReturnType<typeof useNotificationSessionFormat>,
+  | "relativeTime"
+  | "jiraNotificationUrl"
+  | "openJiraNotification"
+  | "reviewActionLabel"
+  | "startBasicReview"
+  | "sessionTitle"
+  | "sessionHeadline"
+  | "canOpenAttentionDestination"
+  | "sessionProfileLabel"
+  | "copyNotificationPath"
+> & {
+  api: Transport | null;
+  gitUiStore: ReturnType<typeof useGitUiStore>;
+  reviewAction: ReturnType<typeof usePullRequestReviewAction>;
+  jump: ReturnType<typeof useNotificationJump>["jump"];
+  navigateToTarget: ReturnType<typeof useNotificationJump>["navigateToTarget"];
+  openReviewTrustTerminal: ReturnType<typeof useNotificationJump>["openReviewTrustTerminal"];
+  dismiss: (_s: NotificationSession) => Promise<void>;
+  snooze: (_s: NotificationSession, _minutes?: number) => void;
+  selectNotification: (_id: string) => void;
+  clearFlash: (_id: string) => void;
+  flashingIds: Ref<Set<string>>;
+  keyboardActive: Ref<boolean>;
+  selectedIndex: Ref<number>;
+  displayedSessions: Ref<NotificationSession[]>;
+  copiedPathId: Ref<string>;
+};
 
 /** The formatting helpers that need the panel's stores, clock or navigation. */
 export function useNotificationSessionFormat(ctx: {
