@@ -588,10 +588,10 @@ import type {
   GlobalCard,
   Mutation,
   PanelWeights,
-  ResizableKind,
   SectionKind,
   TabDraft,
 } from "./sidebar-notes-types.js";
+import { useSidebarNoteLayout } from "./useSidebarNoteLayout.js";
 import { useSidebarNoteMutations } from "./useSidebarNoteMutations.js";
 
 const props = withDefaults(
@@ -604,8 +604,6 @@ const injectedApi = inject(apiKey);
 const getApi = () => injectedApi ?? appStore.getApi();
 const split = ref<HTMLElement | null>(null);
 const SECTION_KINDS: readonly SectionKind[] = ["tab", "workspace", "global", "installation"];
-const RESIZABLE_KINDS: readonly ResizableKind[] = ["workspace", "global", "installation"];
-const DEFAULT_WEIGHTS: PanelWeights = { workspace: 40, global: 30, installation: 30 };
 const COLLAPSED_SECTIONS_KEY = "strideterm.sidebarNotes.collapsedSections";
 const LEGACY_INSTALLATION_COLLAPSED_KEY = "strideterm.sidebarNotes.installationCollapsed";
 const weights = ref<PanelWeights | null>(null);
@@ -626,9 +624,7 @@ async function openPopout(target: NotePopoutTarget) {
 }
 
 const collections = reactive(new Map<string, Collection>());
-const shared = { disposed: false };
-let dragPointer: number | null = null;
-let dragGrabOffset = 0;
+const shared = { disposed: false, dragPointer: null as number | null };
 
 function collectionFor(profileId: string, workspaceId: string | null): Collection {
   const key = JSON.stringify([profileId, workspaceId]);
@@ -1021,7 +1017,7 @@ const {
 watch(
   () => ({ host: props.host, profileId: props.profileId, workspaceId: props.workspaceId }),
   (_, previous) => {
-    dragPointer = null;
+    shared.dragPointer = null;
     if (previous?.host) {
       const previousGlobal = collectionFor(previous.profileId, null);
       const previousWorkspace = previous.workspaceId ? collectionFor(previous.profileId, previous.workspaceId) : null;
@@ -1416,162 +1412,30 @@ async function mutateCard(card: GlobalCard, action: Mutation) {
   }
 }
 
-function retryCard(card: GlobalCard) {
-  const action = card.current?.draft.failed;
-  if (action && !card.current?.draft.pending) void mutateCard(card, action);
-}
-
-async function reviewLatestCard(card: GlobalCard) {
-  const note = card.current?.draft;
-  const action = note?.failed;
-  if (!note) return;
-  try {
-    const latest = await cardCalls(card).get();
-    if (note.pending || !note.failed || action !== note.failed) return;
-    note.latest = latest.note;
-  } catch {
-    if (note.failed === action) note.error = "Couldn't load the latest saved note.";
-  }
-}
-
-function resolveCard(card: GlobalCard, saveDraft: boolean) {
-  const note = card.current?.draft;
-  if (!note || note.pending || !note.latest) return;
-  updateStored(note, note.latest);
-  note.latest = null;
-  note.failed = null;
-  if (saveDraft) flushCard(card);
-  else note.text = note.storedText;
-}
-
-const expandedKinds = () => RESIZABLE_KINDS.filter((kind) => !collapsedSections.has(kind));
-
-function boundaryAround(divider: number) {
-  const expanded = expandedKinds();
-  const above = expanded.filter((kind) => RESIZABLE_KINDS.indexOf(kind) <= divider).pop();
-  const below = expanded.find((kind) => RESIZABLE_KINDS.indexOf(kind) > divider);
-  return above && below ? { above, below } : null;
-}
-
-const dividerActive = (divider: number) => boundaryAround(divider) !== null;
-
-function dividerValue(divider: number): number | undefined {
-  const current = weights.value;
-  const boundary = boundaryAround(divider);
-  if (!current || !boundary) return undefined;
-  const expanded = expandedKinds();
-  const total = expanded.reduce((sum, kind) => sum + current[kind], 0);
-  const above = expanded
-    .filter((kind) => RESIZABLE_KINDS.indexOf(kind) <= RESIZABLE_KINDS.indexOf(boundary.above))
-    .reduce((sum, kind) => sum + current[kind], 0);
-  return Math.round((above * 100) / total);
-}
-
-const splitStyle = computed(() => {
-  const rows: string[] = [];
-  const current = weights.value;
-  const expanded = expandedKinds();
-  const filler = expanded.includes("global") ? "global" : expanded[expanded.length - 1];
-  for (const section of sections.value) {
-    if (section.resizeIndex > 0) rows.push("9px");
-    const kind = section.kind;
-    if (props.embedded) rows.push("auto");
-    else if (collapsedSections.has(kind)) rows.push("auto");
-    else if (kind === "tab") rows.push("fit-content(30%)");
-    else if (current) rows.push(`minmax(var(--notes-pane-minimum), ${current[kind]}fr)`);
-    else if (kind === filler) rows.push("minmax(0, 1fr)");
-    else rows.push(kind === "workspace" ? "fit-content(45%)" : "fit-content(35%)");
-  }
-  return { gridTemplateRows: rows.join(" ") };
+const {
+  retryCard,
+  reviewLatestCard,
+  resolveCard,
+  dividerActive,
+  dividerValue,
+  splitStyle,
+  startResize,
+  moveResize,
+  endResize,
+  resizeWithKeyboard,
+} = useSidebarNoteLayout({
+  props,
+  shared,
+  split,
+  weights,
+  minimumPanelSize,
+  sections,
+  collapsedSections,
+  cardCalls,
+  mutateCard,
+  flushCard,
+  updateStored,
 });
-
-function fixedHeight(before?: Element) {
-  let height = 0;
-  for (const child of Array.from(split.value?.children ?? [])) {
-    if (child === before) break;
-    if (!child.classList.contains("sidebar-notes__section--flex")) height += (child as HTMLElement).offsetHeight;
-  }
-  return height;
-}
-
-function flexibleHeight() {
-  const bounds = split.value?.getBoundingClientRect();
-  return bounds ? bounds.height - fixedHeight() : 0;
-}
-
-function measuredWeights(minimum: number): PanelWeights {
-  const expanded = expandedKinds();
-  const heights = expanded.map(
-    (kind) => split.value?.querySelector<HTMLElement>(".sidebar-notes__section--" + kind)?.offsetHeight ?? 0,
-  );
-  const measured = heights.reduce((sum, height) => sum + height, 0);
-  if (heights.some((height) => height <= 0)) return { ...DEFAULT_WEIGHTS };
-  const total = expanded.reduce((sum, kind) => sum + DEFAULT_WEIGHTS[kind], 0);
-  const next = { ...DEFAULT_WEIGHTS };
-  expanded.forEach((kind, index) => {
-    next[kind] = Math.round(Math.max((minimum * total) / 100, (heights[index] * total) / measured));
-  });
-  return next;
-}
-
-function ensureWeights(height: number): PanelWeights {
-  minimumPanelSize.value = height > 0 ? Math.min(20, Math.ceil((44 * 100) / height)) : 20;
-  weights.value ??= measuredWeights(minimumPanelSize.value);
-  return weights.value;
-}
-
-function moveBoundary(index: number, height: number, percent: number) {
-  const current = ensureWeights(height);
-  const boundary = boundaryAround(index);
-  if (!boundary) return;
-  const expanded = expandedKinds();
-  const total = expanded.reduce((sum, kind) => sum + current[kind], 0);
-  const minimum = (minimumPanelSize.value * total) / 100;
-  const pair = current[boundary.above] + current[boundary.below];
-  const before = expanded
-    .filter((kind) => RESIZABLE_KINDS.indexOf(kind) < RESIZABLE_KINDS.indexOf(boundary.above))
-    .reduce((sum, kind) => sum + current[kind], 0);
-  const above = Math.round(Math.max(minimum, Math.min(pair - minimum, (percent * total) / 100 - before)));
-  weights.value = { ...current, [boundary.above]: above, [boundary.below]: pair - above };
-}
-
-function startResize(event: PointerEvent, index: number) {
-  if (event.button !== 0 || dragPointer !== null || !dividerActive(index)) return;
-  dragPointer = event.pointerId;
-  const divider = event.currentTarget as HTMLElement;
-  dragGrabOffset = event.clientY - divider.getBoundingClientRect().top;
-  divider.focus();
-  divider.setPointerCapture?.(event.pointerId);
-  event.preventDefault();
-}
-
-function moveResize(event: PointerEvent, index: number) {
-  if (dragPointer !== event.pointerId) return;
-  const bounds = split.value?.getBoundingClientRect();
-  if (!bounds) return;
-  const divider = event.currentTarget as HTMLElement;
-  const height = flexibleHeight();
-  if (height > 0) {
-    moveBoundary(index, height, (100 * (event.clientY - bounds.top - dragGrabOffset - fixedHeight(divider))) / height);
-  }
-}
-
-function endResize(event: PointerEvent) {
-  if (event.pointerId === dragPointer) dragPointer = null;
-}
-
-function resizeWithKeyboard(event: KeyboardEvent, index: number) {
-  if (!dividerActive(index)) return;
-  const keys = ["ArrowUp", "ArrowDown", "Home", "End"];
-  if (!keys.includes(event.key)) return;
-  const height = flexibleHeight();
-  ensureWeights(height);
-  const boundary = dividerValue(index) ?? 0;
-  const target =
-    event.key === "ArrowUp" ? boundary - 5 : event.key === "ArrowDown" ? boundary + 5 : event.key === "Home" ? 0 : 100;
-  moveBoundary(index, height, target);
-  event.preventDefault();
-}
 
 let releasePeers: (() => void) | null = null;
 let offHostNoteChanged: (() => void) | null = null;
