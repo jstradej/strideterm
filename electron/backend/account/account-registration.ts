@@ -33,6 +33,13 @@ import {
  */
 export async function enrolThisInstallation(
   this: AccountManager,
+  /**
+   * `recover-uid`, exactly as the generated contract spells it.
+   *
+   * It used to be `recover` — a value the server's schema does not accept — so the recovery leg
+   * was refused as malformed against a correct backend. The one path that exists for a desktop
+   * that has lost its refresh token could never run at all.
+   */
   mode: "register" | "recover-uid" = "register",
   pairHints: readonly string[] = [],
 ): Promise<void> {
