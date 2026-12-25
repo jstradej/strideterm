@@ -1,13 +1,13 @@
 import { watch, type ComputedRef, type Ref, type ShallowRef } from "vue";
 import { getWorkspaceTabs } from "../app/selectors.js";
 import { isContainerRunning } from "../app/helpers.js";
-import { useAutomationsStore } from "./automations.js";
-import { useSshFileTransfersStore } from "./ssh-file-transfers.js";
-import { hasPeerAttachmentCopy, usePeerAttachmentCopiesStore } from "./peer-attachment-copies.js";
+import type { useAutomationsStore } from "./automations.js";
+import type { useSshFileTransfersStore } from "./ssh-file-transfers.js";
+import type { hasPeerAttachmentCopy, usePeerAttachmentCopiesStore } from "./peer-attachment-copies.js";
 import { maybeApplyMockFromUrl } from "./dev-mocks.js";
 import { useRemoteDetailsStore } from "./remote-details.js";
-import { useNotificationStore } from "./notifications.js";
-import { createPeerWindowSession, type PeerWindowSession } from "./peer-window.js";
+import type { useNotificationStore } from "./notifications.js";
+import type { createPeerWindowSession, PeerWindowSession } from "./peer-window.js";
 import { windowBackend } from "../window-backend.js";
 import type { StatePayload, RecoveryCandidate } from "../../electron/shared/types/state.js";
 import type { RemotePanelSelectionDetail, Transport } from "../transport.js";
@@ -45,6 +45,12 @@ export interface AppInitCtx {
   workspaceTabs: ReturnType<typeof createAppLayoutState>["workspaceTabs"];
   shared: AppSharedState;
   setApi: (api: Transport) => void;
+  useNotificationStore: typeof useNotificationStore;
+  useAutomationsStore: typeof useAutomationsStore;
+  useSshFileTransfersStore: typeof useSshFileTransfersStore;
+  hasPeerAttachmentCopy: typeof hasPeerAttachmentCopy;
+  usePeerAttachmentCopiesStore: typeof usePeerAttachmentCopiesStore;
+  createPeerWindowSession: typeof createPeerWindowSession;
   acceptCoreRevision: (next: unknown) => boolean;
   resolveHostedView: ReturnType<typeof createAppLayoutState>["resolveHostedView"];
   handleBroadcastPayload: (nextPayload: StatePayload) => void;
@@ -86,6 +92,12 @@ export function createAppInit(ctx: AppInitCtx) {
     workspaceTabs,
     shared,
     setApi,
+    useNotificationStore,
+    useAutomationsStore,
+    useSshFileTransfersStore,
+    hasPeerAttachmentCopy,
+    usePeerAttachmentCopiesStore,
+    createPeerWindowSession,
     acceptCoreRevision,
     resolveHostedView,
     handleBroadcastPayload,

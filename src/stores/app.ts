@@ -30,6 +30,9 @@ import { createAppLayoutState } from "./app-layout-state.js";
 import { createAppBroadcast } from "./app-broadcast.js";
 import { createAppActivation } from "./app-activation.js";
 import { createAppInit } from "./app-init-subscriptions.js";
+import { useAutomationsStore } from "./automations.js";
+import { useSshFileTransfersStore } from "./ssh-file-transfers.js";
+import { hasPeerAttachmentCopy, usePeerAttachmentCopiesStore } from "./peer-attachment-copies.js";
 import { createDialogActions } from "./app-dialog-actions.js";
 import { createWorkspaceActions } from "./app-workspace-actions.js";
 import { createApiActions } from "./app-api-actions.js";
@@ -39,7 +42,7 @@ import { maybeApplyMockFromUrl } from "./dev-mocks.js";
 import { useGitUiStore } from "./git-ui.js";
 import { useRemoteDetailsStore } from "./remote-details.js";
 import { useNotificationStore } from "./notifications.js";
-import type { PeerWindowSession } from "./peer-window.js";
+import { createPeerWindowSession, type PeerWindowSession } from "./peer-window.js";
 import { isPeerWindow } from "../window-backend.js";
 import {
   mobileConnectedDeviceSchema,
@@ -922,6 +925,7 @@ export const useAppStore = defineStore("app", () => {
     _jiraLocalActiveViews,
     shared,
     getApi,
+    useNotificationStore,
     rlog,
     resolveHostedView,
     applyOptimisticWorkspaceActivation,
@@ -1652,6 +1656,12 @@ export const useAppStore = defineStore("app", () => {
     workspaceTabs,
     shared,
     setApi,
+    useNotificationStore,
+    useAutomationsStore,
+    useSshFileTransfersStore,
+    hasPeerAttachmentCopy,
+    usePeerAttachmentCopiesStore,
+    createPeerWindowSession,
     acceptCoreRevision,
     resolveHostedView,
     handleBroadcastPayload,

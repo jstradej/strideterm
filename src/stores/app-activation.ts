@@ -16,7 +16,7 @@ import {
 } from "../app/helpers.js";
 import { maybeApplyMockFromUrl } from "./dev-mocks.js";
 import { useGitUiStore } from "./git-ui.js";
-import { useNotificationStore } from "./notifications.js";
+import type { useNotificationStore } from "./notifications.js";
 import type { StatePayload } from "../../electron/shared/types/state.js";
 import type { Transport, CallableTransport } from "../transport.js";
 import type { createAppLayoutState } from "./app-layout-state.js";
@@ -44,6 +44,7 @@ export interface AppActivationCtx {
   _jiraLocalActiveViews: Map<string, string>;
   shared: { viewActivationGeneration: number };
   getApi: () => Transport;
+  useNotificationStore: typeof useNotificationStore;
   rlog: (level: "debug" | "info" | "warn" | "error", msg: string, meta?: Record<string, unknown>) => void;
   resolveHostedView: (viewId: string) => { hostViewId: string; panelId: string } | null;
   applyOptimisticWorkspaceActivation: (workspaceId: string) => boolean;
@@ -77,6 +78,7 @@ export function createAppActivation(ctx: AppActivationCtx) {
     _jiraLocalActiveViews,
     shared,
     getApi,
+    useNotificationStore,
     rlog,
     resolveHostedView,
     applyOptimisticWorkspaceActivation,
