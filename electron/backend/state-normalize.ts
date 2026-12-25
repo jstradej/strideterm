@@ -35,10 +35,10 @@ import {
   normalizeWindowSlots,
   DEFAULT_BOUNDS,
   createMigrationWindowSlot,
+  normalizeTtlMinutes,
 } from "./state-defaults.js";
 import {
   repairVisibleText,
-  normalizeTtlMinutes,
   TELEGRAM_QUESTION_FORWARD_MIGRATION,
   JIRA_POLLING_STATE_FILE_MIGRATION,
   JIRA_AUTH_KINDS,

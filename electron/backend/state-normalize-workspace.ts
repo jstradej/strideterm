@@ -1,5 +1,5 @@
-/// <reference types="node" />
 import { giteaIssueLinkSchema } from "../shared/gitea-requests.js";
+/// <reference types="node" />
 import os from "node:os";
 import { automationStateSchema } from "../shared/automation.js";
 import type { AutomationState } from "../shared/automation.js";
@@ -25,10 +25,6 @@ const UTF8_DECODER = (() => {
     return null;
   }
 })();
-
-export function normalizeTtlMinutes(value: unknown, min: number, max: number, fallback: number): number {
-  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
-}
 
 const WINDOWS_1250_ENCODER_MAP = (() => {
   try {

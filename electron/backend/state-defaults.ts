@@ -16,6 +16,10 @@ import {
   normalizeWorkspaceGrid,
 } from "./state-normalize-workspace.js";
 
+export function normalizeTtlMinutes(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
 export function createDefaultState(): AppState & { activeProjectId: string; projects: WorkspaceState[] } {
   const state = {
     activeWorkspaceId: "",
