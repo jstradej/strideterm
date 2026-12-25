@@ -3,7 +3,15 @@ import { describe, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { startRemoteServer } from "./remote-server.js";
 import { getFreePort, readAuditLog } from "../../test/helpers/remote-server-harness.js";
-import { readSourceFamily } from "../../test/helpers/source-family.js";
+import { listSourceFamily, readSourceFamily } from "../../test/helpers/source-family.js";
+
+/** The `ipc-` family without the schemas: they name every channel, so they would satisfy "the desktop has it" alone. */
+function readIpcHandlerSources(): string {
+  return listSourceFamily("electron/backend/ipc.ts", "ipc-", 2)
+    .filter((source) => !/ipc-schemas[^/\\]*$/.test(source.file))
+    .map((source) => source.text)
+    .join("\n");
+}
 
 describe("GET /api/approvals/audit-log", () => {
   /** Minimal runtime exposing just the approval-log reads plus the fields the
@@ -193,7 +201,7 @@ describe("GET /api/approvals/audit-log", () => {
 
     // ...and the desktop DOES have one, so the assertion above is about where
     // the capability lives, not about it being missing everywhere.
-    const ipc = readSourceFamily("electron/backend/ipc.ts", "ipc-", 2);
+    const ipc = readIpcHandlerSources();
     expect(ipc).toContain("approvals:audit-log:delete");
   });
 
@@ -228,7 +236,7 @@ describe("GET /api/approvals/audit-log", () => {
 
     // ...and the DESKTOP does have them, so the assertion above is about where the capability lives
     // rather than about it being missing everywhere.
-    const ipc = readSourceFamily("electron/backend/ipc.ts", "ipc-", 2);
+    const ipc = readIpcHandlerSources();
     expect(ipc).toContain("account:sign-in:start");
     // The manual link paste is the sharpest of these: its payload is a live sign-in code. It exists
     // as ONE desktop IPC channel and has no remote counterpart at all.
