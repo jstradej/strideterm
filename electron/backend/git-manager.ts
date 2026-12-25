@@ -35,7 +35,6 @@ import {
 } from "./shared/git-auth-utils.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { getLogger, redactSecrets } from "./logger.js";
-import { createIntervalGate } from "./runtime-utils.js";
 import { runEffect } from "./effect/runtime.js";
 import { GitCommandError, GitAuthError } from "./effect/errors/git-errors.js";
 import { errorMessage } from "../shared/error-message.js";
@@ -45,7 +44,6 @@ import { GitCheckoutWatch, type GitInvalidationScope } from "./git-checkout-watc
 import { GitProcessScheduler, type GitReadPriority } from "./git-process-scheduler.js";
 import type { GitCacheEntry, GitCacheStore } from "./git-cache-store.js";
 import { enforceGitSnapshotBudget } from "./git-cache-budget.js";
-import { isManagedReviewBranch } from "../shared/review-source-identity.js";
 import {
   DEFAULT_DIFF_STAT,
   DEFAULT_OPERATION_STATE,
@@ -61,7 +59,6 @@ import {
   parseNameStatus,
   parseGitRemotes,
   parseRevListCount,
-  parseStatusEntries,
   parsePorcelainV2,
   parseWorktreeList,
   readBranchList,
@@ -94,134 +91,43 @@ import type {
   OperationSides,
   OperationCurrentCommit,
 } from "./git-parsers.js";
+import {
+  STASH_NOT_OURS_WARNING,
+  WORKTREE_DIRTY_CACHE_TTL_MS,
+  SHARED_REF_READ_MAX_AGE_MS,
+  SHARED_REF_READ_REPOSITORIES,
+  REMOTE_TAG_WRITE_TYPES,
+  BASE_BRANCH_CHECK_CONCURRENCY,
+  TRANSIENT_GIT_ERROR_RE,
+  auditLogFailureGate,
+  describeSnapshotState,
+  snapshotRevision,
+  COMMIT_HASH_RE,
+  normalizeStagePath,
+  normalizeCommitHashes,
+  literalFileArgs,
+  writeInvalidationScope,
+  type GitExecResult,
+  type GitEnv,
+  type Connection,
+  type CheckoutIdentity,
+  type WriteActionOptions,
+  type LogGitAuditOptions,
+  type WorkspaceRef,
+  workspaceComparisonBase,
+  workspaceSnapshotContext,
+  omitHeavySnapshotFields,
+  managedReviewSourceBranch,
+  requiresGitLabReviewPush,
+  spellCheckoutRoot,
+} from "./git-manager-support.js";
 
 const log = getLogger("git");
-
-const STASH_NOT_OURS_WARNING =
-  "Stashed local changes were not restored automatically: stash@{0} is not the entry this action created. Check `git stash list`.";
-
-const WORKTREE_DIRTY_CACHE_TTL_MS = 1500;
 const SNAPSHOT_CACHE_TTL_MS = 8000;
-// Upper bound for a shared ref read that is reused because the repository is watched, and the
-// lifetime of the remote tag list (a watcher event never reflects the remote).
-const SHARED_REF_READ_MAX_AGE_MS = 5 * 60_000;
-const SHARED_REF_READ_REPOSITORIES = 64;
-const REMOTE_TAG_WRITE_TYPES = new Set(["push-tag", "push-all-tags", "delete-remote-tag"]);
-const BASE_BRANCH_CHECK_CONCURRENCY = 4;
-
-// stderr patterns that indicate a transient/network failure worth retrying
-// (used by execAuthGitEffect's retry policy). Deterministic failures — merge/
-// rebase conflicts, bad refs, etc. — never match this and fail on first try.
-const TRANSIENT_GIT_ERROR_RE =
-  /could not resolve host|connection refused|connection timed out|early eof|rpc failed|\b502\b|\b503\b/i;
-
-// _logGitAudit is called on every git operation; if the audit DB is
-// permanently broken (locked/corrupt), gate the warning to ≤1 / minute so a
-// failing store doesn't spam the log while still leaving a trace it's broken.
-const auditLogFailureGate = createIntervalGate(60_000);
-
-/** The flags the UI decides a Git tab / pane state from, as one word per flag for the log. */
-function describeSnapshotState(snapshot: Record<string, unknown> | undefined): string {
-  if (!snapshot) return "none";
-  return [
-    snapshot.available ? "available" : "unavailable",
-    snapshot.refreshing ? "refreshing" : "",
-    snapshot.stale ? "stale" : "",
-    snapshot.cached ? "cached" : "",
-    snapshot.verified === false ? "unverified" : "",
-    snapshot.summaryOnly ? "summary-only" : "",
-    snapshot.refreshError ? "refresh-error" : "",
-    snapshot.error ? "error" : "",
-  ]
-    .filter(Boolean)
-    .join("+");
-}
-
-function snapshotRevision(snapshot: Record<string, unknown>): string {
-  const normalize = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(normalize);
-    if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(
-          ([key]) =>
-            ![
-              "workspaceId",
-              "projectId",
-              "cwd",
-              "rootPath",
-              "lastUpdatedAt",
-              "lastChangeAt",
-              "lastFetchAt",
-              "relativeDate",
-              "refreshError",
-              "stale",
-              "verified",
-              "cached",
-              "summaryOnly",
-              "refreshing",
-              "dataRevision",
-            ].includes(key),
-        )
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, item]) => [key, normalize(item)]),
-    );
-  };
-  return createHash("sha256")
-    .update(JSON.stringify(normalize(snapshot)))
-    .digest("hex");
-}
-
-// Hex-only commit hashes (short or full) — also rules out option injection
-// ("-x") since execGit passes args verbatim.
-const COMMIT_HASH_RE = /^[0-9a-f]{4,40}$/i;
-
-function normalizeStagePath(value: string): string {
-  const candidate = process.platform === "win32" ? String(value || "").replace(/\\/g, "/") : String(value || "");
-  if (!candidate || candidate.startsWith("-") || candidate.startsWith("/") || candidate.includes("\0")) return "";
-  const normalized = path.posix.normalize(candidate);
-  return normalized === ".." || normalized.startsWith("../") || normalized === "." ? "" : normalized;
-}
-
-function normalizeCommitHashes(hashes: unknown): string[] {
-  return (Array.isArray(hashes) ? hashes : []).map((hash) => String(hash || "").trim()).filter(Boolean);
-}
-
-function literalFileArgs(args: string[], filename: string): string[] {
-  return ["\\", "*", "?", "[", ":"].some((character) => filename.includes(character))
-    ? ["--literal-pathspecs", ...args]
-    : args;
-}
-
-function writeInvalidationScope(type: string): GitInvalidationScope {
-  if (["stage-file", "unstage-file", "stage-hunk", "unstage-hunk"].includes(type)) return "status";
-  if (["fetch", "create-tag", "delete-tag", "push-tag", "push-all-tags", "delete-remote-tag"].includes(type))
-    return "refs";
-  return "all";
-}
-
-interface GitExecResult {
-  stdout: string;
-  stderr: string;
-}
-
-type GitEnv = Record<string, string | undefined>;
 
 // `options.env` is only passed when the call carries a token via GIT_CONFIG_*
 // (see GitManager.execAuthGit); plain calls keep the two-argument shape.
 type ExecGitImpl = (cwd: string, args: string[], options?: { env?: GitEnv }) => Promise<GitExecResult>;
-
-interface Connection {
-  id?: string;
-  tokenRef?: string;
-  login?: string;
-  currentUserLogin?: string;
-  orgUrl?: string;
-  baseUrl?: string;
-  label?: string;
-  provider?: string;
-  [key: string]: unknown;
-}
 
 interface AuditLogStore {
   logEntry(entry: Record<string, unknown>): void;
@@ -242,18 +148,6 @@ interface SnapshotCacheEntry {
   physicalKey?: string;
 }
 
-interface CheckoutIdentity {
-  key: string;
-  root: string;
-  // `root` as the caller reached it. A workspace opened through a symlink or a junction
-  // (macOS `/var` → `/private/var`, a Windows 8.3 name) runs Git, takes the review-Git locks
-  // and writes audit rows under its own spelling, like the review Git engine does.
-  checkoutRoot: string;
-  gitDir: string;
-  commonDir: string;
-  token: string;
-}
-
 interface GitManagerOptions {
   execGitImpl?: ExecGitImpl | null;
   // Returns the `git --version` text; lets tests pick the git version the auth path sees.
@@ -264,130 +158,6 @@ interface GitManagerOptions {
   auditLogStore?: AuditLogStore | null;
   gitAuditLogStore?: AuditLogStore | null;
   cacheStore?: Pick<GitCacheStore, "read" | "readByRoot" | "write"> | null;
-}
-
-interface WriteActionOptions {
-  type: string;
-  label: string;
-  baseBranch?: string;
-  stashDirty?: boolean;
-  allowDirty?: boolean;
-  skipPreflight?: boolean;
-  run: (cwd: string, resolvedBaseBranch: string) => Promise<GitExecResult>;
-  connection?: Connection | null;
-  extraAudit?: Record<string, unknown>;
-  rootPath?: string;
-  // Optional pre-computed pre-write snapshot. Several call sites already
-  // inspect the workspace before deciding what write to run (to pick a
-  // branch/remote, resolve operationState.kind, etc.) — passing it through
-  // lets runWriteAction skip its own redundant inspect instead of redoing
-  // the same dozen+ subprocess calls a moment later.
-  snapshot?: Record<string, unknown>;
-}
-
-interface LogGitAuditOptions {
-  type: string;
-  connection: Connection | null | undefined;
-  success: boolean;
-  durationMs?: number;
-  errorMessage?: string;
-  workspaceId: string;
-  remoteUrl: string;
-  extra?: Record<string, unknown>;
-}
-
-interface WorkspaceRef {
-  id: string;
-  cwd?: string;
-  kind?: string;
-  gitRoots?: string[];
-  review?: {
-    provider?: string;
-    role?: string;
-    pullRequest?: {
-      id?: string | number;
-      sourceRefName?: string;
-      targetRefName?: string;
-    } | null;
-  } | null;
-  branchMerged?: boolean;
-  [key: string]: unknown;
-}
-
-// A reviewer compares against the source, an author against the target, and a pre-PR
-// quickfix against the branch it was created from.
-function workspaceComparisonBase(workspace: WorkspaceRef): string {
-  const branchName = (value: unknown) =>
-    String(value || "")
-      .replace(/^refs\/heads\//, "")
-      .trim();
-  const pr = workspace.review?.pullRequest;
-  if (!pr) return branchName((workspace.quickfix as { baseBranch?: unknown } | undefined)?.baseBranch);
-  const source = branchName(pr.sourceRefName);
-  return workspace.review?.role === "author" ? branchName(pr.targetRefName) || source : source;
-}
-
-function workspaceSnapshotContext(workspace: WorkspaceRef): string {
-  return JSON.stringify([workspaceComparisonBase(workspace), Boolean(workspace.branchMerged)]);
-}
-
-/**
- * Heavy per-root git snapshot fields that a multi-root workspace map must NOT
- * duplicate at the entry top level — they are always read through the resolved
- * root (`roots[activeRoot]`), never off the top level of a multi-root entry.
- * Stripping them here avoids carrying the primary root's log/diffs/worktree
- * lists twice.
- */
-const HEAVY_SNAPSHOT_FIELDS = [
-  "log",
-  "compareWithBase",
-  "status",
-  "staged",
-  "unstaged",
-  "untracked",
-  "changes",
-  "siblingWorktrees",
-  "branchNames",
-] as const;
-
-function omitHeavySnapshotFields(snapshot: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(snapshot)) {
-    if ((HEAVY_SNAPSHOT_FIELDS as readonly string[]).includes(key)) continue;
-    out[key] = value;
-  }
-  return out;
-}
-
-/** The PR source branch a push from `branch` must target: only the managed pr-<id>-<source> alias (or its isolated `-review-<uuid>` variant) is remapped. */
-function managedReviewSourceBranch(workspace: WorkspaceRef, branch: string): string {
-  const pullRequest = workspace.review?.pullRequest;
-  const source = String(pullRequest?.sourceRefName || "")
-    .replace(/^refs\/heads\//, "")
-    .trim();
-  if (!source || source === branch) return "";
-  return isManagedReviewBranch(branch, pullRequest?.id ?? "", source, workspace.review?.provider) ? source : "";
-}
-
-/** GitLab's review checkout can track the target project's MR ref even when the source is a fork. */
-function requiresGitLabReviewPush(workspace: WorkspaceRef, branch: string): boolean {
-  const review = workspace.review;
-  const source = String(review?.pullRequest?.sourceRefName || "").replace(/^refs\/heads\//, "");
-  return review?.provider === "gitlab" && (branch === source || Boolean(managedReviewSourceBranch(workspace, branch)));
-}
-
-/**
- * The real checkout root `realRoot` spelled the way `requested` reached it: as many levels up
- * from `requested` as `realRequested` sits below `realRoot`. Falls back to the real path when
- * the link lies below the checkout root, so walking up the requested spelling leaves it.
- */
-async function spellCheckoutRoot(requested: string, realRequested: string, realRoot: string): Promise<string> {
-  const relative = path.relative(realRoot, realRequested);
-  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return realRoot;
-  const candidate = path.resolve(requested, ...(relative ? relative.split(path.sep).map(() => "..") : []));
-  if (!relative) return candidate;
-  const realCandidate = await fsRealpath(candidate).catch(() => "");
-  return realCandidate && canonicalLockKey(realCandidate) === canonicalLockKey(realRoot) ? candidate : realRoot;
 }
 
 export class GitManager extends EventEmitter {
