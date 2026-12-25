@@ -341,20 +341,12 @@ export interface PendingRequest {
  * "Acting on profile X" notice for the automatic sources. */
 export type ProfileResolutionSource = "explicit" | "connection" | "pinned" | "only-profile" | "only-open-profile";
 
-// ---------------------------------------------------------------------------
-// TelegramManager
-// ---------------------------------------------------------------------------
-
-export const MAX_CONTEXT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-// 7 days
+export const MAX_CONTEXT_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MAX_CONTEXT_ENTRIES = 500;
 
-export const PENDING_TIMEOUT_MS = 10 * 60 * 1000;
+export const PENDING_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
 
-export const TASK_COMMAND_COOLDOWN_MS = 10_000;
-
-// /task can fire at most every 10 s per chat
+export const TASK_COMMAND_COOLDOWN_MS = 10_000; // /task can fire at most every 10 s per chat
 /**
  * Cap on the human context line of an alert (`TelegramAlertPayload.message`).
  * The source is a summarised shell command / file path, but a pathological one

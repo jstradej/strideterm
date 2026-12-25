@@ -57,7 +57,12 @@ export {
   normalizeBranchName,
 } from "./telegram-manager-support.js";
 
-const log = getLogger("telegram"); // 10 minutes
+const log = getLogger("telegram");
+
+// ---------------------------------------------------------------------------
+// TelegramManager
+// ---------------------------------------------------------------------------
+
 const MAX_FORWARDED_PR_KEYS = 1000;
 
 export class TelegramManager extends EventEmitter {
