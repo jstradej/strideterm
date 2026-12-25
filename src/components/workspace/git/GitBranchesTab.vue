@@ -6,85 +6,38 @@
     <p v-if="gitUi.tagsError" class="git-branches__pane-error" role="alert">{{ gitUi.tagsError }}</p>
     <!-- Compact toolbar (search + filters + actions).
          Desktop: single row. Mobile: stacked with view-switcher tabs. -->
-    <div v-if="compactHistory" class="git-history-picker">
-      <div class="git-history-picker__search git-history-picker__search--commits">
-        <input
-          v-model="historyCommitSearch"
-          type="search"
-          placeholder="Message, author, or hash…"
-          aria-label="Search commits"
-        />
-      </div>
-      <button
-        v-if="isMobile"
-        type="button"
-        class="button button--ghost button--small git-history-picker__toggle"
-        :class="{ 'git-history-picker__toggle--active': activeFilterCount > 0 }"
-        :aria-expanded="filtersOpen ? 'true' : 'false'"
-        aria-controls="git-history-filters"
-        @click="filtersOpen = !filtersOpen"
-      >
-        Filters<span v-if="activeFilterCount" class="git-history-picker__toggle-count">{{ activeFilterCount }}</span>
-        <span
-          :class="['disclosure-chevron', 'disclosure-chevron--down', filtersOpen && 'disclosure-chevron--open']"
-          aria-hidden="true"
-        />
-      </button>
-      <div
-        v-if="!isMobile || filtersOpen"
-        id="git-history-filters"
-        class="git-history-picker__filters"
-        :class="{ 'git-history-picker__filters--mobile': isMobile }"
-      >
-        <div class="git-history-picker__select">
-          <HistoryRangePicker
-            :model-value="selectedRef || '__ALL__'"
-            :current="branchList.current"
-            :favorites="historyPreferences.favorites"
-            :recent="historyPreferences.recent"
-            :local="historyLocalNames"
-            :remotes="historyRemoteNames"
-            :remote-names="effectiveRemoteNames"
-            :tags="historyTagNames"
-            :default-branch="branchList.defaultBranch"
-            :default-remote="branchList.defaultRemote"
-            :loading-ref="historyLoadingRef"
-            @change="onHistoryRefChange"
-            @toggle-favorite="toggleHistoryFavorite"
-          />
-        </div>
-        <GitHistoryFilters
-          v-model:user-filter="userFilter"
-          v-model:date-filter="dateFilter"
-          v-model:custom-since="customSince"
-          v-model:custom-until="customUntil"
-          v-model:paths-filter="pathsFilter"
-          v-model:topo-order="topoOrder"
-          v-model:view-mode="viewMode"
-          v-model:graph-limit="graphLimit"
-          v-model:compare-base="compareBase"
-          v-model:include-base-updates="includeBaseUpdates"
-          :known-authors="knownAuthors"
-          :base-branch-options="baseBranchOptions"
-          :default-branch="branchList.defaultBranch"
-          :default-remote="branchList.defaultRemote"
-          :remote-names="effectiveRemoteNames"
-          :has-active-filters="hasActiveFilters"
-          compact
-          @clear="resetFilters"
-        />
-        <span class="git-history-picker__spacer"></span>
-        <button
-          v-if="hasActiveFilters || historyCommitSearch || selectedRef || compareBase"
-          type="button"
-          class="button button--ghost button--small"
-          title="Clear the search, branch and all commit filters"
-          @click="clearHistoryFilters"
-        >
-          Clear filters
-        </button>
-      </div>
-    </div>
+    <GitHistoryPicker
+      v-if="compactHistory"
+      v-model:history-commit-search="historyCommitSearch"
+      v-model:filters-open="filtersOpen"
+      v-model:user-filter="userFilter"
+      v-model:date-filter="dateFilter"
+      v-model:custom-since="customSince"
+      v-model:custom-until="customUntil"
+      v-model:paths-filter="pathsFilter"
+      v-model:topo-order="topoOrder"
+      v-model:view-mode="viewMode"
+      v-model:graph-limit="graphLimit"
+      v-model:compare-base="compareBase"
+      v-model:include-base-updates="includeBaseUpdates"
+      :is-mobile="isMobile"
+      :active-filter-count="activeFilterCount"
+      :selected-ref="selectedRef"
+      :branch-list="branchList"
+      :history-preferences="historyPreferences"
+      :history-local-names="historyLocalNames"
+      :history-remote-names="historyRemoteNames"
+      :effective-remote-names="effectiveRemoteNames"
+      :history-tag-names="historyTagNames"
+      :history-loading-ref="historyLoadingRef"
+      :on-history-ref-change="onHistoryRefChange"
+      :toggle-history-favorite="toggleHistoryFavorite"
+      :known-authors="knownAuthors"
+      :base-branch-options="baseBranchOptions"
+      :has-active-filters="hasActiveFilters"
+      :reset-filters="resetFilters"
+      :clear-history-filters="clearHistoryFilters"
+    />
     <div v-if="compactHistory && historyRefNotice" class="git-history-picker__notice" role="status">
       <span class="git-history-picker__notice-text">{{ historyRefNotice }}</span>
       <button
@@ -103,78 +56,20 @@
     >
       <span class="git-history-picker__notice-text">No commits match “{{ historyCommitSearch }}”.</span>
     </div>
-    <div v-if="!compactHistory" class="git-branches__toolbar">
-      <div class="git-branches__search">
-        <input
-          v-model="search"
-          type="search"
-          class="git-branches__search-input"
-          placeholder="Filter branches / commits…"
-          aria-label="Filter branches and commits"
-        />
-        <span v-if="search" class="git-branches__search-clear" role="button" tabindex="0" @click="search = ''">×</span>
-      </div>
-      <!-- Tree section chips (Local / Remote / Tags). Replace the older
-           Remotes checkbox — chips read cleaner and let us add Tags in the
-           same control row now that the Tags tab is gone. -->
-      <div v-if="!isMobile" class="git-branches__chips" role="group" aria-label="Tree sections">
-        <button
-          type="button"
-          :class="['git-branches__chip', showLocal && 'git-branches__chip--on']"
-          title="Show local branches in the tree."
-          @click="showLocal = !showLocal"
-        >
-          Local
-        </button>
-        <button
-          type="button"
-          :class="['git-branches__chip', showRemotes && 'git-branches__chip--on']"
-          title="Show remote-tracking branches in the tree (and walk them when loading the graph)."
-          @click="showRemotes = !showRemotes"
-        >
-          Remote
-        </button>
-        <button
-          type="button"
-          :class="['git-branches__chip', showTags && 'git-branches__chip--on']"
-          title="Show tags as a section in the tree."
-          @click="showTags = !showTags"
-        >
-          Tags
-        </button>
-      </div>
-      <label v-if="!isMobile" class="git-branches__filter" title="Show only branches whose tip is reachable from HEAD.">
-        <input v-model="showMerged" type="checkbox" />
-        Merged only
-      </label>
-      <CustomSelect
-        v-if="!isMobile"
-        v-model="branchDateFilter"
-        :options="branchDateSelectOptions"
-        class="git-branches__cselect git-branches__cselect--date"
-      />
-      <input
-        v-if="!isMobile && branchDateFilter === 'custom'"
-        v-model="branchCustomSince"
-        type="date"
-        class="git-branches__filter-date"
-        title="Show only branches updated on or after this date."
-      />
-      <button
-        v-if="jiraBranchSuggestion && !newBranchName"
-        type="button"
-        class="button button--ghost button--small"
-        @click="newBranchName = jiraBranchSuggestion"
-      >
-        Use {{ jiraBranchSuggestion }}
-      </button>
-      <CustomSelect
-        v-if="!isMobile"
-        v-model="branchSort"
-        :options="branchSortSelectOptions"
-        class="git-branches__cselect git-branches__cselect--sort"
-      />
-    </div>
+    <GitBranchesToolbar
+      v-if="!compactHistory"
+      v-model:search="search"
+      v-model:show-local="showLocal"
+      v-model:show-remotes="showRemotes"
+      v-model:show-tags="showTags"
+      v-model:show-merged="showMerged"
+      v-model:branch-date-filter="branchDateFilter"
+      v-model:branch-custom-since="branchCustomSince"
+      v-model:branch-sort="branchSort"
+      v-model:new-branch-name="newBranchName"
+      :is-mobile="isMobile"
+      :jira-branch-suggestion="jiraBranchSuggestion"
+    />
 
     <!-- Mobile view switcher (Tree → Commits → Diff). Hidden on desktop. -->
     <nav
@@ -281,150 +176,54 @@
             />
           </Pane>
           <Pane :size="paneSizes[compactHistory ? 0 : 1]" :min-size="paneMinSizes[compactHistory ? 0 : 1]">
-            <div class="git-branches__commits-pane">
-              <div class="git-branches__pane-head">
-                <strong>
-                  <template v-if="compareBase">{{ compareBase }} … HEAD</template>
-                  <template v-else-if="selectedRef">Commits on {{ selectedRef }}</template>
-                  <template v-else>All commits</template>
-                </strong>
-                <span
-                  v-if="compactHistory && loadedCount && historyQueryActive"
-                  class="git-branches__pane-count"
-                  :title="`${filteredHistoryCommits.length} of ${loadedCount} commit(s) match`"
-                  >{{ filteredHistoryCommits.length }} of {{ loadedCount }}</span
-                >
-                <span v-else-if="loadedCount" class="git-branches__pane-count" :title="`${loadedCount} commit(s) shown`"
-                  >{{ loadedCount }} {{ loadedCount === 1 ? "commit" : "commits" }}</span
-                >
-                <span
-                  v-if="compactHistory && baseBranch"
-                  class="git-branches__pane-vs"
-                  :title="`New work is measured against ${baseBranch}`"
-                  >vs {{ baseBranch }}</span
-                >
-                <template v-if="compareBase">
-                  <GitDiffStat v-if="compareDiffStat" :stat="compareDiffStat" />
-                  <span
-                    v-if="compareCountsLoading"
-                    class="git-branches__pane-count git-branches__pane-count--muted"
-                    title="Computing ahead/behind counts…"
-                    >ahead/behind …</span
-                  >
-                  <template v-else>
-                    <span
-                      v-if="compareAhead > 0"
-                      class="git-branches__pane-count git-branches__pane-count--ahead"
-                      :title="`Your branch has ${compareAhead} commit(s) that ${compareBase} doesn't.`"
-                      >{{ compareAhead }} ahead</span
-                    >
-                    <span
-                      v-if="compareBehind > 0"
-                      class="git-branches__pane-count git-branches__pane-count--behind"
-                      :title="behindTooltip"
-                      >{{ compareBehind }} behind</span
-                    >
-                  </template>
-                </template>
-                <span v-if="graphError" class="git-branches__pane-error">— {{ graphError }}</span>
-                <Spinner
-                  v-if="graphLoadingMore"
-                  size="sm"
-                  class="git-branches__pane-more"
-                  title="Loading more commits…"
-                />
-                <span v-if="selectedRef || compareBase || compactHistory" class="git-branches__pane-spacer"></span>
-                <button
-                  v-if="selectedRef && !compareBase"
-                  type="button"
-                  class="button button--ghost button--small"
-                  title="Clear branch filter — show commits from all refs."
-                  @click="onSelectRef('')"
-                >
-                  Show all
-                </button>
-                <button
-                  v-if="compareBase"
-                  type="button"
-                  class="button button--ghost button--small"
-                  title="Exit compare-with-base mode."
-                  @click="compareBase = ''"
-                >
-                  Exit compare
-                </button>
-                <span v-if="compactHistory" class="git-branches__pane-fetch" aria-live="polite"
-                  >Last fetch: {{ snapshot.lastFetchAt ? formatDateLabel(snapshot.lastFetchAt) : "Unknown" }}</span
-                >
-              </div>
-              <GitHistoryFilters
-                v-if="!compactHistory"
-                v-model:user-filter="userFilter"
-                v-model:date-filter="dateFilter"
-                v-model:custom-since="customSince"
-                v-model:custom-until="customUntil"
-                v-model:paths-filter="pathsFilter"
-                v-model:topo-order="topoOrder"
-                v-model:view-mode="viewMode"
-                v-model:graph-limit="graphLimit"
-                v-model:compare-base="compareBase"
-                v-model:include-base-updates="includeBaseUpdates"
-                :known-authors="knownAuthors"
-                :base-branch-options="baseBranchOptions"
-                :default-branch="branchList.defaultBranch"
-                :default-remote="branchList.defaultRemote"
-                :remote-names="effectiveRemoteNames"
-                :has-active-filters="hasActiveFilters"
-                @clear="resetFilters"
-              />
-              <div v-if="showCompareEmptyState" class="git-branches__compare-empty" role="status" aria-live="polite">
-                <span class="git-branches__compare-empty-icon" aria-hidden="true">✓</span>
-                <div class="git-branches__compare-empty-text">
-                  <strong>No commits ahead of {{ compareBase }}.</strong>
-                  <span>Your branch has nothing this base doesn't already have.</span>
-                </div>
-                <button
-                  v-if="!includeBaseUpdates"
-                  type="button"
-                  class="button button--ghost button--small"
-                  title="Switch to walking base...HEAD so you also see commits on the base since fork."
-                  @click="includeBaseUpdates = true"
-                >
-                  Include base updates
-                </button>
-              </div>
-              <GitTreeGraph
-                v-else-if="viewMode === 'graph'"
-                :commits="compactHistory ? filteredHistoryCommits : commits"
-                :head="head"
-                :refs="refs"
-                :selected-hash="selectedHash"
-                :selected-hashes="selectedHashes"
-                :loading="graphLoading"
-                :pending="graphPending"
-                :error="graphError"
-                :flat="graphFlatMode"
-                :history="compactHistory"
-                :history-layout="true"
-                :range-base="compactHistory ? baseBranch : ''"
-                :reach-commits="compactHistory ? commits : undefined"
-                @select="onSelectCommit"
-                @open="onOpenCommitDialog"
-                @contextmenu="onCommitContextMenu"
-              />
-              <div v-else class="git-branches__flat-log">
-                <div v-if="graphLoading && !commits.length" class="git-branches__placeholder">
-                  <Spinner size="sm" label="Loading…" />
-                </div>
-                <GitCommitLog
-                  v-else
-                  :commits="compactHistory ? filteredHistoryCommits : commits"
-                  :selected-commit="selectedShortHash"
-                  :ahead-count="0"
-                  @select="onSelectCommitShort"
-                  @show-info="onShowCommitInfoFlat"
-                />
-              </div>
-            </div>
+            <GitCommitsPane
+              v-model:user-filter="userFilter"
+              v-model:date-filter="dateFilter"
+              v-model:custom-since="customSince"
+              v-model:custom-until="customUntil"
+              v-model:paths-filter="pathsFilter"
+              v-model:topo-order="topoOrder"
+              v-model:view-mode="viewMode"
+              v-model:graph-limit="graphLimit"
+              v-model:compare-base="compareBase"
+              v-model:include-base-updates="includeBaseUpdates"
+              :compact-history="compactHistory"
+              :selected-ref="selectedRef"
+              :loaded-count="loadedCount"
+              :history-query-active="historyQueryActive"
+              :filtered-history-commits="filteredHistoryCommits"
+              :base-branch="baseBranch"
+              :compare-diff-stat="compareDiffStat"
+              :compare-counts-loading="compareCountsLoading"
+              :compare-ahead="compareAhead"
+              :compare-behind="compareBehind"
+              :behind-tooltip="behindTooltip"
+              :graph-error="graphError"
+              :graph-loading-more="graphLoadingMore"
+              :on-select-ref="onSelectRef"
+              :snapshot="snapshot"
+              :known-authors="knownAuthors"
+              :base-branch-options="baseBranchOptions"
+              :branch-list="branchList"
+              :effective-remote-names="effectiveRemoteNames"
+              :has-active-filters="hasActiveFilters"
+              :reset-filters="resetFilters"
+              :show-compare-empty-state="showCompareEmptyState"
+              :commits="commits"
+              :head="head"
+              :refs="refs"
+              :selected-hash="selectedHash"
+              :selected-hashes="selectedHashes"
+              :graph-loading="graphLoading"
+              :graph-pending="graphPending"
+              :graph-flat-mode="graphFlatMode"
+              :on-select-commit="onSelectCommit"
+              :on-open-commit-dialog="onOpenCommitDialog"
+              :on-commit-context-menu="onCommitContextMenu"
+              :selected-short-hash="selectedShortHash"
+              :on-select-commit-short="onSelectCommitShort"
+              :on-show-commit-info-flat="onShowCommitInfoFlat"
+            />
           </Pane>
           <Pane :size="paneSizes[compactHistory ? 1 : 2]" :min-size="paneMinSizes[compactHistory ? 1 : 2]">
             <div class="git-branches__diff-pane">
@@ -498,124 +297,59 @@
     </div>
 
     <!-- ===== Mobile: stacked single-pane wizard ===== -->
-    <div
+    <GitBranchesMobile
       v-else
-      ref="mobileBody"
-      class="git-branches__mobile-body"
-      :class="{ 'git-branches__mobile-body--split': historySplit }"
-    >
-      <BranchTreePane
-        v-if="mobileView === 'tree' && !compactHistory"
-        :key="branchTreeStateKey"
-        :tree="branchTree"
-        :state-key="branchTreeStateKey"
-        :searching="!!search.trim()"
-        :loading="branchesLoading"
-        :selected-ref="selectedRef"
-        :head="branchList.current"
-        :busy="!!gitUi.busyAction"
-        :is-dirty="isDirty"
-        :compact="true"
-        :can-create-pr="!!reviewProvider"
-        :pr-noun="prNoun"
-        @select="onMobileSelectRef"
-        @checkout="onCheckout"
-        @checkout-remote="onCheckoutRemote"
-        @new-from="onNewBranchFrom"
-        @rename="onRename"
-        @delete="onDeleteLocal"
-        @delete-remote="onDeleteRemote"
-        @merge="onMergeInto"
-        @rebase="onRebaseOnto"
-        @create-pr="onCreatePrForBranch"
-      />
-
-      <div
-        v-else-if="
-          historySplit ? !selectedCommitFile : mobileView === 'commits' || (compactHistory && mobileView !== 'diff')
-        "
-        class="git-branches__commits-pane"
-      >
-        <div class="git-branches__pane-head">
-          <button
-            v-if="!compactHistory"
-            type="button"
-            class="git-branches__mobile-back"
-            title="Back to branch tree"
-            @click="mobileView = 'tree'"
-          >
-            ‹
-          </button>
-          <strong>{{ selectedRef || "Commits" }}</strong>
-          <span v-if="loadedCount" class="git-branches__pane-count">{{ loadedCount }}</span>
-        </div>
-        <GitTreeGraph
-          :commits="compactHistory ? filteredHistoryCommits : commits"
-          :head="head"
-          :refs="refs"
-          :selected-hash="selectedHash"
-          :loading="graphLoading"
-          :pending="graphPending"
-          :error="graphError"
-          :compact="true"
-          :flat="graphFlatMode"
-          :history="compactHistory"
-          :history-layout="true"
-          :range-base="compactHistory ? baseBranch : ''"
-          :reach-commits="compactHistory ? commits : undefined"
-          @select="onMobileSelectCommit"
-          @open="onOpenCommitDialog"
-          @contextmenu="onCommitContextMenu"
-        />
-      </div>
-
-      <div v-if="historySplit || mobileView === 'diff'" class="git-branches__diff-pane git-branches__diff-pane--mobile">
-        <div v-if="historySplit && !selectedHash" class="git-branches__placeholder">
-          Select a commit to see its files.
-        </div>
-        <div v-if="!historySplit || selectedHash" class="git-branches__pane-head">
-          <button
-            v-if="!historySplit || selectedCommitFile"
-            type="button"
-            class="git-branches__mobile-back"
-            title="Back to commits"
-            @click="onMobileBackToCommits"
-          >
-            ‹
-          </button>
-          <span class="git-branches__commit-hash">{{ shortHashOf(selectedHash) }}</span>
-          <span class="git-branches__commit-subject" :title="selectedCommitInfo?.subject || ''">{{
-            selectedCommitInfo?.subject || ""
-          }}</span>
-        </div>
-        <div
-          v-if="!historySplit || selectedHash"
-          class="git-branches__mobile-files"
-          :class="{ 'git-branches__mobile-files--only': !selectedCommitFile }"
-        >
-          <div v-if="commitFilesLoading" class="git-branches__placeholder">
-            <Spinner size="sm" label="Loading…" />
-          </div>
-          <div v-else-if="commitFilesError" class="git-branches__placeholder">{{ commitFilesError }}</div>
-          <GitChangeTree
-            v-else
-            :files="commitFiles"
-            :selected-path="selectedCommitFile"
-            selected-scope="commit"
-            @select="onSelectCommitFile"
-            @context-menu="onCommitFileContextMenu"
-          />
-        </div>
-        <div v-if="selectedCommitFile" class="git-branches__commit-diff git-branches__commit-diff--mobile">
-          <MonacoDiffPanel
-            :payload="commitDiffPayload"
-            :loading="commitDiffLoading"
-            :initial-inline="mobileDiffInline"
-            :popout-title="`${selectedCommitFile} @ ${shortHashOf(selectedHash)}`"
-          />
-        </div>
-      </div>
-    </div>
+      ref="mobilePane"
+      v-model:mobile-view="mobileView"
+      :history-split="historySplit"
+      :compact-history="compactHistory"
+      :branch-tree-state-key="branchTreeStateKey"
+      :branch-tree="branchTree"
+      :search="search"
+      :branches-loading="branchesLoading"
+      :selected-ref="selectedRef"
+      :branch-list="branchList"
+      :git-ui="gitUi"
+      :is-dirty="isDirty"
+      :review-provider="reviewProvider"
+      :pr-noun="prNoun"
+      :on-mobile-select-ref="onMobileSelectRef"
+      :on-checkout="onCheckout"
+      :on-checkout-remote="onCheckoutRemote"
+      :on-new-branch-from="onNewBranchFrom"
+      :on-rename="onRename"
+      :on-delete-local="onDeleteLocal"
+      :on-delete-remote="onDeleteRemote"
+      :on-merge-into="onMergeInto"
+      :on-rebase-onto="onRebaseOnto"
+      :on-create-pr-for-branch="onCreatePrForBranch"
+      :selected-commit-file="selectedCommitFile"
+      :loaded-count="loadedCount"
+      :filtered-history-commits="filteredHistoryCommits"
+      :commits="commits"
+      :head="head"
+      :refs="refs"
+      :selected-hash="selectedHash"
+      :graph-loading="graphLoading"
+      :graph-pending="graphPending"
+      :graph-error="graphError"
+      :graph-flat-mode="graphFlatMode"
+      :base-branch="baseBranch"
+      :on-mobile-select-commit="onMobileSelectCommit"
+      :on-open-commit-dialog="onOpenCommitDialog"
+      :on-commit-context-menu="onCommitContextMenu"
+      :on-mobile-back-to-commits="onMobileBackToCommits"
+      :short-hash-of="shortHashOf"
+      :selected-commit-info="selectedCommitInfo"
+      :commit-files-loading="commitFilesLoading"
+      :commit-files-error="commitFilesError"
+      :commit-files="commitFiles"
+      :on-select-commit-file="onSelectCommitFile"
+      :on-commit-file-context-menu="onCommitFileContextMenu"
+      :commit-diff-payload="commitDiffPayload"
+      :commit-diff-loading="commitDiffLoading"
+      :mobile-diff-inline="mobileDiffInline"
+    />
 
     <GitCommitContextMenu
       v-if="ctxMenu"
@@ -669,17 +403,14 @@ import { useIsNarrow } from "../../../composables/useIsNarrow.js";
 import { useCommitContextMenu } from "../../../composables/useCommitContextMenu.js";
 import { useMonacoDiffLoader } from "../../../composables/useMonacoDiffLoader.js";
 import GitOperationCard from "./GitOperationCard.vue";
-import GitTreeGraph from "./GitTreeGraph.vue";
-import GitCommitLog from "./GitCommitLog.vue";
 import GitChangeTree from "./GitChangeTree.vue";
-import BranchTreePane, { type BranchTreeNode } from "./BranchTreePane.vue";
-import CustomSelect from "../../common/CustomSelect.vue";
+import BranchTreePane from "./BranchTreePane.vue";
 import Spinner from "../../common/Spinner.vue";
-import GitHistoryFilters from "./GitHistoryFilters.vue";
-import HistoryRangePicker from "./HistoryRangePicker.vue";
 import GitCommitContextMenu from "./GitCommitContextMenu.vue";
-import GitDiffStat from "./GitDiffStat.vue";
-import { isRemoteRef } from "./base-ref.js";
+import GitHistoryPicker from "./GitHistoryPicker.vue";
+import GitBranchesToolbar from "./GitBranchesToolbar.vue";
+import GitCommitsPane from "./GitCommitsPane.vue";
+import GitBranchesMobile from "./GitBranchesMobile.vue";
 import { useGitPaneLayout } from "./useGitPaneLayout.js";
 import { useBranchTree, type GraphCommit } from "./useBranchTree.js";
 import { useBranchTabActions } from "./useBranchActions.js";
@@ -1002,20 +733,6 @@ watch(rawCommits, (commits) => {
   for (const c of commits) if (c.author) set.add(c.author);
   if (set.size) knownAuthors.value = Array.from(set).sort((a, b) => a.localeCompare(b));
 });
-const branchDateSelectOptions = [
-  { value: "all", label: "Updated: Any time" },
-  { value: "day", label: "Last day" },
-  { value: "week", label: "Last week" },
-  { value: "month", label: "Last month" },
-  { value: "custom", label: "Since…" },
-];
-
-const branchSortSelectOptions = [
-  { value: "name", label: "Sort: Name" },
-  { value: "newest", label: "Sort: Newest" },
-  { value: "oldest", label: "Sort: Oldest" },
-];
-
 // Server already filtered by --author, so the rendered commits ARE the raw
 // fetch result. No client-side filtering — that would re-fragment the chain.
 const commits = computed<GraphCommit[]>(() => rawCommits.value);
@@ -1099,12 +816,6 @@ const selectedCommitInfo = computed<GraphCommit | null>(
 function shortHashOf(hash: string): string {
   if (!hash) return "";
   return hash.length > 7 ? hash.slice(0, 7) : hash;
-}
-
-function formatDateLabel(value: string | null | undefined): string {
-  if (!value) return "Unknown";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
 }
 
 function refreshBranches(force = false) {
@@ -1464,7 +1175,8 @@ watch(
 );
 
 const INLINE_DIFF_BELOW_PX = 600;
-const mobileBody = ref<HTMLElement | null>(null);
+const mobilePane = ref<InstanceType<typeof GitBranchesMobile> | null>(null);
+const mobileBody = computed(() => mobilePane.value?.mobileBody);
 const mobileDiffInline = ref(false);
 
 function onMobileBackToCommits() {
@@ -1538,6 +1250,8 @@ watch(
 );
 </script>
 
+<style scoped src="./git-branches-tab.css"></style>
+
 <style scoped>
 .git-branches {
   display: flex;
@@ -1553,234 +1267,8 @@ watch(
   gap: 6px;
 }
 
-.git-branches__toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: rgba(var(--tint), 0.03);
-  flex: 0 0 auto;
-}
-
 .git-branches--history {
   padding-top: 0;
-}
-
-.git-history-picker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-  flex-wrap: wrap;
-  font-size: 12px;
-}
-
-.git-history-picker__select,
-.git-history-picker__search {
-  display: flex;
-  align-items: center;
-}
-
-.git-history-picker__search input {
-  min-width: 220px;
-  max-width: 34vw;
-  padding: 5px 8px;
-  font-size: 13px;
-  line-height: 1.2;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--panel);
-  color: var(--text);
-}
-
-.git-history-picker__search--commits input {
-  min-width: 260px;
-}
-
-.git-branches__pane-vs {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.git-history-picker__filters {
-  display: contents;
-}
-
-.git-history-picker__filters--mobile {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  flex: 1 0 100%;
-}
-
-.git-history-picker__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-}
-
-.git-history-picker__toggle--active {
-  color: var(--accent);
-}
-
-.git-history-picker__toggle-count {
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  font-size: 10px;
-  text-align: center;
-}
-
-.git-branches--mobile .git-history-picker {
-  padding: 4px 6px;
-  gap: 6px;
-}
-
-.git-branches--mobile .git-history-picker__search {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.git-branches--mobile .git-history-picker__search input,
-.git-branches--mobile .git-history-picker__search--commits input {
-  min-width: 0;
-  max-width: none;
-  width: 100%;
-}
-
-.git-history-picker__spacer {
-  flex: 1 1 0;
-}
-
-.git-history-picker__sep {
-  width: 1px;
-  height: 18px;
-  background: var(--border);
-  flex: 0 0 auto;
-}
-
-.git-history-picker .button,
-.git-history-picker :deep(.history-range-picker__button),
-.git-history-picker__search input {
-  height: 28px;
-  box-sizing: border-box;
-}
-
-.git-branches__pane-fetch {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 11px;
-  text-transform: none;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-
-.git-branches--mobile .git-branches__toolbar {
-  padding: 4px 6px;
-  gap: 6px;
-}
-
-.git-branches__search {
-  position: relative;
-  flex: 1 1 180px;
-  max-width: 360px;
-  min-width: 140px;
-}
-
-.git-branches--mobile .git-branches__search {
-  max-width: none;
-}
-
-.git-branches__search-input {
-  width: 100%;
-  padding: 4px 26px 4px 8px;
-  font-size: 12px;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  outline: none;
-}
-
-.git-branches__search-input:focus {
-  border-color: var(--accent);
-}
-
-.git-branches__search-clear {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-  padding: 0 2px;
-}
-.git-branches__search-clear:hover {
-  color: var(--text);
-}
-
-.git-branches__filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-  flex: 0 0 auto;
-}
-
-.git-branches__chips {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-}
-
-.git-branches__chip {
-  font-size: 11px;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--muted);
-  border-radius: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease,
-    border-color 0.12s ease;
-}
-
-.git-branches__chip:hover {
-  background: rgba(var(--tint), 0.06);
-  color: var(--text);
-}
-
-.git-branches__chip--on {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent);
-}
-
-.git-branches__chip--on:hover {
-  background: color-mix(in srgb, var(--accent) 25%, transparent);
-}
-
-.git-branches__filter input {
-  margin: 0;
 }
 
 .git-branches__inline-form {
@@ -1828,139 +1316,6 @@ watch(
   background: transparent !important;
 }
 
-.git-branches__commits-pane,
-.git-branches__diff-pane {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: rgba(var(--tint), 0.03);
-  overflow: hidden;
-}
-
-.git-branches__diff-pane {
-  border: none;
-  background: var(--panel);
-}
-
-.git-branches__commits-pane {
-  background: var(--panel);
-}
-
-.git-branches__pane-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
-  background: rgba(var(--tint), 0.05);
-  flex: 0 0 auto;
-}
-
-.git-branches__pane-more {
-  opacity: 0.6;
-}
-
-.git-branches__pane-head > * {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-.git-branches__pane-head strong {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--text);
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.git-branches__pane-head .git-branches__commit-subject {
-  flex: 1 1 0;
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.git-branches__pane-head .git-branches__pane-fetch {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.git-branches__pane-count {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.git-branches__pane-count--ahead {
-  background: rgba(76, 175, 80, 0.18);
-  color: #6dc070;
-}
-.git-branches__pane-count--behind {
-  background: rgba(76, 110, 175, 0.22);
-  color: #80a8e0;
-}
-.git-branches__pane-count--muted {
-  background: rgba(var(--tint), 0.06);
-  color: var(--muted);
-  font-style: italic;
-}
-
-.git-branches__pane-error {
-  color: #e07b8e;
-  font-size: 11px;
-  text-transform: none;
-}
-
-.git-branches__pane-spacer {
-  flex: 1;
-}
-
-.git-branches__filter-date {
-  font-size: 12px;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: rgba(0, 0, 0, 0.25);
-  color: var(--text);
-  width: 130px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Tighten CustomSelect button when used as a filter chip — the component
-   defaults to width:100% which would let it grab the whole flex row. */
-.git-branches__cselect {
-  flex: 0 0 auto;
-  width: auto;
-}
-.git-branches__cselect :deep(.custom-select__button) {
-  padding: 3px 8px;
-  font-size: 12px;
-  background: rgba(0, 0, 0, 0.25);
-  height: 24px;
-  line-height: 1;
-}
-.git-branches__cselect--date :deep(.custom-select__button) {
-  min-width: 110px;
-}
-.git-branches__cselect--sort :deep(.custom-select__button) {
-  min-width: 110px;
-}
-
 .git-branches__loading {
   display: flex;
   align-items: center;
@@ -1986,35 +1341,6 @@ watch(
   }
 }
 
-.git-branches__commits-pane > .git-tree,
-.git-branches__commits-pane > :deep(.git-tree) {
-  flex: 1;
-  min-height: 0;
-  border: none;
-  border-radius: 0;
-}
-
-.git-branches__commit-files,
-.git-branches__commit-diff {
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--panel);
-}
-
-.git-branches__commit-diff {
-  position: relative;
-}
-
-.git-branches__commit-diff > * {
-  flex: 1;
-  min-height: 0;
-}
-
 .git-branches__commit-files-head {
   display: flex;
   align-items: center;
@@ -2025,23 +1351,6 @@ watch(
   font-size: 11px;
   background: rgba(var(--tint), 0.05);
   flex: 0 0 auto;
-}
-
-.git-branches__commit-hash {
-  font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
-  font-weight: 600;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.git-branches__commit-subject {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-  font-size: 12px;
 }
 
 .git-branches__commit-meta {
@@ -2083,18 +1392,6 @@ watch(
   font-weight: 600;
 }
 
-.git-branches__placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: var(--muted);
-  font-size: 12px;
-  font-style: italic;
-  padding: 12px;
-  text-align: center;
-}
-
 .git-history-picker__notice {
   display: flex;
   align-items: center;
@@ -2114,49 +1411,6 @@ watch(
 
 .git-history-picker__notice-dismiss {
   flex: none;
-}
-
-.git-branches__flat-log {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 0 6px 8px;
-}
-
-.git-branches__compare-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex: 1;
-  min-height: 0;
-  padding: 24px 16px;
-  color: var(--text);
-  text-align: center;
-}
-.git-branches__compare-empty-icon {
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: rgba(76, 175, 80, 0.18);
-  color: #6dc070;
-  font-size: 20px;
-  font-weight: 700;
-}
-.git-branches__compare-empty-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 13px;
-  max-width: 360px;
-}
-.git-branches__compare-empty-text span {
-  color: var(--muted);
-  font-size: 12px;
 }
 
 /* ===== Mobile / minimal layout ===== */
@@ -2204,79 +1458,5 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.git-branches__mobile-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.git-branches__mobile-body--split {
-  flex-direction: row;
-  gap: 6px;
-}
-
-.git-branches__mobile-body--split > .git-branches__commits-pane,
-.git-branches__mobile-body--split > .git-branches__diff-pane {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.git-branches__mobile-back {
-  background: transparent;
-  border: none;
-  color: var(--accent);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0 4px;
-}
-
-.git-branches__diff-pane--mobile {
-  gap: 4px;
-}
-
-.git-branches__mobile-files {
-  flex: 0 0 30%;
-  min-height: 96px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--panel);
-}
-
-.git-branches__mobile-files--only {
-  flex: 1 1 auto;
-}
-
-.git-branches__mobile-body--split > .git-branches__diff-pane--mobile {
-  display: grid;
-  grid-template-columns: minmax(160px, 33%) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.git-branches__mobile-body--split > .git-branches__diff-pane--mobile > .git-branches__pane-head {
-  grid-column: 1 / -1;
-}
-
-.git-branches__mobile-body--split > .git-branches__diff-pane--mobile > .git-branches__placeholder {
-  grid-column: 1 / -1;
-  grid-row: 1 / -1;
-}
-
-.git-branches__mobile-body--split > .git-branches__diff-pane--mobile > .git-branches__mobile-files {
-  min-height: 0;
-}
-
-.git-branches__mobile-body--split > .git-branches__diff-pane--mobile > .git-branches__mobile-files--only {
-  grid-column: 1 / -1;
-}
-
-.git-branches__commit-diff--mobile {
-  flex: 1;
-  min-height: 0;
 }
 </style>

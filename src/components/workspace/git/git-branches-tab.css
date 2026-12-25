@@ -1,0 +1,124 @@
+/* Rules for elements of more than one GitBranchesTab component; each loads this file with `scoped`. */
+.git-branches__commits-pane,
+.git-branches__diff-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.03);
+  overflow: hidden;
+}
+
+.git-branches__diff-pane {
+  border: none;
+  background: var(--panel);
+}
+
+.git-branches__commits-pane {
+  background: var(--panel);
+}
+
+.git-branches__pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  background: rgba(var(--tint), 0.05);
+  flex: 0 0 auto;
+}
+
+.git-branches__pane-head > * {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.git-branches__pane-head strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.git-branches__pane-count {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.git-branches__pane-error {
+  color: #e07b8e;
+  font-size: 11px;
+  text-transform: none;
+}
+
+.git-branches__commits-pane > .git-tree,
+.git-branches__commits-pane > :deep(.git-tree) {
+  flex: 1;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+}
+
+.git-branches__commit-files,
+.git-branches__commit-diff {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+.git-branches__commit-diff {
+  position: relative;
+}
+
+.git-branches__commit-diff > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.git-branches__commit-hash {
+  font-family: var(--font-mono, ui-monospace, "SF Mono", monospace);
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.git-branches__commit-subject {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.git-branches__placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+  padding: 12px;
+  text-align: center;
+}
