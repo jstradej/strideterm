@@ -165,6 +165,9 @@ import {
   type ResourceInvalidate,
   type Transport,
   type CallableTransport,
+  type RemoteIssueOptions,
+  type RemoteError,
+  type WsMessage,
 } from "./transport-types.js";
 import { createEventHub, detailEndpointFor, bindElectronTransport } from "./transport-electron.js";
 import {
@@ -289,23 +292,6 @@ export function createRemoteTransport(
     return { message: message || "The connection to the other computer failed.", hint: "" };
   }
 
-  interface RemoteIssueOptions {
-    kind?: string;
-    statusCode?: number;
-    rawMessage?: string;
-    recoverable?: boolean;
-  }
-
-  interface RemoteError extends Error {
-    isRemoteTransport: boolean;
-    statusCode: number;
-    kind: string;
-    recoverable: boolean;
-    rawMessage: string;
-    /** What to do about it, when there is something to do. Empty when there is not. */
-    hint: string;
-  }
-
   /**
    * The server answers every failure as `{"error":"<sentence>"}` — see `json()` in
    * `electron/backend/remote-server.ts`. This pulls the sentence out.
@@ -392,18 +378,6 @@ export function createRemoteTransport(
     error.rawMessage = normalizedMessage;
     error.hint = hint;
     return error;
-  }
-
-  interface WsMessage {
-    cell?: TerminalSize["cell"];
-    type: string;
-    sessionId?: string;
-    cols?: number;
-    rows?: number;
-    data?: string;
-    text?: string;
-    sessionIds?: string[];
-    resources?: string[];
   }
 
   const reconnectBaseDelayMs = 500;

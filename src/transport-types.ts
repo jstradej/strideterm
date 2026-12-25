@@ -689,3 +689,32 @@ export type TransportPayload<K extends keyof CallableTransport> = CallableTransp
 ) => unknown
   ? A[0]
   : never;
+
+export interface RemoteIssueOptions {
+  kind?: string;
+  statusCode?: number;
+  rawMessage?: string;
+  recoverable?: boolean;
+}
+
+export interface RemoteError extends Error {
+  isRemoteTransport: boolean;
+  statusCode: number;
+  kind: string;
+  recoverable: boolean;
+  rawMessage: string;
+  /** What to do about it, when there is something to do. Empty when there is not. */
+  hint: string;
+}
+
+export interface WsMessage {
+  cell?: TerminalSize["cell"];
+  type: string;
+  sessionId?: string;
+  cols?: number;
+  rows?: number;
+  data?: string;
+  text?: string;
+  sessionIds?: string[];
+  resources?: string[];
+}
