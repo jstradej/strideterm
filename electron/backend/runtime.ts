@@ -363,7 +363,6 @@ import {
 } from "./jira/jira-polling.js";
 import { writeFileAtomic } from "./shared/fs-durable.js";
 import { pollJiraQuery } from "./jira/jira-polling-runtime.js";
-import { stripJiraPrivatePayload } from "./jira/jira-payload.js";
 import { attachmentDirectory, createJiraInternalMcpApi, writeManagedAttachment } from "./internal-mcp/jira-mcp-api.js";
 import type { GiteaAttachmentData } from "../shared/gitea-requests.js";
 import {
@@ -572,6 +571,7 @@ import {
   type ReviewAgentPreparationRecord,
   type SshTestRecord,
 } from "./runtime-shared-state.js";
+import { createRuntimePayload } from "./runtime-payload.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -959,6 +959,101 @@ export async function createRuntime({
     createAzureReviewStoreImpl(azureReviewPath),
     createReviewBridgeStoreImpl(reviewBridgeRoot),
   ]);
+
+  const payload = createRuntimePayload({
+    shared,
+    store,
+    credentialStore,
+    distribution,
+    getState,
+    getAzureConnections,
+    getGitHubConnections,
+    getGitLabConnections,
+    getGiteaSettings,
+    getAllProviderConnections,
+    getReviewBridgeSnapshot,
+    usageLimitWarnings,
+    checkAndForwardPrNotificationsToTelegram,
+    checkAndForwardPipelineNotificationsToTelegram,
+    refreshDocker,
+    refreshGit,
+    syncWorktrees,
+    late: {
+      get versionChecker() {
+        return versionChecker;
+      },
+      get sessionSignals() {
+        return sessionSignals;
+      },
+      get getAttentionSnapshot() {
+        return getAttentionSnapshot;
+      },
+      get ensureVisibleSession() {
+        return ensureVisibleSession;
+      },
+      get sessions() {
+        return sessions;
+      },
+      get docker() {
+        return docker;
+      },
+      get git() {
+        return git;
+      },
+      get tunnel() {
+        return tunnel;
+      },
+      get azure() {
+        return azure;
+      },
+      get github() {
+        return github;
+      },
+      get gitlab() {
+        return gitlab;
+      },
+      get gitea() {
+        return gitea;
+      },
+      get telegramManager() {
+        return telegramManager;
+      },
+      get terminalEnvironment() {
+        return terminalEnvironment;
+      },
+      get mobileManager() {
+        return mobileManager;
+      },
+      get taskRunner() {
+        return taskRunner;
+      },
+      get operations() {
+        return operations;
+      },
+      get reviewGitService() {
+        return reviewGitService;
+      },
+      get sshFileService() {
+        return sshFileService;
+      },
+      get runtimePeers() {
+        return runtimePeers;
+      },
+      get reviewTrust() {
+        return reviewTrust;
+      },
+      get azureClosedPrCleanupInFlight() {
+        return azureClosedPrCleanupInFlight;
+      },
+      get azureClosedPrCleanupLastRuns() {
+        return azureClosedPrCleanupLastRuns;
+      },
+      get AZURE_CLOSED_PR_CLEANUP_LAST_RUN_TTL_MS() {
+        return AZURE_CLOSED_PR_CLEANUP_LAST_RUN_TTL_MS;
+      },
+    },
+  });
+  const { getPayload, broadcastState, schedulePersist } = payload;
 
   // A draft publish this runtime claimed before it last stopped never got its
   // outcome recorded; release it (as failed, with a reason) before anything
@@ -3632,9 +3727,6 @@ export async function createRuntime({
   // --- Agent Task Runner ---
   const taskRunner = new AgentTaskRunner();
 
-  // --- Broadcast coalescing ---
-  let broadcastScheduled = false;
-
   function getState(): AppState {
     return store.getState() as AppState;
   }
@@ -5631,157 +5723,6 @@ export async function createRuntime({
     byWorkspaceId: {},
     recentRuns: [],
   });
-  function getPayload() {
-    const state = getState();
-    return {
-      meta: {
-        appVersion: packageVersion,
-        capabilities: {
-          telegramPreferencesAutosave: true,
-          mobileGitLabProjectJobLogs: true,
-          mobileGitLabIssueNotes: true,
-          mobileGitHubIssueComments: true,
-          mobileJiraInboxCreation: true,
-        },
-        repositoryUrl: APP_CONFIG.app.repositoryUrl,
-        distribution,
-        microsoftStoreUrl: APP_CONFIG.app.microsoftStoreUrl,
-        versionCheck: versionChecker.getCachedResult(),
-        platform: process.platform,
-        recoveryCandidates: shared._recoveryCandidates,
-      },
-      appState: (() => {
-        const publicState = { ...state };
-        delete publicState.sidebarNotes;
-        const cloned = clone(publicState);
-        // Filter connections to active profile only
-        if (cloned.settings?.integrations?.azureDevops) {
-          cloned.settings.integrations.azureDevops.connections = getAzureConnections(state);
-        }
-        if (cloned.settings?.integrations?.github) {
-          cloned.settings.integrations.github.connections = getGitHubConnections(state);
-        }
-        if (cloned.settings?.integrations?.gitea) {
-          cloned.settings.integrations.gitea.connections = getGiteaSettings(state).connections;
-        }
-        if (cloned.settings?.integrations?.gitlab) {
-          cloned.settings.integrations.gitlab.connections = getGitLabConnections(state);
-        }
-        if (cloned.settings?.integrations?.jira) {
-          cloned.settings.integrations.jira.connections = filterConnectionsByOpenProfiles(
-            cloned.settings.integrations.jira.connections || [],
-            state.windowSlots,
-          ).map((connection) => ({ ...connection, auth: { kind: connection.auth.kind } }));
-        }
-        stripJiraPrivatePayload(cloned);
-        // Drop the legacy `projects` alias — it duplicates the entire
-        // `workspaces` array in every broadcast (≈131 KB in a 59-workspace
-        // install) and no renderer reads it. `workspaces` is the single source
-        // of truth; the persisted-state alias (default-state) stays for
-        // downgrade compatibility, this only strips it from the payload.
-        delete cloned.projects;
-        return cloned;
-      })(),
-      workspace: (() => {
-        const ws = sessions.getWorkspace(state);
-        if (ws?.sessions) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          ws.sessions = ws.sessions.map((s: any) => {
-            const signal = sessionSignals.get(s.sessionId);
-            if (!signal) return s;
-            return {
-              ...s,
-              ...(signal.programStatus && { programStatus: signal.programStatus }),
-              activity: signal.activity || "idle",
-              lastExitCode: signal.lastExitCode,
-              lastCommandFinishedAt: signal.lastCommandFinishedAt || 0,
-            };
-          });
-        }
-        return ws;
-      })(),
-      // A session manager test double may not know about isolation; the real one always does.
-      attention: {
-        ...getAttentionSnapshot(),
-        isolation: typeof sessions.getIsolationMap === "function" ? sessions.getIsolationMap() : {},
-      },
-      jiraWorkspaceViews: shared.jiraWorkspaceViewsSnapshot(),
-      docker: docker.getSnapshot(),
-      git: {
-        // `projects` (alias of `workspaces`, ≈2.2 MB in a 59-workspace install)
-        // and `activeProject` (alias of `activeWorkspace`) were byte-identical
-        // duplicates that no renderer reads — renderer fallbacks like
-        // `git?.projects?.[id]` simply fall through to `workspaces`. Dropped to
-        // shrink every broadcast; the desktop UI is unchanged.
-        workspaces: git.getProjectMap(),
-        activeWorkspace: git.getSnapshot(state.activeWorkspaceId),
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        connections: getAllProviderConnections(state).map((c: any) => ({
-          id: c.id,
-          label: c.label || c.id,
-          provider: c.provider,
-          enabled: c.enabled !== false,
-          // profileId is required so the renderer can scope the connection
-          // picker to the window's own profile — without it, every window
-          // sees the same flat list and a user in profile B could pick a
-          // profile-A connection that then fails to resolve at op time.
-          profileId: String(c.profileId || "default"),
-        })),
-      },
-      azureDevops: azure.getSnapshot(),
-      github: {
-        ...github.getSnapshot(),
-      },
-      gitlab: gitlab.getSnapshot(),
-      gitea: gitea.getSnapshot(),
-      telegram: telegramManager.getSnapshot(),
-      reviewBridge: getReviewBridgeSnapshot(state),
-      plugins: shared.pluginManager ? shared.pluginManager.getPlugins() : [],
-      environment: { ...terminalEnvironment, claudeAvailable: shared.claudeAvailableCache },
-      remoteAccess: {
-        ...(shared.remoteInfo || {
-          enabled: false,
-          host: state.settings.remoteAccess.host,
-          port: resolveRemoteAccessPort(state.settings.remoteAccess.port),
-          urls: [],
-        }),
-        tunnel: tunnel.getSnapshot(),
-      },
-      taskRunner: taskRunner.getTaskSnapshot(),
-      automations: shared.automationsSnapshot(),
-      operations: (() => {
-        const snapshot = operations.snapshot();
-        const privatePrOperation = (kind: string) =>
-          kind === "review-pr-inspect" || kind === "review-pr-action-proposal";
-        return {
-          running: snapshot.running.filter((operation) => !privatePrOperation(operation.kind)),
-          lastResults: snapshot.lastResults.filter((operation) => !privatePrOperation(operation.kind)),
-        };
-      })(),
-      reviewGit: reviewGitService.stateFor(),
-      sidebarNotesRevisions: Object.fromEntries(shared.sidebarNotesRevisions),
-      installationNoteRevision: shared.installationNoteRevision,
-      sshFileTransfers: sshFileService.transfers.getPayload(),
-      peerAttachmentCopies: runtimePeers.getAttachmentCopiesPayload(),
-      reviewTrust: { waiting: reviewTrust.waiting() },
-      usageWarnings: { active: usageLimitWarnings(state) },
-      reviewPrActions: shared.reviewPrActionService?.stateFor() || { pending: [] },
-      azureClosedPrCleanup: {
-        parentWorkspaceIds: [...azureClosedPrCleanupInFlight],
-        lastRuns: [...azureClosedPrCleanupLastRuns.values()].filter(
-          (run) => Date.now() - Date.parse(run.finishedAt) < AZURE_CLOSED_PR_CLEANUP_LAST_RUN_TTL_MS,
-        ),
-      },
-      // Surface OS-keychain availability so Settings can show a banner when
-      // we're falling back to base64-on-disk for credentials. The user
-      // needs to *see* the downgrade — a one-shot log warning isn't enough,
-      // because most users never tail strideterm.log.
-      secureStorage: {
-        available:
-          typeof credentialStore.isEncryptionAvailable === "function" ? credentialStore.isEncryptionAvailable() : true,
-      },
-    };
-  }
 
   // Review activity is already baselined/deduped by provider managers. Keep a
   // runtime delivery cursor so events produced before a mobile adapter starts
@@ -6010,45 +5951,6 @@ export async function createRuntime({
         getState().workspaces.find((w: WorkspaceState) => w.kind === REVIEW_PROVIDERS[provider].workspaceKind),
       );
     }
-  }
-
-  function broadcastState() {
-    if (broadcastScheduled) return;
-    broadcastScheduled = true;
-    queueMicrotask(() => {
-      broadcastScheduled = false;
-      // A throw here (e.g. from getPayload()) has no promise/caller to reject
-      // into — it becomes an uncaughtException (worse than an unhandled
-      // rejection) and silently drops this broadcast tick. Catch and log.
-      try {
-        shared.reportAutomationDisableTransitions();
-        const payload = getPayload();
-        shared.events.emit("state:updated", payload);
-        void mobileManager.syncProfileAccess().catch((err: unknown) => {
-          log.warn("profile access sync failed", { code: (err as Error)?.name });
-        });
-        checkAndForwardPrNotificationsToTelegram();
-        checkAndForwardPipelineNotificationsToTelegram();
-      } catch (err) {
-        log.error("broadcastState tick failed", { err: (err as Error)?.message || String(err) });
-      }
-    });
-  }
-
-  // Debounced persistence — coalesces a burst of in-memory mutations (mostly
-  // from agent-task-runner.setTaskState) into a single store.save() so the
-  // disk file isn't rewritten dozens of times per second. Used to make task
-  // lifecycle transitions durable without paying for atomic writes on every
-  // hook event.
-  let persistTimer: ReturnType<typeof setTimeout> | null = null;
-  function schedulePersist(): void {
-    if (persistTimer) return;
-    persistTimer = setTimeout(() => {
-      persistTimer = null;
-      store.save().catch((err: unknown) => {
-        log.warn("schedulePersist: save failed", { err: (err as Error)?.message });
-      });
-    }, 250);
   }
 
   // --- Telegram command dispatch (extracted to runtime-telegram-dispatch.js) ---
@@ -15039,13 +14941,7 @@ export async function createRuntime({
       return () => shared.events.off(channel, handler);
     },
     getPayload,
-    getWorkspaceProfileId(workspaceId: string): string | null {
-      const workspace = findWorkspace(getState(), workspaceId);
-      return workspace ? String(workspace.profileId || "default") : null;
-    },
-    getRemoteInfo() {
-      return shared.remoteInfo;
-    },
+    ...payload.api,
     readGeminiUsage: geminiUsage.readGeminiUsage,
     usageAccounts,
     invalidateUsageAccounts() {
@@ -15936,42 +15832,6 @@ export async function createRuntime({
      */
     getNotifyServerInfo(): { enabled: boolean; port: number | null } {
       return { enabled: shared.notifyServerHandle != null, port: shared.notifyServerHandle?.port || null };
-    },
-    async getInitialState() {
-      try {
-        // Spawn PTYs first so the renderer can paint live terminals while the
-        // heavier refreshes (docker, git, worktrees) run. Without this, the
-        // panes sit empty for the seconds it takes those refreshes to finish
-        // — or forever if one of them hangs (network, broken git repo).
-        ensureVisibleSession();
-        // Return the current core IMMEDIATELY (plan §11 / Phase 4): a bootstrap
-        // or reconnect must not block on git/docker/worktree refreshes. Fire
-        // them in the background — git and docker emit "updated" → broadcastState
-        // on their own, and we broadcast once more after worktrees settle — so
-        // the client receives the fresher revisions as WS deltas / resource
-        // invalidations rather than waiting for them here.
-        const activeWorkspaceId = getState().activeWorkspaceId;
-        void (async () => {
-          try {
-            if (findWorkspace(getState(), activeWorkspaceId)?.kind === "docker") {
-              await refreshDocker();
-            }
-            await refreshGit(activeWorkspaceId);
-            await syncWorktrees();
-            broadcastState();
-          } catch (err) {
-            log.warn("getInitialState: background refresh failed", { err: (err as Error)?.message });
-          }
-        })();
-        const payload = getPayload();
-        log.info("initial state ready (core immediate, refreshes async)", {
-          workspaceCount: payload.appState?.workspaces?.length ?? 0,
-        });
-        return payload;
-      } catch (error) {
-        log.error("getInitialState failed", { err: (error as Error).message });
-        throw error;
-      }
     },
     // Exposed for tests and explicit maintenance flows. Removes workspaces
     // whose cwd no longer exists on disk and rewires per-window activeWorkspaceId
