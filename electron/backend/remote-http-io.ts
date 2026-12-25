@@ -7,7 +7,6 @@ import {
 } from "./mobile/mobile-relay-protocol.js";
 import type { ServerResponse, IncomingMessage } from "node:http";
 import { type RemoteAdaptContext, adaptRemoteResponse, JSON_COMPRESS_MIN_BYTES } from "./remote-response-adapter.js";
-import { errorMessage } from "../shared/error-message.js";
 import { stripSecretsForRemote } from "./remote-settings-sanitizer.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { writeHead, SESSION_COOKIE_NAME } from "./remote-server-support.js";

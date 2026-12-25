@@ -1,4 +1,3 @@
-import path from "node:path";
 import { getLogger } from "./logger.js";
 import {
   type Runtime,
