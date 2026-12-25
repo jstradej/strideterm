@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { giteaIssueLinkSchema } from "../shared/gitea-requests.js";
 import os from "node:os";
 import { automationStateSchema } from "../shared/automation.js";
