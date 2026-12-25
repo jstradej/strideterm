@@ -236,7 +236,6 @@
     "globals": "^17.15.1",
     "husky": "^9.1.7",
     "jsdom": "31.3.0",
-    "lint-staged": "^17.7.1",
     "patch-package": "8.0.1",
     "prettier": "^3.10.3",
     "tsx": "4.23.16",
@@ -277,14 +276,5 @@
     "@anthropic-ai/sandbox-runtime": {
       "zod": "^4.6.7"
     }
-  },
-  "lint-staged": {
-    "*.{js,ts,vue,mts}": [
-      "eslint --fix",
-      "prettier --write"
-    ],
-    "*.{json,md,yml,yaml,css}": [
-      "prettier --write"
-    ]
   }
 }
