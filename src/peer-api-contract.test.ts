@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PEER_API_VERSION } from "../electron/shared/peers.js";
 import { createRemoteTransport } from "./transport.js";
+import { readSourceFamily } from "../test/helpers/source-family.js";
 
 const SNAPSHOT_PATH = resolve(process.cwd(), "electron/shared/peer-api-contract.json");
 const REFRESH_COMMAND =
@@ -19,7 +20,7 @@ function currentContract(): Contract {
   const transport = createRemoteTransport();
   const methods = Object.keys(transport).sort();
   (window as unknown as { __stridetermRemote?: { suspend?: () => void } }).__stridetermRemote?.suspend?.();
-  const server = readFileSync(resolve(process.cwd(), "electron/backend/remote-server.ts"), "utf8");
+  const server = readSourceFamily("electron/backend/remote-server.ts", "remote-", 4);
   const routes = [...new Set([...server.matchAll(/"(\/api\/[^"]*)"/g)].map((match) => match[1]!))].sort();
   return { apiVersion: PEER_API_VERSION, methods, routes };
 }

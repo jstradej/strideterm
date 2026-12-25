@@ -11,21 +11,18 @@
  * and are not matched.
  */
 import { describe, expect, test } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const STORES = [
-  "stores/app.ts",
-  "stores/app-api-actions.ts",
-  "stores/app-dialog-actions.ts",
-  "stores/app-workspace-actions.ts",
-  "stores/git-ui.ts",
-];
 
 // Plain path join rather than `new URL(..., import.meta.url)`: Vite rewrites
 // that pattern into an asset request, which resolves to an http:// URL here.
 const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// The two large stores and every `app-*.ts` / `git-ui-*.ts` beside them, so a part split out of one is covered.
+const STORES = readdirSync(resolve(SRC_DIR, "stores"))
+  .filter((name) => /^(app|git-ui)[a-z-]*\.ts$/.test(name))
+  .map((name) => `stores/${name}`);
 
 // `(ctx.getApi() as AnyApi).x(`, `(_api as any)?.x(`, `(api as AnyApi).x(`,
 // and `const api = getApi() as AnyApi;` (whose later calls are untyped).
@@ -35,6 +32,18 @@ const UNTYPED_CALL = /\(\s*(?:ctx\.)?(?:getApi\(\)|_?api)\s+as\s+(?:AnyApi|any)\
 const UNTYPED_BINDING = /=\s*[\w.$]*(?:[Aa]pi|[Tt]ransport)(?:\(\))?\s+as\s+(?:AnyApi|any)\s*;/g;
 
 describe("stores call the transport with typed payloads", () => {
+  test("finds the stores it guards", () => {
+    expect(STORES).toEqual(
+      expect.arrayContaining([
+        "stores/app.ts",
+        "stores/app-api-actions.ts",
+        "stores/app-dialog-actions.ts",
+        "stores/app-workspace-actions.ts",
+        "stores/git-ui.ts",
+      ]),
+    );
+  });
+
   test.each(STORES)("%s has no transport call through an `any` cast", (file) => {
     const source = readFileSync(resolve(SRC_DIR, file), "utf8");
     const offenders = [...(source.match(UNTYPED_CALL) || []), ...(source.match(UNTYPED_BINDING) || [])];

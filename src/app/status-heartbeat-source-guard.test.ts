@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readStyleFamily } from "../../test/helpers/source-family.js";
 
 /**
  * Guard against the persistent status indicators drifting back to
@@ -65,7 +66,9 @@ const GUARDED: Guarded[] = [
 const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function read(file: string): string {
-  return readFileSync(resolve(SRC_DIR, file), "utf8");
+  // A global stylesheet is read together with the `<name>-*.css` parts split out of it.
+  const stem = /^styles\/(sidebar|notifications|review)\.css$/.exec(file)?.[1];
+  return stem ? readStyleFamily(resolve(SRC_DIR, "styles"), stem, 1) : readFileSync(resolve(SRC_DIR, file), "utf8");
 }
 
 /** The declaration block of the rule that starts with exactly `selector`. */

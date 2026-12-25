@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { reactive } from "vue";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Pane, Splitpanes } from "splitpanes";
 import GitBranchesTab from "./GitBranchesTab.vue";
@@ -403,8 +403,13 @@ describe("GitBranchesTab compact history picker", () => {
     for (const graph of picker.findAllComponents({ name: "GitTreeGraph" })) {
       expect(graph.props("history")).toBe(true);
     }
-    const source = readFileSync(resolve(process.cwd(), "src/components/workspace/git/GitBranchesTab.vue"), "utf8");
-    expect(source).not.toContain("splitpanes__pane:first-child");
+    // Every component and stylesheet of the folder: the parts split out of GitBranchesTab.vue live beside it.
+    const folder = resolve(process.cwd(), "src/components/workspace/git");
+    const sources = readdirSync(folder).filter((name) => /\.(vue|css)$/.test(name));
+    expect(sources).toContain("GitBranchesTab.vue");
+    for (const name of sources) {
+      expect(readFileSync(resolve(folder, name), "utf8"), name).not.toContain("splitpanes__pane:first-child");
+    }
   });
 
   test("legacy Branches view does not use history rows", async () => {

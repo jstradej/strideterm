@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
+import { readStyleFamily } from "../../../../test/helpers/source-family.js";
 
-const css = readFileSync("src/components/workspace/jira/jira-inbox.css", "utf8");
+const css = readStyleFamily("src/components/workspace/jira", "jira-inbox", 1);
 const themeSources = readdirSync("src/styles")
   .filter((file) => file.endsWith(".css"))
   .map((file) => readFileSync(`src/styles/${file}`, "utf8"))
