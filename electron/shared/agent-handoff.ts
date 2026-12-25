@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentCliProvider } from "./agent-ssh.js";
+import { parseAgentCommand, type AgentCliProvider } from "./agent-ssh.js";
 import type { OperationFinished } from "./operation-events.js";
 
 const id = z.string().trim().min(1).max(300);
@@ -55,10 +55,38 @@ export interface StartAgentHandoffResult {
   outcome?: OperationFinished;
 }
 
+/** One variable set in front of the command, as POSIX shells, cmd and PowerShell write it. */
+const LEADING_VARIABLE = [
+  /^env\s+(?=\w+=)/iu,
+  /^\w+=(?:"[^"]*"|'[^']*'|[^\s"';&|]*)\s+/u,
+  /^set\s+(?:"[^"]*"\s*|[^&"]+)&&\s*/iu,
+  /^\$env:\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;"']+)\s*;\s*/iu,
+];
+
+/**
+ * The agent a tab's command starts, also with variables in front of it: a configuration folder of its own is how a
+ * second account runs next to the default one. `parseAgentCommand` leaves those out on purpose, because launching and
+ * isolation rely on it.
+ */
+export function handoffAgent(command: unknown): { provider: AgentCliProvider; ownAccount: boolean } | null {
+  let rest = String(command || "").trim();
+  let ownAccount = false;
+  for (;;) {
+    const variable = LEADING_VARIABLE.map((pattern) => pattern.exec(rest)?.[0]).find(Boolean);
+    if (!variable) break;
+    ownAccount ||= /(?:CLAUDE_CONFIG_DIR|CODEX_HOME)\s*=/iu.test(variable);
+    rest = rest.slice(variable.length);
+  }
+  const provider = parseAgentCommand(rest)?.provider;
+  return provider ? { provider, ownAccount } : null;
+}
+
 /** What the dialog can offer for one agent tab. */
 export interface AgentHandoffOptions {
   sessionId: string;
   provider: AgentCliProvider;
+  /** The tab's command sets its own configuration folder: the limits of the default sign-in are not this tab's. */
+  ownAccount: boolean;
   /** False when the agent cannot be asked safely; `askUnavailable` then says why, for the user. */
   canAsk: boolean;
   askUnavailable?: string;
@@ -66,7 +94,7 @@ export interface AgentHandoffOptions {
   working: boolean;
   /** Agents with an installed CLI and a plain tab template. */
   installed: AgentCliProvider[];
-  openTabs: { sessionId: string; title: string; provider: AgentCliProvider }[];
+  openTabs: { sessionId: string; title: string; provider: AgentCliProvider; ownAccount: boolean }[];
 }
 
 /** Steps of a running handoff (`payload.operations.running[].step`). */

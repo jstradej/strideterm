@@ -11095,7 +11095,9 @@ export async function createRuntime({
     describe: async (tab) => {
       const topic = sessionSignals.get(tab.sessionId)?.agentTopic?.text;
       const conversation = liveConversations.get(tab.sessionId);
-      const resumable = tab.provider === "claude" || tab.provider === "codex" || tab.provider === "gemini";
+      // The plain command would look for the conversation under the default account.
+      const resumable =
+        !tab.ownAccount && (tab.provider === "claude" || tab.provider === "codex" || tab.provider === "gemini");
       return {
         ...(topic ? { topic } : {}),
         ...(resumable && isAgentSessionId(conversation)

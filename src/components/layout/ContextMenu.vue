@@ -321,6 +321,7 @@ import { LAYOUTS } from "../../app/layout-geometry.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { useSshStore } from "../../stores/ssh.js";
 import { resolveSshLaunchVia } from "../../../electron/shared/ssh-connection.js";
+import { handoffAgent } from "../../../electron/shared/agent-handoff.js";
 import { parseAgentCommand } from "../../../electron/shared/agent-ssh.js";
 import {
   isSandboxedPanel,
@@ -507,7 +508,7 @@ const handoffSessionId = computed(() => {
   if (currentWorkspaceKind.value === "task" || currentWorkspaceKind.value === "automation") return "";
   const panel = (store.getPanelByViewId(viewId.value) as { panel?: PanelState } | undefined)?.panel;
   if (!panel || panel.launch || panel.hostedBy || panel.sandboxShell) return "";
-  return parseAgentCommand(panel.command) ? tabSessionId(tab) || viewId.value : "";
+  return handoffAgent(panel.command) ? tabSessionId(tab) || viewId.value : "";
 });
 
 function onHandOver() {

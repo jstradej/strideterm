@@ -10,12 +10,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { parseAgentCommand, type AgentCliProvider } from "../shared/agent-ssh.js";
+import type { AgentCliProvider } from "../shared/agent-ssh.js";
 import {
   HANDOFF_REQUEST_FILE,
   HANDOFF_SNAPSHOT_FILE,
   HANDOFF_SUMMARY_FILE,
   OPERATION_KIND_AGENT_HANDOFF,
+  handoffAgent,
   type AgentHandoffNoSummary,
   type AgentHandoffOptions,
   type AgentHandoffOptionsInput,
@@ -76,6 +77,7 @@ export interface HandoffTab {
   panelId: string;
   profileId: string;
   provider: AgentCliProvider;
+  ownAccount: boolean;
   title: string;
   /** The tab's folder, absolute. */
   root: string;
@@ -111,9 +113,8 @@ export function checkHandoffTab(
   const full = !options.snapshotOnly;
   if (full && (workspace.kind === "task" || workspace.kind === "automation"))
     throw new ClientRequestError("Task and automation tabs are run by strIDEterm and cannot be handed over.");
-  const provider = parseAgentCommand(panel.command)?.provider;
-  if (!provider)
-    throw new ClientRequestError("Only a tab that starts an agent CLI directly can take part in a handoff.");
+  const agent = handoffAgent(panel.command);
+  if (!agent) throw new ClientRequestError("Only a tab that starts an agent CLI directly can take part in a handoff.");
   if (full && panel.hostedBy)
     throw new ClientRequestError("This tab belongs to a companion task and cannot be handed over.");
   if (full && panel.sandboxShell) throw new ClientRequestError("A shell tab cannot be handed over.");
@@ -133,7 +134,7 @@ export function checkHandoffTab(
     workspaceId: workspace.id,
     panelId: panel.id,
     profileId,
-    provider,
+    ...agent,
     title: panel.title || panel.id,
     root,
     companionPrimary: Boolean(findCompanionPrimaryHost(state.workspaces, undefined, workspace.id, panel.id)),
@@ -409,7 +410,7 @@ export function createAgentHandoffs(deps: AgentHandoffDeps) {
         try {
           const tab = check(sessionId, viewerProfileId);
           if (tab.companionPrimary || deps.livePrompts.atShell(sessionId)) return [];
-          return [{ sessionId, title: tab.title, provider: tab.provider }];
+          return [{ sessionId, title: tab.title, provider: tab.provider, ownAccount: tab.ownAccount }];
         } catch {
           // Not an eligible agent tab: it is simply not offered.
           return [];
@@ -419,6 +420,7 @@ export function createAgentHandoffs(deps: AgentHandoffDeps) {
       return {
         sessionId: source.sessionId,
         provider: source.provider,
+        ownAccount: source.ownAccount,
         canAsk: !unavailable,
         ...(unavailable ? { askUnavailable: unavailable } : {}),
         working: Boolean(

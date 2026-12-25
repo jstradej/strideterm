@@ -349,8 +349,11 @@ describe("ContextMenu", () => {
       button.textContent?.includes("Hand over to another agent"),
     );
 
-  test("offers the handoff on a running agent tab, also from a remote client", () => {
-    const store = openHandoffMenu({ id: "agent", command: "codex" });
+  test.each([
+    ["an agent tab", "codex"],
+    ["an agent tab with an account of its own", "CLAUDE_CONFIG_DIR=~/.claude-work claude"],
+  ])("offers the handoff on %s, also from a remote client", (_name, command) => {
+    const store = openHandoffMenu({ id: "agent", command });
     const openDialog = vi.spyOn(store, "openDialog").mockImplementation(() => {});
     const wrapper = mount(ContextMenu, { attachTo: document.body });
     handOverButton()!.click();

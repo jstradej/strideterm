@@ -782,6 +782,7 @@ export async function startMockServer({
           const options: AgentHandoffOptions = {
             sessionId: String(body.sessionId),
             provider: "claude",
+            ownAccount: false,
             canAsk: true,
             working: false,
             installed: ["claude", "codex"],

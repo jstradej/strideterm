@@ -2,7 +2,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { StartAgentHandoffInput } from "../shared/agent-handoff.js";
+import { handoffAgent, type StartAgentHandoffInput } from "../shared/agent-handoff.js";
 import type { AppState } from "../shared/types/state.js";
 import { checkHandoffTab, createAgentHandoffs, type AgentHandoffDeps } from "./agent-handoff.js";
 import type { AgentLivePrompts, LivePromptFacts } from "./agent-live-prompt.js";
@@ -121,6 +121,7 @@ async function setup() {
   return {
     root,
     panel: state.workspaces[0]!.panels[0]!,
+    other: state.workspaces[0]!.panels[1]!,
     shell,
     clock,
     facts,
@@ -306,6 +307,36 @@ describe("which tabs take part", () => {
   test("an automatic snapshot also covers the tabs strIDEterm runs itself", () => {
     expect(check(state({ hostedBy: "loop" }, { kind: "task" }), true).provider).toBe("claude");
     expect(() => check(state({}, { kind: "ssh" }), true)).toThrow("local folder");
+  });
+});
+
+describe("a tab with an account of its own", () => {
+  test.each([
+    ["claude --model opus", { provider: "claude", ownAccount: false }],
+    ["CLAUDE_CONFIG_DIR=~/.claude-work claude", { provider: "claude", ownAccount: true }],
+    ['env FOO=1 CODEX_HOME="/a b/codex" codex', { provider: "codex", ownAccount: true }],
+    ["FOO=1 claude", { provider: "claude", ownAccount: false }],
+    ["set CLAUDE_CONFIG_DIR=C:\\work&& claude", { provider: "claude", ownAccount: true }],
+    ['set "CLAUDE_CONFIG_DIR=C:\\my work" && claude', { provider: "claude", ownAccount: true }],
+    ['$env:CODEX_HOME = "C:\\work"; codex', { provider: "codex", ownAccount: true }],
+    ["CLAUDE_CONFIG_DIR=/x bash", null],
+    ["CLAUDE_CONFIG_DIR=/x claude mcp list", null],
+    ["npm test && claude", null],
+  ])("%s", (command, expected) => {
+    expect(handoffAgent(command)).toEqual(expected);
+  });
+
+  test("is offered as a target and gets the message", async () => {
+    const fixture = await setup();
+    fixture.other.command = "CLAUDE_CONFIG_DIR=/x claude";
+    await expect(fixture.handoffs.options({ sessionId: SOURCE })).resolves.toMatchObject({
+      ownAccount: false,
+      openTabs: [{ sessionId: "ws:codex", provider: "claude", ownAccount: true }],
+    });
+    await expect(
+      fixture.run({ mode: "snapshot", target: { kind: "open-tab", sessionId: "ws:codex" } }),
+    ).resolves.toMatchObject({ result: { targetProvider: "claude" } });
+    expect(fixture.paste).toHaveBeenCalledOnce();
   });
 });
 

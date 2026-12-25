@@ -267,7 +267,8 @@ function warnedLimit(id: AgentCliProvider) {
 function limitNote(id: AgentCliProvider): string {
   const warning = warnedLimit(id);
   if (!warning) return "";
-  const same = sourceProviders.value.includes(id) ? "same limit" : "limit";
+  const shared = selected.value.some((source) => source.options!.provider === id && !source.options!.ownAccount);
+  const same = shared ? "same limit" : "limit";
   const scope = warning.scope ? ` for ${warning.scope}` : "";
   return ` (${same}${scope}, ${formatQuotaPercent(warning.usedPercent)} used)`;
 }
@@ -307,13 +308,13 @@ const openTabs = computed(() =>
 const openTabOptions = computed(() =>
   openTabs.value.map((tab) => ({
     value: tab.sessionId,
-    label: `${tab.title} · ${agentName(tab.provider)}${limitNote(tab.provider)}`,
+    label: `${tab.title} · ${agentName(tab.provider)}${tab.ownAccount ? " (own account)" : limitNote(tab.provider)}`,
   })),
 );
 const openTabId = computed(() =>
   openTabs.value.some((tab) => tab.sessionId === chosenTab.value)
     ? chosenTab.value
-    : (openTabs.value.find((tab) => !warnedLimit(tab.provider))?.sessionId ?? ""),
+    : (openTabs.value.find((tab) => tab.ownAccount || !warnedLimit(tab.provider))?.sessionId ?? ""),
 );
 
 const canAsk = computed(() => selected.value.some((source) => source.options!.canAsk));

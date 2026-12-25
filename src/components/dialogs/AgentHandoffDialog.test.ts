@@ -23,6 +23,7 @@ function options(patch: Partial<AgentHandoffOptions> = {}): AgentHandoffOptions 
   return {
     sessionId: "ws:a",
     provider: "claude",
+    ownAccount: false,
     canAsk: true,
     working: false,
     installed: ["claude", "codex", "gemini"],
@@ -97,6 +98,24 @@ describe("AgentHandoffDialog", () => {
     expect(select.options[0]!.label).toBe("Claude Code (same limit, 94% used)");
     expect(wrapper.get('[data-testid="handoff-snapshot-note"]').text()).toContain(".strideterm/handoffs/snap");
     expect(wrapper.text()).toContain("strIDEterm sends one message to the agent");
+  });
+
+  it("offers another account of the same agent without the limit of the default one", async () => {
+    useAppStore().payload = payload(["a", "b", "c"], { usageWarnings: { active: [warning] } });
+    const tab = (id: string, ownAccount: boolean) =>
+      ({ sessionId: `ws:${id}`, title: `Tab ${id}`, provider: "claude", ownAccount }) as const;
+    getAgentHandoffOptions.mockResolvedValue(options({ openTabs: [tab("b", false), tab("c", true)] }));
+    const wrapper = await open();
+    await wrapper.get('input[value="open-tab"]').setValue();
+    const select = wrapper.getComponent(CustomSelect).props() as {
+      modelValue: string;
+      options: Array<{ label: string }>;
+    };
+    expect(select.modelValue).toBe("ws:c");
+    expect(select.options.map((option) => option.label)).toEqual([
+      "Tab b · Claude Code (same limit, 94% used)",
+      "Tab c · Claude Code (own account)",
+    ]);
   });
 
   it("says when the limit of the tab comes back, but not a limit of other tabs", async () => {
