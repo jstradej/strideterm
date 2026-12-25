@@ -27,6 +27,8 @@ type AnyApi = any;
 
 export interface AppActivationCtx {
   payload: ShallowRef<StatePayload | null>;
+  /** The dashboard page covers the workspace; any navigation to a workspace or view leaves it. */
+  dashboardOpen: Ref<boolean>;
   activeViewId: Ref<string | null>;
   activeSessionId: Ref<string | null>;
   splitGroup: Ref<SplitGroup | null>;
@@ -65,6 +67,7 @@ export interface AppActivationCtx {
 export function createAppActivation(ctx: AppActivationCtx) {
   const {
     payload,
+    dashboardOpen,
     activeViewId,
     activeSessionId,
     splitGroup,
@@ -100,6 +103,8 @@ export function createAppActivation(ctx: AppActivationCtx) {
     // A group is a sidebar folder, never an active workspace.
     if (filteredWorkspaces.value.some((workspace) => workspace.id === workspaceId && workspace.kind === "group"))
       return;
+    // Before every early return: choosing the workspace that is already active also leaves the dashboard.
+    dashboardOpen.value = false;
     const prevWsId = myActiveWorkspaceId.value;
     rlog("debug", "ws-activate: entry", {
       workspaceId,
@@ -174,6 +179,7 @@ export function createAppActivation(ctx: AppActivationCtx) {
     } = {},
   ): Promise<void> {
     if (!viewId) return;
+    dashboardOpen.value = false;
     const hosted = resolveHostedView(viewId);
     const requestedViewId = viewId;
     if (hosted) {

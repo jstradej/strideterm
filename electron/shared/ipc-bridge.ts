@@ -1369,6 +1369,8 @@ export interface StridetermAPI {
   gitWorktreeCleanup: (
     payload: GitWorktreeCleanupPayload,
   ) => Promise<import("./worktree-integration.js").WorktreeCleanupResult>;
+  /** Checkouts of the caller's profile whose work is not in the default branch yet. */
+  gitUnmergedWorktrees: () => Promise<import("./unmerged-worktrees.js").UnmergedWorktreesResult>;
   gitWorktreePlan: (payload: GitWorktreePlanPayload) => Promise<import("./worktree-integration.js").WorktreePlan>;
   gitWorktreeIntegrate: (payload: GitWorktreeIntegratePayload) => Promise<{ started: boolean; operationId: string }>;
   gitTaskResult: (payload: GitTaskResultPayload) => Promise<import("./worktree-integration.js").TaskGitResult>;

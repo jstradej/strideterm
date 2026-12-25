@@ -106,6 +106,18 @@ export function useKeyboardShortcuts(
       return;
     }
 
+    // Ctrl/Cmd+Shift+H — open or leave the dashboard. Shift+D belongs to Commander's compare.
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "h") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat || appStore.dialogLayers.length) return;
+      if (appStore.dashboardOpen) appStore.dashboardOpen = false;
+      else appStore.openDashboard();
+      return;
+    }
+
+    if (appStore.dashboardOpen && swallowOnDashboard(event)) return;
+
     // Ctrl/Cmd+Shift+G — toggle workspace grid (enable cols with active workspace, or disable)
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "g") {
       event.preventDefault();
@@ -247,6 +259,24 @@ export function useKeyboardShortcuts(
       await appStore.activateView(tabs[nextIndex].id);
       termStore.focusActiveTerminal();
     }
+  }
+
+  // The workspace is hidden behind the dashboard: nothing may close, restart or rearrange it unseen.
+  // Workspace switching, new workspace and notifications work as usual and leave the dashboard.
+  function swallowOnDashboard(event: KeyboardEvent): boolean {
+    const command = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    const closeTab = command && !event.shiftKey && !event.altKey && key === "w";
+    const restart = command && !event.altKey && key === "r";
+    const tabCycle = command && !event.shiftKey && shortcutTabDirection(event) !== 0;
+    const grid =
+      (command && !event.altKey && (event.shiftKey ? key === "g" : event.key === "\\")) ||
+      (event.altKey && !command && /^Digit[1-4]$/.test(event.code));
+    if (!closeTab && !restart && !tabCycle && !grid) return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (closeTab && !appStore.dialogLayers.length) appStore.dashboardOpen = false;
+    return true;
   }
 
   // Recognise two complete, unmodified taps. Never swallow terminal shortcuts

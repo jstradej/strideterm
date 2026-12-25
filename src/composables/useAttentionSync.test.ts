@@ -533,3 +533,24 @@ describe("Companion Primary relocation — streams follow the source session", (
     expect(ids).toEqual([]);
   });
 });
+
+describe("deriveAttentionSync — behind the dashboard", () => {
+  test("nothing counts as looked at, but the same terminals keep streaming", () => {
+    const store = {
+      isGridVisible: false,
+      gridCellWorkspaces: [],
+      activeViewId: "ws1:a",
+      activeWorkspace: null,
+      attentionSummary: { count: 0, waitingCount: 0 },
+      activeProfile: { id: "default" },
+      visibleTabs: [{ id: "ws1:a", type: "terminal" }],
+      dashboardOpen: false,
+    };
+    const shown = deriveAttentionSync(store as never, true);
+    const covered = deriveAttentionSync({ ...store, dashboardOpen: true } as never, true);
+
+    expect(covered.visibleSessionIds).toEqual([]);
+    expect(covered.subscriptionIds).toEqual(shown.subscriptionIds);
+    expect(covered.syncKey).not.toBe(shown.syncKey);
+  });
+});

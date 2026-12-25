@@ -1460,6 +1460,13 @@ body.platform-darwin .frame--sidebar-collapsed .sidebar__head {
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
+/* While the dashboard is the current page, the active workspace is only where "back" leads. */
+.frame--dashboard .workspace-card--active,
+.frame--dashboard .workspace-card--active.workspace-card--attention {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: none;
+}
+
 .workspace-card--in-grid {
   border-left: 2px solid color-mix(in srgb, var(--accent), transparent 50%);
   opacity: 0.55;

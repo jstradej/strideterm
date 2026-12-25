@@ -1,5 +1,5 @@
 <template>
-  <section class="dashboard-card" aria-label="Usage limits">
+  <section class="dashboard-section" aria-label="Usage limits" data-section="usage" tabindex="-1">
     <h2>
       <Gauge :size="18" aria-hidden="true" />Usage limits
       <button type="button" class="usage-link" aria-label="Open usage details" @click="emit('open')">
@@ -10,30 +10,39 @@
     <p v-else-if="!readings.length" class="empty" role="status">
       {{ loading ? "Reading limits…" : "No usage data available." }}
     </p>
-    <div v-for="{ entry, quota } in readings" :key="entry.provider" class="reading">
+    <div v-for="{ entry, shown, others } in readings" :key="entry.provider" class="reading">
       <div class="summary">
         <strong>{{ providerName(entry.provider) }}</strong>
-        <span v-if="quota" class="percent">{{ usageText(quota.usedPercent, entry.provider) }}</span>
-        <span v-else>Unavailable</span>
+        <span v-if="shown" class="percent">
+          {{ usageText(shown.window.usedPercent, entry.provider) }}
+          <span v-if="shown.pace" class="pace" :style="{ color: toneColor(shown.tone) }">
+            · {{ PACE_LABEL[shown.pace.state] }}
+          </span>
+        </span>
+        <span v-else class="muted">Unavailable</span>
       </div>
-      <template v-if="quota">
-        <div class="track" aria-hidden="true">
+      <template v-if="shown">
+        <div class="track" role="img" :aria-label="shown.ariaLabel">
           <div
-            :style="{
-              width: clampPercent(quota.usedPercent) + '%',
-              background:
-                quota.usedPercent >= 100
-                  ? 'var(--danger)'
-                  : quota.usedPercent >= 80
-                    ? 'var(--accent)'
-                    : 'var(--status-success)',
-            }"
+            class="fill"
+            :style="{ width: clampPercent(shown.window.usedPercent) + '%', background: toneColor(shown.tone) }"
           ></div>
+          <span
+            v-if="shown.pace?.elapsedPercent != null"
+            class="even"
+            :style="{ left: clampPercent(shown.pace.elapsedPercent) + '%' }"
+            title="Even pace now"
+          ></span>
         </div>
         <div class="meta">
-          <span>{{ quota.label }}{{ quota.scope ? " · " + quota.scope : "" }}</span>
+          <span>{{ shown.displayName }}</span>
           <span v-if="entry.refreshError">Last reading · {{ formatDuration(now - entry.checkedAt) }} ago</span>
-          <span v-else-if="quota.resetsAt">Resets in {{ countdown(quota.resetsAt, now) }}</span>
+          <span v-else-if="shown.window.resetsAt">Resets in {{ countdown(shown.window.resetsAt, now) }}</span>
+        </div>
+        <div v-if="others.length" class="meta">
+          <span>{{
+            others.map((item) => `${item.shortName} ${usageText(item.window.usedPercent, entry.provider)}`).join(" · ")
+          }}</span>
         </div>
       </template>
     </div>
@@ -44,8 +53,16 @@ import { computed } from "vue";
 import { Gauge, ChevronRight } from "@lucide/vue";
 import { useAgentUsage } from "../../composables/useAgentUsage.js";
 import { useAgentUsageSettings } from "../../composables/useAgentUsageSettings.js";
-import { clampPercent, countdown, formatDuration, providerName, usageText } from "../../lib/usage-advice.js";
-import { selectPacingWindow } from "../../lib/usage-pace.js";
+import {
+  PACE_LABEL,
+  clampPercent,
+  countdown,
+  formatDuration,
+  presentProvider,
+  providerName,
+  toneColor,
+  usageText,
+} from "../../lib/usage-advice.js";
 
 defineProps<{ now: number }>();
 const emit = defineEmits<{ open: [] }>();
@@ -55,10 +72,15 @@ const readings = computed(() =>
   settings.value.enabled
     ? entries.value
         .filter((entry) => entry.provider !== "gemini" || entry.windows.length)
-        .map((entry) => ({
-          entry,
-          quota: entry.unavailable ? undefined : selectPacingWindow(entry.windows, entry.checkedAt)?.window,
-        }))
+        .map((entry) => {
+          const presented = entry.unavailable ? undefined : presentProvider(entry);
+          return {
+            entry,
+            shown: presented?.selected,
+            // Model-scoped windows stay in the usage panel; the account-wide ones fit on one line.
+            others: presented?.secondary.filter((item) => !item.window.scope) ?? [],
+          };
+        })
     : [],
 );
 </script>
@@ -68,15 +90,15 @@ const readings = computed(() =>
   display: flex;
   align-items: center;
   min-height: 44px;
-  border: 0;
+  min-width: 44px;
   gap: 2px;
   padding: 0 4px;
   font-size: 13px;
-  color: var(--secondary);
+  color: var(--muted);
 }
 .reading {
-  padding: 13px var(--inset);
-  border-top: 1px solid var(--border);
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--border);
 }
 .summary,
 .meta {
@@ -87,21 +109,37 @@ const readings = computed(() =>
   overflow-wrap: anywhere;
 }
 .meta {
-  color: var(--secondary);
+  color: var(--muted);
   font-size: 12px;
+}
+.meta + .meta {
+  margin-top: 4px;
 }
 .percent {
   font-weight: 600;
   font-size: 13px;
 }
+.muted {
+  color: var(--muted);
+}
 .track {
+  position: relative;
   margin: 8px 0;
   height: 7px;
   background: rgba(var(--tint), 0.09);
   border-radius: 5px;
 }
-.track div {
+.fill {
   height: 100%;
   border-radius: inherit;
+}
+.even {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+  opacity: 0.7;
 }
 </style>

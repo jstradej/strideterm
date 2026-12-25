@@ -32,6 +32,8 @@
           </dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + R</dt>
           <dd style="color: var(--muted)">Restart active terminal or refresh Commander panels</dd>
+          <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + Shift + H</dt>
+          <dd style="color: var(--muted)">Open the dashboard, or return to the workspace</dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + Shift + J</dt>
           <dd style="color: var(--muted)">Open Commander on desktop</dd>
           <dt style="color: var(--accent); font-weight: 700">Ctrl/Cmd + Alt + J</dt>

@@ -93,6 +93,29 @@ describe("workspace delete endpoint validation", () => {
     }
   });
 
+  test("POST /api/git/unmerged-worktrees ignores the body and passes only the viewer to the runtime", async () => {
+    const port = await getFreePort();
+    const auth = "test-token-unmerged-worktrees";
+    const gitUnmergedWorktrees = vi.fn(async () => ({ rows: [], checkedAt: 1, pending: false, failed: 0 }));
+    const runtime = { ...makeMinimalRuntime(auth, port), gitUnmergedWorktrees };
+    const server = await startRemoteServer({
+      runtime: runtime as Parameters<typeof startRemoteServer>[0]["runtime"],
+      staticRoot: process.cwd(),
+    });
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/git/unmerged-worktrees`, {
+        method: "POST",
+        headers: clientHeaders(auth),
+        body: JSON.stringify({ profileId: "default" }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ rows: [], checkedAt: 1, pending: false, failed: 0 });
+      expect(gitUnmergedWorktrees).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^remote:/));
+    } finally {
+      await server.close();
+    }
+  });
+
   test("sidebar notes require a bound viewer and validate requests before calling the runtime", async () => {
     const port = await getFreePort();
     const auth = "test-token-sidebar-notes";

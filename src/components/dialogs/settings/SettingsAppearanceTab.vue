@@ -81,17 +81,47 @@
         </label>
       </div>
     </section>
+
+    <section ref="dashboardSection" aria-labelledby="dashboard-settings-heading">
+      <div class="sidebar-settings__heading">
+        <h2 id="dashboard-settings-heading" class="settings-section-heading">Dashboard</h2>
+        <button
+          type="button"
+          class="button button--ghost"
+          aria-label="Restore dashboard defaults"
+          @click="restoreDashboardDefaults"
+        >
+          Restore defaults
+        </button>
+      </div>
+      <p class="help-text">
+        Choose what to show on this device. “Needs you” always stays; hiding a section leaves your alerts and agents
+        unchanged.
+      </p>
+      <div class="sidebar-settings__options">
+        <label v-for="option in dashboardOptions" :key="option.key" class="settings-check__row">
+          <input v-model="dashboardDraft[option.key]" type="checkbox" />
+          <span>{{ option.label }}</span>
+        </label>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from "vue";
+import { onMounted, reactive, ref, watch } from "vue";
 import { PALETTES, PALETTE_LABELS } from "../../../app/appearance.js";
 import {
   DEFAULT_SIDEBAR_PREFERENCES,
   saveSidebarPreferences,
   sidebarPreferences,
 } from "../../../app/sidebar-preferences.js";
+import {
+  DEFAULT_DASHBOARD_PREFERENCES,
+  dashboardPreferences,
+  saveDashboardPreferences,
+} from "../../../app/dashboard-preferences.js";
+import { dashboardView } from "../../../app/dashboard-view-state.js";
 import { changedSettingsFields, useSettingsAutosave } from "../../../composables/useSettingsAutosave.js";
 import { useAppStore } from "../../../stores/app.js";
 import { isPeerWindow } from "../../../window-backend.js";
@@ -139,6 +169,31 @@ function restoreDefaults(): void {
   Object.assign(draft, DEFAULT_SIDEBAR_PREFERENCES);
   recent.value = false;
 }
+
+const dashboardSection = ref<HTMLElement>();
+const dashboardDraft = reactive({ ...dashboardPreferences });
+const dashboardOptions = (
+  [
+    { key: "startup", label: "Open dashboard on startup" },
+    { key: "review", label: "Ready to review" },
+    { key: "running", label: "Running now" },
+    { key: "unmerged", label: "Unmerged worktrees" },
+    { key: "usage", label: "Usage limits" },
+    { key: "workspaces", label: "Continue" },
+  ] as const
+).filter(({ key }) => key !== "usage" || typeof store.getApi()?.readAgentUsage === "function");
+const dashboardSave = useSettingsAutosave(
+  () => dashboardDraft,
+  async (next, previous) => saveDashboardPreferences(changedSettingsFields(next, previous)),
+);
+watch(dashboardPreferences, (saved) => dashboardSave.adopt(() => Object.assign(dashboardDraft, saved)));
+function restoreDashboardDefaults(): void {
+  Object.assign(dashboardDraft, DEFAULT_DASHBOARD_PREFERENCES);
+}
+onMounted(() => {
+  if (dashboardView.revealSettings) dashboardSection.value?.scrollIntoView?.({ block: "start" });
+  dashboardView.revealSettings = false;
+});
 
 function themeLabel(theme: string): string {
   return theme === "dark" ? "Dark" : theme === "light" ? "Light" : "System";

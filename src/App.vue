@@ -21,6 +21,7 @@
     ref="frameRef"
     class="frame"
     :class="{
+      'frame--dashboard': store.dashboardOpen,
       'frame--remote': api?.isRemote,
       'frame--sidebar-collapsed': store.sidebarCollapsed && !settingsLayer,
       'frame--notif-pinned': notifStore.pinned && !settingsLayer,
@@ -192,7 +193,12 @@
     <main v-show="!settingsLayer" class="workspace" :class="{ 'workspace--usage-status-bar': showUsageStatusBar }">
       <UsageLimitBanner />
       <IssueBatchBanner />
-      <section class="workspace-main" :class="{ 'workspace-main--grid': store.isGridVisible }">
+      <WorkspaceDashboard v-if="store.dashboardOpen && store.payload" @open-sidebar="openSidebar" />
+      <section
+        v-show="!store.dashboardOpen"
+        class="workspace-main"
+        :class="{ 'workspace-main--grid': store.isGridVisible }"
+      >
         <WorkspaceHero />
 
         <div v-show="!store.isGridVisible" class="terminal-toolbar">
@@ -359,7 +365,6 @@
       />
     </div>
     <SessionNavigator :open="sessionNavigatorOpen" @close="closeSessionNavigator" />
-    <WorkspaceDashboard v-if="dashboardOpen && store.payload" @close="dashboardOpen = false" />
     <SettingsPage v-if="settingsLayer" :key="settingsLayer.id" v-bind="settingsLayer.props" />
   </div>
 
@@ -497,7 +502,7 @@ import LayoutPicker from "./components/layout/LayoutPicker.vue";
 import TabPickerDropdown from "./components/layout/TabPickerDropdown.vue";
 import NotificationCenter from "./components/layout/NotificationCenter.vue";
 import SessionNavigator from "./components/layout/SessionNavigator.vue";
-import { readDashboardPreferences } from "./app/dashboard-preferences.js";
+import { dashboardPreferences } from "./app/dashboard-preferences.js";
 import UsageStatusBar from "./components/layout/UsageStatusBar.vue";
 import ReviewPrActionApprovals from "./components/layout/ReviewPrActionApprovals.vue";
 import NotificationToast from "./components/layout/NotificationToast.vue";
@@ -513,6 +518,7 @@ import { useTunnelHealthNotice } from "./composables/useTunnelHealthNotice.js";
 import { isMobileNotificationClient, needsNotificationReview, useNotificationStore } from "./stores/notifications.js";
 import { useNotificationProfileScope } from "./composables/useNotificationProfileScope.js";
 import { useSshStore } from "./stores/ssh.js";
+import { useTerminalStore } from "./stores/terminal.js";
 import { useSandboxRequestsStore } from "./stores/sandbox-requests.js";
 import { useReviewTrustStore } from "./stores/review-trust.js";
 import { useUsageWarningsStore } from "./stores/usage-warnings.js";
@@ -555,6 +561,8 @@ function closeSessionNavigator(opened = false) {
   sessionNavigatorOpen.value = false;
   if (!opened) return restoreSearchFocus();
   searchOpener = null;
+  // Picking the workspace that is already active activates nothing.
+  store.dashboardOpen = false;
   closeSidebar();
 }
 function openSearch(source?: string) {
@@ -598,9 +606,9 @@ if (
 }
 
 const reviewCommentRequest = reviewCommentQuery?.request;
-const dashboardOpen = ref(
-  !reviewCommentRequest && !window.strideterm?.startupFlags?.commander && readDashboardPreferences().startup,
-);
+if (!reviewCommentRequest && !window.strideterm?.startupFlags?.commander && dashboardPreferences.startup) {
+  store.dashboardOpen = true;
+}
 if (reviewCommentRequest) {
   let handled = false;
   let pending = false;
@@ -640,7 +648,6 @@ let unsubscribeNotificationOpen: (() => void) | undefined;
 
 function openNotificationFromActivation(sessionId: unknown, sourceId?: unknown): void {
   if (typeof sessionId !== "string" || !sessionId) return;
-  dashboardOpen.value = false;
   const session = notifStore.sessions.find((item) => item.id === sessionId && sessionInActiveProfile(item));
   if (!session) {
     notifStore.openPanelOnTab("alerts");
@@ -712,26 +719,19 @@ const settingsTrigger = ref<HTMLButtonElement | null>(null);
 const drawerTrigger = ref<HTMLButtonElement | null>(null);
 const sidebarOpen = ref(false);
 function openDashboard() {
-  if (sidebarOpen.value) drawerTrigger.value?.focus({ preventScroll: true });
   closeSidebar();
-  notifStore.closePanel();
-  dashboardOpen.value = true;
+  store.openDashboard();
 }
-
-// Never let a full-screen native dialog cover a host prompt or a disconnection.
 watch(
-  () =>
-    store.overlay ||
-    store.peerFailure ||
-    store.bootstrapError ||
-    sshStore.authPrompt ||
-    sshStore.hostKeyWarning ||
-    store.reviewPrActionProposals.length,
-  (blocked) => {
-    if (blocked) dashboardOpen.value = false;
+  () => store.dashboardOpen,
+  async (open) => {
+    if (open) return closeSidebar();
+    // Back to the terminal as it was left; the controller leaves dialogs and mobile composers alone.
+    await nextTick();
+    useTerminalStore().focusActiveTerminal();
   },
-  { immediate: true },
 );
+
 const settingsLayer = computed(() => store.dialogLayers.find((layer) => layer.name === "SettingsDialog"));
 let settingsOpener: HTMLElement | null = null;
 watch(
@@ -1198,7 +1198,8 @@ function handleMenu(action: MenuAction) {
     case "sidebar":
       return toggleSidebarCollapse();
     default: {
-      const commander = document.querySelector<HTMLElement>("[data-active-files] .fc");
+      // A panel hidden behind the dashboard must not copy or delete anything.
+      const commander = store.dashboardOpen ? null : document.querySelector<HTMLElement>("[data-active-files] .fc");
       if (!commander || document.querySelector('[aria-modal="true"], dialog[open]')) {
         notifStore.showError("Commander", "Focus a Commander panel first.");
         return;

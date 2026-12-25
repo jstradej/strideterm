@@ -197,6 +197,11 @@ export const MOBILE_PROBE_ROUTES: ReadonlySet<string> = new Set([
  * to check; remote-server.ts audits each write as `session.note` (operation and byte count, never text).
  */
 
+/**
+ * `/api/git/unmerged-worktrees` is classified `guarded` and its body names no target at all: the runtime takes the
+ * profile from the viewer and reads only that profile's workspaces, so there is nothing for the guard to check.
+ */
+
 /** Routes that need an explicit paired-device grant in addition to profile scoping. */
 export const MOBILE_REQUIRED_CAPABILITIES: Readonly<Record<string, string>> = {
   "/api/jira/ensure-workspace": "remote.webSession",

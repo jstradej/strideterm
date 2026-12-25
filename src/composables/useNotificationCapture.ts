@@ -986,6 +986,7 @@ export function useNotificationCapture(
             !companionQuestion &&
             alert.sessionId &&
             document.hasFocus() &&
+            !appStore.dashboardOpen &&
             appStore.visibleTabs.some((tab) => tab.type === "terminal" && tabSessionId(tab) === alert.sessionId)
           )
             continue;

@@ -165,6 +165,11 @@ export function registerGitIpc(ctx: GitIpcCtx): void {
       runtime.gitWorktreeCleanup(p, windowId),
     );
   });
+  handle("git:unmerged-worktrees", async (event) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("This Git operation requires an owning window.");
+    return runtime.gitUnmergedWorktrees(windowId);
+  });
   handle("git:worktree-plan", async (event, payload) => {
     const windowId = getWindowIdByWebContentsId?.(event.sender.id);
     if (!windowId) throw new Error("This Git operation requires an owning window.");

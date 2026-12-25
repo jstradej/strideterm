@@ -262,6 +262,7 @@ const MOBILE_ROUTE_CLASSIFICATION: Record<string, MobileRouteClass> = {
   "/api/git/commit-all": "guarded",
   "/api/git/commit-diff": "guarded",
   "/api/git/commit-info": "guarded",
+  "/api/git/unmerged-worktrees": "guarded",
   "/api/git/worktree-plan": "guarded",
   "/api/git/worktree-integrate": "guarded",
   "/api/git/task-result": "guarded",

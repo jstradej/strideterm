@@ -690,6 +690,11 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
     gitContinueOperation: (payload) => fetchJson("/api/git/continue", payload),
     gitAbortOperation: (payload) => fetchJson("/api/git/abort", payload),
     gitDiffPreview: (payload) => fetchJson("/api/git/diff-preview", payload),
+    gitUnmergedWorktrees: () =>
+      // Polled in the background; the dashboard section shows a failure itself.
+      fetchJson("/api/git/unmerged-worktrees", {}, { emitConnectionState: false }) as Promise<
+        import("../electron/shared/unmerged-worktrees.js").UnmergedWorktreesResult
+      >,
     gitWorktreePlan: (payload) =>
       fetchJson("/api/git/worktree-plan", payload) as Promise<
         import("../electron/shared/worktree-integration.js").WorktreePlan

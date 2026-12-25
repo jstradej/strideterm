@@ -6,6 +6,7 @@ import { normalizeWorkspace } from "./default-state.js";
 import { randomUUID } from "node:crypto";
 import { insertWorkspace } from "./workspace-order.js";
 import { createWorktreeCleanup, cleanupPathKey } from "./worktree-cleanup.js";
+import { createUnmergedWorktrees } from "./unmerged-worktrees.js";
 import { InternalMcpError } from "./internal-mcp/errors.js";
 import { errorMessage } from "../shared/error-message.js";
 import { findWorkspace, markWorkspaceWorked } from "./runtime-utils.js";
@@ -400,6 +401,7 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
       }
     },
   });
+  const unmergedWorktrees = createUnmergedWorktrees({ git, getState, resolveProfileId: getWindowProfileId });
   /**
    * Compute the on-disk path a `.strideterm/tree/` worktree for
    * `branchOrName` would live at under `repoPath`. Pure — no disk access.
@@ -517,6 +519,7 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
     api: {
       gitWorktreeCleanupPlan: worktreeCleanup.plan,
       gitWorktreeCleanup: worktreeCleanup.execute,
+      gitUnmergedWorktrees: unmergedWorktrees.read,
       /**
        * Re-scan parent workspaces for new/removed `.strideterm/tree/*` worktrees
        * and reconcile workspace state. Normally called from the git poll timer;

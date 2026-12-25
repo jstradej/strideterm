@@ -207,6 +207,8 @@ export function useNotificationJump(ctx: {
       if (!switched) return false;
     }
 
+    // A target that is already active activates nothing, and must still leave the dashboard.
+    appStore.dashboardOpen = false;
     const activeWsId = appStore.myActiveWorkspaceId;
     if (activeWsId !== target.workspaceId) {
       // Route through the grid-aware wrapper so jumping to a non-grid

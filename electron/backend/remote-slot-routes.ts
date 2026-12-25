@@ -1109,6 +1109,8 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     "/api/git/continue": (body, windowId) => runtime.gitContinueOperation(body, windowId),
     "/api/git/abort": (body, windowId) => runtime.gitAbortOperation(body, windowId),
     "/api/git/diff-preview": (body, windowId) => runtime.gitDiffPreview(body, windowId),
+    // Names no target: the checkouts come from the caller's profile, never from the body.
+    "/api/git/unmerged-worktrees": (_body, windowId) => runtime.gitUnmergedWorktrees(windowId),
     "/api/git/worktree-plan": (body, windowId) =>
       runtime.gitWorktreePlan(validateIpc(gitWorktreePlanSchema, body, "POST /api/git/worktree-plan"), windowId),
     "/api/git/worktree-integrate": (body, windowId) =>

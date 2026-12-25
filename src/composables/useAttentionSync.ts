@@ -95,6 +95,7 @@ export function deriveAttentionSync(
     activeProfile: { id: string };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     visibleTabs: any[];
+    dashboardOpen?: boolean;
   },
   windowFocused: boolean,
   narrow = false,
@@ -103,12 +104,14 @@ export function deriveAttentionSync(
 
   // Real session ids, never view ids: a borrowed Companion Primary is drawn
   // under a virtual id but streams and reports attention as its source session.
-  const visibleSessionIds = (appStore.visibleTabs as any[]) // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: visibleTabs is open-ended server JSON
+  const tabSessionIds = (appStore.visibleTabs as any[]) // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: visibleTabs is open-ended server JSON
     .filter((tab) => tab.type === "terminal")
     .map((tab: any) => tabSessionId(tab)) // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: tab item is open-ended server JSON
     .filter((sessionId: string) => Boolean(sessionId));
 
-  const subscriptionIds = appStore.isGridVisible ? deriveGridSessionIds(appStore, narrow) : visibleSessionIds;
+  const subscriptionIds = appStore.isGridVisible ? deriveGridSessionIds(appStore, narrow) : tabSessionIds;
+  // Behind the dashboard the terminals keep streaming, but nobody is looking at them.
+  const visibleSessionIds = appStore.dashboardOpen ? [] : tabSessionIds;
 
   const syncKey = `${count}:${waitingCount}:${appStore.activeProfile.id}:${visibleSessionIds.join(
     ",",
@@ -254,6 +257,7 @@ export function useAttentionSync(api: Transport) {
     clearTimeout(resyncTimer);
     const hasVisibleAlert =
       hostVisible &&
+      !appStore.dashboardOpen &&
       (appStore.visibleTabs as unknown[]).some((tab) => {
         const alert = appStore.getTabAttentionForView(
           ((tab as { ownerWorkspaceId?: string }).ownerWorkspaceId as string) || appStore.activeWorkspace?.id || "",
@@ -286,6 +290,7 @@ export function useAttentionSync(api: Transport) {
         // cell — track both so switching the active view or crossing the mobile
         // breakpoint re-syncs even if visibleTabs' reference happens to be stable.
         appStore.activeViewId,
+        appStore.dashboardOpen,
         isMobileViewport.value,
       ] as const,
     () => {

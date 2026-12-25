@@ -182,3 +182,47 @@ describe("useKeyboardShortcuts — unhandled rejection guard", () => {
     wrapper.unmount();
   });
 });
+
+describe("useKeyboardShortcuts — dashboard", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  const toggle = () => dispatchKeydown({ key: "H", code: "KeyH", ctrlKey: true, shiftKey: true });
+
+  test("Ctrl+Shift+H opens the dashboard and returns", async () => {
+    const wrapper = mountHarness(buildApi());
+    const appStore = useAppStore();
+    toggle();
+    await flushPromises();
+    expect(appStore.dashboardOpen).toBe(true);
+    toggle();
+    await flushPromises();
+    expect(appStore.dashboardOpen).toBe(false);
+    wrapper.unmount();
+  });
+
+  test("Ctrl+R and tab cycling leave the hidden terminal alone, Ctrl+W only leaves the dashboard", async () => {
+    const api = buildApi();
+    const wrapper = mountHarness(api);
+    const appStore = useAppStore() as AnyApi;
+    appStore.activeSessionId = "ws:panel";
+    const closeTab = vi.spyOn(appStore, "closeTab");
+    const activateView = vi.spyOn(appStore, "activateView");
+    appStore.dashboardOpen = true;
+
+    dispatchKeydown({ key: "r", code: "KeyR", ctrlKey: true });
+    dispatchKeydown({ key: "PageDown", code: "PageDown", ctrlKey: true });
+    await flushPromises();
+    expect(api.restartTerminal).not.toHaveBeenCalled();
+    expect(activateView).not.toHaveBeenCalled();
+    expect(appStore.dashboardOpen).toBe(true);
+
+    dispatchKeydown({ key: "w", code: "KeyW", ctrlKey: true });
+    await flushPromises();
+    expect(closeTab).not.toHaveBeenCalled();
+    expect(appStore.dashboardOpen).toBe(false);
+    wrapper.unmount();
+  });
+});

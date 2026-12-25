@@ -28,6 +28,7 @@ import {
 } from "../app/helpers.js";
 import { createAppLayoutState } from "./app-layout-state.js";
 import { createAppBroadcast } from "./app-broadcast.js";
+import { leavesDashboard } from "../app/dashboard-navigation.js";
 import { createAppActivation } from "./app-activation.js";
 import { createAppInit } from "./app-init-subscriptions.js";
 import { useAutomationsStore } from "./automations.js";
@@ -198,6 +199,8 @@ export const useAppStore = defineStore("app", () => {
   const splitGroup = ref<SplitGroup | null>(null); // { layout, viewIds } | null
   const hiddenViewIds = ref(new Set<string>());
   const sidebarCollapsed = ref(readSidebarCollapsed());
+  /** The dashboard is a page in the main area, in place of the workspace. */
+  const dashboardOpen = ref(false);
   const overlay = ref<string | null>(null); // Vue component name string | null
   const overlayProps = ref<Record<string, unknown>>({});
   const bootstrapError = ref("");
@@ -908,6 +911,7 @@ export const useAppStore = defineStore("app", () => {
 
   const { activateWorkspace, activateView } = createAppActivation({
     payload,
+    dashboardOpen,
     activeViewId,
     activeSessionId,
     splitGroup,
@@ -938,6 +942,27 @@ export const useAppStore = defineStore("app", () => {
     getGitWorkspaceEntry,
     adoptPayload,
   });
+
+  function openDashboard(): void {
+    // The dock overlays a narrow screen; a pinned one stays where it is.
+    useNotificationStore().closePanel();
+    dashboardOpen.value = true;
+  }
+
+  // Creating a workspace adopts a payload instead of calling activateWorkspace.
+  watch(
+    () => [myActiveWorkspaceId.value, myActiveProfileId.value] as const,
+    ([workspaceId, profileId], [previousId, previousProfileId]) => {
+      if (
+        leavesDashboard(
+          { workspaceId: previousId, profileId: previousProfileId },
+          { workspaceId, profileId },
+          payload.value?.appState?.workspaces || [],
+        )
+      )
+        dashboardOpen.value = false;
+    },
+  );
 
   function setRemoteConnectionIssue(message: string, hint = "", reconnectAt?: unknown): void {
     remoteConnectionIssue.value = String(message || "").trim();
@@ -1697,6 +1722,8 @@ export const useAppStore = defineStore("app", () => {
     splitGroup,
     hiddenViewIds,
     sidebarCollapsed,
+    dashboardOpen,
+    openDashboard,
     overlay,
     overlayProps,
     bootstrapError,

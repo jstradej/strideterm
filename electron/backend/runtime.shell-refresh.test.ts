@@ -1113,6 +1113,8 @@ describe("runtime integration", () => {
     await expect(api.gitWorktreeCleanupPlan({ ...input, rootPath: child }, "win-main")).rejects.toThrow(
       "Invalid Git root",
     );
+    await expect(api.gitUnmergedWorktrees("unknown")).rejects.toThrow("window");
+    expect(await api.gitUnmergedWorktrees("win-main")).toMatchObject({ rows: [], pending: false, failed: 0 });
     const plan = await api.gitWorktreeCleanupPlan(input, "win-main");
     expect(plan.rows[0].blocked).toBe("");
     const ws = api.getPayload().appState.workspaces!.find((item) => item.cwd === child)!;

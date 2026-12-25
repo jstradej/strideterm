@@ -23,6 +23,7 @@
 - **Gitea PR Review** - browse pull requests, issues, repository projects and Actions on a Gitea instance, and review changes with AI agents. See the [Gitea review guide](docs/gitea-pr-review.md).
 - **[Start development](docs/issue-development.md)** from a Jira, GitHub, GitLab or Gitea issue on desktop or a paired phone. Prepare a branch, ask an agent to analyze or implement the change, or queue multiple Jira or GitHub issues.
 - **Jira** - search issues and boards in Jira Cloud or Data Center, comment and change status, and start development on an issue in a new branch workspace with an AI agent — see the [Jira guide](docs/jira.md)
+- **Dashboard** - see on one page what needs you, what is running and which worktrees are not merged yet — see the [dashboard guide](docs/dashboard.md)
 - **Working in isolation** - run a workspace's AI agents in a sandbox that cannot read your home folder or reach the network except through strIDEterm — see the [isolation guide](docs/agent-isolation.md)
 - **Agent Task Runner** - supervise coding tasks with Worker and Judge agents from supported AI coding tools — see the [Agent Task Runner guide](docs/agent-task-runner.md)
 - **Automations** - run agents or tasks on a schedule or integration event — see the [automations guide](docs/automations.md)

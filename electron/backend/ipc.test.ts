@@ -757,6 +757,22 @@ describe("agent usage profile IPC", () => {
     }
   });
 
+  test("unmerged worktrees are read for the owning window only", async () => {
+    const runtime = makeUsageRuntime();
+    runtime.gitUnmergedWorktrees = vi.fn(async () => ({ rows: [], checkedAt: null, pending: true, failed: 0 }));
+    const dispose = registerIpc(runtime, () => {}, {
+      getWindowIdByWebContentsId: (id) => (id === 123 ? "owner" : undefined),
+    });
+    try {
+      const read = handleRegistry.get("git:unmerged-worktrees") as (e: unknown, p?: unknown) => Promise<unknown>;
+      await expect(read({ sender: { id: 71 } })).rejects.toThrow("owning window");
+      await read({ sender: { id: 123 } }, { profileId: "other" });
+      expect(runtime.gitUnmergedWorktrees).toHaveBeenCalledExactlyOnceWith("owner");
+    } finally {
+      dispose();
+    }
+  });
+
   test("worktree cleanup requires an owning window and validates preview and removal payloads", async () => {
     const runtime = makeUsageRuntime();
     runtime.gitWorktreeCleanupPlan = vi.fn(async () => ({
