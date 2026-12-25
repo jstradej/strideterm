@@ -848,7 +848,6 @@ export class JiraManager {
     return jiraAttachmentsClient.linkedWork.call(this, connection, issueId);
   }
 
-  /** Exact remote-link lookup for safe reconciliation of an ambiguous PR link POST. */
   hasRemoteLink(connection: JiraConnection, issueId: string, globalId: string): Promise<boolean> {
     return jiraAttachmentsClient.hasRemoteLink.call(this, connection, issueId, globalId);
   }
@@ -1643,7 +1642,6 @@ export class JiraManager {
     return jiraHttp.untilDeadline.call(this, promise, deadlineAt, onTimeout) as Promise<T>;
   }
 
-  /** `now + ownMs`, cut to the caller's `withinJiraCallBudget`; refused unsent when less than `minimumMs` is left. */
   /** @internal */
   requestDeadline(ownMs: number, minimumMs = 1): number {
     return jiraHttp.requestDeadline.call(this, ownMs, minimumMs);
@@ -1659,7 +1657,6 @@ export class JiraManager {
     return jiraHttp.delayWithinDeadline.call(this, delayMs, deadlineAt);
   }
 
-  /** Jira's own wait, or undefined when it sent none: callers must not mistake a local default for Jira's word. */
   /** @internal */
   retryAfterHeader(value: string | null): number | undefined {
     return jiraHttp.retryAfterHeader.call(this, value);
@@ -1699,7 +1696,6 @@ export class JiraManager {
     return jiraHttp.checkResponse.call(this, response);
   }
 
-  /** At most a few KiB of an error body, read BEFORE the stream is dropped; never more, never an exception. */
   /** @internal */
   readBoundedBody(response: Response): Promise<string> {
     return jiraHttp.readBoundedBody.call(this, response);
