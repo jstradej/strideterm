@@ -1,5 +1,4 @@
 import { exactGitHubRestId } from "./github-utils.js";
-import type { GitHubReactionRequest } from "../shared/github-reaction.js";
 /**
  * GitHub REST API client — raw fetch with ETag caching and audit logging.
  *
@@ -18,11 +17,7 @@ import {
   type GitHubPendingStackRegistration,
 } from "../shared/github-pr-lookup.js";
 import { GitHubGraphQLMutationError, GitHubHttpError } from "./github-http-error.js";
-import {
-  readGitHubReviewThreads,
-  readGitHubThreadReplyPages,
-  readGitHubThreadReplies,
-} from "./github-review-threads.js";
+import { readGitHubThreadReplies } from "./github-review-threads.js";
 import type { GitHubDiffRevision } from "./github-review-anchor.js";
 import {
   resolveGitHubProject,
@@ -47,15 +42,7 @@ import {
   readGitHubRepositoryStatuses,
 } from "./github-issue-status.js";
 import type { SavedGitHubProject, GitHubProjectFieldChange } from "../shared/github-project.js";
-import { readGitHubViewedFiles } from "./github-viewed-files.js";
-import {
-  createGitHubIssue,
-  readGitHubIssueActivity,
-  readGitHubIssuePermissions,
-  searchGitHubIssues,
-  setGitHubIssueStatus,
-  updateGitHubIssue,
-} from "./github-issues.js";
+import { createGitHubIssue, searchGitHubIssues, setGitHubIssueStatus, updateGitHubIssue } from "./github-issues.js";
 import {
   prepareGitHubActionsCommand,
   readGitHubActionsCatalog,
@@ -82,13 +69,11 @@ import {
   GITHUB_API_VERSION,
   type Connection,
   type RequestJsonOptions,
-  type ListUserReposOptions,
-  type SubmitReviewOptions,
-  type CreateReviewCommentOptions,
   validOptionalGitHubRestId,
-  reviewCommentBody,
 } from "./github-api-support.js";
 import { createGitHubApiPullRequests } from "./github-api-pull-requests.js";
+import { createGitHubApiReviewThreads } from "./github-api-review-threads.js";
+import { createGitHubApiReviewers } from "./github-api-reviewers.js";
 
 export { GitHubHttpError } from "./github-http-error.js";
 
@@ -615,141 +600,6 @@ export function createGitHubApi(
       revision,
       pageBudget,
     );
-  }
-
-  async function getReviewThreadReplyPages(
-    connection: Connection,
-    token: string,
-    pullRequestId: string,
-    threadId: string,
-    rootId: number,
-    revision: GitHubDiffRevision,
-    continuation?: { cursor: string; knownReplyIds: number[] },
-    signal?: AbortSignal,
-  ) {
-    const result = await readGitHubThreadReplyPages(
-      graphQLReader(connection, token, signal),
-      pullRequestId,
-      threadId,
-      rootId,
-      revision,
-      6,
-      continuation,
-    );
-    if (!result.verified)
-      throw new Error("GitHub could not verify this review thread. Refresh the pull request and try again.");
-    return { replies: result.replies, ...(result.nextCursor && { nextCursor: result.nextCursor }) };
-  }
-
-  function getReviewThreadMetadata(
-    connection: Connection,
-    token: string,
-    nodeId: string,
-    revision: GitHubDiffRevision,
-    signal?: AbortSignal,
-    verifyForWrite = false,
-  ) {
-    return readGitHubReviewThreads(graphQLReader(connection, token, signal), nodeId, revision, verifyForWrite);
-  }
-
-  function getViewedFiles(
-    connection: Connection,
-    token: string,
-    nodeId: string,
-    revision: { headSha: string; baseSha: string },
-    signal?: AbortSignal,
-    verifyForWrite = false,
-  ) {
-    return readGitHubViewedFiles(graphQLReader(connection, token, signal), nodeId, revision, verifyForWrite);
-  }
-
-  async function setFileViewed(
-    connection: Connection,
-    token: string,
-    pullRequestId: string,
-    path: string,
-    viewed: boolean,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const field = viewed ? "markFileAsViewed" : "unmarkFileAsViewed";
-    const query = `mutation SetFileViewed($id: ID!, $path: String!) {
-      ${field}(input: {pullRequestId: $id, path: $path}) { pullRequest { id } }
-    }`;
-    const data = await requestPullRequestMutation(connection, token, query, { id: pullRequestId, path }, signal);
-    if (data?.errors?.length || data?.data?.[field]?.pullRequest?.id !== pullRequestId) {
-      throw new Error("GitHub did not confirm the requested file viewed state.");
-    }
-  }
-
-  async function setReviewThreadResolved(
-    connection: Connection,
-    token: string,
-    threadId: string,
-    resolved: boolean,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const field = resolved ? "resolveReviewThread" : "unresolveReviewThread";
-    const query = `mutation SetReviewThreadResolved($id: ID!) {
-      ${field}(input: {threadId: $id}) { thread { id isResolved } }
-    }`;
-    const result = await requestPullRequestMutation(connection, token, query, { id: threadId }, signal);
-    const data = result as {
-      errors?: unknown[];
-      data?: Record<string, { thread?: { id?: string; isResolved?: boolean } }>;
-    } | null;
-    const thread = data?.data?.[field]?.thread;
-    if (data?.errors?.length || thread?.id !== threadId || thread.isResolved !== resolved) {
-      throw new Error("GitHub did not confirm the requested review thread status.");
-    }
-  }
-
-  async function getPullRequestActivity(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number,
-    startPage = 1,
-    requestSignal?: AbortSignal,
-  ) {
-    const session = sessionOptions(connection, token);
-    const timeout = AbortSignal.timeout(6000);
-    const signals = [session.signal, requestSignal, timeout].filter((value): value is AbortSignal => Boolean(value));
-    const signal = AbortSignal.any(signals);
-    const apiBase = buildApiBase(connection).replace(/\/+$/, "");
-    return readGitHubIssueActivity(
-      (path) => requestJson(`${apiBase}${path}`, { ...session, signal }),
-      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${pullNumber}`,
-      URL.parse(String(connection.hostUrl || "https://github.com"))?.origin,
-      startPage,
-    );
-  }
-
-  async function getIssueViewerPermissions(
-    connection: Connection,
-    session: RequestJsonOptions,
-    signal: AbortSignal,
-    nodeId: string,
-    issueUrl: string,
-  ) {
-    const permissionSignal = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
-    try {
-      return await readGitHubIssuePermissions(
-        (query, variables) =>
-          requestJson(buildGraphqlUrl(connection), {
-            ...session,
-            signal: permissionSignal,
-            method: "POST",
-            body: { query, variables },
-          }),
-        nodeId,
-        issueUrl,
-      );
-    } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof GitHubHttpError && error.status === 401) throw error;
-      return undefined;
-    }
   }
 
   async function searchIssues(
@@ -1493,442 +1343,6 @@ export function createGitHubApi(
     return requestPullRequestWrite(connection, token, url, { method: "POST" }, signal);
   }
 
-  async function listRequestedReviewers(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number | string,
-    onIncomplete?: () => void,
-    signal?: AbortSignal,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: GitHub API returns open-ended JSON
-  ): Promise<any> {
-    const url = buildRequestedReviewersUrl(connection, owner, repo, pullNumber);
-    const session = sessionOptions(connection, token);
-    return requestJson(url, {
-      ...session,
-      signal: signal && session.signal ? AbortSignal.any([signal, session.signal]) : signal || session.signal,
-      onLink: (link) => {
-        if (nextPage(link, url)) onIncomplete?.();
-      },
-    });
-  }
-
-  async function getPullRequestReviewerPermission(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    login: string,
-    signal?: AbortSignal,
-  ): Promise<{ login: string; id: number } | null> {
-    const session = sessionOptions(connection, token);
-    const result = await requestJson(
-      `${buildApiBase(connection)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators/${encodeURIComponent(login)}/permission`,
-      {
-        ...session,
-        signal: signal && session.signal ? AbortSignal.any([signal, session.signal]) : signal || session.signal,
-      },
-    );
-    const user = result?.user;
-    if (
-      !["write", "maintain", "admin"].includes(result?.permission) ||
-      typeof user?.login !== "string" ||
-      user.login.toLowerCase() !== login.toLowerCase() ||
-      !Number.isSafeInteger(user.id) ||
-      user.id <= 0
-    )
-      return null;
-    return { login: user.login, id: user.id };
-  }
-
-  async function getPullRequestTeamReviewerPermission(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    slug: string,
-    signal?: AbortSignal,
-  ): Promise<{ login: string; id: number } | null> {
-    const base = buildApiBase(connection);
-    const session = sessionOptions(connection, token);
-    const options = {
-      ...session,
-      signal: signal && session.signal ? AbortSignal.any([signal, session.signal]) : signal || session.signal,
-    };
-    const team = await requestJson(
-      `${base}/orgs/${encodeURIComponent(owner)}/teams/${encodeURIComponent(slug)}`,
-      options,
-    );
-    if (
-      typeof team?.slug !== "string" ||
-      team.slug.toLowerCase() !== slug.toLowerCase() ||
-      typeof team.organization?.login !== "string" ||
-      team.organization.login.toLowerCase() !== owner.toLowerCase() ||
-      !Number.isSafeInteger(team.id) ||
-      team.id <= 0 ||
-      !Number.isSafeInteger(team.organization.id) ||
-      team.organization.id <= 0
-    )
-      return null;
-
-    const repository = await requestJson(
-      `${base}/orgs/${encodeURIComponent(owner)}/teams/${encodeURIComponent(team.slug)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-      { ...options, headers: { Accept: "application/vnd.github.v3.repository+json" } },
-    );
-    if (
-      typeof repository?.full_name !== "string" ||
-      repository.full_name.toLowerCase() !== `${owner}/${repo}`.toLowerCase() ||
-      !["push", "maintain", "admin"].some((permission) => repository.permissions?.[permission] === true)
-    )
-      return null;
-
-    return { login: `${team.organization.login}/${team.slug}`, id: team.id };
-  }
-
-  async function hasPreviousTeamReviewRequest(
-    connection: Connection,
-    token: string,
-    target: { nodeId: string; headSha: string; baseSha: string; teamId: number; organization: string; slug: string },
-    signal?: AbortSignal,
-  ): Promise<boolean> {
-    const read = graphQLReader(connection, token, signal);
-    let cursor: string | null = null;
-    const visited = new Set<string>();
-    for (let page = 0; page < 3; page += 1) {
-      const response = await read(
-        `query PreviousTeamReviewRequest($id: ID!, $before: String) {
-          node(id: $id) {
-            ... on PullRequest {
-              id state headRefOid baseRefOid
-              timelineItems(last: 50, before: $before, itemTypes: [REVIEW_REQUESTED_EVENT]) {
-                nodes {
-                  ... on ReviewRequestedEvent {
-                    requestedReviewer { ... on Team { databaseId slug organization { login } } }
-                  }
-                }
-                pageInfo { hasPreviousPage startCursor }
-              }
-            }
-          }
-        }`,
-        { id: target.nodeId, before: cursor },
-      );
-      const pr = response?.data?.node;
-      const timeline = pr?.timelineItems;
-      if (
-        response?.errors?.length ||
-        pr?.id !== target.nodeId ||
-        pr.state !== "OPEN" ||
-        pr.headRefOid !== target.headSha ||
-        pr.baseRefOid !== target.baseSha ||
-        !Array.isArray(timeline?.nodes)
-      )
-        return false;
-
-      const matchesTeam = timeline.nodes.some(
-        (
-          event: {
-            requestedReviewer?: { databaseId?: number; slug?: string; organization?: { login?: string } };
-          } | null,
-        ) => {
-          const reviewer = event?.requestedReviewer;
-          return (
-            reviewer?.databaseId === target.teamId &&
-            reviewer.slug?.toLowerCase() === target.slug.toLowerCase() &&
-            reviewer.organization?.login?.toLowerCase() === target.organization.toLowerCase()
-          );
-        },
-      );
-      if (matchesTeam) return true;
-
-      const previous = timeline.pageInfo?.startCursor;
-      if (
-        timeline.pageInfo?.hasPreviousPage !== true ||
-        typeof previous !== "string" ||
-        !previous ||
-        visited.has(previous)
-      ) {
-        return false;
-      }
-      visited.add(previous);
-      cursor = previous;
-    }
-    return false;
-  }
-
-  async function requestPullRequestReviewer(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    number: number | string,
-    login: string,
-    repeat: boolean,
-    signal?: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    const teamSlug = login.split("/")[1];
-    const url = buildRequestedReviewersUrl(connection, owner, repo, number);
-    return requestPullRequestWrite(
-      connection,
-      token,
-      repeat ? `${url}/rerequest` : url,
-      {
-        ...(repeat && { headers: { "X-GitHub-Api-Version": "2026-03-10" } }),
-        method: "POST",
-        body: teamSlug ? { team_reviewers: [teamSlug] } : { reviewers: [login] },
-      },
-      signal,
-    );
-  }
-
-  function writeRequestOptions(connection: Connection, token: string, signal?: AbortSignal): RequestJsonOptions {
-    const session = sessionOptions(connection, token);
-    const timeout = AbortSignal.timeout(15_000);
-    const signals = [session.signal, signal, timeout].filter((value): value is AbortSignal => Boolean(value));
-    return { ...session, signal: AbortSignal.any(signals) };
-  }
-
-  async function readPullRequestWriteReceipt(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    receipt: { kind: "issues" | "pulls"; id: number } | { kind: "review"; number: number; id: number },
-    deadline?: AbortSignal,
-  ) {
-    if (
-      !Number.isSafeInteger(receipt.id) ||
-      receipt.id < 1 ||
-      (receipt.kind === "review" && (!Number.isSafeInteger(receipt.number) || receipt.number < 1))
-    ) {
-      throw new Error("Invalid GitHub write receipt identity.");
-    }
-    const root = `${buildApiBase(connection)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-    const path =
-      receipt.kind === "review"
-        ? `/pulls/${receipt.number}/reviews/${receipt.id}`
-        : `/${receipt.kind}/comments/${receipt.id}`;
-    const session = sessionOptions(connection, token);
-    const timeout = AbortSignal.timeout(6000);
-    const signal = AbortSignal.any(
-      [session.signal, deadline, timeout].filter((value): value is AbortSignal => Boolean(value)),
-    );
-    const result = await requestJson(`${root}${path}`, {
-      ...session,
-      headers: { "Cache-Control": "no-cache" },
-      signal,
-    });
-    signal.throwIfAborted();
-    return result;
-  }
-
-  async function createIssueComment(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number | string,
-    body: string,
-    signal?: AbortSignal,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: GitHub API returns open-ended JSON
-  ): Promise<any> {
-    return requestPullRequestWrite(
-      connection,
-      token,
-      buildCreateIssueCommentUrl(connection, owner, repo, pullNumber),
-      { method: "POST", body: { body } },
-      signal,
-    );
-  }
-
-  async function createReviewComment(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number | string,
-    { commitId, ...comment }: CreateReviewCommentOptions,
-    signal?: AbortSignal,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: GitHub API returns open-ended JSON
-  ): Promise<any> {
-    return requestPullRequestWrite(
-      connection,
-      token,
-      buildCreateReviewCommentUrl(connection, owner, repo, pullNumber),
-      {
-        method: "POST",
-        body: { commit_id: commitId, ...reviewCommentBody(comment) },
-      },
-      signal,
-    );
-  }
-
-  async function verifyReviewCommentReplyTarget(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number,
-    commentId: number | string,
-    signal?: AbortSignal,
-    expectedPath?: string,
-  ): Promise<void> {
-    const invalidTarget = "The GitHub review thread could not be verified on this pull request.";
-    if (!/^[1-9][0-9]*$/.test(String(commentId)) || !Number.isSafeInteger(Number(commentId))) {
-      throw new Error(invalidTarget);
-    }
-    const pullUrl = buildPullRequestUrl(connection, owner, repo, pullNumber);
-    const commentUrl = `${buildApiBase(connection)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/comments/${commentId}`;
-    const session = sessionOptions(connection, token);
-    const comment: { id?: number; pull_request_url?: string; in_reply_to_id?: number; path?: string } | null =
-      await requestJson(commentUrl, {
-        ...session,
-        signal: signal && session.signal ? AbortSignal.any([signal, session.signal]) : signal || session.signal,
-      });
-    if (
-      String(comment?.id) !== String(commentId) ||
-      typeof comment?.pull_request_url !== "string" ||
-      comment.pull_request_url.toLowerCase() !== pullUrl.toLowerCase() ||
-      (expectedPath !== undefined && comment.path !== expectedPath) ||
-      comment.in_reply_to_id != null
-    ) {
-      throw new Error(invalidTarget);
-    }
-  }
-
-  async function setPullRequestCommentReaction(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number,
-    accountId: string,
-    { commentId, commentKind, reaction, present }: Omit<GitHubReactionRequest, "prKey">,
-    assertConnectionCurrent: () => void,
-    deadline?: AbortSignal,
-  ): Promise<void> {
-    if (!Number.isSafeInteger(commentId) || commentId < 1) throw new Error("Invalid GitHub comment ID.");
-    const root = `${buildApiBase(connection)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-    const review = commentKind === "github-review-comment";
-    const commentUrl = `${root}/${review ? "pulls" : "issues"}/comments/${commentId}`;
-    const expectedTarget = `${root}/${review ? "pulls" : "issues"}/${pullNumber}`;
-    const options = writeRequestOptions(connection, token, deadline);
-    options.signal?.throwIfAborted();
-    const comment = await requestJson(commentUrl, options);
-    options.signal?.throwIfAborted();
-    const target = review ? comment?.pull_request_url : comment?.issue_url;
-    if (
-      comment?.id !== commentId ||
-      typeof target !== "string" ||
-      target.toLowerCase() !== expectedTarget.toLowerCase()
-    ) {
-      throw new Error("GitHub could not verify this comment on the selected pull request.");
-    }
-    const url = `${commentUrl}/reactions`;
-    const readReaction = async (readOptions: RequestJsonOptions): Promise<number | undefined> => {
-      let hasMore = false;
-      const rows = await requestJson(`${url}?content=${encodeURIComponent(reaction)}&per_page=100`, {
-        ...readOptions,
-        onLink: (link) => {
-          hasMore = nextPage(link, url) !== undefined;
-        },
-      });
-      readOptions.signal?.throwIfAborted();
-      if (!Array.isArray(rows)) throw new Error("GitHub did not return a valid reaction list.");
-      const matches = rows.filter((entry) => entry?.content === reaction && String(entry?.user?.id) === accountId);
-      if (!matches.length && !hasMore && rows.length < 100) return undefined;
-      const id = matches[0]?.id;
-      if (
-        matches.length !== 1 ||
-        typeof id !== "number" ||
-        !Number.isSafeInteger(id) ||
-        id < 1 ||
-        rows.some((entry) => entry !== matches[0] && String(entry?.id) === String(id))
-      ) {
-        throw new Error("GitHub could not verify your reaction on this comment.");
-      }
-      return id;
-    };
-    const previousId = present ? undefined : await readReaction(options);
-    assertConnectionCurrent();
-    if (!present && previousId === undefined) return;
-    options.signal?.throwIfAborted();
-    let submissionError: unknown;
-    let confirmed = false;
-    try {
-      if (present) {
-        const receipt = await requestJson(url, { ...options, method: "POST", body: { content: reaction } });
-        confirmed =
-          Number.isSafeInteger(receipt?.id) &&
-          receipt.id > 0 &&
-          receipt.content === reaction &&
-          String(receipt.user?.id) === accountId;
-      } else {
-        await requestJson(`${url}/${previousId}`, { ...options, method: "DELETE" });
-      }
-      options.signal?.throwIfAborted();
-    } catch (error) {
-      if (
-        error instanceof GitHubHttpError &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 408 &&
-        (present || error.status !== 404)
-      ) {
-        throw error;
-      }
-      confirmed = false;
-      submissionError = error;
-    }
-    assertConnectionCurrent();
-    if (confirmed) return;
-    const id = await readReaction(writeRequestOptions(connection, token));
-    assertConnectionCurrent();
-    if ((id !== undefined) !== present) {
-      throw new Error("GitHub did not confirm the requested reaction. Refresh the pull request to check its status.", {
-        cause: submissionError,
-      });
-    }
-  }
-
-  async function createReviewCommentReply(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number | string,
-    commentId: number | string,
-    body: string,
-    signal?: AbortSignal,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: GitHub API returns open-ended JSON
-  ): Promise<any> {
-    return requestPullRequestWrite(
-      connection,
-      token,
-      buildCreateReviewCommentReplyUrl(connection, owner, repo, pullNumber, commentId),
-      {
-        method: "POST",
-        body: { body },
-      },
-      signal,
-    );
-  }
-
-  async function listUserRepos(
-    connection: Connection,
-    token: string,
-    { perPage = 100, sort = "pushed" }: ListUserReposOptions = {},
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: GitHub API returns open-ended JSON array
-  ): Promise<any[]> {
-    return paginate(
-      (page) => `${buildApiBase(connection)}/user/repos?per_page=${perPage}&sort=${sort}&direction=desc&page=${page}`,
-      token,
-      perPage,
-      connection,
-    );
-  }
-
   /**
    * Names a user can pick in the issue filters of one repository: labels, milestone titles and assignable users.
    * One page of 100 each is enough for suggestions; the filters stay free text for anything beyond it.
@@ -1973,103 +1387,6 @@ export function createGitHubApi(
       }),
     ]);
     return { labels, milestones, users, statuses, ...(statusesFailed && { statusesFailed: true as const }) };
-  }
-
-  async function submitReview(
-    connection: Connection,
-    token: string,
-    owner: string,
-    repo: string,
-    pullNumber: number | string,
-    { event, body = "", commitId, comments }: SubmitReviewOptions,
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: GitHub API returns open-ended JSON
-  ): Promise<any> {
-    if (
-      comments &&
-      (!comments.length ||
-        !commitId?.trim() ||
-        (event !== "COMMENT" && event !== "APPROVE" && event !== "REQUEST_CHANGES"))
-    ) {
-      throw new Error("A review with inline comments requires a commit and an explicit review decision.");
-    }
-    return requestPullRequestWrite(connection, token, buildSubmitReviewUrl(connection, owner, repo, pullNumber), {
-      method: "POST",
-      body: {
-        event,
-        body: body || undefined,
-        commit_id: commitId || undefined,
-        comments: comments?.map(reviewCommentBody),
-      },
-    });
-  }
-
-  async function requestPullRequestMutation(
-    connection: Connection,
-    token: string,
-    query: string,
-    variables: Record<string, unknown>,
-    signal?: AbortSignal,
-  ) {
-    return requestPullRequestWrite(
-      connection,
-      token,
-      buildGraphqlUrl(connection),
-      {
-        method: "POST",
-        body: { query, variables },
-      },
-      signal,
-    );
-  }
-
-  async function requestPullRequestWrite(
-    connection: Connection,
-    token: string,
-    url: string,
-    request: Pick<RequestJsonOptions, "method" | "body" | "headers">,
-    signal?: AbortSignal,
-  ) {
-    const options = writeRequestOptions(connection, token, signal);
-    options.signal?.throwIfAborted();
-    const result = await requestJson(url, { ...options, ...request });
-    options.signal?.throwIfAborted();
-    return result;
-  }
-
-  function hasPartialMutationResult(data: unknown, errors: Array<{ path?: unknown }>): boolean {
-    // A nested field error can null out a mutation payload after the write has executed.
-    return (
-      (data !== null && typeof data === "object" && Object.values(data).some((value) => value != null)) ||
-      errors.some((error) => Array.isArray(error?.path) && error.path.length > 1)
-    );
-  }
-
-  async function runPullRequestMutation(
-    connection: Connection,
-    token: string,
-    query: string,
-    variables: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<Record<string, unknown> | null> {
-    const result = await requestPullRequestMutation(connection, token, query, variables, signal);
-    if (Array.isArray(result?.errors) && result.errors.length) {
-      if (hasPartialMutationResult(result.data, result.errors)) return null;
-      throw new GitHubGraphQLMutationError(
-        result.errors.map((error: { message?: string }) => error?.message || "GraphQL request failed").join("; "),
-      );
-    }
-    return (result?.data as Record<string, unknown> | null) || null;
-  }
-
-  function stackRequestOptions(connection: Connection, token: string, signal?: AbortSignal) {
-    const session = sessionOptions(connection, token);
-    return {
-      ...session,
-      signal: signal && session.signal ? AbortSignal.any([signal, session.signal]) : signal || session.signal,
-      ...(new URL(buildApiBase(connection)).origin === "https://api.github.com" && {
-        headers: { "X-GitHub-Api-Version": "2026-03-10" },
-      }),
-    };
   }
 
   async function readStackMembership(
@@ -2861,6 +2178,58 @@ export function createGitHubApi(
     buildCheckRunsUrl,
     buildCombinedStatusUrl,
     buildGraphqlUrl,
+  });
+  const {
+    getReviewThreadReplyPages,
+    getReviewThreadMetadata,
+    getViewedFiles,
+    setFileViewed,
+    setReviewThreadResolved,
+    getPullRequestActivity,
+    getIssueViewerPermissions,
+    createIssueComment,
+    createReviewComment,
+    verifyReviewCommentReplyTarget,
+    setPullRequestCommentReaction,
+    createReviewCommentReply,
+    listUserRepos,
+    submitReview,
+    requestPullRequestMutation,
+    requestPullRequestWrite,
+    hasPartialMutationResult,
+    runPullRequestMutation,
+    stackRequestOptions,
+  } = createGitHubApiReviewThreads({
+    requestJson,
+    sessionOptions,
+    nextPage,
+    paginate,
+    buildApiBase,
+    buildPullRequestUrl,
+    buildSubmitReviewUrl,
+    buildCreateReviewCommentUrl,
+    buildCreateReviewCommentReplyUrl,
+    buildCreateIssueCommentUrl,
+    buildGraphqlUrl,
+    graphQLReader,
+    writeRequestOptions: (...args) => writeRequestOptions(...args),
+  });
+  const {
+    listRequestedReviewers,
+    getPullRequestReviewerPermission,
+    getPullRequestTeamReviewerPermission,
+    hasPreviousTeamReviewRequest,
+    requestPullRequestReviewer,
+    writeRequestOptions,
+    readPullRequestWriteReceipt,
+  } = createGitHubApiReviewers({
+    requestJson,
+    sessionOptions,
+    nextPage,
+    buildApiBase,
+    buildRequestedReviewersUrl,
+    graphQLReader,
+    requestPullRequestWrite,
   });
 
   return {
