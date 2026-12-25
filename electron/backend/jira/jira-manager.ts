@@ -1,8 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Jira Cloud/DC payload shapes are versioned and normalized at this boundary. */
 import type { CredentialStore } from "../shared/credential-store.js";
 
-import { createSecureContext } from "node:tls";
-import { readFile } from "node:fs/promises";
 // Jira requests go through npm undici's own fetch/FormData, never the global
 // ones: the PFX dispatcher is an undici Agent, and Electron's bundled fetch
 // (a different undici major) rejects it and stringifies a foreign FormData.
@@ -11,7 +9,7 @@ import { getLogger } from "../logger.js";
 import { JIRA_SIGN_IN_CODES } from "../../shared/jira-error-codes.js";
 import { errorCauseCode, JiraRequestError, type JiraRequestErrorCode } from "./jira-request-error.js";
 import { logJiraFailure, logJiraRecovered } from "./jira-failure-log.js";
-import { describePfxFailure, toJiraRequestError, type JiraRequestStage } from "./jira-transport-errors.js";
+import { toJiraRequestError, type JiraRequestStage } from "./jira-transport-errors.js";
 
 export { JiraRequestError, type JiraRequestErrorCode };
 
@@ -70,17 +68,10 @@ import { createHash } from "node:crypto";
 import { jiraDescriptionMarkdown } from "./jira-description.js";
 import * as jiraBoards from "./jira-boards.js";
 import * as jiraAttachmentsClient from "./jira-attachments-client.js";
+import * as jiraHttp from "./jira-http.js";
 import { sharedJiraReadScheduler } from "./jira-read-scheduler.js";
 import type { createJiraCache } from "./jira-cache.js";
-import {
-  MAX_ERROR_BODY_BYTES,
-  JIRA_WRITE_MIN_WINDOW_MS,
-  callBudget,
-  refusalLoggedAt,
-  normalizeJiraProjectKeys,
-  applyJiraProjectScope,
-  safeUrl,
-} from "./jira-manager-support.js";
+import { callBudget, normalizeJiraProjectKeys, applyJiraProjectScope, safeUrl } from "./jira-manager-support.js";
 import type {
   JiraCacheMetadata,
   JiraReadOptions,
@@ -212,7 +203,8 @@ export class JiraManager {
   private readonly statusNameMemo = new Map<string, { expiresAt: number; names: Map<string, string> }>();
   private globalCacheEpoch = 0;
   constructor(
-    private readonly credentialStore: CredentialStore,
+    /** @internal */
+    readonly credentialStore: CredentialStore,
     /** @internal */
     readonly fetchImpl: typeof fetch = undiciFetch as unknown as typeof fetch,
     private readonly persistentCache?: JiraCache,
@@ -1616,69 +1608,18 @@ export class JiraManager {
   }
 
   /** @internal */
-  async fetchAuthenticated(
+  fetchAuthenticated(
     connection: JiraConnection,
     url: URL,
     maxDurationMs?: number,
     maxResponseBytes = 10 * 1024 * 1024,
     tooLargeMessage = "Jira response exceeds the 10 MiB response limit.",
   ): Promise<Response> {
-    const root = this.apiRoot(connection);
-    const agile = this.agileRoot(connection);
-    const allowedPath =
-      url.pathname.startsWith(root.pathname) ||
-      (url.origin === agile.origin && url.pathname.startsWith(agile.pathname));
-    if (url.origin !== root.origin || !allowedPath)
-      throw new Error("Jira API request escaped the configured API root.");
-    const deadlineAt = this.requestDeadline(Math.min(25_000, Math.max(1, maxDurationMs ?? 25_000)));
-    let release: (() => void) | undefined;
-    let dispatcher: Agent | undefined;
-    let destroyDispatcher = false;
-    let stage: JiraRequestStage = "acquire";
-    try {
-      release = await this.requestScheduler.acquire(connection.id, deadlineAt);
-      stage = "auth";
-      const headers = await this.untilDeadline(this.authHeaders(connection), deadlineAt);
-      stage = "connect";
-      dispatcher = await this.createDispatcher(connection);
-      stage = "read";
-      for (let attempt = 0; ; attempt++) {
-        const response = await this.fetchReadResponse(
-          url,
-          headers,
-          deadlineAt,
-          maxResponseBytes,
-          tooLargeMessage,
-          dispatcher,
-        );
-        if (response.status === 429 && attempt < 2) {
-          const backoff = this.retryAfter(response.headers.get("retry-after"), attempt);
-          if (backoff >= deadlineAt - Date.now())
-            throw new JiraRequestError(
-              "rate-limited",
-              "Jira rate limit reached. Try again shortly.",
-              this.retryAfterHeader(response.headers.get("retry-after")),
-              429,
-            );
-          await this.delayWithinDeadline(backoff, deadlineAt);
-          continue;
-        }
-        const checked = await this.checkResponse(response);
-        this.noteSuccess(connection);
-        return checked;
-      }
-    } catch (error) {
-      destroyDispatcher = true;
-      throw this.failRequest(connection, error, stage, url);
-    } finally {
-      if (destroyDispatcher) await dispatcher?.destroy().catch(() => undefined);
-      else await dispatcher?.close().catch(() => dispatcher?.destroy());
-      release?.();
-    }
+    return jiraHttp.fetchAuthenticated.call(this, connection, url, maxDurationMs, maxResponseBytes, tooLargeMessage);
   }
 
   /** @internal */
-  async fetchReadResponse(
+  fetchReadResponse(
     url: URL,
     headers: Headers,
     deadlineAt: number,
@@ -1686,361 +1627,81 @@ export class JiraManager {
     tooLargeMessage = "Jira response exceeds the 10 MiB response limit.",
     dispatcher?: Agent,
   ): Promise<Response> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.max(1, deadlineAt - Date.now()));
-    try {
-      const response = await this.untilDeadline(
-        this.fetchImpl(url, {
-          headers,
-          redirect: "error",
-          signal: controller.signal,
-          ...(dispatcher ? { dispatcher } : {}),
-        } as RequestInit),
-        deadlineAt,
-        () => controller.abort(),
-      );
-      if (!response.body)
-        return new Response(null, {
-          status: response.status,
-          statusText: response.statusText,
-          headers: response.headers,
-        });
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      try {
-        while (true) {
-          const part = await this.untilDeadline(reader.read(), deadlineAt, () => controller.abort());
-          if (part.done) break;
-          total += part.value.byteLength;
-          if (total > maxResponseBytes) {
-            void reader.cancel().catch(() => undefined);
-            throw new JiraRequestError("unsupported", tooLargeMessage);
-          }
-          chunks.push(part.value);
-        }
-      } catch (error) {
-        controller.abort();
-        void reader.cancel().catch(() => undefined);
-        throw error;
-      } finally {
-        try {
-          reader.releaseLock();
-        } catch {
-          /* An aborted read can still be settling; its controller owns the stream now. */
-        }
-      }
-      const bytes = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      return new Response(bytes, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    return jiraHttp.fetchReadResponse.call(
+      this,
+      url,
+      headers,
+      deadlineAt,
+      maxResponseBytes,
+      tooLargeMessage,
+      dispatcher,
+    );
   }
 
   /** @internal */
-  async untilDeadline<T>(promise: Promise<T>, deadlineAt: number, onTimeout?: () => void): Promise<T> {
-    const remaining = deadlineAt - Date.now();
-    if (remaining <= 0) {
-      onTimeout?.();
-      throw new Error("Jira request deadline exceeded.");
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        promise,
-        new Promise<T>((_resolve, reject) => {
-          timer = setTimeout(() => {
-            onTimeout?.();
-            reject(new Error("Jira request deadline exceeded."));
-          }, remaining);
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+  untilDeadline<T>(promise: Promise<T>, deadlineAt: number, onTimeout?: () => void): Promise<T> {
+    return jiraHttp.untilDeadline.call(this, promise, deadlineAt, onTimeout) as Promise<T>;
   }
 
   /** `now + ownMs`, cut to the caller's `withinJiraCallBudget`; refused unsent when less than `minimumMs` is left. */
-  private requestDeadline(ownMs: number, minimumMs = 1): number {
-    const own = Date.now() + ownMs;
-    const budget = callBudget.getStore();
-    if (!budget?.open) return own;
-    if (budget.deadlineAt - Date.now() < minimumMs)
-      throw this.notSentError("network", "Jira did not answer in time; nothing more was sent. Try again.");
-    return Math.min(own, budget.deadlineAt);
+  /** @internal */
+  requestDeadline(ownMs: number, minimumMs = 1): number {
+    return jiraHttp.requestDeadline.call(this, ownMs, minimumMs);
   }
 
   /** @internal */
   remainingBudget(deadlineAt: number): number {
-    const remaining = deadlineAt - Date.now();
-    if (remaining <= 0) throw new JiraRequestError("network", "Jira request exceeded its time limit.");
-    return remaining;
+    return jiraHttp.remainingBudget.call(this, deadlineAt);
   }
 
-  private async delayWithinDeadline(delayMs: number, deadlineAt: number): Promise<void> {
-    const remaining = deadlineAt - Date.now();
-    if (remaining <= 0 || delayMs >= remaining) throw new Error("Jira request deadline exceeded during retry delay.");
-    await this.untilDeadline(new Promise<void>((resolve) => setTimeout(resolve, delayMs)), deadlineAt);
+  /** @internal */
+  delayWithinDeadline(delayMs: number, deadlineAt: number): Promise<void> {
+    return jiraHttp.delayWithinDeadline.call(this, delayMs, deadlineAt);
   }
 
   /** Jira's own wait, or undefined when it sent none: callers must not mistake a local default for Jira's word. */
-  private retryAfterHeader(value: string | null): number | undefined {
-    if (!value) return undefined;
-    const seconds = Number(value);
-    const parsed = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
-    return Number.isFinite(parsed) ? Math.min(10 * 60_000, Math.max(0, parsed)) : undefined;
+  /** @internal */
+  retryAfterHeader(value: string | null): number | undefined {
+    return jiraHttp.retryAfterHeader.call(this, value);
   }
 
-  private retryAfter(value: string | null, attempt: number): number {
-    return this.retryAfterHeader(value) ?? Math.min(15_000, 500 * 2 ** attempt);
+  /** @internal */
+  retryAfter(value: string | null, attempt: number): number {
+    return jiraHttp.retryAfter.call(this, value, attempt);
   }
 
-  private async sendWrite(
+  private sendWrite(
     connection: JiraConnection,
     path: string,
     body: unknown,
     method: "POST" | "PUT" = "POST",
   ): Promise<void> {
-    const url = new URL(path.replace(/^\//, ""), this.apiRoot(connection));
-    const root = this.apiRoot(connection);
-    if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname))
-      throw new JiraRequestError(
-        "configuration-incomplete",
-        "The Jira write was refused because it points outside the configured Jira API.",
-        undefined,
-        undefined,
-        { notSent: true },
-      );
-    const deadlineAt = this.requestDeadline(25_000, JIRA_WRITE_MIN_WINDOW_MS);
-    let release: (() => void) | undefined;
-    let dispatcher: Agent | undefined;
-    let destroyDispatcher = false;
-    let stage: JiraRequestStage = "acquire";
-    try {
-      release = await this.requestScheduler.acquire(connection.id, deadlineAt);
-      stage = "auth";
-      const headers = await this.untilDeadline(this.authHeaders(connection), deadlineAt);
-      stage = "connect";
-      dispatcher = await this.createDispatcher(connection);
-      stage = "read";
-      headers.set("Content-Type", "application/json");
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.max(1, deadlineAt - Date.now()));
-      try {
-        const response = await this.untilDeadline(
-          this.fetchImpl(url, {
-            method,
-            headers,
-            body: JSON.stringify(body),
-            redirect: "error",
-            signal: controller.signal,
-            ...(dispatcher ? { dispatcher } : {}),
-          } as RequestInit),
-          deadlineAt,
-          () => controller.abort(),
-        );
-        await this.checkResponse(response);
-        await response.body?.cancel().catch(() => undefined);
-        this.noteSuccess(connection);
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch (error) {
-      destroyDispatcher = true;
-      throw this.failRequest(connection, error, stage, url, "Jira write request failed or exceeded its time limit.");
-    } finally {
-      if (destroyDispatcher) await dispatcher?.destroy().catch(() => undefined);
-      else await dispatcher?.close().catch(() => dispatcher?.destroy());
-      release?.();
-    }
+    return jiraHttp.sendWrite.call(this, connection, path, body, method);
   }
 
   /** @internal */
-  async authHeaders(connection: JiraConnection): Promise<Headers> {
-    const headers = new Headers({ Accept: "application/json" });
-    if (connection.auth.kind === "dc-apim") {
-      if (connection.deployment !== "data-center" || !connection.auth.secretRef)
-        throw this.notSentError("configuration-incomplete", "Jira API gateway configuration is invalid.");
-      const key = this.credentialStore.getSecret(connection.auth.secretRef);
-      const name = connection.subscriptionHeaderName || "Ocp-Apim-Subscription-Key";
-      if (!key)
-        throw this.notSentError(
-          "credential-missing",
-          "Jira API gateway credentials are missing. Reconnect this Jira connection.",
-        );
-      if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name))
-        throw this.notSentError(
-          "configuration-incomplete",
-          "The Jira API gateway header name is invalid. Edit this connection.",
-        );
-      headers.set(name, key);
-    } else if (connection.auth.kind === "dc-pat") {
-      if (connection.deployment !== "data-center" || !connection.auth.secretRef)
-        throw this.notSentError("configuration-incomplete", "Data Center PAT configuration is invalid.");
-      const token = this.credentialStore.getSecret(connection.auth.secretRef);
-      if (!token) throw this.notSentError("credential-missing", "Jira PAT is missing. Reconnect this Jira connection.");
-      headers.set("Authorization", `Bearer ${token}`);
-    } else if (connection.auth.kind === "cloud-api-token") {
-      const email = connection.auth.email?.trim();
-      if (connection.deployment !== "cloud" || !connection.auth.secretRef || !email)
-        throw this.notSentError("configuration-incomplete", "Jira Cloud API token configuration is invalid.");
-      const token = this.credentialStore.getSecret(connection.auth.secretRef);
-      if (!token)
-        throw this.notSentError("credential-missing", "Jira API token is missing. Reconnect this Jira connection.");
-      headers.set("Authorization", `Basic ${Buffer.from(`${email}:${token}`, "utf8").toString("base64")}`);
-    } else {
-      throw this.notSentError("configuration-incomplete", "Jira connection configuration is invalid.");
-    }
-    return headers;
-  }
-
-  private notSentError(code: JiraRequestErrorCode, message: string): JiraRequestError {
-    return new JiraRequestError(code, message, undefined, undefined, { notSent: true });
+  authHeaders(connection: JiraConnection): Promise<Headers> {
+    return jiraHttp.authHeaders.call(this, connection);
   }
 
   /** @internal */
-  async createDispatcher(connection: JiraConnection): Promise<Agent | undefined> {
-    if (connection.auth.kind !== "dc-apim") return undefined;
-    if (!connection.clientCertificatePath) {
-      if (connection.auth.passphraseRef)
-        throw new JiraRequestError(
-          "configuration-incomplete",
-          "The saved client certificate file is missing. Edit this connection and choose its PFX/P12 file again. Enter its password again if required.",
-        );
-      return undefined;
-    }
-    let pfx: Buffer;
-    try {
-      pfx = await readFile(connection.clientCertificatePath);
-    } catch (error) {
-      throw (
-        describePfxFailure(error) ??
-        new JiraRequestError(
-          "certificate-invalid",
-          "The client certificate file could not be read. Edit this connection and choose its PFX/P12 file again.",
-          undefined,
-          undefined,
-          { cause: error, notSent: true },
-        )
-      );
-    }
-    const passphrase = connection.auth.passphraseRef
-      ? this.credentialStore.getSecret(connection.auth.passphraseRef) || undefined
-      : undefined;
-    try {
-      createSecureContext({ pfx, ...(passphrase ? { passphrase } : {}) });
-    } catch (error) {
-      const failure =
-        describePfxFailure(error) ??
-        new JiraRequestError(
-          "certificate-invalid",
-          "The client certificate could not be loaded. Check the PFX/P12 file and its password.",
-          undefined,
-          undefined,
-          { cause: error, notSent: true },
-        );
-      log.warn("jira client certificate could not be loaded", {
-        connectionId: connection.id,
-        errCode: errorCauseCode(error),
-      });
-      throw failure;
-    }
-    return new Agent({ connect: { pfx, ...(passphrase ? { passphrase } : {}) } });
+  notSentError(code: JiraRequestErrorCode, message: string): JiraRequestError {
+    return jiraHttp.notSentError.call(this, code, message);
   }
 
   /** @internal */
-  async checkResponse(response: Response): Promise<Response> {
-    if (response.ok) return response;
-    const bodyText = await this.readBoundedBody(response);
-    const detail = jiraErrorDetail(bodyText);
-    const status = response.status;
-    if (status === 401)
-      throw new JiraRequestError("auth-expired", "Jira rejected this connection. Sign in again.", undefined, 401, {
-        detail: detail.message,
-      });
-    if (status === 403)
-      throw new JiraRequestError(
-        "permission-denied",
-        "This Jira account does not have permission for that data.",
-        undefined,
-        403,
-        { detail: detail.message },
-      );
-    if (status === 404)
-      throw new JiraRequestError("not-found", "Jira could not find the requested issue or resource.", undefined, 404, {
-        detail: detail.message,
-      });
-    if (status === 429)
-      throw new JiraRequestError(
-        "rate-limited",
-        "Jira rate limit reached. Try again shortly.",
-        this.retryAfterHeader(response.headers.get("retry-after")),
-        429,
-      );
-    if (status === 400) {
-      const normalized = detail.raw.replace(/[’‘]/g, "'").toLowerCase();
-      if (
-        normalized.includes("the backlog is not available on kanban boards") ||
-        normalized.includes("the board doesn't support sprints")
-      )
-        throw new JiraRequestError(
-          "unsupported",
-          "This Jira board does not support the requested view.",
-          undefined,
-          400,
-        );
-    }
-    if (detail.fields.length || detail.message) {
-      const throttleKey = `${status}:${detail.fields.join(",")}`;
-      const at = Date.now();
-      if (at - (refusalLoggedAt.get(throttleKey) ?? 0) >= 60_000) {
-        if (refusalLoggedAt.size > 200) refusalLoggedAt.clear();
-        refusalLoggedAt.set(throttleKey, at);
-        log.warn("jira refused a request", {
-          status,
-          fields: detail.fields.slice(0, 10),
-          messages: detail.messageCount,
-        });
-      }
-    }
-    throw new JiraRequestError(
-      status >= 500 ? "network" : "unknown",
-      `Jira request failed (${status})${detail.message ? `: ${detail.message}` : "."}`,
-      undefined,
-      status,
-      { detail: detail.message },
-    );
+  createDispatcher(connection: JiraConnection): Promise<Agent | undefined> {
+    return jiraHttp.createDispatcher.call(this, connection);
+  }
+
+  /** @internal */
+  checkResponse(response: Response): Promise<Response> {
+    return jiraHttp.checkResponse.call(this, response);
   }
 
   /** At most a few KiB of an error body, read BEFORE the stream is dropped; never more, never an exception. */
-  private async readBoundedBody(response: Response): Promise<string> {
-    if (!response.body) return "";
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    try {
-      while (total < MAX_ERROR_BODY_BYTES) {
-        const part = await reader.read();
-        if (part.done) break;
-        chunks.push(part.value);
-        total += part.value.byteLength;
-      }
-    } catch {
-      /* A broken body only costs the explanation. */
-    } finally {
-      void reader.cancel().catch(() => undefined);
-    }
-    return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)))
-      .subarray(0, MAX_ERROR_BODY_BYTES)
-      .toString("utf8");
+  /** @internal */
+  readBoundedBody(response: Response): Promise<string> {
+    return jiraHttp.readBoundedBody.call(this, response);
   }
 }
