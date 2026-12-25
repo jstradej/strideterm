@@ -398,126 +398,30 @@
           :heading="isProviderInbox ? 'Review workspace tabs' : 'Terminal tabs'"
           :allow-ssh="!isProviderInbox"
         />
-        <section v-if="isProviderInbox" class="review-agent-preparation" data-testid="review-agent-preparation">
-          <h3>
-            <button
-              type="button"
-              class="review-agent-preparation__toggle"
-              data-testid="review-agent-preparation-toggle"
-              :aria-expanded="preparationExpanded"
-              @click="preparationExpanded = !preparationExpanded"
-            >
-              <span
-                :class="['disclosure-chevron', preparationExpanded && 'disclosure-chevron--open']"
-                aria-hidden="true"
-              />
-              Prepare an agent for review checkouts
-            </button>
-          </h3>
-          <template v-if="preparationExpanded">
-            <p class="field-hint">
-              Prepare the selected agent for future PR and New Branch workspaces. Confirm any trust prompt in the
-              temporary terminal.
-            </p>
-            <label
-              :title="`Choose the ${providerInfo?.label} connection used to discover and prepare review repositories.`"
-            >
-              <span>Connection</span>
-              <CustomSelect
-                v-model="preparationConnectionId"
-                placeholder="Select a connection…"
-                :disabled="preparationLoading || submitting"
-                :options="preparationConnectionOptions"
-              />
-            </label>
-            <label
-              v-if="providerInfo?.capabilities.hasProjectLevel"
-              :title="`Choose the ${providerInfo?.label} project whose repositories you want to prepare.`"
-            >
-              <span>Project</span>
-              <CustomSelect
-                v-model="preparationProjectName"
-                placeholder="Select a project…"
-                :disabled="preparationLoading || submitting"
-                :options="preparationProjectOptions"
-                @change="loadPreparationRepositories"
-              />
-            </label>
-            <div class="review-agent-repositories">
-              <div class="review-agent-repositories__heading">
-                <span title="Select which repositories should get a temporary agent setup terminal.">Repositories</span>
-                <button
-                  type="button"
-                  class="button button--ghost"
-                  :disabled="!preparationRepositories.length || preparationLoading"
-                  :title="
-                    selectedPreparationRepositoryKeys.length === preparationRepositories.length
-                      ? 'Clear the repository selection.'
-                      : 'Select every repository listed here.'
-                  "
-                  @click="toggleAllPreparationRepositories"
-                >
-                  {{
-                    selectedPreparationRepositoryKeys.length === preparationRepositories.length
-                      ? "Clear all"
-                      : "Select all"
-                  }}
-                </button>
-              </div>
-              <input
-                v-if="preparationServerSearch"
-                v-model="preparationSearch"
-                type="search"
-                placeholder="Search projects…"
-                aria-label="Search projects"
-                autocomplete="off"
-                data-testid="preparation-repo-search"
-                :disabled="preparationLoading || submitting"
-                @input="schedulePreparationSearch"
-              />
-              <p v-if="preparationPartial" class="field-hint" data-testid="preparation-repos-partial">
-                The project list is incomplete. Type in the search box to find the project.
-              </p>
-              <label
-                v-for="repository in preparationRepositories"
-                :key="repository.key"
-                class="review-agent-repository"
-                :title="`Prepare a trust setup terminal for ${repository.label}.`"
-              >
-                <input
-                  v-model="selectedPreparationRepositoryKeys"
-                  type="checkbox"
-                  :value="repository.key"
-                  :disabled="preparationLoading || submitting"
-                />
-                <span>{{ repository.label }}</span>
-              </label>
-            </div>
-            <label
-              title="Choose an agent tab configured above. Its saved command runs unchanged at the stable cached repository root used by future PR worktrees. If the agent stores trust at this repository root, confirming it here can apply to future worktrees."
-            >
-              <span>Agent tab</span>
-              <CustomSelect
-                v-model="preparationPanelId"
-                placeholder="Select an agent tab…"
-                :disabled="preparationLoading || submitting"
-                :options="preparationPanelOptions"
-              />
-            </label>
-            <p v-if="preparationLoading" class="field-hint">Loading repositories…</p>
-            <p v-if="preparationError" class="dialog__error" role="alert">{{ preparationError }}</p>
-            <button
-              type="button"
-              class="button button--ghost"
-              data-testid="prepare-review-agent"
-              title="Save this workspace, then open temporary setup terminals for the selected repositories, one at a time. Confirm any trust prompt yourself. No additional workspace is added."
-              :disabled="!canPrepareAgent || submitting || preparationLoading"
-              @click="prepareReviewAgent"
-            >
-              Save and prepare agent
-            </button>
-          </template>
-        </section>
+        <WorkspaceReviewAgentSection
+          v-if="isProviderInbox"
+          v-model:preparation-expanded="preparationExpanded"
+          v-model:preparation-connection-id="preparationConnectionId"
+          v-model:preparation-project-name="preparationProjectName"
+          v-model:preparation-search="preparationSearch"
+          v-model:selected-preparation-repository-keys="selectedPreparationRepositoryKeys"
+          v-model:preparation-panel-id="preparationPanelId"
+          :provider-info="providerInfo"
+          :preparation-loading="preparationLoading"
+          :submitting="submitting"
+          :preparation-connection-options="preparationConnectionOptions"
+          :preparation-project-options="preparationProjectOptions"
+          :preparation-repositories="preparationRepositories"
+          :preparation-server-search="preparationServerSearch"
+          :preparation-partial="preparationPartial"
+          :preparation-panel-options="preparationPanelOptions"
+          :preparation-error="preparationError"
+          :can-prepare-agent="canPrepareAgent"
+          @load-preparation-repositories="loadPreparationRepositories"
+          @toggle-all-preparation-repositories="toggleAllPreparationRepositories"
+          @schedule-preparation-search="schedulePreparationSearch"
+          @prepare-review-agent="prepareReviewAgent"
+        />
       </template>
 
       <!-- Detach review link — workspace is linked to a PR / MR review -->
@@ -536,170 +440,26 @@
       </div>
 
       <!-- Multi-repo detection banner (non-task, non-review, non-nested workspaces) -->
-      <div v-if="showMultiRepoSection" class="multi-repo-section">
-        <div class="multi-repo-banner">
-          <span>Found {{ childRepoCount }} git repositories inside this directory.</span>
-          <button
-            type="button"
-            class="button button--ghost multi-repo-rescan-btn"
-            :disabled="rescanning"
-            title="Search this folder for git repositories again, e.g. after cloning another one."
-            @click="rescanDirectory"
-          >
-            {{ rescanning ? "Scanning\u2026" : "Re-scan" }}
-          </button>
-        </div>
-        <p v-if="rescanError" class="multi-repo-hint" style="color: var(--danger, #e53935)">{{ rescanError }}</p>
-        <div v-if="canCreatePerRepo" class="multi-repo-modes" role="radiogroup" aria-label="Open the repositories as">
-          <label
-            class="multi-repo-toggle"
-            title="Open the whole folder as one ordinary workspace. The Git pane shows only a repository at the folder itself, if there is one."
-          >
-            <input
-              type="radio"
-              name="multi-repo-mode"
-              value="single"
-              :checked="repoMode === 'single'"
-              @change="repoMode = 'single'"
-            />
-            One workspace for this directory
-          </label>
-          <label
-            class="multi-repo-toggle"
-            title="One workspace for the whole folder that treats the selected repositories as a set: the Git pane gets a switcher between them, and new tabs can start in any of them."
-          >
-            <input
-              type="radio"
-              name="multi-repo-mode"
-              value="multi"
-              :checked="repoMode === 'multi'"
-              @change="repoMode = 'multi'"
-            />
-            One multi-repo workspace
-          </label>
-          <label
-            class="multi-repo-toggle"
-            title="Create a separate workspace for each selected repository, each with the tabs and settings from this dialog."
-          >
-            <input
-              type="radio"
-              name="multi-repo-mode"
-              value="per-repo"
-              :checked="repoMode === 'per-repo'"
-              @change="repoMode = 'per-repo'"
-            />
-            A separate workspace for each repository
-          </label>
-        </div>
-        <label
-          v-else
-          class="multi-repo-toggle"
-          title="One workspace for the whole folder that treats the selected repositories as a set: the Git pane gets a switcher between them, and new tabs can start in any of them."
-        >
-          <input
-            type="checkbox"
-            :checked="enableMultiRepo"
-            @change="enableMultiRepo = ($event.target as HTMLInputElement).checked"
-          />
-          Treat as multi-repo workspace
-        </label>
-        <template v-if="repoMode === 'per-repo'">
-          <div class="multi-repo-list-head">
-            <span>{{ perRepoSelection.length }} of {{ childRepoCount }} selected</span>
-            <button
-              type="button"
-              class="button button--ghost multi-repo-rescan-btn"
-              title="Select every repository, including those that already have a workspace."
-              @click="selectAllPerRepo(true)"
-            >
-              All
-            </button>
-            <button
-              type="button"
-              class="button button--ghost multi-repo-rescan-btn"
-              title="Clear the selection."
-              @click="selectAllPerRepo(false)"
-            >
-              None
-            </button>
-          </div>
-          <div class="multi-repo-list">
-            <label
-              v-for="repo in cwdProbeResult?.childRepos || []"
-              :key="repo"
-              class="multi-repo-repo-item"
-              :title="repo"
-            >
-              <input
-                type="checkbox"
-                :checked="perRepoSelection.includes(repo)"
-                @change="togglePerRepo(repo, ($event.target as HTMLInputElement).checked)"
-              />
-              <span class="repo-name">{{ repoBaseName(repo) }}</span>
-              <span
-                v-if="existingWorkspaceCwds.has(normalizeCwdKey(repo))"
-                class="repo-badge"
-                title="This profile already has a workspace for this repository, so it is not selected by default."
-                >has a workspace</span
-              >
-              <span class="repo-path">{{ repo }}</span>
-            </label>
-          </div>
-          <p class="multi-repo-hint">
-            Creates one workspace per selected repository, named after its folder, with the tabs and settings above.
-            <span v-if="cwdProbeResult?.truncated"> Scan was truncated — some repositories may be missing. </span>
-          </p>
-        </template>
-        <template v-if="enableMultiRepo">
-          <label
-            v-if="cwdIsGitRepo"
-            class="multi-repo-parent-toggle"
-            title="The folder itself is a git repository too. Tick to include it in the Git pane's switcher next to the repositories inside it."
-          >
-            <input
-              type="checkbox"
-              :checked="includeParentAsRepo"
-              @change="includeParentAsRepo = ($event.target as HTMLInputElement).checked"
-            />
-            Include parent directory as a repository
-          </label>
-          <details class="multi-repo-edit">
-            <summary title="Choose which repositories the Git pane's switcher offers.">
-              Edit list ({{ draft.gitRoots?.length || 0 }} selected)
-            </summary>
-            <div class="multi-repo-list">
-              <label
-                v-for="repo in cwdProbeResult?.childRepos || []"
-                :key="repo"
-                class="multi-repo-repo-item"
-                :title="repo"
-              >
-                <input
-                  type="checkbox"
-                  :checked="draft.gitRoots?.includes(repo)"
-                  @change="
-                    (e: Event) => {
-                      if ((e.target as HTMLInputElement).checked) {
-                        draft.gitRoots = [...(draft.gitRoots || []), repo].sort((a, b) =>
-                          a.localeCompare(b, undefined, { sensitivity: 'accent' }),
-                        );
-                      } else {
-                        draft.gitRoots = (draft.gitRoots || []).filter((r) => r !== repo);
-                      }
-                    }
-                  "
-                />
-                <span class="repo-name">{{ repoBaseName(repo) }}</span>
-                <span class="repo-path">{{ repo }}</span>
-              </label>
-            </div>
-          </details>
-          <p class="multi-repo-hint">
-            The Git pane gets a switcher between the selected repositories, and new tabs can start in any of them.
-            <span v-if="cwdProbeResult?.truncated"> Scan was truncated — add more repos manually if missing. </span>
-          </p>
-        </template>
-      </div>
+      <WorkspaceMultiRepoSection
+        v-if="showMultiRepoSection"
+        v-model:repo-mode="repoMode"
+        v-model:enable-multi-repo="enableMultiRepo"
+        v-model:include-parent-as-repo="includeParentAsRepo"
+        v-model:git-roots="draft.gitRoots"
+        :child-repo-count="childRepoCount"
+        :rescanning="rescanning"
+        :rescan-error="rescanError"
+        :can-create-per-repo="canCreatePerRepo"
+        :per-repo-selection="perRepoSelection"
+        :cwd-probe-result="cwdProbeResult"
+        :existing-workspace-cwds="existingWorkspaceCwds"
+        :cwd-is-git-repo="cwdIsGitRepo"
+        :repo-base-name="repoBaseName"
+        :normalize-cwd-key="normalizeCwdKey"
+        @rescan-directory="rescanDirectory"
+        @select-all-per-repo="selectAllPerRepo"
+        @toggle-per-repo="togglePerRepo"
+      />
 
       <div v-if="errorMessage" class="dialog__error" role="alert">
         <span class="dialog__error-icon" aria-hidden="true">⚠</span>
@@ -752,6 +512,8 @@ import {
 } from "../../../electron/shared/review-providers.js";
 import PanelEditor from "./PanelEditor.vue";
 import WorkspaceSandboxSection from "./WorkspaceSandboxSection.vue";
+import WorkspaceMultiRepoSection from "./WorkspaceMultiRepoSection.vue";
+import WorkspaceReviewAgentSection from "./WorkspaceReviewAgentSection.vue";
 import { cloneSandboxHostCommands, isBlankSandboxHostCommand } from "../../../electron/shared/sandbox.js";
 import CustomSelect from "../common/CustomSelect.vue";
 import AgentProviderConfig from "./AgentProviderConfig.vue";
@@ -1531,6 +1293,8 @@ function extractErrorMessage(err: unknown): string {
 }
 </script>
 
+<style scoped src="./workspace-dialog.css"></style>
+
 <style scoped>
 .internal-mcp-option {
   display: flex;
@@ -1539,68 +1303,6 @@ function extractErrorMessage(err: unknown): string {
   gap: 8px;
   cursor: pointer;
   font-size: 13px;
-}
-.review-agent-preparation {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.review-agent-preparation h3 {
-  margin: 0;
-  font-size: 14px;
-}
-.review-agent-preparation__toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.review-agent-preparation .field-hint {
-  margin: 0;
-}
-.review-agent-repositories {
-  display: grid;
-  gap: 6px;
-  max-height: 180px;
-  overflow-y: auto;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.review-agent-repositories__heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.review-agent-repository {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  cursor: pointer;
-}
-.review-agent-repository input[type="checkbox"] {
-  width: auto;
-  flex: 0 0 auto;
-  margin: 2px 0 0;
-  accent-color: var(--accent);
-}
-.review-agent-repository span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 12px;
-  text-transform: none;
-  letter-spacing: normal;
 }
 .internal-mcp-option input[type="checkbox"] {
   width: auto;
@@ -1722,13 +1424,6 @@ function extractErrorMessage(err: unknown): string {
 .checkbox-label--disabled input[type="checkbox"] {
   cursor: not-allowed;
 }
-.field-hint {
-  display: block;
-  font-size: 11px;
-  color: var(--muted, #888);
-  margin-top: 4px;
-  line-height: 1.4;
-}
 .field-hint--inline {
   display: inline;
   margin: 0 0 0 4px;
@@ -1741,15 +1436,6 @@ function extractErrorMessage(err: unknown): string {
 }
 .field-counter--near-limit {
   color: var(--accent, #ffa424);
-}
-.multi-repo-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 10px 12px;
-  background: rgba(var(--tint), 0.02);
 }
 .review-link-section {
   display: flex;
@@ -1776,115 +1462,5 @@ function extractErrorMessage(err: unknown): string {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
-}
-.multi-repo-banner {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 13px;
-}
-.multi-repo-rescan-btn {
-  padding: 2px 8px;
-  font-size: 12px;
-  opacity: 0.7;
-}
-.multi-repo-rescan-btn:not(:disabled):hover {
-  opacity: 1;
-}
-.multi-repo-toggle {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 13px;
-}
-.multi-repo-modes {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.multi-repo-list-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.multi-repo-list {
-  display: flex;
-  flex-direction: column;
-  max-height: 260px;
-  overflow-y: auto;
-}
-.multi-repo-toggle input[type="checkbox"],
-.multi-repo-toggle input[type="radio"],
-.multi-repo-repo-item input[type="checkbox"],
-.multi-repo-parent-toggle input[type="checkbox"] {
-  width: auto;
-  flex: none;
-  margin: 0;
-}
-.multi-repo-parent-toggle {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: 12px;
-  opacity: 0.85;
-}
-.multi-repo-edit {
-  font-size: 12px;
-}
-.multi-repo-edit summary {
-  cursor: pointer;
-  color: var(--muted);
-  padding: 2px 0;
-}
-/* The global form rule renders every <label> as a grid and every <label> span as an uppercase caption. */
-.multi-repo-repo-item {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 0 3px 4px;
-  cursor: pointer;
-  min-width: 0;
-}
-.multi-repo-repo-item span {
-  text-transform: none;
-  letter-spacing: normal;
-}
-.repo-name {
-  flex: none;
-  font-size: 13px;
-  color: var(--text);
-  white-space: nowrap;
-}
-.repo-badge {
-  flex: none;
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  color: var(--muted);
-  white-space: nowrap;
-}
-.multi-repo-repo-item .repo-path {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.multi-repo-hint {
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.5;
-  margin: 0;
 }
 </style>
