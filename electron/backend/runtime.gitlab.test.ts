@@ -489,7 +489,7 @@ describe("GitLab runtime wiring", () => {
   );
 
   test("refreshGit and syncTreeDirWatchers filter inbox kinds through the registry (source shape)", () => {
-    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 37);
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 38);
     const bodyOf = (signature: string): string => {
       const start = source.indexOf(signature);
       expect(start, signature).toBeGreaterThan(-1);
