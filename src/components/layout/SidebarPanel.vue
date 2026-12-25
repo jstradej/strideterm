@@ -171,6 +171,7 @@
       :github-hosts="githubHosts"
       :show-git-hub-issue-details="canShowGitHubIssueDetails()"
       :data-workspace-id="ws.id"
+      :class="{ 'workspace-card--receded': recededIds.has(ws.id) }"
       @activate="onActivate(ws.id)"
       @open-checks="onActivate(ws.id, true)"
       @open-menu="onOpenMenu($event, ws)"
@@ -1641,6 +1642,21 @@ const treeCards = computed<WorkspaceCardData[]>(() => {
       }
       return { ...c, inGrid: occ.has(c.id), slotIndex: slotByWs.get(c.id) };
     });
+});
+
+// While the recent mode has something to point at, the rest of the canonical
+// tree recedes so the work at hand stands out. RUNNING counts as work at hand
+// too: it is subtracted from RECENT, so a started task would otherwise fade.
+// The grid's ghost cards already carry their own dim.
+const recededIds = computed((): Set<string> => {
+  if (!isRecentActive.value || store.sidebarCollapsed) return new Set();
+  const current = new Set([...liveRecentRows.value.map((row) => row.workspaceId), ...runningWorkspaceIds.value]);
+  if (current.size === 0) return new Set();
+  return new Set(
+    treeCards.value
+      .filter((card) => !current.has(card.id) && !card.active && !card.attentionCount && !card.inGrid)
+      .map((card) => card.id),
+  );
 });
 
 // --- Workspace actions menu ---

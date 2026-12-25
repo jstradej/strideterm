@@ -470,6 +470,19 @@ a.workspace-card__jira-chip:hover {
   color: var(--branch-shade);
 }
 
+/* Not part of the recent work while "Recently worked" is on: the card's surface fades into the sidebar, its text does
+   not. No `opacity`: that already means a finished PR or a grid ghost, and it would dim the status dot in the badge. The
+   left border is left alone because it is the sub-card and new-branch stripe. */
+.workspace-card.workspace-card--receded:not(:hover, :focus-within) {
+  background: color-mix(in srgb, color-mix(in srgb, var(--panel-elevated), var(--accent) 6%), transparent 55%);
+  border-top-color: color-mix(in srgb, var(--accent), transparent 90%);
+  border-right-color: color-mix(in srgb, var(--accent), transparent 90%);
+  border-bottom-color: color-mix(in srgb, var(--accent), transparent 90%);
+}
+.workspace-card.workspace-card--receded:not(:hover, :focus-within) .workspace-card__badge {
+  background: color-mix(in srgb, var(--accent), transparent 86%);
+}
+
 /* Workspace status dot — replaces the old corner triangles */
 .workspace-card__status-dot {
   position: absolute;

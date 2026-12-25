@@ -1528,3 +1528,92 @@ describe("SidebarPanel — hierarchical recent entries", () => {
     expect(wrapper.find('[data-role="recent-shortcuts"]').exists()).toBe(false);
   });
 });
+
+describe("SidebarPanel — the tree recedes behind the recent work", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "win-test" } };
+  });
+
+  /** ws-A is active, ws-B recent; `extra` patches single workspaces. */
+  function payload(viewMode: string, overrides: AnyApi = {}, extra: Record<string, AnyApi> = {}): StatePayload {
+    const patches: Record<string, AnyApi> = { "ws-B": { lastWorkedAt: new Date().toISOString() }, ...extra };
+    return makePayload({
+      profiles: [{ id: "default", name: "Default", sidebarWorkspaceViewMode: viewMode }],
+      workspaces: BASE_WORKSPACES.map((ws) => ({ ...ws, ...patches[ws.id] })),
+      ...overrides,
+    });
+  }
+
+  function recededIds(wrapper: AnyApi): string[] {
+    return wrapper.findAll(".workspace-card--receded").map((c: AnyApi) => c.attributes("data-workspace-id"));
+  }
+
+  const RUNNING_TASK = {
+    kind: "task",
+    panels: [
+      { id: "worker", title: "Worker Claude" },
+      { id: "judge", title: "Judge Codex" },
+    ],
+    task: {
+      taskId: "t-1",
+      state: "running",
+      workerPanelId: "worker",
+      judgePanelId: "judge",
+      startedAt: Date.now(),
+      totalPausedMs: 0,
+      pausedAt: null,
+      finishedAt: null,
+    },
+  };
+
+  it("fades only the cards that are neither recent nor active", () => {
+    useAppStore().payload = payload("recent");
+    expect(recededIds(mount(SidebarPanel))).toEqual(["ws-C", "ws-D"]);
+  });
+
+  it("keeps a card that asks for attention at full strength", () => {
+    useAppStore().payload = payload("recent");
+    addWorkspaceRequests("ws-C", 1);
+    expect(recededIds(mount(SidebarPanel))).toEqual(["ws-D"]);
+  });
+
+  it("keeps a running task at full strength, even when it is the only current work", () => {
+    useAppStore().payload = {
+      ...payload("recent", {}, { "ws-B": {}, "ws-C": RUNNING_TASK }),
+      taskRunner: { "ws-C": { state: "running" } },
+    } as AnyApi;
+    expect(recededIds(mount(SidebarPanel))).toEqual(["ws-B", "ws-D"]);
+  });
+
+  it("leaves grid cards to their own ghost dim", () => {
+    useAppStore().payload = payload("recent", {
+      workspaceGrid: { layout: "cols", cellWorkspaceIds: ["ws-A", "ws-C"] },
+    });
+    expect(recededIds(mount(SidebarPanel))).toEqual(["ws-D"]);
+  });
+
+  it("fades nothing in the plain tree, with no recent work, during a search or in the icon strip", async () => {
+    const store = useAppStore();
+    store.payload = payload("tree");
+    const wrapper = mount(SidebarPanel);
+    expect(recededIds(wrapper)).toEqual([]);
+
+    store.payload = payload("recent", {}, { "ws-B": {} });
+    await nextTick();
+    expect(recededIds(wrapper)).toEqual([]);
+
+    store.payload = payload("recent");
+    await nextTick();
+    expect(recededIds(wrapper)).toEqual(["ws-C", "ws-D"]);
+
+    store.workspaceSearchQuery = "a";
+    await nextTick();
+    expect(recededIds(wrapper)).toEqual([]);
+
+    store.workspaceSearchQuery = "";
+    store.sidebarCollapsed = true;
+    await nextTick();
+    expect(recededIds(wrapper)).toEqual([]);
+  });
+});
