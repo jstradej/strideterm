@@ -1,6 +1,5 @@
 import type { GitHubManager } from "./github-manager.js";
 import type { GitHubReactionRequest } from "../shared/github-reaction.js";
-import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gitHubWorkItemOrigin } from "../shared/github-work-item.js";
 import { randomUUID } from "node:crypto";

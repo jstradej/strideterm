@@ -1,5 +1,4 @@
 import type { GitHubReactionRequest } from "../shared/github-reaction.js";
-import path from "node:path";
 import {
   type GitHubClosedPullRequests,
   type GitHubPullRequestLookup,
