@@ -187,3 +187,9 @@ export interface E2eStreamOwner {
   deviceId: string;
   generation: bigint;
 }
+
+/** The connector's mutable socket state, shared by reference with its extracted modules. */
+export interface RelayConnectorShared {
+  socket: WebSocket | null;
+  sessionId: string;
+}
