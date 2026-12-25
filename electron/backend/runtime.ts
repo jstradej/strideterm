@@ -114,29 +114,10 @@ import { createRuntimeTerminalIo } from "./runtime-terminal-io.js";
 import { createRuntimeSessions } from "./runtime-sessions.js";
 import { createRuntimeProviderManagers } from "./runtime-provider-managers.js";
 import { createRuntimeTelegram } from "./runtime-telegram.js";
-import { createRuntimeUsage } from "./runtime-usage.js";
-import { createRuntimeSidebarNotes } from "./runtime-sidebar-notes.js";
-import { createRuntimeWindows } from "./runtime-windows.js";
-import { createRuntimeGitRefresh } from "./runtime-git-refresh.js";
-import { createRuntimePermissions } from "./runtime-permissions.js";
-import { createRuntimeAttentionActions } from "./runtime-attention-actions.js";
-import { createRuntimeAgentHooks } from "./runtime-agent-hooks.js";
-import { createRuntimeTerminalEvents } from "./runtime-terminal-events.js";
-import { createRuntimeWorktrees } from "./runtime-worktrees.js";
-import { createRuntimeWorkspaceRemoval } from "./runtime-workspace-removal.js";
-import { createRuntimePrCleanup } from "./runtime-pr-cleanup.js";
-import { createRuntimeTaskAgents } from "./runtime-task-agents.js";
 import { createRuntimeReviewGit } from "./runtime-review-git.js";
-import { createRuntimeReviewStart } from "./runtime-review-start.js";
-import { createRuntimeDevelopmentStart } from "./runtime-development-start.js";
 export { isValidNativeDirectoryName } from "./runtime-native-workspaces.js";
 export { createTunnelOriginUrl } from "./runtime-remote-access.js";
-import { createRuntimeNativeWorkspaces } from "./runtime-native-workspaces.js";
-import { createRuntimeWorkspaceSave } from "./runtime-workspace-save.js";
-import { createRuntimeSettings } from "./runtime-settings.js";
-import { createRuntimeProfiles } from "./runtime-profiles.js";
-import { adoptRemoteAccessToken, createRuntimeRemoteAccess } from "./runtime-remote-access.js";
-import { createRuntimePeerWindows } from "./runtime-peer-windows.js";
+import { adoptRemoteAccessToken } from "./runtime-remote-access.js";
 import { createRuntimeMobileIdentity } from "./runtime-mobile-identity.js";
 import { createRuntimeInstallationClient } from "./runtime-installation-client.js";
 import { createRuntimeMobileManager } from "./runtime-mobile-manager.js";
@@ -145,6 +126,7 @@ import { createRuntimeMobileRelay } from "./runtime-mobile-relay.js";
 import { createRuntimeAutomations } from "./runtime-automations.js";
 import { createRuntimeJiraPolling } from "./runtime-jira-polling.js";
 import { createRuntimeInternalMcp } from "./runtime-internal-mcp.js";
+import { createRuntimeModules } from "./runtime-modules.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -716,7 +698,76 @@ export async function createRuntime({
   } = telegram;
   telegram.start();
 
-  const usage = createRuntimeUsage({
+  const {
+    usage,
+    stopHistoryTimers,
+    stopLimitTimers,
+    usageHistory,
+    sidebarNotes,
+    windows,
+    getWindowProfileId,
+    desktopProfileFocusOrder,
+    assertWorkspaceInViewerProfile,
+    recordWorkspaceWork,
+    getViewerActiveWorkspaceId,
+    mirrorRemoteViewerWorkspace,
+    assertPrInViewerProfile,
+    gitRefresh,
+    refreshGit,
+    syncInterestedGitWorkspaces,
+    clearGitInterestOwners,
+    ensureDockerPolling,
+    hasActiveDockerConsumer,
+    ensureGitPolling,
+    syncTreeDirWatchers,
+    resolveGitWorkspace,
+    resolveGitRootPath,
+    runGitWorkspaceAction,
+    setGitInterest,
+    stopGitPolls,
+    stopGitTimers,
+    permissions,
+    attentionActions,
+    resolveProfileDisplayName,
+    raiseAlert,
+    agentHooks,
+    handleAgentHookNotification,
+    typedHookProviderHandlers,
+    terminalEvents,
+    worktrees,
+    syncWorktrees,
+    worktreeTreePath,
+    ensureWorktree,
+    resolveWorktreeRepoPath,
+    withWorktreeMutationLock,
+    workspaceRemoval,
+    finalizeWorkspaceRemoval,
+    pruneOrphanedWorkspaces,
+    prCleanup,
+    azureClosedPrCleanupInFlight,
+    azureClosedPrCleanupLastRuns,
+    AZURE_CLOSED_PR_CLEANUP_LAST_RUN_TTL_MS,
+    taskAgents,
+    startTaskWithAgents,
+    assertNoConflictingActiveTask,
+    ACTIVE_TASK_STATES,
+    startGitHubIssueAgent,
+    resolveCallerProfileId,
+    restartChangedTaskAgents,
+    reviewStart,
+    invalidateReviewAgentOwner,
+    selectInstalledAgentTemplate,
+    currentPullRequest,
+    startPullRequestReview,
+    developmentStart,
+    nativeWorkspaces,
+    workspaceSave,
+    settingsApi,
+    profileApi,
+    remoteAccess,
+    registryOwning,
+    peerWindows,
+  } = createRuntimeModules({
     broadcastState,
     userDataPath,
     getState,
@@ -725,10 +776,57 @@ export async function createRuntime({
     shared,
     usageTurns,
     telegramManager,
-    resolveProfileDisplayName: (...args) => attentionActions.resolveProfileDisplayName(...args),
     store,
-    getWindowProfileId: (...args) => windows.getWindowProfileId(...args),
     conversationHistory,
+    dropViewerFocus,
+    getProviderSettings,
+    gitea,
+    getGiteaConnections,
+    gitlab,
+    getPayload,
+    ensureSessionSafe,
+    refreshDocker,
+    reviewBridgeStore,
+    git,
+    dockerLogManager,
+    dockerShellManager,
+    getNotificationConfig,
+    approvalAuditLogStore,
+    terminalReplay,
+    attentionContext,
+    agentLivePrompts,
+    startAgentNotifyServer,
+    notifySecret,
+    shellMarkTails,
+    isSshMcpSessionId,
+    clearTerminalReplay,
+    retireSession,
+    destroyTerminalReplay,
+    isSshTestSessionId,
+    isSshKeyTransferSessionId,
+    appendTerminalReplay,
+    replyFrames,
+    trackShellMarks,
+    isInInteractionGrace,
+    execFileTextImpl,
+    rmPathImpl,
+    clearWorkspaceTerminalReplay,
+    getAzureSettings,
+    azure,
+    getGitLabSettings,
+    getGitHubSettings,
+    credentialStore,
+    github,
+    reviewTrust,
+    managerForProvider,
+    reviewBridgeRoot,
+    azureReviewStore,
+    refreshProvider,
+    tunnel,
+    stopAgentNotifyServer,
+    reconfigureTelegram,
+    docker,
+    checkRemoteOriginImpl,
     late: {
       get agentHandoffs() {
         return agentHandoffs;
@@ -736,39 +834,9 @@ export async function createRuntime({
       get sessionSignals() {
         return sessionSignals;
       },
-    },
-  });
-  const { usageLimitWarnings, geminiUsage, stopHistoryTimers, stopLimitTimers, usageHistory } = usage;
-  const sidebarNotes = createRuntimeSidebarNotes({
-    getWindowProfileId: (...args) => windows.getWindowProfileId(...args),
-    store,
-    shared,
-    broadcastState,
-    getState,
-  });
-  const windows = createRuntimeWindows({
-    getState,
-    sessions,
-    registryOwning: (...args) => remoteAccess.registryOwning(...args),
-    store,
-    syncInterestedGitWorkspaces: (...args) => gitRefresh.syncInterestedGitWorkspaces(...args),
-    broadcastState,
-    clearGitInterestOwners: (...args) => gitRefresh.clearGitInterestOwners(...args),
-    shared,
-    cancelOnlineBootstrap: (...args) => account.cancelOnlineBootstrap(...args),
-    dropViewerFocus,
-    ensureDockerPolling: (...args) => gitRefresh.ensureDockerPolling(...args),
-    getProviderSettings,
-    gitea,
-    getGiteaConnections,
-    gitlab,
-    getPayload,
-    requireRemoteClientRegistry: (...args) => remoteAccess.requireRemoteClientRegistry(...args),
-    ensureSessionSafe,
-    refreshDocker,
-    refreshGit: (...args) => gitRefresh.refreshGit(...args),
-    syncWorktrees: (...args) => worktrees.syncWorktrees(...args),
-    late: {
+      get account() {
+        return account;
+      },
       get ensureVisibleSession() {
         return ensureVisibleSession;
       },
@@ -790,94 +858,11 @@ export async function createRuntime({
       get runtimePeers() {
         return runtimePeers;
       },
-    },
-  });
-  const {
-    getWindowProfileId,
-    stampWorkspaceWorkedByTyping,
-    resolveWorkOriginWorkspaceId,
-    desktopProfileFocusOrder,
-    assertWorkspaceInViewerProfile,
-    recordWorkspaceWork,
-    getViewerActiveWorkspaceId,
-    mirrorRemoteViewerWorkspace,
-    assertPrInViewerProfile,
-    assertMobileWorkspaceProfile,
-    gitProviderForRemote,
-  } = windows;
-  const gitRefresh = createRuntimeGitRefresh({
-    shared,
-    broadcastState,
-    reviewBridgeStore,
-    getState,
-    git,
-    assertWorkspaceInViewerProfile,
-    getPayload,
-    dockerLogManager,
-    dockerShellManager,
-    refreshDocker,
-    syncWorktrees: (...args) => worktrees.syncWorktrees(...args),
-    sessions,
-  });
-  const {
-    refreshGit,
-    syncInterestedGitWorkspaces,
-    clearGitInterestOwners,
-    ensureDockerPolling,
-    scheduleGitRefreshFromShell,
-    hasActiveDockerConsumer,
-    ensureGitPolling,
-    syncTreeDirWatchers,
-    resolveGitWorkspace,
-    resolveGitRootPath,
-    runGitWorkspaceAction,
-    setGitInterest,
-    stopGitPolls,
-    stopGitTimers,
-  } = gitRefresh;
-  const permissions = createRuntimePermissions({
-    getState,
-    shared,
-    getNotificationConfig,
-    approvalAuditLogStore,
-    telegramManager,
-    resolveProfileDisplayName: (...args) => attentionActions.resolveProfileDisplayName(...args),
-    late: {
-      get sessionSignals() {
-        return sessionSignals;
-      },
       get displayTabTitle() {
         return displayTabTitle;
       },
-    },
-  });
-  const {
-    offerPermissionDecision,
-    commitPermissionDecision,
-    discardPermissionOffers,
-    matchesPermissionResult,
-    dropPendingPermission,
-    takePendingPermission,
-  } = permissions;
-  const attentionActions = createRuntimeAttentionActions({
-    getState,
-    terminalReplay,
-    telegramManager,
-    shared,
-    getPayload,
-    getWindowProfileId,
-    broadcastState,
-    dropViewerFocus,
-    attentionContext,
-    late: {
       get raiseAlertBase() {
         return raiseAlertBase;
-      },
-      get sessionSignals() {
-        return sessionSignals;
-      },
-      get displayTabTitle() {
-        return displayTabTitle;
       },
       get projectAlerts() {
         return projectAlerts;
@@ -891,47 +876,8 @@ export async function createRuntime({
       get cancelPromptTimer() {
         return cancelPromptTimer;
       },
-      get dropViewerVisibility() {
-        return dropViewerVisibility;
-      },
-      get updateVisibleSessions() {
-        return updateVisibleSessions;
-      },
-    },
-  });
-  const { resolveProfileDisplayName, raiseAlert } = attentionActions;
-  const agentHooks = createRuntimeAgentHooks({
-    getState,
-    getNotificationConfig,
-    shared,
-    conversationHistory,
-    discardPermissionOffers,
-    clearRateLimitSuspicion: (...args) => terminalEvents.clearRateLimitSuspicion(...args),
-    clearProgramStatus: (...args) => terminalEvents.clearProgramStatus(...args),
-    setSessionActivity: (...args) => terminalEvents.setSessionActivity(...args),
-    broadcastState,
-    matchesPermissionResult,
-    dropPendingPermission,
-    agentLivePrompts,
-    usageTurns,
-    attentionContext,
-    takePendingPermission,
-    raiseAlert,
-    userDataPath,
-    startAgentNotifyServer,
-    notifySecret,
-    late: {
       get getSessionSignal() {
         return getSessionSignal;
-      },
-      get cancelPromptTimer() {
-        return cancelPromptTimer;
-      },
-      get projectAlerts() {
-        return projectAlerts;
-      },
-      get clearProjectAlerts() {
-        return clearProjectAlerts;
       },
       get taskRunner() {
         return taskRunner;
@@ -945,58 +891,8 @@ export async function createRuntime({
       get isSessionVisible() {
         return isSessionVisible;
       },
-      get resetSessionSignal() {
-        return resetSessionSignal;
-      },
-      get sessionSignals() {
-        return sessionSignals;
-      },
-    },
-  });
-  const { handleAgentHookNotification, isShellAlertAllowed, typedHookProviderHandlers } = agentHooks;
-  const terminalEvents = createRuntimeTerminalEvents({
-    broadcastState,
-    shared,
-    sessions,
-    getState,
-    geminiUsage,
-    raiseAlert,
-    usageTurns,
-    agentLivePrompts,
-    shellMarkTails,
-    isSshMcpSessionId,
-    clearTerminalReplay,
-    retireSession,
-    destroyTerminalReplay,
-    isSshTestSessionId,
-    isSshKeyTransferSessionId,
-    appendTerminalReplay,
-    replyFrames,
-    trackShellMarks,
-    getNotificationConfig,
-    isShellAlertAllowed,
-    git,
-    scheduleGitRefreshFromShell,
-    isInInteractionGrace,
-    getWindowProfileId,
-    late: {
-      get sessionSignals() {
-        return sessionSignals;
-      },
-      get taskRunner() {
-        return taskRunner;
-      },
-      get getSessionSignal() {
-        return getSessionSignal;
-      },
       get clearAlertSession() {
         return clearAlertSession;
-      },
-      get cancelPromptTimer() {
-        return cancelPromptTimer;
-      },
-      get projectAlerts() {
-        return projectAlerts;
       },
       get shouldTrackProjectAlert() {
         return shouldTrackProjectAlert;
@@ -1004,239 +900,26 @@ export async function createRuntime({
       get reportAutomationError() {
         return reportAutomationError;
       },
-      get isSessionVisible() {
-        return isSessionVisible;
-      },
-      get resetSessionSignal() {
-        return resetSessionSignal;
-      },
       get raiseWaitingAlert() {
         return raiseWaitingAlert;
       },
-    },
-  });
-  const { clearActivityFade, clearRateLimitSuspicion, clearProgramStatus, setSessionActivity } = terminalEvents;
-  const worktrees = createRuntimeWorktrees({
-    getState,
-    sessions,
-    shared,
-    store,
-    removeWorkspacesFromDraft: (...args) => workspaceRemoval.removeWorkspacesFromDraft(...args),
-    finalizeWorkspaceRemoval: (...args) => workspaceRemoval.finalizeWorkspaceRemoval(...args),
-    git,
-    getWindowProfileId,
-    resolveGitWorkspace,
-    resolveGitRootPath,
-    refreshGit,
-    broadcastState,
-    execFileTextImpl,
-    assertWorkspaceInViewerProfile,
-    getViewerActiveWorkspaceId,
-    mirrorRemoteViewerWorkspace,
-    getPayload,
-    late: {
       get stopAutomationRuns() {
         return stopAutomationRuns;
       },
-      get reportAutomationError() {
-        return reportAutomationError;
-      },
-      get ensureVisibleSession() {
-        return ensureVisibleSession;
-      },
-      get refreshAzure() {
-        return refreshAzure;
-      },
-    },
-  });
-  const {
-    syncWorktrees,
-    worktreeTreePath,
-    ensureWorktree,
-    resolveWorktreeRepoPath,
-    withWorktreeMutationLock,
-    withNativeWorkspaceLock,
-  } = worktrees;
-  const workspaceRemoval = createRuntimeWorkspaceRemoval({
-    rmPathImpl,
-    execFileTextImpl,
-    shared,
-    sessions,
-    clearWorkspaceTerminalReplay,
-    userDataPath,
-    getState,
-    store,
-    broadcastState,
-    assertCleanupPath: (...args) => prCleanup.assertCleanupPath(...args),
-    assertWorkspaceInViewerProfile,
-    findActiveCompanionSource: (...args) => taskAgents.findActiveCompanionSource(...args),
-    findAttachedCompanionsFor: (...args) => taskAgents.findAttachedCompanionsFor(...args),
-    pendingTaskKey: (...args) => taskAgents.pendingTaskKey(...args),
-    normalizeTaskCwd: (...args) => taskAgents.normalizeTaskCwd(...args),
-    clearActivityFade,
-    retireSession,
-    git,
-    refreshGit,
-    syncTreeDirWatchers,
-    getPayload,
-    syncJiraPolling: (...args) => jiraPollingModule.syncJiraPolling(...args),
-    late: {
-      get clearProjectAlerts() {
-        return clearProjectAlerts;
+      get jiraPollingModule() {
+        return jiraPollingModule;
       },
       get operations() {
         return operations;
-      },
-      get stopAutomationRuns() {
-        return stopAutomationRuns;
-      },
-      get reportAutomationError() {
-        return reportAutomationError;
-      },
-      get taskRunner() {
-        return taskRunner;
-      },
-      get ensureVisibleSession() {
-        return ensureVisibleSession;
-      },
-      get sessionSignals() {
-        return sessionSignals;
       },
       get automationJournal() {
         return automationJournal;
       },
-    },
-  });
-  const {
-    removeWorkspacesFromDraft,
-    finalizeWorkspaceRemoval,
-    pruneOrphanedWorkspaces,
-    emitNotificationTargetRemoved,
-    removeAgentData,
-  } = workspaceRemoval;
-  const prCleanup = createRuntimePrCleanup({
-    deleteWorkspace: (...args) => returnObj.deleteWorkspace(...args),
-    getAzureSettings,
-    azure,
-    getGitLabSettings,
-    gitlab,
-    getGiteaConnections,
-    gitea,
-    getState,
-    execFileTextImpl,
-    getWindowProfileId,
-    getGitHubSettings,
-    credentialStore,
-    github,
-    shared,
-    assertWorkspaceInViewerProfile,
-    refreshGit,
-    syncTreeDirWatchers,
-    broadcastState,
-  });
-  const {
-    azureClosedPrCleanupInFlight,
-    azureClosedPrCleanupLastRuns,
-    AZURE_CLOSED_PR_CLEANUP_LAST_RUN_TTL_MS,
-    assertCleanupPath,
-  } = prCleanup;
-  const taskAgents = createRuntimeTaskAgents({
-    getWindowProfileId,
-    shared,
-    dependencies,
-    sessions,
-    getState,
-    store,
-    getPayload,
-    selectInstalledAgentTemplate: (...args) => reviewStart.selectInstalledAgentTemplate(...args),
-    broadcastState,
-    ensureSessionSafe,
-    execFileTextImpl,
-    worktreeTreePath,
-    ensureWorktree,
-    late: {
+      get returnObj() {
+        return returnObj;
+      },
       get taskHandlers() {
         return taskHandlers;
-      },
-      get syncSessionSignalsWithState() {
-        return syncSessionSignalsWithState;
-      },
-      get clearProjectAlerts() {
-        return clearProjectAlerts;
-      },
-      get operations() {
-        return operations;
-      },
-      get taskRunner() {
-        return taskRunner;
-      },
-    },
-  });
-  const {
-    openLaunchPanel,
-    findActiveCompanionSource,
-    findAttachedCompanionsFor,
-    pendingTaskKey,
-    normalizeTaskCwd,
-    startTaskWithAgents,
-    assertNoConflictingActiveTask,
-    ACTIVE_TASK_STATES,
-    startGitHubIssueAgent,
-    resolveCallerProfileId,
-    restartChangedTaskAgents,
-  } = taskAgents;
-  const reviewStart = createRuntimeReviewStart({
-    sessions,
-    terminalReplay,
-    shared,
-    getPayload,
-    execFileTextImpl,
-    getWindowProfileId,
-    reviewTrust,
-    getState,
-    getProviderSettings,
-    managerForProvider,
-    reviewBridgeStore,
-    reviewBridgeRoot,
-    userDataPath,
-    store,
-    getViewerActiveWorkspaceId,
-    github,
-    gitea,
-    gitlab,
-    azure,
-    late: {
-      get operations() {
-        return operations;
-      },
-    },
-  });
-  const {
-    cleanupReviewAgentPreparation,
-    invalidateReviewAgentOwner,
-    selectInstalledAgentTemplate,
-    currentPullRequest,
-    startPullRequestReview,
-  } = reviewStart;
-  const developmentStart = createRuntimeDevelopmentStart({
-    getWindowProfileId,
-    getState,
-    getAzureSettings,
-    selectInstalledAgentTemplate,
-    azure,
-    execFileTextImpl,
-    userDataPath,
-    shared,
-    store,
-    getViewerActiveWorkspaceId,
-    sessions,
-    broadcastState,
-    refreshGit,
-    getProviderSettings,
-    mirrorRemoteViewerWorkspace,
-    late: {
-      get operations() {
-        return operations;
       },
       get syncSessionSignalsWithState() {
         return syncSessionSignalsWithState;
@@ -1247,89 +930,14 @@ export async function createRuntime({
       get giteaHandlers() {
         return giteaHandlers;
       },
-    },
-  });
-  const nativeWorkspaces = createRuntimeNativeWorkspaces({
-    saveWorkspace: (...args) => returnObj.saveWorkspace(...args),
-    deleteWorkspace: (...args) => returnObj.deleteWorkspace(...args),
-    getState,
-    assertMobileWorkspaceProfile,
-    userDataPath,
-    store,
-    getViewerActiveWorkspaceId,
-    sessions,
-    broadcastState,
-    syncTreeDirWatchers,
-    withNativeWorkspaceLock,
-    refreshGit,
-    findActiveCompanionSource,
-    late: {
-      get syncSessionSignalsWithState() {
-        return syncSessionSignalsWithState;
+      get mobileRelay() {
+        return mobileRelay;
       },
-    },
-  });
-  const workspaceSave = createRuntimeWorkspaceSave({
-    getWindowProfileId,
-    getState,
-    assertWorkspaceInViewerProfile,
-    assertMobileWorkspaceProfile,
-    findActiveCompanionSource,
-    findAttachedCompanionsFor,
-    store,
-    getViewerActiveWorkspaceId,
-    shared,
-    emitNotificationTargetRemoved,
-    azureReviewStore,
-    refreshProvider,
-    sessions,
-    refreshGit,
-    broadcastState,
-    syncTreeDirWatchers,
-    getPayload,
-    gitProviderForRemote,
-    finalizeWorkspaceRemoval,
-    late: {
-      get taskRunner() {
-        return taskRunner;
-      },
-      get syncSessionSignalsWithState() {
-        return syncSessionSignalsWithState;
-      },
-      get ensureVisibleSession() {
-        return ensureVisibleSession;
-      },
-      get refreshAzure() {
-        return refreshAzure;
-      },
-    },
-  });
-  const settingsApi = createRuntimeSettings({
-    getState,
-    store,
-    clearProgramStatus,
-    discardPermissionOffers,
-    tunnel,
-    shared,
-    ensureRemoteOriginReady: (...args) => remoteAccess.ensureRemoteOriginReady(...args),
-    startAgentNotifyServer,
-    stopAgentNotifyServer,
-    reconfigureTelegram,
-    reconfigureMobile: (...args) => mobileRelay.reconfigureMobile(...args),
-    docker,
-    broadcastState,
-    getPayload,
-    credentialStore,
-    getWindowProfileId,
-    late: {
       get mobileSecureStorageAvailable() {
         return mobileSecureStorageAvailable;
       },
       get MOBILE_SECURE_STORAGE_REQUIRED_MESSAGE() {
         return MOBILE_SECURE_STORAGE_REQUIRED_MESSAGE;
-      },
-      get sessionSignals() {
-        return sessionSignals;
       },
       get mobileDeviceStore() {
         return mobileDeviceStore;
@@ -1340,55 +948,8 @@ export async function createRuntime({
       get remoteBrowserTicketStore() {
         return remoteBrowserTicketStore;
       },
-      get operations() {
-        return operations;
-      },
-    },
-  });
-  const profileApi = createRuntimeProfiles({
-    store,
-    broadcastState,
-    getPayload,
-    getState,
-    ACTIVE_TASK_STATES,
-    shared,
-    removeAgentData,
-    late: {
-      get taskRunner() {
-        return taskRunner;
-      },
-      get stopAutomationRuns() {
-        return stopAutomationRuns;
-      },
       get jiraCache() {
         return jiraCache;
-      },
-      get providerHandlers() {
-        return providerHandlers;
-      },
-    },
-  });
-  const remoteAccess = createRuntimeRemoteAccess({
-    shared,
-    checkRemoteOriginImpl,
-    broadcastState,
-    getState,
-    tunnel,
-    getPayload,
-    store,
-    late: {
-      get remoteBrowserTicketStore() {
-        return remoteBrowserTicketStore;
-      },
-    },
-  });
-  const { registryOwning, requireRemoteClientRegistry, ensureRemoteOriginReady } = remoteAccess;
-  const peerWindows = createRuntimePeerWindows({
-    getState,
-    broadcastState,
-    late: {
-      get runtimePeers() {
-        return runtimePeers;
       },
       get mobileManager() {
         return mobileManager;
