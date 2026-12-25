@@ -327,7 +327,7 @@ describe("the runtime's passwordless sign-in wiring", () => {
     // A source check because the failure lives in a wiring decision rather than in a branch: what
     // went wrong was WHERE the client was constructed, and a behavioural test would need a live
     // emulator plus an owner session to reach the token at all.
-    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 61);
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 62);
     // One construction site, reachable without the transport.
     expect(source).toMatch(/const ensureInstallationRestClient = \(config: MobileFirebaseConfig\)/);
     expect(source.match(/createMobileFirebaseRestClient\(\{/g) ?? []).toHaveLength(1);
@@ -339,13 +339,18 @@ describe("the runtime's passwordless sign-in wiring", () => {
   });
 
   test("starts the claims listener when the shared installation client is first created", async () => {
-    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 61);
-    const clientConstruction = source.indexOf("installationRestClient ??= createMobileFirebaseRestClient({");
-    const listenerKick = source.indexOf("startInstallationTokenRefresh?.();");
-    const listenerFactory = source.indexOf("startInstallationTokenRefresh = () => {");
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 62);
+    // Text positions only mean something inside one file.
+    const client = await fs.readFile("electron/backend/runtime-installation-client.ts", "utf8");
+    const clientConstruction = client.indexOf("installationRestClient ??= createMobileFirebaseRestClient({");
+    const listenerKick = client.indexOf("startInstallationTokenRefresh?.();");
     expect(clientConstruction).toBeGreaterThan(-1);
     expect(listenerKick).toBeGreaterThan(clientConstruction);
-    expect(listenerFactory).toBeGreaterThan(listenerKick);
+    const runtime = await fs.readFile("electron/backend/runtime.ts", "utf8");
+    const clientCreated = runtime.indexOf("createRuntimeInstallationClient({");
+    const listenerFactory = runtime.indexOf("startInstallationTokenRefresh = () => {");
+    expect(clientCreated).toBeGreaterThan(-1);
+    expect(listenerFactory).toBeGreaterThan(clientCreated);
     // The listener is not constructed at runtime startup, so an unused desktop does not sign in.
     expect(source).toContain(
       "let installationTokenRefresh: ReturnType<typeof createInstallationTokenRefreshListener> | null = null;",
