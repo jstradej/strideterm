@@ -7,7 +7,9 @@
       :aria-expanded="open"
       :aria-label="`Choose file source, current source: ${label}`"
       :aria-controls="id"
-      :title="`Choose file source · ${label} · Alt+F1 left, Alt+F2 right`"
+      :title="
+        isMobileViewport ? `Choose file source · ${label}` : `Choose file source · ${label} · Alt+F1 left, Alt+F2 right`
+      "
       @click="toggle"
     >
       <component :is="sourceIcon" :size="13" aria-hidden="true" />
@@ -57,6 +59,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import { ChevronDown, HardDrive, House, Plus, Server, Terminal } from "@lucide/vue";
 import { computed, nextTick, ref, useId } from "vue";
 import { APP_CONFIG } from "../../../../config/app-config.js";

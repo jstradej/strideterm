@@ -9,13 +9,14 @@
     @drop.capture="onUploadDrop"
   >
     <PaneShell
-      v-if="showHeader"
+      v-if="showHeader && !isMobileReading"
       :title="'Files'"
       :status="store.currentPath || 'root'"
       :actions="headerActions"
       @action="onHeaderAction"
     />
     <FileToolbar
+      v-if="!isMobileReading"
       ref="fileToolbarRef"
       :show-hidden="store.showHidden"
       :view-mode="store.viewMode"
@@ -40,7 +41,11 @@
     </FileToolbar>
     <input ref="uploadPicker" type="file" multiple hidden @change="onUploadPicked" />
     <div v-if="store.uploadStatus" class="file-manager__upload-status" role="status">{{ store.uploadStatus }}</div>
-    <FileBreadcrumb v-if="store.layoutMode !== 'commander'" :items="store.breadcrumbs" @navigate="store.navigate" />
+    <FileBreadcrumb
+      v-if="store.layoutMode !== 'commander' && !isMobileReading"
+      :items="store.breadcrumbs"
+      @navigate="store.navigate"
+    />
     <div class="file-manager__body">
       <nav
         v-if="isNarrow && store.layoutMode !== 'commander'"
@@ -443,6 +448,7 @@ import FilePreview from "./file-manager/FilePreview.vue";
 import FileDiff from "./file-manager/FileDiff.vue";
 import { useContextMenu } from "../../composables/useContextMenu.js";
 import { filesOwnerWorkspaceIdKey } from "../../types/keys.js";
+import { isMobileViewport } from "../../composables/useIsNarrow.js";
 import { isTextEntryTarget } from "../../lib/text-entry.js";
 
 const props = withDefaults(defineProps<{ workspaceId: string; showHeader?: boolean }>(), { showHeader: false });
@@ -458,6 +464,11 @@ const fileToolbarRef = ref<InstanceType<typeof FileToolbar> | null>(null);
 const paneWidth = ref(typeof window === "undefined" ? 1024 : window.innerWidth);
 const isNarrow = computed(() => paneWidth.value <= 680);
 const mobilePane = ref<"tree" | "editor" | "list" | "preview">("tree");
+const isMobileReading = computed(() => {
+  if (store.layoutMode === "commander") return commanderRef.value?.mobileFileOpen;
+  if (!isMobileViewport.value || !isNarrow.value || !store.selectedEntry) return false;
+  return mobilePane.value === "editor" || mobilePane.value === "preview";
+});
 let paneResizeObserver: ResizeObserver | null = null;
 
 function updatePaneWidth() {

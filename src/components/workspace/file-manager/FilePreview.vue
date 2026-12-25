@@ -90,6 +90,7 @@
           <button
             type="button"
             class="button button--ghost file-preview__btn"
+            aria-label="Column selection"
             :aria-pressed="store.columnSelection"
             :class="{ 'file-preview__btn--active': store.columnSelection }"
             :disabled="isMarkdown && markdownEditPreview"
@@ -100,7 +101,8 @@
             "
             @click="store.columnSelection = !store.columnSelection"
           >
-            Column selection
+            <TextSelect class="file-preview__column-icon" :size="16" aria-hidden="true" />
+            <span class="file-preview__column-label">Column selection</span>
           </button>
           <button
             type="button"
@@ -217,6 +219,7 @@
 <script setup lang="ts">
 import { revealLabel } from "./file-shortcuts.js";
 import { computed, inject, ref, watch } from "vue";
+import { TextSelect } from "@lucide/vue";
 import { apiKey } from "../../../types/keys.js";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import FileEditor from "./FileEditor.vue";
@@ -359,6 +362,24 @@ function formatDate(iso: string) {
 .file-preview__btn--active {
   color: var(--accent, #8ab4f8) !important;
   background: color-mix(in srgb, var(--accent, #8ab4f8) 14%, transparent) !important;
+}
+
+.file-preview__column-icon {
+  display: none;
+}
+
+@media (max-width: 680px), (pointer: coarse) and (max-height: 500px) {
+  .file-preview__save {
+    order: -1;
+  }
+
+  .file-preview__column-label {
+    display: none;
+  }
+
+  .file-preview__column-icon {
+    display: block;
+  }
 }
 
 @container file-preview (max-width: 480px) {

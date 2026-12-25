@@ -24,7 +24,13 @@
           Source
         </button>
       </div>
-      <button type="button" class="fcq__close" aria-label="Close Quick View" title="Close (F3)" @click="$emit('close')">
+      <button
+        type="button"
+        class="fcq__close"
+        aria-label="Close Quick View"
+        :title="isMobileViewport ? 'Close' : 'Close (F3)'"
+        @click="$emit('close')"
+      >
         ×
       </button>
     </div>
@@ -56,6 +62,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import type { QuickViewState } from "./commander-helpers.js";
 import { guessLanguageFromPath } from "./language-map.js";

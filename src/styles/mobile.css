@@ -1678,6 +1678,30 @@ html.native-keyboard-viewport .mobile-input-bar:not(.mobile-input-bar--landscape
   overflow: hidden;
 }
 
+/* The editor title or active file tab already shows the name. While typing
+   those controls disappear, so let the preview header show it again. */
+@media (max-width: 680px), (pointer: coarse) and (max-height: 500px) {
+  html:not(.mobile-keyboard-open) :is(.fce, .file-manager__editor-area) .file-preview__header {
+    flex-wrap: nowrap;
+    padding: 3px 8px;
+  }
+
+  html:not(.mobile-keyboard-open) :is(.fce, .file-manager__editor-area) .file-preview__name {
+    flex: 0 0 auto;
+  }
+
+  html:not(.mobile-keyboard-open) :is(.fce, .file-manager__editor-area) .file-preview__filename,
+  html:not(.mobile-keyboard-open)
+    :is(.fce, .file-manager__editor-area)
+    .file-preview__name:not(:has(.file-preview__status)) {
+    display: none;
+  }
+
+  html:not(.mobile-keyboard-open) :is(.fce, .file-manager__editor-area) .file-preview__actions {
+    flex: 1 1 auto;
+  }
+}
+
 /* Keep the keyboard toggle and the file's Save action. Browsing controls
    return when editing ends, without remounting the buffer or losing selection. */
 .mobile-keyboard-open

@@ -1,46 +1,57 @@
 <template>
-  <div class="file-toolbar">
+  <div class="file-toolbar" :class="{ 'file-toolbar--expanded': expanded }">
     <button
       type="button"
       class="file-toolbar__btn"
       :title="
-        layoutMode === 'commander'
-          ? 'Create a file in the active panel and open it for editing (Shift+F4)'
-          : `Create and edit a file in this folder (${fileShortcut('N')})`
+        isMobileViewport
+          ? 'Create and edit a file in this folder'
+          : layoutMode === 'commander'
+            ? 'Create a file in the active panel and open it for editing (Shift+F4)'
+            : `Create and edit a file in this folder (${fileShortcut('N')})`
       "
       aria-label="+ File"
       @click="$emit('create-file')"
     >
-      <FilePlus :size="14" aria-hidden="true" /> File
+      <FilePlus :size="14" aria-hidden="true" /><span class="file-toolbar__label">File</span>
     </button>
     <button
       type="button"
       class="file-toolbar__btn"
       :title="
-        layoutMode === 'commander'
-          ? `Create a folder in the active panel (${newFolderKeys})`
-          : 'Create a folder in the current directory'
+        isMobileViewport
+          ? 'Create a folder here'
+          : layoutMode === 'commander'
+            ? `Create a folder in the active panel (${newFolderKeys})`
+            : 'Create a folder in the current directory'
       "
       aria-label="+ Folder"
       @click="$emit('create-dir')"
     >
-      <FolderPlus :size="14" aria-hidden="true" /> Folder
+      <FolderPlus :size="14" aria-hidden="true" /><span class="file-toolbar__label">Folder</span>
     </button>
     <button
       v-if="showUpload"
       type="button"
       class="file-toolbar__btn"
+      aria-label="Upload"
       :disabled="uploadDisabled"
       title="Choose files to upload to the active folder or drop them onto a folder. Existing files are kept."
       @click="$emit('upload')"
     >
-      <Upload :size="14" aria-hidden="true" /> Upload
+      <Upload :size="14" aria-hidden="true" /><span class="file-toolbar__label">Upload</span>
     </button>
     <button
       type="button"
       class="file-toolbar__btn"
       :title="
-        layoutMode === 'commander' ? `Refresh both panels (${fileShortcut('R')})` : 'Refresh the current folder (F5)'
+        isMobileViewport
+          ? layoutMode === 'commander'
+            ? 'Refresh both panels'
+            : 'Refresh the current folder'
+          : layoutMode === 'commander'
+            ? `Refresh both panels (${fileShortcut('R')})`
+            : 'Refresh the current folder (F5)'
       "
       aria-label="Refresh"
       @click="$emit('refresh')"
@@ -52,7 +63,7 @@
       v-if="quickOpen"
       type="button"
       class="file-toolbar__btn"
-      title="Find file in project (press Ctrl twice)"
+      :title="isMobileViewport ? 'Find file in project' : 'Find file in project (press Ctrl twice)'"
       aria-label="Find file in project"
       @click="quickOpen()"
     >
@@ -66,9 +77,11 @@
         :value="filterText"
         placeholder="Filter…"
         :title="
-          layoutMode === 'commander'
-            ? `Filter the active panel by name (${fileShortcut('F')}). Escape clears the filter and returns focus to the list.`
-            : `Filter the file list and expanded folders by name (${fileShortcut('F')}). Escape clears the filter and returns focus to the list.`
+          isMobileViewport
+            ? 'Filter by name'
+            : layoutMode === 'commander'
+              ? `Filter the active panel by name (${fileShortcut('F')}). Escape clears the filter and returns focus to the list.`
+              : `Filter the file list and expanded folders by name (${fileShortcut('F')}). Escape clears the filter and returns focus to the list.`
         "
         class="file-toolbar__search-input"
         @input="$emit('filter', ($event.target as HTMLInputElement).value)"
@@ -76,6 +89,17 @@
         @keydown.escape="onFilterEscape"
       />
     </div>
+
+    <button
+      type="button"
+      class="file-toolbar__btn file-toolbar__more"
+      aria-label="More file actions"
+      :title="expanded ? 'Hide more file actions' : 'Show more file actions'"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+    >
+      <Ellipsis :size="18" aria-hidden="true" />
+    </button>
 
     <span
       v-if="gitIsRepo"
@@ -95,6 +119,7 @@
       type="button"
       class="file-toolbar__btn file-toolbar__btn--utility"
       :class="{ 'file-toolbar__btn--active': showHidden }"
+      :aria-pressed="showHidden"
       :title="
         showHidden
           ? 'Hide files and folders that start with a dot (.git, .env, …) — they will be filtered out of the listing.'
@@ -109,6 +134,7 @@
       v-if="layoutMode === 'browser'"
       type="button"
       class="file-toolbar__btn file-toolbar__btn--utility"
+      :aria-label="viewMode === 'list' ? 'Switch to grid view' : 'Switch to list view'"
       :title="
         viewMode === 'list'
           ? 'Switch the file list to grid view — large icons in a wrap layout, easier for quick visual scanning of media folders.'
@@ -125,10 +151,13 @@
         type="button"
         class="file-toolbar__btn file-toolbar__btn--utility"
         :class="{ 'file-toolbar__btn--active': layoutMode === option.mode }"
-        :title="option.title"
+        :title="isMobileViewport ? option.label : option.title"
         :aria-label="option.label"
         :aria-pressed="layoutMode === option.mode"
-        @click="$emit('set-layout', option.mode)"
+        @click="
+          expanded = false;
+          $emit('set-layout', option.mode);
+        "
       >
         <component :is="option.icon" :size="14" aria-hidden="true" /><span
           v-if="option.mode === 'commander'"
@@ -142,7 +171,11 @@
         type="button"
         class="file-toolbar__btn file-toolbar__btn--utility"
         aria-label="Open Commander in New Window"
-        :title="`Open Commander in a separate window for this workspace (${fileShortcut('Alt+J')})`"
+        :title="
+          isMobileViewport
+            ? 'Open Commander in a separate window'
+            : `Open Commander in a separate window for this workspace (${fileShortcut('Alt+J')})`
+        "
         @click="openWindow"
       >
         <ExternalLink :size="14" aria-hidden="true" />
@@ -152,10 +185,12 @@
 </template>
 
 <script setup lang="ts">
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import { fileShortcut, newFolderKeys } from "./file-shortcuts.js";
 import { inject, ref } from "vue";
 import {
   Search,
+  Ellipsis,
   ExternalLink,
   FilePlus,
   FolderPlus,
@@ -172,6 +207,7 @@ import { commanderWindowKey } from "../../../app/open-commander.js";
 import { quickOpenKey } from "../../../app/quick-open.js";
 const quickOpen = inject(quickOpenKey, null);
 const openWindow = inject(commanderWindowKey, null);
+const expanded = ref(false);
 const filterInput = ref<HTMLInputElement | null>(null);
 function focusFilter() {
   filterInput.value?.focus();
@@ -330,6 +366,10 @@ function onFilterEscape(event: KeyboardEvent) {
     display: none;
   }
 }
+.file-toolbar__more {
+  display: none;
+}
+
 @container file-toolbar (max-width: 560px) {
   .file-toolbar__btn {
     min-width: 36px;
@@ -362,6 +402,54 @@ function onFilterEscape(event: KeyboardEvent) {
   .file-toolbar__btn--utility,
   .file-toolbar__layouts {
     order: 2;
+  }
+}
+
+@media (max-width: 680px), (pointer: coarse) and (max-height: 500px) {
+  .file-toolbar__btn {
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 4px;
+  }
+
+  .file-toolbar__label,
+  .file-toolbar__legend,
+  .file-toolbar__spacer,
+  .file-toolbar:not(.file-toolbar--expanded) .file-toolbar__btn--utility,
+  .file-toolbar:not(.file-toolbar--expanded) .file-toolbar__layouts {
+    display: none;
+  }
+
+  .file-toolbar__search {
+    order: -1;
+    flex: 1 1 48px;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .file-toolbar__search-input {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+  }
+
+  .file-toolbar__more {
+    display: inline-flex;
+  }
+
+  .file-toolbar__more[aria-expanded="true"] {
+    background: var(--border);
+    color: var(--text);
+  }
+
+  .file-toolbar--expanded .file-toolbar__spacer {
+    display: block;
+    flex: 0 0 100%;
+  }
+
+  .file-toolbar__layouts {
+    margin-left: auto;
   }
 }
 </style>

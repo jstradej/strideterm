@@ -4,7 +4,14 @@
       <span class="fcie__name" :title="name">
         Annotate {{ name }}<span v-if="dirty" aria-label="Unsaved changes"> ●</span>
       </span>
-      <button type="button" aria-label="Close image editor" title="Close (F4)" @click="$emit('close')">×</button>
+      <button
+        type="button"
+        aria-label="Close image editor"
+        :title="isMobileViewport ? 'Close' : 'Close (F4)'"
+        @click="$emit('close')"
+      >
+        ×
+      </button>
     </header>
 
     <div class="fcie__tools" role="group" aria-label="Annotation tools">
@@ -128,6 +135,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import CustomSelect from "../../common/CustomSelect.vue";
 import { fileShortcut } from "./file-shortcuts.js";
 import { ArrowUpRight, Circle, ClipboardCopy, Highlighter, Minus, Pencil, Save, Square, Type } from "@lucide/vue";

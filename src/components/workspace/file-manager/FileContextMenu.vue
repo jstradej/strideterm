@@ -206,11 +206,11 @@
         v-if="!fileContextMenu.background"
         type="button"
         class="context-menu__item"
-        title="Rename this item (F2)"
+        :title="isMobileViewport ? 'Rename this item' : 'Rename this item (F2)'"
         @click="emit('rename')"
       >
         <span class="context-menu__icon" aria-hidden="true"><TextCursorInput :size="15" /></span><span>Rename</span
-        ><kbd class="fm-menu__shortcut">F2</kbd>
+        ><kbd v-if="!isMobileViewport" class="fm-menu__shortcut">F2</kbd>
       </button>
       <div
         v-if="!fileContextMenu.background || store.clipboard || commanderRef?.copied"
@@ -263,13 +263,16 @@
       >
         <span class="context-menu__icon" aria-hidden="true"><Trash2 :size="15" /></span
         ><span>Delete{{ commanderRef?.deleteTarget ? " " + commanderRef.deleteTarget.name : "" }}</span
-        ><kbd class="fm-menu__shortcut">{{ store.layoutMode === "commander" ? "F8" : "Del" }}</kbd>
+        ><kbd v-if="!isMobileViewport" class="fm-menu__shortcut">{{
+          store.layoutMode === "commander" ? "F8" : "Del"
+        }}</kbd>
       </button>
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import {
   ClipboardCopy,
   ClipboardPaste,

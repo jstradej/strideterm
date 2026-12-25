@@ -107,7 +107,9 @@
       <button
         type="button"
         class="fcp__h fcp__h--name"
-        title="Sort by name (Ctrl+F3). Click again to reverse."
+        :title="
+          isMobileViewport ? 'Sort by name. Tap again to reverse.' : 'Sort by name (Ctrl+F3). Click again to reverse.'
+        "
         @click="$emit('sort', 'name')"
       >
         Name{{ indicator("name") }}
@@ -115,7 +117,11 @@
       <button
         type="button"
         class="fcp__h fcp__h--ext"
-        title="Sort by extension (Ctrl+F4). Click again to reverse."
+        :title="
+          isMobileViewport
+            ? 'Sort by extension. Tap again to reverse.'
+            : 'Sort by extension (Ctrl+F4). Click again to reverse.'
+        "
         @click="$emit('sort', 'ext')"
       >
         Ext{{ indicator("ext") }}
@@ -123,7 +129,9 @@
       <button
         type="button"
         class="fcp__h fcp__h--size"
-        title="Sort by size (Ctrl+F6). Click again to reverse."
+        :title="
+          isMobileViewport ? 'Sort by size. Tap again to reverse.' : 'Sort by size (Ctrl+F6). Click again to reverse.'
+        "
         @click="$emit('sort', 'size')"
       >
         Size{{ indicator("size") }}
@@ -131,7 +139,9 @@
       <button
         type="button"
         class="fcp__h fcp__h--date"
-        title="Sort by date (Ctrl+F5). Click again to reverse."
+        :title="
+          isMobileViewport ? 'Sort by date. Tap again to reverse.' : 'Sort by date (Ctrl+F5). Click again to reverse.'
+        "
         @click="$emit('sort', 'modified')"
       >
         Date{{ indicator("modified") }}
@@ -206,6 +216,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import { ArrowLeftRight, ArrowUpToLine, Bot, GitFork, Terminal } from "@lucide/vue";
 import { macKeyboard, fileShortcut } from "./file-shortcuts.js";
 import CommanderSourcePicker from "./CommanderSourcePicker.vue";

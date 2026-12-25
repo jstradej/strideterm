@@ -156,10 +156,15 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       await page.getByRole("button", { name: "← Back to file" }).click();
       await expect(editor.locator(".view-lines")).toContainText("retained draft");
 
+      if (size.width < 680) {
+        await expect(page.locator(".file-toolbar")).toBeHidden();
+        await explorer.click();
+      }
       await page.getByRole("button", { name: "+ File", exact: true }).click();
       await expectContained(page.locator(".fm-dialog"));
       await page.screenshot({ path: testInfo.outputPath(size.name + "-create.png") });
       await page.locator(".fm-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+      if (size.width < 680) await page.locator(".file-manager__mobile-views").getByText("Editor").click();
       await page.getByRole("button", { name: "Close all", exact: true }).click();
       await expect(page.getByText("Close all files?", { exact: true })).toBeVisible();
       await expectContained(page.getByRole("button", { name: "Discard and close", exact: true }));
@@ -174,9 +179,22 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
       "aria-pressed",
       "true",
     );
+    await explorer.click();
+    const moreActions = page.getByRole("button", { name: "More file actions" });
+    await expect(moreActions).toHaveAttribute("title", "Show more file actions");
+    await moreActions.click();
+    await expect(moreActions).toHaveAttribute("aria-expanded", "true");
+    const hiddenToggle = page.getByRole("button", { name: "Toggle hidden files" });
+    await expect(hiddenToggle).toHaveAttribute("aria-pressed", "false");
+    await hiddenToggle.click();
+    await expect(hiddenToggle).toHaveAttribute("aria-pressed", "true");
+    await hiddenToggle.click();
+    await expect(hiddenToggle).toHaveAttribute("aria-pressed", "false");
     await page.getByRole("button", { name: "Browser layout" }).click();
     const views = page.getByRole("navigation", { name: "Files views" });
     await views.getByRole("button", { name: "Files", exact: true }).click();
+    await page.getByRole("button", { name: "More file actions" }).click();
+    await expect(page.getByRole("button", { name: /Switch to (grid|list) view/ })).toBeVisible();
     await expectContained(page.locator(".file-list"));
     await page.screenshot({ path: testInfo.outputPath("phone-browser-list.png") });
     await page.locator(".fli--list").filter({ hasText: longName }).click();
@@ -184,6 +202,7 @@ test("Files tabs, drafts, diff and dialogs survive phone and tablet rotations", 
     await views.getByRole("button", { name: "Files", exact: true }).click();
     await page.locator(".fli--list").filter({ hasText: longName }).click();
     await expect(editor).toBeVisible();
+    await expect(page.locator(".file-toolbar")).toBeHidden();
     await page.screenshot({ path: testInfo.outputPath("phone-browser-preview.png") });
     await views.getByRole("button", { name: "Folders", exact: true }).click();
     await expect(treeFile("package.json")).toHaveCount(0);
@@ -329,24 +348,56 @@ test.describe("Mobile editor keyboard", () => {
     await mock?.close();
   });
 
-  test("Commander keeps the editor visible when a mobile browser shrinks", async ({ page }) => {
+  test("Commander gives the file room before and after the mobile keyboard opens", async ({ page }) => {
     await openApp(page, mock);
     await page.locator('.tab[data-view-id="files:panel-files"]').click();
     await page.getByRole("button", { name: "Commander layout" }).click();
-    await page.setViewportSize({ width: 375, height: 738 });
-    await page.locator(".fcp__row").filter({ hasText: name }).first().click({ button: "right" });
-    await page.locator(".context-menu").getByRole("button", { name: "Edit", exact: true }).click();
+    const toolbar = page.locator(".file-toolbar");
+    const actions = page.locator(".fc__fkeys");
+    await expect(actions.locator(".fc__fkey-num").first()).toBeVisible();
+    await expect(actions.getByTitle(/Quick View .*F3/)).toBeVisible();
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 738 });
+      await expect(actions.locator(".fc__fkey-num:visible")).toHaveCount(0);
+      await expect(actions.getByTitle("Preview file")).toBeVisible();
+      const titles = await page
+        .locator(".file-toolbar [title], .fc__fkeys [title], .fcp [title]")
+        .evaluateAll((elements) => elements.map((element) => element.getAttribute("title")).join(" "));
+      expect(titles).not.toMatch(/\bF[1-9]\b/);
+      await expectContained(toolbar);
+      await expect.poll(async () => (await toolbar.boundingBox())!.height).toBeLessThan(60);
+    }
+    await page.locator(".fcp__row").filter({ hasText: name }).first().tap();
+    await actions.getByRole("button", { name: "View", exact: true }).tap();
+    await expect(page.locator(".fcq__markdown")).toBeVisible();
+    await expect(toolbar).toBeHidden();
+    await expect(actions).toBeHidden();
+    await page.getByRole("button", { name: "Close Quick View" }).tap();
+    await actions.getByRole("button", { name: "Edit", exact: true }).tap();
     const editor = page.locator(".fce .monaco-editor");
     await expect(editor).toBeVisible();
+    await expect(toolbar).toBeHidden();
+    await expect(actions).toBeHidden();
+    await expect(page.locator(".fce").getByText(name).filter({ visible: true })).toHaveCount(1);
+    await expect.poll(async () => (await editor.boundingBox())!.height).toBeGreaterThan(500);
     await page.getByRole("button", { name: "Show keyboard" }).tap();
     await expect.poll(() => editor.evaluate((el) => el.contains(document.activeElement))).toBe(true);
     await page.setViewportSize({ width: 375, height: 344 });
-    await expect(page.locator(".fc__fkeys")).toBeHidden();
+    await expect(actions).toBeHidden();
+    await expect(() => expectContained(editor)).toPass({ timeout: 5000 });
     await expect.poll(async () => (await editor.boundingBox())!.height).toBeGreaterThan(200);
-    await expectContained(editor);
     await page.locator(".mobile-keyboard-btn").tap();
     await page.setViewportSize({ width: 375, height: 738 });
-    await expect(page.locator(".fc__fkeys")).toBeVisible();
+    await expect(actions).toBeHidden();
+    const panels = page.getByRole("navigation", { name: "Commander panels" });
+    await panels.getByRole("button", { name: "Left" }).tap();
+    await expect(toolbar).toBeVisible();
+    await panels.getByRole("button", { name: "Edit" }).tap();
+    await expect(toolbar).toBeHidden();
+    await expect(editor).toBeVisible();
+    await page.getByRole("button", { name: "Close editor" }).tap();
+    await expect(actions).toBeVisible();
+    await expect(toolbar).toBeVisible();
     assertNoErrors(page);
   });
 
@@ -389,7 +440,7 @@ test.describe("Mobile editor keyboard", () => {
     await expect.poll(() => editor.evaluate((el) => el.contains(document.activeElement))).toBe(false);
     await page.evaluate(() => window.__stridetermViewport!.update({ width: 375, height: 738, bottom: 0 }));
     await expect(toggle).toHaveAccessibleName("Show keyboard");
-    await expect(page.locator(".file-toolbar")).toBeVisible();
+    await expect(page.locator(".file-toolbar")).toBeHidden();
     await toggle.tap();
     await page.keyboard.type(" again");
     await expect(editor.locator(".view-lines")).toContainText("typed again");

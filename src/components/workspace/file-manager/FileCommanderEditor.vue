@@ -23,7 +23,7 @@
         type="button"
         class="fce__btn fce__btn--close"
         aria-label="Close editor"
-        title="Close (F4)"
+        :title="isMobileViewport ? 'Close' : 'Close (F4)'"
         @click="$emit('close')"
       >
         ×
@@ -37,6 +37,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import { computed } from "vue";
 import { useFileManagerStore } from "../../../stores/file-manager.js";
 import FilePreview from "./FilePreview.vue";
@@ -134,6 +135,13 @@ const entry = computed(() => (store.selectedEntry?.kind === "file" ? store.selec
   .fce__btn {
     min-width: 36px;
     min-height: 32px;
+  }
+}
+
+@media (max-width: 680px), (pointer: coarse) and (max-height: 500px) {
+  .fce__btn--close {
+    min-width: 40px;
+    min-height: 36px;
   }
 }
 </style>

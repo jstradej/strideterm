@@ -5,7 +5,7 @@
         type="button"
         :aria-pressed="!narrowShowsView && activeIndex === 0"
         :class="{ 'fc__switch--active': !narrowShowsView && activeIndex === 0 }"
-        title="Activate the left panel. Tab switches sides."
+        :title="isMobileViewport ? 'Show the left panel' : 'Activate the left panel. Tab switches sides.'"
         @click="showPanel(0)"
       >
         Left
@@ -14,7 +14,7 @@
         type="button"
         :aria-pressed="!narrowShowsView && activeIndex === 1"
         :class="{ 'fc__switch--active': !narrowShowsView && activeIndex === 1 }"
-        title="Activate the right panel. Tab switches sides."
+        :title="isMobileViewport ? 'Show the right panel' : 'Activate the right panel. Tab switches sides.'"
         @click="showPanel(1)"
       >
         Right
@@ -115,13 +115,17 @@
     />
     <FileCommanderConflicts ref="conflicts" />
     <FileCommanderProgress v-if="!narrowTerminalOnly && store.transfer?.scope === scope" />
-    <div v-if="!narrowTerminalOnly" class="fc__selection">
+    <div v-if="!narrowTerminalOnly && !mobileFileOpen" class="fc__selection">
       <button
         type="button"
         :aria-pressed="selecting"
         :title="
-          'Space or Insert marks one item, Shift+arrows extends the selection, + and - match names, and * inverts marks.' +
-          (macKeyboard ? ' Cmd+C copies the selection. Cmd+V pastes, Cmd+Option+V moves.' : '')
+          isMobileViewport
+            ? selecting
+              ? 'Finish selecting items'
+              : 'Select multiple items'
+            : 'Space or Insert marks one item, Shift+arrows extends the selection, + and - match names, and * inverts marks.' +
+              (macKeyboard ? ' Cmd+C copies the selection. Cmd+V pastes, Cmd+Option+V moves.' : '')
         "
         @click="selecting = !selecting"
       >
@@ -134,7 +138,11 @@
         <button
           type="button"
           aria-label="Clear selection"
-          :title="`Clear all marks in this panel, including hidden items (${fileShortcut('Shift+A')})`"
+          :title="
+            isMobileViewport
+              ? 'Clear all marks, including hidden items'
+              : `Clear all marks in this panel, including hidden items (${fileShortcut('Shift+A')})`
+          "
           @click="source.marked.clear()"
         >
           Clear
@@ -145,13 +153,20 @@
         v-if="copied"
         role="status"
         class="fc__current"
-        title="Cmd+V copies here. Cmd+Option+V moves here. Escape clears this selection."
-        >{{ copied.entries.length }} copied · Cmd+V / ⌥⌘V</span
+        :title="
+          isMobileViewport
+            ? 'Copied items'
+            : 'Cmd+V copies here. Cmd+Option+V moves here. Escape clears this selection.'
+        "
+        >{{ copied.entries.length }} copied<span v-if="!isMobileViewport"> · Cmd+V / ⌥⌘V</span></span
       >
       <button
         type="button"
         class="fc__destination"
-        :title="'Switch to the other panel (Tab) · ' + locationLabel(other.path, other.remote)"
+        :title="
+          (isMobileViewport ? 'Switch to the other panel · ' : 'Switch to the other panel (Tab) · ') +
+          locationLabel(other.path, other.remote)
+        "
         @click="showPanel(activeIndex === 0 ? 1 : 0)"
       >
         →
@@ -162,11 +177,11 @@
         }}
       </button>
     </div>
-    <div v-if="!narrowTerminalOnly" class="fc__fkeys">
+    <div v-if="!narrowTerminalOnly && !mobileFileOpen" class="fc__fkeys">
       <button
         type="button"
         class="fc__fkey"
-        title="Rename (F2 or Shift+F6)"
+        :title="isMobileViewport ? 'Rename' : 'Rename (F2 or Shift+F6)'"
         :disabled="!cursorEntry"
         @click="renameCursor"
       >
@@ -176,7 +191,11 @@
         type="button"
         class="fc__fkey"
         :aria-pressed="quickViewOpen"
-        :title="`Quick View (${quickViewKeys}). Use ↑ and ↓ to browse, then Escape to close.`"
+        :title="
+          isMobileViewport
+            ? 'Preview file'
+            : `Quick View (${quickViewKeys}). Use ↑ and ↓ to browse, then Escape to close.`
+        "
         @click="toggleQuickView"
       >
         <span class="fc__fkey-num">F3</span><span class="fc__fkey-label">View</span>
@@ -186,9 +205,13 @@
         type="button"
         class="fc__fkey"
         :title="
-          remoteActive
-            ? `Edit a remote UTF-8 text file up to 1 MiB (${editKeys}). Shift+F4 creates a new file.`
-            : `Edit text or annotate an image (${editKeys}). Shift+F4 creates a new file.`
+          isMobileViewport
+            ? remoteActive
+              ? 'Edit a remote UTF-8 text file up to 1 MiB'
+              : 'Edit text or annotate an image'
+            : remoteActive
+              ? `Edit a remote UTF-8 text file up to 1 MiB (${editKeys}). Shift+F4 creates a new file.`
+              : `Edit text or annotate an image (${editKeys}). Shift+F4 creates a new file.`
         "
         :aria-pressed="editorOpen"
         :disabled="!editorOpen && cursorEntry?.kind !== 'file'"
@@ -202,7 +225,7 @@
         class="fc__fkey"
         :title="
           transferProblem ||
-          `Copy ${selectionLabel} to ${locationLabel(other.path, other.remote)} (F5). Review the destination before copying.`
+          `Copy ${selectionLabel} to ${locationLabel(other.path, other.remote)}${isMobileViewport ? '' : ` (F5)`}. Review the destination before copying.`
         "
         :disabled="!transferable"
         @click="transferSelected('copy')"
@@ -214,7 +237,7 @@
         class="fc__fkey"
         :title="
           moveProblem ||
-          `Move ${selectionLabel} to ${locationLabel(other.path, other.remote)} (F6). Matching names are skipped.`
+          `Move ${selectionLabel} to ${locationLabel(other.path, other.remote)}${isMobileViewport ? '' : ` (F6)`}. Matching names are skipped.`
         "
         :disabled="!transferable || !!moveProblem"
         @click="transferSelected('move')"
@@ -224,7 +247,7 @@
       <button
         type="button"
         class="fc__fkey"
-        :title="`Create a folder in ${locationLabel(source.path, source.remote)} (${newFolderKeys})`"
+        :title="`Create a folder in ${locationLabel(source.path, source.remote)}${isMobileViewport ? '' : ` (${newFolderKeys})`}`"
         :disabled="!store.rootPath || !!source.error"
         @click="createFolder"
       >
@@ -240,8 +263,10 @@
         :title="
           deleteProblem ||
           (deleteTarget
-            ? `Permanently delete ${deleteTarget.relativePath} after confirmation (F8 or Delete)`
-            : 'Choose one item to delete (F8)')
+            ? `Permanently delete ${deleteTarget.relativePath} after confirmation${isMobileViewport ? '' : ` (F8 or Delete)`}`
+            : isMobileViewport
+              ? 'Choose one item to delete'
+              : 'Choose one item to delete (F8)')
         "
         @click="deleteCursor"
       >
@@ -332,6 +357,7 @@ import { useAppStore } from "../../../stores/app.js";
 import { useTerminalStore } from "../../../stores/terminal.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
 import { findHostedPanels } from "../../../app/selectors.js";
+import { isMobileViewport } from "../../../composables/useIsNarrow.js";
 import { filesOwnerWorkspaceIdKey } from "../../../types/keys.js";
 import { agentTemplatesForPlatform, shellTemplatesForPlatform, type TabTemplate } from "../../../app/tab-templates.js";
 import type { GitSnapshot, WorkspaceState } from "../../../../electron/shared/types/state.js";
@@ -581,6 +607,9 @@ watch(hostedPanels, (list, previous) => {
   selectHostedPanel(list[Math.min(Math.max(index, 0), list.length - 1)].id);
 });
 const terminalShown = computed(() => !!hostedPanel.value && terminalOpen.value);
+const mobileFileOpen = computed(
+  () => isMobileViewport.value && props.narrow && narrowShowsView.value && (editorOpen.value || quickViewOpen.value),
+);
 const narrowTerminalOnly = computed(
   () =>
     props.narrow &&
@@ -1497,6 +1526,7 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+  mobileFileOpen,
   allowParent,
   forgetFolderAccess,
   toggleQuickView,
@@ -1705,6 +1735,12 @@ defineExpose({
   color: var(--muted);
   font-size: 10px;
   line-height: 14px;
+}
+
+@media (max-width: 680px), (pointer: coarse) and (max-height: 500px) {
+  .fc__fkey-num {
+    display: none;
+  }
 }
 
 .fc__fkey-label {
