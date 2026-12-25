@@ -97,6 +97,7 @@ import { createRuntimeAgentHandoff } from "./runtime-agent-handoff.js";
 import { createRuntimeOperations } from "./runtime-operations.js";
 import { createTaskRunnerInit } from "./runtime-task-agents.js";
 import { createRuntimeHandlers } from "./runtime-handlers.js";
+import { createRuntimeStartup } from "./runtime-startup.js";
 
 const log = getLogger("runtime");
 const jiraLog = getLogger("jira");
@@ -1523,41 +1524,28 @@ export async function createRuntime({
     runtime: null, // Will be set after construction
   });
 
-  async function runInitialRefresh() {
-    // Same demand predicate as the poll: probing docker on a launch that never
-    // opens a docker workspace costs a cold `wsl.exe` spawn (seconds of blocked
-    // main thread) for a snapshot nothing reads. activateWorkspace refreshes on
-    // its own when the user does open one.
-    if (hasActiveDockerConsumer(getState())) {
-      await refreshDocker();
-    }
-    // perf-1: eager refresh only the active workspace; background-refresh the rest
-    const activeId = getState().activeWorkspaceId;
-    if (activeId) {
-      await refreshGit(activeId);
-    }
-    syncInterestedGitWorkspaces();
-    await refreshAzure();
-    scheduleAzurePolling();
-    await refreshGitHub();
-    scheduleGitHubPolling();
-    await refreshGitLab();
-    scheduleGitLabPolling();
-    await refreshGitea();
-    scheduleGiteaPolling();
-    await syncWorktrees();
-    await tunnel.refreshAvailability();
-
-    // Auto-tunnel restoration was here previously, but it ran BEFORE the
-    // remote-access server had reported back via setRemoteInfo whether it
-    // actually bound its port. When another strideterm instance (commonly
-    // dev running alongside prod) was already holding port 43123, the
-    // probe would silently succeed against THAT process, cloudflared
-    // would tunnel into the wrong instance, and the user would only
-    // notice once the other instance shut down. Auto-tunnel now fires
-    // from setRemoteInfo on the first reported state — see the one-shot
-    // guard `autoTunnelBootstrapped` below.
-  }
+  const startup = createRuntimeStartup({
+    deferInitialRefresh,
+    getState,
+    hasActiveDockerConsumer,
+    refreshDocker,
+    refreshGit,
+    syncInterestedGitWorkspaces,
+    refreshAzure,
+    scheduleAzurePolling,
+    refreshGitHub,
+    scheduleGitHubPolling,
+    refreshGitLab,
+    scheduleGitLabPolling,
+    refreshGitea,
+    scheduleGiteaPolling,
+    syncWorktrees,
+    tunnel,
+    ensureVisibleSession,
+    broadcastState,
+    versionChecker,
+    pruneOrphanedWorkspaces,
+  });
 
   // ensureNotifyScript never rejects — it swallows its own fs errors and
   // resolves { ok: false, error }. High blast radius: if writing notify.mjs
@@ -1593,57 +1581,15 @@ export async function createRuntime({
   }
   void reconfigureMobile();
   if (deferInitialRefresh) {
-    scheduleAzurePolling();
-    scheduleGitHubPolling();
-    scheduleGitLabPolling();
-    // Spawn PTYs for the active workspace BEFORE the slow refreshes so the
-    // first paint doesn't sit at "0 running" while Docker/Git/Azure/GitHub
-    // refresh — and so a hang in one of those refreshes doesn't strand
-    // the user with empty panes for the whole session.
-    ensureVisibleSession();
-    broadcastState();
-    runInitialRefresh()
-      .then(() => broadcastState())
-      .catch((error) => {
-        log.warn("initial refresh error", { err: error.message });
-        broadcastState();
-      });
+    startup.startDeferredRefresh();
   } else {
     ensureVisibleSession();
-    await runInitialRefresh();
+    await startup.runInitialRefresh();
   }
 
-  // Deferred version check — runs 10s after startup, non-blocking.
-  setTimeout(() => {
-    versionChecker
-      .checkForUpdates()
-      .then(() => broadcastState())
-      .catch((err: unknown) => {
-        // A permanently-failing check would otherwise be invisible forever —
-        // it silently retries in the background with no diagnostic trail.
-        log.debug("startup version check failed", { err: (err as Error)?.message || String(err) });
-      });
-  }, 10_000);
+  startup.scheduleVersionCheck();
 
-  // Deferred orphan prune — runs ~5s after startup, non-blocking. Removes
-  // workspaces whose cwd is gone (e.g. worktree dirs the user nuked
-  // externally, or a previous deleteFromDisk that bailed mid-way and left
-  // a state entry pointing at nothing). Delayed so external drives /
-  // network mounts have a chance to come up first; skipped while a task
-  // recovery dialog is still pending.
-  //
-  // Gated behind deferInitialRefresh so it only fires in production (Electron
-  // main passes deferInitialRefresh: true). Tests run with fake timers and
-  // would otherwise advance past the 5s deadline mid-test, prune workspaces
-  // whose fixture cwd doesn't exist on disk (e.g. `/tmp/idletask`), and
-  // throw off attention/runtime assertions.
-  if (deferInitialRefresh) {
-    setTimeout(() => {
-      pruneOrphanedWorkspaces().catch((err) => {
-        log.warn("pruneOrphanedWorkspaces failed", { err: (err as Error)?.message });
-      });
-    }, 5_000);
-  }
+  startup.scheduleOrphanPrune();
 
   const handlers = createRuntimeHandlers({
     git,
