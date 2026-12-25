@@ -95,7 +95,7 @@ interface RuntimeTaskState extends TaskState {
    * incomplete idle pauses instead of nudging forever. */
   captureNudged?: boolean;
   /** Which evaluation phase the last companion request was for — read back
-   * by #handleCompanionVerdict / recovery to validate the verdict on disk. */
+   * by _handleCompanionVerdict / recovery to validate the verdict on disk. */
   companionPhase?: "baseline" | "round-review" | "recovery";
   /** How many times the runner has asked the Companion to rewrite a malformed
    * or stale verdict for the CURRENT evaluation. Deliberately not `judgeNudged`:
@@ -181,7 +181,7 @@ interface ExpectedTaskOperationRefusal {
  * a session incarnation (user input into an agent panel, a respawn, a panel
  * closed), a moved panel / cwd / mode, or a state or round the task reached
  * without a lifecycle change — stops the step with nothing else to drive the
- * task, so it logs at warn. See #reportStaleTaskOperation.
+ * task, so it logs at warn. See _reportStaleTaskOperation.
  */
 const LIFECYCLE_EXPLAINED_CHECKS: ReadonlySet<string> = new Set([
   "disposed",
@@ -224,10 +224,10 @@ const EXPLAINED_INJECTION_CANCELS: ReadonlySet<InjectionCancelReason> = new Set(
   "quota-auto-resume",
 ]);
 
-/** How one runner write (text + Enter) ended — see #deliverRunnerText. */
+/** How one runner write (text + Enter) ended — see _deliverRunnerText. */
 type RunnerWriteOutcome = "submitted" | "interrupted" | "stopped";
 
-/** What a polite runner write is waiting for — see #politeWaitReason. */
+/** What a polite runner write is waiting for — see _politeWaitReason. */
 type PoliteWaitReason =
   "dialog-open" | "ui-uncertain" | "user-typing" | "agent-turn" | "agent-answer" | "submit-pending";
 
@@ -244,7 +244,7 @@ type PoliteWaitReason =
  *    — never a turn-end signal, which might arrive with the selector open.
  * A single Esc only closes a menu, rejects a dialog or interrupts the turn —
  * the agent is back at its prompt after it. Anything but "prompt" blocks
- * every runner write — see #politeWaitReason.
+ * every runner write — see _politeWaitReason.
  */
 type SessionUiState = "prompt" | "dialog" | "uncertain";
 
@@ -563,114 +563,114 @@ export function sessionIdFor(workspace: TaskWorkspaceState, role: TaskBindingRol
  */
 export class AgentTaskRunner {
   /** workspaceIds currently being evaluated (re-entrance guard) */
-  #evaluating = new Set<string>();
+  _evaluating = new Set<string>();
   /** Standard evaluation ownership remains distinct from lifecycle epochs. */
-  #standardTaskRunGeneration = new Map<string, number>();
-  #evaluationOwners = new Map<string, number>();
+  _standardTaskRunGeneration = new Map<string, number>();
+  _evaluationOwners = new Map<string, number>();
   /** Lifecycle identity is independent from nested evaluation operation ownership. */
-  #taskLifecycleEpoch = new Map<string, number>();
-  #sessionIncarnations = new Map<string, number>();
-  #managedSessionRestarts = new Map<string, number>();
-  #operationSequence = 0;
+  _taskLifecycleEpoch = new Map<string, number>();
+  _sessionIncarnations = new Map<string, number>();
+  _managedSessionRestarts = new Map<string, number>();
+  _operationSequence = 0;
   /** workspaceIds whose companion verdict is being handled right now — the
-   *  attached-mode counterpart of #evaluating. #handleCompanionVerdict awaits
+   *  attached-mode counterpart of _evaluating. _handleCompanionVerdict awaits
    *  a disk read and (on "continue") a work-lock recreate and a template write
    *  before it moves the task out of judge-evaluating, so two idle signals
    *  arriving back to back would otherwise both pass the state check and each
    *  inject a round into the Primary. */
-  #handlingCompanionVerdict = new Map<string, boolean>();
-  #companionVerdictOwners = new Map<string, number>();
+  _handlingCompanionVerdict = new Map<string, boolean>();
+  _companionVerdictOwners = new Map<string, number>();
   /** Turn-boundary idle signals (hook:stop and friends) that arrived while a
    *  NON-boundary pass — idle_prompt / notification, which return without
    *  nudging — held the guard above. Keyed by workspaceId, replayed once that
    *  pass finishes: dropping them leaves the task in judge-evaluating with no
    *  event left to come. Only such upgrades are queued; see the guard. */
-  #pendingCompanionVerdict = new Map<string, string>();
+  _pendingCompanionVerdict = new Map<string, string>();
   /** workspaceIds with a Send back in flight. rejectTaskVerdict's own state
    *  check can't serialize it: `state` only flips to "running" after the
    *  work-lock recreate awaits, so two fast clicks both pass it, both start a
    *  round, and one's rollback can undo the other's completed send. */
-  #rejectingVerdict = new Set<string>();
-  #rejectOwners = new Map<string, number>();
+  _rejectingVerdict = new Set<string>();
+  _rejectOwners = new Map<string, number>();
   /** per-cwd git init locks to prevent concurrent init */
-  #gitInitLocks = new Map<string, Promise<boolean>>();
+  _gitInitLocks = new Map<string, Promise<boolean>>();
   /** workspaceIds with a headless programmatic judge in flight */
-  #programmaticJudges = new Set<string>();
-  #handlingStandardVerdict = new Map<string, { owner: number; idleOnly: boolean }>();
-  #pendingStandardVerdict = new Map<string, string>();
+  _programmaticJudges = new Set<string>();
+  _handlingStandardVerdict = new Map<string, { owner: number; idleOnly: boolean }>();
+  _pendingStandardVerdict = new Map<string, string>();
   /** scheduled wakeup timers for workspaces in rate-limit hold. Keyed via
-   *  #rlKey(workspaceId, role) so the worker and judge schedule/cancel their
+   *  _rlKey(workspaceId, role) so the worker and judge schedule/cancel their
    *  resume independently (unifies the former separate worker/judge maps). */
-  #rateLimitTimers = new Map<string, NodeJS.Timeout>();
+  _rateLimitTimers = new Map<string, NodeJS.Timeout>();
   /** per-(role, workspace) runtime context for the active rate-limit cycle.
-   *  Keyed via #rlKey so the worker and judge each get their own retry counter,
+   *  Keyed via _rlKey so the worker and judge each get their own retry counter,
    *  sharing the same cap (MAX_RATE_LIMIT_RETRIES) and >12h hard-stop. */
-  #rateLimitCtx = new Map<string, { needsRestart: boolean; retries: number }>();
+  _rateLimitCtx = new Map<string, { needsRestart: boolean; retries: number }>();
   /** deferred WORK_LOCK-absence checks that override a possibly-false rate-limit hold */
-  #workLockOverrideTimers = new Map<string, NodeJS.Timeout>();
+  _workLockOverrideTimers = new Map<string, NodeJS.Timeout>();
   /** recurring WORK_LOCK probes — fire every 30 s while a hold is in effect so a
    * worker that finished after a false-positive detection gets unblocked even if
    * no idle hook ever lands (some Claude versions are unreliable about emitting
    * Stop after the last action). */
-  #periodicWorkLockProbeTimers = new Map<string, NodeJS.Timeout>();
+  _periodicWorkLockProbeTimers = new Map<string, NodeJS.Timeout>();
   /** Tasks that were in an active state when reconcileOnStartup ran — offered to user for recovery. */
-  #startupRecoveryCandidates: RecoveryCandidate[] = [];
+  _startupRecoveryCandidates: RecoveryCandidate[] = [];
 
   // Injected dependencies (set via init())
-  #writeToSession: RuntimeDeps["writeToSession"] | null = null;
-  #getState: RuntimeDeps["getState"] | null = null;
-  #broadcastState: RuntimeDeps["broadcastState"] | null = null;
-  #raiseAlert: RuntimeDeps["raiseAlert"] | null = null;
-  #restartSession: RuntimeDeps["restartSession"] | null = null;
-  #saveState: RuntimeDeps["saveState"] | null = null;
-  #isSessionBusy: RuntimeDeps["isSessionBusy"] | null = null;
-  #isSessionHookCapable: RuntimeDeps["isSessionHookCapable"] | null = null;
-  #isAgentDroppedToShell: RuntimeDeps["isAgentDroppedToShell"] | null = null;
-  #onTaskStateChanged: RuntimeDeps["onTaskStateChanged"] | null = null;
-  #onTaskWaitResolved?: RuntimeDeps["onTaskWaitResolved"];
+  _writeToSession: RuntimeDeps["writeToSession"] | null = null;
+  _getState: RuntimeDeps["getState"] | null = null;
+  _broadcastState: RuntimeDeps["broadcastState"] | null = null;
+  _raiseAlert: RuntimeDeps["raiseAlert"] | null = null;
+  _restartSession: RuntimeDeps["restartSession"] | null = null;
+  _saveState: RuntimeDeps["saveState"] | null = null;
+  _isSessionBusy: RuntimeDeps["isSessionBusy"] | null = null;
+  _isSessionHookCapable: RuntimeDeps["isSessionHookCapable"] | null = null;
+  _isAgentDroppedToShell: RuntimeDeps["isAgentDroppedToShell"] | null = null;
+  _onTaskStateChanged: RuntimeDeps["onTaskStateChanged"] | null = null;
+  _onTaskWaitResolved?: RuntimeDeps["onTaskWaitResolved"];
 
   /** Last prompt text injected into each session (keyed by sessionId), captured
-   * by #injectPrompt. Powers the manual "Resend" buttons and the auto-restart
+   * by _injectPrompt. Powers the manual "Resend" buttons and the auto-restart
    * re-injection after a dropout. Holds the ORIGINAL full text (not the
    * file-pointer rewrite), so re-injecting reconstructs PROMPT.md as needed. */
-  #lastInjected = new Map<string, string>();
+  _lastInjected = new Map<string, string>();
   /** Consecutive auto-restart attempts after a detected agent dropout, keyed by
    * sessionId. Reset to 0 once the agent accepts a prompt again
    * (onUserPromptSubmit). Over MAX_DROPOUT_RESTARTS the task is paused. */
-  #dropoutCtx = new Map<string, number>();
+  _dropoutCtx = new Map<string, number>();
   /** Restart-then-re-inject cap for an agent that keeps dropping out of agent
    * mode (e.g. a CLI stuck in a forced-update loop). */
   static MAX_DROPOUT_RESTARTS = 3;
 
   /** Krok 1 — sessions awaiting a UserPromptSubmit confirmation after an inject.
    * onUserPromptSubmit resolves the waiters for the session. */
-  #submitWaiters = new Map<string, Array<() => void>>();
-  #injectionAbortControllers = new Map<string, AbortController>();
-  #injectionOperations = new Map<
+  _submitWaiters = new Map<string, Array<() => void>>();
+  _injectionAbortControllers = new Map<string, AbortController>();
+  _injectionOperations = new Map<
     string,
     { operation: TaskOperationContext; expectedState: string; quota: boolean } | null
   >();
-  /** Why each cancelled injection was cancelled — see #reportCancelledInjection. */
-  #cancelledInjections = new WeakMap<
+  /** Why each cancelled injection was cancelled — see _reportCancelledInjection. */
+  _cancelledInjections = new WeakMap<
     AbortController,
     {
       reason: InjectionCancelReason;
       injection: { operation: TaskOperationContext; expectedState: string } | null;
     }
   >();
-  #disposed = false;
+  _disposed = false;
   /** Krok 8 — fs.watch fallback watchers on task dirs, keyed by workspaceId. */
-  #taskDirWatchers = new Map<string, { close: () => void }>();
+  _taskDirWatchers = new Map<string, { close: () => void }>();
   /** Krok 9 — per-role rate-limit hold expiry for the judge (worker hold is
    * task.rateLimitedUntil). Keyed by workspaceId. */
-  #judgeRateLimitedUntil = new Map<string, number>();
-  #judgeRateLimitResumeOwners = new Map<string, number>();
+  _judgeRateLimitedUntil = new Map<string, number>();
+  _judgeRateLimitResumeOwners = new Map<string, number>();
   /** Krok 9c — detection-independent backstop: timestamp of the last prompt
    * injected into the worker session, and the count of consecutive turns that
    * ended almost instantly after it. A run of these is the "Cogitated/Worked
    * for 0s" signature of a rate-limited account that detection missed. */
-  #workerInjectAt = new Map<string, number>();
-  #shortWorkerTurns = new Map<string, number>();
+  _workerInjectAt = new Map<string, number>();
+  _shortWorkerTurns = new Map<string, number>();
   static SHORT_WORKER_TURN_MS = 2000;
   static SHORT_WORKER_TURN_THRESHOLD = 3;
 
@@ -691,24 +691,24 @@ export class AgentTaskRunner {
     onTaskStateChanged,
     onTaskWaitResolved,
   }: RuntimeDeps): void {
-    this.#writeToSession = writeToSession;
-    this.#getState = getState;
-    this.#broadcastState = broadcastState;
-    this.#raiseAlert = raiseAlert;
-    this.#restartSession = restartSession;
-    this.#saveState = saveState ?? null;
-    this.#isSessionBusy = isSessionBusy ?? null;
-    this.#isSessionHookCapable = isSessionHookCapable ?? null;
-    this.#isAgentDroppedToShell = isAgentDroppedToShell ?? null;
-    this.#onTaskStateChanged = onTaskStateChanged ?? null;
-    this.#onTaskWaitResolved = onTaskWaitResolved;
+    this._writeToSession = writeToSession;
+    this._getState = getState;
+    this._broadcastState = broadcastState;
+    this._raiseAlert = raiseAlert;
+    this._restartSession = restartSession;
+    this._saveState = saveState ?? null;
+    this._isSessionBusy = isSessionBusy ?? null;
+    this._isSessionHookCapable = isSessionHookCapable ?? null;
+    this._isAgentDroppedToShell = isAgentDroppedToShell ?? null;
+    this._onTaskStateChanged = onTaskStateChanged ?? null;
+    this._onTaskWaitResolved = onTaskWaitResolved;
 
-    // Crash-recovery sweep on startup. See #reconcileOnStartup for the full
+    // Crash-recovery sweep on startup. See _reconcileOnStartup for the full
     // story; the short version is: tasks whose state on disk says they were
     // running when the app last closed get paused and added to a candidate
     // list, which the UI surfaces (or the runtime auto-resolves) so the user
     // can choose whether to re-spawn the agent.
-    this.#reconcileOnStartup();
+    this._reconcileOnStartup();
   }
 
   // ---------------------------------------------------------------------------
@@ -728,7 +728,7 @@ export class AgentTaskRunner {
   //     1. The task never makes progress — there is no agent to do work.
   //     2. UI shows a misleading "running" badge that never resolves.
   //
-  //   #reconcileOnStartup flips every such task to "paused" (recording where
+  //   _reconcileOnStartup flips every such task to "paused" (recording where
   //   it was) and surfaces the list to the user so they can decide whether
   //   to resume. Resume means: re-spawn the PTY and inject a pure-text
   //   recovery prompt. We do NOT use --continue / --resume / any provider
@@ -738,8 +738,8 @@ export class AgentTaskRunner {
   //   text for the full protocol.
   // ---------------------------------------------------------------------------
 
-  #reconcileOnStartup(): void {
-    const state = this.#getState?.();
+  _reconcileOnStartup(): void {
+    const state = this._getState?.();
     if (!state?.workspaces) return;
 
     // Which task states qualify as "was running when the app closed"?
@@ -768,10 +768,10 @@ export class AgentTaskRunner {
         previousState,
       });
       workspace.task.pausedFromState = previousState;
-      this.#setTaskState(workspace.task, "paused");
-      void this.#logTaskEvent(workspace, "task-paused", `Paused on startup (was ${previousState})`);
+      this._setTaskState(workspace.task, "paused");
+      void this._logTaskEvent(workspace, "task-paused", `Paused on startup (was ${previousState})`);
 
-      this.#startupRecoveryCandidates.push({
+      this._startupRecoveryCandidates.push({
         taskId: workspace.task.taskId,
         workspaceId: workspace.id,
         workspaceName: workspace.name ?? "",
@@ -789,7 +789,7 @@ export class AgentTaskRunner {
 
   /** Returns tasks that were active when the app was last closed, collected at startup. */
   getStartupRecoveryCandidates(): RecoveryCandidate[] {
-    return [...this.#startupRecoveryCandidates];
+    return [...this._startupRecoveryCandidates];
   }
 
   // ---------------------------------------------------------------------------
@@ -1071,19 +1071,19 @@ export class AgentTaskRunner {
    * Start (or resume) the task — inject initial prompt into worker.
    */
   async startTask(workspaceId: string): Promise<boolean> {
-    const workspace = this.#findTaskWorkspace(workspaceId);
-    if (workspace) this.#takeUserWordForScreens(workspace, ["worker", "judge"], "start");
-    return this.#runUserAction(
+    const workspace = this._findTaskWorkspace(workspaceId);
+    if (workspace) this._takeUserWordForScreens(workspace, ["worker", "judge"], "start");
+    return this._runUserAction(
       workspaceId,
       "startTask",
-      this.#startTask(workspaceId),
+      this._startTask(workspaceId),
       (state) =>
         `The task prompt did not reach the agent (the task is now ${state}). Continue sends it on the agent's next idle, or use Resend.`,
     );
   }
 
-  async #startTask(workspaceId: string): Promise<boolean> {
-    const state = this.#getState?.();
+  async _startTask(workspaceId: string): Promise<boolean> {
+    const state = this._getState?.();
     const candidate = state?.workspaces.find((w) => w.id === workspaceId);
     if (!candidate || !isTaskWorkspace(candidate)) {
       log.warn("startTask: workspace not found or not a task workspace", { workspaceId });
@@ -1092,7 +1092,7 @@ export class AgentTaskRunner {
     let workspace: TaskWorkspaceState = candidate;
 
     if (workspace.task.mode === "attached") {
-      return this.#startAttachedTask(workspace);
+      return this._startAttachedTask(workspace);
     }
 
     let task = workspace.task;
@@ -1101,15 +1101,15 @@ export class AgentTaskRunner {
       return false;
     }
 
-    this.#advanceTaskLifecycle(workspaceId, "start");
-    const initialWorkspace = this.#findTaskWorkspace(workspaceId);
+    this._advanceTaskLifecycle(workspaceId, "start");
+    const initialWorkspace = this._findTaskWorkspace(workspaceId);
     if (!initialWorkspace || initialWorkspace.task.taskId !== task.taskId) return false;
     workspace = initialWorkspace;
     task = workspace.task;
-    const operation = this.#captureTaskOperation(workspace, "start-task");
+    const operation = this._captureTaskOperation(workspace, "start-task");
     let expectedStates: ReadonlySet<string> = new Set([task.state]);
     const refresh = (): boolean => {
-      const fresh = this.#currentTaskOperation(operation, expectedStates);
+      const fresh = this._currentTaskOperation(operation, expectedStates);
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -1119,7 +1119,7 @@ export class AgentTaskRunner {
     // Ensure a git repo exists so the judge can see diffs/status.
     // If the directory has no .git, we run `git init` + initial commit.
     // This is read-only from the perspective of the user's work — we never push.
-    await ensureGitRepo(workspace.cwd, { execCommand, gitInitLocks: this.#gitInitLocks, log });
+    await ensureGitRepo(workspace.cwd, { execCommand, gitInitLocks: this._gitInitLocks, log });
     if (!refresh()) return false;
     const baselineHead = await captureGitHead(workspace.cwd);
     if (!refresh()) return false;
@@ -1147,11 +1147,11 @@ export class AgentTaskRunner {
     }
 
     if (!refresh()) return false;
-    this.#setTaskState(task, "running");
+    this._setTaskState(task, "running");
     expectedStates = new Set(["running"]);
     task.currentRound = 1;
     task.rounds = [];
-    this.#ensureRunningRound(task);
+    this._ensureRunningRound(task);
 
     // Refresh task.description from TASK.md so manual edits via the Assignment
     // tab take effect on the next Start. Without this, the user can press
@@ -1185,7 +1185,7 @@ export class AgentTaskRunner {
     // for that workflow, and only typing directly into the terminal worked.
     if (!refresh()) return false;
     const workerSessionId = `${workspaceId}:${task.workerPanelId}`;
-    const useWorkerFile = await this.#ensureFormatFlag(task, workspace);
+    const useWorkerFile = await this._ensureFormatFlag(task, workspace);
     if (!refresh()) return false;
     task.useWorkerFile ??= useWorkerFile;
 
@@ -1198,20 +1198,20 @@ export class AgentTaskRunner {
     if (task.needsContextClear) {
       const judgeSessionId = `${workspaceId}:${task.judgePanelId}`;
       try {
-        const workerClear = this.#clearSessionContext(workerSessionId, workspace);
-        const workerClearController = this.#injectionAbortControllers.get(workerSessionId);
-        const judgeClear = this.#clearSessionContext(judgeSessionId, workspace);
-        const judgeClearController = this.#injectionAbortControllers.get(judgeSessionId);
+        const workerClear = this._clearSessionContext(workerSessionId, workspace);
+        const workerClearController = this._injectionAbortControllers.get(workerSessionId);
+        const judgeClear = this._clearSessionContext(judgeSessionId, workspace);
+        const judgeClearController = this._injectionAbortControllers.get(judgeSessionId);
         const cleared = await Promise.all([workerClear, judgeClear]);
         if (!refresh()) return false;
         if (
           cleared.some((result) => !result) ||
-          (workerClearController && !this.#isCurrentInjection(workerSessionId, workerClearController)) ||
-          (judgeClearController && !this.#isCurrentInjection(judgeSessionId, judgeClearController))
+          (workerClearController && !this._isCurrentInjection(workerSessionId, workerClearController)) ||
+          (judgeClearController && !this._isCurrentInjection(judgeSessionId, judgeClearController))
         )
           return false;
         log.info("task start: cleared Worker + Judge context after reset", { workspaceId });
-        void this.#logTaskEvent(workspace, "context-cleared", "Sent /clear to Worker and Judge before initial prompt");
+        void this._logTaskEvent(workspace, "context-cleared", "Sent /clear to Worker and Judge before initial prompt");
       } catch (err: unknown) {
         log.warn("task start: context clear failed (proceeding anyway)", {
           workspaceId,
@@ -1224,7 +1224,7 @@ export class AgentTaskRunner {
 
     if (!refresh()) return false;
     const prompt = buildInitialWorkerPrompt(task);
-    if (!(await this.#injectPrompt(workerSessionId, prompt, workspace))) return false;
+    if (!(await this._injectPrompt(workerSessionId, prompt, workspace))) return false;
     if (!refresh()) return false;
     task.promptSent = true;
     const detail = task.description ? "Prompt sent to Worker" : "Prompt sent to Worker (task in TASK.md)";
@@ -1233,32 +1233,32 @@ export class AgentTaskRunner {
       taskId: task.taskId,
       hasDescription: !!task.description,
     });
-    void this.#logTaskEvent(workspace, "task-started", detail);
+    void this._logTaskEvent(workspace, "task-started", detail);
 
-    this.#broadcastState!();
+    this._broadcastState!();
     return true;
   }
 
   stopTask(workspaceId: string): boolean {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
-    this.#cancelTaskInjections(workspace);
-    this.#forgetUserActivity(workspace);
+    this._cancelTaskInjections(workspace);
+    this._forgetUserActivity(workspace);
 
     // Krok 4 — record where we paused from so Continue resumes to the right
     // state (e.g. judge-evaluating, so the verdict gets read) rather than
     // always falling back to "running".
     workspace.task.pausedFromState = workspace.task.state;
-    this.#setTaskState(workspace.task, "paused");
-    this.#evaluating.delete(workspaceId);
+    this._setTaskState(workspace.task, "paused");
+    this._evaluating.delete(workspaceId);
     log.info("task stopped (paused)", { workspaceId });
-    void this.#logTaskEvent(workspace, "task-stopped");
-    this.#broadcastState!();
+    void this._logTaskEvent(workspace, "task-stopped");
+    this._broadcastState!();
     return true;
   }
 
   pauseTask(workspaceId: string): boolean {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
     // "capturing-context" is attached-only (never produced for standard
     // tasks) — pausing mid-capture is a valid user action (plan §6.1).
@@ -1271,50 +1271,50 @@ export class AgentTaskRunner {
     )
       return false;
 
-    this.#cancelTaskInjections(workspace);
-    this.#forgetUserActivity(workspace);
+    this._cancelTaskInjections(workspace);
+    this._forgetUserActivity(workspace);
 
     // Krok 4 — capture the pre-pause state for a correct Continue.
     workspace.task.pausedFromState = workspace.task.state;
-    this.#setTaskState(workspace.task, "paused");
-    this.#evaluating.delete(workspaceId);
+    this._setTaskState(workspace.task, "paused");
+    this._evaluating.delete(workspaceId);
     log.info("task paused", { workspaceId });
-    void this.#logTaskEvent(workspace, "task-paused");
-    this.#broadcastState!();
+    void this._logTaskEvent(workspace, "task-paused");
+    this._broadcastState!();
     return true;
   }
 
-  #nextOperationId(): number {
-    this.#operationSequence += 1;
-    return this.#operationSequence;
+  _nextOperationId(): number {
+    this._operationSequence += 1;
+    return this._operationSequence;
   }
 
-  #advanceTaskLifecycle(workspaceId: string, reason: string): number {
-    const epoch = (this.#taskLifecycleEpoch.get(workspaceId) || 0) + 1;
-    this.#taskLifecycleEpoch.set(workspaceId, epoch);
-    this.#standardTaskRunGeneration.set(workspaceId, (this.#standardTaskRunGeneration.get(workspaceId) || 0) + 1);
-    this.#evaluating.delete(workspaceId);
-    this.#evaluationOwners.delete(workspaceId);
-    this.#programmaticJudges.delete(workspaceId);
-    this.#handlingStandardVerdict.delete(workspaceId);
-    this.#pendingStandardVerdict.delete(workspaceId);
-    this.#handlingCompanionVerdict.delete(workspaceId);
-    this.#companionVerdictOwners.delete(workspaceId);
-    this.#pendingCompanionVerdict.delete(workspaceId);
-    this.#judgeRateLimitResumeOwners.delete(workspaceId);
-    this.#rejectingVerdict.delete(workspaceId);
-    this.#rejectOwners.delete(workspaceId);
+  _advanceTaskLifecycle(workspaceId: string, reason: string): number {
+    const epoch = (this._taskLifecycleEpoch.get(workspaceId) || 0) + 1;
+    this._taskLifecycleEpoch.set(workspaceId, epoch);
+    this._standardTaskRunGeneration.set(workspaceId, (this._standardTaskRunGeneration.get(workspaceId) || 0) + 1);
+    this._evaluating.delete(workspaceId);
+    this._evaluationOwners.delete(workspaceId);
+    this._programmaticJudges.delete(workspaceId);
+    this._handlingStandardVerdict.delete(workspaceId);
+    this._pendingStandardVerdict.delete(workspaceId);
+    this._handlingCompanionVerdict.delete(workspaceId);
+    this._companionVerdictOwners.delete(workspaceId);
+    this._pendingCompanionVerdict.delete(workspaceId);
+    this._judgeRateLimitResumeOwners.delete(workspaceId);
+    this._rejectingVerdict.delete(workspaceId);
+    this._rejectOwners.delete(workspaceId);
     log.debug("task lifecycle advanced", { workspaceId, lifecycleEpoch: epoch, reason });
     return epoch;
   }
 
-  #beginStandardEvaluation(workspaceId: string): number {
-    const generation = (this.#standardTaskRunGeneration.get(workspaceId) || 0) + 1;
-    this.#standardTaskRunGeneration.set(workspaceId, generation);
+  _beginStandardEvaluation(workspaceId: string): number {
+    const generation = (this._standardTaskRunGeneration.get(workspaceId) || 0) + 1;
+    this._standardTaskRunGeneration.set(workspaceId, generation);
     return generation;
   }
 
-  #captureTaskOperation(
+  _captureTaskOperation(
     workspace: TaskWorkspaceState,
     label: string,
     {
@@ -1327,12 +1327,12 @@ export class AgentTaskRunner {
     const workerSessionId = sessionIdFor(workspace, "worker");
     const judgeSessionId = sessionIdFor(workspace, "judge");
     return {
-      id: this.#nextOperationId(),
+      id: this._nextOperationId(),
       label,
       workspaceId: workspace.id,
       taskId: task.taskId,
       mode: task.mode || "standard",
-      lifecycleEpoch: this.#taskLifecycleEpoch.get(workspace.id) || 0,
+      lifecycleEpoch: this._taskLifecycleEpoch.get(workspace.id) || 0,
       cwd: workspace.cwd,
       workerPanelId: task.workerPanelId,
       judgePanelId: task.judgePanelId,
@@ -1342,8 +1342,8 @@ export class AgentTaskRunner {
       ...(evaluationAttempt ? { evaluationAttempt: task.companionEvaluationAttempt } : {}),
       checksEvaluationAttempt: evaluationAttempt,
       sessionEpochs: {
-        [workerSessionId]: this.#sessionIncarnations.get(workerSessionId) || 0,
-        [judgeSessionId]: this.#sessionIncarnations.get(judgeSessionId) || 0,
+        [workerSessionId]: this._sessionIncarnations.get(workerSessionId) || 0,
+        [judgeSessionId]: this._sessionIncarnations.get(judgeSessionId) || 0,
       },
       sessionRoles: { [workerSessionId]: "worker", [judgeSessionId]: "judge" },
       capturedAt: Date.now(),
@@ -1359,7 +1359,7 @@ export class AgentTaskRunner {
    * generation); `expectedRefusal` marks a call site whose refusal is the
    * normal answer (a probe) rather than a step being stopped.
    */
-  #currentTaskOperation(
+  _currentTaskOperation(
     operation: TaskOperationContext,
     expectedStates?: ReadonlySet<string>,
     {
@@ -1370,15 +1370,15 @@ export class AgentTaskRunner {
       expectedRefusal?: ExpectedTaskOperationRefusal;
     } = {},
   ): TaskWorkspaceState | null {
-    const workspace = this.#findTaskWorkspace(operation.workspaceId);
-    const failures = [...this.#staleTaskOperationChecks(operation, workspace, expectedStates), ...extraFailures];
+    const workspace = this._findTaskWorkspace(operation.workspaceId);
+    const failures = [...this._staleTaskOperationChecks(operation, workspace, expectedStates), ...extraFailures];
     if (failures.length === 0) return workspace;
-    this.#reportStaleTaskOperation(operation, workspace, expectedStates, failures, expectedRefusal);
+    this._reportStaleTaskOperation(operation, workspace, expectedStates, failures, expectedRefusal);
     return null;
   }
 
   /** Every identity check `operation` fails against `workspace`, not just the first. */
-  #staleTaskOperationChecks(
+  _staleTaskOperationChecks(
     operation: TaskOperationContext,
     workspace: TaskWorkspaceState | null,
     expectedStates?: ReadonlySet<string>,
@@ -1387,13 +1387,13 @@ export class AgentTaskRunner {
     const fail = (check: string, expected: unknown, actual: unknown): void => {
       failures.push({ check, expected, actual });
     };
-    if (this.#disposed) fail("disposed", false, true);
-    const lifecycleEpoch = this.#taskLifecycleEpoch.get(operation.workspaceId) || 0;
+    if (this._disposed) fail("disposed", false, true);
+    const lifecycleEpoch = this._taskLifecycleEpoch.get(operation.workspaceId) || 0;
     if (lifecycleEpoch !== operation.lifecycleEpoch) fail("lifecycleEpoch", operation.lifecycleEpoch, lifecycleEpoch);
     if (!workspace) {
-      // #findTaskWorkspace folds "workspace deleted" and "no longer a task
+      // _findTaskWorkspace folds "workspace deleted" and "no longer a task
       // workspace" into one null — tell them apart for the log.
-      const exists = !!this.#getState?.()?.workspaces.some((candidate) => candidate.id === operation.workspaceId);
+      const exists = !!this._getState?.()?.workspaces.some((candidate) => candidate.id === operation.workspaceId);
       if (exists) fail("task", "present", "missing");
       else fail("workspace", "present", "missing");
       return failures;
@@ -1419,7 +1419,7 @@ export class AgentTaskRunner {
       fail("evaluationAttempt", operation.evaluationAttempt, task.companionEvaluationAttempt);
     }
     for (const [sessionId, incarnation] of Object.entries(operation.sessionEpochs)) {
-      const current = this.#sessionIncarnations.get(sessionId) || 0;
+      const current = this._sessionIncarnations.get(sessionId) || 0;
       if (current === incarnation) continue;
       failures.push({
         check: "sessionIncarnation",
@@ -1440,7 +1440,7 @@ export class AgentTaskRunner {
    * site declared this refusal normal — and warn otherwise. Ids, states and
    * counters only; paths only for a failed cwd check.
    */
-  #reportStaleTaskOperation(
+  _reportStaleTaskOperation(
     operation: TaskOperationContext,
     workspace: TaskWorkspaceState | null,
     expectedStates: ReadonlySet<string> | undefined,
@@ -1481,7 +1481,7 @@ export class AgentTaskRunner {
       },
       lifecycleEpoch: {
         expected: operation.lifecycleEpoch,
-        current: this.#taskLifecycleEpoch.get(operation.workspaceId) || 0,
+        current: this._taskLifecycleEpoch.get(operation.workspaceId) || 0,
       },
       failedChecks: failures,
       explainedBy,
@@ -1489,7 +1489,7 @@ export class AgentTaskRunner {
         sessionId,
         role: operation.sessionRoles[sessionId] ?? null,
         expectedIncarnation: incarnation,
-        currentIncarnation: this.#sessionIncarnations.get(sessionId) || 0,
+        currentIncarnation: this._sessionIncarnations.get(sessionId) || 0,
       })),
     };
     if (explainedBy.length > 0) {
@@ -1502,11 +1502,11 @@ export class AgentTaskRunner {
   }
 
   captureSessionTaskOperation(sessionId: string, label: string): (() => boolean) | null {
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return null;
     const workspace = binding.workspace;
     const task = workspace.task;
-    const operation = this.#captureTaskOperation(workspace, label, {
+    const operation = this._captureTaskOperation(workspace, label, {
       round: true,
       evaluationAttempt: task.mode === "attached",
       // The caller (the runtime's rate-limit confirm window, 60 s) only asks
@@ -1517,14 +1517,14 @@ export class AgentTaskRunner {
       expectedRefusal: { reason: "task-advanced-before-deferred-action", checks: TASK_ADVANCED_CHECKS },
     });
     const expectedState = task.state;
-    return () => this.#currentTaskOperation(operation, new Set([expectedState])) !== null;
+    return () => this._currentTaskOperation(operation, new Set([expectedState])) !== null;
   }
 
-  #currentTaskRound(
+  _currentTaskRound(
     operation: TaskOperationContext,
     expectedStates?: ReadonlySet<string>,
   ): { workspace: TaskWorkspaceState; round: TaskRound } | null {
-    const workspace = this.#currentTaskOperation(operation, expectedStates);
+    const workspace = this._currentTaskOperation(operation, expectedStates);
     if (!workspace || !operation.checksRound) return null;
     const rounds = workspace.task.rounds as unknown as TaskRound[];
     const targetRound = operation.round || 1;
@@ -1532,7 +1532,7 @@ export class AgentTaskRunner {
     return round ? { workspace, round } : null;
   }
 
-  #getCurrentStandardTask(
+  _getCurrentStandardTask(
     workspaceId: string,
     taskId: string,
     currentRound: number,
@@ -1540,10 +1540,10 @@ export class AgentTaskRunner {
     expectedStates: ReadonlySet<string>,
     operation?: TaskOperationContext,
   ): TaskWorkspaceState | null {
-    const currentGeneration = this.#standardTaskRunGeneration.get(workspaceId) || 0;
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const currentGeneration = this._standardTaskRunGeneration.get(workspaceId) || 0;
+    const workspace = this._findTaskWorkspace(workspaceId);
     const standardCurrent =
-      !this.#disposed &&
+      !this._disposed &&
       currentGeneration === generation &&
       !!workspace &&
       workspace.task.mode !== "attached" &&
@@ -1570,7 +1570,7 @@ export class AgentTaskRunner {
         extraFailures.push({ check: "round", expected: currentRound, actual: task.currentRound });
       }
     }
-    const current = this.#currentTaskOperation(operation, expectedStates, { extraFailures });
+    const current = this._currentTaskOperation(operation, expectedStates, { extraFailures });
     return standardCurrent && current === workspace ? workspace : null;
   }
 
@@ -1580,28 +1580,28 @@ export class AgentTaskRunner {
    * missing source visibly.
    */
   markAttachedSourceMissing(workspaceId: string): void {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace || workspace.task.mode !== "attached") return;
     const activeStates = new Set(["running", "evaluating", "judge-evaluating", "refreshing", "capturing-context"]);
     if (activeStates.has(workspace.task.state)) {
       workspace.task.pausedFromState = workspace.task.state;
-      this.#setTaskState(workspace.task, "paused");
+      this._setTaskState(workspace.task, "paused");
     } else {
-      this.#advanceTaskLifecycle(workspaceId, "attached-source-missing");
-      this.#cancelTaskInjections(workspace);
+      this._advanceTaskLifecycle(workspaceId, "attached-source-missing");
+      this._cancelTaskInjections(workspace);
     }
     workspace.task.primaryMissing = true;
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       workspace,
       "primary-missing",
       "The Primary conversation's workspace or tab no longer exists — recovery could not re-attach it.",
     );
-    this.#raiseTaskAlert(
+    this._raiseTaskAlert(
       workspace,
       "failed",
       "Primary conversation no longer exists. Its workspace or tab was closed — this companion task can't continue.",
     );
-    this.#broadcastState!();
+    this._broadcastState!();
   }
 
   /**
@@ -1615,11 +1615,11 @@ export class AgentTaskRunner {
    * is delete-and-recreate (plan §8.7 step 5), so nothing here clears the flag;
    * only a task workspace bound to a live conversation ever gets past it.
    */
-  #assertAttachedPrimaryAvailable(workspace: TaskWorkspaceState, action: string): boolean {
+  _assertAttachedPrimaryAvailable(workspace: TaskWorkspaceState, action: string): boolean {
     const task = workspace.task;
     if (task.mode !== "attached" || !task.primaryMissing) return true;
     log.warn("attached action refused: Primary is gone", { workspaceId: workspace.id, action });
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       workspace,
       "attached-action-refused",
       `${action} refused — the Primary conversation no longer exists. Delete this companion task and create a new one against a live conversation.`,
@@ -1628,17 +1628,17 @@ export class AgentTaskRunner {
   }
 
   resumeTask(workspaceId: string): boolean {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
     const resumable = new Set(["paused", "completed", "failed"]);
     if (!resumable.has(workspace.task.state)) return false;
-    if (!this.#assertAttachedPrimaryAvailable(workspace, "Continue")) return false;
+    if (!this._assertAttachedPrimaryAvailable(workspace, "Continue")) return false;
 
     const task = workspace.task;
     const previousState = task.state;
-    this.#forgetUserActivity(workspace);
-    this.#takeUserWordForScreens(workspace, ["worker", "judge"], "continue");
-    this.#advanceTaskLifecycle(workspaceId, "resume");
+    this._forgetUserActivity(workspace);
+    this._takeUserWordForScreens(workspace, ["worker", "judge"], "continue");
+    this._advanceTaskLifecycle(workspaceId, "resume");
     // Restore to the state we were in before pausing, not always "running".
     // If paused during judge-evaluating, resume to judge-evaluating so the
     // verdict can be read. If paused from capturing-context (attached only),
@@ -1653,19 +1653,19 @@ export class AgentTaskRunner {
     task.pausedFromState = "";
     task.judgePolicyViolation = false;
 
-    this.#setTaskState(task, resumeTo);
+    this._setTaskState(task, resumeTo);
     log.info("task resumed", { workspaceId, previousState, resumeTo });
-    void this.#logTaskEvent(workspace, "task-resumed", `Resumed to ${resumeTo}`);
-    this.#broadcastState!();
-    const resumedWorkspace = this.#findTaskWorkspace(workspaceId);
+    void this._logTaskEvent(workspace, "task-resumed", `Resumed to ${resumeTo}`);
+    this._broadcastState!();
+    const resumedWorkspace = this._findTaskWorkspace(workspaceId);
     if (!resumedWorkspace || resumedWorkspace.task.taskId !== task.taskId) return true;
-    const operation = this.#captureTaskOperation(resumedWorkspace, "resume-reconcile", { round: true });
+    const operation = this._captureTaskOperation(resumedWorkspace, "resume-reconcile", { round: true });
 
     // Krok 3 — resume actively reconciles against on-disk state instead of
     // passively flipping the badge and waiting for an idle hook that may never
     // arrive (incident A: "nothing happened"). All the disk reads are async, so
     // run it fire-and-forget; resumeTask stays synchronous for its callers.
-    this.#reconcileAfterResume(resumedWorkspace, { previousState, pausedFromState, resumeTo }, operation).catch(
+    this._reconcileAfterResume(resumedWorkspace, { previousState, pausedFromState, resumeTo }, operation).catch(
       (err: unknown) => {
         log.error("reconcileAfterResume failed", { workspaceId, err: (err as Error)?.message });
       },
@@ -1695,7 +1695,7 @@ export class AgentTaskRunner {
    * verdict; otherwise it leaves the task running for the user (Send Back / Reset
    * are the explicit terminal-task flows).
    */
-  async #reconcileAfterResume(
+  async _reconcileAfterResume(
     initialWorkspace: TaskWorkspaceState,
     { previousState, pausedFromState, resumeTo }: { previousState: string; pausedFromState: string; resumeTo: string },
     operation: TaskOperationContext,
@@ -1705,7 +1705,7 @@ export class AgentTaskRunner {
     const workspaceId = operation.workspaceId;
     let expectedStates: ReadonlySet<string> = new Set([resumeTo]);
     const refresh = (): boolean => {
-      const fresh = this.#currentTaskOperation(operation, expectedStates);
+      const fresh = this._currentTaskOperation(operation, expectedStates);
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -1713,7 +1713,7 @@ export class AgentTaskRunner {
     };
 
     if (task.mode === "attached") {
-      return this.#reconcileAttachedAfterResume(workspace, { previousState, pausedFromState, resumeTo }, operation);
+      return this._reconcileAttachedAfterResume(workspace, { previousState, pausedFromState, resumeTo }, operation);
     }
 
     const workerSessionId = `${workspaceId}:${task.workerPanelId}`;
@@ -1721,7 +1721,7 @@ export class AgentTaskRunner {
     // 0. Recovery (resolveTaskRecovery) injects via the deferred-idle path — do
     // not double-drive it.
     if (task.showerResumePrompt) {
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-resumed-reconcile",
         "Recovery prompt pending — deferring to recovery idle path",
@@ -1738,15 +1738,15 @@ export class AgentTaskRunner {
     const lastRoundUnjudged = !lastRound || !lastRound.judgeVerdict;
     if (verdictPresent && lastRoundUnjudged) {
       log.info("reconcileAfterResume: unread verdict on disk — processing", { workspaceId, verdict: verdict.verdict });
-      if (task.state !== "judge-evaluating") this.#setTaskState(task, "judge-evaluating");
+      if (task.state !== "judge-evaluating") this._setTaskState(task, "judge-evaluating");
       expectedStates = new Set(["judge-evaluating"]);
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-resumed-reconcile",
         `Unread verdict on disk (${verdict.verdict}) — processing it.`,
       );
-      this.#broadcastState!();
-      await this.#handleJudgeVerdict(workspace, "resume-reconcile", operation);
+      this._broadcastState!();
+      await this._handleJudgeVerdict(workspace, "resume-reconcile", operation);
       return;
     }
 
@@ -1755,39 +1755,39 @@ export class AgentTaskRunner {
     if (resumeTo === "judge-evaluating" || pausedFromState === "judge-evaluating") {
       log.info("reconcileAfterResume: judge-evaluating with no verdict — re-running evaluation", { workspaceId });
       task.judgeNudged = false;
-      if (task.state !== "running") this.#setTaskState(task, "running");
+      if (task.state !== "running") this._setTaskState(task, "running");
       expectedStates = new Set(["running"]);
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-resumed-reconcile",
         "No verdict — re-running evaluation to rebuild judge prompt.",
       );
-      this.#broadcastState!();
-      await this.#evaluateWorker(workspace);
+      this._broadcastState!();
+      await this._evaluateWorker(workspace);
       return;
     }
 
     // 4. Initial prompt never delivered → send it now (old late-delivery path).
     if (!task.promptSent) {
       log.info("reconcileAfterResume: initial prompt never delivered — injecting", { workspaceId });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-resumed-reconcile",
         "Initial prompt was never delivered — injecting now.",
       );
       const prompt = buildInitialWorkerPrompt(task);
       if (!refresh()) return;
-      if (!(await this.#injectPrompt(workerSessionId, prompt, workspace))) return;
+      if (!(await this._injectPrompt(workerSessionId, prompt, workspace))) return;
       if (!refresh()) return;
       task.promptSent = true;
-      this.#broadcastState!();
+      this._broadcastState!();
       return;
     }
 
     // Terminal tasks (completed/failed) with a judged last round: leave running
     // for the user — don't silently re-evaluate. Send Back / Reset are explicit.
     if (previousState === "completed" || previousState === "failed") {
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-resumed-reconcile",
         `Resumed terminal task (${previousState}); awaiting user.`,
@@ -1800,33 +1800,33 @@ export class AgentTaskRunner {
     if (!refresh()) return;
     if (workerDone) {
       log.info("reconcileAfterResume: WORK_LOCK absent — running evaluation", { workspaceId });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-resumed-reconcile",
         "WORK_LOCK absent — worker signalled done; evaluating.",
       );
-      await this.#evaluateWorker(workspace);
+      await this._evaluateWorker(workspace);
       return;
     }
 
     // Work remains. If the worker is provably busy, let its own hook drive the
     // loop; otherwise it's idle and stuck — inject a continuation prompt.
-    if (this.#isSessionBusy?.(workerSessionId)) {
+    if (this._isSessionBusy?.(workerSessionId)) {
       log.info("reconcileAfterResume: worker busy — letting it run", { workspaceId });
-      void this.#logTaskEvent(workspace, "task-resumed-reconcile", "Worker busy — letting it continue.");
+      void this._logTaskEvent(workspace, "task-resumed-reconcile", "Worker busy — letting it continue.");
       return;
     }
     const continuation = task.lastJudgeInstructions
       ? `Continue the task. Outstanding judge feedback to address:\n\n${task.lastJudgeInstructions}`
       : buildRecoveryPrompt({ role: "worker", round: task.currentRound, taskId: task.taskId });
     log.info("reconcileAfterResume: worker idle with work remaining — injecting continuation", { workspaceId });
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       workspace,
       "task-resumed-reconcile",
       "Worker idle with work remaining — injecting continuation prompt.",
     );
     if (!refresh()) return;
-    await this.#injectPrompt(workerSessionId, continuation, workspace);
+    await this._injectPrompt(workerSessionId, continuation, workspace);
     if (!refresh()) return;
   }
 
@@ -1835,7 +1835,7 @@ export class AgentTaskRunner {
    * and returns to a clean starting point. Used for "Reset & Retry".
    */
   async resetTask(workspaceId: string, { includeIdle = false }: { includeIdle?: boolean } = {}): Promise<boolean> {
-    let workspace = this.#findTaskWorkspace(workspaceId);
+    let workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
     // "brief-ready" is attached-only (never produced for standard tasks) —
     // plan §4.13 allows resetting+recreating from that paused-equivalent state.
@@ -1844,14 +1844,14 @@ export class AgentTaskRunner {
     if (!resettable.has(workspace.task.state)) return false;
 
     let task = workspace.task;
-    this.#cancelTaskInjections(workspace);
-    this.#forgetUserActivity(workspace);
+    this._cancelTaskInjections(workspace);
+    this._forgetUserActivity(workspace);
     const previousState = task.state;
     const isAttached = task.mode === "attached";
-    this.#advanceTaskLifecycle(workspaceId, "reset");
-    const operation = this.#captureTaskOperation(workspace, "reset-task");
+    this._advanceTaskLifecycle(workspaceId, "reset");
+    const operation = this._captureTaskOperation(workspace, "reset-task");
     const refresh = (): boolean => {
-      const fresh = this.#currentTaskOperation(operation, new Set([previousState]));
+      const fresh = this._currentTaskOperation(operation, new Set([previousState]));
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -1870,9 +1870,9 @@ export class AgentTaskRunner {
     // only once it is on disk. A failure is then a true no-op: the task keeps
     // its state, its rounds and its resettability, and the caller's `false`
     // means "nothing happened", not "half of it happened".
-    if (!isAttached && !(await this.#recreateWorkLock(workspace, "reset"))) {
+    if (!isAttached && !(await this._recreateWorkLock(workspace, "reset"))) {
       log.warn("task reset refused: WORK_LOCK could not be recreated", { workspaceId, previousState });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-reset-failed",
         "Reset did not run — WORK_LOCK could not be written. The task is unchanged and can be reset again.",
@@ -1882,7 +1882,7 @@ export class AgentTaskRunner {
 
     if (!refresh()) return false;
 
-    this.#setTaskState(task, "idle");
+    this._setTaskState(task, "idle");
     task.baselineHead = undefined;
     task.verificationHead = undefined;
     task.verifiedHead = undefined;
@@ -1923,28 +1923,28 @@ export class AgentTaskRunner {
       task.needsContextClear = true;
     }
     // Preserve lastJudgeInstructions — might be useful for next run
-    this.#evaluating.delete(workspaceId);
-    this.#clearWorkLockOverrideTimer(workspaceId);
-    this.#stopPeriodicWorkLockProbe(workspaceId);
-    this.#clearRateLimitResumeTimer(workspaceId, "worker");
-    this.#rateLimitCtx.delete(this.#rlKey(workspaceId, "worker"));
+    this._evaluating.delete(workspaceId);
+    this._clearWorkLockOverrideTimer(workspaceId);
+    this._stopPeriodicWorkLockProbe(workspaceId);
+    this._clearRateLimitResumeTimer(workspaceId, "worker");
+    this._rateLimitCtx.delete(this._rlKey(workspaceId, "worker"));
     // Krok 9 — clear any judge rate-limit hold/timer/retry-ctx too.
-    this.#rateLimitCtx.delete(this.#rlKey(workspaceId, "judge"));
-    this.#judgeRateLimitedUntil.delete(workspaceId);
-    this.#clearRateLimitResumeTimer(workspaceId, "judge");
+    this._rateLimitCtx.delete(this._rlKey(workspaceId, "judge"));
+    this._judgeRateLimitedUntil.delete(workspaceId);
+    this._clearRateLimitResumeTimer(workspaceId, "judge");
     // Krok 9c — reset the short-turn heuristic for the fresh attempt.
-    this.#workerInjectAt.delete(workspaceId);
-    this.#shortWorkerTurns.delete(workspaceId);
+    this._workerInjectAt.delete(workspaceId);
+    this._shortWorkerTurns.delete(workspaceId);
     // Drop the per-session last-instruction cache and dropout counters so a
     // fresh run never resends a stale prompt or carries an old restart tally.
     for (const sid of [sessionIdFor(workspace, "worker"), sessionIdFor(workspace, "judge")]) {
-      this.#lastInjected.delete(sid);
-      this.#dropoutCtx.delete(sid);
+      this._lastInjected.delete(sid);
+      this._dropoutCtx.delete(sid);
     }
 
     log.info("task reset", { workspaceId, previousState });
-    void this.#logTaskEvent(workspace, "task-reset", `Previous state: ${previousState}`);
-    this.#broadcastState!();
+    void this._logTaskEvent(workspace, "task-reset", `Previous state: ${previousState}`);
+    this._broadcastState!();
     return true;
   }
 
@@ -1956,46 +1956,46 @@ export class AgentTaskRunner {
    * normal injection path (rebuilding PROMPT.md for long prompts).
    */
   async resendLastInstruction(workspaceId: string, role: "worker" | "judge"): Promise<boolean> {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
     const sessionId = sessionIdFor(workspace, role);
-    const vouched = this.#takeUserWordForScreens(workspace, [role], "resend");
+    const vouched = this._takeUserWordForScreens(workspace, [role], "resend");
     // A write into this session is already on its way (waiting for the user,
     // or going in) — possibly before any instruction was sent, like the /clear
     // ahead of the first one: a second write beside it would glue the two
     // together in the composer, and it carries the latest instruction anyway.
-    if ((this.#deliveriesInFlight.get(sessionId) ?? 0) > 0 || (this.#politeWaits.get(sessionId) ?? 0) > 0) {
+    if ((this._deliveriesInFlight.get(sessionId) ?? 0) > 0 || (this._politeWaits.get(sessionId) ?? 0) > 0) {
       log.info("resendLastInstruction: a delivery to this session is already in progress — not starting another", {
         workspaceId,
         role,
         vouched,
-        ...this.#politeLogContext(sessionId),
+        ...this._politeLogContext(sessionId),
       });
-      const where = this.#panelPhrase(workspace.task, role);
-      void this.#logTaskEvent(
+      const where = this._panelPhrase(workspace.task, role);
+      void this._logTaskEvent(
         workspace,
         "resend-skipped",
-        this.#politeWaitReason(sessionId) === "dialog-open"
+        this._politeWaitReason(sessionId) === "dialog-open"
           ? `The ${role}'s next write is already waiting — behind a dialog open in ${where}. Answer the dialog there and it goes in.`
           : vouched
             ? `Taken as your word that ${where} is at its prompt: the ${role}'s next write goes in as soon as the panel is free.`
             : `The ${role}'s next write is already on its way — it goes in as soon as the panel is free.`,
       );
-      this.#broadcastState!();
+      this._broadcastState!();
       return true;
     }
-    const text = this.#lastInjected.get(sessionId);
+    const text = this._lastInjected.get(sessionId);
     if (!text) {
       log.warn("resendLastInstruction: nothing to resend", { workspaceId, role });
-      void this.#logTaskEvent(workspace, "resend-skipped", `No previous ${role} instruction to resend yet.`);
+      void this._logTaskEvent(workspace, "resend-skipped", `No previous ${role} instruction to resend yet.`);
       return false;
     }
     log.info("resendLastInstruction: re-injecting last instruction", { workspaceId, role, length: text.length });
-    void this.#logTaskEvent(workspace, "resend-instruction", `Manually re-sent the last instruction to the ${role}.`);
-    this.#injectPrompt(sessionId, text, workspace).catch((err: unknown) => {
+    void this._logTaskEvent(workspace, "resend-instruction", `Manually re-sent the last instruction to the ${role}.`);
+    this._injectPrompt(sessionId, text, workspace).catch((err: unknown) => {
       log.error("resendLastInstruction: inject failed", { workspaceId, role, err: (err as Error)?.message });
     });
-    this.#broadcastState!();
+    this._broadcastState!();
     return true;
   }
 
@@ -2007,35 +2007,35 @@ export class AgentTaskRunner {
    * self-audit and address the feedback plus any additional gaps.
    */
   async rejectTaskVerdict(workspaceId: string, feedback: string): Promise<boolean> {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
     // Taken synchronously, before the first await below — the dialog leaves its
     // "Send back" button live for the whole request, so a double click delivers
     // two calls in the same tick and the reopenable-state check alone lets both
-    // through (see #rejectingVerdict).
-    if (this.#rejectingVerdict.has(workspaceId)) {
+    // through (see _rejectingVerdict).
+    if (this._rejectingVerdict.has(workspaceId)) {
       log.warn("rejectTaskVerdict: already in flight for this workspace", { workspaceId });
       return false;
     }
-    const owner = this.#nextOperationId();
-    this.#rejectingVerdict.add(workspaceId);
-    this.#rejectOwners.set(workspaceId, owner);
+    const owner = this._nextOperationId();
+    this._rejectingVerdict.add(workspaceId);
+    this._rejectOwners.set(workspaceId, owner);
     try {
-      return await this.#rejectTaskVerdict(workspace, feedback, owner);
+      return await this._rejectTaskVerdict(workspace, feedback, owner);
     } finally {
-      if (this.#rejectOwners.get(workspaceId) === owner) {
-        this.#rejectOwners.delete(workspaceId);
-        this.#rejectingVerdict.delete(workspaceId);
+      if (this._rejectOwners.get(workspaceId) === owner) {
+        this._rejectOwners.delete(workspaceId);
+        this._rejectingVerdict.delete(workspaceId);
       }
     }
   }
 
-  async #rejectTaskVerdict(
+  async _rejectTaskVerdict(
     initialWorkspace: TaskWorkspaceState,
     feedback: string,
     rejectOwner: number,
   ): Promise<boolean> {
-    let workspace = this.#findTaskWorkspace(initialWorkspace.id);
+    let workspace = this._findTaskWorkspace(initialWorkspace.id);
     if (!workspace || workspace.task.taskId !== initialWorkspace.task.taskId) return false;
     const workspaceId = workspace.id;
     let task = workspace.task;
@@ -2046,7 +2046,7 @@ export class AgentTaskRunner {
     }
     // Send back re-opens a round and injects into the Primary before it can
     // discover the session is gone — same gate as Start/Continue/answer.
-    if (!this.#assertAttachedPrimaryAvailable(workspace, "Send back")) return false;
+    if (!this._assertAttachedPrimaryAvailable(workspace, "Send back")) return false;
     const trimmed = String(feedback || "").trim();
     if (!trimmed) {
       log.warn("rejectTaskVerdict: empty feedback", { workspaceId });
@@ -2054,16 +2054,16 @@ export class AgentTaskRunner {
     }
 
     const previousState = task.state;
-    this.#advanceTaskLifecycle(workspaceId, "reject-verdict");
-    this.#rejectingVerdict.add(workspaceId);
-    this.#rejectOwners.set(workspaceId, rejectOwner);
-    workspace = this.#findTaskWorkspace(workspaceId);
+    this._advanceTaskLifecycle(workspaceId, "reject-verdict");
+    this._rejectingVerdict.add(workspaceId);
+    this._rejectOwners.set(workspaceId, rejectOwner);
+    workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace || workspace.task.taskId !== task.taskId) return false;
     task = workspace.task;
-    let operation = this.#captureTaskOperation(workspace, "reject-task-verdict", { round: true });
+    let operation = this._captureTaskOperation(workspace, "reject-task-verdict", { round: true });
     let expectedStates: ReadonlySet<string> = new Set([previousState]);
     const refresh = (): boolean => {
-      const fresh = this.#currentTaskOperation(operation, expectedStates);
+      const fresh = this._currentTaskOperation(operation, expectedStates);
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -2122,8 +2122,8 @@ export class AgentTaskRunner {
         if (currentRounds && currentRounds.length > snapshot.roundCount) currentRounds.length = snapshot.roundCount;
         const currentLastRound = currentRounds?.at(-1);
         if (currentLastRound) currentLastRound.action = snapshot.lastRoundAction;
-        this.#setTaskState(task, previousState as TaskStateKind);
-        // #setTaskState re-stamps the terminal timing on the way back — restore
+        this._setTaskState(task, previousState as TaskStateKind);
+        // _setTaskState re-stamps the terminal timing on the way back — restore
         // the original values so the Dashboard's "ended HH:MM" doesn't jump.
         task.totalPausedMs = snapshot.totalPausedMs;
         task.pausedAt = snapshot.pausedAt;
@@ -2136,11 +2136,11 @@ export class AgentTaskRunner {
     // progress — a rollback deliberately leaves it in place rather than
     // re-signalling "done" for work the Primary was never asked to redo.
     if (!refresh()) return false;
-    const workLockReady = await this.#recreateWorkLock(workspace, "rejectVerdict");
+    const workLockReady = await this._recreateWorkLock(workspace, "rejectVerdict");
     if (!refresh()) return false;
     if (!workLockReady) {
       const { verificationRestored } = await rollback();
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "verdict-reject-failed",
         verificationRestored
@@ -2163,12 +2163,12 @@ export class AgentTaskRunner {
     }
     task.lastJudgeInstructions = `User override: ${trimmed}`;
 
-    this.#setTaskState(task, "running");
+    this._setTaskState(task, "running");
     expectedStates = new Set(["running"]);
-    this.#ensureRunningRound(task);
-    operation = this.#captureTaskOperation(workspace, "reject-task-verdict", { round: true });
+    this._ensureRunningRound(task);
+    operation = this._captureTaskOperation(workspace, "reject-task-verdict", { round: true });
 
-    const useWorkerFile = await this.#ensureFormatFlag(task, workspace);
+    const useWorkerFile = await this._ensureFormatFlag(task, workspace);
     if (!refresh()) return false;
     task.useWorkerFile ??= useWorkerFile;
     const prompt =
@@ -2205,12 +2205,12 @@ export class AgentTaskRunner {
           err: (err as Error)?.message,
         });
         await rollback();
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "verdict-reject-failed",
           "Could not prepare the verification record for the re-opened round — the verdict stands, try again.",
         );
-        this.#broadcastState!();
+        this._broadcastState!();
         return false;
       }
       // Template first, baseline second: a baseline older than the template it
@@ -2234,9 +2234,9 @@ export class AgentTaskRunner {
         : `Could not deliver your feedback to the ${target} — the verdict stands, but ${VERIFICATION_FILE} could NOT be put back and now holds an empty template. Check it before sending back again.`;
       const current = workspace;
       if (!current) return;
-      void this.#logTaskEvent(current, "verdict-reject-failed", message);
-      if (afterReturn) this.#raiseTaskAlert(current, "failed", message);
-      this.#broadcastState!();
+      void this._logTaskEvent(current, "verdict-reject-failed", message);
+      if (afterReturn) this._raiseTaskAlert(current, "failed", message);
+      this._broadcastState!();
     };
 
     if (!refresh()) return false;
@@ -2245,42 +2245,42 @@ export class AgentTaskRunner {
     // no answer for 30 s is dropped by the mobile relay. Whatever is still
     // undecided once the delivery has to wait goes on in the background, like
     // Resend.
-    const settled = this.#injectPrompt(workerSessionId, prompt, workspace).then(
+    const settled = this._injectPrompt(workerSessionId, prompt, workspace).then(
       (delivered) => ({ delivered, err: null as unknown }),
       (err: unknown) => ({ delivered: false, err }),
     );
-    const outcome = await this.#awaitUnlessUserDefers(workspaceId, settled);
+    const outcome = await this._awaitUnlessUserDefers(workspaceId, settled);
     if (!outcome.done) {
       log.info("rejectTaskVerdict: feedback queued until the user is done in the panel", {
         workspaceId,
         round: task.currentRound,
-        ...this.#politeLogContext(workerSessionId),
+        ...this._politeLogContext(workerSessionId),
       });
       void settled.then(async ({ delivered, err }) => {
         if (delivered) return;
-        if (err || refresh() || this.#onlySessionsChanged(operation, expectedStates)) {
+        if (err || refresh() || this._onlySessionsChanged(operation, expectedStates)) {
           // The task still stands where Send back left it (at most its session
           // was replaced): undo the round and say so.
-          const current = this.#findTaskWorkspace(workspaceId);
+          const current = this._findTaskWorkspace(workspaceId);
           if (current && !refresh())
-            operation = this.#captureTaskOperation(current, "reject-task-verdict", { round: true });
+            operation = this._captureTaskOperation(current, "reject-task-verdict", { round: true });
           await failDelivery(err, true);
           return;
         }
         // The task moved on before the feedback went in (Pause, the session
         // exiting, Reset). Nothing to undo — but the user must know it never
         // arrived; it stays the last instruction, so Resend can deliver it.
-        const current = this.#findTaskWorkspace(workspaceId);
+        const current = this._findTaskWorkspace(workspaceId);
         if (!current || current.task.taskId !== operation.taskId) return;
         const message = `Your feedback did not reach the ${target} (the task is now ${current.task.state}). It is kept as the last instruction — use Resend once the ${target} is working again.`;
         log.error("rejectTaskVerdict: feedback was not delivered", {
           workspaceId,
           state: current.task.state,
-          ...this.#politeLogContext(workerSessionId),
+          ...this._politeLogContext(workerSessionId),
         });
-        void this.#logTaskEvent(current, "verdict-reject-undelivered", message);
-        this.#raiseTaskAlert(current, "failed", message);
-        this.#broadcastState!();
+        void this._logTaskEvent(current, "verdict-reject-undelivered", message);
+        this._raiseTaskAlert(current, "failed", message);
+        this._broadcastState!();
       });
     } else if (!outcome.value.delivered) {
       if (!refresh()) return false;
@@ -2291,8 +2291,8 @@ export class AgentTaskRunner {
     }
 
     log.info("task verdict rejected by user", { workspaceId, previousState, round: task.currentRound });
-    void this.#logTaskEvent(workspace, "verdict-rejected", `User feedback: ${trimmed}`);
-    this.#broadcastState!();
+    void this._logTaskEvent(workspace, "verdict-rejected", `User feedback: ${trimmed}`);
+    this._broadcastState!();
     return true;
   }
 
@@ -2305,7 +2305,7 @@ export class AgentTaskRunner {
    * Returns true if this session belongs to a task workspace and was handled.
    */
   onAgentIdle(sessionId: string, source = "unknown"): boolean {
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) {
       log.trace("onAgentIdle: not a task workspace", { sessionId });
       return false;
@@ -2315,7 +2315,7 @@ export class AgentTaskRunner {
     const isWorker = role === "worker";
     const isJudge = role === "judge";
     // Before any state branch: the turn ended whatever the task does with it.
-    this.#noteAgentSignal(sessionId, source);
+    this._noteAgentSignal(sessionId, source);
     // A dialog is the agent asking the user something in the middle of its
     // turn — not an idle. Nothing here may treat it as one: no nudge (Claude
     // delivers a message typed mid-turn into the running turn), no evaluation,
@@ -2331,7 +2331,7 @@ export class AgentTaskRunner {
       const runtimeHoldsBack =
         source !== "hook:permission_prompt" &&
         source !== "hook:quota_auto_resume_stale" &&
-        this.#runtimeHoldsBackQuestions(task, role);
+        this._runtimeHoldsBackQuestions(task, role);
       log.info("onAgentIdle: a dialog waits for the user in a task panel — not the task's idle", {
         sessionId,
         source,
@@ -2340,18 +2340,18 @@ export class AgentTaskRunner {
         taskState: task.state,
         runnerAlerts: runtimeHoldsBack,
       });
-      if (runtimeHoldsBack) this.#tellUserTaskWaits(sessionId, "dialog-open");
+      if (runtimeHoldsBack) this._tellUserTaskWaits(sessionId, "dialog-open");
       return false;
     }
     // A runner write is still waiting for the user here, so this idle ends a
     // turn of theirs (or one from before it) — not the agent's answer to the
     // write the task is waiting on. Driving the task with it would start an
     // evaluation, a nudge or the same prompt again ahead of that write.
-    if ((this.#politeWaits.get(sessionId) ?? 0) > 0) {
+    if ((this._politeWaits.get(sessionId) ?? 0) > 0) {
       log.debug("onAgentIdle: a runner write waits for the user in this session — not the task's idle", {
         sessionId,
         source,
-        ...this.#politeLogContext(sessionId),
+        ...this._politeLogContext(sessionId),
       });
       return true;
     }
@@ -2372,7 +2372,7 @@ export class AgentTaskRunner {
     // attached-mode handler so every branch below stays byte-for-byte
     // unchanged for standard tasks.
     if (task.mode === "attached") {
-      return this.#onAttachedAgentIdle(workspace, role, sessionId, source);
+      return this._onAttachedAgentIdle(workspace, role, sessionId, source);
     }
 
     // Paused: user might be hands-on (reviewing, resuming, asking questions
@@ -2385,7 +2385,7 @@ export class AgentTaskRunner {
 
     // Rate-limit hold: if the worker hit its quota and we're waiting for the
     // reset, don't try to evaluate or re-prompt — the worker can't act yet.
-    // The scheduled timer in #scheduleRateLimitResume nudges it when the
+    // The scheduled timer in _scheduleRateLimitResume nudges it when the
     // window expires; if the marker is stale, clear it and proceed normally.
     //
     // Safety net: if the worker actually finished while the hold was set
@@ -2402,7 +2402,7 @@ export class AgentTaskRunner {
           sessionId,
           rateLimitedUntil: task.rateLimitedUntil,
         });
-        this.#scheduleWorkLockOverrideCheck(workspaceId, sessionId);
+        this._scheduleWorkLockOverrideCheck(workspaceId, sessionId);
         return true;
       }
       task.rateLimitedUntil = null;
@@ -2419,21 +2419,21 @@ export class AgentTaskRunner {
         // Ensure a "running" round chip exists for this iteration — covers
         // description-empty initial inject (idempotent vs. startTask) and the
         // post-shower case where the previous round ended as "shower".
-        this.#ensureRunningRound(task);
-        this.#injectPrompt(`${workspaceId}:${task.workerPanelId}`, prompt, workspace).catch((err: unknown) => {
+        this._ensureRunningRound(task);
+        this._injectPrompt(`${workspaceId}:${task.workerPanelId}`, prompt, workspace).catch((err: unknown) => {
           log.error("failed to inject prompt", { workspaceId, err: (err as Error)?.message });
         });
         task.promptSent = true;
         task.showerResumePrompt = ""; // Clear after use
-        this.#broadcastState!();
+        this._broadcastState!();
         return true;
       }
 
       // Dropout guard: the "idle" might actually be the agent CLI having exited
       // back to the shell (forced update / crash). Re-prompting now would type
       // the instruction into a bare shell. Restart the agent instead.
-      if (this.#isAgentDroppedToShell?.(sessionId)) {
-        this.#handleAgentDropout(workspace, sessionId, "worker").catch((err: unknown) => {
+      if (this._isAgentDroppedToShell?.(sessionId)) {
+        this._handleAgentDropout(workspace, sessionId, "worker").catch((err: unknown) => {
           log.error("handleAgentDropout (worker) error", { workspaceId, err: (err as Error)?.message });
         });
         return true;
@@ -2441,7 +2441,7 @@ export class AgentTaskRunner {
       // Reached a normal agent idle (not a shell prompt) → the agent is back to
       // working, so clear any dropout restart tally. Counting only consecutive
       // dropouts that never recover is what makes a flapping CLI hit the cap.
-      this.#dropoutCtx.delete(sessionId);
+      this._dropoutCtx.delete(sessionId);
 
       const elapsedMs = task.startedAt ? Date.now() - (task.startedAt as unknown as number) : 0;
       log.info("worker idle detected, starting evaluation", {
@@ -2451,20 +2451,20 @@ export class AgentTaskRunner {
         elapsedMs,
         source,
       });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "worker-idle-detected",
         `Worker went idle via ${source} (${(elapsedMs / 1000).toFixed(1)}s since start). Starting checks…`,
       );
-      this.#trackShortWorkerTurn(workspace);
-      this.#evaluateWorker(workspace).catch((err: unknown) => {
+      this._trackShortWorkerTurn(workspace);
+      this._evaluateWorker(workspace).catch((err: unknown) => {
         log.error("evaluateWorker error", { workspaceId, err: (err as Error)?.message });
       });
       return true;
     }
 
     if (isJudge && task.state === "judge-evaluating") {
-      if (this.#programmaticJudges.has(workspaceId)) {
+      if (this._programmaticJudges.has(workspaceId)) {
         log.debug("judge idle ignored while programmatic judge is running", { workspaceId, sessionId, source });
         return true;
       }
@@ -2474,26 +2474,26 @@ export class AgentTaskRunner {
         const prompt = task.showerResumePrompt;
         task.showerResumePrompt = "";
         log.info("judge recovery: injecting recovery prompt on first idle", { workspaceId, sessionId });
-        this.#injectPrompt(sessionId, prompt, workspace).catch((err: unknown) => {
+        this._injectPrompt(sessionId, prompt, workspace).catch((err: unknown) => {
           log.error("judge recovery prompt injection failed", { workspaceId, err: (err as Error)?.message });
         });
-        this.#broadcastState!();
+        this._broadcastState!();
         return true; // Wait for next idle to read verdict
       }
       // Dropout guard (judge side): a "verdict missing" that's really the judge
       // CLI having exited back to the shell. Restart instead of nudging a shell.
-      if (this.#isAgentDroppedToShell?.(sessionId)) {
-        this.#handleAgentDropout(workspace, sessionId, "judge").catch((err: unknown) => {
+      if (this._isAgentDroppedToShell?.(sessionId)) {
+        this._handleAgentDropout(workspace, sessionId, "judge").catch((err: unknown) => {
           log.error("handleAgentDropout (judge) error", { workspaceId, err: (err as Error)?.message });
         });
         return true;
       }
       // Normal judge idle (not a shell prompt) → clear any dropout restart tally.
-      this.#dropoutCtx.delete(sessionId);
+      this._dropoutCtx.delete(sessionId);
 
       log.info("judge idle detected, reading verdict", { workspaceId, sessionId, source });
-      void this.#logTaskEvent(workspace, "judge-idle-detected", `Judge went idle via ${source}. Reading verdict…`);
-      this.#handleJudgeVerdict(workspace, source).catch((err: unknown) => {
+      void this._logTaskEvent(workspace, "judge-idle-detected", `Judge went idle via ${source}. Reading verdict…`);
+      this._handleJudgeVerdict(workspace, source).catch((err: unknown) => {
         log.error("handleJudgeVerdict error", { workspaceId, err: (err as Error)?.message });
       });
       return true;
@@ -2541,18 +2541,18 @@ export class AgentTaskRunner {
    * (incident C: judge stuck at the dialog, verdict never read for 2h+).
    */
   onAgentRateLimited(sessionId: string, match: RateLimitMatch, source = "unknown"): boolean {
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return false;
     if (binding.role === "judge") {
-      return this.#handleJudgeRateLimited(binding.workspace, sessionId, match, source);
+      return this._handleJudgeRateLimited(binding.workspace, sessionId, match, source);
     }
     return this.onWorkerRateLimited(sessionId, match, source);
   }
 
   onWorkerRateLimited(sessionId: string, match: RateLimitMatch, source = "unknown"): boolean {
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding || binding.role !== "worker") return false;
-    return this.#handleRateLimited(binding.workspace, sessionId, match, source, "worker");
+    return this._handleRateLimited(binding.workspace, sessionId, match, source, "worker");
   }
 
   /** Attached mode — how many rewrites of a malformed/stale companion verdict
@@ -2567,7 +2567,7 @@ export class AgentTaskRunner {
   static RATE_LIMIT_RESUME_MARGIN_MS = 60_000;
   static RATE_LIMIT_FALLBACK_DELAYS_MS = [30 * 60_000, 60 * 60_000, 120 * 60_000];
 
-  #fallbackRateLimitReset(retriesSoFar: number): Date {
+  _fallbackRateLimitReset(retriesSoFar: number): Date {
     const ladder = AgentTaskRunner.RATE_LIMIT_FALLBACK_DELAYS_MS;
     const idx = Math.min(Math.max(retriesSoFar, 0), ladder.length - 1);
     return new Date(Date.now() + ladder[idx]!);
@@ -2575,17 +2575,17 @@ export class AgentTaskRunner {
 
   /**
    * Krok 9b unification — shared dedup/retry-cap/schedule core for both the
-   * worker and judge rate-limit paths, keyed throughout via #rlKey(workspaceId,
+   * worker and judge rate-limit paths, keyed throughout via _rlKey(workspaceId,
    * role). The two paths differ in a few respects that are intentionally kept
    * distinct rather than normalized away (see call sites of `role ===`
    * below): where the hold-until value is stored (task.rateLimitedUntil,
-   * persisted, for the worker vs. the transient #judgeRateLimitedUntil map for
+   * persisted, for the worker vs. the transient _judgeRateLimitedUntil map for
    * the judge), whether a resume should respawn a CLI-exit session
    * (worker-only — the judge never sets ctx.needsRestart), and the worker-only
    * WORK_LOCK probe/override subsystem (the judge produces no WORK_LOCK).
    * Log/TASK_LOG text is preserved verbatim per role rather than merged.
    */
-  #handleRateLimited(
+  _handleRateLimited(
     workspace: TaskWorkspaceState,
     sessionId: string,
     match: RateLimitMatch,
@@ -2594,38 +2594,38 @@ export class AgentTaskRunner {
   ): boolean {
     const workspaceId = workspace.id;
     const task = workspace.task;
-    const ctxKey = this.#rlKey(workspaceId, role);
-    const ctx = this.#rateLimitCtx.get(ctxKey) ?? { needsRestart: false, retries: 0 };
-    const isFirstHit = !this.#rateLimitTimers.has(ctxKey);
+    const ctxKey = this._rlKey(workspaceId, role);
+    const ctx = this._rateLimitCtx.get(ctxKey) ?? { needsRestart: false, retries: 0 };
+    const isFirstHit = !this._rateLimitTimers.has(ctxKey);
 
     // Resolve resetAt: provider-supplied, or exponential fallback by retry
     // count (30 → 60 → 120 min). Hard ceiling protects against parsing typos
     // ("83 hours") and runaway loops.
-    const resetAt = match.resetAt ?? this.#fallbackRateLimitReset(ctx.retries);
+    const resetAt = match.resetAt ?? this._fallbackRateLimitReset(ctx.retries);
     const waitMs = resetAt.getTime() - Date.now();
     if (waitMs > AgentTaskRunner.RATE_LIMIT_HARD_STOP_MS) {
       if (role === "worker") {
         log.error("rate-limit reset > hard stop, pausing task", { workspaceId, waitMs });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "worker-rate-limit-failed",
           `Rate-limit reset is ${(waitMs / 3_600_000).toFixed(1)}h away (over 12h limit). Pausing task.`,
         );
       } else {
         log.error("judge rate-limit reset > hard stop, pausing task", { workspaceId, waitMs });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "judge-rate-limit-failed",
           `Judge rate-limit reset is ${(waitMs / 3_600_000).toFixed(1)}h away (over 12h limit). Pausing.`,
         );
       }
-      this.#pauseFromRateLimit(workspace, role, "reset > 12h");
+      this._pauseFromRateLimit(workspace, role, "reset > 12h");
       return true;
     }
 
     // Same-window dedup: existing hold for this exact reset → keep it. Worker
     // hold lives in the persisted task.rateLimitedUntil (ISO string, parsed);
-    // judge hold lives in the transient #judgeRateLimitedUntil map (already a
+    // judge hold lives in the transient _judgeRateLimitedUntil map (already a
     // number) — Number.isFinite is a no-op guard for the judge branch (always
     // finite) and the real guard for the worker's Date.parse result.
     const existing =
@@ -2633,9 +2633,9 @@ export class AgentTaskRunner {
         ? task.rateLimitedUntil
           ? Date.parse(task.rateLimitedUntil)
           : 0
-        : (this.#judgeRateLimitedUntil.get(workspaceId) ?? 0);
+        : (this._judgeRateLimitedUntil.get(workspaceId) ?? 0);
     if (
-      this.#rateLimitTimers.has(ctxKey) &&
+      this._rateLimitTimers.has(ctxKey) &&
       Number.isFinite(existing) &&
       Math.abs(existing - resetAt.getTime()) < 60_000
     ) {
@@ -2653,23 +2653,23 @@ export class AgentTaskRunner {
     if (ctx.retries > AgentTaskRunner.MAX_RATE_LIMIT_RETRIES) {
       if (role === "worker") {
         log.error("rate-limit retry cap exceeded, pausing task", { workspaceId, retries: ctx.retries });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "worker-rate-limit-failed",
           `Worker rate-limited ${ctx.retries} times in a row — pausing task. Resume manually when usage frees up.`,
         );
       } else {
         log.error("judge rate-limit retry cap exceeded, pausing task", { workspaceId, retries: ctx.retries });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "judge-rate-limit-failed",
           `Judge rate-limited ${ctx.retries} times in a row — pausing task. Resume manually when usage frees up.`,
         );
       }
-      this.#pauseFromRateLimit(workspace, role, "retry cap");
+      this._pauseFromRateLimit(workspace, role, "retry cap");
       return true;
     }
-    this.#rateLimitCtx.set(ctxKey, ctx);
+    this._rateLimitCtx.set(ctxKey, ctx);
 
     if (role === "worker") {
       log.warn("worker rate-limited, scheduling resume", {
@@ -2683,7 +2683,7 @@ export class AgentTaskRunner {
         waitMs,
       });
       task.rateLimitedUntil = resetAt.toISOString();
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "worker-rate-limited",
         `Worker hit its rate limit (${match.providerHint}, retry ${ctx.retries}/${AgentTaskRunner.MAX_RATE_LIMIT_RETRIES}). Resuming after ${resetAt.toLocaleTimeString()}.`,
@@ -2692,9 +2692,9 @@ export class AgentTaskRunner {
       // own output happened to mention rate-limit terms) and the worker
       // actually finishes during the hold window, the probe will notice
       // WORK_LOCK is gone and unblock the judge — even if no idle hook lands.
-      this.#startPeriodicWorkLockProbe(workspaceId);
+      this._startPeriodicWorkLockProbe(workspaceId);
     } else {
-      this.#judgeRateLimitedUntil.set(workspaceId, resetAt.getTime());
+      this._judgeRateLimitedUntil.set(workspaceId, resetAt.getTime());
       log.warn("judge rate-limited, scheduling resume", {
         workspaceId,
         source,
@@ -2702,46 +2702,46 @@ export class AgentTaskRunner {
         retries: ctx.retries,
         resetAt: resetAt.toISOString(),
       });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "judge-rate-limited",
         `Judge hit its rate limit (${match.providerHint}, retry ${ctx.retries}/${AgentTaskRunner.MAX_RATE_LIMIT_RETRIES}). Resuming after ${resetAt.toLocaleTimeString()}.`,
       );
     }
-    this.#broadcastState!();
+    this._broadcastState!();
 
     // Confirm prompt (Claude Code only): Enter selects the highlighted default
     // option ("1. Stop and wait for limit to reset"). Worker-only here — the
     // judge dismisses the dialog unconditionally up front, in
-    // #handleJudgeRateLimited, before any of the checks above run (see that
+    // _handleJudgeRateLimited, before any of the checks above run (see that
     // method's comment for why this divergence is preserved rather than
     // unified: it's an intentional Krok 9b fix for a judge-specific hang).
-    if (role === "worker" && match.needsConfirm && this.#writeToSession) {
-      this.#pressDialogEnter(workspace, sessionId);
+    if (role === "worker" && match.needsConfirm && this._writeToSession) {
+      this._pressDialogEnter(workspace, sessionId);
     }
 
-    this.#scheduleRateLimitResume(workspaceId, resetAt, role);
+    this._scheduleRateLimitResume(workspaceId, resetAt, role);
     return true;
   }
 
-  #clearRateLimitResumeTimer(workspaceId: string, role: "worker" | "judge"): void {
-    const key = this.#rlKey(workspaceId, role);
-    const timer = this.#rateLimitTimers.get(key);
+  _clearRateLimitResumeTimer(workspaceId: string, role: "worker" | "judge"): void {
+    const key = this._rlKey(workspaceId, role);
+    const timer = this._rateLimitTimers.get(key);
     if (timer) clearTimeout(timer);
-    this.#rateLimitTimers.delete(key);
+    this._rateLimitTimers.delete(key);
   }
 
-  #scheduleRateLimitResume(workspaceId: string, resetAt: Date, role: "worker" | "judge"): void {
-    this.#clearRateLimitResumeTimer(workspaceId, role);
+  _scheduleRateLimitResume(workspaceId: string, resetAt: Date, role: "worker" | "judge"): void {
+    this._clearRateLimitResumeTimer(workspaceId, role);
     // Wait until the reset wall-clock plus margin; never less than the
     // margin even if parsing put the target in the past.
     const margin = AgentTaskRunner.RATE_LIMIT_RESUME_MARGIN_MS;
     const waitMs = Math.max(margin, resetAt.getTime() - Date.now() + margin);
-    const key = this.#rlKey(workspaceId, role);
+    const key = this._rlKey(workspaceId, role);
     const timer = setTimeout(() => {
-      this.#rateLimitTimers.delete(key);
+      this._rateLimitTimers.delete(key);
       const resume =
-        role === "worker" ? this.#resumeFromRateLimit(workspaceId) : this.#resumeJudgeFromRateLimit(workspaceId);
+        role === "worker" ? this._resumeFromRateLimit(workspaceId) : this._resumeJudgeFromRateLimit(workspaceId);
       resume.catch((err: unknown) => {
         log.error(role === "worker" ? "rate-limit resume failed" : "judge rate-limit resume failed", {
           workspaceId,
@@ -2750,58 +2750,58 @@ export class AgentTaskRunner {
       });
     }, waitMs);
     if (typeof timer.unref === "function") timer.unref();
-    this.#rateLimitTimers.set(key, timer);
+    this._rateLimitTimers.set(key, timer);
   }
 
   /** Krok 9b unification — shared pause path for both roles (previously
-   *  #pauseFromRateLimit / #pauseJudgeFromRateLimit). Worker-only: clears the
+   *  _pauseFromRateLimit / #pauseJudgeFromRateLimit). Worker-only: clears the
    *  WORK_LOCK probe/override subsystem and the persisted task.rateLimitedUntil
    *  field, and captures the CURRENT task.state as pausedFromState. Judge-only:
-   *  clears the transient #judgeRateLimitedUntil hold and hardcodes
+   *  clears the transient _judgeRateLimitedUntil hold and hardcodes
    *  pausedFromState to "judge-evaluating" (matches the same hardcode used by
-   *  the other judge give-up paths in #handleJudgeVerdict, so Continue always
+   *  the other judge give-up paths in _handleJudgeVerdict, so Continue always
    *  re-reads the verdict). */
-  #pauseFromRateLimit(workspace: TaskWorkspaceState, role: "worker" | "judge", reason: string): void {
+  _pauseFromRateLimit(workspace: TaskWorkspaceState, role: "worker" | "judge", reason: string): void {
     const workspaceId = workspace.id;
-    this.#clearRateLimitResumeTimer(workspaceId, role);
-    this.#rateLimitCtx.delete(this.#rlKey(workspaceId, role));
+    this._clearRateLimitResumeTimer(workspaceId, role);
+    this._rateLimitCtx.delete(this._rlKey(workspaceId, role));
     if (role === "worker") {
-      this.#clearWorkLockOverrideTimer(workspaceId);
-      this.#stopPeriodicWorkLockProbe(workspaceId);
+      this._clearWorkLockOverrideTimer(workspaceId);
+      this._stopPeriodicWorkLockProbe(workspaceId);
       workspace.task.rateLimitedUntil = null;
       workspace.task.pausedFromState = workspace.task.state;
     } else {
-      this.#judgeRateLimitedUntil.delete(workspaceId);
+      this._judgeRateLimitedUntil.delete(workspaceId);
       workspace.task.pausedFromState = "judge-evaluating";
     }
-    this.#setTaskState(workspace.task, "paused");
+    this._setTaskState(workspace.task, "paused");
     const message =
       role === "worker"
         ? `Rate-limit handling gave up (${reason}) — task paused.`
         : `Judge rate-limit handling gave up (${reason}) — task paused.`;
-    this.#raiseTaskAlert(workspace, "failed", message);
-    this.#broadcastState!();
+    this._raiseTaskAlert(workspace, "failed", message);
+    this._broadcastState!();
   }
 
-  async #resumeFromRateLimit(workspaceId: string): Promise<void> {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+  async _resumeFromRateLimit(workspaceId: string): Promise<void> {
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return;
     const task = workspace.task;
     if (!task.rateLimitedUntil) return;
-    const operation = this.#captureTaskOperation(workspace, "worker-rate-limit-resume", { round: true });
+    const operation = this._captureTaskOperation(workspace, "worker-rate-limit-resume", { round: true });
 
-    const ctx = this.#rateLimitCtx.get(this.#rlKey(workspaceId, "worker"));
+    const ctx = this._rateLimitCtx.get(this._rlKey(workspaceId, "worker"));
     task.rateLimitedUntil = null;
-    this.#clearWorkLockOverrideTimer(workspaceId);
-    this.#stopPeriodicWorkLockProbe(workspaceId);
+    this._clearWorkLockOverrideTimer(workspaceId);
+    this._stopPeriodicWorkLockProbe(workspaceId);
     log.info("rate-limit window expired, resuming worker", {
       workspaceId,
       taskState: task.state,
       needsRestart: ctx?.needsRestart,
       retries: ctx?.retries,
     });
-    void this.#logTaskEvent(workspace, "worker-rate-limit-resumed", "Rate-limit window expired. Resuming worker…");
-    this.#broadcastState!();
+    void this._logTaskEvent(workspace, "worker-rate-limit-resumed", "Rate-limit window expired. Resuming worker…");
+    this._broadcastState!();
 
     if (task.state !== "running") return;
     const sessionId = sessionIdFor(workspace, "worker");
@@ -2813,40 +2813,40 @@ export class AgentTaskRunner {
         // the runner must never restart it just to move the task state
         // machine forward — that would destroy the user's live conversation.
         // Treat this exactly like a Primary dropout: pause with an
-        // actionable "Open Primary" alert (mirrors #onAttachedAgentIdle's
+        // actionable "Open Primary" alert (mirrors _onAttachedAgentIdle's
         // dropout guard) and let the user restart the session themselves if
         // needed; Continue will reorient it from the task files.
         task.pausedFromState = "running";
-        this.#setTaskState(task, "paused");
-        this.#evaluating.delete(workspaceId);
-        void this.#logTaskEvent(
+        this._setTaskState(task, "paused");
+        this._evaluating.delete(workspaceId);
+        void this._logTaskEvent(
           workspace,
           "primary-dropout",
           "Primary conversation appears to have exited (rate limit) — task paused.",
         );
-        this.#raiseTaskAlert(
+        this._raiseTaskAlert(
           workspace,
           "failed",
           "Primary conversation appears to have exited. Open Primary to check, then Continue.",
         );
-        this.#broadcastState!();
+        this._broadcastState!();
         return;
       }
       // CLI-exit providers (Codex / Gemini / Copilot): respawn the worker
       // and let onAgentIdle re-inject the initial task prompt when the new
       // session settles.
-      if (!this.#restartSession) {
+      if (!this._restartSession) {
         log.warn("cannot restart session: no restartSession dep", { workspaceId });
         return;
       }
       try {
-        await this.#restartTaskSession(sessionId);
-        const fresh = this.#currentTaskOperation(operation, new Set(["running"]));
+        await this._restartTaskSession(sessionId);
+        const fresh = this._currentTaskOperation(operation, new Set(["running"]));
         if (!fresh) return;
         fresh.task.promptSent = false;
-        this.#broadcastState!();
+        this._broadcastState!();
       } catch (err) {
-        if (!this.#currentTaskOperation(operation, new Set(["running"]))) return;
+        if (!this._currentTaskOperation(operation, new Set(["running"]))) return;
         log.error("failed to restart worker session after rate-limit", {
           workspaceId,
           err: (err as Error)?.message,
@@ -2861,11 +2861,11 @@ export class AgentTaskRunner {
     // the detector re-fires and we reschedule).
     const resumePrompt = "continue where you left off. The previous attempt was rate limited.";
     try {
-      const fresh = this.#currentTaskOperation(operation, new Set(["running"]));
+      const fresh = this._currentTaskOperation(operation, new Set(["running"]));
       if (!fresh) return;
-      await this.#injectPrompt(sessionId, resumePrompt, fresh, true);
+      await this._injectPrompt(sessionId, resumePrompt, fresh, true);
     } catch (err) {
-      if (!this.#currentTaskOperation(operation, new Set(["running"]))) return;
+      if (!this._currentTaskOperation(operation, new Set(["running"]))) return;
       log.error("failed to inject continue prompt after rate-limit", {
         workspaceId,
         err: (err as Error)?.message,
@@ -2874,14 +2874,14 @@ export class AgentTaskRunner {
   }
 
   /** Clear the per-workspace retry counter once the worker makes progress. */
-  /** Krok 9b — per-role key for #rateLimitCtx so the worker and judge accumulate
+  /** Krok 9b — per-role key for _rateLimitCtx so the worker and judge accumulate
    *  retries independently while sharing one cap + hard-stop. */
-  #rlKey(workspaceId: string, role: "worker" | "judge"): string {
+  _rlKey(workspaceId: string, role: "worker" | "judge"): string {
     return `${role}:${workspaceId}`;
   }
 
-  #clearRateLimitCtx(workspaceId: string): void {
-    this.#rateLimitCtx.delete(this.#rlKey(workspaceId, "worker"));
+  _clearRateLimitCtx(workspaceId: string): void {
+    this._rateLimitCtx.delete(this._rlKey(workspaceId, "worker"));
   }
 
   /**
@@ -2892,23 +2892,23 @@ export class AgentTaskRunner {
    * a heuristic, but we surface a TASK_LOG warning after a run of short turns so
    * the pattern is visible in the audit even when string detection misses it.
    */
-  #trackShortWorkerTurn(workspace: TaskWorkspaceState): void {
+  _trackShortWorkerTurn(workspace: TaskWorkspaceState): void {
     const workspaceId = workspace.id;
-    const injectAt = this.#workerInjectAt.get(workspaceId);
+    const injectAt = this._workerInjectAt.get(workspaceId);
     if (injectAt && Date.now() - injectAt < AgentTaskRunner.SHORT_WORKER_TURN_MS) {
-      const n = (this.#shortWorkerTurns.get(workspaceId) || 0) + 1;
-      this.#shortWorkerTurns.set(workspaceId, n);
+      const n = (this._shortWorkerTurns.get(workspaceId) || 0) + 1;
+      this._shortWorkerTurns.set(workspaceId, n);
       // ">3 re-prompts" → warn once when the streak first exceeds the threshold.
       if (n === AgentTaskRunner.SHORT_WORKER_TURN_THRESHOLD + 1) {
         log.warn("worker short-turn streak — possible undetected rate limit", { workspaceId, streak: n });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "worker-short-turns",
           `Worker ended ${n} consecutive turns in under ${AgentTaskRunner.SHORT_WORKER_TURN_MS}ms ("Cogitated/Worked for 0s") — possible undetected rate limit.`,
         );
       }
     } else {
-      this.#shortWorkerTurns.delete(workspaceId);
+      this._shortWorkerTurns.delete(workspaceId);
     }
   }
 
@@ -2917,7 +2917,7 @@ export class AgentTaskRunner {
    *
    *  - Press Enter on the Claude "/rate-limit-options" dialog so the turn ends
    *    instead of hanging forever (observed 2h+). This happens unconditionally,
-   *    before the dedup/hard-stop/cap checks in #handleRateLimited run — unlike
+   *    before the dedup/hard-stop/cap checks in _handleRateLimited run — unlike
    *    the worker path, where the Enter press only happens on the eventual
    *    normal-schedule branch. That's an intentional Krok 9b divergence (the
    *    judge dialog is the thing that was observed to hang for 2h+), preserved
@@ -2926,34 +2926,34 @@ export class AgentTaskRunner {
    *    immediately (exactly incident C: verdict written, then limit hit).
    *  - Otherwise set a judge-specific hold (kept separate from the worker hold)
    *    and schedule a resume; reading the verdict stays blocked only while the
-   *    verdict is MISSING (see #handleJudgeVerdict).
+   *    verdict is MISSING (see _handleJudgeVerdict).
    */
-  #handleJudgeRateLimited(
+  _handleJudgeRateLimited(
     workspace: TaskWorkspaceState,
     sessionId: string,
     match: RateLimitMatch,
     source: string,
   ): boolean {
-    if (match.needsConfirm && this.#writeToSession) {
-      this.#pressDialogEnter(workspace, sessionId);
+    if (match.needsConfirm && this._writeToSession) {
+      this._pressDialogEnter(workspace, sessionId);
     }
-    return this.#handleRateLimited(workspace, sessionId, match, source, "judge");
+    return this._handleRateLimited(workspace, sessionId, match, source, "judge");
   }
 
   /** Krok 9b/9c — judge hold expired: process a verdict if present, else nudge
    * the judge to continue its evaluation and write the verdict. */
-  async #resumeJudgeFromRateLimit(workspaceId: string): Promise<void> {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+  async _resumeJudgeFromRateLimit(workspaceId: string): Promise<void> {
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return;
     const task = workspace.task;
-    const operation = this.#captureTaskOperation(workspace, "judge-rate-limit-resume", {
+    const operation = this._captureTaskOperation(workspace, "judge-rate-limit-resume", {
       round: true,
       evaluationAttempt: task.mode === "attached",
     });
-    this.#judgeRateLimitResumeOwners.set(workspaceId, operation.id);
-    this.#judgeRateLimitedUntil.delete(workspaceId);
-    void this.#logTaskEvent(workspace, "judge-rate-limit-resumed", "Judge rate-limit window expired.");
-    this.#broadcastState!();
+    this._judgeRateLimitResumeOwners.set(workspaceId, operation.id);
+    this._judgeRateLimitedUntil.delete(workspaceId);
+    void this._logTaskEvent(workspace, "judge-rate-limit-resumed", "Judge rate-limit window expired.");
+    this._broadcastState!();
     if (task.state !== "judge-evaluating") return;
 
     const judgeSessionId = sessionIdFor(workspace, "judge");
@@ -2962,7 +2962,7 @@ export class AgentTaskRunner {
     )}/${VERDICT_FILE}.`;
 
     // Attached (Companion loop) tasks must never fall through to the legacy
-    // verdict parser/#handleJudgeVerdict (plan §6/§8.4) — the legacy parser
+    // verdict parser/_handleJudgeVerdict (plan §6/§8.4) — the legacy parser
     // accepts a companion "continue" verdict and rejects "needs-input" as
     // invalid, which would drive standard-path re-prompting into a session
     // that doesn't exist for attached tasks.
@@ -2970,41 +2970,41 @@ export class AgentTaskRunner {
       const result = await readCompanionVerdict(
         workspace.cwd,
         task.taskId,
-        this.#companionVerdictExpectation(task),
+        this._companionVerdictExpectation(task),
         log,
       );
-      const fresh = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+      const fresh = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
       if (!fresh) return;
-      if (!this.#judgeRateLimitResumeOwners.has(workspaceId)) return;
+      if (!this._judgeRateLimitResumeOwners.has(workspaceId)) return;
       if (result.status === "valid") {
         // Verdict already on disk — process it regardless of the (now-expired) hold.
-        await this.#handleCompanionVerdict(fresh, "judge-rate-limit-resume");
+        await this._handleCompanionVerdict(fresh, "judge-rate-limit-resume");
         return;
       }
       if (
-        this.#judgeRateLimitResumeOwners.get(workspaceId) !== operation.id ||
-        this.#judgeRateLimitedUntil.has(workspaceId)
+        this._judgeRateLimitResumeOwners.get(workspaceId) !== operation.id ||
+        this._judgeRateLimitedUntil.has(workspaceId)
       )
         return;
-      await this.#injectPrompt(judgeSessionId, resumePrompt, fresh, true);
+      await this._injectPrompt(judgeSessionId, resumePrompt, fresh, true);
       return;
     }
 
     const verdict = await readVerdict(workspace.cwd, task.taskId, log);
-    const fresh = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+    const fresh = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
     if (!fresh) return;
-    if (!this.#judgeRateLimitResumeOwners.has(workspaceId)) return;
+    if (!this._judgeRateLimitResumeOwners.has(workspaceId)) return;
     if (verdict.reason !== "Judge did not produce a verdict file.") {
       // Verdict already on disk — process it regardless of the (now-expired) hold.
-      await this.#handleJudgeVerdict(fresh, "judge-rate-limit-resume");
+      await this._handleJudgeVerdict(fresh, "judge-rate-limit-resume");
       return;
     }
     if (
-      this.#judgeRateLimitResumeOwners.get(workspaceId) !== operation.id ||
-      this.#judgeRateLimitedUntil.has(workspaceId)
+      this._judgeRateLimitResumeOwners.get(workspaceId) !== operation.id ||
+      this._judgeRateLimitedUntil.has(workspaceId)
     )
       return;
-    await this.#injectPrompt(judgeSessionId, resumePrompt, fresh, true);
+    await this._injectPrompt(judgeSessionId, resumePrompt, fresh, true);
   }
 
   // ---------------------------------------------------------------------------
@@ -3028,13 +3028,13 @@ export class AgentTaskRunner {
   static SUBMIT_CONFIRM_TIMEOUT_MS = 8000;
   static MAX_RESUBMITS = 2;
 
-  async #startTaskDirWatcher(workspace: TaskWorkspaceState): Promise<void> {
+  async _startTaskDirWatcher(workspace: TaskWorkspaceState): Promise<void> {
     const workspaceId = workspace.id;
-    if (this.#taskDirWatchers.has(workspaceId)) return; // already watching
+    if (this._taskDirWatchers.has(workspaceId)) return; // already watching
     const taskId = workspace.task.taskId;
     const cwd = workspace.cwd;
     const taskOperation = {
-      ...this.#captureTaskOperation(workspace, "task-dir-watcher-start", {
+      ...this._captureTaskOperation(workspace, "task-dir-watcher-start", {
         // Started on every move into an active state; a task that left the
         // active states while the dir was probed simply needs no watcher.
         expectedRefusal: { reason: "task-left-active-state", checks: TASK_ADVANCED_CHECKS },
@@ -3047,16 +3047,16 @@ export class AgentTaskRunner {
     } catch {
       return; // task dir not initialized — hooks + resume reconcile cover it
     }
-    const currentWorkspace = this.#currentTaskOperation(
+    const currentWorkspace = this._currentTaskOperation(
       taskOperation,
       new Set(["running", "evaluating", "judge-evaluating", "refreshing", "capturing-context"]),
     );
     if (
-      this.#disposed ||
+      this._disposed ||
       !currentWorkspace ||
       currentWorkspace.task.taskId !== taskId ||
       currentWorkspace.cwd !== cwd ||
-      this.#taskDirWatchers.has(workspaceId)
+      this._taskDirWatchers.has(workspaceId)
     )
       return;
 
@@ -3068,17 +3068,17 @@ export class AgentTaskRunner {
     let watcherEntry: { close: () => void } | null = null;
 
     const isCurrent = (): boolean => {
-      if (this.#disposed || closed || !watcherEntry || this.#taskDirWatchers.get(workspaceId) !== watcherEntry)
+      if (this._disposed || closed || !watcherEntry || this._taskDirWatchers.get(workspaceId) !== watcherEntry)
         return false;
-      const current = this.#findTaskWorkspace(workspaceId);
+      const current = this._findTaskWorkspace(workspaceId);
       return current?.task.taskId === taskId && current.cwd === cwd;
     };
 
     const reconcile = () => {
       if (!isCurrent()) return;
-      const current = this.#findTaskWorkspace(workspaceId);
+      const current = this._findTaskWorkspace(workspaceId);
       if (!current) return;
-      const operation = this.#captureTaskOperation(current, "task-dir-watcher-reconcile", {
+      const operation = this._captureTaskOperation(current, "task-dir-watcher-reconcile", {
         round: true,
         evaluationAttempt: current.task.mode === "attached",
         // A backstop for a hook that never comes. When the hook does come, the
@@ -3087,7 +3087,7 @@ export class AgentTaskRunner {
         // change still warns: then the backstop is gone too.
         expectedRefusal: { reason: "hook-handled-first", checks: TASK_ADVANCED_CHECKS },
       });
-      void this.#reconcileFromWatcher(operation, armGrace, isCurrent);
+      void this._reconcileFromWatcher(operation, armGrace, isCurrent);
     };
 
     const armGrace = (delayMs: number, fire: () => Promise<void>) => {
@@ -3148,14 +3148,14 @@ export class AgentTaskRunner {
         }
       },
     };
-    this.#taskDirWatchers.set(workspaceId, watcherEntry);
+    this._taskDirWatchers.set(workspaceId, watcherEntry);
   }
 
-  #stopTaskDirWatcher(workspaceId: string): void {
-    const entry = this.#taskDirWatchers.get(workspaceId);
+  _stopTaskDirWatcher(workspaceId: string): void {
+    const entry = this._taskDirWatchers.get(workspaceId);
     if (!entry) return;
     entry.close();
-    this.#taskDirWatchers.delete(workspaceId);
+    this._taskDirWatchers.delete(workspaceId);
   }
 
   /**
@@ -3163,12 +3163,12 @@ export class AgentTaskRunner {
    * should have run but didn't, arm a grace timer that fires the handler only if
    * the situation still holds after the grace (a hook may handle it first).
    */
-  async #reconcileFromWatcher(
+  async _reconcileFromWatcher(
     operation: TaskOperationContext,
     armGrace: (delayMs: number, fire: () => Promise<void>) => void,
     isCurrentWatcher: () => boolean,
   ): Promise<void> {
-    let workspace = this.#currentTaskOperation(operation);
+    let workspace = this._currentTaskOperation(operation);
     if (!workspace || !isCurrentWatcher()) return;
     const workspaceId = operation.workspaceId;
     let task = workspace.task;
@@ -3181,10 +3181,10 @@ export class AgentTaskRunner {
       const result = await readCompanionVerdict(
         workspace.cwd,
         task.taskId,
-        this.#companionVerdictExpectation(task),
+        this._companionVerdictExpectation(task),
         log,
       );
-      workspace = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+      workspace = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
       if (!workspace || !isCurrentWatcher()) return;
       task = workspace.task;
       if (result.status !== "valid") return;
@@ -3193,25 +3193,25 @@ export class AgentTaskRunner {
       // and the chip still carries the previous evaluation's verdict — reading
       // that as "already processed" stranded the task in judge-evaluating
       // forever whenever the idle hook was the one that went missing.
-      if (this.#companionVerdictAlreadyHandled(task)) return;
+      if (this._companionVerdictAlreadyHandled(task)) return;
       armGrace(AgentTaskRunner.WATCH_VERDICT_GRACE_MS, async () => {
-        const ws = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+        const ws = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
         if (!ws || !isCurrentWatcher()) return;
-        if (this.#companionVerdictAlreadyHandled(ws.task)) return; // a hook handled it during the grace
+        if (this._companionVerdictAlreadyHandled(ws.task)) return; // a hook handled it during the grace
         log.warn("watcher backstop: companion verdict on disk but no idle hook — handling", { workspaceId });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           ws,
           "watcher-verdict",
           "Companion verdict detected by watcher (no idle hook) — handling it.",
         );
-        await this.#handleCompanionVerdict(ws, "watcher");
+        await this._handleCompanionVerdict(ws, "watcher");
       });
       return;
     }
 
     if (task.state === "judge-evaluating") {
       const verdict = await readVerdict(workspace.cwd, task.taskId, log);
-      workspace = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+      workspace = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
       if (!workspace || !isCurrentWatcher()) return;
       task = workspace.task;
       if (verdict.reason === "Judge did not produce a verdict file.") return;
@@ -3219,18 +3219,18 @@ export class AgentTaskRunner {
       const lastRound = rounds?.[rounds.length - 1];
       if (lastRound && lastRound.judgeVerdict) return; // already processed
       armGrace(AgentTaskRunner.WATCH_VERDICT_GRACE_MS, async () => {
-        let ws = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+        let ws = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
         if (!ws || !isCurrentWatcher()) return;
         const r = ws.task.rounds as unknown as TaskRound[];
         const lr = r?.[r.length - 1];
         if (lr && lr.judgeVerdict) return; // a hook handled it during the grace
         const v = await readVerdict(ws.cwd, ws.task.taskId, log);
-        ws = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+        ws = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
         if (!ws || !isCurrentWatcher()) return;
         if (v.reason === "Judge did not produce a verdict file.") return;
         log.warn("watcher backstop: verdict on disk but no judge hook — handling", { workspaceId });
-        void this.#logTaskEvent(ws, "watcher-verdict", "Verdict detected by watcher (no idle hook) — handling it.");
-        await this.#handleJudgeVerdict(ws, "watcher");
+        void this._logTaskEvent(ws, "watcher-verdict", "Verdict detected by watcher (no idle hook) — handling it.");
+        await this._handleJudgeVerdict(ws, "watcher");
       });
       return;
     }
@@ -3244,25 +3244,25 @@ export class AgentTaskRunner {
       const validation = await validateCaptureFiles(workspace.cwd, task.taskId, {
         sinceIso: task.captureStartedAt || null,
       });
-      workspace = this.#currentTaskOperation(operation, new Set(["capturing-context"]));
+      workspace = this._currentTaskOperation(operation, new Set(["capturing-context"]));
       if (!workspace || !isCurrentWatcher()) return;
       if (!validation.ok) return;
       armGrace(AgentTaskRunner.WATCH_VERDICT_GRACE_MS, async () => {
-        let ws = this.#currentTaskOperation(operation, new Set(["capturing-context"]));
+        let ws = this._currentTaskOperation(operation, new Set(["capturing-context"]));
         if (!ws || !isCurrentWatcher()) return;
         const revalidation = await validateCaptureFiles(ws.cwd, ws.task.taskId, {
           sinceIso: ws.task.captureStartedAt || null,
         });
-        ws = this.#currentTaskOperation(operation, new Set(["capturing-context"]));
+        ws = this._currentTaskOperation(operation, new Set(["capturing-context"]));
         if (!ws || !isCurrentWatcher()) return;
         if (!revalidation.ok) return; // a hook already handled it during the grace
         log.warn("watcher backstop: capture files complete but no idle hook — handling", { workspaceId });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           ws,
           "watcher-capture",
           "CONTEXT.md/HANDOFF.md complete detected by watcher (no idle hook) — handling it.",
         );
-        await this.#checkCaptureReadiness(ws, sessionIdFor(ws, "worker"));
+        await this._checkCaptureReadiness(ws, sessionIdFor(ws, "worker"));
       });
       return;
     }
@@ -3272,36 +3272,36 @@ export class AgentTaskRunner {
       // just a backstop for a missed one, same idea as the standard branch
       // below but routed to the companion round gate, never built-in checks.
       if (!(await this.isWorkerCompleted(workspaceId))) return;
-      workspace = this.#currentTaskOperation(operation, new Set(["running"]));
+      workspace = this._currentTaskOperation(operation, new Set(["running"]));
       if (!workspace || !isCurrentWatcher()) return;
       armGrace(AgentTaskRunner.WATCH_WORKLOCK_GRACE_MS, async () => {
-        let ws = this.#currentTaskOperation(operation, new Set(["running"]));
+        let ws = this._currentTaskOperation(operation, new Set(["running"]));
         if (!ws || !isCurrentWatcher()) return;
-        if (this.#evaluating.has(workspaceId)) return;
+        if (this._evaluating.has(workspaceId)) return;
         if (!(await this.isWorkerCompleted(workspaceId))) return;
-        ws = this.#currentTaskOperation(operation, new Set(["running"]));
+        ws = this._currentTaskOperation(operation, new Set(["running"]));
         if (!ws || !isCurrentWatcher()) return;
         log.warn("watcher backstop: WORK_LOCK absent but no primary hook — evaluating", { workspaceId });
-        void this.#logTaskEvent(ws, "watcher-worklock", "WORK_LOCK absent (watcher, no idle hook) — evaluating.");
-        await this.#evaluateCompanionRound(ws);
+        void this._logTaskEvent(ws, "watcher-worklock", "WORK_LOCK absent (watcher, no idle hook) — evaluating.");
+        await this._evaluateCompanionRound(ws);
       });
       return;
     }
 
     if (task.state === "running" && task.promptSent) {
       if (!(await this.isWorkerCompleted(workspaceId))) return;
-      workspace = this.#currentTaskOperation(operation, new Set(["running"]));
+      workspace = this._currentTaskOperation(operation, new Set(["running"]));
       if (!workspace || !workspace.task.promptSent || !isCurrentWatcher()) return;
       armGrace(AgentTaskRunner.WATCH_WORKLOCK_GRACE_MS, async () => {
-        let ws = this.#currentTaskOperation(operation, new Set(["running"]));
+        let ws = this._currentTaskOperation(operation, new Set(["running"]));
         if (!ws || !isCurrentWatcher() || !ws.task.promptSent) return;
-        if (this.#evaluating.has(workspaceId)) return; // a hook started eval already
+        if (this._evaluating.has(workspaceId)) return; // a hook started eval already
         if (!(await this.isWorkerCompleted(workspaceId))) return; // lock came back
-        ws = this.#currentTaskOperation(operation, new Set(["running"]));
+        ws = this._currentTaskOperation(operation, new Set(["running"]));
         if (!ws || !isCurrentWatcher() || !ws.task.promptSent) return;
         log.warn("watcher backstop: WORK_LOCK absent but no worker hook — evaluating", { workspaceId });
-        void this.#logTaskEvent(ws, "watcher-worklock", "WORK_LOCK absent (watcher, no idle hook) — evaluating.");
-        await this.#evaluateWorker(ws);
+        void this._logTaskEvent(ws, "watcher-worklock", "WORK_LOCK absent (watcher, no idle hook) — evaluating.");
+        await this._evaluateWorker(ws);
       });
     }
   }
@@ -3321,7 +3321,7 @@ export class AgentTaskRunner {
    * look "completed" because the dir doesn't exist either.
    */
   async isWorkerCompleted(workspaceId: string): Promise<boolean> {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
     const task = workspace.task;
     if (!task?.taskId) return false;
@@ -3352,12 +3352,12 @@ export class AgentTaskRunner {
   // Ensures task.useWorkerFile reflects what's on disk. Probes once per task
   // lifetime — once we know the format we cache it on the task object so
   // subsequent prompt builds in the same round trip skip the fs.access.
-  async #ensureFormatFlag(task: TaskState, workspace: TaskWorkspaceState): Promise<boolean> {
+  async _ensureFormatFlag(task: TaskState, workspace: TaskWorkspaceState): Promise<boolean> {
     if (task.useWorkerFile !== undefined) return task.useWorkerFile;
     return taskHasWorkerFile(workspace.cwd, task.taskId);
   }
 
-  async #recreateWorkLock(workspace: TaskWorkspaceState, context: string): Promise<boolean> {
+  async _recreateWorkLock(workspace: TaskWorkspaceState, context: string): Promise<boolean> {
     try {
       const dir = taskDir(workspace.cwd, workspace.task.taskId);
       await writeFile(
@@ -3377,11 +3377,11 @@ export class AgentTaskRunner {
     }
   }
 
-  #clearWorkLockOverrideTimer(workspaceId: string): void {
-    const timer = this.#workLockOverrideTimers.get(workspaceId);
+  _clearWorkLockOverrideTimer(workspaceId: string): void {
+    const timer = this._workLockOverrideTimers.get(workspaceId);
     if (!timer) return;
     clearTimeout(timer);
-    this.#workLockOverrideTimers.delete(workspaceId);
+    this._workLockOverrideTimers.delete(workspaceId);
   }
 
   // Frequency of the periodic WORK_LOCK probe while a hold is active. Set
@@ -3404,25 +3404,25 @@ export class AgentTaskRunner {
    * moved out of "running", so manual cleanup is only needed when the
    * lifecycle path doesn't trigger another probe tick first.
    */
-  #startPeriodicWorkLockProbe(workspaceId: string): void {
-    this.#stopPeriodicWorkLockProbe(workspaceId);
+  _startPeriodicWorkLockProbe(workspaceId: string): void {
+    this._stopPeriodicWorkLockProbe(workspaceId);
     const interval = setInterval(() => {
-      const ws = this.#findTaskWorkspace(workspaceId);
+      const ws = this._findTaskWorkspace(workspaceId);
       if (!ws || !ws.task.rateLimitedUntil || ws.task.state !== "running") {
-        this.#stopPeriodicWorkLockProbe(workspaceId);
+        this._stopPeriodicWorkLockProbe(workspaceId);
         return;
       }
-      void this.#performWorkLockOverrideCheck(workspaceId, sessionIdFor(ws, "worker"));
+      void this._performWorkLockOverrideCheck(workspaceId, sessionIdFor(ws, "worker"));
     }, AgentTaskRunner.PERIODIC_WORK_LOCK_PROBE_MS);
     if (typeof interval.unref === "function") interval.unref();
-    this.#periodicWorkLockProbeTimers.set(workspaceId, interval);
+    this._periodicWorkLockProbeTimers.set(workspaceId, interval);
   }
 
-  #stopPeriodicWorkLockProbe(workspaceId: string): void {
-    const t = this.#periodicWorkLockProbeTimers.get(workspaceId);
+  _stopPeriodicWorkLockProbe(workspaceId: string): void {
+    const t = this._periodicWorkLockProbeTimers.get(workspaceId);
     if (!t) return;
     clearInterval(t);
-    this.#periodicWorkLockProbeTimers.delete(workspaceId);
+    this._periodicWorkLockProbeTimers.delete(workspaceId);
   }
 
   /**
@@ -3432,22 +3432,22 @@ export class AgentTaskRunner {
    * user pause, etc.) and keeps tests stable — they assert sync state and
    * never wait long enough for the timer to fire.
    */
-  #scheduleWorkLockOverrideCheck(workspaceId: string, sessionId: string): void {
-    if (this.#workLockOverrideTimers.has(workspaceId)) return;
+  _scheduleWorkLockOverrideCheck(workspaceId: string, sessionId: string): void {
+    if (this._workLockOverrideTimers.has(workspaceId)) return;
     const timer = setTimeout(() => {
-      void this.#performWorkLockOverrideCheck(workspaceId, sessionId);
+      void this._performWorkLockOverrideCheck(workspaceId, sessionId);
     }, 2000);
     if (typeof timer.unref === "function") timer.unref();
-    this.#workLockOverrideTimers.set(workspaceId, timer);
+    this._workLockOverrideTimers.set(workspaceId, timer);
   }
 
-  async #performWorkLockOverrideCheck(workspaceId: string, sessionId: string): Promise<void> {
-    this.#workLockOverrideTimers.delete(workspaceId);
-    const workspace = this.#findTaskWorkspace(workspaceId);
+  async _performWorkLockOverrideCheck(workspaceId: string, sessionId: string): Promise<void> {
+    this._workLockOverrideTimers.delete(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return;
     const task = workspace.task;
     if (sessionId !== sessionIdFor(workspace, "worker")) return;
-    const operation = this.#captureTaskOperation(workspace, "work-lock-rate-limit-override", { round: true });
+    const operation = this._captureTaskOperation(workspace, "work-lock-rate-limit-override", { round: true });
     // All of these must still hold for the override to be the right action;
     // otherwise the hold either already cleared, the task moved to a state
     // where evaluation isn't appropriate (paused/completed/failed), or the
@@ -3455,7 +3455,7 @@ export class AgentTaskRunner {
     if (!task.rateLimitedUntil) return;
     if (task.state !== "running") return;
     if (!(await this.isWorkerCompleted(workspaceId))) return;
-    const fresh = this.#currentTaskOperation(operation, new Set(["running"]));
+    const fresh = this._currentTaskOperation(operation, new Set(["running"]));
     if (!fresh || !fresh.task.rateLimitedUntil) return;
 
     log.warn("rate-limit override: WORK_LOCK absent — worker signaled completion", {
@@ -3463,21 +3463,21 @@ export class AgentTaskRunner {
       sessionId,
     });
     fresh.task.rateLimitedUntil = null;
-    this.#clearRateLimitResumeTimer(workspaceId, "worker");
-    this.#rateLimitCtx.delete(this.#rlKey(workspaceId, "worker"));
-    this.#stopPeriodicWorkLockProbe(workspaceId);
-    void this.#logTaskEvent(
+    this._clearRateLimitResumeTimer(workspaceId, "worker");
+    this._rateLimitCtx.delete(this._rlKey(workspaceId, "worker"));
+    this._stopPeriodicWorkLockProbe(workspaceId);
+    void this._logTaskEvent(
       fresh,
       "worker-rate-limit-overridden",
       "WORK_LOCK absent — worker signaled completion. Clearing rate-limit hold and starting evaluation.",
     );
-    this.#broadcastState!();
+    this._broadcastState!();
 
     try {
-      if (!this.#currentTaskOperation(operation, new Set(["running"]))) return;
-      await this.#evaluateWorker(fresh);
+      if (!this._currentTaskOperation(operation, new Set(["running"]))) return;
+      await this._evaluateWorker(fresh);
     } catch (err: unknown) {
-      if (!this.#currentTaskOperation(operation)) return;
+      if (!this._currentTaskOperation(operation)) return;
       log.error("evaluateWorker error during rate-limit override", {
         workspaceId,
         err: (err as Error)?.message,
@@ -3489,17 +3489,17 @@ export class AgentTaskRunner {
    * Called when a session exits — if it's a worker session, pause the task.
    */
   onSessionExit(sessionId: string, intentional = false): void {
-    const managedRestart = (this.#managedSessionRestarts.get(sessionId) || 0) > 0;
+    const managedRestart = (this._managedSessionRestarts.get(sessionId) || 0) > 0;
     if (intentional && managedRestart) {
-      this.#cancelSessionInjection(sessionId, "managed-session-restart");
+      this._cancelSessionInjection(sessionId, "managed-session-restart");
       log.debug("managed task restart exited its previous session generation", { sessionId });
       return;
     }
     this.cancelPendingInput(sessionId, "session-exit");
     if (managedRestart) {
-      this.#sessionIncarnations.set(sessionId, (this.#sessionIncarnations.get(sessionId) || 0) + 1);
+      this._sessionIncarnations.set(sessionId, (this._sessionIncarnations.get(sessionId) || 0) + 1);
     }
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return;
     const { workspace, task, role } = binding;
     const workspaceId = workspace.id;
@@ -3509,31 +3509,31 @@ export class AgentTaskRunner {
     // Note: this fires only when the whole PTY (the shell hosting the agent)
     // dies. The common dropout — the agent CLI exits back to a still-alive
     // shell after a forced update — produces NO process exit and is handled by
-    // the shell-prompt guard in onAgentIdle (#handleAgentDropout) instead.
+    // the shell-prompt guard in onAgentIdle (_handleAgentDropout) instead.
     const ACTIVE = new Set(["running", "evaluating", "judge-evaluating", "refreshing", "capturing-context"]);
     if (role === "worker" && ACTIVE.has(task.state)) {
       // Worker crash → resume to running (re-inject). Krok 3's resume reconcile
       // still processes any verdict left on disk regardless of this value.
       const isAttached = task.mode === "attached";
       task.pausedFromState = "";
-      this.#setTaskState(task, "paused");
-      this.#evaluating.delete(workspaceId);
+      this._setTaskState(task, "paused");
+      this._evaluating.delete(workspaceId);
       log.warn("worker session exited, task paused", { workspaceId, sessionId, isAttached });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "worker-crashed",
         isAttached
           ? "Primary session exited unexpectedly, task paused"
           : "Worker session exited unexpectedly, task paused",
       );
-      this.#raiseTaskAlert(
+      this._raiseTaskAlert(
         workspace,
         "failed",
         isAttached
           ? "Primary conversation exited — task paused. Open Primary to check."
           : "Worker session exited — task paused",
       );
-      this.#broadcastState!();
+      this._broadcastState!();
     }
   }
 
@@ -3549,41 +3549,41 @@ export class AgentTaskRunner {
    *
    * Re-injection reuses the shower/recovery "inject on next idle" path: the last
    * instruction is stashed in showerResumePrompt and onAgentIdle injects it once
-   * the freshly-spawned agent settles (mirrors #resumeFromRateLimit's restart).
+   * the freshly-spawned agent settles (mirrors _resumeFromRateLimit's restart).
    */
-  async #handleAgentDropout(workspace: TaskWorkspaceState, sessionId: string, role: "worker" | "judge"): Promise<void> {
+  async _handleAgentDropout(workspace: TaskWorkspaceState, sessionId: string, role: "worker" | "judge"): Promise<void> {
     const workspaceId = workspace.id;
     const expectedState = role === "worker" ? "running" : "judge-evaluating";
-    const operation = this.#captureTaskOperation(workspace, `${role}-agent-dropout`, { round: true });
-    const currentWorkspace = this.#currentTaskOperation(operation, new Set([expectedState]));
+    const operation = this._captureTaskOperation(workspace, `${role}-agent-dropout`, { round: true });
+    const currentWorkspace = this._currentTaskOperation(operation, new Set([expectedState]));
     if (!currentWorkspace || sessionId !== sessionIdFor(currentWorkspace, role)) return;
     workspace = currentWorkspace;
     const task = workspace.task;
-    const attempt = (this.#dropoutCtx.get(sessionId) ?? 0) + 1;
-    this.#dropoutCtx.set(sessionId, attempt);
+    const attempt = (this._dropoutCtx.get(sessionId) ?? 0) + 1;
+    this._dropoutCtx.set(sessionId, attempt);
 
     log.warn("agent dropped out of agent mode", { workspaceId, sessionId, role, attempt });
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       workspace,
       "agent-dropout",
       `${role[0].toUpperCase()}${role.slice(1)} CLI dropped back to the shell (forced update / crash). Restart attempt ${attempt}/${AgentTaskRunner.MAX_DROPOUT_RESTARTS}.`,
     );
 
     if (attempt > AgentTaskRunner.MAX_DROPOUT_RESTARTS) {
-      this.#dropoutCtx.delete(sessionId);
+      this._dropoutCtx.delete(sessionId);
       task.pausedFromState = task.state;
-      this.#setTaskState(task, "paused");
-      this.#evaluating.delete(workspaceId);
-      this.#raiseTaskAlert(
+      this._setTaskState(task, "paused");
+      this._evaluating.delete(workspaceId);
+      this._raiseTaskAlert(
         workspace,
         "failed",
         `${role} CLI kept dropping out of agent mode (${AgentTaskRunner.MAX_DROPOUT_RESTARTS}× ) — task paused. Fix the CLI, then Continue or use Resend.`,
       );
-      this.#broadcastState!();
+      this._broadcastState!();
       return;
     }
 
-    if (!this.#restartSession) {
+    if (!this._restartSession) {
       log.warn("cannot restart dropped-out agent: no restartSession dep", { workspaceId, role });
       return;
     }
@@ -3592,15 +3592,15 @@ export class AgentTaskRunner {
     // session settles. Worker: promptSent=false routes the worker idle branch
     // back through injection. Judge: the judge idle branch injects
     // showerResumePrompt before reading the verdict.
-    const last = this.#lastInjected.get(sessionId) ?? "";
+    const last = this._lastInjected.get(sessionId) ?? "";
     task.showerResumePrompt = last;
     if (role === "worker") task.promptSent = false;
-    this.#broadcastState!();
+    this._broadcastState!();
 
     try {
-      await this.#restartTaskSession(sessionId);
+      await this._restartTaskSession(sessionId);
     } catch (err) {
-      if (!this.#currentTaskOperation(operation, new Set([expectedState]))) return;
+      if (!this._currentTaskOperation(operation, new Set([expectedState]))) return;
       log.error("failed to restart dropped-out agent", { workspaceId, sessionId, role, err: (err as Error)?.message });
     }
   }
@@ -3625,17 +3625,17 @@ export class AgentTaskRunner {
         // open dialog must block the runner from pressing Enter for the user.
         // A dialog is not consumed (onAgentIdle returns false for it): the
         // user's own alert has to go out for it.
-        this.#noteAgentSignal(sessionId, subtype ? `hook:${subtype}` : "hook:notification");
+        this._noteAgentSignal(sessionId, subtype ? `hook:${subtype}` : "hook:notification");
         if (
           subtype === "quota_auto_resume_fired" ||
           subtype === "quota_auto_resume_stale" ||
           subtype === "quota_auto_resume_disabled"
         )
-          return this.#handleQuotaAutoResume(sessionId, subtype);
+          return this._handleQuotaAutoResume(sessionId, subtype);
         // A newly introduced status notification must never cause the
         // runner to press Enter or start evaluating the current turn.
         if (subtype && subtype !== "idle_prompt" && !DIALOG_IDLE_SOURCES.has(`hook:${subtype}`)) return false;
-        if (subtype === "permission_prompt" && this.#handleJudgePermissionPrompt(sessionId)) return true;
+        if (subtype === "permission_prompt" && this._handleJudgePermissionPrompt(sessionId)) return true;
         return this.onAgentIdle(sessionId, subtype ? `hook:${subtype}` : "hook:notification");
       case "Stop":
         // Treat assistant-turn end as an idle signal. Task runner checks
@@ -3646,74 +3646,74 @@ export class AgentTaskRunner {
       case "UserPromptSubmit":
         return this.onUserPromptSubmit(sessionId);
       case "CodexPermissionRequest":
-        this.#noteAgentSignal(sessionId, "hook:permission_prompt");
-        if (this.#handleJudgePermissionPrompt(sessionId)) return true;
+        this._noteAgentSignal(sessionId, "hook:permission_prompt");
+        if (this._handleJudgePermissionPrompt(sessionId)) return true;
         return this.onAgentIdle(sessionId, "hook:permission_prompt");
       case "Interrupt":
       case "StopFailure":
       case "SessionEnd":
-        return this.#handleInterruptedTurn(sessionId, hook);
+        return this._handleInterruptedTurn(sessionId, hook);
       default:
         return false;
     }
   }
 
-  #handleQuotaAutoResume(sessionId: string, subtype: string): boolean {
-    const binding = this.#resolveTaskBinding(sessionId);
+  _handleQuotaAutoResume(sessionId: string, subtype: string): boolean {
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return false;
     const { workspace, role } = binding;
     const workspaceId = workspace.id;
-    this.#clearRateLimitResumeTimer(workspaceId, role);
-    this.#rateLimitCtx.delete(this.#rlKey(workspaceId, role));
+    this._clearRateLimitResumeTimer(workspaceId, role);
+    this._rateLimitCtx.delete(this._rlKey(workspaceId, role));
     if (role === "worker") {
       workspace.task.rateLimitedUntil = null;
-      this.#clearWorkLockOverrideTimer(workspaceId);
-      this.#stopPeriodicWorkLockProbe(workspaceId);
+      this._clearWorkLockOverrideTimer(workspaceId);
+      this._stopPeriodicWorkLockProbe(workspaceId);
     } else {
-      this.#judgeRateLimitedUntil.delete(workspaceId);
-      this.#judgeRateLimitResumeOwners.delete(workspaceId);
+      this._judgeRateLimitedUntil.delete(workspaceId);
+      this._judgeRateLimitResumeOwners.delete(workspaceId);
     }
     // Cancel only a rate-limit retry injection already in flight; this hook
     // does not imply the PTY was replaced, so preserve its user/dialog state.
-    const injection = this.#injectionOperations.get(sessionId);
+    const injection = this._injectionOperations.get(sessionId);
     if (injection?.quota) {
-      this.#cancelSessionInjection(sessionId, "quota-auto-resume");
+      this._cancelSessionInjection(sessionId, "quota-auto-resume");
     }
     log.info("quota auto-resume lifecycle received; cleared task retry state", { workspaceId, role, subtype });
-    this.#broadcastState!();
+    this._broadcastState!();
     return false;
   }
 
-  #handleInterruptedTurn(sessionId: string, hook: string): boolean {
-    const binding = this.#resolveTaskBinding(sessionId);
+  _handleInterruptedTurn(sessionId: string, hook: string): boolean {
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return false;
     const { workspace, task, role } = binding;
     if (!RUNNER_OWNED_TURN_STATES.has(task.state) && task.state !== "capturing-context") return true;
-    if ((this.#managedSessionRestarts.get(sessionId) || 0) > 0) return true;
+    if ((this._managedSessionRestarts.get(sessionId) || 0) > 0) return true;
     const activeRole = ["evaluating", "judge-evaluating"].includes(task.state) ? "judge" : "worker";
     if (role !== activeRole) return true;
     const hasRateLimitHold =
-      role === "worker" ? Boolean(task.rateLimitedUntil) : this.#judgeRateLimitedUntil.has(workspace.id);
+      role === "worker" ? Boolean(task.rateLimitedUntil) : this._judgeRateLimitedUntil.has(workspace.id);
     if (hasRateLimitHold) {
       // Exit-based providers rely on the scheduled restart after their CLI has
       // exited for a quota. Their session lifecycle hook is expected here.
-      const rateLimitCtx = this.#rateLimitCtx.get(this.#rlKey(workspace.id, role));
+      const rateLimitCtx = this._rateLimitCtx.get(this._rlKey(workspace.id, role));
       if (hook === "SessionEnd" && rateLimitCtx?.needsRestart) return true;
-      this.#pauseFromRateLimit(workspace, role, `agent ${hook.toLowerCase()} during rate-limit hold`);
+      this._pauseFromRateLimit(workspace, role, `agent ${hook.toLowerCase()} during rate-limit hold`);
       return true;
     }
     // Pausing cancels both outstanding injections. The PTY may still be alive.
-    this.#sessionActivity.delete(sessionId);
+    this._sessionActivity.delete(sessionId);
     task.pausedFromState = "";
-    this.#setTaskState(task, "paused");
-    this.#evaluating.delete(workspace.id);
+    this._setTaskState(task, "paused");
+    this._evaluating.delete(workspace.id);
     const reason = hook === "Interrupt" ? "interrupted" : hook === "StopFailure" ? "stop-failure" : "session-ended";
     const outcome =
       hook === "Interrupt" ? "turn interrupted" : hook === "StopFailure" ? "turn failed" : "session ended";
     const message = `${role === "worker" ? "Worker" : "Judge"} ${outcome} — task paused.`;
-    void this.#logTaskEvent(workspace, `agent-${reason}`, message);
-    this.#raiseTaskAlert(workspace, "failed", message);
-    this.#broadcastState!();
+    void this._logTaskEvent(workspace, `agent-${reason}`, message);
+    this._raiseTaskAlert(workspace, "failed", message);
+    this._broadcastState!();
     return true;
   }
 
@@ -3724,33 +3724,33 @@ export class AgentTaskRunner {
    * pause and say so instead of nudging, retrying, or waiting silently. With
    * the bypass enabled (the default for most providers) this never fires.
    */
-  #handleJudgePermissionPrompt(sessionId: string): boolean {
-    const binding = this.#resolveTaskBinding(sessionId);
+  _handleJudgePermissionPrompt(sessionId: string): boolean {
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding || binding.role !== "judge") return false;
     const { workspace, task } = binding;
     if (task.mode !== "attached" || task.state !== "judge-evaluating") return false;
 
     task.pausedFromState = task.state;
     task.judgePolicyViolation = true;
-    this.#setTaskState(task, "paused");
-    this.#evaluating.delete(workspace.id);
+    this._setTaskState(task, "paused");
+    this._evaluating.delete(workspace.id);
     const roleLabel = COMPANION_ROLE_DISPLAY_NAMES[task.companionRole as CompanionRole];
     log.warn("attached judge hit a permission prompt during evaluation — paused, nothing can answer it", {
       workspaceId: workspace.id,
       sessionId,
       companionRole: task.companionRole,
     });
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       workspace,
       "judge-permission-prompt",
       `${roleLabel} is waiting on a permission prompt during evaluation — paused.`,
     );
-    this.#raiseTaskAlert(
+    this._raiseTaskAlert(
       workspace,
       "failed",
       `${roleLabel} paused on a permission prompt. Answer it in its panel, then Continue — or recreate the loop with permission prompts bypassed.`,
     );
-    this.#broadcastState!();
+    this._broadcastState!();
     return true;
   }
 
@@ -3765,11 +3765,11 @@ export class AgentTaskRunner {
     const parts = sessionId.split(":");
     if (parts.length < 2) return false;
     const workspaceId = parts.slice(0, -1).join(":");
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
 
     log.trace("onSubagentStop: task session sub-agent stopped", { sessionId });
-    void this.#logTaskEvent(workspace, "subagent-stop", "A sub-agent finished");
+    void this._logTaskEvent(workspace, "subagent-stop", "A sub-agent finished");
     return true;
   }
 
@@ -3780,7 +3780,7 @@ export class AgentTaskRunner {
    * classified system-only; this is belt-and-braces).
    */
   onUserPromptSubmit(sessionId: string): boolean {
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return false;
     const { workspace } = binding;
 
@@ -3788,25 +3788,25 @@ export class AgentTaskRunner {
     // A new turn starts. With no runner write waiting for this confirmation it
     // is the user's own message (submitted in some way the input fold did not
     // recognise as Enter): the composer is empty and the agent answers them.
-    const activity = this.#activityFor(sessionId);
-    const runnerWaiting = (this.#submitWaiters.get(sessionId)?.length ?? 0) > 0;
+    const activity = this._activityFor(sessionId);
+    const runnerWaiting = (this._submitWaiters.get(sessionId)?.length ?? 0) > 0;
     activity.turnActive = true;
     activity.turnStartedAt = Date.now();
     activity.lastPromptSubmitAt = activity.turnStartedAt;
-    this.#markPromptReady(sessionId, activity);
+    this._markPromptReady(sessionId, activity);
     activity.sawPromptSubmit = true;
-    const providerKey = this.#promptSubmitProviderKey(sessionId);
-    if (providerKey) this.#promptSubmitProviders.add(providerKey);
+    const providerKey = this._promptSubmitProviderKey(sessionId);
+    if (providerKey) this._promptSubmitProviders.add(providerKey);
     if (!runnerWaiting) {
       activity.userTurn = true;
       activity.pending = false;
     }
     // Krok 1 — this hook also fires for prompts WE inject, so it doubles as the
-    // submit-confirmation signal: release any waiter parked by #injectPrompt.
-    this.#resolveSubmitWaiters(sessionId);
+    // submit-confirmation signal: release any waiter parked by _injectPrompt.
+    this._resolveSubmitWaiters(sessionId);
     // If task is paused and user is taking over, leave it paused — don't
     // resume automatically.  The user can click Continue when ready.
-    void this.#logTaskEvent(workspace, "user-prompt-submit", "User submitted a prompt");
+    void this._logTaskEvent(workspace, "user-prompt-submit", "User submitted a prompt");
     return true;
   }
 
@@ -3818,12 +3818,12 @@ export class AgentTaskRunner {
    * Typing never pauses or stalls a task: it does not touch the task state, the
    * session's incarnation, or any operation in flight. It only records the
    * user's activity, which makes the runner's next write into this session
-   * wait politely (see #awaitPoliteWindow) and withholds the Enter of a write
+   * wait politely (see _awaitPoliteWindow) and withholds the Enter of a write
    * that is going in at this very moment.
    */
   onUserInput(sessionId: string, data?: string | Buffer): void {
-    if (!this.#resolveTaskBinding(sessionId)) return;
-    this.#recordUserInput(sessionId, data);
+    if (!this._resolveTaskBinding(sessionId)) return;
+    this._recordUserInput(sessionId, data);
   }
 
   // ---------------------------------------------------------------------------
@@ -3834,18 +3834,18 @@ export class AgentTaskRunner {
    * Set task state with automatic timing tracking.
    * Tracks startedAt, pausedAt, totalPausedMs, finishedAt across all transitions.
    */
-  #setTaskState(task: RuntimeTaskState, newState: TaskStateKind): void {
+  _setTaskState(task: RuntimeTaskState, newState: TaskStateKind): void {
     // "capturing-context" is attached-only and counts as active for elapsed
     // timing (plan §6.1); "brief-ready"/"awaiting-user" deliberately do not.
     const ACTIVE = new Set(["running", "evaluating", "judge-evaluating", "refreshing", "capturing-context"]);
     const prev = task.state;
     if (prev !== newState && (newState === "paused" || newState === "completed" || newState === "failed")) {
-      const workspaceId = this.#workspaceIdForTask(task);
-      if (workspaceId) this.#advanceTaskLifecycle(workspaceId, `state:${newState}`);
+      const workspaceId = this._workspaceIdForTask(task);
+      if (workspaceId) this._advanceTaskLifecycle(workspaceId, `state:${newState}`);
     }
     if (!ACTIVE.has(newState)) {
-      const workspace = this.#findTaskWorkspace(this.#workspaceIdForTask(task) ?? "");
-      if (workspace) this.#cancelTaskInjections(workspace);
+      const workspace = this._findTaskWorkspace(this._workspaceIdForTask(task) ?? "");
+      if (workspace) this._cancelTaskInjections(workspace);
     }
     const now = Date.now();
 
@@ -3883,19 +3883,19 @@ export class AgentTaskRunner {
     task.state = newState;
 
     // Krok 8 — keep the fs.watch backstop armed only while the task is active.
-    const wsId = this.#workspaceIdForTask(task);
+    const wsId = this._workspaceIdForTask(task);
     if (wsId) {
       if (ACTIVE.has(newState)) {
-        const ws = this.#findTaskWorkspace(wsId);
-        if (ws) void this.#startTaskDirWatcher(ws);
+        const ws = this._findTaskWorkspace(wsId);
+        if (ws) void this._startTaskDirWatcher(ws);
       } else {
-        this.#stopTaskDirWatcher(wsId);
+        this._stopTaskDirWatcher(wsId);
       }
     }
 
     if (wsId && prev !== newState) {
       try {
-        this.#onTaskStateChanged?.(wsId, newState);
+        this._onTaskStateChanged?.(wsId, newState);
       } catch (error) {
         log.warn("task state listener failed", { workspaceId: wsId, error: (error as Error)?.name });
       }
@@ -3905,12 +3905,12 @@ export class AgentTaskRunner {
     // power loss) doesn't leave the on-disk state stale. Without this, the
     // crash-recovery sweep on next startup wouldn't see the task as ACTIVE
     // because the in-memory "running" flag never reached disk.
-    this.#saveState?.();
+    this._saveState?.();
   }
 
   /** Resolve the workspaceId owning a given task object (reference equality). */
-  #workspaceIdForTask(task: RuntimeTaskState): string | null {
-    const state = this.#getState?.();
+  _workspaceIdForTask(task: RuntimeTaskState): string | null {
+    const state = this._getState?.();
     const ws = state?.workspaces.find((w) => isTaskWorkspace(w) && w.task === task);
     return ws?.id ?? null;
   }
@@ -3923,7 +3923,7 @@ export class AgentTaskRunner {
    * judge sends the worker back (or the user rejects the verdict). Check
    * failures re-prompt within the same round, so no new chip is pushed.
    */
-  #ensureRunningRound(task: RuntimeTaskState): TaskRound {
+  _ensureRunningRound(task: RuntimeTaskState): TaskRound {
     const rounds = task.rounds as unknown as TaskRound[];
     const last = rounds?.[rounds.length - 1];
     if (last && last.action === "running") return last;
@@ -3955,7 +3955,7 @@ export class AgentTaskRunner {
   // ---------------------------------------------------------------------------
 
   getTaskState(workspaceId: string): RuntimeTaskState | null {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     return workspace?.task || null;
   }
 
@@ -3965,11 +3965,11 @@ export class AgentTaskRunner {
    * runner's own per-session screen state, never from terminal text.
    */
   getAwaitingUserRoles(workspaceId: string): Array<"worker" | "judge"> {
-    const workspace = this.#findTaskWorkspace(workspaceId);
+    const workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace || workspace.task.mode === "attached") return [];
     const roles: Array<"worker" | "judge"> = [];
     for (const role of ["worker", "judge"] as const) {
-      if (this.#sessionActivity.get(sessionIdFor(workspace, role))?.uiState === "dialog") roles.push(role);
+      if (this._sessionActivity.get(sessionIdFor(workspace, role))?.uiState === "dialog") roles.push(role);
     }
     return roles;
   }
@@ -3979,7 +3979,7 @@ export class AgentTaskRunner {
    * provider configured for that panel (worker or judge).
    */
   getIdleTimeout(sessionId: string): number | null {
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return null;
     const { task, role } = binding;
     // Attached tasks never set workerProviderConfig (the Primary's provider
@@ -3998,7 +3998,7 @@ export class AgentTaskRunner {
    * Returns serializable snapshot of all task workspaces for payload broadcast.
    */
   getTaskSnapshot(): Record<string, unknown> {
-    const state = this.#getState?.();
+    const state = this._getState?.();
     const result: Record<string, unknown> = {};
     if (!state) return result;
     for (const workspace of state.workspaces) {
@@ -4025,7 +4025,7 @@ export class AgentTaskRunner {
         )
           ? "headless-copilot"
           : "interactive",
-        judgeProgrammaticRunning: this.#programmaticJudges.has(workspace.id),
+        judgeProgrammaticRunning: this._programmaticJudges.has(workspace.id),
         startedAt: task.startedAt || null,
         totalPausedMs: task.totalPausedMs || 0,
         pausedAt: task.pausedAt || null,
@@ -4049,8 +4049,8 @@ export class AgentTaskRunner {
   // Worker evaluation
   // ---------------------------------------------------------------------------
 
-  async #evaluateWorker(initialWorkspace: TaskWorkspaceState): Promise<void> {
-    const workspace = this.#findTaskWorkspace(initialWorkspace.id);
+  async _evaluateWorker(initialWorkspace: TaskWorkspaceState): Promise<void> {
+    const workspace = this._findTaskWorkspace(initialWorkspace.id);
     if (!workspace || workspace.task.taskId !== initialWorkspace.task.taskId) return;
     const task = workspace.task;
     const workspaceId = workspace.id;
@@ -4058,15 +4058,15 @@ export class AgentTaskRunner {
     // Attached (Companion loop) tasks never run project checks or the legacy
     // judge — route to the attached round gate instead (plan §6.2/§8.4). This
     // guard is the single dispatch point for every call site, including the
-    // periodic WORK_LOCK probe (#performWorkLockOverrideCheck), which fires on
+    // periodic WORK_LOCK probe (_performWorkLockOverrideCheck), which fires on
     // its own timer and isn't gated by onAgentIdle's earlier attached dispatch.
     if (task.mode === "attached") {
-      await this.#evaluateCompanionRound(workspace);
+      await this._evaluateCompanionRound(workspace);
       return;
     }
 
     // Re-entrance guard
-    if (this.#evaluating.has(workspaceId)) {
+    if (this._evaluating.has(workspaceId)) {
       log.debug("evaluation already in progress", { workspaceId });
       return;
     }
@@ -4074,40 +4074,40 @@ export class AgentTaskRunner {
     // Reaching evaluation means the worker produced output — the rate-limit
     // cycle (if any) is over. Clear the retry counter so the next limit hit
     // starts fresh, not accumulating retries from earlier rounds.
-    this.#clearRateLimitCtx(workspaceId);
+    this._clearRateLimitCtx(workspaceId);
 
-    const generation = this.#beginStandardEvaluation(workspaceId);
-    const operation = this.#captureTaskOperation(workspace, "standard-worker-evaluation", { round: true });
+    const generation = this._beginStandardEvaluation(workspaceId);
+    const operation = this._captureTaskOperation(workspace, "standard-worker-evaluation", { round: true });
 
-    // Effect.acquireRelease ensures #evaluating is always cleared even on
+    // Effect.acquireRelease ensures _evaluating is always cleared even on
     // unexpected errors — replaces the manual try/finally pattern.
     await runEffect(
       Effect.scoped(
         Effect.acquireRelease(
           Effect.sync(() => {
             if (
-              !this.#currentTaskOperation(operation) ||
-              this.#standardTaskRunGeneration.get(workspaceId) !== generation ||
-              this.#evaluating.has(workspaceId)
+              !this._currentTaskOperation(operation) ||
+              this._standardTaskRunGeneration.get(workspaceId) !== generation ||
+              this._evaluating.has(workspaceId)
             )
               return null;
-            this.#evaluating.add(workspaceId);
-            this.#evaluationOwners.set(workspaceId, operation.id);
+            this._evaluating.add(workspaceId);
+            this._evaluationOwners.set(workspaceId, operation.id);
             return operation.id;
           }),
           (owner) =>
             Effect.sync(() => {
-              if (owner !== null && this.#evaluationOwners.get(workspaceId) === owner) {
-                this.#evaluationOwners.delete(workspaceId);
-                this.#evaluating.delete(workspaceId);
-                this.#programmaticJudges.delete(workspaceId);
+              if (owner !== null && this._evaluationOwners.get(workspaceId) === owner) {
+                this._evaluationOwners.delete(workspaceId);
+                this._evaluating.delete(workspaceId);
+                this._programmaticJudges.delete(workspaceId);
               }
             }),
         ).pipe(
           Effect.flatMap((owner) =>
             owner === null
               ? Effect.succeed(undefined)
-              : Effect.promise(() => this.#evaluateWorkerBody(workspace, generation, operation)),
+              : Effect.promise(() => this._evaluateWorkerBody(workspace, generation, operation)),
           ),
         ),
       ),
@@ -4116,7 +4116,7 @@ export class AgentTaskRunner {
       log.error("evaluateWorker failed", { workspaceId, err: (err as Error)?.message });
       // Krok 4 — capture the state we fell from (evaluating/judge-evaluating) so
       // a later Continue resumes to the right place.
-      const current = this.#getCurrentStandardTask(
+      const current = this._getCurrentStandardTask(
         workspaceId,
         operation.taskId,
         operation.round ?? 0,
@@ -4126,17 +4126,17 @@ export class AgentTaskRunner {
       );
       if (!current) return;
       current.task.pausedFromState = current.task.state;
-      this.#setTaskState(current.task, "paused");
-      void this.#logTaskEvent(
+      this._setTaskState(current.task, "paused");
+      void this._logTaskEvent(
         current,
         "evaluation-error",
         `Evaluation failed: ${(err as Error)?.message || "unknown"}`,
       );
-      this.#broadcastState!();
+      this._broadcastState!();
     });
   }
 
-  async #evaluateWorkerBody(
+  async _evaluateWorkerBody(
     initialWorkspace: TaskWorkspaceState,
     generation: number,
     operation: TaskOperationContext,
@@ -4149,7 +4149,7 @@ export class AgentTaskRunner {
     const roundNumber = runRound || 1;
     let round: TaskRound;
     const refresh = (states: ReadonlySet<string>): boolean => {
-      const fresh = this.#getCurrentStandardTask(workspaceId, taskId, runRound, generation, states, operation);
+      const fresh = this._getCurrentStandardTask(workspaceId, taskId, runRound, generation, states, operation);
       if (!fresh) return false;
       const freshRound = [...(fresh.task.rounds as unknown as TaskRound[])]
         .reverse()
@@ -4162,7 +4162,7 @@ export class AgentTaskRunner {
     };
 
     const evalStart = Date.now();
-    const initial = this.#getCurrentStandardTask(
+    const initial = this._getCurrentStandardTask(
       workspaceId,
       taskId,
       runRound,
@@ -4173,14 +4173,14 @@ export class AgentTaskRunner {
     if (!initial) return;
     workspace = initial;
     task = initial.task;
-    this.#setTaskState(task, "evaluating");
-    this.#broadcastState!();
+    this._setTaskState(task, "evaluating");
+    this._broadcastState!();
 
     // A "running" round was pushed when the worker iteration began (by
     // startTask / onAgentIdle first inject / re-prompt / shower). Reuse it
     // so the chip's identity doesn't change between "currently working" and
     // "being evaluated" — only the action label updates.
-    round = this.#ensureRunningRound(task);
+    round = this._ensureRunningRound(task);
     round.action = "evaluating";
     round.checks = [];
     round.judgeVerdict = null;
@@ -4198,7 +4198,7 @@ export class AgentTaskRunner {
     round.judgeVerdict = null;
     round.judgeReason = "";
     round.checks.push(...(builtInChecks as CheckResult[]));
-    this.#broadcastState!(); // Stream built-in results to UI
+    this._broadcastState!(); // Stream built-in results to UI
     for (const c of builtInChecks) {
       log.debug("built-in check", { workspaceId, check: c.label, passed: c.passed });
     }
@@ -4233,7 +4233,7 @@ export class AgentTaskRunner {
       evalMs,
     });
     const checkSummary = round.checks.map((c) => `${c.passed ? "PASS" : "FAIL"} ${c.label}`).join(", ");
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       workspace,
       "evaluation-complete",
       `${passedCount}/${round.checks.length} passed (${evalMs}ms). ${checkSummary}`,
@@ -4250,53 +4250,53 @@ export class AgentTaskRunner {
       // A round only advances when the judge sends the worker back; check
       // failures are just another worker attempt in the current round, so we
       // keep the same chip (action flips back to "running" so subsequent
-      // #ensureRunningRound calls reuse this entry).
-      if (this.#shouldShower(task)) {
+      // _ensureRunningRound calls reuse this entry).
+      if (this._shouldShower(task)) {
         log.info("shower mode triggered before re-prompt", {
           workspaceId,
           round: task.currentRound,
           lastShower: task.lastShowerRound || 0,
         });
         round.action = "shower";
-        this.#setTaskState(task, "refreshing");
-        void this.#logTaskEvent(
+        this._setTaskState(task, "refreshing");
+        void this._logTaskEvent(
           workspace,
           "shower-started",
           "Refreshing Worker context (killing session, writing handoff)",
         );
-        this.#broadcastState!();
-        const showerOk = await this.#performShower(workspace);
+        this._broadcastState!();
+        const showerOk = await this._performShower(workspace);
         if (!refresh(new Set(["refreshing"]))) return;
         if (showerOk) {
-          this.#setTaskState(task, "running");
+          this._setTaskState(task, "running");
           round.action = "running";
           log.info("shower completed, waiting for refreshed worker", { workspaceId });
-          void this.#logTaskEvent(workspace, "shower-completed", "Worker session restarted with fresh context");
+          void this._logTaskEvent(workspace, "shower-completed", "Worker session restarted with fresh context");
         } else {
           log.warn("shower failed, falling back to normal re-prompt", { workspaceId });
-          void this.#logTaskEvent(workspace, "shower-failed", "Handoff not written in time, falling back to re-prompt");
-          const useWorkerFile = await this.#ensureFormatFlag(task, workspace);
+          void this._logTaskEvent(workspace, "shower-failed", "Handoff not written in time, falling back to re-prompt");
+          const useWorkerFile = await this._ensureFormatFlag(task, workspace);
           if (!refresh(new Set(["refreshing"]))) return;
           task.useWorkerFile ??= useWorkerFile;
           const prompt = buildRePrompt(task, round);
           const workerSessionId = `${workspaceId}:${task.workerPanelId}`;
-          if (!(await this.#injectPrompt(workerSessionId, prompt, workspace))) return;
+          if (!(await this._injectPrompt(workerSessionId, prompt, workspace))) return;
           if (!refresh(new Set(["refreshing"]))) return;
-          this.#setTaskState(task, "running");
+          this._setTaskState(task, "running");
           round.action = "running";
         }
       } else {
-        const useWorkerFile = await this.#ensureFormatFlag(task, workspace);
+        const useWorkerFile = await this._ensureFormatFlag(task, workspace);
         if (!refresh(new Set(["evaluating"]))) return;
         task.useWorkerFile ??= useWorkerFile;
         const prompt = buildRePrompt(task, round);
         const workerSessionId = `${workspaceId}:${task.workerPanelId}`;
-        if (!(await this.#injectPrompt(workerSessionId, prompt, workspace))) return;
+        if (!(await this._injectPrompt(workerSessionId, prompt, workspace))) return;
         if (!refresh(new Set(["evaluating"]))) return;
-        this.#setTaskState(task, "running");
+        this._setTaskState(task, "running");
         round.action = "running";
         log.info("worker re-prompted", { workspaceId, round: task.currentRound });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "worker-reprompted",
           "Checks failed, Worker re-prompted with failure details",
@@ -4322,7 +4322,7 @@ export class AgentTaskRunner {
           workspaceId,
           verdict: staleVerdict.verdict,
         });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "verdict-discarded",
           `Discarded an unconsumed judge verdict (${staleVerdict.verdict}): ${staleVerdict.reason || ""}`,
@@ -4339,7 +4339,7 @@ export class AgentTaskRunner {
       const gitContextMs = Date.now() - judgeSetupStart;
 
       const judgeSessionId = `${workspaceId}:${task.judgePanelId}`;
-      const useWorkerFile = await this.#ensureFormatFlag(task, workspace);
+      const useWorkerFile = await this._ensureFormatFlag(task, workspace);
       if (!refresh(new Set(["evaluating"]))) return;
       task.useWorkerFile ??= useWorkerFile;
       const judgePrompt = await buildJudgePrompt(task, round, gitContext, workspace.cwd);
@@ -4347,15 +4347,15 @@ export class AgentTaskRunner {
       if (
         shouldUseProgrammaticCopilotJudge(task.judgeProviderConfig, process.platform, workspace.sandboxEnabled === true)
       ) {
-        this.#setTaskState(task, "judge-evaluating");
-        this.#programmaticJudges.add(workspaceId);
-        this.#broadcastState!();
-        void this.#logTaskEvent(
+        this._setTaskState(task, "judge-evaluating");
+        this._programmaticJudges.add(workspaceId);
+        this._broadcastState!();
+        void this._logTaskEvent(
           workspace,
           "judge-requested",
           `All checks passed. Running Copilot judge in programmatic mode on Windows (git: ${gitContextMs}ms)`,
         );
-        const judgeResult = await this.#runProgrammaticCopilotJudge(workspace, judgePrompt);
+        const judgeResult = await this._runProgrammaticCopilotJudge(workspace, judgePrompt);
         if (!refresh(new Set(["judge-evaluating"]))) return;
         const totalJudgeMs = Date.now() - judgeSetupStart;
         const judgeSummaryTail = tailLines(judgeResult.stderr || judgeResult.stdout, MAX_OUTPUT_TAIL);
@@ -4368,7 +4368,7 @@ export class AgentTaskRunner {
         } else {
           log.info("programmatic Copilot judge completed", { workspaceId, round: task.currentRound, totalJudgeMs });
         }
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "judge-programmatic-finished",
           `Copilot judge finished in programmatic mode (${totalJudgeMs}ms, exit ${judgeResult.exitCode})${
@@ -4376,34 +4376,34 @@ export class AgentTaskRunner {
           }`,
         );
         task.judgeNudged = true;
-        await this.#handleJudgeVerdict(workspace, "programmatic");
+        await this._handleJudgeVerdict(workspace, "programmatic");
         return;
       }
 
       // Clear judge context for independent evaluation, then inject prompt
-      if (!(await this.#clearSessionContext(judgeSessionId, workspace))) return;
+      if (!(await this._clearSessionContext(judgeSessionId, workspace))) return;
       if (!refresh(new Set(["evaluating"]))) return;
-      if (!(await this.#injectPrompt(judgeSessionId, judgePrompt, workspace))) return;
+      if (!(await this._injectPrompt(judgeSessionId, judgePrompt, workspace))) return;
       if (!refresh(new Set(["evaluating"]))) return;
       round.action = "judge-requested";
       const totalSetupMs = Date.now() - judgeSetupStart;
-      this.#setTaskState(task, "judge-evaluating");
+      this._setTaskState(task, "judge-evaluating");
       log.info("judge evaluation requested", { workspaceId, round: task.currentRound, gitContextMs, totalSetupMs });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "judge-requested",
         `All checks passed. Judge prompt injected (git: ${gitContextMs}ms, total setup: ${totalSetupMs}ms)`,
       );
     }
 
-    this.#broadcastState!();
+    this._broadcastState!();
   }
 
   // ---------------------------------------------------------------------------
   // Judge verdict handling
   // ---------------------------------------------------------------------------
 
-  async #handleJudgeVerdict(
+  async _handleJudgeVerdict(
     initialWorkspace: TaskWorkspaceState,
     source = "manual",
     operation?: TaskOperationContext,
@@ -4414,28 +4414,28 @@ export class AgentTaskRunner {
     const taskId = task.taskId;
     const currentRound = task.currentRound;
     const taskOperation =
-      operation ?? this.#captureTaskOperation(workspace, `judge-verdict:${source}`, { round: true });
-    const initial = this.#currentTaskOperation(taskOperation, new Set(["judge-evaluating"]));
+      operation ?? this._captureTaskOperation(workspace, `judge-verdict:${source}`, { round: true });
+    const initial = this._currentTaskOperation(taskOperation, new Set(["judge-evaluating"]));
     if (!initial) return;
     workspace = initial;
     task = workspace.task;
-    const generation = this.#standardTaskRunGeneration.get(workspaceId) ?? 0;
+    const generation = this._standardTaskRunGeneration.get(workspaceId) ?? 0;
     const judgeSessionId = `${workspaceId}:${task.judgePanelId}`;
     // Krok 2 — an idle_prompt Notification (Claude's 60s "waiting for input")
     // is NOT proof the turn ended: our prompt may just be sitting unsubmitted in
     // the composer. Treat it as "keep waiting", never as a turn boundary.
     const isIdlePromptOnly = source.includes("idle_prompt") || source.includes("notification");
-    const activeVerdict = this.#handlingStandardVerdict.get(workspaceId);
+    const activeVerdict = this._handlingStandardVerdict.get(workspaceId);
     if (activeVerdict) {
-      if (activeVerdict.idleOnly && !isIdlePromptOnly) this.#pendingStandardVerdict.set(workspaceId, source);
+      if (activeVerdict.idleOnly && !isIdlePromptOnly) this._pendingStandardVerdict.set(workspaceId, source);
       return;
     }
-    this.#handlingStandardVerdict.set(workspaceId, { owner: taskOperation.id, idleOnly: isIdlePromptOnly });
+    this._handlingStandardVerdict.set(workspaceId, { owner: taskOperation.id, idleOnly: isIdlePromptOnly });
 
     try {
       const verdict = await readVerdict(workspace.cwd, task.taskId, log);
-      if (!this.#currentTaskOperation(taskOperation, new Set(["judge-evaluating"]))) return;
-      let current = this.#getCurrentStandardTask(
+      if (!this._currentTaskOperation(taskOperation, new Set(["judge-evaluating"]))) return;
+      let current = this._getCurrentStandardTask(
         workspaceId,
         taskId,
         currentRound,
@@ -4450,7 +4450,7 @@ export class AgentTaskRunner {
         // Krok 9c — under a judge rate-limit hold, the judge can't act until the
         // window resets; wait for the scheduled resume rather than nudging or
         // giving up. (An existing verdict is handled below, regardless of hold.)
-        const judgeHold = this.#judgeRateLimitedUntil.get(workspaceId);
+        const judgeHold = this._judgeRateLimitedUntil.get(workspaceId);
         if (judgeHold && judgeHold > Date.now()) {
           log.info("judge verdict missing under rate-limit hold — waiting for resume", { workspaceId });
           return;
@@ -4466,13 +4466,13 @@ export class AgentTaskRunner {
         // the verdict as text instead of writing the file. An idle after the
         // user talked to the Judge may answer THEM, not the evaluation — it
         // must not spend the nudge (and then the task) on their Q&A.
-        const userInterjected = this.#userInterjected(judgeSessionId);
+        const userInterjected = this._userInterjected(judgeSessionId);
         if (!current.task.judgeNudged || userInterjected) {
           if (current.task.judgeNudged) {
             log.info("judge verdict missing after the user's own turn — reminding the Judge again", {
               workspaceId,
               source,
-              ...this.#politeLogContext(judgeSessionId),
+              ...this._politeLogContext(judgeSessionId),
             });
           }
           current.task.judgeNudged = true;
@@ -4483,8 +4483,8 @@ export class AgentTaskRunner {
           // rubber-stamp unevaluated work as complete.
           const nudge = `You MUST write your verdict to ${dir}/${VERDICT_FILE} as a JSON file now. Use the Write tool or cat/heredoc. Example:\n\n{"verdict": "continue", "reason": "Describe what still needs work."}\n\nWrite the file now.`;
           log.info("judge verdict file missing, sending nudge", { workspaceId });
-          void this.#logTaskEvent(workspace, "judge-nudged", "Verdict file missing — reminded Judge to write it");
-          current = this.#getCurrentStandardTask(
+          void this._logTaskEvent(workspace, "judge-nudged", "Verdict file missing — reminded Judge to write it");
+          current = this._getCurrentStandardTask(
             workspaceId,
             taskId,
             currentRound,
@@ -4493,8 +4493,8 @@ export class AgentTaskRunner {
             taskOperation,
           );
           if (!current) return;
-          if (!(await this.#injectPrompt(judgeSessionId, nudge, current))) return;
-          current = this.#getCurrentStandardTask(
+          if (!(await this._injectPrompt(judgeSessionId, nudge, current))) return;
+          current = this._getCurrentStandardTask(
             workspaceId,
             taskId,
             currentRound,
@@ -4503,14 +4503,14 @@ export class AgentTaskRunner {
             taskOperation,
           );
           if (!current) return;
-          this.#broadcastState!();
-          return; // Wait for next judge idle — will re-enter #handleJudgeVerdict
+          this._broadcastState!();
+          return; // Wait for next judge idle — will re-enter _handleJudgeVerdict
         }
 
         // Already nudged. Before giving up, check the judge isn't provably still
         // working (subagents running, output in the last 30s). "Judge idle" ≠
         // "judge done" — a premature pause here is incident A.
-        if (this.#isSessionBusy?.(judgeSessionId)) {
+        if (this._isSessionBusy?.(judgeSessionId)) {
           log.info("judge verdict still missing but judge is busy — waiting", { workspaceId, source });
           return;
         }
@@ -4518,28 +4518,28 @@ export class AgentTaskRunner {
         // Nudged + a real Stop + not busy + still no verdict → give up.
         log.warn("judge verdict file missing after nudge", { workspaceId, round: current.task.currentRound });
         current.task.pausedFromState = "judge-evaluating"; // Krok 4 — resume reads the verdict
-        this.#setTaskState(current.task, "paused");
-        void this.#logTaskEvent(
+        this._setTaskState(current.task, "paused");
+        void this._logTaskEvent(
           current,
           "judge-give-up",
           "Judge produced no verdict after nudge + Stop (not busy) — pausing.",
         ); // Krok 2/7
-        this.#broadcastState!();
-        this.#raiseTaskAlert(current, "failed", "Judge did not produce a verdict file");
+        this._broadcastState!();
+        this._raiseTaskAlert(current, "failed", "Judge did not produce a verdict file");
         return;
       }
 
       // A real verdict supersedes any judge rate-limit hold (incident C). The
       // judge cycle succeeded → reset its per-role retry counter too.
-      this.#judgeRateLimitedUntil.delete(workspaceId);
-      this.#clearRateLimitResumeTimer(workspaceId, "judge");
-      this.#rateLimitCtx.delete(this.#rlKey(workspaceId, "judge"));
+      this._judgeRateLimitedUntil.delete(workspaceId);
+      this._clearRateLimitResumeTimer(workspaceId, "judge");
+      this._rateLimitCtx.delete(this._rlKey(workspaceId, "judge"));
 
       log.info("judge verdict", { workspaceId, verdict: verdict.verdict, reason: verdict.reason });
-      void this.#logTaskEvent(workspace, "judge-verdict", `Verdict: ${verdict.verdict}. ${verdict.reason || ""}`);
+      void this._logTaskEvent(workspace, "judge-verdict", `Verdict: ${verdict.verdict}. ${verdict.reason || ""}`);
 
       // Bail out if user paused/reset while reading verdict.
-      current = this.#getCurrentStandardTask(
+      current = this._getCurrentStandardTask(
         workspaceId,
         taskId,
         currentRound,
@@ -4560,13 +4560,13 @@ export class AgentTaskRunner {
 
       if (verdict.verdict === "complete") {
         liveTask.verifiedHead = liveTask.verificationHead;
-        this.#setTaskState(liveTask, "completed");
+        this._setTaskState(liveTask, "completed");
         if (lastRound) lastRound.action = "completed";
         log.info("task completed by judge verdict", { workspaceId, rounds: task.currentRound });
-        void this.#logTaskEvent(liveWorkspace, "task-completed", verdict.reason || "Judge approved");
-        this.#raiseTaskAlert(liveWorkspace, "completed", verdict.reason ? `Judge: ${verdict.reason}` : undefined);
+        void this._logTaskEvent(liveWorkspace, "task-completed", verdict.reason || "Judge approved");
+        this._raiseTaskAlert(liveWorkspace, "completed", verdict.reason ? `Judge: ${verdict.reason}` : undefined);
         // Tell the Worker to stop — otherwise Claude Code continues autonomously
-        this.#notifyWorkerTaskEnded(liveWorkspace, "completed");
+        this._notifyWorkerTaskEnded(liveWorkspace, "completed");
       } else {
         // "continue" — re-prompt worker with judge feedback
         // Preserve judge instructions for shower mode (survives session restart)
@@ -4579,20 +4579,20 @@ export class AgentTaskRunner {
         }
 
         if (liveTask.currentRound >= liveTask.maxRounds) {
-          this.#setTaskState(liveTask, "failed");
+          this._setTaskState(liveTask, "failed");
           if (lastRound) lastRound.action = "failed";
           log.info("task failed: max rounds after judge", { workspaceId, rounds: task.currentRound });
-          void this.#logTaskEvent(liveWorkspace, "task-failed", `Max rounds after judge. ${verdict.reason || ""}`);
-          this.#raiseTaskAlert(liveWorkspace, "failed", `Max rounds reached. Judge: ${verdict.reason || "incomplete"}`);
-          this.#notifyWorkerTaskEnded(liveWorkspace, "failed");
+          void this._logTaskEvent(liveWorkspace, "task-failed", `Max rounds after judge. ${verdict.reason || ""}`);
+          this._raiseTaskAlert(liveWorkspace, "failed", `Max rounds reached. Judge: ${verdict.reason || "incomplete"}`);
+          this._notifyWorkerTaskEnded(liveWorkspace, "failed");
         } else {
           // Judge sent the worker back — this starts a new round. The worker
           // removed WORK_LOCK at the end of the previous round (that's how it
           // signaled completion), so put it back BEFORE injecting the prompt.
           // Otherwise the worker reads an absent lock and mistakes the next
           // round for "task already done", refusing to do further work.
-          await this.#recreateWorkLock(current, "judgeVerdict-continue");
-          current = this.#getCurrentStandardTask(
+          await this._recreateWorkLock(current, "judgeVerdict-continue");
+          current = this._getCurrentStandardTask(
             workspaceId,
             taskId,
             currentRound,
@@ -4602,8 +4602,8 @@ export class AgentTaskRunner {
           );
           if (!current) return;
 
-          const useWorkerFile = await this.#ensureFormatFlag(current.task, current);
-          current = this.#getCurrentStandardTask(
+          const useWorkerFile = await this._ensureFormatFlag(current.task, current);
+          current = this._getCurrentStandardTask(
             workspaceId,
             taskId,
             currentRound,
@@ -4619,8 +4619,8 @@ export class AgentTaskRunner {
           // Clear worker context before each new round so the agent starts fresh
           // without accumulating stale context from prior rounds.
           try {
-            if (!(await this.#clearSessionContext(workerSessionId, current))) return;
-            current = this.#getCurrentStandardTask(
+            if (!(await this._clearSessionContext(workerSessionId, current))) return;
+            current = this._getCurrentStandardTask(
               workspaceId,
               taskId,
               currentRound,
@@ -4635,7 +4635,7 @@ export class AgentTaskRunner {
               err: (err as Error)?.message,
             });
           }
-          current = this.#getCurrentStandardTask(
+          current = this._getCurrentStandardTask(
             workspaceId,
             taskId,
             currentRound,
@@ -4644,8 +4644,8 @@ export class AgentTaskRunner {
             taskOperation,
           );
           if (!current) return;
-          if (!(await this.#injectPrompt(workerSessionId, prompt, current))) return;
-          current = this.#getCurrentStandardTask(
+          if (!(await this._injectPrompt(workerSessionId, prompt, current))) return;
+          current = this._getCurrentStandardTask(
             workspaceId,
             taskId,
             currentRound,
@@ -4654,13 +4654,13 @@ export class AgentTaskRunner {
             taskOperation,
           );
           if (!current) return;
-          this.#setTaskState(current.task, "running");
+          this._setTaskState(current.task, "running");
           const currentLastRound = (current.task.rounds as unknown as TaskRound[]).at(-1);
           if (currentLastRound) currentLastRound.action = "re-prompted";
           current.task.currentRound += 1;
-          this.#ensureRunningRound(current.task);
+          this._ensureRunningRound(current.task);
           log.info("worker re-prompted with judge feedback", { workspaceId, round: current.task.currentRound });
-          void this.#logTaskEvent(
+          void this._logTaskEvent(
             current,
             "worker-reprompted",
             `Judge feedback: ${verdict.reason || "continue working"}`,
@@ -4668,10 +4668,10 @@ export class AgentTaskRunner {
         }
       }
 
-      this.#broadcastState!();
+      this._broadcastState!();
     } catch (err: unknown) {
       log.error("handleJudgeVerdict failed", { workspaceId, err: (err as Error)?.message });
-      const current = this.#getCurrentStandardTask(
+      const current = this._getCurrentStandardTask(
         workspaceId,
         taskId,
         currentRound,
@@ -4682,29 +4682,29 @@ export class AgentTaskRunner {
       if (!current) return;
       // Krok 4 — resume should re-read the verdict, so record judge-evaluating.
       current.task.pausedFromState = "judge-evaluating";
-      this.#setTaskState(current.task, "paused");
-      void this.#logTaskEvent(
+      this._setTaskState(current.task, "paused");
+      void this._logTaskEvent(
         current,
         "judge-error",
         `Verdict handling failed: ${(err as Error)?.message || "unknown"}`,
       );
-      this.#broadcastState!();
+      this._broadcastState!();
     } finally {
-      if (this.#handlingStandardVerdict.get(workspaceId)?.owner === taskOperation.id) {
-        this.#handlingStandardVerdict.delete(workspaceId);
-        const pending = this.#pendingStandardVerdict.get(workspaceId);
-        this.#pendingStandardVerdict.delete(workspaceId);
+      if (this._handlingStandardVerdict.get(workspaceId)?.owner === taskOperation.id) {
+        this._handlingStandardVerdict.delete(workspaceId);
+        const pending = this._pendingStandardVerdict.get(workspaceId);
+        this._pendingStandardVerdict.delete(workspaceId);
         // Asked only when a signal was queued — this pass usually just moved
         // the task on itself (judge-evaluating → running, next round). This
         // pass held the verdict guard throughout, so a task that advanced was
         // advanced by it, and the queued signal is moot.
         const current = pending
-          ? this.#currentTaskOperation(taskOperation, new Set(["judge-evaluating"]), {
+          ? this._currentTaskOperation(taskOperation, new Set(["judge-evaluating"]), {
               expectedRefusal: { reason: "verdict-pass-advanced-task", checks: TASK_ADVANCED_CHECKS },
             })
           : null;
         if (pending && current) {
-          void this.#handleJudgeVerdict(current, pending).catch((err: unknown) => {
+          void this._handleJudgeVerdict(current, pending).catch((err: unknown) => {
             log.error("queued judge verdict handling failed", { workspaceId, err: (err as Error)?.message });
           });
         }
@@ -4908,28 +4908,28 @@ export class AgentTaskRunner {
 
   /** Attached counterpart to startTask's body — dispatches by current state
    * instead of always injecting the initial worker prompt. */
-  async #startAttachedTask(
+  async _startAttachedTask(
     initialWorkspace: TaskWorkspaceState,
     inheritedOperation?: TaskOperationContext,
   ): Promise<boolean> {
     let workspace = initialWorkspace;
     const actionableState = workspace.task.state;
     if (actionableState !== "idle" && actionableState !== "brief-ready") return false;
-    if (!this.#assertAttachedPrimaryAvailable(workspace, "Start")) return false;
+    if (!this._assertAttachedPrimaryAvailable(workspace, "Start")) return false;
     if (!inheritedOperation) {
-      this.#advanceTaskLifecycle(workspace.id, "attached-start");
-      const fresh = this.#findTaskWorkspace(workspace.id);
+      this._advanceTaskLifecycle(workspace.id, "attached-start");
+      const fresh = this._findTaskWorkspace(workspace.id);
       if (!fresh || fresh.task.taskId !== workspace.task.taskId) return false;
       workspace = fresh;
     }
     const operation =
       inheritedOperation ??
-      this.#captureTaskOperation(workspace, "attached-start", {
+      this._captureTaskOperation(workspace, "attached-start", {
         round: workspace.task.state === "brief-ready",
       });
     let task = workspace.task;
     const refresh = (states?: ReadonlySet<string>): boolean => {
-      const fresh = this.#currentTaskOperation(operation, states);
+      const fresh = this._currentTaskOperation(operation, states);
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -4944,7 +4944,7 @@ export class AgentTaskRunner {
       task.verificationHead = undefined;
       task.verifiedHead = undefined;
       const sessionId = sessionIdFor(workspace, "worker");
-      this.#setTaskState(task, "capturing-context");
+      this._setTaskState(task, "capturing-context");
       // Stamped BEFORE the prompt goes out: nothing ever deletes CONTEXT.md /
       // HANDOFF.md, so this is the only thing separating "the Primary just
       // wrote a capture" from "a capture from before the last Reset is still
@@ -4952,7 +4952,7 @@ export class AgentTaskRunner {
       task.captureStartedAt = new Date().toISOString();
       const prompt = buildContextCapturePrompt(task);
       try {
-        if (!(await this.#injectPrompt(sessionId, prompt, workspace))) return false;
+        if (!(await this._injectPrompt(sessionId, prompt, workspace))) return false;
         if (!refresh(new Set(["capturing-context"]))) return false;
       } catch (err: unknown) {
         if (!refresh(new Set(["capturing-context"]))) return false;
@@ -4960,14 +4960,14 @@ export class AgentTaskRunner {
           workspaceId,
           err: (err as Error)?.message,
         });
-        this.#setTaskState(task, "idle");
+        this._setTaskState(task, "idle");
         task.captureStartedAt = undefined;
-        this.#broadcastState!();
+        this._broadcastState!();
         return false;
       }
       log.info("attached task: capture prompt sent to Primary", { workspaceId });
-      void this.#logTaskEvent(workspace, "capture-started", "Capture prompt sent to the Primary conversation.");
-      this.#broadcastState!();
+      void this._logTaskEvent(workspace, "capture-started", "Capture prompt sent to the Primary conversation.");
+      this._broadcastState!();
       return true;
     }
 
@@ -4975,23 +4975,23 @@ export class AgentTaskRunner {
       task.contextApprovedAt = new Date().toISOString();
       task.currentRound = 1;
       task.rounds = [];
-      this.#ensureRunningRound(task);
-      this.#setTaskState(task, "evaluating");
-      void this.#logTaskEvent(workspace, "baseline-started", "Baseline companion evaluation requested.");
-      this.#broadcastState!();
-      const evaluationOperation = this.#captureTaskOperation(workspace, "attached-baseline", {
+      this._ensureRunningRound(task);
+      this._setTaskState(task, "evaluating");
+      void this._logTaskEvent(workspace, "baseline-started", "Baseline companion evaluation requested.");
+      this._broadcastState!();
+      const evaluationOperation = this._captureTaskOperation(workspace, "attached-baseline", {
         round: true,
       });
       try {
-        await this.#requestCompanionEvaluation(workspace, "baseline", null, evaluationOperation);
+        await this._requestCompanionEvaluation(workspace, "baseline", null, evaluationOperation);
       } catch (err: unknown) {
         if (refresh(new Set(["evaluating"]))) {
-          this.#setTaskState(task, "brief-ready");
+          this._setTaskState(task, "brief-ready");
           log.error("startAttachedTask: baseline evaluation failed", {
             workspaceId,
             err: (err as Error)?.message,
           });
-          this.#broadcastState!();
+          this._broadcastState!();
         }
         return false;
       }
@@ -5003,7 +5003,7 @@ export class AgentTaskRunner {
   }
 
   /** Attached counterpart to onAgentIdle's dispatch body. */
-  #onAttachedAgentIdle(
+  _onAttachedAgentIdle(
     workspace: TaskWorkspaceState,
     role: TaskBindingRole,
     sessionId: string,
@@ -5022,7 +5022,7 @@ export class AgentTaskRunner {
 
     if (role === "worker") {
       if (task.state === "capturing-context") {
-        this.#checkCaptureReadiness(workspace, sessionId).catch((err: unknown) => {
+        this._checkCaptureReadiness(workspace, sessionId).catch((err: unknown) => {
           log.error("checkCaptureReadiness error", { workspaceId, err: (err as Error)?.message });
         });
         return true;
@@ -5034,40 +5034,40 @@ export class AgentTaskRunner {
         if (task.showerResumePrompt) {
           const prompt = task.showerResumePrompt;
           task.showerResumePrompt = "";
-          this.#injectPrompt(sessionId, prompt, workspace).catch((err: unknown) => {
+          this._injectPrompt(sessionId, prompt, workspace).catch((err: unknown) => {
             log.error("primary recovery prompt injection failed", { workspaceId, err: (err as Error)?.message });
           });
-          this.#broadcastState!();
+          this._broadcastState!();
           return true;
         }
         // Dropout guard: the Primary is an EXTERNALLY OWNED session. Unlike
         // the standard worker, the runner never restarts it — that would be
         // touching a conversation the user owns. Pause with an actionable
         // alert instead (plan §8.6).
-        if (this.#isAgentDroppedToShell?.(sessionId)) {
+        if (this._isAgentDroppedToShell?.(sessionId)) {
           task.pausedFromState = "running";
-          this.#setTaskState(task, "paused");
-          this.#evaluating.delete(workspaceId);
-          void this.#logTaskEvent(
+          this._setTaskState(task, "paused");
+          this._evaluating.delete(workspaceId);
+          void this._logTaskEvent(
             workspace,
             "primary-dropout",
             "Primary conversation appears to have exited — task paused.",
           );
-          this.#raiseTaskAlert(
+          this._raiseTaskAlert(
             workspace,
             "failed",
             "Primary conversation appears to have exited. Open Primary to check, then Continue.",
           );
-          this.#broadcastState!();
+          this._broadcastState!();
           return true;
         }
-        this.#dropoutCtx.delete(sessionId);
-        void this.#logTaskEvent(
+        this._dropoutCtx.delete(sessionId);
+        void this._logTaskEvent(
           workspace,
           "primary-idle-detected",
           `Primary went idle via ${source}. Checking verification…`,
         );
-        this.#evaluateCompanionRound(workspace).catch((err: unknown) => {
+        this._evaluateCompanionRound(workspace).catch((err: unknown) => {
           log.error("evaluateCompanionRound error", { workspaceId, err: (err as Error)?.message });
         });
         return true;
@@ -5081,29 +5081,29 @@ export class AgentTaskRunner {
 
     // role === "judge" (Companion)
     if (task.state === "judge-evaluating") {
-      if (this.#programmaticJudges.has(workspaceId)) return true;
+      if (this._programmaticJudges.has(workspaceId)) return true;
       if (task.showerResumePrompt) {
         const prompt = task.showerResumePrompt;
         task.showerResumePrompt = "";
-        this.#injectPrompt(sessionId, prompt, workspace).catch((err: unknown) => {
+        this._injectPrompt(sessionId, prompt, workspace).catch((err: unknown) => {
           log.error("companion recovery prompt injection failed", { workspaceId, err: (err as Error)?.message });
         });
-        this.#broadcastState!();
+        this._broadcastState!();
         return true;
       }
-      if (this.#isAgentDroppedToShell?.(sessionId)) {
-        this.#handleAgentDropout(workspace, sessionId, "judge").catch((err: unknown) => {
+      if (this._isAgentDroppedToShell?.(sessionId)) {
+        this._handleAgentDropout(workspace, sessionId, "judge").catch((err: unknown) => {
           log.error("handleAgentDropout (companion) error", { workspaceId, err: (err as Error)?.message });
         });
         return true;
       }
-      this.#dropoutCtx.delete(sessionId);
-      void this.#logTaskEvent(
+      this._dropoutCtx.delete(sessionId);
+      void this._logTaskEvent(
         workspace,
         "companion-idle-detected",
         `Companion went idle via ${source}. Reading verdict…`,
       );
-      this.#handleCompanionVerdict(workspace, source).catch((err: unknown) => {
+      this._handleCompanionVerdict(workspace, source).catch((err: unknown) => {
         log.error("handleCompanionVerdict error", { workspaceId, err: (err as Error)?.message });
       });
       return true;
@@ -5120,16 +5120,16 @@ export class AgentTaskRunner {
    * if incomplete; a second incomplete idle pauses with an actionable alert
    * rather than nudging forever (plan §8.3).
    */
-  async #checkCaptureReadiness(
+  async _checkCaptureReadiness(
     initialWorkspace: TaskWorkspaceState,
     sessionId: string,
     inheritedOperation?: TaskOperationContext,
   ): Promise<void> {
     let workspace = initialWorkspace;
-    const operation = inheritedOperation ?? this.#captureTaskOperation(workspace, "capture-readiness");
+    const operation = inheritedOperation ?? this._captureTaskOperation(workspace, "capture-readiness");
     let task = workspace.task;
     const refresh = (states: ReadonlySet<string>): boolean => {
-      const fresh = this.#currentTaskOperation(operation, states);
+      const fresh = this._currentTaskOperation(operation, states);
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -5144,19 +5144,19 @@ export class AgentTaskRunner {
     if (!refresh(new Set(["capturing-context"]))) return;
 
     if (validation.ok) {
-      this.#setTaskState(task, "brief-ready");
+      this._setTaskState(task, "brief-ready");
       log.info("attached task: capture complete", {
         workspaceId: workspace.id,
         autoStart: task.autoStartAfterCapture === true,
       });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "context-captured",
         task.autoStartAfterCapture
           ? "CONTEXT.md and HANDOFF.md captured — starting the loop without waiting for confirmation."
           : "CONTEXT.md and HANDOFF.md captured — brief ready for review.",
       );
-      this.#broadcastState!();
+      this._broadcastState!();
       if (task.autoStartAfterCapture) {
         // Deliberately the very same brief-ready branch the Start button
         // drives: approval timestamp, round bookkeeping and the
@@ -5166,8 +5166,8 @@ export class AgentTaskRunner {
         // launch a baseline — they all early-return on the state check above.
         // A refusal here leaves the task sitting in brief-ready, which is
         // exactly the manual gate, so nothing is ever stranded.
-        const started = await this.#startAttachedTask(workspace);
-        if (!this.#currentTaskOperation(operation)) return;
+        const started = await this._startAttachedTask(workspace);
+        if (!this._currentTaskOperation(operation)) return;
         if (!started) {
           log.warn("attached task: auto-start after capture did not run — brief-ready stands", {
             workspaceId: workspace.id,
@@ -5178,10 +5178,10 @@ export class AgentTaskRunner {
     }
 
     // A reminder already waiting for the user: this idle has nothing to add.
-    if ((this.#politeWaits.get(sessionId) ?? 0) > 0) return;
+    if ((this._politeWaits.get(sessionId) ?? 0) > 0) return;
     // An idle after the user's own turn with the Primary is not the capture
     // turn ending incomplete — remind again instead of pausing on their Q&A.
-    if (!task.captureNudged || this.#userInterjected(sessionId)) {
+    if (!task.captureNudged || this._userInterjected(sessionId)) {
       task.captureNudged = true;
       const staleFiles = [
         validation.contextStale ? CONTEXT_FILE : "",
@@ -5196,32 +5196,32 @@ export class AgentTaskRunner {
       }Finish writing both files with every required section (see your capture instructions), then stop.`;
       if (!refresh(new Set(["capturing-context"]))) return;
       try {
-        if (!(await this.#injectPrompt(sessionId, nudge, workspace))) return;
+        if (!(await this._injectPrompt(sessionId, nudge, workspace))) return;
       } catch (err: unknown) {
         log.warn("checkCaptureReadiness: nudge injection failed", {
           workspaceId: workspace.id,
           err: (err as Error)?.message,
         });
       }
-      if (!this.#currentTaskOperation(operation, new Set(["capturing-context"]))) return;
-      void this.#logTaskEvent(workspace, "capture-nudged", "Reminded Primary to finish CONTEXT.md/HANDOFF.md.");
-      this.#broadcastState!();
+      if (!this._currentTaskOperation(operation, new Set(["capturing-context"]))) return;
+      void this._logTaskEvent(workspace, "capture-nudged", "Reminded Primary to finish CONTEXT.md/HANDOFF.md.");
+      this._broadcastState!();
       return;
     }
 
     task.pausedFromState = "capturing-context";
-    this.#setTaskState(task, "paused");
-    void this.#logTaskEvent(
+    this._setTaskState(task, "paused");
+    void this._logTaskEvent(
       workspace,
       "capture-incomplete",
       "Capture did not complete after a reminder — task paused.",
     );
-    this.#raiseTaskAlert(
+    this._raiseTaskAlert(
       workspace,
       "failed",
       "Context capture did not complete. Open Primary, finish CONTEXT.md/HANDOFF.md, then Continue.",
     );
-    this.#broadcastState!();
+    this._broadcastState!();
   }
 
   /**
@@ -5231,16 +5231,16 @@ export class AgentTaskRunner {
    * missing/invalid/stale record is a Primary-side protocol issue and is
    * nudged directly; the Companion is never spawned for it.
    */
-  async #evaluateCompanionRound(
+  async _evaluateCompanionRound(
     initialWorkspace: TaskWorkspaceState,
     inheritedOperation?: TaskOperationContext,
   ): Promise<void> {
     let workspace = initialWorkspace;
     const operation =
-      inheritedOperation ?? this.#captureTaskOperation(workspace, "attached-round-evaluation", { round: true });
+      inheritedOperation ?? this._captureTaskOperation(workspace, "attached-round-evaluation", { round: true });
     let task = workspace.task;
     const refresh = (states: ReadonlySet<string>): boolean => {
-      const fresh = this.#currentTaskOperation(operation, states);
+      const fresh = this._currentTaskOperation(operation, states);
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -5248,20 +5248,20 @@ export class AgentTaskRunner {
     };
     const workspaceId = operation.workspaceId;
     if (!refresh(new Set(["running"]))) return;
-    if (this.#evaluating.has(workspaceId)) return;
-    this.#clearRateLimitCtx(workspaceId);
-    this.#evaluating.add(workspaceId);
-    this.#evaluationOwners.set(workspaceId, operation.id);
+    if (this._evaluating.has(workspaceId)) return;
+    this._clearRateLimitCtx(workspaceId);
+    this._evaluating.add(workspaceId);
+    this._evaluationOwners.set(workspaceId, operation.id);
     try {
-      this.#setTaskState(task, "evaluating");
-      this.#broadcastState!();
+      this._setTaskState(task, "evaluating");
+      this._broadcastState!();
 
       const workLockGone = await this.isWorkerCompleted(workspaceId);
       if (!refresh(new Set(["evaluating"]))) return;
       if (!workLockGone) {
         // Primary hasn't signalled done yet — nothing to evaluate.
-        this.#setTaskState(task, "running");
-        this.#broadcastState!();
+        this._setTaskState(task, "running");
+        this._broadcastState!();
         return;
       }
 
@@ -5275,26 +5275,26 @@ export class AgentTaskRunner {
         verification.status === "missing" || verification.status === "invalid" || verification.status === "stale";
       if (structurallyBad && !task.verificationNotRequired) {
         if (!refresh(new Set(["evaluating"]))) return;
-        await this.#recreateWorkLock(workspace, "verification-gate");
+        await this._recreateWorkLock(workspace, "verification-gate");
         if (!refresh(new Set(["evaluating"]))) return;
         const nudge = buildVerificationNudgePrompt(task, verification);
-        if (!(await this.#injectPrompt(sessionIdFor(workspace, "worker"), nudge, workspace))) return;
+        if (!(await this._injectPrompt(sessionIdFor(workspace, "worker"), nudge, workspace))) return;
         if (!refresh(new Set(["evaluating"]))) return;
-        this.#setTaskState(task, "running");
+        this._setTaskState(task, "running");
         log.info("attached task: verification record not ready, nudged Primary", {
           workspaceId,
           status: verification.status,
         });
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "verification-missing",
           `VERIFICATION.md is ${verification.status} — asked Primary to record it before the next companion review.`,
         );
-        this.#broadcastState!();
+        this._broadcastState!();
         return;
       }
 
-      await this.#requestCompanionEvaluation(
+      await this._requestCompanionEvaluation(
         workspace,
         "round-review",
         structurallyBad ? null : verification,
@@ -5303,18 +5303,18 @@ export class AgentTaskRunner {
     } catch (err: unknown) {
       if (refresh(new Set(["evaluating"]))) {
         task.pausedFromState = "evaluating";
-        this.#setTaskState(task, "paused");
+        this._setTaskState(task, "paused");
         log.error("evaluateCompanionRound: evaluation request failed", {
           workspaceId,
           err: (err as Error)?.message,
         });
-        this.#broadcastState!();
+        this._broadcastState!();
       }
       throw err;
     } finally {
-      if (this.#evaluationOwners.get(workspaceId) === operation.id) {
-        this.#evaluationOwners.delete(workspaceId);
-        this.#evaluating.delete(workspaceId);
+      if (this._evaluationOwners.get(workspaceId) === operation.id) {
+        this._evaluationOwners.delete(workspaceId);
+        this._evaluating.delete(workspaceId);
       }
     }
   }
@@ -5322,7 +5322,7 @@ export class AgentTaskRunner {
   /** IDs of every blocking finding ever raised for this task, across rounds —
    * used so the Companion prompt can require RESOLVED/STILL OPEN/REOPENED
    * tracking rather than losing history each round (plan §4.15). */
-  #collectPreviousCompanionFindingIds(task: RuntimeTaskState): string[] {
+  _collectPreviousCompanionFindingIds(task: RuntimeTaskState): string[] {
     const rounds = (task.rounds as unknown as TaskRound[]) || [];
     const ids = new Set<string>();
     for (const r of rounds) {
@@ -5339,7 +5339,7 @@ export class AgentTaskRunner {
    * same phase and round — so the attempt counter is part of it. Every
    * readCompanionVerdict call site goes through here so they can never disagree.
    */
-  #companionVerdictExpectation(task: RuntimeTaskState): {
+  _companionVerdictExpectation(task: RuntimeTaskState): {
     role: string;
     phase: string;
     round: number;
@@ -5358,7 +5358,7 @@ export class AgentTaskRunner {
    * processed? Used by the watcher backstop to decide whether a verdict file it
    * found still needs handling.
    */
-  #companionVerdictAlreadyHandled(task: RuntimeTaskState): boolean {
+  _companionVerdictAlreadyHandled(task: RuntimeTaskState): boolean {
     const attempt = task.companionEvaluationAttempt;
     if (attempt === undefined) {
       // Mid-evaluation when the task was upgraded: no attempt was ever handed
@@ -5370,22 +5370,22 @@ export class AgentTaskRunner {
   }
 
   /** Build + inject the Companion evaluation prompt and move to judge-evaluating. */
-  async #requestCompanionEvaluation(
+  async _requestCompanionEvaluation(
     workspace: TaskWorkspaceState,
     phase: "baseline" | "round-review" | "recovery",
     verification: VerificationRecord | null,
     inheritedOperation?: TaskOperationContext,
   ): Promise<void> {
     if (inheritedOperation) {
-      const inheritedWorkspace = this.#currentTaskOperation(inheritedOperation);
+      const inheritedWorkspace = this._currentTaskOperation(inheritedOperation);
       if (!inheritedWorkspace) return;
       workspace = inheritedWorkspace;
     }
     let current = workspace;
-    const operation = this.#captureTaskOperation(workspace, `companion-evaluation:${phase}`, { round: true });
+    const operation = this._captureTaskOperation(workspace, `companion-evaluation:${phase}`, { round: true });
     let task = current.task;
     const refresh = (states?: ReadonlySet<string>): boolean => {
-      const fresh = this.#currentTaskOperation(operation, states);
+      const fresh = this._currentTaskOperation(operation, states);
       if (!fresh) return false;
       current = fresh;
       task = fresh.task;
@@ -5417,7 +5417,7 @@ export class AgentTaskRunner {
     ]);
     if (!refreshEvaluation()) return;
     task.verificationHead = verificationHead || undefined;
-    const previousFindingIds = this.#collectPreviousCompanionFindingIds(task);
+    const previousFindingIds = this._collectPreviousCompanionFindingIds(task);
 
     const prompt = await buildCompanionPrompt({
       task,
@@ -5436,7 +5436,7 @@ export class AgentTaskRunner {
 
     // Evidence ledger for the completion floor: record what this evaluation was
     // actually given, so the verdict's verificationReview can be checked against
-    // reality instead of taken at its word (see #handleCompanionVerdict).
+    // reality instead of taken at its word (see _handleCompanionVerdict).
     task.companionEvidence = verification
       ? { status: verification.status, mtimeIso: verification.mtimeIso, round: verification.round }
       : { status: "not-provided", mtimeIso: null, round: null };
@@ -5451,37 +5451,37 @@ export class AgentTaskRunner {
     task.companionVerdictHandledAttempt = undefined;
     await clearVerdict(current.cwd, task.taskId);
     if (!refreshEvaluation()) return;
-    if (!(await this.#clearSessionContext(judgeSessionId, current))) return;
+    if (!(await this._clearSessionContext(judgeSessionId, current))) return;
     if (!refreshEvaluation()) return;
-    if (!(await this.#injectPrompt(judgeSessionId, prompt, current))) return;
+    if (!(await this._injectPrompt(judgeSessionId, prompt, current))) return;
     if (!refreshEvaluation()) return;
-    this.#setTaskState(task, "judge-evaluating");
+    this._setTaskState(task, "judge-evaluating");
     log.info("companion evaluation requested", { workspaceId, phase, round, evaluationAttempt });
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       current,
       "companion-requested",
       `${phase} evaluation requested (round ${round}, attempt ${evaluationAttempt}).`,
     );
-    this.#broadcastState!();
+    this._broadcastState!();
   }
 
-  /** Attached counterpart to #handleJudgeVerdict — mode-aware parser, third
+  /** Attached counterpart to _handleJudgeVerdict — mode-aware parser, third
    * "needs-input" outcome, and Companion-specific feedback prompt. */
-  async #handleCompanionVerdict(
+  async _handleCompanionVerdict(
     initialWorkspace: TaskWorkspaceState,
     source = "manual",
     operation?: TaskOperationContext,
   ): Promise<void> {
     let workspace = initialWorkspace;
     const parentOperation = operation;
-    const taskOperation = this.#captureTaskOperation(workspace, `companion-verdict:${source}`, {
+    const taskOperation = this._captureTaskOperation(workspace, `companion-verdict:${source}`, {
       round: true,
       evaluationAttempt: true,
     });
     let task = workspace.task;
     const refresh = (states?: ReadonlySet<string>, expectedRefusal?: ExpectedTaskOperationRefusal): boolean => {
-      const fresh = this.#currentTaskOperation(taskOperation, states, { expectedRefusal });
-      if (!fresh || (parentOperation && !this.#currentTaskOperation(parentOperation, states, { expectedRefusal }))) {
+      const fresh = this._currentTaskOperation(taskOperation, states, { expectedRefusal });
+      if (!fresh || (parentOperation && !this._currentTaskOperation(parentOperation, states, { expectedRefusal }))) {
         return false;
       }
       workspace = fresh;
@@ -5495,7 +5495,7 @@ export class AgentTaskRunner {
     const round = task.currentRound || 1;
     const phase = task.companionPhase || "baseline";
     const role = task.companionRole || "reviewer";
-    const expected = this.#companionVerdictExpectation(task);
+    const expected = this._companionVerdictExpectation(task);
     // Only mentioned to the Companion when the runner actually tracks one, so a
     // task upgraded mid-evaluation never asks for a number it never handed out.
     const identity =
@@ -5515,10 +5515,10 @@ export class AgentTaskRunner {
     // equal authority is still dropped — replaying a second hook:stop behind
     // the nudge the first one just sent reads as "still nothing after the
     // nudge" and would pause the task on its own duplicate.
-    const inFlightIdleOnly = this.#handlingCompanionVerdict.get(workspaceId);
+    const inFlightIdleOnly = this._handlingCompanionVerdict.get(workspaceId);
     if (inFlightIdleOnly !== undefined) {
       const upgrade = inFlightIdleOnly && !isIdlePromptOnly;
-      if (upgrade) this.#pendingCompanionVerdict.set(workspaceId, source);
+      if (upgrade) this._pendingCompanionVerdict.set(workspaceId, source);
       log.debug("handleCompanionVerdict already in flight — coalescing re-entry", {
         workspaceId,
         source,
@@ -5526,8 +5526,8 @@ export class AgentTaskRunner {
       });
       return;
     }
-    this.#handlingCompanionVerdict.set(workspaceId, isIdlePromptOnly);
-    this.#companionVerdictOwners.set(workspaceId, taskOperation.id);
+    this._handlingCompanionVerdict.set(workspaceId, isIdlePromptOnly);
+    this._companionVerdictOwners.set(workspaceId, taskOperation.id);
 
     try {
       const result = await readCompanionVerdict(workspace.cwd, task.taskId, expected, log);
@@ -5537,31 +5537,31 @@ export class AgentTaskRunner {
         if (isIdlePromptOnly) return;
         // As in the standard loop: an idle after the user's own turn with the
         // Companion does not spend the nudge.
-        if (!task.judgeNudged || this.#userInterjected(judgeSessionId)) {
+        if (!task.judgeNudged || this._userInterjected(judgeSessionId)) {
           task.judgeNudged = true;
           const dir = taskDirRel(task.taskId);
           const nudge = `You MUST write your verdict to ${dir}/${VERDICT_FILE} now — a schemaVersion 1 JSON object with ${identity}. Write the file now.`;
-          if (!(await this.#injectPrompt(judgeSessionId, nudge, workspace))) return;
+          if (!(await this._injectPrompt(judgeSessionId, nudge, workspace))) return;
           if (!refresh(new Set(["judge-evaluating"]))) return;
-          void this.#logTaskEvent(
+          void this._logTaskEvent(
             workspace,
             "companion-nudged",
             "Verdict file missing — reminded Companion to write it.",
           );
-          this.#broadcastState!();
+          this._broadcastState!();
           return;
         }
-        if (this.#isSessionBusy?.(judgeSessionId)) return;
+        if (this._isSessionBusy?.(judgeSessionId)) return;
         log.warn("companion verdict file missing after nudge", { workspaceId, round });
         task.pausedFromState = "judge-evaluating";
-        this.#setTaskState(task, "paused");
-        void this.#logTaskEvent(
+        this._setTaskState(task, "paused");
+        void this._logTaskEvent(
           workspace,
           "companion-give-up",
           "Companion produced no verdict after nudge + Stop — pausing.",
         );
-        this.#raiseTaskAlert(workspace, "failed", "Companion did not produce a verdict file");
-        this.#broadcastState!();
+        this._raiseTaskAlert(workspace, "failed", "Companion did not produce a verdict file");
+        this._broadcastState!();
         return;
       }
 
@@ -5575,7 +5575,7 @@ export class AgentTaskRunner {
         const alreadyAsked = task.companionRepairFingerprint === fingerprint;
         // The user talked to the Companion since our last request: this idle
         // may answer them, so ask again without charging an attempt.
-        const userInterjected = this.#userInterjected(judgeSessionId);
+        const userInterjected = this._userInterjected(judgeSessionId);
         if (userInterjected || (!alreadyAsked && attempts < AgentTaskRunner.MAX_COMPANION_VERDICT_REPAIRS)) {
           task.judgeNudged = true;
           if (!userInterjected) task.companionRepairAttempts = attempts + 1;
@@ -5607,17 +5607,17 @@ Cross-field rules the schema above cannot express: "complete" needs empty blocki
           const nudge = `${detail}
 
 Write the corrected file, then stop.`;
-          if (!(await this.#injectPrompt(judgeSessionId, nudge, workspace))) return;
+          if (!(await this._injectPrompt(judgeSessionId, nudge, workspace))) return;
           if (!refresh(new Set(["judge-evaluating"]))) return;
-          void this.#logTaskEvent(
+          void this._logTaskEvent(
             workspace,
             "companion-verdict-repair",
             `Verdict ${result.status} — asked Companion to rewrite it (attempt ${task.companionRepairAttempts ?? 0}/${AgentTaskRunner.MAX_COMPANION_VERDICT_REPAIRS}).`,
           );
-          this.#broadcastState!();
+          this._broadcastState!();
           return;
         }
-        if (this.#isSessionBusy?.(judgeSessionId)) return;
+        if (this._isSessionBusy?.(judgeSessionId)) return;
         // Unchanged file + an idle Companion means it stopped without fixing
         // anything; an exhausted budget means it kept trying and kept failing.
         // Both are the end of the road for this evaluation.
@@ -5628,14 +5628,14 @@ Write the corrected file, then stop.`;
           errors: result.errors.slice(0, 10),
         });
         task.pausedFromState = "judge-evaluating";
-        this.#setTaskState(task, "paused");
-        void this.#logTaskEvent(
+        this._setTaskState(task, "paused");
+        void this._logTaskEvent(
           workspace,
           "companion-give-up",
           `Companion verdict remained ${result.status} after ${attempts} repair request(s) — pausing.`,
         );
-        this.#raiseTaskAlert(workspace, "failed", `Companion verdict file is ${result.status}`);
-        this.#broadcastState!();
+        this._raiseTaskAlert(workspace, "failed", `Companion verdict file is ${result.status}`);
+        this._broadcastState!();
         return;
       }
 
@@ -5679,7 +5679,7 @@ Write the corrected file, then stop.`;
       // always re-reads verdict.json from disk.
       task.lastCompanionVerdict = verdict;
       log.info("companion verdict", { workspaceId, verdict: verdict.verdict, role, round });
-      void this.#logTaskEvent(workspace, "companion-verdict", `Verdict: ${verdict.verdict}. ${verdict.reason}`);
+      void this._logTaskEvent(workspace, "companion-verdict", `Verdict: ${verdict.verdict}. ${verdict.reason}`);
 
       // Scoped to the NEXT round only (see the field's doc comment): re-derived
       // from every verdict rather than latched. Latching it on "not-required"
@@ -5701,18 +5701,18 @@ Write the corrected file, then stop.`;
         COMPLETION_REQUIRES_FRESH_VERIFICATION.has(role) &&
         observedEvidence !== "fresh"
       ) {
-        await this.#demandCompletionEvidence(workspace, verdict, observedEvidence);
+        await this._demandCompletionEvidence(workspace, verdict, observedEvidence);
         return;
       }
 
       if (verdict.verdict === "complete") {
         task.verifiedHead = task.verificationHead;
-        this.#setTaskState(task, "completed");
+        this._setTaskState(task, "completed");
         if (lastRound) lastRound.action = "completed";
         log.info("attached task completed by companion verdict", { workspaceId, rounds: task.currentRound });
-        void this.#logTaskEvent(workspace, "task-completed", verdict.reason);
-        this.#raiseTaskAlert(workspace, "completed", `${roleLabel}: ${verdict.reason}`);
-        this.#broadcastState!();
+        void this._logTaskEvent(workspace, "task-completed", verdict.reason);
+        this._raiseTaskAlert(workspace, "completed", `${roleLabel}: ${verdict.reason}`);
+        this._broadcastState!();
         return;
       }
 
@@ -5723,11 +5723,11 @@ Write the corrected file, then stop.`;
           whyNeeded: q.whyNeeded,
           options: q.options,
         }));
-        this.#setTaskState(task, "awaiting-user");
+        this._setTaskState(task, "awaiting-user");
         if (lastRound) lastRound.action = "needs-input";
-        void this.#logTaskEvent(workspace, "companion-needs-input", verdict.reason);
+        void this._logTaskEvent(workspace, "companion-needs-input", verdict.reason);
         const questions = task.pendingQuestions;
-        this.#raiseAlert?.({
+        this._raiseAlert?.({
           projectId: workspace.id,
           panelId: task.workerPanelId,
           sessionId: sessionIdFor(workspace, "worker"),
@@ -5740,27 +5740,27 @@ Write the corrected file, then stop.`;
             .map((question) => `${question.question}${question.whyNeeded ? ` — ${question.whyNeeded}` : ""}`)
             .join("\n"),
         });
-        this.#broadcastState!();
+        this._broadcastState!();
         return;
       }
 
       // "continue"
       if (verdict.reason) task.lastJudgeInstructions = verdict.reason;
       if (task.currentRound >= task.maxRounds) {
-        this.#setTaskState(task, "failed");
+        this._setTaskState(task, "failed");
         if (lastRound) lastRound.action = "failed";
         log.info("attached task failed: max rounds after companion review", { workspaceId, rounds: task.currentRound });
-        void this.#logTaskEvent(workspace, "task-failed", `Max rounds after companion review. ${verdict.reason}`);
-        this.#raiseTaskAlert(
+        void this._logTaskEvent(workspace, "task-failed", `Max rounds after companion review. ${verdict.reason}`);
+        this._raiseTaskAlert(
           workspace,
           "failed",
           `Max rounds reached. ${roleLabel}: ${verdict.reason || "incomplete"}`,
         );
-        this.#broadcastState!();
+        this._broadcastState!();
         return;
       }
 
-      await this.#recreateWorkLock(workspace, "companionVerdict-continue");
+      await this._recreateWorkLock(workspace, "companionVerdict-continue");
       if (!refresh(new Set(["judge-evaluating"]))) return;
       // Template first, baseline second: the baseline is what the next
       // round-review compares the record's mtime against, and a template
@@ -5774,41 +5774,41 @@ Write the corrected file, then stop.`;
       // standard worker path, it is NEVER cleared between rounds. Clearing it
       // would wipe the user's live conversation, which the whole feature
       // exists to preserve.
-      if (!(await this.#injectPrompt(workerSessionId, feedbackPrompt, workspace))) return;
+      if (!(await this._injectPrompt(workerSessionId, feedbackPrompt, workspace))) return;
       if (!refresh(new Set(["judge-evaluating"]))) return;
-      this.#setTaskState(task, "running");
-      const currentRound = this.#currentTaskRound(taskOperation, new Set(["running"]));
+      this._setTaskState(task, "running");
+      const currentRound = this._currentTaskRound(taskOperation, new Set(["running"]));
       if (currentRound) currentRound.round.action = "re-prompted";
       task.currentRound += 1;
-      this.#ensureRunningRound(task);
+      this._ensureRunningRound(task);
       log.info("primary re-prompted with companion feedback", { workspaceId, round: task.currentRound });
-      void this.#logTaskEvent(workspace, "primary-reprompted", `Companion feedback: ${verdict.reason}`);
-      this.#broadcastState!();
+      void this._logTaskEvent(workspace, "primary-reprompted", `Companion feedback: ${verdict.reason}`);
+      this._broadcastState!();
     } catch (err: unknown) {
       if (!refresh(new Set(["judge-evaluating"]))) return;
       log.error("handleCompanionVerdict failed", { workspaceId, err: (err as Error)?.message });
       task.pausedFromState = "judge-evaluating";
-      this.#setTaskState(task, "paused");
+      this._setTaskState(task, "paused");
       // The handled marker may already be set for this attempt (it is stamped
       // before the mutations that can throw). Clear it so resuming re-runs the
       // verdict instead of the watcher backstop reading it as done.
       task.companionVerdictHandledAttempt = undefined;
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "companion-error",
         `Verdict handling failed: ${(err as Error)?.message || "unknown"}`,
       );
-      this.#broadcastState!();
+      this._broadcastState!();
     } finally {
-      const ownsVerdict = this.#companionVerdictOwners.get(workspaceId) === taskOperation.id;
+      const ownsVerdict = this._companionVerdictOwners.get(workspaceId) === taskOperation.id;
       if (ownsVerdict) {
-        this.#companionVerdictOwners.delete(workspaceId);
-        this.#handlingCompanionVerdict.delete(workspaceId);
+        this._companionVerdictOwners.delete(workspaceId);
+        this._handlingCompanionVerdict.delete(workspaceId);
       }
-      const pending = ownsVerdict ? this.#pendingCompanionVerdict.get(workspaceId) : undefined;
+      const pending = ownsVerdict ? this._pendingCompanionVerdict.get(workspaceId) : undefined;
       // Consumed unconditionally — a signal that is no longer relevant (the
       // pass that just finished moved the task on) must not be replayed later.
-      if (pending && ownsVerdict) this.#pendingCompanionVerdict.delete(workspaceId);
+      if (pending && ownsVerdict) this._pendingCompanionVerdict.delete(workspaceId);
       // Same as the standard verdict's queued replay: this pass held the guard,
       // so if the task left judge-evaluating (or opened a new attempt) this
       // pass moved it there and the queued signal is moot.
@@ -5823,7 +5823,7 @@ Write the corrected file, then stop.`;
         log.debug("replaying coalesced companion idle signal", { workspaceId, source: pending });
         // Caught here rather than left to the caller: this runs inside the
         // finally of a pass that already reported its own outcome.
-        await this.#handleCompanionVerdict(workspace, pending, parentOperation).catch((err: unknown) => {
+        await this._handleCompanionVerdict(workspace, pending, parentOperation).catch((err: unknown) => {
           log.error("coalesced handleCompanionVerdict replay failed", {
             workspaceId,
             err: (err as Error)?.message,
@@ -5843,7 +5843,7 @@ Write the corrected file, then stop.`;
    * Primary is asked to record the evidence for the CURRENT round; the next
    * round-review then evaluates it and can legitimately complete.
    */
-  async #demandCompletionEvidence(
+  async _demandCompletionEvidence(
     initialWorkspace: TaskWorkspaceState,
     verdict: CompanionVerdict,
     observedEvidence: string,
@@ -5851,10 +5851,10 @@ Write the corrected file, then stop.`;
   ): Promise<void> {
     let workspace = initialWorkspace;
     const operation =
-      inheritedOperation ?? this.#captureTaskOperation(workspace, "completion-evidence", { round: true });
+      inheritedOperation ?? this._captureTaskOperation(workspace, "completion-evidence", { round: true });
     let task = workspace.task;
     const refresh = (): boolean => {
-      const fresh = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+      const fresh = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
       if (!fresh) return false;
       workspace = fresh;
       task = fresh.task;
@@ -5862,10 +5862,10 @@ Write the corrected file, then stop.`;
     };
     if (!refresh()) return;
     const round = task.currentRound || 1;
-    const roundRef = this.#currentTaskRound(operation, new Set(["judge-evaluating"]));
+    const roundRef = this._currentTaskRound(operation, new Set(["judge-evaluating"]));
     if (roundRef) roundRef.round.action = "verification-required";
 
-    await this.#recreateWorkLock(workspace, "completion-floor");
+    await this._recreateWorkLock(workspace, "completion-floor");
     if (!refresh()) return;
     // Same round resumes, so the template must be tagged for the round we are
     // staying in — same reasoning as the answerCompanionTask path. Written
@@ -5875,7 +5875,7 @@ Write the corrected file, then stop.`;
     if (!refresh()) return;
     task.companionLastFeedbackAt = new Date().toISOString();
     if (
-      !(await this.#injectPrompt(
+      !(await this._injectPrompt(
         sessionIdFor(workspace, "worker"),
         buildCompletionEvidencePrompt(task, verdict),
         workspace,
@@ -5883,7 +5883,7 @@ Write the corrected file, then stop.`;
     )
       return;
     if (!refresh()) return;
-    this.#setTaskState(task, "running");
+    this._setTaskState(task, "running");
 
     log.info("companion completion withheld: no fresh verification evidence", {
       workspaceId: workspace.id,
@@ -5892,22 +5892,22 @@ Write the corrected file, then stop.`;
       observedEvidence,
       claimedRecordStatus: verdict.verificationReview.recordStatus,
     });
-    void this.#logTaskEvent(
+    void this._logTaskEvent(
       workspace,
       "completion-evidence-required",
       `${COMPANION_ROLE_DISPLAY_NAMES[verdict.role]} returned "complete" claiming recordStatus "${verdict.verificationReview.recordStatus}", but the evaluation was given ${observedEvidence === "not-provided" ? "no verification record" : `a ${observedEvidence} verification record`}. Asked Primary to record evidence for round ${round}; the round was not consumed.`,
     );
-    this.#broadcastState!();
+    this._broadcastState!();
   }
 
   /**
-   * Attached counterpart to #reconcileAfterResume — same priority ladder,
+   * Attached counterpart to _reconcileAfterResume — same priority ladder,
    * adapted for the Companion verdict schema and the externally-owned
    * Primary (no late-initial-prompt branch: the "initial prompt" for an
    * attached task is the one-time capture prompt, handled by
-   * #startAttachedTask, not a resumable per-round send).
+   * _startAttachedTask, not a resumable per-round send).
    */
-  async #reconcileAttachedAfterResume(
+  async _reconcileAttachedAfterResume(
     initialWorkspace: TaskWorkspaceState,
     { previousState, pausedFromState, resumeTo }: { previousState: string; pausedFromState: string; resumeTo: string },
     operation: TaskOperationContext,
@@ -5918,7 +5918,7 @@ Write the corrected file, then stop.`;
     const evaluationAttempt = task.companionEvaluationAttempt;
     let expectedStates: ReadonlySet<string> = new Set([resumeTo]);
     const refresh = (): boolean => {
-      const fresh = this.#currentTaskOperation(operation, expectedStates);
+      const fresh = this._currentTaskOperation(operation, expectedStates);
       if (!fresh || fresh.task.companionEvaluationAttempt !== evaluationAttempt) return false;
       workspace = fresh;
       task = fresh.task;
@@ -5926,7 +5926,7 @@ Write the corrected file, then stop.`;
     };
 
     if (task.showerResumePrompt) {
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "task-resumed-reconcile",
         "Recovery prompt pending — deferring to recovery idle path.",
@@ -5943,50 +5943,50 @@ Write the corrected file, then stop.`;
       const result = await readCompanionVerdict(
         workspace.cwd,
         task.taskId,
-        this.#companionVerdictExpectation(task),
+        this._companionVerdictExpectation(task),
         log,
       );
       if (!refresh()) return;
       if (result.status === "valid") {
-        if (task.state !== "judge-evaluating") this.#setTaskState(task, "judge-evaluating");
+        if (task.state !== "judge-evaluating") this._setTaskState(task, "judge-evaluating");
         expectedStates = new Set(["judge-evaluating"]);
-        this.#broadcastState!();
-        await this.#handleCompanionVerdict(workspace, "resume-reconcile", operation);
+        this._broadcastState!();
+        await this._handleCompanionVerdict(workspace, "resume-reconcile", operation);
         return;
       }
       task.judgeNudged = false;
-      if (task.state !== "judge-evaluating") this.#setTaskState(task, "judge-evaluating");
+      if (task.state !== "judge-evaluating") this._setTaskState(task, "judge-evaluating");
       expectedStates = new Set(["judge-evaluating"]);
-      this.#broadcastState!();
+      this._broadcastState!();
       const prompt = buildAttachedCompanionRecoveryPrompt(task, round);
       if (!refresh()) return;
-      await this.#injectPrompt(sessionIdFor(workspace, "judge"), prompt, workspace);
+      await this._injectPrompt(sessionIdFor(workspace, "judge"), prompt, workspace);
       if (!refresh()) return;
       return;
     }
 
     if (previousState === "completed" || previousState === "failed" || previousState === "awaiting-user") {
-      void this.#logTaskEvent(workspace, "task-resumed-reconcile", `Resumed ${previousState}; awaiting user.`);
+      void this._logTaskEvent(workspace, "task-resumed-reconcile", `Resumed ${previousState}; awaiting user.`);
       return;
     }
 
     if (task.state === "capturing-context") {
       if (!refresh()) return;
-      await this.#checkCaptureReadiness(workspace, sessionIdFor(workspace, "worker"), operation);
+      await this._checkCaptureReadiness(workspace, sessionIdFor(workspace, "worker"), operation);
       return;
     }
 
     if (task.state === "running") {
       if (!refresh()) return;
-      await this.#evaluateCompanionRound(workspace, operation);
+      await this._evaluateCompanionRound(workspace, operation);
       return;
     }
-    void this.#logTaskEvent(workspace, "task-resumed-reconcile", `Resumed to ${resumeTo}; nothing to reconcile.`);
+    void this._logTaskEvent(workspace, "task-resumed-reconcile", `Resumed to ${resumeTo}; nothing to reconcile.`);
   }
 
   /** An answer to this task is still being delivered — answerCompanionTask refuses another. */
   isCompanionAnswerInFlight(workspaceId: string): boolean {
-    return this.#answersInFlight.has(workspaceId);
+    return this._answersInFlight.has(workspaceId);
   }
 
   /**
@@ -5998,11 +5998,11 @@ Write the corrected file, then stop.`;
   async answerCompanionTask(workspaceId: string, questionIds: string[], answer: string): Promise<boolean> {
     // One answer at a time: a second one would supersede the first delivery
     // and append a second clarification to TASK.md.
-    if (this.#answersInFlight.has(workspaceId)) {
+    if (this._answersInFlight.has(workspaceId)) {
       log.warn("answerCompanionTask: an answer is already being delivered", { workspaceId });
-      const workspace = this.#findTaskWorkspace(workspaceId);
+      const workspace = this._findTaskWorkspace(workspaceId);
       if (workspace) {
-        void this.#logTaskEvent(
+        void this._logTaskEvent(
           workspace,
           "companion-answer-rejected",
           "Your previous answer is still on its way to the Primary conversation — it goes in as soon as the panel is free.",
@@ -6010,11 +6010,11 @@ Write the corrected file, then stop.`;
       }
       return false;
     }
-    this.#answersInFlight.add(workspaceId);
-    const answering = this.#answerCompanionTask(workspaceId, questionIds, answer).finally(() =>
-      this.#answersInFlight.delete(workspaceId),
+    this._answersInFlight.add(workspaceId);
+    const answering = this._answerCompanionTask(workspaceId, questionIds, answer).finally(() =>
+      this._answersInFlight.delete(workspaceId),
     );
-    return this.#runUserAction(
+    return this._runUserAction(
       workspaceId,
       "answerCompanionTask",
       answering,
@@ -6023,8 +6023,8 @@ Write the corrected file, then stop.`;
     );
   }
 
-  async #answerCompanionTask(workspaceId: string, questionIds: string[], answer: string): Promise<boolean> {
-    let workspace = this.#findTaskWorkspace(workspaceId);
+  async _answerCompanionTask(workspaceId: string, questionIds: string[], answer: string): Promise<boolean> {
+    let workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace) return false;
     const task = workspace.task;
     const taskId = task.taskId;
@@ -6032,7 +6032,7 @@ Write the corrected file, then stop.`;
       log.warn("answerCompanionTask: task not awaiting-user", { workspaceId, state: task.state, mode: task.mode });
       return false;
     }
-    if (!this.#assertAttachedPrimaryAvailable(workspace, "Send decision")) return false;
+    if (!this._assertAttachedPrimaryAvailable(workspace, "Send decision")) return false;
     const pending = task.pendingQuestions || [];
     // All-or-nothing: answering resumes the round, and the Dashboard only ever
     // renders questions in "awaiting-user", so a partially answered round would
@@ -6046,7 +6046,7 @@ Write the corrected file, then stop.`;
         questionIds,
         pendingIds: pending.map((q) => q.id),
       });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "companion-answer-rejected",
         `An answer must address every open question of this round (${pending.map((q) => q.id).join(", ") || "none pending"}).`,
@@ -6056,14 +6056,14 @@ Write the corrected file, then stop.`;
     const trimmed = String(answer || "").trim();
     if (!trimmed) return false;
 
-    this.#advanceTaskLifecycle(workspaceId, "companion-answer");
-    workspace = this.#findTaskWorkspace(workspaceId);
+    this._advanceTaskLifecycle(workspaceId, "companion-answer");
+    workspace = this._findTaskWorkspace(workspaceId);
     if (!workspace || workspace.task.taskId !== taskId || workspace.task.state !== "awaiting-user") return false;
-    const operation = this.#captureTaskOperation(workspace, "companion-answer", { round: true });
+    const operation = this._captureTaskOperation(workspace, "companion-answer", { round: true });
     const roundNumber = workspace.task.currentRound || 1;
     const answeredPending = (workspace.task.pendingQuestions || []).map((question) => ({ ...question }));
     const refresh = (): boolean => {
-      const fresh = this.#currentTaskOperation(operation, new Set(["awaiting-user"]));
+      const fresh = this._currentTaskOperation(operation, new Set(["awaiting-user"]));
       if (!fresh) return false;
       workspace = fresh;
       return true;
@@ -6099,19 +6099,19 @@ Write the corrected file, then stop.`;
     if (!refresh()) return false;
     const currentTask = workspace.task;
     currentTask.companionLastFeedbackAt = new Date().toISOString();
-    await this.#recreateWorkLock(workspace, "companion-answer");
+    await this._recreateWorkLock(workspace, "companion-answer");
     if (!refresh()) return false;
     const prompt = buildCompanionAnswerPrompt(workspace.task, answeredPending, trimmed);
     const workerSessionId = sessionIdFor(workspace, "worker");
     try {
-      if (!(await this.#injectPrompt(workerSessionId, prompt, workspace))) {
-        if (this.#onlySessionsChanged(operation, new Set(["awaiting-user"]))) {
+      if (!(await this._injectPrompt(workerSessionId, prompt, workspace))) {
+        if (this._onlySessionsChanged(operation, new Set(["awaiting-user"]))) {
           // The Primary's session went away under the delivery; the task is
           // still waiting for this answer.
           log.error("answerCompanionTask: the Primary session ended before the answer went in", { workspaceId });
-          const current = this.#findTaskWorkspace(workspaceId);
+          const current = this._findTaskWorkspace(workspaceId);
           if (current) {
-            void this.#logTaskEvent(
+            void this._logTaskEvent(
               current,
               "companion-answer-failed",
               "Could not deliver the answer — the Primary conversation's session ended. The question is still open, answer again.",
@@ -6126,33 +6126,33 @@ Write the corrected file, then stop.`;
       // Everything that would strand the user is deferred until the Primary has
       // actually received the answer: the questions stay pending and the task
       // stays awaiting-user, so the Dashboard can retry. Re-answering is safe —
-      // appendUserClarification and #recreateWorkLock are both idempotent.
+      // appendUserClarification and _recreateWorkLock are both idempotent.
       log.error("answerCompanionTask: failed to inject answer prompt", { workspaceId, err: (err as Error)?.message });
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "companion-answer-failed",
         "Could not deliver the answer to the Primary conversation — the question is still open, try again.",
       );
-      this.#broadcastState!();
+      this._broadcastState!();
       return false;
     }
     // Every question of this round was covered (checked above), so the queue is
     // empty — cleared only after the Primary actually received the answer.
     workspace.task.pendingQuestions = [];
-    const roundRef = this.#currentTaskRound(operation, new Set(["awaiting-user"]));
+    const roundRef = this._currentTaskRound(operation, new Set(["awaiting-user"]));
     if (roundRef) roundRef.round.action = "user-answered";
-    this.#setTaskState(workspace.task, "running");
+    this._setTaskState(workspace.task, "running");
     log.info("answerCompanionTask: answer injected, resuming same round", {
       workspaceId,
       round: workspace.task.currentRound,
       answered: questionIds.length,
     });
-    void this.#logTaskEvent(workspace, "user-clarification", `Answered: ${trimmed}`);
-    this.#broadcastState!();
+    void this._logTaskEvent(workspace, "user-clarification", `Answered: ${trimmed}`);
+    this._broadcastState!();
     return true;
   }
 
-  async #runProgrammaticCopilotJudge(workspace: TaskWorkspaceState, prompt: string): Promise<ExecResult> {
+  async _runProgrammaticCopilotJudge(workspace: TaskWorkspaceState, prompt: string): Promise<ExecResult> {
     const task = workspace.task;
     if (workspace.sandboxEnabled === true) {
       log.error("refused to run the programmatic Copilot judge outside the sandbox", { workspaceId: workspace.id });
@@ -6162,10 +6162,10 @@ Write the corrected file, then stop.`;
         stderr: "This workspace works in isolation; the programmatic judge would run outside it.",
       };
     }
-    const operation = this.#captureTaskOperation(workspace, "programmatic-copilot-judge", { round: true });
+    const operation = this._captureTaskOperation(workspace, "programmatic-copilot-judge", { round: true });
     const promptPath = path.join(taskDir(workspace.cwd, task.taskId), COPILOT_PROGRAMMATIC_JUDGE_PROMPT_FILE);
     await writeFile(promptPath, prompt, "utf8");
-    const fresh = this.#currentTaskOperation(operation, new Set(["judge-evaluating"]));
+    const fresh = this._currentTaskOperation(operation, new Set(["judge-evaluating"]));
     if (!fresh) return { exitCode: -1, stdout: "", stderr: "" };
     const command = buildProgrammaticCopilotJudgeCommand({
       promptPath,
@@ -6196,7 +6196,7 @@ Write the corrected file, then stop.`;
    * Check if the worker is due for a shower (context refresh).
    * Returns true when enough rounds have elapsed since last shower.
    */
-  #shouldShower(task: RuntimeTaskState): boolean {
+  _shouldShower(task: RuntimeTaskState): boolean {
     const interval = task.showerInterval ?? DEFAULT_SHOWER_INTERVAL;
     if (interval <= 0) return false; // Disabled
     const roundsSinceShower = task.currentRound - (task.lastShowerRound || 0);
@@ -6217,9 +6217,9 @@ Write the corrected file, then stop.`;
    *  4. Kill worker session, restart fresh
    *  5. Inject resume prompt with handoff context + last judge instructions
    */
-  async #performShower(workspace: TaskWorkspaceState): Promise<boolean> {
-    const operation = this.#captureTaskOperation(workspace, "worker-shower", { round: true });
-    const initialWorkspace = this.#currentTaskOperation(operation, new Set(["refreshing"]));
+  async _performShower(workspace: TaskWorkspaceState): Promise<boolean> {
+    const operation = this._captureTaskOperation(workspace, "worker-shower", { round: true });
+    const initialWorkspace = this._currentTaskOperation(operation, new Set(["refreshing"]));
     if (!initialWorkspace) return false;
     let task = initialWorkspace.task;
     const workspaceId = initialWorkspace.id;
@@ -6257,24 +6257,24 @@ Do NOT continue working on the task — only write the handoff summary.`;
       log.error("shower mode: failed to write handoff request", { workspaceId, err: (err as Error)?.message });
       return false;
     }
-    const afterRequestWrite = this.#currentTaskOperation(operation, new Set(["refreshing"]));
+    const afterRequestWrite = this._currentTaskOperation(operation, new Set(["refreshing"]));
     if (!afterRequestWrite) return false;
 
     // Step 2: Inject short directive to worker.
-    // Krok 11 — route through #injectPrompt so the directive uses the
+    // Krok 11 — route through _injectPrompt so the directive uses the
     // per-provider injection strategy and the verified submit + retry (Krok 1),
     // instead of a raw write + fixed 200ms Enter that can drop the Enter.
     const directive = `Read ${relDir}/SHOWER_REQUEST.md and follow it now. Write the handoff summary to ${relDir}/${HANDOFF_FILE}. After the file is written, stop and wait.`;
-    if (!(await this.#injectPrompt(workerSessionId, directive, afterRequestWrite))) return false;
-    if (!this.#currentTaskOperation(operation, new Set(["refreshing"]))) return false;
+    if (!(await this._injectPrompt(workerSessionId, directive, afterRequestWrite))) return false;
+    if (!this._currentTaskOperation(operation, new Set(["refreshing"]))) return false;
 
     log.debug("shower mode: handoff directive sent, waiting for handoff file", { workspaceId });
 
     // Step 3: Wait for handoff file (poll with timeout)
-    const injection = this.#injectionAbortControllers.get(workerSessionId);
+    const injection = this._injectionAbortControllers.get(workerSessionId);
     const handoffWritten = await waitForFile(handoffPath, 120_000); // 2 min timeout
-    const afterHandoffWait = this.#currentTaskOperation(operation, new Set(["refreshing"]));
-    if (!afterHandoffWait || !injection || !this.#isCurrentInjection(workerSessionId, injection)) {
+    const afterHandoffWait = this._currentTaskOperation(operation, new Set(["refreshing"]));
+    if (!afterHandoffWait || !injection || !this._isCurrentInjection(workerSessionId, injection)) {
       return false;
     }
     if (!handoffWritten) {
@@ -6287,25 +6287,25 @@ Do NOT continue working on the task — only write the handoff summary.`;
     log.info("shower mode: handoff file detected, restarting worker session", { workspaceId });
 
     // Step 4: Restart worker session
-    if (!this.#restartSession) {
+    if (!this._restartSession) {
       log.warn("shower mode: restartSession not available, skipping", { workspaceId });
       return false;
     }
     // The user may be talking to the Worker: the restart would cut them off
     // mid-turn. Let them finish (and get their answer) first — never a pause.
     if (
-      this.#politeWaitReason(workerSessionId) !== null &&
-      !(await this.#awaitPoliteWindow(workerSessionId, injection))
+      this._politeWaitReason(workerSessionId) !== null &&
+      !(await this._awaitPoliteWindow(workerSessionId, injection))
     ) {
       return false;
     }
 
     try {
-      await this.#restartTaskSession(workerSessionId);
-      if (!this.#currentTaskOperation(operation, new Set(["refreshing"]))) return false;
+      await this._restartTaskSession(workerSessionId);
+      if (!this._currentTaskOperation(operation, new Set(["refreshing"]))) return false;
       log.info("shower mode: worker session restarted", { workspaceId });
     } catch (err: unknown) {
-      if (!this.#currentTaskOperation(operation, new Set(["refreshing"]))) return false;
+      if (!this._currentTaskOperation(operation, new Set(["refreshing"]))) return false;
       log.error("shower mode: failed to restart worker session", { workspaceId, err: (err as Error)?.message });
       return false;
     }
@@ -6315,14 +6315,14 @@ Do NOT continue working on the task — only write the handoff summary.`;
     try {
       handoffContent = await readFile(handoffPath, "utf8");
     } catch (err: unknown) {
-      if (!this.#currentTaskOperation(operation, new Set(["refreshing"]))) return false;
+      if (!this._currentTaskOperation(operation, new Set(["refreshing"]))) return false;
       log.warn("shower mode: could not read handoff file after restart", { workspaceId, err: (err as Error)?.message });
     }
-    const afterHandoffRead = this.#currentTaskOperation(operation, new Set(["refreshing"]));
+    const afterHandoffRead = this._currentTaskOperation(operation, new Set(["refreshing"]));
     if (!afterHandoffRead) return false;
     task = afterHandoffRead.task;
 
-    const resumePrompt = this.#buildShowerResumePrompt(task, handoffContent);
+    const resumePrompt = this._buildShowerResumePrompt(task, handoffContent);
 
     // Write the resume prompt to the worker's prompt file — it will be
     // injected via file-based prompt when the new session goes idle
@@ -6332,14 +6332,14 @@ Do NOT continue working on the task — only write the handoff summary.`;
       await writeFile(promptFilePath, resumePrompt, "utf8");
       log.debug("shower mode: resume prompt written to file", { workspaceId, promptLength: resumePrompt.length });
     } catch (err: unknown) {
-      if (!this.#currentTaskOperation(operation, new Set(["refreshing"]))) return false;
+      if (!this._currentTaskOperation(operation, new Set(["refreshing"]))) return false;
       log.warn("shower mode: failed to write resume prompt file", { workspaceId, err: (err as Error)?.message });
     }
-    if (!this.#currentTaskOperation(operation, new Set(["refreshing"]))) return false;
+    if (!this._currentTaskOperation(operation, new Set(["refreshing"]))) return false;
 
     // Wait briefly for the new session to be ready before injecting
     await new Promise((resolve) => setTimeout(resolve, 2000));
-    const beforeCommit = this.#currentTaskOperation(operation, new Set(["refreshing"]));
+    const beforeCommit = this._currentTaskOperation(operation, new Set(["refreshing"]));
     if (!beforeCommit) return false;
     task = beforeCommit.task;
 
@@ -6349,10 +6349,10 @@ Do NOT continue working on the task — only write the handoff summary.`;
     task.promptSent = false; // Reset — triggers prompt injection on next idle
 
     // Clean up ephemeral shower files
-    if (!this.#currentTaskOperation(operation, new Set(["refreshing"]))) return false;
+    if (!this._currentTaskOperation(operation, new Set(["refreshing"]))) return false;
     await rm(handoffRequestPath, { force: true }).catch(() => {});
 
-    const completed = this.#currentTaskOperation(operation, new Set(["refreshing"]));
+    const completed = this._currentTaskOperation(operation, new Set(["refreshing"]));
     if (!completed) return false;
     log.info("shower mode: context refresh complete", {
       workspaceId,
@@ -6367,7 +6367,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * Build the prompt for a worker session that was just restarted via shower mode.
    * Includes task description, handoff context, and last judge instructions.
    */
-  #buildShowerResumePrompt(task: RuntimeTaskState, handoffContent: string): string {
+  _buildShowerResumePrompt(task: RuntimeTaskState, handoffContent: string): string {
     const dir = taskDirRel(task.taskId);
     const parts = [
       `You are the worker in a supervised coding loop (session refreshed for context clarity).`,
@@ -6404,8 +6404,8 @@ Do NOT continue working on the task — only write the handoff summary.`;
   // Helpers
   // ---------------------------------------------------------------------------
 
-  #findTaskWorkspace(workspaceId: string): TaskWorkspaceState | null {
-    const state = this.#getState?.();
+  _findTaskWorkspace(workspaceId: string): TaskWorkspaceState | null {
+    const state = this._getState?.();
     if (!state) return null;
     const workspace = state.workspaces.find((w) => w.id === workspaceId);
     if (!workspace || !isTaskWorkspace(workspace)) return null;
@@ -6417,7 +6417,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * workspace/role that owns it. Every hook/lifecycle entry point that only
    * receives a bare sessionId (onAgentIdle, onUserInput, onSessionExit,
    * getIdleTimeout, rate-limit handlers) must go through this instead of
-   * re-deriving `#findTaskWorkspace(workspaceId)` + inline panelId
+   * re-deriving `_findTaskWorkspace(workspaceId)` + inline panelId
    * comparisons — see plan §8.2 "Binding resolver".
    *
    * Standard tasks: identical fast path to the old inline logic (the session
@@ -6426,13 +6426,13 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * Companion loop, so a miss on the fast path falls back to scanning active
    * attached task workspaces bound to this exact external session.
    */
-  #resolveTaskBinding(sessionId: string): TaskBinding | null {
+  _resolveTaskBinding(sessionId: string): TaskBinding | null {
     const parts = sessionId.split(":");
     if (parts.length < 2) return null;
     const workspaceId = parts.slice(0, -1).join(":");
     const panelId = parts[parts.length - 1];
 
-    const direct = this.#findTaskWorkspace(workspaceId);
+    const direct = this._findTaskWorkspace(workspaceId);
     if (direct) {
       const task = direct.task;
       if (panelId === task.judgePanelId) return { workspace: direct, task, role: "judge" };
@@ -6442,7 +6442,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       return null;
     }
 
-    const state = this.#getState?.();
+    const state = this._getState?.();
     if (!state) return null;
     const candidates: TaskWorkspaceState[] = [];
     for (const w of state.workspaces) {
@@ -6469,41 +6469,41 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * Returns a promise that resolves after a short delay to allow the
    * command to be processed before injecting the next prompt.
    *
-   * Like every runner write it waits for the user (see #awaitPoliteWindow).
+   * Like every runner write it waits for the user (see _awaitPoliteWindow).
    * The prompt that follows in the same injection re-sends /clear when the
-   * user talks to the agent in between (see #needsReclear), so a Judge still
+   * user talks to the agent in between (see _needsReclear), so a Judge still
    * evaluates from a clean context after the user's own Q&A.
    */
-  async #clearSessionContext(sessionId: string, workspace: TaskWorkspaceState): Promise<boolean> {
-    this.#deliveriesInFlight.set(sessionId, (this.#deliveriesInFlight.get(sessionId) ?? 0) + 1);
+  async _clearSessionContext(sessionId: string, workspace: TaskWorkspaceState): Promise<boolean> {
+    this._deliveriesInFlight.set(sessionId, (this._deliveriesInFlight.get(sessionId) ?? 0) + 1);
     try {
-      return await this.#clearSessionContextNow(sessionId, workspace);
+      return await this._clearSessionContextNow(sessionId, workspace);
     } finally {
-      const remaining = (this.#deliveriesInFlight.get(sessionId) ?? 1) - 1;
-      if (remaining > 0) this.#deliveriesInFlight.set(sessionId, remaining);
-      else this.#deliveriesInFlight.delete(sessionId);
+      const remaining = (this._deliveriesInFlight.get(sessionId) ?? 1) - 1;
+      if (remaining > 0) this._deliveriesInFlight.set(sessionId, remaining);
+      else this._deliveriesInFlight.delete(sessionId);
     }
   }
 
-  async #clearSessionContextNow(sessionId: string, workspace: TaskWorkspaceState): Promise<boolean> {
-    if (!this.#writeToSession) return true;
-    if (this.#disposed) return false;
-    const generation = this.#beginSessionInjection(sessionId, workspace);
+  async _clearSessionContextNow(sessionId: string, workspace: TaskWorkspaceState): Promise<boolean> {
+    if (!this._writeToSession) return true;
+    if (this._disposed) return false;
+    const generation = this._beginSessionInjection(sessionId, workspace);
     if (!generation) return false;
     const signal = generation.signal;
-    const strategy = this.#resolveInjectionStrategy(sessionId, workspace);
+    const strategy = this._resolveInjectionStrategy(sessionId, workspace);
     log.debug("clearing session context", {
       sessionId,
       style: strategy.style,
       clearSettleMs: strategy.clearSettleMs,
     });
-    await this.#writeAndSubmit(sessionId, "/clear", strategy, generation, signal, { startsTurn: false });
-    if (!this.#isCurrentInjection(sessionId, generation)) return false;
-    const activity = this.#activityFor(sessionId);
+    await this._writeAndSubmit(sessionId, "/clear", strategy, generation, signal, { startsTurn: false });
+    if (!this._isCurrentInjection(sessionId, generation)) return false;
+    const activity = this._activityFor(sessionId);
     activity.clearGeneration = generation;
     activity.clearedAt = Date.now();
     if (strategy.clearSettleMs > 0) {
-      if (!(await this.#waitForInjectionDelay(sessionId, generation, strategy.clearSettleMs))) return false;
+      if (!(await this._waitForInjectionDelay(sessionId, generation, strategy.clearSettleMs))) return false;
     }
     return true;
   }
@@ -6516,45 +6516,45 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * Inspired by codex-runner's pattern of writing prompts to files and injecting
    * "Read {file} and follow it now" directives via tmux send_keys.
    */
-  async #injectPrompt(
+  async _injectPrompt(
     sessionId: string,
     text: string,
     workspace: TaskWorkspaceState | null,
     quota = false,
   ): Promise<boolean> {
-    this.#deliveriesInFlight.set(sessionId, (this.#deliveriesInFlight.get(sessionId) ?? 0) + 1);
+    this._deliveriesInFlight.set(sessionId, (this._deliveriesInFlight.get(sessionId) ?? 0) + 1);
     try {
-      return await this.#injectPromptNow(sessionId, text, workspace, quota);
+      return await this._injectPromptNow(sessionId, text, workspace, quota);
     } finally {
-      const remaining = (this.#deliveriesInFlight.get(sessionId) ?? 1) - 1;
-      if (remaining > 0) this.#deliveriesInFlight.set(sessionId, remaining);
-      else this.#deliveriesInFlight.delete(sessionId);
+      const remaining = (this._deliveriesInFlight.get(sessionId) ?? 1) - 1;
+      if (remaining > 0) this._deliveriesInFlight.set(sessionId, remaining);
+      else this._deliveriesInFlight.delete(sessionId);
     }
   }
 
-  async #injectPromptNow(
+  async _injectPromptNow(
     sessionId: string,
     text: string,
     workspace: TaskWorkspaceState | null,
     quota: boolean,
   ): Promise<boolean> {
-    if (!this.#writeToSession || this.#disposed) {
+    if (!this._writeToSession || this._disposed) {
       log.warn("injectPrompt: writeToSession not available", { sessionId });
       return false;
     }
 
-    const generation = this.#beginSessionInjection(sessionId, workspace, quota);
+    const generation = this._beginSessionInjection(sessionId, workspace, quota);
     if (!generation) return false;
     const injectionSignal = generation.signal;
 
     // Remember the last thing we told this session so the manual "Resend"
     // buttons and the dropout auto-restart can re-send it verbatim.
-    this.#lastInjected.set(sessionId, text);
+    this._lastInjected.set(sessionId, text);
 
     // Krok 9c — stamp the worker inject time so onAgentIdle can measure how long
     // the next worker turn lasts (the short-turn rate-limit heuristic).
     if (workspace?.task && sessionId === sessionIdFor(workspace, "worker")) {
-      this.#workerInjectAt.set(workspace.id, Date.now());
+      this._workerInjectAt.set(workspace.id, Date.now());
     }
 
     let injection = text;
@@ -6568,7 +6568,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       const relPromptPath = `${taskDirRel(workspace.task.taskId)}/${promptFile}`;
       try {
         await writeFile(promptPath, text, { encoding: "utf8", signal: injectionSignal });
-        if (!this.#isCurrentInjection(sessionId, generation)) return false;
+        if (!this._isCurrentInjection(sessionId, generation)) return false;
         injection = `Read ${relPromptPath} and follow the instructions in it now.`;
         log.info("prompt written to file for injection", {
           sessionId,
@@ -6576,7 +6576,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
           originalLength: text.length,
         });
       } catch (err: unknown) {
-        if (!this.#isCurrentInjection(sessionId, generation)) return false;
+        if (!this._isCurrentInjection(sessionId, generation)) return false;
         // Fall back to direct paste if file write fails
         log.warn("failed to write prompt file, falling back to direct paste", {
           sessionId,
@@ -6589,7 +6589,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
     // Look up per-provider injection style and timings. Ink-based TUIs
     // (GitHub Copilot) need "type" style — streaming chars one at a time
     // bypasses paste detection that would otherwise swallow the trailing \r.
-    const strategy = this.#resolveInjectionStrategy(sessionId, workspace);
+    const strategy = this._resolveInjectionStrategy(sessionId, workspace);
     log.trace("injectPrompt: writing to PTY", {
       sessionId,
       length: injection.length,
@@ -6605,10 +6605,10 @@ Do NOT continue working on the task — only write the handoff summary.`;
     // Enter if it doesn't arrive (the "Enter sat in the composer unsubmitted"
     // failure from incident A). Providers without hooks keep today's
     // fire-and-forget behaviour (no wait, no retry).
-    const hookCapable = this.#isSessionHookCapable?.(sessionId) ?? false;
+    const hookCapable = this._isSessionHookCapable?.(sessionId) ?? false;
     if (!hookCapable) {
-      await this.#writeAndSubmit(sessionId, injection, strategy, generation, injectionSignal, writeOptions);
-      if (!this.#isCurrentInjection(sessionId, generation)) return false;
+      await this._writeAndSubmit(sessionId, injection, strategy, generation, injectionSignal, writeOptions);
+      if (!this._isCurrentInjection(sessionId, generation)) return false;
       log.debug("prompt injected (unverified — no hooks)", {
         sessionId,
         length: injection.length,
@@ -6624,16 +6624,16 @@ Do NOT continue working on the task — only write the handoff summary.`;
       // polite wait, and afresh for a restarted write — so waiting for the user
       // never reads as a lost Enter.
       let confirmation: { promise: Promise<boolean>; cancel: () => void } | null = null;
-      await this.#writeAndSubmit(sessionId, injection, strategy, generation, injectionSignal, {
+      await this._writeAndSubmit(sessionId, injection, strategy, generation, injectionSignal, {
         ...writeOptions,
         beforeWrite: () => {
           confirmation?.cancel();
-          confirmation = this.#startSubmitConfirmation(sessionId, AgentTaskRunner.SUBMIT_CONFIRM_TIMEOUT_MS);
+          confirmation = this._startSubmitConfirmation(sessionId, AgentTaskRunner.SUBMIT_CONFIRM_TIMEOUT_MS);
         },
       });
       const firstConfirmation = confirmation as { promise: Promise<boolean> } | null;
-      if (!this.#isCurrentInjection(sessionId, generation) || !firstConfirmation) return false;
-      const outcome = await this.#awaitSubmitConfirmation(
+      if (!this._isCurrentInjection(sessionId, generation) || !firstConfirmation) return false;
+      const outcome = await this._awaitSubmitConfirmation(
         sessionId,
         generation,
         firstConfirmation.promise,
@@ -6646,7 +6646,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
         log.warn("injectPrompt: still unconfirmed after rewriting the prompt — assuming it went in", {
           sessionId,
           rewrites,
-          ...this.#politeLogContext(sessionId),
+          ...this._politeLogContext(sessionId),
         });
         return true;
       }
@@ -6656,7 +6656,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
     const MAX_RESUBMITS = AgentTaskRunner.MAX_RESUBMITS;
     log.warn("injectPrompt: submit unconfirmed after retries", { sessionId });
     if (workspace) {
-      void this.#logTaskEvent(
+      void this._logTaskEvent(
         workspace,
         "prompt-submit-unconfirmed",
         `Provider did not confirm prompt submission for ${sessionId.split(":").pop()} after ${MAX_RESUBMITS} re-sends.`,
@@ -6669,51 +6669,51 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * Hook-capable providers: wait for UserPromptSubmit after our Enter, and
    * re-send Enter if it does not come — unless the user has typed into the
    * session since, because that Enter would submit THEIR text. Then the
-   * outcome is settled with them (see #settleUnconfirmedSubmit), never just
+   * outcome is settled with them (see _settleUnconfirmedSubmit), never just
    * assumed: a lost Enter left our prompt unsubmitted while the task waited
    * for a Stop that could not come.
    */
-  async #awaitSubmitConfirmation(
+  async _awaitSubmitConfirmation(
     sessionId: string,
     generation: AbortController,
     firstConfirmation: Promise<boolean>,
     injection: string,
     strategy: InjectionStrategy,
   ): Promise<"confirmed" | "unconfirmed" | "rewrite" | "stopped"> {
-    if (await this.#confirmedInjection(sessionId, generation, firstConfirmation, 0, injection, strategy)) {
+    if (await this._confirmedInjection(sessionId, generation, firstConfirmation, 0, injection, strategy)) {
       return "confirmed";
     }
     for (let attempt = 1; attempt <= AgentTaskRunner.MAX_RESUBMITS; attempt++) {
-      if (!this.#isCurrentInjection(sessionId, generation)) return "stopped";
-      const enterAt = this.#activityFor(sessionId).lastRunnerSubmitAt;
+      if (!this._isCurrentInjection(sessionId, generation)) return "stopped";
+      const enterAt = this._activityFor(sessionId).lastRunnerSubmitAt;
       // The user typed since our Enter (that Enter would submit THEIR text), or
       // the screen is no longer a prompt (it would answer what is on it).
-      if (this.#userTypedSince(sessionId, enterAt) || this.#politeWaitReason(sessionId) !== null) {
-        if (!this.#reportsPromptSubmit(sessionId)) {
+      if (this._userTypedSince(sessionId, enterAt) || this._politeWaitReason(sessionId) !== null) {
+        if (!this._reportsPromptSubmit(sessionId)) {
           // No UserPromptSubmit ever arrived from this provider: a missing one
           // proves nothing, so the prompt may well be in — never write it twice.
           log.info("injectPrompt: submit unconfirmed, but this provider never reports submits — not rewriting", {
             sessionId,
             attempt,
-            ...this.#politeLogContext(sessionId),
+            ...this._politeLogContext(sessionId),
           });
           // Let the user finish: text they leave behind — ours with it, if our
           // Enter was the one that got lost — is sent for them once the agent
           // is at its prompt.
-          if (!(await this.#awaitPoliteWindow(sessionId, generation))) return "stopped";
+          if (!(await this._awaitPoliteWindow(sessionId, generation))) return "stopped";
           return "unconfirmed";
         }
-        return this.#settleUnconfirmedSubmit(sessionId, generation, enterAt, attempt);
+        return this._settleUnconfirmedSubmit(sessionId, generation, enterAt, attempt);
       }
-      const confirmed = this.#waitForSubmitConfirmation(sessionId, AgentTaskRunner.SUBMIT_CONFIRM_TIMEOUT_MS);
+      const confirmed = this._waitForSubmitConfirmation(sessionId, AgentTaskRunner.SUBMIT_CONFIRM_TIMEOUT_MS);
       log.warn("injectPrompt: submit not confirmed, re-sending Enter", { sessionId, attempt });
-      this.#writeToSession!(sessionId, "\r", generation.signal);
-      this.#noteRunnerSubmit(sessionId, true);
-      if (await this.#confirmedInjection(sessionId, generation, confirmed, attempt, injection, strategy)) {
+      this._writeToSession!(sessionId, "\r", generation.signal);
+      this._noteRunnerSubmit(sessionId, true);
+      if (await this._confirmedInjection(sessionId, generation, confirmed, attempt, injection, strategy)) {
         return "confirmed";
       }
     }
-    return this.#isCurrentInjection(sessionId, generation) ? "unconfirmed" : "stopped";
+    return this._isCurrentInjection(sessionId, generation) ? "unconfirmed" : "stopped";
   }
 
   /**
@@ -6724,7 +6724,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * submitted means our text never went in or the user cleared it: write it
    * again.
    */
-  async #settleUnconfirmedSubmit(
+  async _settleUnconfirmedSubmit(
     sessionId: string,
     generation: AbortController,
     enterAt: number,
@@ -6733,20 +6733,20 @@ Do NOT continue working on the task — only write the handoff summary.`;
     log.info("injectPrompt: submit unconfirmed and the user is typing — waiting for them before deciding", {
       sessionId,
       attempt,
-      ...this.#politeLogContext(sessionId),
+      ...this._politeLogContext(sessionId),
     });
-    const submittedSinceEnter = () => this.#activityFor(sessionId).lastPromptSubmitAt >= enterAt;
+    const submittedSinceEnter = () => this._activityFor(sessionId).lastPromptSubmitAt >= enterAt;
     if (submittedSinceEnter()) return "confirmed";
-    if (!(await this.#awaitPoliteWindow(sessionId, generation))) return "stopped";
+    if (!(await this._awaitPoliteWindow(sessionId, generation))) return "stopped";
     if (submittedSinceEnter()) return "confirmed";
     log.info("injectPrompt: the runner's prompt never went in — writing it again", {
       sessionId,
-      ...this.#politeLogContext(sessionId),
+      ...this._politeLogContext(sessionId),
     });
     return "rewrite";
   }
 
-  async #confirmedInjection(
+  async _confirmedInjection(
     sessionId: string,
     generation: AbortController,
     confirmed: Promise<boolean>,
@@ -6755,7 +6755,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
     strategy: InjectionStrategy,
   ): Promise<boolean> {
     const didConfirm = await confirmed;
-    if (!this.#isCurrentInjection(sessionId, generation)) return false;
+    if (!this._isCurrentInjection(sessionId, generation)) return false;
     if (!didConfirm) return false;
     log.debug("prompt injected (submit confirmed)", {
       sessionId,
@@ -6770,12 +6770,12 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * Krok 1 — register a one-shot waiter that resolves when the session's next
    * UserPromptSubmit hook arrives (via onUserPromptSubmit), or false on timeout.
    */
-  #waitForSubmitConfirmation(sessionId: string, timeoutMs: number): Promise<boolean> {
-    return this.#startSubmitConfirmation(sessionId, timeoutMs).promise;
+  _waitForSubmitConfirmation(sessionId: string, timeoutMs: number): Promise<boolean> {
+    return this._startSubmitConfirmation(sessionId, timeoutMs).promise;
   }
 
   /** Same waiter, with a way to withdraw it (a restarted write starts a fresh one). */
-  #startSubmitConfirmation(sessionId: string, timeoutMs: number): { promise: Promise<boolean>; cancel: () => void } {
+  _startSubmitConfirmation(sessionId: string, timeoutMs: number): { promise: Promise<boolean>; cancel: () => void } {
     let cancel: () => void = () => {};
     const promise = new Promise<boolean>((resolve) => {
       let settled = false;
@@ -6783,49 +6783,49 @@ Do NOT continue working on the task — only write the handoff summary.`;
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        const list = this.#submitWaiters.get(sessionId);
+        const list = this._submitWaiters.get(sessionId);
         if (list) {
           const idx = list.indexOf(waiter);
           if (idx >= 0) list.splice(idx, 1);
-          if (!list.length) this.#submitWaiters.delete(sessionId);
+          if (!list.length) this._submitWaiters.delete(sessionId);
         }
         resolve(confirmed);
       };
       const waiter = () => finish(true);
       const timer = setTimeout(() => finish(false), timeoutMs);
-      const list = this.#submitWaiters.get(sessionId) ?? [];
+      const list = this._submitWaiters.get(sessionId) ?? [];
       list.push(waiter);
-      this.#submitWaiters.set(sessionId, list);
+      this._submitWaiters.set(sessionId, list);
       cancel = () => finish(false);
     });
     return { promise, cancel };
   }
 
   /** Krok 1 — resolve all submit waiters for a session (called on UserPromptSubmit). */
-  #resolveSubmitWaiters(sessionId: string): void {
-    const list = this.#submitWaiters.get(sessionId);
+  _resolveSubmitWaiters(sessionId: string): void {
+    const list = this._submitWaiters.get(sessionId);
     if (!list?.length) return;
-    this.#submitWaiters.delete(sessionId);
+    this._submitWaiters.delete(sessionId);
     for (const waiter of list) waiter();
   }
 
-  #beginSessionInjection(
+  _beginSessionInjection(
     sessionId: string,
     expectedWorkspace: TaskWorkspaceState | null = null,
     quota = false,
   ): AbortController | null {
-    const binding = this.#resolveTaskBinding(sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
     if (expectedWorkspace) {
-      const bindingFailures = this.#staleInjectionBindingChecks(binding, expectedWorkspace);
+      const bindingFailures = this._staleInjectionBindingChecks(binding, expectedWorkspace);
       if (bindingFailures.length > 0) {
-        this.#logStaleInjectionBinding(sessionId, expectedWorkspace, bindingFailures);
+        this._logStaleInjectionBinding(sessionId, expectedWorkspace, bindingFailures);
         return null;
       }
     }
 
     const nextOperation = binding
       ? {
-          operation: this.#captureTaskOperation(binding.workspace, `session-injection:${sessionId}`, {
+          operation: this._captureTaskOperation(binding.workspace, `session-injection:${sessionId}`, {
             round: true,
             evaluationAttempt: binding.task.mode === "attached",
           }),
@@ -6833,33 +6833,33 @@ Do NOT continue working on the task — only write the handoff summary.`;
           quota,
         }
       : null;
-    const existing = this.#injectionAbortControllers.get(sessionId);
+    const existing = this._injectionAbortControllers.get(sessionId);
     // A probe, not a step: may the session's previous injection be reused?
     // Usually it finished in an earlier state or round, so it is refused and
     // replaced below — that refusal stops nothing.
     if (
       existing &&
       !existing.signal.aborted &&
-      (this.#injectionOperations.get(sessionId)?.quota ?? false) === quota &&
-      this.#isCurrentInjection(sessionId, existing, { reason: "replaced-by-new-injection" })
+      (this._injectionOperations.get(sessionId)?.quota ?? false) === quota &&
+      this._isCurrentInjection(sessionId, existing, { reason: "replaced-by-new-injection" })
     )
       return existing;
-    if (existing) this.#cancelSessionInjection(sessionId, "superseded-by-new-injection");
+    if (existing) this._cancelSessionInjection(sessionId, "superseded-by-new-injection");
     const controller = new AbortController();
-    this.#injectionAbortControllers.set(sessionId, controller);
-    this.#injectionOperations.set(sessionId, nextOperation);
+    this._injectionAbortControllers.set(sessionId, controller);
+    this._injectionOperations.set(sessionId, nextOperation);
     return controller;
   }
 
   /** Why the session no longer binds to the workspace an injection was made for. */
-  #staleInjectionBindingChecks(binding: TaskBinding | null, expected: TaskWorkspaceState): TaskOperationCheckFailure[] {
+  _staleInjectionBindingChecks(binding: TaskBinding | null, expected: TaskWorkspaceState): TaskOperationCheckFailure[] {
     const failures: TaskOperationCheckFailure[] = [];
     const fail = (check: string, expectedValue: unknown, actual: unknown): void => {
       failures.push({ check, expected: expectedValue, actual });
     };
-    const current = this.#findTaskWorkspace(expected.id);
+    const current = this._findTaskWorkspace(expected.id);
     if (!current) {
-      const exists = !!this.#getState?.()?.workspaces.some((candidate) => candidate.id === expected.id);
+      const exists = !!this._getState?.()?.workspaces.some((candidate) => candidate.id === expected.id);
       fail(exists ? "task" : "workspace", "present", "missing");
     }
     if (!binding) fail("sessionBinding", expected.id, null);
@@ -6884,12 +6884,12 @@ Do NOT continue working on the task — only write the handoff summary.`;
     return failures;
   }
 
-  #logStaleInjectionBinding(
+  _logStaleInjectionBinding(
     sessionId: string,
     expected: TaskWorkspaceState,
     failures: readonly TaskOperationCheckFailure[],
   ): void {
-    const current = this.#findTaskWorkspace(expected.id);
+    const current = this._findTaskWorkspace(expected.id);
     const explainedBy = failures
       .filter((failure) => LIFECYCLE_EXPLAINED_CHECKS.has(failure.check))
       .map((failure) => failure.check);
@@ -6901,7 +6901,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       state: current?.task.state ?? null,
       pausedFromState: current?.task.pausedFromState || null,
       round: { expected: expected.task.currentRound ?? null, current: current?.task.currentRound ?? null },
-      lifecycleEpoch: this.#taskLifecycleEpoch.get(expected.id) || 0,
+      lifecycleEpoch: this._taskLifecycleEpoch.get(expected.id) || 0,
       failedChecks: failures,
       explainedBy,
     };
@@ -6915,44 +6915,44 @@ Do NOT continue working on the task — only write the handoff summary.`;
     log.warn("task injection rejected for stale workspace binding", details);
   }
 
-  #isCurrentInjection(
+  _isCurrentInjection(
     sessionId: string,
     controller: AbortController,
     expectedRefusal?: ExpectedTaskOperationRefusal,
   ): boolean {
-    if (this.#disposed || this.#injectionAbortControllers.get(sessionId) !== controller || controller.signal.aborted) {
-      this.#reportCancelledInjection(sessionId, controller);
+    if (this._disposed || this._injectionAbortControllers.get(sessionId) !== controller || controller.signal.aborted) {
+      this._reportCancelledInjection(sessionId, controller);
       return false;
     }
-    const operation = this.#injectionOperations.get(sessionId);
+    const operation = this._injectionOperations.get(sessionId);
     return (
       !operation ||
-      this.#currentTaskOperation(operation.operation, new Set([operation.expectedState]), { expectedRefusal }) !== null
+      this._currentTaskOperation(operation.operation, new Set([operation.expectedState]), { expectedRefusal }) !== null
     );
   }
 
   /**
    * An in-flight injection found its controller cancelled. Recorded at
-   * cancellation (#cancelSessionInjection) and reported only here, by the step
+   * cancellation (_cancelSessionInjection) and reported only here, by the step
    * that observes it — a finished injection's leftover controller is cancelled
    * on every keystroke and must not log anything.
    */
-  #reportCancelledInjection(sessionId: string, controller: AbortController): void {
-    const cancelled = this.#cancelledInjections.get(controller);
+  _reportCancelledInjection(sessionId: string, controller: AbortController): void {
+    const cancelled = this._cancelledInjections.get(controller);
     if (!cancelled) return;
-    this.#cancelledInjections.delete(controller);
+    this._cancelledInjections.delete(controller);
     const { reason, injection } = cancelled;
     if (!injection) {
       log.debug("task injection cancelled", { sessionId, reason });
       return;
     }
-    const workspace = this.#findTaskWorkspace(injection.operation.workspaceId);
+    const workspace = this._findTaskWorkspace(injection.operation.workspaceId);
     const expectedStates = new Set([injection.expectedState]);
     const failures = [
-      ...this.#staleTaskOperationChecks(injection.operation, workspace, expectedStates),
+      ...this._staleTaskOperationChecks(injection.operation, workspace, expectedStates),
       { check: "injection", expected: "current", actual: reason },
     ];
-    this.#reportStaleTaskOperation(
+    this._reportStaleTaskOperation(
       injection.operation,
       workspace,
       expectedStates,
@@ -6962,29 +6962,29 @@ Do NOT continue working on the task — only write the handoff summary.`;
     );
   }
 
-  #cancelSessionInjection(sessionId: string, reason: InjectionCancelReason): void {
+  _cancelSessionInjection(sessionId: string, reason: InjectionCancelReason): void {
     if (
-      !this.#injectionAbortControllers.has(sessionId) &&
-      !this.#injectionOperations.has(sessionId) &&
-      !this.#injectionCancels.has(sessionId) &&
-      !this.#submitWaiters.has(sessionId)
+      !this._injectionAbortControllers.has(sessionId) &&
+      !this._injectionOperations.has(sessionId) &&
+      !this._injectionCancels.has(sessionId) &&
+      !this._submitWaiters.has(sessionId)
     )
       return;
-    const controller = this.#injectionAbortControllers.get(sessionId);
+    const controller = this._injectionAbortControllers.get(sessionId);
     if (controller) {
-      this.#cancelledInjections.set(controller, {
+      this._cancelledInjections.set(controller, {
         reason,
-        injection: this.#injectionOperations.get(sessionId) ?? null,
+        injection: this._injectionOperations.get(sessionId) ?? null,
       });
     }
-    this.#injectionAbortControllers.delete(sessionId);
-    this.#injectionOperations.delete(sessionId);
+    this._injectionAbortControllers.delete(sessionId);
+    this._injectionOperations.delete(sessionId);
     controller?.abort();
-    const cancels = this.#injectionCancels.get(sessionId);
+    const cancels = this._injectionCancels.get(sessionId);
     if (cancels) for (const cancel of [...cancels]) cancel();
-    const waiters = this.#submitWaiters.get(sessionId);
+    const waiters = this._submitWaiters.get(sessionId);
     if (waiters) {
-      this.#submitWaiters.delete(sessionId);
+      this._submitWaiters.delete(sessionId);
       for (const waiter of waiters) waiter();
     }
   }
@@ -6996,98 +6996,98 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * `reason` is diagnostics only: runtime callers leave the default.
    */
   cancelPendingInput(sessionId: string, reason: "session-exit" | "session-reset" = "session-reset"): void {
-    const managedRestart = (this.#managedSessionRestarts.get(sessionId) || 0) > 0;
+    const managedRestart = (this._managedSessionRestarts.get(sessionId) || 0) > 0;
     // A new process: an empty composer, no turn, no dialog.
-    this.#sessionActivity.delete(sessionId);
+    this._sessionActivity.delete(sessionId);
     // The runner's own restart calls back in here; only input or an exit that
     // arrives during it is something else.
-    this.#cancelSessionInjection(
+    this._cancelSessionInjection(
       sessionId,
       managedRestart && reason === "session-reset" ? "managed-session-restart" : reason,
     );
     if (!managedRestart) {
-      this.#sessionIncarnations.set(sessionId, (this.#sessionIncarnations.get(sessionId) || 0) + 1);
+      this._sessionIncarnations.set(sessionId, (this._sessionIncarnations.get(sessionId) || 0) + 1);
     }
   }
 
-  async #restartTaskSession(sessionId: string): Promise<void> {
-    if (!this.#restartSession) throw new Error("Session restart is unavailable");
-    this.#managedSessionRestarts.set(sessionId, (this.#managedSessionRestarts.get(sessionId) || 0) + 1);
+  async _restartTaskSession(sessionId: string): Promise<void> {
+    if (!this._restartSession) throw new Error("Session restart is unavailable");
+    this._managedSessionRestarts.set(sessionId, (this._managedSessionRestarts.get(sessionId) || 0) + 1);
     try {
-      await this.#restartSession(sessionId);
+      await this._restartSession(sessionId);
     } finally {
-      const remaining = (this.#managedSessionRestarts.get(sessionId) || 1) - 1;
-      if (remaining > 0) this.#managedSessionRestarts.set(sessionId, remaining);
-      else this.#managedSessionRestarts.delete(sessionId);
+      const remaining = (this._managedSessionRestarts.get(sessionId) || 1) - 1;
+      if (remaining > 0) this._managedSessionRestarts.set(sessionId, remaining);
+      else this._managedSessionRestarts.delete(sessionId);
     }
   }
 
-  #waitForInjectionDelay(sessionId: string, controller: AbortController, delayMs: number): Promise<boolean> {
+  _waitForInjectionDelay(sessionId: string, controller: AbortController, delayMs: number): Promise<boolean> {
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       const finish = (completed: boolean) => {
         if (timer !== null) clearTimeout(timer);
         timer = null;
-        const list = this.#injectionCancels.get(sessionId);
+        const list = this._injectionCancels.get(sessionId);
         list?.delete(cancel);
-        if (list?.size === 0) this.#injectionCancels.delete(sessionId);
-        resolve(completed && this.#isCurrentInjection(sessionId, controller));
+        if (list?.size === 0) this._injectionCancels.delete(sessionId);
+        resolve(completed && this._isCurrentInjection(sessionId, controller));
       };
       const cancel = () => {
         finish(false);
-        // finish(false) never asks #isCurrentInjection, so the step waiting
+        // finish(false) never asks _isCurrentInjection, so the step waiting
         // here would stop without a word. Report once the cancelling call has
         // finished (a pause or an incarnation crossing lands after the cancel).
-        queueMicrotask(() => this.#reportCancelledInjection(sessionId, controller));
+        queueMicrotask(() => this._reportCancelledInjection(sessionId, controller));
       };
-      const cancels = this.#injectionCancels.get(sessionId) ?? new Set<() => void>();
+      const cancels = this._injectionCancels.get(sessionId) ?? new Set<() => void>();
       cancels.add(cancel);
-      this.#injectionCancels.set(sessionId, cancels);
+      this._injectionCancels.set(sessionId, cancels);
       timer = setTimeout(() => finish(true), delayMs);
     });
   }
 
-  #cancelTaskInjections(workspace: TaskWorkspaceState): void {
-    this.#cancelSessionInjection(sessionIdFor(workspace, "worker"), "task-left-active-state");
-    this.#cancelSessionInjection(sessionIdFor(workspace, "judge"), "task-left-active-state");
+  _cancelTaskInjections(workspace: TaskWorkspaceState): void {
+    this._cancelSessionInjection(sessionIdFor(workspace, "worker"), "task-left-active-state");
+    this._cancelSessionInjection(sessionIdFor(workspace, "judge"), "task-left-active-state");
   }
 
   dispose(): void {
-    this.#disposed = true;
-    for (const watcher of this.#taskDirWatchers.values()) watcher.close();
-    this.#taskDirWatchers.clear();
-    for (const timer of this.#rateLimitTimers.values()) clearTimeout(timer);
-    this.#rateLimitTimers.clear();
-    for (const timer of this.#workLockOverrideTimers.values()) clearTimeout(timer);
-    this.#workLockOverrideTimers.clear();
-    for (const timer of this.#periodicWorkLockProbeTimers.values()) clearInterval(timer);
-    this.#periodicWorkLockProbeTimers.clear();
-    this.#rateLimitCtx.clear();
-    this.#judgeRateLimitedUntil.clear();
-    this.#judgeRateLimitResumeOwners.clear();
-    this.#dropoutCtx.clear();
-    this.#standardTaskRunGeneration.clear();
-    this.#taskLifecycleEpoch.clear();
-    this.#sessionIncarnations.clear();
-    this.#managedSessionRestarts.clear();
-    this.#sessionActivity.clear();
-    this.#evaluationOwners.clear();
-    this.#companionVerdictOwners.clear();
-    this.#rejectOwners.clear();
+    this._disposed = true;
+    for (const watcher of this._taskDirWatchers.values()) watcher.close();
+    this._taskDirWatchers.clear();
+    for (const timer of this._rateLimitTimers.values()) clearTimeout(timer);
+    this._rateLimitTimers.clear();
+    for (const timer of this._workLockOverrideTimers.values()) clearTimeout(timer);
+    this._workLockOverrideTimers.clear();
+    for (const timer of this._periodicWorkLockProbeTimers.values()) clearInterval(timer);
+    this._periodicWorkLockProbeTimers.clear();
+    this._rateLimitCtx.clear();
+    this._judgeRateLimitedUntil.clear();
+    this._judgeRateLimitResumeOwners.clear();
+    this._dropoutCtx.clear();
+    this._standardTaskRunGeneration.clear();
+    this._taskLifecycleEpoch.clear();
+    this._sessionIncarnations.clear();
+    this._managedSessionRestarts.clear();
+    this._sessionActivity.clear();
+    this._evaluationOwners.clear();
+    this._companionVerdictOwners.clear();
+    this._rejectOwners.clear();
     const sessionIds = new Set([
-      ...this.#injectionAbortControllers.keys(),
-      ...this.#injectionOperations.keys(),
-      ...this.#injectionCancels.keys(),
-      ...this.#submitWaiters.keys(),
+      ...this._injectionAbortControllers.keys(),
+      ...this._injectionOperations.keys(),
+      ...this._injectionCancels.keys(),
+      ...this._submitWaiters.keys(),
     ]);
-    for (const sessionId of sessionIds) this.#cancelSessionInjection(sessionId, "disposed");
+    for (const sessionId of sessionIds) this._cancelSessionInjection(sessionId, "disposed");
   }
 
   /**
    * Stream a prompt character-by-character, then send Enter. Used for TUIs
    * that misclassify fast bulk writes as a paste event (Copilot).
    */
-  #typeAndSubmit(
+  _typeAndSubmit(
     sessionId: string,
     text: string,
     { typingGapMs, submitDelayMs }: { typingGapMs: number; submitDelayMs: number },
@@ -7102,45 +7102,45 @@ Do NOT continue working on the task — only write the handoff summary.`;
       const finish = (outcome: RunnerWriteOutcome) => {
         if (timer !== null) clearTimeout(timer);
         timer = null;
-        const list = this.#injectionCancels.get(sessionId);
+        const list = this._injectionCancels.get(sessionId);
         list?.delete(cancel);
-        if (list?.size === 0) this.#injectionCancels.delete(sessionId);
+        if (list?.size === 0) this._injectionCancels.delete(sessionId);
         resolve(outcome);
       };
       const cancel = () => finish("stopped");
-      const cancels = this.#injectionCancels.get(sessionId) ?? new Set<() => void>();
+      const cancels = this._injectionCancels.get(sessionId) ?? new Set<() => void>();
       cancels.add(cancel);
-      this.#injectionCancels.set(sessionId, cancels);
+      this._injectionCancels.set(sessionId, cancels);
       const typeNext = () => {
-        if (!this.#isCurrentInjection(sessionId, generation)) {
+        if (!this._isCurrentInjection(sessionId, generation)) {
           finish("stopped");
           return;
         }
         // The user typed between two of our characters, or a dialog came up
         // that our next character would answer: stop at this boundary.
-        if (this.#userTypedSince(sessionId, inputMark) || this.#screenNotAtPrompt(sessionId)) {
+        if (this._userTypedSince(sessionId, inputMark) || this._screenNotAtPrompt(sessionId)) {
           finish("interrupted");
           return;
         }
         if (index >= text.length) {
           timer = setTimeout(() => {
             timer = null;
-            if (!this.#isCurrentInjection(sessionId, generation)) {
+            if (!this._isCurrentInjection(sessionId, generation)) {
               finish("stopped");
               return;
             }
-            if (this.#userTypedSince(sessionId, inputMark) || this.#screenNotAtPrompt(sessionId)) {
+            if (this._userTypedSince(sessionId, inputMark) || this._screenNotAtPrompt(sessionId)) {
               finish("interrupted");
               return;
             }
             log.trace("typeAndSubmit: sending Enter after type complete", { sessionId });
-            this.#writeToSession!(sessionId, "\r", signal);
+            this._writeToSession!(sessionId, "\r", signal);
             finish("submitted");
           }, submitDelayMs);
           return;
         }
         if (index === 0) beforeWrite?.();
-        this.#writeToSession!(sessionId, text[index], signal);
+        this._writeToSession!(sessionId, text[index], signal);
         index += 1;
         timer = setTimeout(() => {
           timer = null;
@@ -7151,21 +7151,21 @@ Do NOT continue working on the task — only write the handoff summary.`;
     });
   }
 
-  #injectionCancels = new Map<string, Set<() => void>>();
+  _injectionCancels = new Map<string, Set<() => void>>();
 
   /**
    * Send text to a PTY using the provider's preferred strategy and resolve only
    * after the final Enter has been written.
    *
-   * Polite: before writing it waits for the user (#prepareRunnerWrite), and if
+   * Polite: before writing it waits for the user (_prepareRunnerWrite), and if
    * the user types while the text is going in, the Enter is withheld and the
    * whole write starts over from that wait — never given up, never a pause.
    */
-  async #writeAndSubmit(
+  async _writeAndSubmit(
     sessionId: string,
     text: string,
     strategy: InjectionStrategy,
-    generation = this.#beginSessionInjection(sessionId) ?? new AbortController(),
+    generation = this._beginSessionInjection(sessionId) ?? new AbortController(),
     signal = generation.signal,
     {
       reclear = false,
@@ -7177,12 +7177,12 @@ Do NOT continue working on the task — only write the handoff summary.`;
       // Checked synchronously so a session nobody is typing in is written to in
       // the same tick, exactly as before polite injection existed.
       if (
-        this.#runnerWriteNeedsPreparation(sessionId, generation, reclear) &&
-        !(await this.#prepareRunnerWrite(sessionId, generation, strategy, signal, reclear))
+        this._runnerWriteNeedsPreparation(sessionId, generation, reclear) &&
+        !(await this._prepareRunnerWrite(sessionId, generation, strategy, signal, reclear))
       )
         return;
-      if (!this.#isCurrentInjection(sessionId, generation)) return;
-      const outcome = await this.#deliverRunnerText(
+      if (!this._isCurrentInjection(sessionId, generation)) return;
+      const outcome = await this._deliverRunnerText(
         sessionId,
         text,
         strategy,
@@ -7193,7 +7193,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       );
       if (outcome !== "interrupted") {
         // The prompt this injection's /clear was waiting for is in: nothing left to re-clear for.
-        const activity = this.#activityFor(sessionId);
+        const activity = this._activityFor(sessionId);
         if (outcome === "submitted" && startsTurn && activity.clearGeneration === generation) {
           activity.clearGeneration = null;
         }
@@ -7202,7 +7202,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       log.info("task injection restarted: the user typed during the runner's write", {
         sessionId,
         restarts: restarts + 1,
-        ...this.#politeLogContext(sessionId),
+        ...this._politeLogContext(sessionId),
       });
     }
   }
@@ -7213,7 +7213,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * keys glued to ours. Our text stays in their composer and counts as their
    * pending input from here on.
    */
-  #deliverRunnerText(
+  _deliverRunnerText(
     sessionId: string,
     text: string,
     strategy: InjectionStrategy,
@@ -7222,19 +7222,19 @@ Do NOT continue working on the task — only write the handoff summary.`;
     startsTurn: boolean,
     beforeWrite?: () => void,
   ): Promise<RunnerWriteOutcome> {
-    const inputMark = this.#sessionActivity.get(sessionId)?.lastInputAt ?? 0;
+    const inputMark = this._sessionActivity.get(sessionId)?.lastInputAt ?? 0;
     const delivered =
       strategy.style === "type"
-        ? this.#typeAndSubmit(sessionId, text, strategy, generation, signal, inputMark, beforeWrite)
-        : this.#pasteAndSubmit(sessionId, text, strategy, generation, signal, inputMark, beforeWrite);
+        ? this._typeAndSubmit(sessionId, text, strategy, generation, signal, inputMark, beforeWrite)
+        : this._pasteAndSubmit(sessionId, text, strategy, generation, signal, inputMark, beforeWrite);
     return delivered.then((outcome) => {
-      if (outcome === "submitted") this.#noteRunnerSubmit(sessionId, startsTurn);
-      else if (outcome === "interrupted") this.#activityFor(sessionId).pending = true;
+      if (outcome === "submitted") this._noteRunnerSubmit(sessionId, startsTurn);
+      else if (outcome === "interrupted") this._activityFor(sessionId).pending = true;
       return outcome;
     });
   }
 
-  #pasteAndSubmit(
+  _pasteAndSubmit(
     sessionId: string,
     text: string,
     strategy: InjectionStrategy,
@@ -7243,35 +7243,35 @@ Do NOT continue working on the task — only write the handoff summary.`;
     inputMark: number,
     beforeWrite?: () => void,
   ): Promise<RunnerWriteOutcome> {
-    if (!this.#isCurrentInjection(sessionId, generation)) return Promise.resolve("stopped");
+    if (!this._isCurrentInjection(sessionId, generation)) return Promise.resolve("stopped");
     beforeWrite?.();
-    this.#writeToSession!(sessionId, text, signal);
+    this._writeToSession!(sessionId, text, signal);
     return new Promise((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       const finish = (outcome: RunnerWriteOutcome) => {
         if (timer !== null) clearTimeout(timer);
         timer = null;
-        const list = this.#injectionCancels.get(sessionId);
+        const list = this._injectionCancels.get(sessionId);
         list?.delete(cancel);
-        if (list?.size === 0) this.#injectionCancels.delete(sessionId);
+        if (list?.size === 0) this._injectionCancels.delete(sessionId);
         resolve(outcome);
       };
       const cancel = () => finish("stopped");
-      const cancels = this.#injectionCancels.get(sessionId) ?? new Set<() => void>();
+      const cancels = this._injectionCancels.get(sessionId) ?? new Set<() => void>();
       cancels.add(cancel);
-      this.#injectionCancels.set(sessionId, cancels);
+      this._injectionCancels.set(sessionId, cancels);
       timer = setTimeout(() => {
         timer = null;
-        if (!this.#isCurrentInjection(sessionId, generation)) {
+        if (!this._isCurrentInjection(sessionId, generation)) {
           finish("stopped");
           return;
         }
-        if (this.#userTypedSince(sessionId, inputMark) || this.#screenNotAtPrompt(sessionId)) {
+        if (this._userTypedSince(sessionId, inputMark) || this._screenNotAtPrompt(sessionId)) {
           finish("interrupted");
           return;
         }
         log.trace("writeAndSubmit: sending Enter", { sessionId, submitDelay: strategy.submitDelayMs });
-        this.#writeToSession!(sessionId, "\r", signal);
+        this._writeToSession!(sessionId, "\r", signal);
         finish("submitted");
       }, strategy.submitDelayMs);
     });
@@ -7304,9 +7304,9 @@ Do NOT continue working on the task — only write the handoff summary.`;
   /** A polite wait this long is logged at warn (and again every interval) — never a silent stall. */
   static POLITE_WAIT_WARN_MS = 5 * 60_000;
 
-  #sessionActivity = new Map<string, SessionUserActivity>();
+  _sessionActivity = new Map<string, SessionUserActivity>();
   /** User actions (Start, Send back, answer) waiting on their own runner write, per task workspace. */
-  #userActionWaiters = new Map<string, Set<() => void>>();
+  _userActionWaiters = new Map<string, Set<() => void>>();
 
   /**
    * Await `step` on behalf of a user action — unless one of the task's runner
@@ -7315,27 +7315,27 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * not hang for as long as they keep typing in a panel; over the mobile relay
    * a request with no answer after 30 s is dropped.
    */
-  async #awaitUnlessUserDefers<T>(
+  async _awaitUnlessUserDefers<T>(
     workspaceId: string,
     step: Promise<T>,
   ): Promise<{ done: true; value: T } | { done: false }> {
     let release!: () => void;
     const deferred = new Promise<{ done: false }>((resolve) => (release = () => resolve({ done: false })));
-    const waiters = this.#userActionWaiters.get(workspaceId) ?? new Set<() => void>();
+    const waiters = this._userActionWaiters.get(workspaceId) ?? new Set<() => void>();
     waiters.add(release);
-    this.#userActionWaiters.set(workspaceId, waiters);
+    this._userActionWaiters.set(workspaceId, waiters);
     try {
       return await Promise.race([step.then((value) => ({ done: true as const, value })), deferred]);
     } finally {
       waiters.delete(release);
-      if (waiters.size === 0) this.#userActionWaiters.delete(workspaceId);
+      if (waiters.size === 0) this._userActionWaiters.delete(workspaceId);
     }
   }
 
   /** A runner write for this session's task started waiting for the user. */
-  #releaseUserActionWaiters(sessionId: string): void {
-    const workspaceId = this.#resolveTaskBinding(sessionId)?.workspace.id;
-    const waiters = workspaceId ? this.#userActionWaiters.get(workspaceId) : undefined;
+  _releaseUserActionWaiters(sessionId: string): void {
+    const workspaceId = this._resolveTaskBinding(sessionId)?.workspace.id;
+    const waiters = workspaceId ? this._userActionWaiters.get(workspaceId) : undefined;
     if (!waiters) return;
     for (const release of [...waiters]) release();
   }
@@ -7346,7 +7346,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * it answers "accepted" and the rest goes on in the background, where a
    * failure is still logged and raised as a task alert.
    */
-  async #runUserAction(
+  async _runUserAction(
     workspaceId: string,
     label: string,
     action: Promise<boolean>,
@@ -7356,7 +7356,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       (ok) => ({ ok, err: null as unknown }),
       (err: unknown) => ({ ok: false, err }),
     );
-    const outcome = await this.#awaitUnlessUserDefers(workspaceId, settled);
+    const outcome = await this._awaitUnlessUserDefers(workspaceId, settled);
     if (outcome.done) {
       if (outcome.value.err) throw outcome.value.err;
       return outcome.value.ok;
@@ -7366,7 +7366,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
       if (ok) return;
       // The user's action already answered "accepted": a failure now must
       // still reach them, not only the log (CLAUDE.md, failed user actions).
-      const workspace = this.#findTaskWorkspace(workspaceId);
+      const workspace = this._findTaskWorkspace(workspaceId);
       log.error(`${label}: did not complete in the background`, {
         workspaceId,
         state: workspace?.task.state ?? null,
@@ -7374,25 +7374,25 @@ Do NOT continue working on the task — only write the handoff summary.`;
       });
       if (!workspace) return;
       const message = lateFailure(workspace.task.state);
-      void this.#logTaskEvent(workspace, "user-action-failed", message);
-      this.#raiseTaskAlert(workspace, "failed", message);
-      this.#broadcastState!();
+      void this._logTaskEvent(workspace, "user-action-failed", message);
+      this._raiseTaskAlert(workspace, "failed", message);
+      this._broadcastState!();
     });
     return true;
   }
   /** Sessions with a runner write currently waiting for the user (count per session). */
-  #politeWaits = new Map<string, number>();
-  /** Providers whose UserPromptSubmit hook has been seen working (see #reportsPromptSubmit). */
-  #promptSubmitProviders = new Set<string>();
+  _politeWaits = new Map<string, number>();
+  /** Providers whose UserPromptSubmit hook has been seen working (see _reportsPromptSubmit). */
+  _promptSubmitProviders = new Set<string>();
   /** Prompt / clear deliveries in flight per session — a Resend must not run beside one. */
-  #deliveriesInFlight = new Map<string, number>();
+  _deliveriesInFlight = new Map<string, number>();
   /** Task workspaces whose Companion answer is being delivered. */
-  #answersInFlight = new Set<string>();
+  _answersInFlight = new Set<string>();
   /** A rewritten prompt is retried at most this often when its submit stays unconfirmed. */
   static MAX_UNCONFIRMED_REWRITES = 2;
 
-  #activityFor(sessionId: string): SessionUserActivity {
-    let activity = this.#sessionActivity.get(sessionId);
+  _activityFor(sessionId: string): SessionUserActivity {
+    let activity = this._sessionActivity.get(sessionId);
     if (!activity) {
       activity = {
         lastInputAt: 0,
@@ -7409,55 +7409,55 @@ Do NOT continue working on the task — only write the handoff summary.`;
         clearGeneration: null,
         clearedAt: 0,
       };
-      this.#sessionActivity.set(sessionId, activity);
+      this._sessionActivity.set(sessionId, activity);
     }
     return activity;
   }
 
   /** A dialog or an uncertain screen appeared — no Enter may follow (see the rule). */
-  #screenNotAtPrompt(sessionId: string): boolean {
-    return (this.#sessionActivity.get(sessionId)?.uiState ?? "prompt") !== "prompt";
+  _screenNotAtPrompt(sessionId: string): boolean {
+    return (this._sessionActivity.get(sessionId)?.uiState ?? "prompt") !== "prompt";
   }
 
   /** Which provider a session runs, for "does its UserPromptSubmit hook work?" — null when unknown. */
-  #promptSubmitProviderKey(sessionId: string): string | null {
-    const binding = this.#resolveTaskBinding(sessionId);
+  _promptSubmitProviderKey(sessionId: string): string | null {
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding || binding.task.mode === "attached") return null;
     const config = binding.role === "worker" ? binding.task.workerProviderConfig : binding.task.judgeProviderConfig;
     return config?.providerId || "claude";
   }
 
   /** UserPromptSubmit is known to reach the runner for this session (or its provider). */
-  #reportsPromptSubmit(sessionId: string): boolean {
-    if (this.#sessionActivity.get(sessionId)?.sawPromptSubmit) return true;
-    const providerKey = this.#promptSubmitProviderKey(sessionId);
-    return !!providerKey && this.#promptSubmitProviders.has(providerKey);
+  _reportsPromptSubmit(sessionId: string): boolean {
+    if (this._sessionActivity.get(sessionId)?.sawPromptSubmit) return true;
+    const providerKey = this._promptSubmitProviderKey(sessionId);
+    return !!providerKey && this._promptSubmitProviders.has(providerKey);
   }
 
   /** The operation is stale only because a session was replaced (respawn, exit). */
-  #onlySessionsChanged(operation: TaskOperationContext, expectedStates?: ReadonlySet<string>): boolean {
-    const failures = this.#staleTaskOperationChecks(
+  _onlySessionsChanged(operation: TaskOperationContext, expectedStates?: ReadonlySet<string>): boolean {
+    const failures = this._staleTaskOperationChecks(
       operation,
-      this.#findTaskWorkspace(operation.workspaceId),
+      this._findTaskWorkspace(operation.workspaceId),
       expectedStates,
     );
     return failures.length > 0 && failures.every((failure) => failure.check === "sessionIncarnation");
   }
 
-  #userTypedSince(sessionId: string, mark: number): boolean {
-    const lastInputAt = this.#sessionActivity.get(sessionId)?.lastInputAt ?? 0;
+  _userTypedSince(sessionId: string, mark: number): boolean {
+    const lastInputAt = this._sessionActivity.get(sessionId)?.lastInputAt ?? 0;
     return lastInputAt > mark;
   }
 
   /** The user typed into this session after the runner's last write to it — an
    * idle that follows may answer them, not us, so it must not spend a nudge. */
-  #userInterjected(sessionId: string): boolean {
-    const activity = this.#sessionActivity.get(sessionId);
+  _userInterjected(sessionId: string): boolean {
+    const activity = this._sessionActivity.get(sessionId);
     return !!activity && activity.lastInputAt > activity.lastRunnerSubmitAt;
   }
 
-  #noteRunnerSubmit(sessionId: string, startsTurn: boolean): void {
-    const activity = this.#activityFor(sessionId);
+  _noteRunnerSubmit(sessionId: string, startsTurn: boolean): void {
+    const activity = this._activityFor(sessionId);
     const now = Date.now();
     activity.lastRunnerSubmitAt = now;
     activity.pending = false;
@@ -7474,14 +7474,14 @@ Do NOT continue working on the task — only write the handoff summary.`;
   /** The agent's current turn is over: its idle signal arrived, or it has shown
    * no busy output for TURN_QUIET_FALLBACK_MS (a turn the user interrupted ends
    * without a Stop hook; providers without hooks only ever end this way). */
-  #agentTurnEnded(sessionId: string, activity: SessionUserActivity, now: number): boolean {
+  _agentTurnEnded(sessionId: string, activity: SessionUserActivity, now: number): boolean {
     if (!activity.turnActive) return true;
     // A dialog is silent: "no output for 30 s" proves nothing then — only the
     // agent's own signals end that turn.
     if (activity.uiState !== "prompt") return false;
     return (
       now - activity.turnStartedAt >= AgentTaskRunner.TURN_QUIET_FALLBACK_MS &&
-      !(this.#isSessionBusy?.(sessionId) ?? false)
+      !(this._isSessionBusy?.(sessionId) ?? false)
     );
   }
 
@@ -7494,20 +7494,20 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * rate-limit dialog — lands on whatever the agent shows. So while a dialog
    * is up, or the screen is uncertain (two Escs in a row: a selector may have
    * opened), nothing is written at all. The wait ends only on a positive
-   * signal that the agent is at its prompt (see #noteAgentSignal /
-   * #recordUserInput; for an uncertain screen only a submitted prompt) or —
+   * signal that the agent is at its prompt (see _noteAgentSignal /
+   * _recordUserInput; for an uncertain screen only a submitted prompt) or —
    * for an uncertain screen, never for a dialog — the user's own word for it,
-   * a Continue / Resend / Start on the dashboard (#takeUserWordForScreens). It is never given up, warns every
+   * a Continue / Resend / Start on the dashboard (_takeUserWordForScreens). It is never given up, warns every
    * POLITE_WAIT_WARN_MS (the first time also on the task's dashboard, see
-   * #reportLongPoliteWait), and Pause / Stop / Reset end it at once.
+   * _reportLongPoliteWait), and Pause / Stop / Reset end it at once.
    *
    * The single exception, by design: Claude Code's rate-limit menu, which the
    * runner answers with Enter to take its default choice, "wait for the limit
-   * to reset" (#pressDialogEnter). The runner sees that menu in the output —
+   * to reset" (_pressDialogEnter). The runner sees that menu in the output —
    * no dialog hook reports it — and a task left on it would never resume.
    */
-  #politeWaitReason(sessionId: string, { quietOnly = false }: { quietOnly?: boolean } = {}): PoliteWaitReason | null {
-    const activity = this.#sessionActivity.get(sessionId);
+  _politeWaitReason(sessionId: string, { quietOnly = false }: { quietOnly?: boolean } = {}): PoliteWaitReason | null {
+    const activity = this._sessionActivity.get(sessionId);
     if (!activity) return null;
     if (activity.uiState === "dialog") return "dialog-open";
     if (activity.uiState === "uncertain") return "ui-uncertain";
@@ -7516,27 +7516,27 @@ Do NOT continue working on the task — only write the handoff summary.`;
     if (now - activity.lastInputAt < AgentTaskRunner.USER_QUIET_MS) return "user-typing";
     if (quietOnly) return null;
     if (activity.pending) {
-      if (!this.#agentTurnEnded(sessionId, activity, now)) return "agent-turn";
+      if (!this._agentTurnEnded(sessionId, activity, now)) return "agent-turn";
       return "submit-pending";
     }
-    if (activity.turnActive && activity.userTurn && !this.#agentTurnEnded(sessionId, activity, now)) {
+    if (activity.turnActive && activity.userTurn && !this._agentTurnEnded(sessionId, activity, now)) {
       return "agent-answer";
     }
     return null;
   }
 
   /** The prompt of an injection whose /clear the user talked over gets a fresh /clear first. */
-  #needsReclear(sessionId: string, generation: AbortController): boolean {
-    const activity = this.#sessionActivity.get(sessionId);
+  _needsReclear(sessionId: string, generation: AbortController): boolean {
+    const activity = this._sessionActivity.get(sessionId);
     return !!activity && activity.clearGeneration === generation && activity.lastInputAt > activity.clearedAt;
   }
 
-  #runnerWriteNeedsPreparation(sessionId: string, generation: AbortController, reclear: boolean): boolean {
-    return this.#politeWaitReason(sessionId) !== null || (reclear && this.#needsReclear(sessionId, generation));
+  _runnerWriteNeedsPreparation(sessionId: string, generation: AbortController, reclear: boolean): boolean {
+    return this._politeWaitReason(sessionId) !== null || (reclear && this._needsReclear(sessionId, generation));
   }
 
   /** (a)–(c) above, plus the repeated /clear. False when the injection stopped being current. */
-  async #prepareRunnerWrite(
+  async _prepareRunnerWrite(
     sessionId: string,
     generation: AbortController,
     strategy: InjectionStrategy,
@@ -7544,18 +7544,18 @@ Do NOT continue working on the task — only write the handoff summary.`;
     reclear: boolean,
   ): Promise<boolean> {
     for (;;) {
-      if (!(await this.#awaitPoliteWindow(sessionId, generation))) return false;
-      if (!reclear || !this.#needsReclear(sessionId, generation)) return true;
+      if (!(await this._awaitPoliteWindow(sessionId, generation))) return false;
+      if (!reclear || !this._needsReclear(sessionId, generation)) return true;
       log.info("task injection: the user talked to the agent after the runner's /clear — clearing again", {
         sessionId,
-        ...this.#politeLogContext(sessionId),
+        ...this._politeLogContext(sessionId),
       });
-      const outcome = await this.#deliverRunnerText(sessionId, "/clear", strategy, generation, signal, false);
+      const outcome = await this._deliverRunnerText(sessionId, "/clear", strategy, generation, signal, false);
       if (outcome === "stopped") return false;
       if (outcome === "submitted") {
-        this.#activityFor(sessionId).clearedAt = Date.now();
+        this._activityFor(sessionId).clearedAt = Date.now();
         if (strategy.clearSettleMs > 0) {
-          if (!(await this.#waitForInjectionDelay(sessionId, generation, strategy.clearSettleMs))) return false;
+          if (!(await this._waitForInjectionDelay(sessionId, generation, strategy.clearSettleMs))) return false;
         }
       }
     }
@@ -7568,49 +7568,49 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * `quietOnly` is for a key that answers an on-screen dialog: it needs only
    * the user's hands off the keyboard, not an idle agent.
    */
-  async #awaitPoliteWindow(
+  async _awaitPoliteWindow(
     sessionId: string,
     controller: AbortController,
     { quietOnly = false }: { quietOnly?: boolean } = {},
   ): Promise<boolean> {
-    this.#politeWaits.set(sessionId, (this.#politeWaits.get(sessionId) ?? 0) + 1);
+    this._politeWaits.set(sessionId, (this._politeWaits.get(sessionId) ?? 0) + 1);
     try {
-      return await this.#politeWaitLoop(sessionId, controller, quietOnly);
+      return await this._politeWaitLoop(sessionId, controller, quietOnly);
     } finally {
-      const remaining = (this.#politeWaits.get(sessionId) ?? 1) - 1;
-      if (remaining > 0) this.#politeWaits.set(sessionId, remaining);
-      else this.#politeWaits.delete(sessionId);
+      const remaining = (this._politeWaits.get(sessionId) ?? 1) - 1;
+      if (remaining > 0) this._politeWaits.set(sessionId, remaining);
+      else this._politeWaits.delete(sessionId);
     }
   }
 
-  async #politeWaitLoop(sessionId: string, controller: AbortController, quietOnly: boolean): Promise<boolean> {
+  async _politeWaitLoop(sessionId: string, controller: AbortController, quietOnly: boolean): Promise<boolean> {
     const startedAt = Date.now();
     let deferredFor: PoliteWaitReason | null = null;
     let nextWarnAt = AgentTaskRunner.POLITE_WAIT_WARN_MS;
     for (;;) {
-      if (!this.#isCurrentInjection(sessionId, controller)) return false;
-      const reason = this.#politeWaitReason(sessionId, { quietOnly });
+      if (!this._isCurrentInjection(sessionId, controller)) return false;
+      const reason = this._politeWaitReason(sessionId, { quietOnly });
       if (reason === null) {
         if (deferredFor) {
           log.info("task injection resumed: the user left the session", {
             sessionId,
             waitedMs: Date.now() - startedAt,
-            ...this.#politeLogContext(sessionId),
+            ...this._politeLogContext(sessionId),
           });
         }
         return true;
       }
       if (reason === "submit-pending") {
-        this.#submitPendingInputForUser(sessionId, controller, Date.now() - startedAt);
+        this._submitPendingInputForUser(sessionId, controller, Date.now() - startedAt);
         continue;
       }
       if (reason !== deferredFor) {
         log.info("task injection deferred: the user is active in the session", {
           sessionId,
           waitingFor: reason,
-          ...this.#politeLogContext(sessionId),
+          ...this._politeLogContext(sessionId),
         });
-        if (deferredFor === null) this.#releaseUserActionWaiters(sessionId);
+        if (deferredFor === null) this._releaseUserActionWaiters(sessionId);
         deferredFor = reason;
       }
       const waitedMs = Date.now() - startedAt;
@@ -7619,17 +7619,17 @@ Do NOT continue working on the task — only write the handoff summary.`;
           sessionId,
           waitingFor: reason,
           waitedMs,
-          ...this.#politeLogContext(sessionId),
+          ...this._politeLogContext(sessionId),
         });
-        if (nextWarnAt === AgentTaskRunner.POLITE_WAIT_WARN_MS) this.#reportLongPoliteWait(sessionId, reason);
+        if (nextWarnAt === AgentTaskRunner.POLITE_WAIT_WARN_MS) this._reportLongPoliteWait(sessionId, reason);
         nextWarnAt += AgentTaskRunner.POLITE_WAIT_WARN_MS;
       }
-      const activity = this.#activityFor(sessionId);
+      const activity = this._activityFor(sessionId);
       const delay =
         reason === "user-typing"
           ? AgentTaskRunner.USER_QUIET_MS - (Date.now() - activity.lastInputAt)
           : AgentTaskRunner.POLITE_POLL_MS;
-      if (!(await this.#waitForInjectionDelay(sessionId, controller, Math.max(1, delay)))) return false;
+      if (!(await this._waitForInjectionDelay(sessionId, controller, Math.max(1, delay)))) return false;
     }
   }
 
@@ -7639,13 +7639,13 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * and what ends the wait, and when only the user can end it (a dialog, a
    * possible selector) an alert points at the panel.
    */
-  #reportLongPoliteWait(sessionId: string, reason: PoliteWaitReason): void {
+  _reportLongPoliteWait(sessionId: string, reason: PoliteWaitReason): void {
     log.info("task injection: told the user about a long wait", {
       sessionId,
       waitingFor: reason,
-      ...this.#politeLogContext(sessionId),
+      ...this._politeLogContext(sessionId),
     });
-    this.#tellUserTaskWaits(sessionId, reason);
+    this._tellUserTaskWaits(sessionId, reason);
   }
 
   /**
@@ -7653,12 +7653,12 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * log says what for and what ends the wait, and when only they can end it
    * (a dialog, a possible selector) an urgent alert points at the panel.
    */
-  #tellUserTaskWaits(sessionId: string, reason: PoliteWaitReason): void {
-    const binding = this.#resolveTaskBinding(sessionId);
+  _tellUserTaskWaits(sessionId: string, reason: PoliteWaitReason): void {
+    const binding = this._resolveTaskBinding(sessionId);
     if (!binding) return;
     const { workspace, task, role } = binding;
-    const where = this.#panelPhrase(task, role);
-    const resend = this.#resendButtonLabel(task, role);
+    const where = this._panelPhrase(task, role);
+    const resend = this._resendButtonLabel(task, role);
     let message: string;
     switch (reason) {
       case "dialog-open":
@@ -7676,9 +7676,9 @@ Do NOT continue working on the task — only write the handoff summary.`;
       default:
         message = `The task's next step for ${where} waits until the agent there has answered your message.`;
     }
-    void this.#logTaskEvent(workspace, "waiting-for-user", message);
+    void this._logTaskEvent(workspace, "waiting-for-user", message);
     if (reason === "dialog-open" || reason === "ui-uncertain") {
-      this.#raiseAlert?.({
+      this._raiseAlert?.({
         projectId: workspace.id,
         panelId: role === "worker" ? task.workerPanelId : task.judgePanelId,
         sessionId,
@@ -7691,7 +7691,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
         detail: `task-waiting: ${message}`,
       });
     }
-    this.#broadcastState?.();
+    this._broadcastState?.();
   }
 
   /**
@@ -7701,13 +7701,13 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * task's Primary lives in an ordinary workspace, which the rule never
    * covers.
    */
-  #runtimeHoldsBackQuestions(task: RuntimeTaskState, role: "worker" | "judge"): boolean {
+  _runtimeHoldsBackQuestions(task: RuntimeTaskState, role: "worker" | "judge"): boolean {
     if (task.mode === "attached" && role === "worker") return false;
     return RUNNER_OWNED_TURN_STATES.has(task.state);
   }
 
   /** The panel of a role, as the user knows it: "the Worker panel", "the Primary conversation"… */
-  #panelPhrase(task: RuntimeTaskState, role: "worker" | "judge"): string {
+  _panelPhrase(task: RuntimeTaskState, role: "worker" | "judge"): string {
     if (task.mode === "attached") {
       return role === "worker"
         ? "the Primary conversation"
@@ -7717,7 +7717,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
   }
 
   /** The dashboard's Resend button for a role, as TaskDashboardPane labels it. */
-  #resendButtonLabel(task: RuntimeTaskState, role: "worker" | "judge"): string {
+  _resendButtonLabel(task: RuntimeTaskState, role: "worker" | "judge"): string {
     if (task.mode === "attached") {
       return role === "worker" ? "↻ Primary" : `↻ ${COMPANION_ROLE_DISPLAY_NAMES[task.companionRole as CompanionRole]}`;
     }
@@ -7725,14 +7725,14 @@ Do NOT continue working on the task — only write the handoff summary.`;
   }
 
   /** Step (b): press Enter on the text the user left behind — their message, sent for them. */
-  #submitPendingInputForUser(sessionId: string, controller: AbortController, waitedMs: number): void {
-    const activity = this.#activityFor(sessionId);
+  _submitPendingInputForUser(sessionId: string, controller: AbortController, waitedMs: number): void {
+    const activity = this._activityFor(sessionId);
     log.info("task injection: submitted the user's pending input for them", {
       sessionId,
       waitedMs,
-      ...this.#politeLogContext(sessionId),
+      ...this._politeLogContext(sessionId),
     });
-    this.#writeToSession!(sessionId, "\r", controller.signal);
+    this._writeToSession!(sessionId, "\r", controller.signal);
     const now = Date.now();
     activity.pending = false;
     activity.lastChar = "\r";
@@ -7743,9 +7743,9 @@ Do NOT continue working on the task — only write the handoff summary.`;
   }
 
   /** Ids, states and timings for the polite-injection log lines — never typed or prompt text. */
-  #politeLogContext(sessionId: string): Record<string, unknown> {
-    const binding = this.#resolveTaskBinding(sessionId);
-    const activity = this.#sessionActivity.get(sessionId);
+  _politeLogContext(sessionId: string): Record<string, unknown> {
+    const binding = this._resolveTaskBinding(sessionId);
+    const activity = this._sessionActivity.get(sessionId);
     const now = Date.now();
     return {
       workspaceId: binding?.workspace.id ?? null,
@@ -7762,16 +7762,16 @@ Do NOT continue working on the task — only write the handoff summary.`;
 
   // The runner already knows which gestures confirm a dialog or selector.
   // Report that transition so the inbox never has to guess from raw input.
-  #markPromptReady(sessionId: string, activity: SessionUserActivity): void {
+  _markPromptReady(sessionId: string, activity: SessionUserActivity): void {
     if (activity.uiState === "prompt") return;
     activity.uiState = "prompt";
-    const binding = this.#resolveTaskBinding(sessionId);
-    if (binding) this.#onTaskWaitResolved?.(binding.workspace.id, sessionId);
+    const binding = this._resolveTaskBinding(sessionId);
+    if (binding) this._onTaskWaitResolved?.(binding.workspace.id, sessionId);
   }
 
   /** Real keystrokes or a paste the user sent into a task session (see onUserInput). */
-  #recordUserInput(sessionId: string, data: string | Buffer | undefined): void {
-    const activity = this.#activityFor(sessionId);
+  _recordUserInput(sessionId: string, data: string | Buffer | undefined): void {
+    const activity = this._activityFor(sessionId);
     activity.lastInputAt = Date.now();
     const text = data === undefined ? undefined : typeof data === "string" ? data : data.toString("binary");
     if (text === undefined) {
@@ -7807,19 +7807,19 @@ Do NOT continue working on the task — only write the handoff summary.`;
       // A single Esc or Ctrl+C rejects the dialog and leaves the agent at its
       // prompt; neither opens anything. (A single Esc on an uncertain screen
       // settles nothing: in Codex's backtrack it steps further back.)
-      this.#markPromptReady(sessionId, activity);
+      this._markPromptReady(sessionId, activity);
     } else if (folded.entered && uiBefore === "dialog") {
       // Enter answered the dialog — the user's own answer. The agent carries
       // on with the turn, which still has to end before the runner writes.
-      this.#markPromptReady(sessionId, activity);
+      this._markPromptReady(sessionId, activity);
       return;
     }
     if (folded.submitted) {
       // The user sent text from where they were. For an agent that reports
       // nothing back (no hooks) that is the only proof there is that the
       // screen was a prompt; one with hooks confirms it with UserPromptSubmit.
-      if (uiBefore === "uncertain" && !(this.#isSessionHookCapable?.(sessionId) ?? false)) {
-        this.#markPromptReady(sessionId, activity);
+      if (uiBefore === "uncertain" && !(this._isSessionHookCapable?.(sessionId) ?? false)) {
+        this._markPromptReady(sessionId, activity);
       }
       activity.turnActive = true;
       activity.userTurn = true;
@@ -7828,14 +7828,14 @@ Do NOT continue working on the task — only write the handoff summary.`;
   }
 
   /** Turn and dialog bookkeeping from the idle / hook signals the runner already receives. */
-  #noteAgentSignal(sessionId: string, source: string): void {
+  _noteAgentSignal(sessionId: string, source: string): void {
     if (DIALOG_IDLE_SOURCES.has(source)) {
       // Recorded even for a session the user never typed in: the runner's own
       // next write must not land in the dialog either.
-      this.#activityFor(sessionId).uiState = "dialog";
+      this._activityFor(sessionId).uiState = "dialog";
       return;
     }
-    const activity = this.#sessionActivity.get(sessionId);
+    const activity = this._sessionActivity.get(sessionId);
     if (!activity) return;
     // A turn end the agent itself reports (Stop, idle_prompt, a shell prompt)
     // closes a dialog; the runtime's silence timers do not — a dialog left
@@ -7843,9 +7843,9 @@ Do NOT continue working on the task — only write the handoff summary.`;
     // an agent says nothing while its selector is open (Claude's rewind
     // picker, Codex's backtrack), and an Enter there picks an old message.
     // Only UserPromptSubmit or the user's own word does (onUserPromptSubmit,
-    // #recordUserInput, #takeUserWordForScreens).
+    // _recordUserInput, _takeUserWordForScreens).
     if (DIALOG_CLOSING_IDLE_SOURCES.has(source) && activity.uiState === "dialog")
-      this.#markPromptReady(sessionId, activity);
+      this._markPromptReady(sessionId, activity);
     if (!TURN_END_IDLE_SOURCES.has(source) || activity.uiState === "dialog") return;
     activity.turnActive = false;
     activity.userTurn = false;
@@ -7857,9 +7857,9 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * back for ever. Never what is on the screen or in the composer: a dialog
    * still open after Continue is still the user's to answer (see the rule).
    */
-  #forgetUserActivity(workspace: TaskWorkspaceState): void {
+  _forgetUserActivity(workspace: TaskWorkspaceState): void {
     for (const sessionId of [sessionIdFor(workspace, "worker"), sessionIdFor(workspace, "judge")]) {
-      const activity = this.#sessionActivity.get(sessionId);
+      const activity = this._sessionActivity.get(sessionId);
       if (!activity) continue;
       activity.turnActive = false;
       activity.userTurn = false;
@@ -7874,19 +7874,19 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * agent that reports nothing back. Never a dialog: one the agent reported
    * is still waiting for the user's answer in the panel (see the rule).
    */
-  #takeUserWordForScreens(workspace: TaskWorkspaceState, roles: Array<"worker" | "judge">, action: string): boolean {
+  _takeUserWordForScreens(workspace: TaskWorkspaceState, roles: Array<"worker" | "judge">, action: string): boolean {
     let settled = false;
     for (const role of roles) {
       const sessionId = sessionIdFor(workspace, role);
-      const activity = this.#sessionActivity.get(sessionId);
+      const activity = this._sessionActivity.get(sessionId);
       if (!activity || activity.uiState !== "uncertain") continue;
-      this.#markPromptReady(sessionId, activity);
+      this._markPromptReady(sessionId, activity);
       activity.escRun = 0;
       settled = true;
       log.info("task injection: the user's dashboard action vouches the panel is at its prompt", {
         sessionId,
         action,
-        ...this.#politeLogContext(sessionId),
+        ...this._politeLogContext(sessionId),
       });
     }
     return settled;
@@ -7897,7 +7897,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * provider config by panel id and return its style + timings. Falls back
    * to sensible defaults for ad-hoc injections or unknown providers.
    */
-  #resolveInjectionStrategy(sessionId: string, workspace: TaskWorkspaceState | null): InjectionStrategy {
+  _resolveInjectionStrategy(sessionId: string, workspace: TaskWorkspaceState | null): InjectionStrategy {
     const fallback: InjectionStrategy = { style: "paste", submitDelayMs: 200, typingGapMs: 8, clearSettleMs: 800 };
     if (!workspace?.task) return fallback;
     const panelId = sessionId.split(":").slice(1).join(":");
@@ -7926,9 +7926,9 @@ Do NOT continue working on the task — only write the handoff summary.`;
    * about what it did. Background/scheduled tasks are prevented by
    * CLAUDE_CODE_DISABLE_BACKGROUND_TASKS env var set at session startup.
    */
-  #notifyWorkerTaskEnded(workspace: TaskWorkspaceState, kind: "completed" | "failed"): void {
-    if (!this.#writeToSession) return;
-    const operation = this.#captureTaskOperation(workspace, `worker-task-${kind}-notice`, {
+  _notifyWorkerTaskEnded(workspace: TaskWorkspaceState, kind: "completed" | "failed"): void {
+    if (!this._writeToSession) return;
+    const operation = this._captureTaskOperation(workspace, `worker-task-${kind}-notice`, {
       // Best-effort courtesy to a task that has already ended: any refusal
       // (Resume, the user typing into the Worker) makes it moot, and a task in
       // a terminal state has nothing left to be stranded.
@@ -7936,7 +7936,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
     });
     const expectedState = new Set([kind]);
     const workerSessionId = sessionIdFor(workspace, "worker");
-    if (!this.#currentTaskOperation(operation, expectedState)) return;
+    if (!this._currentTaskOperation(operation, expectedState)) return;
 
     const reason =
       kind === "completed"
@@ -7945,58 +7945,58 @@ Do NOT continue working on the task — only write the handoff summary.`;
     const message = `\nThe task has ended: ${reason} Do not start new work or continue the previous task. Wait for the user.`;
     // The user is working in the Worker panel: no Ctrl+C under their hands —
     // the notice goes in like any other runner write, once they are done.
-    if (this.#politeWaitReason(workerSessionId) !== null) {
-      void this.#deliverTaskEndedNoticePolitely(workspace, workerSessionId, message);
+    if (this._politeWaitReason(workerSessionId) !== null) {
+      void this._deliverTaskEndedNoticePolitely(workspace, workerSessionId, message);
       return;
     }
 
     log.info("sending stop signal to Worker", { workspaceId: workspace.id, kind });
 
     // 1. Ctrl+C to interrupt any running tool/command
-    this.#writeToSession(workerSessionId, "\x03");
+    this._writeToSession(workerSessionId, "\x03");
 
     // 2. After pause (agent needs time to cancel and return to prompt), write the stop message
     setTimeout(() => {
-      if (!this.#currentTaskOperation(operation, expectedState)) return;
-      if (this.#politeWaitReason(workerSessionId) !== null) {
-        void this.#deliverTaskEndedNoticePolitely(workspace, workerSessionId, message);
+      if (!this._currentTaskOperation(operation, expectedState)) return;
+      if (this._politeWaitReason(workerSessionId) !== null) {
+        void this._deliverTaskEndedNoticePolitely(workspace, workerSessionId, message);
         return;
       }
-      const inputMark = this.#sessionActivity.get(workerSessionId)?.lastInputAt ?? 0;
-      this.#writeToSession!(workerSessionId, message);
-      // Send Enter separately after text is written (same pattern as #injectPrompt)
+      const inputMark = this._sessionActivity.get(workerSessionId)?.lastInputAt ?? 0;
+      this._writeToSession!(workerSessionId, message);
+      // Send Enter separately after text is written (same pattern as _injectPrompt)
       setTimeout(() => {
-        if (!this.#currentTaskOperation(operation, expectedState)) return;
+        if (!this._currentTaskOperation(operation, expectedState)) return;
         // The user typed into our half-written notice, or a dialog came up
         // that the Enter would answer: start over politely.
-        if (this.#userTypedSince(workerSessionId, inputMark) || this.#screenNotAtPrompt(workerSessionId)) {
-          this.#activityFor(workerSessionId).pending = true;
+        if (this._userTypedSince(workerSessionId, inputMark) || this._screenNotAtPrompt(workerSessionId)) {
+          this._activityFor(workerSessionId).pending = true;
           log.info("task injection restarted: the user typed during the runner's write", {
             sessionId: workerSessionId,
             restarts: 1,
-            ...this.#politeLogContext(workerSessionId),
+            ...this._politeLogContext(workerSessionId),
           });
-          void this.#deliverTaskEndedNoticePolitely(workspace, workerSessionId, message);
+          void this._deliverTaskEndedNoticePolitely(workspace, workerSessionId, message);
           return;
         }
-        this.#writeToSession!(workerSessionId, "\r");
+        this._writeToSession!(workerSessionId, "\r");
         log.debug("stop message sent to Worker", { workspaceId: workspace.id });
       }, 200);
     }, 2000);
   }
 
-  async #deliverTaskEndedNoticePolitely(
+  async _deliverTaskEndedNoticePolitely(
     workspace: TaskWorkspaceState,
     sessionId: string,
     message: string,
   ): Promise<void> {
-    const current = this.#findTaskWorkspace(workspace.id);
+    const current = this._findTaskWorkspace(workspace.id);
     if (!current) return;
-    const generation = this.#beginSessionInjection(sessionId, current);
+    const generation = this._beginSessionInjection(sessionId, current);
     if (!generation) return;
-    const strategy = this.#resolveInjectionStrategy(sessionId, current);
-    await this.#writeAndSubmit(sessionId, message, strategy, generation, generation.signal);
-    if (this.#isCurrentInjection(sessionId, generation)) {
+    const strategy = this._resolveInjectionStrategy(sessionId, current);
+    await this._writeAndSubmit(sessionId, message, strategy, generation, generation.signal);
+    if (this._isCurrentInjection(sessionId, generation)) {
       log.debug("stop message sent to Worker", { workspaceId: workspace.id });
     }
   }
@@ -8004,27 +8004,27 @@ Do NOT continue working on the task — only write the handoff summary.`;
   /**
    * Answer an on-screen dialog with Enter (Claude's rate-limit options, whose
    * default is "wait for the limit to reset") — the one deliberate exception
-   * to the rule in #politeWaitReason. Only the user's hands have to be off
+   * to the rule in _politeWaitReason. Only the user's hands have to be off
    * the keyboard (step a): the agent is not idle while the dialog is up, so
    * waiting for its turn to end would wait forever. A dialog the agent
    * reported, or an uncertain screen, still holds it back.
    */
-  #pressDialogEnter(workspace: TaskWorkspaceState, sessionId: string): void {
-    if (!this.#writeToSession) return;
-    if (this.#politeWaitReason(sessionId, { quietOnly: true }) === null) {
-      this.#writeToSession(sessionId, "\r");
+  _pressDialogEnter(workspace: TaskWorkspaceState, sessionId: string): void {
+    if (!this._writeToSession) return;
+    if (this._politeWaitReason(sessionId, { quietOnly: true }) === null) {
+      this._writeToSession(sessionId, "\r");
       return;
     }
-    const generation = this.#beginSessionInjection(sessionId, workspace, true);
+    const generation = this._beginSessionInjection(sessionId, workspace, true);
     if (!generation) return;
-    void this.#awaitPoliteWindow(sessionId, generation, { quietOnly: true }).then((ready) => {
-      if (ready && this.#isCurrentInjection(sessionId, generation)) {
-        this.#writeToSession!(sessionId, "\r", generation.signal);
+    void this._awaitPoliteWindow(sessionId, generation, { quietOnly: true }).then((ready) => {
+      if (ready && this._isCurrentInjection(sessionId, generation)) {
+        this._writeToSession!(sessionId, "\r", generation.signal);
       }
     });
   }
 
-  #formatElapsed(ms: number): string {
+  _formatElapsed(ms: number): string {
     const totalSeconds = Math.round(ms / 1000);
     const h = Math.floor(totalSeconds / 3600);
     const m = Math.floor((totalSeconds % 3600) / 60);
@@ -8037,8 +8037,8 @@ Do NOT continue working on the task — only write the handoff summary.`;
   /**
    * Raise a user-visible alert for a task event.
    */
-  #raiseTaskAlert(workspace: TaskWorkspaceState, kind: "completed" | "failed", reason?: string): void {
-    if (!this.#raiseAlert) return;
+  _raiseTaskAlert(workspace: TaskWorkspaceState, kind: "completed" | "failed", reason?: string): void {
+    if (!this._raiseAlert) return;
     const task = workspace.task;
     const rounds = task.currentRound || 0;
     const roundLabel = rounds ? `${rounds} round${rounds !== 1 ? "s" : ""}` : "";
@@ -8046,7 +8046,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
     const elapsedMs = task.startedAt
       ? Math.max(0, endTime - (task.startedAt as unknown as number) - (task.totalPausedMs || 0))
       : 0;
-    const elapsedLabel = elapsedMs ? this.#formatElapsed(elapsedMs) : "";
+    const elapsedLabel = elapsedMs ? this._formatElapsed(elapsedMs) : "";
     const statsInfo = [roundLabel, elapsedLabel].filter(Boolean).join(", ");
     const base = reason ? `task-${kind}: ${reason}` : `task-${kind}`;
     const detail = statsInfo ? `${base} — ${statsInfo}` : base;
@@ -8055,7 +8055,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
     // and defeats the point of running it unattended.
     const urgency = kind === "completed" ? "normal" : "urgent";
     log.info("raising task alert", { workspaceId: workspace.id, kind, detail, urgency });
-    this.#raiseAlert({
+    this._raiseAlert({
       projectId: workspace.id,
       panelId: task.workerPanelId,
       // Attached-aware: the alert must point at wherever the Primary
@@ -8076,7 +8076,7 @@ Do NOT continue working on the task — only write the handoff summary.`;
    *
    * Each line is a JSON object: { ts, event, round?, detail? }
    */
-  async #logTaskEvent(workspace: TaskWorkspaceState, event: string, detail?: string): Promise<void> {
+  async _logTaskEvent(workspace: TaskWorkspaceState, event: string, detail?: string): Promise<void> {
     const task = workspace?.task;
     if (!workspace?.cwd || !task?.taskId) return;
 
