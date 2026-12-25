@@ -82,6 +82,7 @@ export function createIssueSearchContext(githubPane: boolean) {
     ...search,
   });
   return {
+    githubPane,
     shared,
     ...state,
     ...sources,

@@ -1,0 +1,331 @@
+.jira-header-search__sources .custom-select {
+  min-width: 0;
+  max-width: min(22ch, 100%);
+}
+
+.jira-header-search__sources--github .custom-select {
+  --cs-width: auto;
+  flex: 0 1 auto;
+  max-width: min(26ch, 100%);
+}
+
+/* Desktop only: the phone keeps the taller touch targets of mobile.css. */
+@media (min-width: 769px) and (min-height: 501px) {
+  .jira-header-search__sources--github input:not([type="checkbox"]),
+  .jira-header-search__sources--github :deep(.custom-select__button),
+  .jira-header-search__sources--github .button {
+    box-sizing: border-box;
+    height: 30px;
+    font-size: 12px;
+  }
+
+  .jira-header-search__sources--github input:not([type="checkbox"]) {
+    padding: 0 10px;
+  }
+
+  .jira-header-search__sources--github .button {
+    padding-block: 0;
+  }
+}
+
+.jira-header-search__sources--github .button {
+  white-space: nowrap;
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  .jira-header-search__sources--github .button {
+    min-height: 34px;
+  }
+}
+
+.jira-header-search__icon-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jira-header-search__icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.jira-header-search__github-edit {
+  --combobox-font-size: 13px;
+  --combobox-line-height: 1.45;
+}
+
+/* The refresh icon and the close button are squares beside the text buttons. */
+.jira-header-search__sources--github .button.jira-header-search__close,
+.jira-header-search__sources--github .button.jira-header-search__refresh {
+  flex: 0 0 auto;
+  width: 30px;
+  padding-inline: 0;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.jira-header-search__filter-fields input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Issue detail, the New issue card and the comment / edit / close forms. */
+.jira-header-search__github-issue {
+  padding: 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.jira-header-search__github-issue h3 {
+  margin: 10px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.jira-header-search__github-card > h3:first-child {
+  margin-top: 0;
+}
+
+.jira-header-search__github-issue h4 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+/* Facts on one meta line, separated by a dot. */
+.jira-header-search__github-issue .jira-header-search__meta > span + span::before {
+  content: " · ";
+}
+
+.jira-header-search__more-menu[open] > summary > .disclosure-chevron {
+  transform: rotate(-90deg);
+}
+
+.jira-header-search__more-menu-list > button {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jira-header-search__meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jira-header-search__notice {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jira-header-search__notice--error {
+  color: var(--danger, #e5534b);
+}
+
+.jira-header-search__github-issue a:not(.button) {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.jira-header-search__github-issue a:not(.button):hover {
+  text-decoration: underline;
+}
+
+.jira-header-search__github-card {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+.jira-header-search__github-card > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.jira-header-search__github-card > .jira-header-search__meta {
+  margin-top: -6px;
+}
+
+.jira-header-search__github-edit {
+  display: grid;
+  gap: 10px;
+}
+
+.jira-header-search__github-edit .input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.jira-header-search__github-edit textarea {
+  resize: vertical;
+}
+
+.jira-header-search__github-issue > .disclosure {
+  margin-top: 10px;
+}
+
+.jira-header-search__github-issue > .disclosure > p {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jira-header-search__github-issue > .disclosure > .button {
+  margin-top: 6px;
+}
+
+/* Phones (portrait and landscape): the pane's filter bar takes the inbox's
+   phone inset (.azure-inbox__filters: 8px 12px) and touch targets are at
+   least 34px. Jira rows and
+   controls are left untouched. */
+@media (max-width: 768px), (max-height: 500px) {
+  .jira-header-search__github-issue .button,
+  .jira-header-search__github-issue > .disclosure > summary {
+    min-height: 34px;
+  }
+}
+
+/* Portrait phones: GitHub result rows give the title its own line, and every
+   control fills its row, so rows wrap into even columns instead of ragged
+   half-rows; an odd last filter field spans both columns. Landscape keeps the desktop's content-sized toolbar rows. */
+@media (max-width: 560px) {
+  .jira-header-search__actions > .button {
+    flex: 1 1 auto;
+  }
+
+  .jira-header-search__workspace-link > .button {
+    flex: 1 1 auto;
+  }
+}
+.jira-header-search__mine-refresh {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--tint), 0.16);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.jira-header-search__mine-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.jira-header-search__counters .jira-header-search__mine-refresh {
+  min-height: 32px;
+  padding: 0 10px;
+}
+.jira-header-search__panel--list > * {
+  flex: none;
+}
+.jira-header-search__status {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--muted);
+}
+.jira-header-search__state,
+.jira-header-search__source {
+  flex: 0 0 auto;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(var(--tint), 0.08);
+  color: var(--muted);
+  font-size: 11px;
+}
+.jira-header-search__state[data-category="indeterminate"] {
+  color: var(--text);
+}
+.jira-header-search__state[data-github-state] {
+  min-width: 52px;
+  margin-top: 1px;
+  text-align: center;
+}
+.jira-header-search__state[data-github-state="open"] {
+  background: color-mix(in srgb, #2da44e 18%, transparent);
+  color: #2da44e;
+}
+.jira-header-search__state[data-github-status-category]:not([data-github-status-category="started"]) {
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  color: var(--muted);
+}
+.jira-header-search__state[data-github-state="closed"] {
+  background: color-mix(in srgb, #8250df 18%, transparent);
+  color: #8250df;
+}
+/* The stacked rows of the quick search give the status the same fixed width as the Issues tab's column, so
+   titles line up whether it reads "In progress" or "Todo". */
+.jira-header-search__result--github > .jira-header-search__state[data-github-state] {
+  box-sizing: border-box;
+  flex: none;
+  width: 84px;
+  max-width: none;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jira-issue-row .jira-header-search__state[data-github-state] {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin-top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container pr-row (max-width: 720px) {
+  .jira-issue-row .jira-header-search__state[data-github-state] {
+    order: 2;
+    width: 84px;
+  }
+}
+.jira-header-search__trigger span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jira-header-search__query input {
+  min-width: 0;
+  flex: 1;
+  font-size: 16px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+.jira-header-search__query input:focus {
+  outline-color: var(--accent);
+}
+.jira-header-search__query button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  width: 36px;
+  height: 36px;
+}
