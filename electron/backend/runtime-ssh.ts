@@ -514,7 +514,7 @@ export function createRuntimeSsh(ctx: RuntimeSshCtx) {
             ...state,
             settings: { ...state.settings, ssh: state.settings?.ssh },
           };
-          const host = { ...draft, hostKeyPolicy: draft.hostKeyPolicy || "warn" };
+          const host = draft;
           void (async () => {
             try {
               const shouldContinue = () =>

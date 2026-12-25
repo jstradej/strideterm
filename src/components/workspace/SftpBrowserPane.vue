@@ -52,6 +52,16 @@
       <span v-if="busy" class="sftp-busy" role="status" data-testid="sftp-busy"
         ><Spinner size="sm" :label="busy" /> {{ busy }}</span
       >
+      <button
+        v-if="listingSecurity"
+        type="button"
+        class="button button--sm button--ghost"
+        title="SSH connection security"
+        aria-label="SSH connection security"
+        @click="appStore.openDialog('SshSecurityDialog', { listingSecurity })"
+      >
+        <Shield :size="15" aria-hidden="true" />
+      </button>
       <span class="sftp-toolbar__spacer" />
       <template v-if="canPickLocal">
         <button
@@ -230,6 +240,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { Shield } from "@lucide/vue";
+import type { SshConnectionSecurity } from "../../../electron/shared/types/ssh.js";
 import type { SshFileEntry } from "../../../electron/shared/ssh-file-events.js";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
@@ -262,6 +274,7 @@ const notifications = useNotificationStore();
 const transfers = useSshFileTransfersStore();
 const paneRoot = ref<HTMLElement | null>(null);
 
+const listingSecurity = ref<SshConnectionSecurity>();
 const path = ref("");
 const pathInput = ref("");
 const entries = ref<SshFileEntry[]>([]);
@@ -371,6 +384,7 @@ async function load(requested?: string): Promise<void> {
       listing = await api().sshFileList({ ...target(), path: directory });
     }
     if (seq !== loadSeq) return;
+    listingSecurity.value = listing.security;
     path.value = listing.path;
     pathInput.value = listing.path;
     entries.value = listing.entries;
@@ -379,6 +393,7 @@ async function load(requested?: string): Promise<void> {
     rememberPath(listing.path);
   } catch (failure) {
     if (seq !== loadSeq) return;
+    listingSecurity.value = undefined;
     error.value = userFacingMessage(failure, "Couldn't read the remote folder.");
     pathInput.value = path.value;
     notifications.showError("Couldn't open the remote folder", failure, { workspaceId: props.workspaceId });

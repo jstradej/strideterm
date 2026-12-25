@@ -259,6 +259,8 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       for (const [path, body] of [
         ["/api/ssh/keys/transfer/start", { profileId: "default", hostId: "h1", keyId: "k1" }],
         ["/api/ssh/keys/transfer/stop", { operationId: transferId }],
+        ["/api/ssh/known-hosts/import", { action: "preview" }],
+        ["/api/ssh/hosts/update", { id: "h1", patch: { advanced: { requireHybridKex: false } } }],
       ] as const) {
         const response = await fetch(`http://127.0.0.1:${port}${path}`, {
           method: "POST",
@@ -681,6 +683,24 @@ describe("terminal streaming — subscription routing + backpressure", () => {
       // And the session keeps streaming: the routing set did not move.
       runtime._emit("terminal:data", { sessionId: "ws1:a", data: "AFTER", seq: 10 });
       expect(await waitUntil(() => terminalFrames(c).some((m) => framePayload(m).data === "AFTER"))).toBe(true);
+      c.ws.close();
+    });
+  });
+
+  test("SSH fingerprints and prompts only go to viewers of the matching profile", async () => {
+    await withServer("tok-ssh-profiles", async ({ port, runtime }) => {
+      const c = connectWs(port, "tok-ssh-profiles", "ssh-profiles");
+      await c.opened;
+      c.ws.send(JSON.stringify({ type: "terminal:subscribe", sessionIds: ["ws1:a"] }));
+      expect(await waitUntil(() => c.messages.some((m) => m.type === "terminal:replay"))).toBe(true);
+      for (const sessionId of ["ws2:a", "ws1:a"]) {
+        runtime._emit("ssh:host-key-change", { sessionId, fingerprint: "key" });
+        runtime._emit("ssh:connection-state", { sessionId, status: "connected", security: { mode: "ssh2" } });
+      }
+      const events = () =>
+        c.messages.filter((m) => m.type === "ssh:connection-state" || m.type === "ssh:host-key-change");
+      expect(await waitUntil(() => events().length >= 2)).toBe(true);
+      expect(events().map((m) => framePayload(m).sessionId)).toEqual(["ws1:a", "ws1:a"]);
       c.ws.close();
     });
   });

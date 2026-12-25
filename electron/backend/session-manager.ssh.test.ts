@@ -394,6 +394,19 @@ describe("SessionManager", () => {
       expect(sshManager.createSession.mock.calls[0][0]).not.toHaveProperty("authOverride");
     });
 
+    test("explains why password sign-in is blocked for an ML-DSA host before starting OpenSSH", async () => {
+      const { state, sshManager, host } = keyHostState("system-ssh");
+      Object.assign(host.advanced, { requireMlDsa: true });
+      const manager = new SessionManager({ sshManager: sshManager as never });
+      const output = vi.fn();
+      manager.on("terminal:data", output);
+      await expect(manager.ensureSession(state, "workspace-a:ssh", { sshPasswordSignIn: true })).resolves.toBeNull();
+      expect(output).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.stringContaining("ML-DSA + Ed25519") }),
+      );
+      expect(spawnCalls).toHaveLength(0);
+    });
+
     test("system-ssh turns off key sign-in and passes no managed key", async () => {
       const { state, sshManager } = keyHostState("system-ssh");
       const manager = new SessionManager({ sshManager: sshManager as never });

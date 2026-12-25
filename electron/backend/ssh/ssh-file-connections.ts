@@ -4,6 +4,7 @@ import { getLogger } from "../logger.js";
 import { parseRemoteViewerId } from "../viewer-id.js";
 import { SshFileError } from "./ssh-file-error.js";
 import { openSftpChannel } from "./sftp-promises.js";
+import { sshRoutePolicy, type SshSession } from "./ssh-session.js";
 import type { SshManager } from "./ssh-manager.js";
 
 const log = getLogger("ssh-file");
@@ -62,6 +63,7 @@ export interface SshFileConnectOptions {
 }
 
 export interface SshFileLease {
+  readonly security: SshSession["security"];
   client: Client;
   /** One shared browse channel per connection; transfers open their own with `openChannel`. */
   browseChannel(): Promise<SFTPWrapper>;
@@ -70,6 +72,7 @@ export interface SshFileLease {
 }
 
 interface Entry {
+  session: SshSession;
   key: string;
   client: Client;
   leases: number;
@@ -185,6 +188,9 @@ export function createSshFileConnections({
     };
     return {
       client: entry.client,
+      get security() {
+        return entry.session.security;
+      },
       openChannel,
       browseChannel() {
         if (!entry.browse) {
@@ -215,17 +221,29 @@ export function createSshFileConnections({
     };
   }
 
-  function liveEntry(target: SshFileTarget): Entry | null {
+  function currentPolicy(host: HostRecord) {
+    return sshRoutePolicy(
+      host,
+      (host.jump ?? []).map((id) => {
+        const jump = sshManager.getHost(id);
+        if (!jump) throw new SshFileError("unsupported-host", "The SSH jump host was not found.");
+        return jump;
+      }),
+    );
+  }
+
+  function liveEntry(target: SshFileTarget, policy: string | undefined): Entry | null {
     const sessionId = target.liveSessionId;
     if (!sessionId) return null;
     const session = sshManager.activeSessions.get(sessionId);
     const client = session?.client;
     if (!session || !client || !session.ready || session.ended) return null;
+    if (policy !== undefined && session.routePolicy !== policy) return null;
     const key = `live:${sessionId}`;
     const existing = entries.get(key);
     if (existing && !existing.dead && existing.client === client) return existing;
     if (existing) drop(existing);
-    const entry: Entry = { key, client, leases: 0, idleTimer: null, browse: null, dead: false };
+    const entry: Entry = { key, client, session, leases: 0, idleTimer: null, browse: null, dead: false };
     entries.set(key, entry);
     client.once("close", () => drop(entry));
     return entry;
@@ -252,7 +270,10 @@ export function createSshFileConnections({
         authenticatedActionTimeoutMs: 0,
         skipLastConnectedAt: true,
         onAuthenticated: async (client: Client) => {
+          const active = sshManager.activeSessions.get(sessionId);
+          if (!active || active.client !== client) throw new SshFileError("not-connected", "SSH connection closed.");
           entry = {
+            session: active,
             key,
             client,
             leases: 0,
@@ -315,15 +336,16 @@ export function createSshFileConnections({
     },
 
     async acquire(target: SshFileTarget, options: SshFileConnectOptions): Promise<SshFileLease> {
-      const live = liveEntry(target);
+      const host = target.own?.inlineHost
+        ? (target.own.inlineHost as unknown as HostRecord)
+        : sshManager.getHost(target.own?.hostId ?? target.hostId);
+      if (target.own && !host) throw new SshFileError("unsupported-host", "The SSH host was not found.");
+      const policy = host && currentPolicy(host);
+      const live = liveEntry(target, policy);
       if (live) return makeLease(live);
       if (!target.own) {
         throw new SshFileError("not-connected", "Connect the SSH tab first.");
       }
-      const host =
-        target.own.hostId !== undefined
-          ? sshManager.getHost(target.own.hostId)
-          : (target.own.inlineHost as HostRecord | undefined);
       if (!host) throw new SshFileError("unsupported-host", "The SSH host was not found.");
       if (getEffectiveLaunchMode(host) !== "ssh2") {
         throw new SshFileError(
@@ -331,7 +353,7 @@ export function createSshFileConnections({
           "File transfer supports Built-in SSH hosts only. This host uses System SSH or WSL.",
         );
       }
-      const key = `own:${options.ownerKey}|${target.own.poolKey}`;
+      const key = `own:${options.ownerKey}|${target.own.poolKey}|${policy}`;
       const existing = entries.get(key);
       if (existing && !existing.dead) return makeLease(existing);
       let pending = connecting.get(key);
@@ -340,7 +362,17 @@ export function createSshFileConnections({
         connecting.set(key, pending);
         log.info("ssh file connection opening", { hostId: target.hostId, owner: ownerForLog(options.ownerKey) });
       }
-      return makeLease(await pending);
+      const connected = await pending;
+      const latest = target.own.hostId ? sshManager.getHost(target.own.hostId) : host;
+      if (
+        !latest ||
+        getEffectiveLaunchMode(latest) !== "ssh2" ||
+        connected.session.routePolicy !== currentPolicy(latest)
+      ) {
+        if (!connected.leases) drop(connected);
+        throw new SshFileError("not-connected", "The SSH host changed while connecting. Try again.");
+      }
+      return makeLease(connected);
     },
 
     /**

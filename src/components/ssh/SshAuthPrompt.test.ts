@@ -148,7 +148,11 @@ describe("SshAuthPrompt", () => {
 
     expect(store.authPrompt?.promptId).toBe("auth:1");
     expect((wrapper.get("input").element as HTMLInputElement).value).toBe("bad-code");
-    await vi.waitFor(() => expect(wrapper.get(".actions button:last-child").attributes("disabled")).toBeUndefined());
+    // Submitting waits for the error notification store to load before re-enabling the prompt.
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(store.error).toBe("Temporary transport failure");
+    expect(wrapper.get(".actions button:last-child").attributes("disabled")).toBeUndefined();
     await wrapper.get("input").setValue("correct-code");
     await wrapper.get(".actions button:last-child").trigger("click");
     await flushPromises();

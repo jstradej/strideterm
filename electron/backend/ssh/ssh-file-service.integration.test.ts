@@ -241,6 +241,13 @@ describe("SSH file service: browsing", () => {
     await expect(service.list(target(), connect, "/nope")).rejects.toMatchObject({ code: "not-found" });
   });
 
+  test("does not reuse a pooled connection after the host requires ML-DSA", async () => {
+    const { service, target, connect, sshManager } = await setup();
+    expect((await service.list(target(), connect, "/")).security?.hops?.[0].kex).toBeTruthy();
+    await sshManager.updateHost("host-local", { advanced: { requireMlDsa: true } });
+    await expect(service.list(target(), connect, "/")).rejects.toThrow(/ML-DSA/);
+  });
+
   test("reuses one connection for repeated browsing", async () => {
     const { server, service, target, connect } = await setup();
     await service.list(target(), connect, "/");

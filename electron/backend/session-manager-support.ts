@@ -1,3 +1,4 @@
+import type { SshConnectionSecurity } from "../shared/types/ssh.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,6 +55,7 @@ export interface PtySession extends SessionBase {
   cleanupFn?: () => Promise<void>;
   wslDistro?: string | null;
   sshHostId?: string;
+  sshSecurity?: SshConnectionSecurity;
   intentionalExit?: boolean;
   /** Launched inside the sandbox. Fixed at spawn: turning isolation on later does not change a running process. */
   sandboxed?: boolean;
@@ -93,6 +95,8 @@ export interface HostRecord {
     command?: string;
     launchVia?: string;
     portOverride?: boolean;
+    requireHybridKex?: boolean;
+    requireMlDsa?: boolean;
     keepaliveIntervalMs?: number | null;
     keepaliveCountMax?: number | null;
     compression?: boolean | null;

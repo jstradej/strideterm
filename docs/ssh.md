@@ -22,7 +22,7 @@ Select **+ Add host** and enter the host or SSH alias. For a custom port, expand
 
 You can preview aliases from your OpenSSH config and add selected aliases to the host book. This imports the alias names only; it does not copy `HostName`, `User`, `Port`, `IdentityFile`, or other config rules. OpenSSH reads those settings itself when you connect, so keep using the same OpenSSH environment that owns the config. Wildcard-only config entries are not saved as hosts.
 
-To connect without saving details, choose **New Tab → SSH → Quick connect**. Fill in the host and sign-in details, then select **Connect**; use **Save to host book** if you want to keep it. To open a saved entry, choose **New Tab → SSH → Saved host**. **Test connection** is also available from Hosts, the host editor, and Quick Connect. It uses the current connection details temporarily, does not create a regular workspace tab, and does not run a startup command. For System SSH or WSL, check the terminal output: the client may still be waiting for a prompt even though it has started.
+To connect without saving details, choose **New Tab → SSH → Quick connect**. Fill in the host and sign-in details, then select **Connect**; use **Save to host book** if you want to keep it. To open a saved entry, choose **New Tab → SSH → Saved host**. **Test connection** is also available from Hosts, the host editor, and Quick Connect. It uses the current connection details temporarily, does not create a regular workspace tab, and does not run a startup command. For System SSH or WSL, answer any prompts in the test terminal. The test confirms sign-in when the server returns the expected response to a temporary command. If the server restricts commands, the test may be unable to confirm sign-in.
 
 ## Authentication and keys
 
@@ -44,7 +44,29 @@ The key manager can also import OpenSSH certificate metadata alongside a managed
 
 ## Host verification and advanced options
 
-On a first Built-in SSH connection, check the server's host-key fingerprint before trusting it. You can trust it once or save that fingerprint for future connections. If a previously trusted server presents a different fingerprint, strIDEterm asks whether to reject it, trust it once, or replace the saved fingerprint. System SSH and WSL follow their OpenSSH `known_hosts` and host-key settings; those entries are separate from Built-in SSH's records.
+### Verify server identity
+
+Choose how to check the server's host key under **Advanced → Server identity**. Built-in SSH and OpenSSH keep separate records.
+
+- **Built-in SSH** asks about new or changed keys by default. Compare the fingerprint with one obtained from your administrator through a trusted channel. If you cannot verify it, select **Cancel**. **Accept once** leaves saved keys unchanged. **Trust permanently** saves a new fingerprint. **Replace saved key** updates an existing one.
+- **System SSH and WSL** use their own OpenSSH configuration by default. **Ask before trusting a new key** prompts in the terminal for new keys and rejects changed keys. Selecting a specific policy opens a fresh connection so OpenSSH checks the key again.
+- **Only allow saved keys** rejects both new and changed keys. For unattended connections, verify and save the key first, then select this option.
+- **Automatically trust new keys** accepts the first key without verification and rejects later changes.
+
+On the desktop, open **Settings → SSH → Hosts → Import known_hosts…** to preview a trusted OpenSSH file. Leave the path blank to use `~/.ssh/known_hosts`, or select a regular file up to 5 MiB. Review the fingerprints before importing. Built-in SSH stores one key per address and port. The importer skips hashed names, patterns, certificate authorities, revoked keys and conflicting entries. It never replaces a saved key or changes OpenSSH's files.
+
+### Choose connection protection
+
+Both options are off by default. Change them in the host's **Advanced** settings and reconnect existing terminals.
+
+- **Require hybrid key exchange** allows only `mlkem768x25519-sha256`. Built-in SSH applies this to each jump and the destination, including SFTP. Leave it off to allow older servers.
+- **Require ML-DSA + Ed25519 signatures** selects the experimental OpenSSH `ssh-mldsa44-ed25519@openssh.com` algorithm for the server key and public-key sign-in. Configure a compatible user key in OpenSSH or its agent. Password fallback is disabled. Built-in SSH and SFTP cannot use these signatures.
+
+For System SSH and WSL, either requirement selects a direct connection and disables OpenSSH proxies and connection sharing. Avoid these options if the host must be reached through a proxy. Saved jump chains with either requirement are refused by these clients.
+
+Open the SSH tab menu and select **SSH connection security** to inspect the negotiated key exchange, server signature, fingerprint and ciphers for each Built-in SSH hop. The shield in the SFTP toolbar shows the connection used for the last directory listing. System SSH and WSL show the options passed to OpenSSH. They do not report the negotiated algorithms to the app.
+
+### Other advanced settings
 
 The host editor's **Advanced** options include:
 
@@ -66,7 +88,7 @@ For a Built-in SSH tab, choose **Browse files (SFTP)** in the tab's context menu
 - **Symbolic links:** links are not transferred. A link inside a folder is skipped; the result shows how many items were skipped, and hovering it lists them. A link you select directly is refused.
 - **Progress:** each transfer shows its progress, speed and estimated time left, and can be cancelled. A transfer keeps running if you switch tabs, and its result also appears in the Notification Center.
 
-If the SSH tab is connected, the file browser needs no extra sign-in. Otherwise it connects on its own and asks for any password or host-key confirmation.
+The file browser can reuse a connected Built-in SSH tab when the connection policy still matches. Otherwise, it opens a separate connection and may ask you to sign in or verify the server key.
 
 Dropping a file onto an SSH terminal does not upload it; it types the file's path, as in any terminal.
 
@@ -105,7 +127,7 @@ Find and preview are available in the desktop app for saved hosts. Built-in SSH 
 
 You can optionally enable **SSH tools** for a tab that directly launches Claude Code or Codex. This lets that agent list saved Built-in SSH hosts, run a command on a selected host, and list, upload and download files on it. The option is off by default, takes effect when the terminal starts, and requires restarting the terminal after a change. It is unavailable for manually launched agents, other tab types, WSL, System SSH, and remote sessions.
 
-An agent is never asked for a password or a host-key confirmation: it can only use a host that already signs in on its own, with saved credentials and a trusted host key. It transfers files only between the host and its own workspace's folders, never into a `.git` folder, and replaces an existing file only when it asks to overwrite.
+An agent cannot answer password or host-key prompts. Sign-in must work without interaction. Select **Only allow saved keys** to prevent automatic trust of new servers. It transfers files only between the host and its own workspace's folders, never into a `.git` folder, and replaces an existing file only when it asks to overwrite.
 
 To enable it for every such tab of a workspace at once, tick **Allow SSH tools for agents** in the workspace settings, next to **Allow internal MCP for agents**. Tabs that do not directly launch Claude Code or Codex are simply skipped. It is off by default, can only be changed from the desktop app, and is never available to task workspaces.
 

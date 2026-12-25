@@ -871,7 +871,9 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
     sshHostKeyReject: (payload) => fetchJson("/api/ssh/host-key/reject", payload),
     sshConfigPreview: (payload) => fetchJson("/api/ssh/config/preview", payload),
     sshConfigImport: (payload) => fetchJson("/api/ssh/config/import", payload),
-    sshKnownHostsImport: (payload) => fetchJson("/api/ssh/known-hosts/import", payload),
+    sshKnownHostsImport: async () => {
+      throw new Error("Importing known_hosts is available only in the desktop app.");
+    },
 
     resizeTerminal: (sessionId: string, size: TerminalSize) =>
       send({ type: "terminal:resize", sessionId, cols: size.cols, rows: size.rows, cell: size.cell }),

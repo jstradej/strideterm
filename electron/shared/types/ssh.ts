@@ -22,6 +22,8 @@ export interface SshHost {
   advanced?: {
     launchVia?: SshLaunchVia;
     portOverride?: boolean;
+    requireHybridKex?: boolean;
+    requireMlDsa?: boolean;
     keepaliveIntervalMs?: number;
     keepaliveCountMax?: number;
     compression?: boolean;
@@ -79,7 +81,26 @@ export interface SshAuthPromptCancel {
 
 export type SshConnectionStatus = "idle" | "connecting" | "connected" | "process-running" | "error" | "disconnected";
 
+/** Public transport details only. Never include a key blob, credentials or debug output. */
+export interface SshNegotiatedHop {
+  kex: string;
+  hostKey: string;
+  outboundCipher: string;
+  inboundCipher: string;
+  verification: "known" | "first-use" | "approved" | "unknown";
+  fingerprint?: string;
+}
+
+export interface SshConnectionSecurity {
+  mode: "ssh2" | "system-ssh" | "wsl";
+  requireHybridKex: boolean;
+  requireMlDsa: boolean;
+  /** In connection order, with the destination last. External clients may not report a handshake. */
+  hops?: SshNegotiatedHop[];
+}
+
 export interface SshConnectionState {
+  security?: SshConnectionSecurity;
   sessionId: string;
   hostId: string;
   status: SshConnectionStatus;

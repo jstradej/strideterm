@@ -165,6 +165,7 @@ test("dismisses an in-flight host key prompt when its owner changes profile", as
   const exec = vi.fn();
   const port = await listen(exec);
   const { service, sshManager, state } = fixture(port);
+  state.ssh.hosts[0].hostKeyPolicy = "warn";
   state.ssh.knownHosts[`127.0.0.1:${port}`] = {
     fingerprint: "SHA256:changed-key",
     keyType: "ssh-rsa",

@@ -1,9 +1,15 @@
 <template>
   <div v-if="data" class="ssh-host-key-warning" @keydown.esc.stop.prevent="reject">
-    <div class="dialog">
+    <div
+      class="dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="host-key-title"
+      aria-describedby="host-key-description"
+    >
       <header class="dialog__header">
-        <h2 class="danger-title">
-          ⚠ Host key verification
+        <h2 id="host-key-title" class="danger-title" tabindex="-1">
+          {{ data.previous ? "Server key changed" : "Verify server key" }}
           <HelpTooltip
             text="An SSH host key identifies the server. Compare this fingerprint with one published by your administrator over a trusted channel before accepting it. If it changed unexpectedly, cancel and verify before reconnecting."
             label="Host key verification help"
@@ -11,12 +17,10 @@
         </h2>
       </header>
 
-      <div class="warning-content">
+      <div id="host-key-description" class="warning-content">
         <p>
-          Host
-          <strong>{{ data.host?.name || data.host?.host }}</strong>
-          <span class="muted">({{ data.host?.host }}:{{ data.host?.port }})</span>
-          presented a key we haven't trusted yet.
+          <strong v-if="data.host?.name">{{ data.host.name }} · </strong>
+          <bdi>{{ data.host?.host }}:{{ data.host?.port || 22 }}</bdi>
         </p>
 
         <div v-if="data.previous" class="fingerprint-box fingerprint-box--previous">
@@ -30,10 +34,12 @@
         </div>
 
         <p v-if="data.previous" class="warning-text">
-          The server's key changed. Possible causes: server reinstall, key rotation, or a man-in-the-middle attack.
+          A server update or an attack could explain this change. Cancel unless you have verified the new fingerprint
+          with the administrator through a trusted channel.
         </p>
         <p v-else class="warning-text">
-          First time connecting — verify this fingerprint with the server administrator before trusting.
+          No key is saved for this server. Verify the fingerprint with the administrator through a trusted channel
+          before accepting it.
         </p>
       </div>
 
@@ -41,6 +47,7 @@
         <button
           type="button"
           class="button button--ghost"
+          ref="cancelButton"
           autofocus
           title="Cancel the connection and do not trust this fingerprint. Verify it with your server administrator before trying again."
           :disabled="busy"
@@ -51,7 +58,7 @@
         <button
           type="button"
           class="button"
-          title="Trust this fingerprint for this connection only. The next connection will ask again. Accept only after verifying the fingerprint with your server administrator."
+          title="Continue for this connection only. The saved keys will stay unchanged."
           :disabled="busy"
           @click="acceptOnce"
         >
@@ -68,7 +75,7 @@
           :disabled="busy"
           @click="acceptPermanent"
         >
-          {{ data.previous ? "Replace & trust" : "Trust forever" }}
+          {{ data.previous ? "Replace saved key" : "Trust permanently" }}
         </button>
       </footer>
     </div>
@@ -76,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useSshStore } from "../../stores/ssh.js";
 import HelpTooltip from "../common/HelpTooltip.vue";
 
@@ -102,12 +109,15 @@ const sshStore = useSshStore();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const data = computed(() => props.warning || (sshStore.hostKeyWarning as any as HostKeyWarning | null));
 const busy = ref(false);
+const cancelButton = ref<HTMLButtonElement>();
 
 watch(
   () => data.value?.promptId,
   () => {
     busy.value = false;
+    nextTick(() => cancelButton.value?.focus({ preventScroll: true }));
   },
+  { immediate: true },
 );
 
 async function reject() {
@@ -142,10 +152,17 @@ async function acceptPermanent() {
   justify-content: center;
   width: 100%;
   height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  box-sizing: border-box;
 }
 .dialog {
   width: 540px;
   max-width: 95vw;
+  max-height: 95%;
+  overflow-y: auto;
+  box-sizing: border-box;
   background: #1e1e20;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -156,6 +173,7 @@ async function acceptPermanent() {
   margin: 0;
 }
 .warning-content {
+  overflow-wrap: anywhere;
   margin: 20px 0;
   display: flex;
   flex-direction: column;
@@ -182,20 +200,35 @@ async function acceptPermanent() {
   margin: 0 0 4px 0;
 }
 .warning-text {
-  color: #f59e0b;
+  color: var(--warning, #fbbf24);
   font-size: 13px;
   margin: 0;
 }
 .dialog__footer {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+.dialog__footer .button {
+  min-height: 40px;
+}
 .button--danger {
   background: #b91c1c;
   color: #fff;
+}
+@media (max-width: 520px) {
+  .dialog {
+    width: 100%;
+    max-width: 100%;
+    padding: 16px;
+  }
+  .dialog__footer {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
 }
 </style>

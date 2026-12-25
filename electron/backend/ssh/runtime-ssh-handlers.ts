@@ -1,6 +1,5 @@
 /// <reference types="node" />
-import { randomBytes } from "node:crypto";
-import { createHash } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import ssh2 from "ssh2";
 import {
   sshHostCreateSchema,
@@ -22,6 +21,7 @@ import {
 import { generateKey } from "./ssh-keygen.js";
 import { parseCertificate } from "./ssh-cert.js";
 import { runPlatformPreflight, type PlatformCapabilities } from "./ssh-platform.js";
+import { readKnownHosts } from "./ssh-known-hosts-import.js";
 
 const { utils } = ssh2;
 
@@ -418,12 +418,83 @@ export function createSshHandlers({
       return created;
     },
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async "ssh:known-hosts:import"(payload: any) {
-      // V1 scope: read-only scaffold — full parsing of ~/.ssh/known_hosts is
-      // deferred to a follow-up PR. See plan §9 for the format details.
-      sshKnownHostsImportSchema.parse(payload || {});
-      return { ok: true, imported: 0, skipped: "not-implemented" };
+    async "ssh:known-hosts:import"(payload: unknown) {
+      const parsed = sshKnownHostsImportSchema.parse(payload || {});
+      const source = await readKnownHosts(parsed.path);
+      const state = store.getState();
+      const known = state.ssh?.knownHosts || {};
+      const entries: typeof source.entries = [];
+      let conflicts = 0;
+      let alreadyTrusted = 0;
+      const byEndpoint = new Map<string, (typeof source.entries)[number][]>();
+      for (const entry of source.entries) {
+        const key = `${entry.host}:${entry.port}`;
+        const group = byEndpoint.get(key);
+        if (group) group.push(entry);
+        else byEndpoint.set(key, [entry]);
+      }
+      const unambiguous: typeof source.entries = [];
+      for (const grouped of byEndpoint.values()) {
+        if (new Set(grouped.map((entry) => entry.fingerprint)).size > 1) {
+          conflicts += grouped.length;
+          continue;
+        }
+        unambiguous.push(grouped[0]);
+      }
+      for (const entry of unambiguous) {
+        const existing = known[`${entry.host}:${entry.port}`];
+        if (!existing) entries.push(entry);
+        else if (typeof existing === "object" && existing.fingerprint === entry.fingerprint) alreadyTrusted++;
+        else conflicts++;
+      }
+      // Bind confirmation to both the exact source bytes and the exact set of new keys
+      // shown in preview, so a file or trust-store change requires another review.
+      const reviewDigest = createHash("sha256")
+        .update(
+          JSON.stringify([
+            source.digest,
+            entries.map((entry) => [entry.host, entry.port, entry.fingerprint, entry.keyType, entry.line]),
+          ]),
+        )
+        .digest("hex");
+      if (parsed.action === "confirm" && (!parsed.digest || parsed.digest !== reviewDigest)) {
+        throw new Error(
+          "The known_hosts file or trust store changed after preview. Preview it again before importing.",
+        );
+      }
+      if (parsed.action === "preview") {
+        return { path: source.path, digest: reviewDigest, entries, skipped: source.skipped, conflicts, alreadyTrusted };
+      }
+      let imported = 0;
+      let concurrentConflicts = 0;
+      await store.mutate((current: typeof state) => {
+        if (!current.ssh) current.ssh = { hosts: [], keys: [], certificates: [], knownHosts: {}, settings: {} };
+        if (!current.ssh.knownHosts) current.ssh.knownHosts = {};
+        for (const entry of entries) {
+          const key = `${entry.host}:${entry.port}`;
+          const existing = current.ssh.knownHosts[key];
+          if (existing) {
+            if (typeof existing === "object" && existing.fingerprint !== entry.fingerprint) concurrentConflicts++;
+            continue;
+          }
+          current.ssh.knownHosts[key] = {
+            fingerprint: entry.fingerprint,
+            keyType: entry.keyType,
+            addedAt: new Date().toISOString(),
+            firstSeenFrom: "openssh-known-hosts",
+          };
+          imported++;
+        }
+      });
+      if (imported > 0) broadcastState();
+      return {
+        path: source.path,
+        digest: reviewDigest,
+        imported,
+        skipped: source.skipped,
+        conflicts: conflicts + concurrentConflicts,
+        alreadyTrusted,
+      };
     },
   };
 }

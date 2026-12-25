@@ -29,6 +29,8 @@ export const sshInlineSchema = z
         command: z.string().optional(),
         sshPath: z.string().nullable().optional(),
         agentForward: z.boolean().optional(),
+        requireHybridKex: z.boolean().optional(),
+        requireMlDsa: z.boolean().optional(),
         keepaliveIntervalMs: z.number().int().min(0).nullable().optional(),
         keepaliveCountMax: z.number().int().min(0).nullable().optional(),
         compression: z.boolean().nullable().optional(),
@@ -93,6 +95,8 @@ const sshAdvancedSchema = z
     keepaliveCountMax: z.number().int().min(0).nullable().optional(),
     compression: z.boolean().nullable().optional(),
     agentForward: z.boolean().optional(),
+    requireHybridKex: z.boolean().optional(),
+    requireMlDsa: z.boolean().optional(),
     env: z.record(z.string(), z.string()).nullable().optional(),
     command: z.string().nullable().optional(),
     sshPath: z.string().nullable().optional(),
@@ -323,5 +327,10 @@ export type SshConfigImport = z.infer<typeof sshConfigImportSchema>;
 
 export const sshKnownHostsImportSchema = z.object({
   path: z.string().optional(),
+  action: z.enum(["preview", "confirm"]).default("preview"),
+  digest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 });
 export type SshKnownHostsImport = z.infer<typeof sshKnownHostsImportSchema>;

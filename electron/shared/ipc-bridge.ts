@@ -1603,7 +1603,15 @@ export interface StridetermAPI {
   sshHostKeyReject: (payload: SshRejectHostKey) => Promise<unknown>;
   sshConfigPreview: (payload: SshConfigImport) => Promise<unknown>;
   sshConfigImport: (payload: SshConfigImport) => Promise<unknown>;
-  sshKnownHostsImport: (payload: SshKnownHostsImport) => Promise<unknown>;
+  sshKnownHostsImport: (payload: SshKnownHostsImport) => Promise<{
+    path: string;
+    digest: string;
+    entries?: { host: string; port: number; keyType: string; fingerprint: string; line: number }[];
+    skipped: number;
+    conflicts: number;
+    alreadyTrusted?: number;
+    imported?: number;
+  }>;
 
   // Startup flags resolved by main (CLI args + env vars). Read once at
   // preload time so the renderer can branch synchronously without an IPC

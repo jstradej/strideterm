@@ -1,8 +1,8 @@
-import { generateKeyPairSync } from "node:crypto";
+import crypto, { generateKeyPairSync } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { connect as connectSocket } from "node:net";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import ssh2 from "ssh2";
 import type { AuthContext, BaseAgent as BaseAgentType, Connection, ServerChannel } from "ssh2";
 import { buildSshTmuxAttachCommand } from "../../shared/ssh-tmux.js";
@@ -32,50 +32,54 @@ async function listen(
     onExec: (command: string, stream: ServerChannel) => void;
     onResize: (size: { cols: number; rows: number }) => void;
   },
+  classicalOnly = false,
 ) {
   const connections = new Set<Connection>();
-  const server = new Server({ hostKeys: [hostKey] }, (connection) => {
-    connections.add(connection);
-    connection.on("error", () => {});
-    connection.on("close", () => connections.delete(connection));
-    connection.on("authentication", authenticate);
-    connection.on("ready", () => {
-      if (forwarding) {
-        connection.on("tcpip", (accept, reject, info) => {
-          if (info.destIP !== "127.0.0.1") return reject();
-          const socket = connectSocket(info.destPort, info.destIP);
-          const channel = accept();
-          socket.on("error", () => channel.destroy());
-          channel.on("error", () => socket.destroy());
-          channel.on("close", () => socket.destroy());
-          socket.pipe(channel).pipe(socket);
-        });
-      }
-      connection.on("session", (accept) => {
-        const session = accept();
-        session.on("auth-agent", (acceptAgent) => {
-          onAgentForward?.();
-          acceptAgent();
-        });
-        session.on("pty", (acceptPty, _rejectPty, info) => {
-          onPty?.({ cols: info.cols, rows: info.rows });
-          acceptPty();
-        });
-        session.on("shell", (acceptShell) => {
-          onShell?.();
-          const stream = acceptShell();
-          stream.on("error", () => {});
-          stream.on("data", (data: Buffer) => stream.write(data));
-        });
-        if (terminal) {
-          session.on("exec", (acceptExec, _rejectExec, info) => {
-            terminal.onExec(info.command, acceptExec());
+  const server = new Server(
+    { hostKeys: [hostKey], algorithms: classicalOnly ? { kex: ["curve25519-sha256"] } : undefined },
+    (connection) => {
+      connections.add(connection);
+      connection.on("error", () => {});
+      connection.on("close", () => connections.delete(connection));
+      connection.on("authentication", authenticate);
+      connection.on("ready", () => {
+        if (forwarding) {
+          connection.on("tcpip", (accept, reject, info) => {
+            if (info.destIP !== "127.0.0.1") return reject();
+            const socket = connectSocket(info.destPort, info.destIP);
+            const channel = accept();
+            socket.on("error", () => channel.destroy());
+            channel.on("error", () => socket.destroy());
+            channel.on("close", () => socket.destroy());
+            socket.pipe(channel).pipe(socket);
           });
-          session.on("window-change", (_accept, _reject, info) => terminal.onResize(info));
         }
+        connection.on("session", (accept) => {
+          const session = accept();
+          session.on("auth-agent", (acceptAgent) => {
+            onAgentForward?.();
+            acceptAgent();
+          });
+          session.on("pty", (acceptPty, _rejectPty, info) => {
+            onPty?.({ cols: info.cols, rows: info.rows });
+            acceptPty();
+          });
+          session.on("shell", (acceptShell) => {
+            onShell?.();
+            const stream = acceptShell();
+            stream.on("error", () => {});
+            stream.on("data", (data: Buffer) => stream.write(data));
+          });
+          if (terminal) {
+            session.on("exec", (acceptExec, _rejectExec, info) => {
+              terminal.onExec(info.command, acceptExec());
+            });
+            session.on("window-change", (_accept, _reject, info) => terminal.onResize(info));
+          }
+        });
       });
-    });
-  });
+    },
+  );
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   cleanups.push(async () => {
@@ -108,7 +112,13 @@ function manager(initialSecrets: Record<string, string> = {}) {
   return instance;
 }
 
-function connect(instance: SshManager, port: number, auth: Record<string, unknown>, sessionId = "loopback") {
+function connect(
+  instance: SshManager,
+  port: number,
+  auth: Record<string, unknown>,
+  sessionId = "loopback",
+  hostKeyPolicy = "accept-new",
+) {
   return instance.createSession({
     sessionId,
     inlineHost: {
@@ -116,7 +126,7 @@ function connect(instance: SshManager, port: number, auth: Record<string, unknow
       port,
       username: "alice",
       auth,
-      hostKeyPolicy: "accept-new",
+      hostKeyPolicy,
       advanced: { launchVia: "ssh2" },
     },
     cols: 80,
@@ -141,6 +151,129 @@ interface AuthEvent {
 }
 
 describe("Built-in SSH over a real loopback connection", () => {
+  test("reports the actual classical handshake and only rejects it when required", async () => {
+    const authenticate = vi.fn((context: AuthContext) => context.accept());
+    const port = await listen(authenticate, false, undefined, undefined, undefined, undefined, true);
+    const instance = manager();
+    const events = vi.fn();
+    instance.on("ssh:connection-state", events);
+    const session = await connect(instance, port, { methods: ["password"] });
+    expect(session.security.hops).toEqual([
+      expect.objectContaining({
+        kex: "curve25519-sha256",
+        hostKey: expect.stringMatching(/rsa/),
+        fingerprint: expect.stringMatching(/^SHA256:/),
+        inboundCipher: expect.any(String),
+        outboundCipher: expect.any(String),
+        verification: "first-use",
+      }),
+    ]);
+    expect(events).toHaveBeenCalledWith(expect.objectContaining({ security: session.security, connected: true }));
+    authenticate.mockClear();
+    const host = {
+      host: "127.0.0.1",
+      port,
+      username: "alice",
+      auth: { methods: ["password"] },
+      advanced: { requireHybridKex: true },
+    };
+    await expect(instance.createSession({ sessionId: "strict", inlineHost: host, cols: 80, rows: 24 })).rejects.toThrow(
+      /hybrid|mlkem/i,
+    );
+    expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  test.skipIf(!("encapsulate" in crypto))(
+    "requires hybrid key exchange on the destination and every jump",
+    async () => {
+      const instance = manager();
+      const port = await listen((context) => context.accept());
+      const jump = await listen((context) => context.accept(), true);
+      const oldJump = await listen(
+        (context) => context.accept(),
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      const common = {
+        host: "127.0.0.1",
+        username: "alice",
+        hostKeyPolicy: "accept-new",
+        auth: { methods: ["password"] },
+      };
+      const via = await instance.createHost({ ...common, name: "via", port: jump });
+      const old = await instance.createHost({ ...common, name: "old", port: oldJump });
+      const start = (id: string) =>
+        instance.createSession({
+          sessionId: id,
+          inlineHost: { ...common, port, jump: [id], advanced: { requireHybridKex: true } },
+          cols: 80,
+          rows: 24,
+        });
+      await expect(start(old.id)).rejects.toThrow(/hybrid|mlkem|key exchange/i);
+      const session = await start(via.id);
+      expect(session.security.hops?.map((hop) => hop.kex)).toEqual(["mlkem768x25519-sha256", "mlkem768x25519-sha256"]);
+    },
+  );
+
+  test("warn pauses a first connection before authentication and accept-once does not persist trust", async () => {
+    let authAttempts = 0;
+    const port = await listen((context) => {
+      authAttempts++;
+      if (context.method === "password" && context.password === "account-secret") context.accept();
+      else context.reject(["password"]);
+    });
+    const instance = manager();
+    instance.on("ssh:auth-prompt", (event: AuthEvent) => {
+      instance.answerAuthPrompt(event.sessionId, ["account-secret"], event.promptId);
+    });
+    const seen = once(instance, "ssh:host-key-change");
+    const connecting = connect(instance, port, { methods: ["password"] }, "loopback", "warn");
+    const [event] = (await seen) as [{ sessionId: string; promptId: string; previous: unknown }];
+    expect(event.previous).toBeNull();
+    expect(authAttempts).toBe(0);
+    await instance.acceptHostKey(event.sessionId, "once", event.promptId);
+    expect((await connecting).ready).toBe(true);
+    expect(instance.store.getState().ssh!.knownHosts).toEqual({});
+  });
+
+  test.each(["strict", "accept-new"])("%s explains a changed key without prompting or replacing it", async (policy) => {
+    const authenticate = vi.fn((context: AuthContext) => context.accept());
+    const port = await listen(authenticate);
+    const instance = manager();
+    const previous = { fingerprint: "SHA256:previous", keyType: "ssh-rsa", addedAt: "now" };
+    await instance.store.mutate((state) => {
+      state.ssh!.knownHosts![`127.0.0.1:${port}`] = previous;
+    });
+    const prompt = vi.fn();
+    instance.on("ssh:host-key-change", prompt);
+    await expect(connect(instance, port, { methods: ["password"] }, "loopback", policy)).rejects.toThrow(
+      "The host key for 127.0.0.1 has changed",
+    );
+    expect(authenticate).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(instance.store.getState().ssh!.knownHosts![`127.0.0.1:${port}`]).toEqual(previous);
+  });
+
+  test("strict rejects an unknown key before authentication and without a prompt", async () => {
+    let authAttempts = 0;
+    const port = await listen((context) => {
+      authAttempts++;
+      context.reject(["password"]);
+    });
+    const instance = manager();
+    const prompt = vi.fn();
+    instance.on("ssh:host-key-change", prompt);
+    await expect(connect(instance, port, { methods: ["password"] }, "loopback", "strict")).rejects.toThrow(
+      "No trusted host key is saved for 127.0.0.1",
+    );
+    expect(authAttempts).toBe(0);
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
   test("explains a rejected password without guessing the cause or exposing its value", async () => {
     const port = await listen((context) => {
       if (context.method === "none") return context.reject(["password"]);
@@ -366,6 +499,7 @@ describe("Built-in SSH over a real loopback connection", () => {
         port,
         username: "alice",
         auth: { methods: ["password"], passwordRef: "ssh:password:test" },
+        hostKeyPolicy: "accept-new",
         advanced: { command: "host-startup" },
       },
       cols: 124,
@@ -437,7 +571,7 @@ describe("Built-in SSH over a real loopback connection", () => {
       instance.answerAuthPrompt(event.sessionId, ["account-secret"], event.promptId);
     });
     const seen = once(instance, "ssh:host-key-change");
-    const connecting = connect(instance, port, { methods: ["password"] });
+    const connecting = connect(instance, port, { methods: ["password"] }, "loopback", "warn");
     const [event] = (await seen) as [{ sessionId: string; promptId: string }];
     const mutate = instance.store.mutate;
     instance.store.mutate = async () => {
@@ -462,7 +596,9 @@ describe("Built-in SSH over a real loopback connection", () => {
       state.ssh!.knownHosts = { [knownHostId]: originalTrust };
     });
     const seen = once(instance, "ssh:host-key-change");
-    const connecting = connect(instance, port, { methods: ["password"] }).catch((error: unknown) => error);
+    const connecting = connect(instance, port, { methods: ["password"] }, "loopback", "warn").catch(
+      (error: unknown) => error,
+    );
     const [event] = (await seen) as [{ sessionId: string; promptId: string }];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -503,6 +639,7 @@ describe("Built-in SSH over a real loopback connection", () => {
       port: jumpPort,
       username: "alice",
       auth: { methods: ["password"] },
+      hostKeyPolicy: "warn",
       advanced: { launchVia: "ssh2" },
     });
     const prompts: AuthEvent[] = [];
@@ -510,19 +647,25 @@ describe("Built-in SSH over a real loopback connection", () => {
       prompts.push(event);
       instance.answerAuthPrompt(event.sessionId, ["account-secret"], event.promptId);
     });
-    const session = await instance.createSession({
+    const keyDecision = once(instance, "ssh:host-key-change");
+    const connecting = instance.createSession({
       sessionId: "jumped",
       inlineHost: {
         host: "127.0.0.1",
         port: targetPort,
         username: "alice",
         auth: { methods: ["password"] },
+        hostKeyPolicy: "accept-new",
         jump: [jump.id],
         advanced: { launchVia: "ssh2" },
       },
       cols: 80,
       rows: 24,
     });
+    const [keyEvent] = (await keyDecision) as [{ sessionId: string; promptId: string; host: { host: string } }];
+    expect(keyEvent.host.host).toBe("127.0.0.1");
+    await instance.acceptHostKey(keyEvent.sessionId, "once", keyEvent.promptId);
+    const session = await connecting;
     expect(session.ready).toBe(true);
     expect(prompts).toHaveLength(2);
     expect(new Set(prompts.map((prompt) => prompt.promptId)).size).toBe(2);

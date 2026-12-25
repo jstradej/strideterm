@@ -29,7 +29,7 @@
           :disabled="starting || stopping"
           @click="requestClose"
         >
-          {{ stopping ? "Stopping…" : mode === "system-ssh" || mode === "wsl" ? "Stop and return" : "Return" }}
+          {{ returnLabel }}
         </button>
       </div>
     </header>
@@ -46,17 +46,17 @@
       </p>
       <template v-else-if="mode === 'system-ssh' || mode === 'wsl'">
         <p v-if="currentStatus === 'authenticated'" class="success" role="status">
-          OpenSSH authentication and verification succeeded. The test process has closed.
+          OpenSSH sign-in succeeded. The test connection has closed.
         </p>
         <p v-else role="status">
           {{
             currentStatus === "process-running"
-              ? "SSH process running; verification is pending. Complete any sign-in prompt in the terminal."
+              ? "OpenSSH is running. Sign-in verification is pending. Complete any prompts in the terminal."
               : currentStatus === "disconnected" || currentStatus === "cancelled"
-                ? "The SSH process ended before verification completed."
+                ? "OpenSSH closed before the test could confirm sign-in."
                 : currentStatus === "error"
-                  ? "SSH verification failed."
-                  : "Starting the SSH process. Login status will not be reported by this method."
+                  ? "The SSH connection test failed."
+                  : "Starting OpenSSH…"
           }}
         </p>
         <div
@@ -67,6 +67,10 @@
           <TerminalPane :session-id="sessionId" />
         </div>
       </template>
+      <SshSecurityDetails
+        v-if="currentStatus === 'authenticated' && ssh.securityBySession.get(sessionId)"
+        :security="ssh.securityBySession.get(sessionId)"
+      />
       <p v-if="errorMessage" class="dialog__error" role="alert">{{ errorMessage }}</p>
     </main>
 
@@ -81,15 +85,7 @@
         Try again
       </button>
       <button type="button" class="button" :disabled="starting || stopping" @click="requestClose">
-        {{
-          stopping
-            ? "Stopping…"
-            : inline
-              ? "Stop test"
-              : mode === "system-ssh" || mode === "wsl"
-                ? "Stop and return"
-                : "Return"
-        }}
+        {{ inline ? (stopping ? "Stopping…" : "Stop test") : returnLabel }}
       </button>
     </footer>
   </div>
@@ -100,6 +96,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import { useSshStore } from "../../stores/ssh.js";
 import { useTerminalStore } from "../../stores/terminal.js";
+import SshSecurityDetails from "./SshSecurityDetails.vue";
 import TerminalPane from "../workspace/TerminalPane.vue";
 import type { SshTestStatePayload } from "../../transport.js";
 
@@ -130,6 +127,12 @@ const activeProfileId = computed(() => app.myActiveProfileId || "default");
 const currentStatus = computed(() =>
   sessionId.value ? (ssh.sshTestStates[sessionId.value]?.status ?? initialStatus.value) : null,
 );
+const returnLabel = computed(() => {
+  if (stopping.value) return "Stopping…";
+  return currentStatus.value === "process-running" || currentStatus.value === "connecting"
+    ? "Stop and return"
+    : "Return";
+});
 let startPromise: Promise<void> | null = null;
 let stopPromise: Promise<void> | null = null;
 let closePromise: Promise<void> | null = null;
@@ -331,6 +334,7 @@ void startTest();
 .ssh-connection-test__body {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;

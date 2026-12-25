@@ -5,6 +5,7 @@ import type {
   SshKey,
   SshCert,
   SshConnectionState,
+  SshConnectionSecurity,
   SshKeyTransferState,
 } from "../../electron/shared/types/ssh.js";
 import type { SshRuntimeCapabilities } from "../../electron/shared/ssh-connection.js";
@@ -88,6 +89,7 @@ export const useSshStore = defineStore("ssh", {
     authPrompt: null as SshAuthPrompt | null, // { sessionId, name, prompts, … }
     hostKeyWarning: null as SshHostKeyWarning | null, // { sessionId, host, oldFp, newFp }
     decisionQueue: [] as SshDecision[],
+    securityBySession: new Map<string, SshConnectionSecurity>(),
     pendingConnections: new Map<string, string>(), // sessionId -> status
     sshTestStates: {} as Record<string, SshTestStatePayload>,
     keyTransferStates: {} as Record<string, SshKeyTransferState>,
@@ -97,6 +99,10 @@ export const useSshStore = defineStore("ssh", {
   actions: {
     init(api: Transport): void {
       _api = api;
+    },
+
+    importKnownHosts(payload: { path?: string; action: "preview" | "confirm"; digest?: string }) {
+      return t().sshKnownHostsImport(payload);
     },
 
     async load(refreshCapabilities = false): Promise<void> {
@@ -353,12 +359,14 @@ export const useSshStore = defineStore("ssh", {
 
       t().onSshConnectionState((payload: SshConnectionState) => {
         const { sessionId, status } = payload;
-        if (
-          sessionId.startsWith("ssh-test:") ||
-          sessionId.startsWith("ssh-transfer:") ||
-          sessionId.startsWith("ssh-file:")
-        )
-          return;
+        if (sessionId.startsWith("ssh-transfer:") || sessionId.startsWith("ssh-file:")) return;
+        const test = sessionId.startsWith("ssh-test:");
+        if ((status === "connected" || status === "process-running") && payload.security) {
+          this.securityBySession.set(sessionId, payload.security);
+        } else if (!test || status === "connecting" || status === "error") {
+          this.securityBySession.delete(sessionId);
+        }
+        if (test) return;
         const newMap = new Map(this.pendingConnections);
         newMap.set(sessionId, status);
         this.pendingConnections = newMap;
@@ -409,6 +417,7 @@ export const useSshStore = defineStore("ssh", {
     },
 
     clearTestConnectionState(sessionId: string): void {
+      this.securityBySession.delete(sessionId);
       const remaining = { ...this.sshTestStates };
       delete remaining[sessionId];
       this.sshTestStates = remaining;

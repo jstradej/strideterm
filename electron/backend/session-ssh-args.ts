@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import { Effect, Exit, Scope } from "effect";
 import type { AppState, WorkspaceState, PanelState } from "../shared/types/state.js";
+import { REQUIRED_HYBRID_KEX, REQUIRED_ML_DSA } from "../shared/ssh-connection.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { usableSshAuth } from "./ssh/ssh-secret-refs.js";
 import { runEffect } from "./effect/runtime.js";
@@ -218,6 +219,9 @@ export function runWslCommand(distro: string, args: string[], input?: string, us
   });
 }
 
+/** A user-facing policy conflict detected before starting OpenSSH. */
+export class SshPolicyError extends Error {}
+
 export async function buildSystemSshArgs(
   host: HostRecord,
   credentialStore: SshManager["credentialStore"],
@@ -233,6 +237,43 @@ export async function buildSystemSshArgs(
 ): Promise<BuildSshArgsResult> {
   host = { ...host, auth: usableSshAuth(host.auth) };
   const args: string[] = [];
+  const requireHybridKex = host.advanced?.requireHybridKex === true;
+  const requireMlDsa = host.advanced?.requireMlDsa === true;
+  const requireSecurity = requireHybridKex || requireMlDsa;
+  if (requireMlDsa && host.advanced?.passwordSignIn === true) {
+    throw new SshPolicyError(
+      "This host requires public-key authentication with ML-DSA + Ed25519. Connect with the configured key instead of choosing password sign-in.",
+    );
+  }
+  if (requireSecurity && Array.isArray(host.jump) && host.jump.length > 0) {
+    throw new SshPolicyError(
+      "The selected security requirements cannot be enforced through ProxyJump. This host requires a direct OpenSSH connection.",
+    );
+  }
+  // OpenSSH command-line options for a connection do not apply to ProxyJump
+  // child connections. The editor warns that these options force a direct connection.
+  if (requireSecurity) args.push("-o", "ProxyJump=none", "-o", "ProxyCommand=none");
+  if (requireHybridKex) args.push("-o", `KexAlgorithms=${REQUIRED_HYBRID_KEX}`);
+  if (requireMlDsa) {
+    args.push(
+      "-o",
+      `HostKeyAlgorithms=${REQUIRED_ML_DSA}`,
+      "-o",
+      `PubkeyAcceptedAlgorithms=${REQUIRED_ML_DSA}`,
+      "-o",
+      "PubkeyAuthentication=yes",
+      "-o",
+      "PreferredAuthentications=publickey",
+      "-o",
+      "PasswordAuthentication=no",
+      "-o",
+      "KbdInteractiveAuthentication=no",
+    );
+  }
+  // A multiplexed session would inherit the master's previous host key decision.
+  if (requireSecurity || host.hostKeyPolicy || nonInteractiveCommand || probeMarker) {
+    args.push("-o", "ControlMaster=no", "-o", "ControlPath=none");
+  }
   if (terminalCommand || nonInteractiveCommand) {
     // These invocations own their remote command and need a foreground session.
     args.push(
@@ -262,8 +303,6 @@ export async function buildSystemSshArgs(
       "-o",
       "ClearAllForwardings=yes",
       "-o",
-      "ControlPath=none",
-      "-o",
       "ForwardAgent=no",
     );
   }
@@ -286,6 +325,8 @@ export async function buildSystemSshArgs(
 
   if (!nonInteractiveCommand && host.hostKeyPolicy === "strict") {
     args.push("-o", "StrictHostKeyChecking=yes");
+  } else if (!nonInteractiveCommand && host.hostKeyPolicy === "warn") {
+    args.push("-o", "StrictHostKeyChecking=ask");
   } else if (!nonInteractiveCommand && host.hostKeyPolicy === "accept-new") {
     args.push("-o", "StrictHostKeyChecking=accept-new");
   }
@@ -301,6 +342,11 @@ export async function buildSystemSshArgs(
     for (const jumpId of host.jump) {
       const j = sshManager.getHost(jumpId);
       if (!j) throw new Error(`SSH jump host was deleted or is unavailable: ${jumpId}`);
+      if (j.advanced?.requireHybridKex === true || j.advanced?.requireMlDsa === true) {
+        throw new SshPolicyError(
+          "A jump host has security requirements that cannot be enforced for every ProxyJump hop. Check the jump host settings.",
+        );
+      }
       const jumpHost = j.host.includes(":") && !j.host.startsWith("[") ? `[${j.host}]` : j.host;
       const port = j.port && j.advanced?.portOverride !== false ? `:${j.port}` : "";
       chain.push(`${j.username ? `${j.username}@` : ""}${jumpHost}${port}`);
@@ -328,8 +374,6 @@ export async function buildSystemSshArgs(
       "PermitLocalCommand=no",
       "-o",
       "ClearAllForwardings=yes",
-      "-o",
-      "ControlPath=none",
       "-o",
       `RemoteCommand=echo ${probeMarker}`,
     );

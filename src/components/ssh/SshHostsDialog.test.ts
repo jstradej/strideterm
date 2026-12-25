@@ -39,6 +39,92 @@ const hosts = [
 describe("SshHostsDialog", () => {
   beforeEach(() => setActivePinia(createPinia()));
 
+  test("imports only after preview and invalidates the preview when the path changes", async () => {
+    const ssh = useSshStore();
+    const read = vi
+      .spyOn(ssh, "importKnownHosts")
+      .mockResolvedValueOnce({
+        path: "/known",
+        digest: "reviewed",
+        entries: [{ host: "test.example", port: 22, fingerprint: "SHA256:sample", keyType: "ssh-ed25519", line: 1 }],
+        skipped: 0,
+        conflicts: 0,
+        alreadyTrusted: 0,
+      })
+      .mockResolvedValueOnce({
+        path: "/known",
+        digest: "reviewed",
+        imported: 1,
+        skipped: 0,
+        conflicts: 0,
+        alreadyTrusted: 0,
+      });
+    const wrapper = mount(SshHostsDialog);
+    const button = (text: string) => wrapper.findAll("button").find((b) => b.text() === text);
+    await button("Import known_hosts…")!.trigger("click");
+    expect(read).not.toHaveBeenCalled();
+    await button("Preview")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("SHA256:sample");
+    expect(wrapper.text()).toContain("before adding them to Built-in SSH");
+    expect(wrapper.text()).toContain("The OpenSSH file stays unchanged");
+    expect(button("Import 1 reviewed entry")).toBeTruthy();
+    expect(wrapper.text()).toContain("(line 1)");
+    await button("Import 1 reviewed entry")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("1 entry added to Built-in SSH");
+    await wrapper.get(".ssh-known-hosts-import__path input").setValue("/changed");
+    expect(button("Import 1 reviewed entry")).toBeUndefined();
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  test("editing the path invalidates approval before import", async () => {
+    const read = vi.spyOn(useSshStore(), "importKnownHosts").mockResolvedValueOnce({
+      path: "/known",
+      digest: "reviewed",
+      entries: [{ host: "test.example", port: 22, fingerprint: "SHA256:sample", keyType: "ssh-ed25519", line: 1 }],
+      skipped: 0,
+      conflicts: 0,
+      alreadyTrusted: 0,
+    });
+    const wrapper = mount(SshHostsDialog);
+    const button = (text: string) => wrapper.findAll("button").find((b) => b.text() === text);
+    await button("Import known_hosts…")!.trigger("click");
+    await button("Preview")!.trigger("click");
+    await flushPromises();
+    expect(button("Import 1 reviewed entry")).toBeTruthy();
+    await wrapper.get(".ssh-known-hosts-import__path input").setValue("/changed");
+    expect(button("Import 1 reviewed entry")).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  test("explains unsupported records and prevents confirming an empty preview", async () => {
+    const ssh = useSshStore();
+    vi.spyOn(ssh, "importKnownHosts").mockResolvedValue({
+      path: "/known",
+      digest: "empty",
+      entries: [],
+      skipped: 2,
+      conflicts: 1,
+      alreadyTrusted: 0,
+    });
+    const wrapper = mount(SshHostsDialog);
+    const button = (text: string) => wrapper.findAll("button").find((b) => b.text() === text);
+    await button("Import known_hosts…")!.trigger("click");
+    await button("Preview")!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Hashed hostnames, patterns and revoked keys are skipped");
+    expect(wrapper.text()).toContain("2 skipped · 1 conflict");
+    expect(wrapper.text()).toContain("No new entries are available to import.");
+    expect(wrapper.text()).toContain("one key per address and port");
+    expect(button("Import 0 reviewed entries")).toBeUndefined();
+    wrapper.unmount();
+  });
+
   test("embedded host book header aligns title, help, search and compact Add Host action", async () => {
     const ssh = useSshStore();
     ssh.hosts = [
@@ -204,6 +290,27 @@ describe("SshHostsDialog", () => {
     expect(api.sshTestStop).toHaveBeenCalledWith({ sessionId: "ssh-test:builtin-row" });
     expect(wrapper.find(".ssh-host-card .ssh-connection-test").exists()).toBe(false);
     expect(wrapper.get(".ssh-host-card__test-result--success").text()).toBe("Authentication succeeded.");
+    wrapper.unmount();
+  });
+
+  test("reports OpenSSH sign-in success without claiming host-key verification", async () => {
+    const api = createTestTransport(
+      async () => ({ sessionId: "ssh-test:openssh-row", mode: "system-ssh", status: "authenticated" }),
+      [hosts[0]],
+    );
+    const ssh = useSshStore();
+    ssh.init(api as never);
+    ssh.hosts = [hosts[0]] as never;
+    ssh.capabilities = { permissions: { canManageHosts: true }, systemSsh: true } as never;
+    const wrapper = mount(SshHostsDialog);
+
+    await wrapper
+      .findAll(".ssh-host-card button")
+      .find((button) => button.text().includes("Test connection"))!
+      .trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("OpenSSH sign-in succeeded."));
+
+    expect(wrapper.get(".ssh-host-card__test-result--success").text()).toBe("OpenSSH sign-in succeeded.");
     wrapper.unmount();
   });
 

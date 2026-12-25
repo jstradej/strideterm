@@ -436,7 +436,16 @@ export function createRemoteSocketHub(ctx: RemoteSocketHubCtx) {
       }
       return;
     }
-    if (!isDesktopPrivateSshSession(runtime, sessionId)) broadcast({ type, payload });
+    routeSshSessionEvent(type, payload);
+  }
+
+  function routeSshSessionEvent(type: string, payload: unknown): void {
+    const sessionId = (payload as { sessionId?: unknown })?.sessionId;
+    if (typeof sessionId !== "string" || isDesktopPrivateSshSession(runtime, sessionId)) return;
+    const serialized = JSON.stringify({ type, payload });
+    for (const socket of sockets) {
+      if (viewerMayTouchTerminal(socketSession.get(socket) || "", sessionId)) checkedSend(socket, serialized);
+    }
   }
 
   function routeTerminalFrame(type: "terminal:data" | "terminal:exit", payload: unknown): void {
@@ -639,6 +648,8 @@ export function createRemoteSocketHub(ctx: RemoteSocketHubCtx) {
         // frame is checked against — see SocketRouting.exemptBytes.
         { exempt: true },
       );
+      const connection = runtime.getSshConnectionState?.(id);
+      if (connection) checkedSend(socket, JSON.stringify({ type: "ssh:connection-state", payload: connection }));
     }
     routing.sessions = nextSessions;
   }
@@ -1385,8 +1396,7 @@ export function createRemoteSocketHub(ctx: RemoteSocketHubCtx) {
       runtime.on("ssh:host-key-change", (payload: unknown) => routeSshPromptEvent("ssh:host-key-change", payload)),
       runtime.on("ssh:state", (payload: unknown) => broadcast({ type: "ssh:state", payload })),
       runtime.on("ssh:connection-state", (payload: unknown) => {
-        if (!isDesktopPrivateSshSession(runtime, (payload as { sessionId?: unknown })?.sessionId))
-          broadcast({ type: "ssh:connection-state", payload });
+        routeSshSessionEvent("ssh:connection-state", payload);
       }),
       // Notification history is per-viewer, so this is deliberately NOT a
       // broadcast: a client bound to another profile never saw the removed

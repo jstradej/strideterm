@@ -18,6 +18,40 @@ beforeEach(() => {
 });
 
 describe("SshHostEditor", () => {
+  test.each([
+    ["ssh2", "before accepting a new or changed key"],
+    ["system-ssh", "OpenSSH asks about new keys in the terminal and rejects changed keys"],
+  ] as const)("explains what happens to changed keys with %s", (mode, explanation) => {
+    const draft = createSshHostDraft();
+    draft.form.advanced.launchVia = mode;
+    draft.form.hostKeyPolicy = "warn";
+    const wrapper = mount(SshHostEditor, { props: { draft } });
+    expect(wrapper.text()).toContain(explanation);
+    wrapper.unmount();
+  });
+
+  test("hybrid protections are opt-in and saved on the selected host", async () => {
+    const save = vi.spyOn(useSshStore(), "saveHost").mockResolvedValue({});
+    const draft = createSshHostDraft();
+    draft.form.advanced.launchVia = "system-ssh";
+    draft.form.host = "test.example";
+    const wrapper = mount(SshHostEditor, { props: { draft } });
+    const protections = wrapper.findAll("label").filter((label) => label.text().startsWith("Require "));
+    expect(protections).toHaveLength(2);
+    for (const label of protections) {
+      const field = label.get<HTMLInputElement>("input");
+      expect(field.element.checked).toBe(false);
+      await field.setValue(true);
+    }
+    await wrapper.get(".ssh-host-editor__footer button:last-child").trigger("click");
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        advanced: expect.objectContaining({ requireHybridKex: true, requireMlDsa: true }),
+      }),
+    );
+    wrapper.unmount();
+  });
+
   test("new host display name follows incremental host input", async () => {
     const saveHost = vi.fn(async () => ({}));
     useSshStore().saveHost = saveHost;

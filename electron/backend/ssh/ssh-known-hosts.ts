@@ -46,9 +46,11 @@ function fingerprintOf(keyBuf: Buffer): string {
   return "SHA256:" + crypto.createHash("sha256").update(keyBuf).digest("base64").replace(/=+$/, "");
 }
 
-function hostKey(host: HostLike): string {
+function hostKey(host: HostLike, known?: Record<string, unknown>): string {
   const port = host.port || 22;
-  return `${host.host}:${port}`;
+  const legacy = `${host.host}:${port}`;
+  if (known && Object.hasOwn(known, legacy)) return legacy;
+  return `${host.host.toLowerCase()}:${port}`;
 }
 
 /**
@@ -66,7 +68,7 @@ export function verifyHostKey(
   { key }: { key: Buffer | { type?: string } },
 ): HostKeyVerdict {
   const state = store.getState();
-  const rawKnown = state.ssh?.knownHosts?.[hostKey(host)];
+  const rawKnown = state.ssh?.knownHosts?.[hostKey(host, state.ssh.knownHosts)];
   const known =
     rawKnown &&
     typeof rawKnown === "object" &&
@@ -85,11 +87,15 @@ export function verifyHostKey(
     if (host.hostKeyPolicy === "strict") {
       return { ok: false, mismatch: false, fingerprint: incomingFp, keyType, previous: null };
     }
-    // accept-new / warn: accept but let caller persist on successful connect.
-    return { ok: true, first: true, fingerprint: incomingFp, keyType };
+    // accept-new uses TOFU. warn must be handled by the user's decision dialog
+    // before ssh2 proceeds to authentication. Missing policy fails closed like warn.
+    if (host.hostKeyPolicy === "accept-new") return { ok: true, first: true, fingerprint: incomingFp, keyType };
+    return { ok: false, mismatch: false, fingerprint: incomingFp, keyType, previous: null };
   }
 
   if (known.fingerprint !== incomingFp) {
+    // Strict and accept-new both reject a changed key. Only warn permits a
+    // deliberate user decision to replace the saved fingerprint.
     return {
       ok: false,
       mismatch: true,
@@ -108,7 +114,11 @@ export function verifyHostKey(
 export async function recordHostKey(
   store: Store,
   host: HostLike,
-  { fingerprint, keyType }: { fingerprint?: string; keyType?: string },
+  {
+    fingerprint,
+    keyType,
+    previous,
+  }: { fingerprint?: string; keyType?: string; previous?: { fingerprint: string } | null },
   mayRecord: () => boolean = () => true,
 ): Promise<void> {
   if (!fingerprint) return;
@@ -116,11 +126,19 @@ export async function recordHostKey(
     if (!mayRecord()) return;
     if (!state.ssh) state.ssh = { hosts: [], keys: [], certificates: [], knownHosts: {}, settings: {} };
     if (!state.ssh.knownHosts) state.ssh.knownHosts = {};
-    state.ssh.knownHosts[hostKey(host)] = {
+    const endpoint = hostKey(host, state.ssh.knownHosts);
+    const current = state.ssh.knownHosts[endpoint] as KnownHostEntry | undefined;
+    if (current?.fingerprint === fingerprint) return;
+    // A parallel connection or import may have established trust while the
+    // prompt was visible. Only replace the fingerprint the user reviewed.
+    if (current?.fingerprint !== previous?.fingerprint) {
+      throw new Error("The saved server key changed. Reconnect and verify the fingerprint again.");
+    }
+    state.ssh.knownHosts[endpoint] = {
       fingerprint,
       keyType: keyType || "",
       addedAt: new Date().toISOString(),
-      firstSeenFrom: "tofu",
+      firstSeenFrom: previous === undefined ? "tofu" : "user-confirmed",
     };
   });
 }

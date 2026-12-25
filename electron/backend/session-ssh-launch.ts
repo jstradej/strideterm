@@ -116,6 +116,11 @@ export async function ensureSystemSshSession(
     ...size,
     kind: "ssh-system",
     sshHostId: host.id,
+    sshSecurity: {
+      mode: "system-ssh",
+      requireHybridKex: host.advanced?.requireHybridKex === true,
+      requireMlDsa: host.advanced?.requireMlDsa === true,
+    },
     cleanupFn,
   });
   if (!shouldContinue()) {
@@ -240,6 +245,11 @@ export async function ensureWslSshSession(
     ...size,
     kind: "ssh-wsl",
     sshHostId: host.id,
+    sshSecurity: {
+      mode: "wsl",
+      requireHybridKex: host.advanced?.requireHybridKex === true,
+      requireMlDsa: host.advanced?.requireMlDsa === true,
+    },
     wslDistro: distro,
     cleanupFn,
   });

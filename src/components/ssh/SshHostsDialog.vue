@@ -35,8 +35,88 @@
         >
           + Add host
         </button>
+        <button
+          v-if="!store.isRemoteTransport"
+          type="button"
+          class="button"
+          :class="{ 'button--small': embedded }"
+          :disabled="!canManage || Boolean(testingHostId) || knownHostsBusy"
+          :aria-expanded="knownHostsOpen"
+          title="Preview and import trusted server keys from OpenSSH known_hosts."
+          @click="toggleKnownHostsImport"
+        >
+          Import known_hosts…
+        </button>
       </div>
     </div>
+
+    <section
+      v-if="knownHostsOpen"
+      class="ssh-known-hosts-import"
+      aria-label="Import known_hosts"
+      :aria-busy="knownHostsBusy"
+    >
+      <label class="ssh-known-hosts-import__path">
+        OpenSSH known_hosts file (leave blank to use ~/.ssh/known_hosts)
+        <input
+          v-model="knownHostsPath"
+          :disabled="knownHostsBusy"
+          @input="invalidateKnownHostsPreview"
+          class="input"
+          type="text"
+          autocomplete="off"
+        />
+      </label>
+      <div class="ssh-known-hosts-import__actions">
+        <button type="button" class="button button--small" :disabled="knownHostsBusy" @click="previewKnownHosts">
+          {{ knownHostsBusy && !knownHostsPreview ? "Reading…" : "Preview" }}
+        </button>
+        <button
+          v-if="knownHostsPreview?.entries.length"
+          type="button"
+          class="button button--small"
+          :disabled="knownHostsBusy"
+          @click="confirmKnownHostsImport"
+        >
+          {{
+            knownHostsBusy
+              ? "Importing…"
+              : `Import ${knownHostsPreview.entries.length} reviewed ${knownHostsPreview.entries.length === 1 ? "entry" : "entries"}`
+          }}
+        </button>
+        <button
+          type="button"
+          class="button button--ghost button--small"
+          :disabled="knownHostsBusy"
+          @click="closeKnownHostsImport"
+        >
+          Close
+        </button>
+      </div>
+      <p class="ssh-known-hosts-import__explanation">
+        Review the fingerprints before adding them to Built-in SSH. The OpenSSH file stays unchanged. Hashed hostnames,
+        patterns and revoked keys are skipped. Existing keys are never replaced.
+      </p>
+      <p v-if="knownHostsPreview" class="ssh-known-hosts-import__summary" role="status">
+        {{ knownHostsPreview.entries.length }} ready to import · {{ importSummary(knownHostsPreview) }}
+      </p>
+      <p v-if="knownHostsPreview?.conflicts" class="ssh-known-hosts-import__summary">
+        Built-in SSH saves one key per address and port. Conflicting keys in the file or in your saved keys are skipped.
+      </p>
+      <ul v-if="knownHostsPreview" class="ssh-known-hosts-import__list">
+        <li v-for="entry in knownHostsPreview.entries" :key="`${entry.host}:${entry.port}:${entry.line}`">
+          <code>{{ entry.host }}:{{ entry.port }}</code> · {{ entry.keyType }} · {{ entry.fingerprint }}
+          <span class="ssh-known-hosts-import__line">(line {{ entry.line }})</span>
+        </li>
+      </ul>
+      <p v-if="knownHostsPreview && !knownHostsPreview.entries.length" class="ssh-known-hosts-import__summary">
+        No new entries are available to import.
+      </p>
+      <p v-if="knownHostsMessage" class="ssh-known-hosts-import__summary" role="status" aria-live="polite">
+        {{ knownHostsMessage }}
+      </p>
+      <p v-if="knownHostsError" class="dialog__error" role="alert">{{ knownHostsError }}</p>
+    </section>
 
     <div class="ssh-hosts-dialog__list">
       <div v-if="filteredHosts.length === 0" class="empty-state">
@@ -204,6 +284,85 @@ const recentlySavedHostId = ref<string | null>(null);
 const copiedHostKeyId = ref<string | null>(null);
 const closing = ref(false);
 const confirmingDeleteId = ref<string | null>(null);
+const knownHostsOpen = ref(false);
+const knownHostsPath = ref("");
+const knownHostsBusy = ref(false);
+const knownHostsError = ref("");
+const knownHostsMessage = ref("");
+const knownHostsPreview = ref<{
+  path: string;
+  digest: string;
+  entries: { host: string; port: number; keyType: string; fingerprint: string; line: number }[];
+  skipped: number;
+  conflicts: number;
+  alreadyTrusted: number;
+} | null>(null);
+
+function importSummary({
+  skipped,
+  conflicts,
+  alreadyTrusted,
+}: {
+  skipped: number;
+  conflicts: number;
+  alreadyTrusted: number;
+}): string {
+  return `${skipped} skipped · ${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"} · ${alreadyTrusted} already trusted`;
+}
+function invalidateKnownHostsPreview(): void {
+  knownHostsPreview.value = null;
+  knownHostsMessage.value = "";
+  knownHostsError.value = "";
+}
+
+function toggleKnownHostsImport(): void {
+  if (knownHostsBusy.value) return;
+  knownHostsOpen.value = !knownHostsOpen.value;
+  invalidateKnownHostsPreview();
+}
+
+function closeKnownHostsImport(): void {
+  if (knownHostsBusy.value) return;
+  knownHostsOpen.value = false;
+  invalidateKnownHostsPreview();
+}
+
+async function previewKnownHosts(): Promise<void> {
+  if (knownHostsBusy.value) return;
+  knownHostsBusy.value = true;
+  invalidateKnownHostsPreview();
+  try {
+    knownHostsPreview.value = await sshStore.importKnownHosts({
+      path: knownHostsPath.value || undefined,
+      action: "preview",
+    });
+  } catch (error) {
+    knownHostsError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    knownHostsBusy.value = false;
+  }
+}
+
+async function confirmKnownHostsImport(): Promise<void> {
+  if (knownHostsBusy.value || !knownHostsPreview.value?.entries.length) return;
+  knownHostsBusy.value = true;
+  knownHostsError.value = "";
+  try {
+    const result = await sshStore.importKnownHosts({
+      path: knownHostsPreview.value.path,
+      digest: knownHostsPreview.value.digest,
+      action: "confirm",
+    });
+    const imported = result.imported || 0;
+    knownHostsMessage.value = `${imported} ${imported === 1 ? "entry" : "entries"} added to Built-in SSH · ${importSummary(result)}`;
+    knownHostsPreview.value = null;
+  } catch (error) {
+    knownHostsError.value = error instanceof Error ? error.message : String(error);
+    knownHostsPreview.value = null;
+  } finally {
+    knownHostsBusy.value = false;
+  }
+}
 const canManage = computed(
   () => !store.isRemoteTransport && sshStore.capabilities?.permissions?.canManageHosts !== false,
 );
@@ -373,8 +532,7 @@ function finishHostTest(hostId: string, attempt: number, result: HostTestResult)
   if (result.status === "authenticated") {
     rowResult = {
       kind: "success",
-      message:
-        result.mode === "ssh2" ? "Authentication succeeded." : "OpenSSH authentication and verification succeeded.",
+      message: result.mode === "ssh2" ? "Authentication succeeded." : "OpenSSH sign-in succeeded.",
     };
   } else if (result.error || result.status === "error") {
     rowResult = { kind: "error", message: result.error || "SSH connection test failed." };
@@ -480,11 +638,63 @@ defineExpose({ requestClose });
 }
 .ssh-hosts-dialog__toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
+}
+.ssh-known-hosts-import {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: auto;
+  gap: 8px;
+  padding: 12px;
+  margin: 0 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ssh-known-hosts-import__path {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ssh-known-hosts-import__path .input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.ssh-known-hosts-import__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ssh-known-hosts-import__summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ssh-known-hosts-import__explanation {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ssh-known-hosts-import__list {
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 12px;
+}
+.ssh-known-hosts-import__line {
+  color: var(--muted);
 }
 .ssh-hosts-dialog__toolbar-actions .input {
   flex: 1 1 220px;

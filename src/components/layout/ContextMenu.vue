@@ -24,6 +24,10 @@
         >
           <span class="context-menu__icon">&#x270E;</span><span>Edit tab</span>
         </button>
+        <button v-if="isSshPanel" type="button" class="context-menu__item" @click="showSshSecurity">
+          <span class="context-menu__icon"><Shield :size="15" aria-hidden="true" /></span
+          ><span>SSH connection security</span>
+        </button>
         <button
           v-if="isSshPanel"
           type="button"
@@ -313,6 +317,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, type CSSProperties } from "vue";
+import { Shield } from "@lucide/vue";
 import { useAppStore } from "../../stores/app.js";
 import { commandOutputTargets } from "../dialogs/command-output-targets.js";
 import { useTerminalStore } from "../../stores/terminal.js";
@@ -814,6 +819,12 @@ async function copyCommandOutput() {
     notifications.showError("Could not copy command output", error);
   }
 }
+function showSshSecurity() {
+  const sessionId = outputSessionId.value;
+  store.hideContextMenu();
+  store.openDialog("SshSecurityDialog", { sessionId });
+}
+
 function reviewCommandOutput() {
   const sessionId = outputSessionId.value;
   const workspaceId = store.myActiveWorkspaceId;

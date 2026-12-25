@@ -112,6 +112,7 @@ export interface SshFileEntry {
 }
 
 export interface SshFileListing {
+  security?: import("./types/ssh.js").SshConnectionSecurity;
   path: string;
   entries: SshFileEntry[];
   truncated: boolean;

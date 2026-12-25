@@ -1,5 +1,14 @@
 import ssh2 from "ssh2";
-import type { Client as Ssh2Client, ClientChannel, ClientErrorExtensions, ConnectConfig, Prompt } from "ssh2";
+import { REQUIRED_HYBRID_KEX } from "../../shared/ssh-connection.js";
+import type { SshConnectionSecurity, SshNegotiatedHop } from "../../shared/types/ssh.js";
+import type {
+  NegotiatedAlgorithms,
+  Client as Ssh2Client,
+  ClientChannel,
+  ClientErrorExtensions,
+  ConnectConfig,
+  Prompt,
+} from "ssh2";
 import type { AnyAuthMethod, AuthenticationType } from "ssh2";
 import type { AuthConfig } from "./ssh-auth.js";
 import type { HostKeyVerdict } from "./ssh-known-hosts.js";
@@ -19,6 +28,8 @@ interface ReadyDeadline {
 
 interface HostAdvanced {
   command?: string;
+  requireHybridKex?: boolean;
+  requireMlDsa?: boolean;
   keepaliveIntervalMs?: number;
   keepaliveCountMax?: number;
   compression?: boolean;
@@ -28,6 +39,7 @@ interface HostAdvanced {
 }
 
 interface HostLike {
+  id?: string;
   host: string;
   port?: number;
   username?: string;
@@ -36,13 +48,28 @@ interface HostLike {
   name?: string;
 }
 
+// A live terminal or pooled SFTP channel may predate a change to the host book.
+// Capture the route at connect time, including requirements on each jump.
+export function sshRoutePolicy(host: HostLike, jumps: HostLike[]): string {
+  return JSON.stringify(
+    [...jumps, host].map(({ host, port, username, hostKeyPolicy, advanced }) => [
+      host,
+      port || 22,
+      username,
+      hostKeyPolicy ?? "warn",
+      advanced?.requireHybridKex === true,
+      advanced?.requireMlDsa === true,
+    ]),
+  );
+}
+
 export interface HostKeyInfo {
   fingerprint: string;
   keyType: string;
   first?: boolean;
 }
 
-interface HostKeyMismatchInfo {
+interface HostKeyDecisionInfo {
   fingerprint: string;
   keyType: string;
   previous: { fingerprint: string; keyType: string; addedAt: string } | null;
@@ -55,7 +82,7 @@ interface JumpEntry {
   onAccepted?: (info: HostKeyInfo) => void;
   onAuthPrompt?: (info: AuthPromptInfo) => void;
   onPasswordPrompt?: (finish: (password: string | null) => void) => void;
-  onHostKeyDecision?: (info: HostKeyMismatchInfo, callback: (accept: boolean) => void) => void;
+  onHostKeyDecision?: (info: HostKeyDecisionInfo, callback: (accept: boolean) => void) => void;
 }
 
 interface ExitInfo {
@@ -81,8 +108,9 @@ interface SshSessionOpts {
   onExit?: (exit: ExitInfo) => void;
   onAuthPrompt?: (info: AuthPromptInfo) => void;
   onPasswordPrompt?: (finish: (password: string | null) => void) => void;
-  onHostKeyDecision?: (info: HostKeyMismatchInfo, callback: (accept: boolean) => void) => void;
+  onHostKeyDecision?: (info: HostKeyDecisionInfo, callback: (accept: boolean) => void) => void;
   onReady?: () => void;
+  onSecurityChange?: () => void;
   onAuthenticated?: (client: Ssh2Client) => Promise<void> | void;
   authOnly?: boolean;
   readyTimeoutMs?: number;
@@ -146,8 +174,9 @@ export class SshSession {
   onExit?: (exit: ExitInfo) => void;
   onAuthPrompt?: (info: AuthPromptInfo) => void;
   onPasswordPrompt?: (finish: (password: string | null) => void) => void;
-  onHostKeyDecision?: (info: HostKeyMismatchInfo, callback: (accept: boolean) => void) => void;
+  onHostKeyDecision?: (info: HostKeyDecisionInfo, callback: (accept: boolean) => void) => void;
   onReady?: () => void;
+  onSecurityChange?: () => void;
   onAuthenticated?: (client: Ssh2Client) => Promise<void> | void;
   authOnly: boolean;
   readyTimeoutMs: number;
@@ -160,6 +189,7 @@ export class SshSession {
   verifiedHostKey: HostKeyInfo | null;
   private authFailureDiagnostic: AuthFailureDiagnostic | null;
   private readyDeadlines: Set<ReadyDeadline>;
+  readonly routePolicy: string;
   private readonly terminalCommand?: string;
   private cancelAuthenticatedAction?: () => void;
 
@@ -167,6 +197,10 @@ export class SshSession {
     this.host = opts.host;
     this.auth = opts.auth || {};
     this.jumps = opts.jumps || [];
+    this.routePolicy = sshRoutePolicy(
+      this.host,
+      this.jumps.map((jump) => jump.host),
+    );
     this.dimensions = opts.dimensions || { cols: 80, rows: 24 };
     this.verify = opts.verify;
     this.onData = opts.onData;
@@ -175,6 +209,7 @@ export class SshSession {
     this.onPasswordPrompt = opts.onPasswordPrompt;
     this.onHostKeyDecision = opts.onHostKeyDecision;
     this.onReady = opts.onReady;
+    this.onSecurityChange = opts.onSecurityChange;
     this.onAuthenticated = opts.onAuthenticated;
     this.authOnly = opts.authOnly === true;
     this.readyTimeoutMs = opts.readyTimeoutMs ?? READY_TIMEOUT;
@@ -186,13 +221,62 @@ export class SshSession {
     this.ready = false;
     this.ended = false;
     // Populated by the primary host verifier; the manager persists this on
-    // successful connect for first-time hosts under accept-new/warn policy.
+    // successful connect for first-time hosts under accept-new policy.
     this.verifiedHostKey = null;
     this.authFailureDiagnostic = null;
     this.readyDeadlines = new Set();
   }
 
+  private readonly negotiated: SshNegotiatedHop[] = [];
+  private readonly verdicts = new Map<number, HostKeyVerdict>();
+
+  get security(): SshConnectionSecurity {
+    return {
+      mode: "ssh2",
+      requireHybridKex: this.host.advanced?.requireHybridKex === true,
+      requireMlDsa: false,
+      hops: [...this.negotiated],
+    };
+  }
+
+  private trackVerification(index: number, verify: SshSessionOpts["verify"]) {
+    if (!verify) return undefined;
+    return (args: { key: Buffer }) => {
+      const result = verify(args);
+      this.verdicts.set(index, result);
+      return result;
+    };
+  }
+
+  private recordHandshake(index: number, negotiated: NegotiatedAlgorithms) {
+    // A handshake only completes after the host verifier has approved the key.
+    // Copy an allowlist, never forward ssh2's full internal negotiation object.
+    const verdict = this.verdicts.get(index);
+    this.negotiated[index] = {
+      kex: negotiated.kex,
+      hostKey: negotiated.serverHostKey,
+      outboundCipher: negotiated.cs.cipher,
+      inboundCipher: negotiated.sc.cipher,
+      verification: !verdict ? "unknown" : !verdict.ok ? "approved" : "first" in verdict ? "first-use" : "known",
+      fingerprint: verdict?.fingerprint,
+    };
+    if (this.ready && !this.ended) this.onSecurityChange?.();
+  }
+
+  private algorithmsFor(host: HostLike): ConnectConfig["algorithms"] {
+    const defaults = host.advanced?.algorithms;
+    if (!this.host.advanced?.requireHybridKex && !host.advanced?.requireHybridKex) return defaults;
+    // ssh2 2.x validates this exact allowlist against runtime capabilities.
+    // @types/ssh2 still describes 1.x, before the hybrid was added.
+    return { ...defaults, kex: [REQUIRED_HYBRID_KEX] } as ConnectConfig["algorithms"];
+  }
+
   async start(): Promise<void> {
+    if (this.host.advanced?.requireMlDsa || this.jumps.some((jump) => jump.host.advanced?.requireMlDsa)) {
+      throw new Error(
+        "Built-in SSH does not support ML-DSA signatures. Use a compatible OpenSSH client on this computer or in WSL.",
+      );
+    }
     let sock: ClientChannel | null;
     try {
       sock = await this._connectChain();
@@ -368,12 +452,15 @@ export class SshSession {
 
       const readyDeadline = this.createReadyDeadline(client);
       clearReadyDeadline = () => readyDeadline.clear();
-      client.on("handshake", () => readyDeadline.restart());
+      client.on("handshake", (negotiated) => {
+        readyDeadline.restart();
+        this.recordHandshake(this.jumps.length, negotiated);
+      });
       try {
         client.connect(this._buildConnectConfig(sock, readyDeadline));
       } catch (error) {
         readyDeadline.clear();
-        finish(reject, error);
+        finish(reject, this.withAuthDiagnostics(error));
       }
     });
   }
@@ -401,7 +488,10 @@ export class SshSession {
           fn(arg);
         };
         try {
-          jumpClient.on("handshake", () => readyDeadline.restart());
+          jumpClient.on("handshake", (negotiated) => {
+            readyDeadline.restart();
+            this.recordHandshake(i, negotiated);
+          });
           jumpClient.on("ready", () => {
             readyDeadline.clear();
             settle(resolveConnect);
@@ -421,10 +511,11 @@ export class SshSession {
             port: jump.host.port || 22,
             username: jump.host.username,
             ...jumpAuth,
+            algorithms: this.algorithmsFor(jump.host),
             readyTimeout: 0,
             hostVerifier: this._makeHostVerifier(
               jump.host,
-              jump.verify,
+              this.trackVerification(i, jump.verify),
               jump.onAccepted,
               jump.onHostKeyDecision
                 ? (info, callback) => {
@@ -523,10 +614,10 @@ export class SshSession {
       keepaliveCountMax: this.host.advanced?.keepaliveCountMax ?? KEEPALIVE_MAX,
       compress: this.host.advanced?.compression !== false,
       agentForward: this.host.advanced?.agentForward === true,
-      algorithms: this.host.advanced?.algorithms || undefined,
+      algorithms: this.algorithmsFor(this.host),
       hostVerifier: this._makeHostVerifier(
         this.host,
-        this.verify,
+        this.trackVerification(this.jumps.length, this.verify),
         (info) => {
           this.verifiedHostKey = info;
         },
@@ -692,6 +783,29 @@ export class SshSession {
 
   private withAuthDiagnostics(error: unknown): unknown {
     if (!(error instanceof Error) || !this.authFailureDiagnostic) return error;
+    if (error.message.includes("Host denied (verification failed)")) {
+      const host = this.authFailureDiagnostic.host;
+      const index = this.jumps.findIndex((jump) => jump.host === host);
+      const verdict = this.verdicts.get(index < 0 ? this.jumps.length : index);
+      const endpoint = sanitizeDiagnosticText(host.host);
+      if (verdict && !verdict.ok && (host.hostKeyPolicy === "strict" || host.hostKeyPolicy === "accept-new")) {
+        return new Error(
+          verdict.mismatch
+            ? `The host key for ${endpoint} has changed. Verify the new fingerprint with the administrator before reconnecting. The saved key was not replaced.`
+            : `No trusted host key is saved for ${endpoint}. Import the verified key from known_hosts in Settings → SSH → Hosts.`,
+        );
+      }
+      return new Error(`The host key for ${endpoint} was not accepted. The connection was cancelled.`);
+    }
+    if (
+      (this.host.advanced?.requireHybridKex || this.authFailureDiagnostic.host.advanced?.requireHybridKex) &&
+      /no matching key exchange algorithm|Unsupported algorithm: mlkem768x25519-sha256/i.test(error.message)
+    ) {
+      const endpoint = sanitizeDiagnosticText(this.authFailureDiagnostic.host.host);
+      return new Error(
+        `Hybrid key exchange (${REQUIRED_HYBRID_KEX}) is required for ${endpoint}. The client and server could not agree on it.`,
+      );
+    }
     const extension = error as Error & ClientErrorExtensions;
     if (extension.level !== "client-authentication" || error.message !== "All configured authentication methods failed")
       return error;
@@ -759,7 +873,7 @@ export class SshSession {
     host: HostLike,
     verify?: (args: { key: Buffer }) => HostKeyVerdict,
     onAccepted?: (info: HostKeyInfo) => void,
-    onDecision?: (info: HostKeyMismatchInfo, callback: (accept: boolean) => void) => void,
+    onDecision?: (info: HostKeyDecisionInfo, callback: (accept: boolean) => void) => void,
   ): (keyOrHash: Buffer, callback: (valid: boolean) => void) => boolean | undefined {
     return (keyOrHash: Buffer, callback: (valid: boolean) => void): boolean | undefined => {
       try {
@@ -783,7 +897,12 @@ export class SshSession {
             previous?: { fingerprint: string; keyType: string; addedAt: string } | null;
           };
           const decision = onDecision || this.onHostKeyDecision;
-          if (mismatch.mismatch && decision) {
+          // warn asks before trusting first contact and allows an explicit
+          // replacement after a key change. accept-new and strict reject
+          // changed keys. Unknown policy values are treated as warn, never as
+          // implicit trust.
+          const mayAsk = host.hostKeyPolicy !== "strict" && host.hostKeyPolicy !== "accept-new";
+          if (mayAsk && decision) {
             decision(
               {
                 fingerprint: mismatch.fingerprint || "",
@@ -803,7 +922,7 @@ export class SshSession {
             );
             return; // decision pending
           }
-          // strict new-host rejection
+          // A policy rejection or an unanswered decision must stop authentication.
           if (typeof callback === "function") callback(false);
           return false;
         }

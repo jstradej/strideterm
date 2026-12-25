@@ -72,6 +72,7 @@ const DIALOGS = {
   SshKeyGenerateDialog: defineAsyncComponent(() => import("../ssh/SshKeyGenerateDialog.vue")),
   SshKeyImportDialog: defineAsyncComponent(() => import("../ssh/SshKeyImportDialog.vue")),
   SshCertImportDialog: defineAsyncComponent(() => import("../ssh/SshCertImportDialog.vue")),
+  SshSecurityDialog: defineAsyncComponent(() => import("../ssh/SshSecurityDialog.vue")),
   SshConnectionTestDialog: defineAsyncComponent(() => import("../ssh/SshConnectionTestDialog.vue")),
   // SshAuthPrompt and SshHostKeyWarning are rendered directly from App.vue
   // (driven by backend events, not openDialog), so they aren't in this map.

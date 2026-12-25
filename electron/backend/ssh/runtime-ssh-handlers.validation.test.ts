@@ -1,4 +1,7 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import ssh2 from "ssh2";
 import { createSshHandlers } from "./runtime-ssh-handlers.js";
@@ -24,6 +27,7 @@ function fixture() {
       }[],
       keys: [] as { id: string; publicKey?: string; fingerprint?: string }[],
       certificates: [] as { id: string; keyId: string }[],
+      knownHosts: {} as Record<string, { fingerprint: string; keyType: string; addedAt: string }>,
     },
   };
   const credentialStore = {
@@ -46,6 +50,88 @@ function fixture() {
 }
 
 describe("SSH management boundaries", () => {
+  test("explains unreadable import paths and rejects folders without modifying trust", async () => {
+    const { handlers, state } = fixture();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "strideterm-known-hosts-"));
+    try {
+      const preview = (file: string) => handlers["ssh:known-hosts:import"]({ path: file, action: "preview" });
+      await expect(preview(path.join(dir, "missing"))).rejects.toThrow("Check the path");
+      await expect(preview(dir)).rejects.toThrow("Folders and symbolic links");
+      expect(state.ssh.knownHosts).toEqual({});
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  test("previews only new known_hosts keys, then imports the exact reviewed set without replacing trust", async () => {
+    const { handlers, state } = fixture();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "strideterm-known-hosts-"));
+    const file = path.join(dir, "known_hosts");
+    try {
+      const parsed = utils.parseKey(privateKey);
+      if (parsed instanceof Error || Array.isArray(parsed)) throw new Error("Invalid test key");
+      const publicKey = parsed.getPublicSSH().toString("base64");
+      const keyType = parsed.type;
+      const fingerprint = `SHA256:${createHash("sha256").update(parsed.getPublicSSH()).digest("base64").replace(/=+$/, "")}`;
+      state.ssh.knownHosts["same.example:22"] = { fingerprint, keyType, addedAt: "now" };
+      state.ssh.knownHosts["conflict.example:22"] = { fingerprint: "different", keyType, addedAt: "now" };
+      await writeFile(
+        file,
+        `same.example ${keyType} ${publicKey}\nnew.example ${keyType} ${publicKey}\nconflict.example ${keyType} ${publicKey}\n`,
+      );
+
+      const preview = (await handlers["ssh:known-hosts:import"]({ path: file, action: "preview" })) as {
+        digest: string;
+        entries: { host: string }[];
+        conflicts: number;
+        alreadyTrusted: number;
+        skipped: number;
+      };
+      expect(preview.entries.map((entry) => entry.host)).toEqual(["new.example"]);
+      expect(preview).toMatchObject({ conflicts: 1, alreadyTrusted: 1, skipped: 0 });
+      await expect(
+        handlers["ssh:known-hosts:import"]({ path: file, action: "confirm", digest: preview.digest }),
+      ).resolves.toMatchObject({ imported: 1 });
+      expect(state.ssh.knownHosts["new.example:22"]).toMatchObject({
+        fingerprint,
+        keyType,
+        firstSeenFrom: "openssh-known-hosts",
+      });
+      expect(state.ssh.knownHosts["conflict.example:22"].fingerprint).toBe("different");
+      expect(await readFile(file, "utf8")).toContain("new.example");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("known_hosts confirmation rejects a changed file and changed preview trust set", async () => {
+    const { handlers, state } = fixture();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "strideterm-known-hosts-"));
+    const file = path.join(dir, "known_hosts");
+    try {
+      const parsed = utils.parseKey(privateKey);
+      if (parsed instanceof Error || Array.isArray(parsed)) throw new Error("Invalid test key");
+      const publicKey = parsed.getPublicSSH().toString("base64");
+      await writeFile(file, `new.example ${parsed.type} ${publicKey}\n`);
+      const preview = (await handlers["ssh:known-hosts:import"]({ path: file, action: "preview" })) as {
+        digest: string;
+      };
+      await writeFile(file, `other.example ${parsed.type} ${publicKey}\n`);
+      await expect(
+        handlers["ssh:known-hosts:import"]({ path: file, action: "confirm", digest: preview.digest }),
+      ).rejects.toThrow("changed after preview");
+
+      const second = (await handlers["ssh:known-hosts:import"]({ path: file, action: "preview" })) as {
+        digest: string;
+      };
+      state.ssh.knownHosts["other.example:22"] = { fingerprint: "new trust", keyType: parsed.type, addedAt: "now" };
+      await expect(
+        handlers["ssh:known-hosts:import"]({ path: file, action: "confirm", digest: second.digest }),
+      ).rejects.toThrow("changed after preview");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("rejects invalid private-key material before persisting any secret or metadata", async () => {
     const { handlers, credentialStore, state } = fixture();
     await expect(handlers["ssh:keys:import"]({ privateKey: "not a private key", label: "invalid" })).rejects.toThrow();

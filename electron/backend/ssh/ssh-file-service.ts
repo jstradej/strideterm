@@ -84,11 +84,11 @@ export function createSshFileService({
   async function withBrowse<T>(
     target: SshFileTarget,
     options: SshFileConnectOptions,
-    work: (sftp: SFTPWrapper) => Promise<T>,
+    work: (sftp: SFTPWrapper, security: SshFileListing["security"]) => Promise<T>,
   ): Promise<T> {
     const lease = await connections.acquire(target, options);
     try {
-      return await work(await lease.browseChannel());
+      return await work(await lease.browseChannel(), lease.security);
     } catch (error) {
       throw toSshFileError(error);
     } finally {
@@ -139,7 +139,7 @@ export function createSshFileService({
 
     async list(target: SshFileTarget, options: SshFileConnectOptions, remotePath?: string): Promise<SshFileListing> {
       const requested = remotePath === undefined || remotePath === "." ? "." : normalizeRemotePath(remotePath);
-      return withBrowse(target, options, async (sftp) => {
+      return withBrowse(target, options, async (sftp, security) => {
         const resolved = await sftpRealpath(sftp, requested);
         const names = (await sftpReaddir(sftp, resolved)).filter(
           (entry) => entry.filename !== "." && entry.filename !== "..",
@@ -159,7 +159,7 @@ export function createSshFileService({
             entry.linkTarget = await sftpReadlink(sftp, path.posix.join(resolved, entry.name)).catch(() => undefined);
           }),
         );
-        return { path: resolved, entries, truncated };
+        return { path: resolved, entries, truncated, ...(options.allowPrompts ? { security } : {}) };
       });
     },
 

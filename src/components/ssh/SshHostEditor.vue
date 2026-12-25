@@ -139,7 +139,7 @@
                   class="input"
                   min="1"
                   max="65535"
-                  placeholder="Use SSH configuration"
+                  :placeholder="effectiveMode === 'ssh2' ? '22' : 'Use SSH configuration'"
                 />
               </div>
               <div class="field">
@@ -180,6 +180,46 @@
                 :placeholder="effectiveMode === 'ssh2' ? 'e.g. tmux attach' : 'e.g. hostname'"
               />
             </div>
+            <div class="field">
+              <label>Server identity</label>
+              <CustomSelect v-model="hostKeyPolicy" aria-label="Server identity" :options="hostKeyOptions" />
+              <p class="field-help">{{ hostKeyHelp }}</p>
+            </div>
+            <div class="field">
+              <label class="checkbox-label">
+                <input v-model="form.advanced.requireHybridKex" type="checkbox" />
+                <span>Require hybrid key exchange (ML-KEM + X25519)</span>
+              </label>
+              <p class="field-help">
+                Leave off to allow older servers. When enabled, both the client and server must support this algorithm.
+                <template v-if="effectiveMode === 'ssh2'">This also applies to SFTP and every jump host.</template>
+              </p>
+            </div>
+            <div class="field">
+              <label class="checkbox-label">
+                <input
+                  v-model="form.advanced.requireMlDsa"
+                  type="checkbox"
+                  :disabled="effectiveMode === 'ssh2' && !form.advanced.requireMlDsa"
+                />
+                <span>Require ML-DSA + Ed25519 signatures (experimental)</span>
+              </label>
+              <p v-if="effectiveMode === 'ssh2'" class="field-help">
+                Built-in SSH and SFTP do not support these signatures. Choose SSH on this computer or SSH in WSL to use
+                them.
+              </p>
+              <p v-else class="field-help">
+                Requires matching support on the server and a compatible user key in OpenSSH or its agent. Password
+                sign-in is disabled.
+              </p>
+            </div>
+            <p v-if="form.advanced.requireHybridKex || form.advanced.requireMlDsa" class="field-help warning">
+              <template v-if="effectiveMode !== 'ssh2'">
+                Direct connection only. OpenSSH will ignore configured proxies and disable connection sharing. Do not
+                enable this if the server must be reached through a proxy.
+              </template>
+              Reconnect open terminals to apply changes.
+            </p>
             <label class="checkbox-label risky"
               ><input v-model="form.advanced.agentForward" type="checkbox" /><span
                 >Agent forwarding <HelpTooltip :text="help.forward" label="Agent forwarding help" /></span
@@ -414,6 +454,54 @@ const jumpHostsText = computed({
       .filter(Boolean);
   },
 });
+const hostKeyOptions = computed(() => [
+  {
+    value: "default",
+    label: effectiveMode.value === "ssh2" ? "Default (ask before trusting)" : "Use OpenSSH configuration",
+  },
+  {
+    value: "warn",
+    label: effectiveMode.value === "ssh2" ? "Ask about new or changed keys" : "Ask before trusting a new key",
+  },
+  { value: "strict", label: "Only allow saved keys" },
+  { value: "accept-new", label: "Automatically trust new keys" },
+]);
+const hostKeyPolicy = computed({
+  get: () => form.hostKeyPolicy ?? "default",
+  set: (value: string) => {
+    if (value === "warn" || value === "strict" || value === "accept-new") form.hostKeyPolicy = value;
+    else delete form.hostKeyPolicy;
+  },
+});
+const hostKeyHelp = computed(() => {
+  const builtIn = effectiveMode.value === "ssh2";
+  switch (hostKeyPolicy.value) {
+    case "strict":
+      return builtIn
+        ? "Reject new and changed keys. Import trusted keys from known_hosts in the host list first."
+        : "OpenSSH rejects new and changed keys. Configure trusted keys in the selected OpenSSH environment.";
+    case "accept-new":
+      return "The first key is trusted without confirmation. A changed key blocks the connection.";
+    case "default":
+      if (!builtIn) return "OpenSSH uses its own host key settings and known_hosts file.";
+  }
+  return builtIn
+    ? "Compare the fingerprint with your administrator’s copy before accepting a new or changed key."
+    : "OpenSSH asks about new keys in the terminal and rejects changed keys.";
+});
+function securityError() {
+  if (effectiveMode.value === "ssh2" && form.advanced.requireMlDsa)
+    return "ML-DSA signatures require SSH on this computer or SSH in WSL.";
+  if (
+    effectiveMode.value !== "ssh2" &&
+    form.jump?.length &&
+    (form.advanced.requireHybridKex || form.advanced.requireMlDsa)
+  )
+    return form.advanced.requireMlDsa
+      ? "ML-DSA signatures require a direct OpenSSH connection. This host has jump hosts configured."
+      : "To require hybrid key exchange on every jump host, choose Built-in SSH.";
+  return "";
+}
 const methodSummary = computed(() =>
   effectiveMode.value === "system-ssh"
     ? "Uses this computer’s OpenSSH config and keys. Sign in through the terminal."
@@ -463,12 +551,14 @@ async function openConnectionTest() {
   if (busy.value || transferBusy.value || !canTest.value) return;
   if (transferOpen.value && !(await closeTransferSetup())) return;
   errorMessage.value = "";
-  const identityError = validateSshConnectionIdentity({
-    host: form.host,
-    username: form.username,
-    requireUsername: effectiveMode.value === "ssh2",
-    port: form.port,
-  });
+  const identityError =
+    securityError() ||
+    validateSshConnectionIdentity({
+      host: form.host,
+      username: form.username,
+      requireUsername: effectiveMode.value === "ssh2",
+      port: form.port,
+    });
   if (identityError) {
     errorMessage.value = identityError;
     return;
@@ -599,12 +689,14 @@ async function save() {
   if (busy.value || transferBusy.value) return;
   if (transferOpen.value && !(await closeTransferSetup())) return;
   errorMessage.value = "";
-  const identityError = validateSshConnectionIdentity({
-    host: form.host,
-    username: form.username,
-    requireUsername: effectiveMode.value === "ssh2",
-    port: form.port,
-  });
+  const identityError =
+    securityError() ||
+    validateSshConnectionIdentity({
+      host: form.host,
+      username: form.username,
+      requireUsername: effectiveMode.value === "ssh2",
+      port: form.port,
+    });
   if (identityError) {
     errorMessage.value = identityError;
     return;
@@ -633,6 +725,7 @@ async function save() {
     payload.host = payload.host.trim();
     payload.name = payload.name?.trim() || payload.host;
     const updatePayload = payload as unknown as Record<string, unknown>;
+    if (!isNew && !payload.hostKeyPolicy) updatePayload.hostKeyPolicy = null;
     if (editor.portWasEdited && payload.port === undefined && !isNew) updatePayload.port = null;
     if (editor.keepaliveWasEdited && payload.advanced?.keepaliveIntervalMs === undefined && !isNew)
       (payload.advanced as unknown as Record<string, unknown>).keepaliveIntervalMs = null;
@@ -771,7 +864,7 @@ label.field > span {
   text-transform: none;
 }
 .warning {
-  color: #fbbf24;
+  color: var(--warning, #fbbf24);
 }
 .ssh-host-editor__footer {
   flex-shrink: 0;

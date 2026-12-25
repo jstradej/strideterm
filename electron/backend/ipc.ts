@@ -691,6 +691,8 @@ export function registerIpc(
     withOperationPromise({ opId: "terminal:replay" }, () => {
       const parsed = validateIpc(terminalSessionSchema, payload, "terminal:replay");
       assertSshTestOwner(event, parsed);
+      const connection = runtime.getSshConnectionState?.(parsed.sessionId);
+      if (connection) event.sender.send("ssh:connection-state", connection);
       return runtime.getTerminalReplay(parsed.sessionId);
     }),
   );

@@ -33,6 +33,8 @@ interface HostRecord {
   };
   advanced?: {
     command?: string;
+    requireHybridKex?: boolean;
+    requireMlDsa?: boolean;
     keepaliveIntervalMs?: number;
     keepaliveCountMax?: number;
     compression?: boolean;
@@ -89,7 +91,12 @@ interface PendingSession {
   resolvePreAuth: ((value: string) => void) | null;
   rejectPreAuth: ((error: Error) => void) | null;
   acceptHostKeyCb: ((accept: boolean) => void) | null;
-  hostKeyInfo: { host: HostRecord; fingerprint: string; keyType: string; previous: unknown } | null;
+  hostKeyInfo: {
+    host: HostRecord;
+    fingerprint: string;
+    keyType: string;
+    previous: { fingerprint: string } | null;
+  } | null;
   hostKeyDecisionInProgress?: boolean;
 }
 
@@ -374,7 +381,7 @@ export class SshManager extends EventEmitter {
       }) => void;
       onPasswordPrompt: (finish: (password: string | null) => void) => void;
       onHostKeyDecision: (
-        info: { fingerprint: string; keyType: string; previous: unknown },
+        info: { fingerprint: string; keyType: string; previous: { fingerprint: string } | null },
         callback: (accept: boolean) => void,
       ) => void;
     }[] = [];
@@ -458,6 +465,16 @@ export class SshManager extends EventEmitter {
     }
 
     let terminalExited = false;
+    const reportSecurity = () => {
+      if (this.pendingPrompts.get(sessionId) !== pending || this.activeSessions.get(sessionId) !== session) return;
+      this.emit("ssh:connection-state", {
+        sessionId,
+        hostId: host.id,
+        status: "connected",
+        connected: true,
+        security: session.security,
+      });
+    };
     const session = new SshSession({
       host,
       auth,
@@ -492,9 +509,10 @@ export class SshManager extends EventEmitter {
       onHostKeyDecision: ({ fingerprint, keyType, previous }, callback) => {
         this.showHostKeyPrompt(sessionId, pending, host, { fingerprint, keyType, previous }, callback);
       },
+      onSecurityChange: reportSecurity,
       onReady: () => {
         if (this.pendingPrompts.get(sessionId) !== pending) return;
-        this.emit("ssh:connection-state", { sessionId, hostId: host.id, status: "connected", connected: true });
+        reportSecurity();
         // Persist fingerprint for first-time TOFU accept (mismatch acceptance
         // is persisted separately via acceptHostKey("permanent")).
         const activeSession = this.activeSessions.get(sessionId);
@@ -664,7 +682,7 @@ export class SshManager extends EventEmitter {
     sessionId: string,
     pending: PendingSession,
     host: HostRecord,
-    info: { fingerprint: string; keyType: string; previous: unknown },
+    info: { fingerprint: string; keyType: string; previous: { fingerprint: string } | null },
     callback: (accept: boolean) => void,
   ): void {
     if (this.pendingPrompts.get(sessionId) !== pending) {
@@ -757,6 +775,14 @@ export class SshManager extends EventEmitter {
       // all funnel through stop(); tell clients to close the now-dead dialog so a
       // stale password/host-key prompt can't linger on another client.
       this.emitPromptDismiss(sessionId, pending.activePromptId || pending.promptId);
+    }
+    if (s?.ready && !s.authOnly) {
+      this.emit("ssh:connection-state", {
+        sessionId,
+        hostId: s.host.id || "",
+        status: "disconnected",
+        connected: false,
+      });
     }
     if (s) await s.stop();
   }
@@ -859,7 +885,7 @@ export class SshManager extends EventEmitter {
           await recordHostKey(
             this.store as KnownHostsStore,
             host,
-            pending.hostKeyInfo as { fingerprint: string; keyType: string },
+            pending.hostKeyInfo,
             () => this.pendingPrompts.get(sessionId) === pending && pending.activePromptId === decisionId,
           );
         }

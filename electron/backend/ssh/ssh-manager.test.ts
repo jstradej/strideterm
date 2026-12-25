@@ -280,12 +280,19 @@ describe("verifyHostKey TOFU logic", () => {
   const host = { host: "example.com", port: 22, hostKeyPolicy: "warn" };
   const keyBlob = Buffer.from("0000000b7373682d65643235353139" + "ff".repeat(32), "hex");
 
-  test("returns ok+first for a brand-new host under accept-new/warn policy", async () => {
+  test("returns ok+first for a brand-new host under accept-new policy", async () => {
     const store = await freshStore();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = verifyHostKey(store, host, { key: keyBlob }) as any;
+    const result = verifyHostKey(store, { ...host, hostKeyPolicy: "accept-new" }, { key: keyBlob }) as any;
     expect(result.ok).toBe(true);
     expect(result.first).toBe(true);
+    expect(result.fingerprint).toMatch(/^SHA256:/);
+  });
+
+  test("requires a user decision for a first-time warn host and has no previous fingerprint", async () => {
+    const store = await freshStore();
+    const result = verifyHostKey(store, host, { key: keyBlob });
+    expect(result).toMatchObject({ ok: false, mismatch: false, previous: null });
     expect(result.fingerprint).toMatch(/^SHA256:/);
   });
 
@@ -305,6 +312,29 @@ describe("verifyHostKey TOFU logic", () => {
     expect(result.ok).toBe(false);
     expect(result.mismatch).toBe(true);
     expect(result.previous.fingerprint).toBe("SHA256:old");
+  });
+
+  test("does not offer a decision for a changed accept-new key", async () => {
+    const store = await freshStore();
+    await recordHostKey(
+      store,
+      { ...host, hostKeyPolicy: "accept-new" },
+      { fingerprint: "SHA256:old", keyType: "ssh-ed25519" },
+    );
+    const result = verifyHostKey(store, { ...host, hostKeyPolicy: "accept-new" }, { key: keyBlob });
+    expect(result).toMatchObject({ ok: false, mismatch: true, previous: { fingerprint: "SHA256:old" } });
+  });
+
+  test("a concurrent trust decision cannot overwrite a fingerprint it never reviewed", async () => {
+    const store = await freshStore();
+    await recordHostKey(store, host, { fingerprint: "SHA256:first" });
+    await expect(recordHostKey(store, host, { fingerprint: "SHA256:other", previous: null })).rejects.toThrow(
+      "saved server key changed",
+    );
+    await recordHostKey(store, host, { fingerprint: "SHA256:replacement", previous: { fingerprint: "SHA256:first" } });
+    expect(verifyHostKey(store, { ...host, host: host.host.toUpperCase() }, { key: keyBlob })).toMatchObject({
+      previous: { fingerprint: "SHA256:replacement" },
+    });
   });
 
   test("accepts a matching fingerprint", async () => {

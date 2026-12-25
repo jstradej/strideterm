@@ -2,17 +2,18 @@
   <div v-if="payload" class="ssh-auth-prompt" @keydown.esc.stop.prevent="cancel">
     <div class="prompt-box">
       <div class="prompt-heading">
-        <h3>{{ promptData.name || "SSH Authentication" }}</h3>
+        <h3>{{ promptData.name || "SSH sign-in" }}</h3>
         <HelpTooltip
-          text="This sign-in step may ask for your server account password or a one-time verification code. If strIDEterm asks to unlock a private key, enter that key's passphrase instead; it is not your server account password. Multi-step sign-in may ask again after you submit. These answers are used for this connection and are not saved as a host setting."
+          text="Your server may ask for a password or a one-time code. To unlock a private key, use its passphrase. You may see more prompts as you sign in. These answers are used only for this connection."
           label="SSH sign-in prompt help"
         />
       </div>
       <p v-if="promptData.instructions" class="instructions">{{ promptData.instructions }}</p>
 
       <div v-for="(p, i) in promptData.prompts" :key="i" class="prompt-field">
-        <label>{{ p.prompt }}</label>
+        <label :for="`ssh-answer-${inputId}-${i}`">{{ p.prompt }}</label>
         <input
+          :id="`ssh-answer-${inputId}-${i}`"
           :ref="(el) => (inputs[i] = el as HTMLInputElement)"
           v-model="answers[i]"
           :type="p.echo ? 'text' : 'password'"
@@ -33,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { useSshStore } from "../../stores/ssh.js";
 import HelpTooltip from "../common/HelpTooltip.vue";
 
@@ -56,6 +57,7 @@ const props = withDefaults(
   },
 );
 
+const inputId = useId();
 const sshStore = useSshStore();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const payload = computed(() => props.prompt || (sshStore.authPrompt as any as SshAuthPromptPayload | null));

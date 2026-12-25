@@ -38,6 +38,7 @@ import {
   findPanel,
   isBrowserPanel,
   removeLeftoverSshKeys,
+  SshPolicyError,
   type StartCancelReason,
   type StartRecord,
 } from "./session-ssh-args.js";
@@ -607,29 +608,34 @@ export class SessionManager extends EventEmitter {
             host = { ...host, advanced: { ...host.advanced, command } };
           }
         }
-        if (mode === "system-ssh") {
-          return this.ensureSystemSshSession(
-            state,
-            workspace,
-            panel,
-            key,
-            host,
-            shouldContinue,
-            undefined,
-            terminalCommand,
-          );
-        }
-        if (mode === "wsl") {
-          return this.ensureWslSshSession(
-            state,
-            workspace,
-            panel,
-            key,
-            host,
-            shouldContinue,
-            undefined,
-            terminalCommand,
-          );
+        if (mode === "system-ssh" || mode === "wsl") {
+          const start = mode === "system-ssh" ? this.ensureSystemSshSession : this.ensureWslSshSession;
+          try {
+            return await start.call(
+              this,
+              state,
+              workspace,
+              panel,
+              key,
+              host,
+              shouldContinue,
+              undefined,
+              terminalCommand,
+            );
+          } catch (error) {
+            if (!(error instanceof SshPolicyError)) throw error;
+            if (!shouldContinue()) return null;
+            this.failedSpawns.add(key);
+            this.emit("ssh:connection-state", {
+              sessionId: key,
+              hostId: host.id,
+              status: "error",
+              connected: false,
+              error: error.message,
+            });
+            this.emit("terminal:data", { sessionId: key, data: `\r\nSSH connection blocked. ${error.message}\r\n` });
+            return null;
+          }
         }
         return this.ensureSshSession(state, workspace, panel, key, host, terminalCommand);
       });
@@ -1037,6 +1043,7 @@ export class SessionManager extends EventEmitter {
           hostId: session.sshHostId || "",
           status: "disconnected",
           connected: false,
+          security: session.sshSecurity,
         });
       }
     });
@@ -1054,6 +1061,7 @@ export class SessionManager extends EventEmitter {
         hostId: session.sshHostId || "",
         status: "process-running",
         connected: false,
+        security: session.sshSecurity,
       });
     }
     this.applyPendingSize(sessionId);

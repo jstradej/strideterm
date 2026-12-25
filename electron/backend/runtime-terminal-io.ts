@@ -10,6 +10,7 @@ import { parseSessionId } from "./default-state.js";
 import type { createAgentLivePrompts } from "./agent-live-prompt.js";
 import type { createRuntimeAttentionManager } from "./runtime-attention.js";
 import type { AgentTaskRunner } from "./agent-task-runner.js";
+import type { SshConnectionState } from "../shared/types/ssh.js";
 import type { AppState } from "../shared/types/state.js";
 import { getLogger } from "./logger.js";
 
@@ -288,6 +289,18 @@ export function createRuntimeTerminalIo(ctx: RuntimeTerminalIoCtx) {
     clearWorkspaceTerminalReplay,
     dropViewerFocus,
     api: {
+      getSshConnectionState(sessionId: string): SshConnectionState | undefined {
+        const session = late.sessions.sessions.get(sessionId);
+        if (session?.status !== "running") return;
+        const hostId = session.sshHostId || "";
+        if (session.kind === "ssh") {
+          const active = late.sessions.sshManager?.activeSessions.get(sessionId);
+          if (active?.ready && !active.ended)
+            return { sessionId, hostId, status: "connected", connected: true, security: active.security };
+        } else if (session.sshSecurity) {
+          return { sessionId, hostId, status: "process-running", connected: false, security: session.sshSecurity };
+        }
+      },
       getTerminalReplay(sessionId: string) {
         return { data: terminalReplay.snapshot(String(sessionId || "")).data };
       },
