@@ -66,7 +66,7 @@ const GUARDED: Guarded[] = [
 const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Files in each split stylesheet family. */
-const STYLE_PARTS: Record<string, number> = { sidebar: 3, notifications: 1, review: 1 };
+const STYLE_PARTS: Record<string, number> = { sidebar: 3, notifications: 1, review: 4 };
 
 function read(file: string): string {
   // A global stylesheet is read together with the `<name>-*.css` parts split out of it.

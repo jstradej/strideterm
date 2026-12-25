@@ -6,6 +6,9 @@
 @import "./dialogs.css";
 @import "./git.css";
 @import "./review.css";
+@import "./review-pipelines.css";
+@import "./review-comments.css";
+@import "./review-prompts.css";
 @import "./subtabs.css";
 @import "./workspace-misc.css";
 @import "./overlay.css";

@@ -1,0 +1,286 @@
+/* Continues review.css: main.css imports the parts in cascade order. */
+
+/* ── Enhanced checks ────────────────────────────────────────────────── */
+
+.review-check-item {
+  transition: background 0.15s ease;
+}
+
+.review-check-item:hover {
+  background: rgba(var(--tint), 0.04);
+}
+
+.review-check__error {
+  display: block;
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: rgba(255, 50, 50, 0.12);
+  border: 1px solid rgba(255, 50, 50, 0.25);
+  border-radius: 3px;
+  color: #ff9090;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+/* ── Pipelines tab ─────────────────────────────────────────────────── */
+
+.pipelines-tab {
+  padding: 0 12px 12px;
+}
+
+.pipelines-summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+
+.pipelines-error {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  background: rgba(255, 50, 50, 0.12);
+  border: 1px solid rgba(255, 50, 50, 0.25);
+  border-radius: 4px;
+  color: #ff9090;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pipelines-error small {
+  color: var(--muted);
+  margin-left: 8px;
+}
+
+.pipelines-summary__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.pipelines-summary__badge--failed {
+  background: rgba(255, 50, 50, 0.18);
+  color: #ff7070;
+}
+
+.pipelines-summary__badge--pending {
+  background: rgba(255, 180, 50, 0.18);
+  color: var(--accent);
+}
+
+.pipelines-summary__badge--passed {
+  background: rgba(110, 223, 182, 0.15);
+  color: var(--success-fg);
+}
+
+.pipelines-list {
+  display: grid;
+  gap: 2px;
+}
+
+.pipeline-item {
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.pipeline-item:hover {
+  background: rgba(var(--tint), 0.04);
+}
+
+.pipeline-item--expanded {
+  background: rgba(var(--tint), 0.04);
+}
+
+.pipeline-item__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px;
+}
+
+.pipeline-item__icon {
+  flex-shrink: 0;
+  width: 18px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.pipeline-item__icon--succeeded {
+  color: var(--success-fg);
+}
+
+.pipeline-item__icon--failed {
+  color: var(--danger);
+}
+
+/* Static on purpose: one list can hold dozens of pending checks, and the
+   `auto ●` summary above already shows that polling is running. */
+.pipeline-item__icon--pending {
+  color: var(--accent);
+}
+
+.pipeline-item__icon--not-applicable {
+  color: var(--muted);
+}
+
+.pipeline-item__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pipeline-item__name {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pipeline-item__state-label {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.pipeline-item__badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pipeline-item__opt-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(var(--tint), 0.06);
+  color: var(--muted);
+}
+
+.pipeline-item__opt-badge--req {
+  background: rgba(255, 180, 50, 0.12);
+  color: var(--accent);
+}
+
+.pipeline-item__time {
+  font-size: 10.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.pipeline-item__time--running {
+  color: var(--accent);
+}
+
+.pipeline-item__rerun {
+  all: unset;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 0 2px;
+  border-radius: 3px;
+  transition:
+    color 0.12s,
+    background 0.12s;
+}
+
+.pipeline-item__rerun:hover {
+  color: var(--accent);
+  background: rgba(var(--tint), 0.06);
+}
+
+.pipeline-item__rerun:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* A thumb needs a bigger target than the 14px glyph: re-run, cancel and "open on the server" get a 36px box. */
+@media (max-width: 768px), (pointer: coarse) {
+  .pipeline-item__rerun,
+  .pipeline-item__link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+.pipeline-item__link {
+  color: var(--accent);
+  font-size: 14px;
+  text-decoration: none;
+  opacity: 0.7;
+  transition: opacity 0.12s;
+}
+
+.pipeline-item__link:hover {
+  opacity: 1;
+}
+
+/* The single per-list liveness indicator — a shared-heartbeat target
+   (v-heartbeat in ReviewPipelinesTab.vue). The accent-coloured `auto ●` text
+   says polling is on even between beats. */
+.pipelines-summary__polling {
+  font-size: 10px;
+  color: var(--accent);
+  --heartbeat-on-opacity: 0.7;
+}
+
+.pipeline-item__detail {
+  padding: 4px 8px 10px 36px;
+  font-size: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.pipeline-item__desc {
+  color: var(--fg);
+}
+
+.pipeline-item__meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.pipeline-item__meta-label {
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.pipeline-item__error {
+  padding: 8px 10px;
+  background: rgba(255, 50, 50, 0.12);
+  border: 1px solid rgba(255, 50, 50, 0.25);
+  border-radius: 3px;
+  color: #ff9090;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.pipelines-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}

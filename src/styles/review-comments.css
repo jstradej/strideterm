@@ -1,0 +1,725 @@
+/* Continues review.css: main.css imports the parts in cascade order. */
+
+/* ── Comment cards ──────────────────────────────────────────────────── */
+
+.review-comment-card {
+  border-left: 3px solid var(--border);
+  transition: border-color 0.2s ease;
+  gap: 2px;
+  padding: 6px 10px;
+  align-content: start;
+  /* A long unbreakable word (a discussion id, a path) must wrap, not widen the card past a phone's screen. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Keep review comment actions compact — override the responsive grid */
+.review-comment-card .docker-card__actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.review-comment-card:hover {
+  border-left-color: var(--accent);
+}
+
+.review-comment-card--local {
+  border-left-color: color-mix(in srgb, var(--accent), transparent 50%);
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+}
+
+/* File context header */
+.review-comment-file {
+  font-size: 12px;
+  font-family: "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.review-comment-file--link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-comment-file--link:hover,
+.review-comment-file--link:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.review-immediate-note {
+  color: var(--muted);
+  font-size: 10px;
+  align-self: center;
+}
+
+.review-comment-stale {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.review-diff-stale-hint {
+  padding: 5px 8px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Review notes are rendered inside Monaco view zones with DOM text nodes, so
+   these styles live globally rather than in MonacoDiffPanel's scoped block. */
+.mdp__file-annotations {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 30%;
+  overflow-y: auto;
+  flex: 0 0 auto;
+  padding-bottom: 6px;
+}
+
+.mdp__review-card {
+  box-sizing: border-box;
+  color: var(--text);
+  background: var(--panel, #1c1c1c);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  padding: 6px 9px;
+  font: 11px/1.35 var(--font-ui, inherit);
+}
+
+.mdp__review-zone-host {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 4px 4px;
+  overflow: visible;
+  pointer-events: auto;
+}
+
+/* Monaco inserts view-zones before its code-line layer. Keep review cards
+   above that transparent layer so their native buttons receive mouse input. */
+.mdp__monaco--review-interactive .monaco-editor .lines-content > .view-zones {
+  z-index: 1;
+}
+
+.mdp__review-card--zone {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--panel, #1c1c1c), var(--accent) 4%);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.mdp__review-card--zone::before,
+.mdp__review-card--zone::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+}
+
+.mdp__review-card--zone::before {
+  top: -8px;
+  border-bottom: 8px solid var(--accent);
+}
+
+.mdp__review-card--zone.mdp__review-card--line-zero::before {
+  display: none;
+}
+
+.mdp__review-card--zone.mdp__review-card--line-zero::after {
+  bottom: -8px;
+  border-top: 8px solid var(--accent);
+}
+
+.mdp__review-card--selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--panel, #1c1c1c), var(--accent) 12%);
+}
+
+.mdp__review-card-head,
+.mdp__review-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mdp__review-card-head {
+  justify-content: space-between;
+}
+
+.mdp__review-entry {
+  padding-top: 5px;
+}
+
+.mdp__review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.mdp__review-actions .button {
+  min-height: 20px;
+  padding: 1px 7px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.mdp__review-actions .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mdp__review-entry + .mdp__review-entry {
+  margin-top: 5px;
+  border-top: 1px solid var(--border);
+}
+
+.mdp__review-entry-head strong,
+.mdp__review-card-head strong {
+  overflow-wrap: anywhere;
+}
+
+.mdp__review-status {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.mdp__review-body {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.review-comment-line {
+  color: var(--accent);
+}
+
+.review-comment-context {
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  overflow-x: auto;
+}
+
+.review-comment-context__path {
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.review-code-snippet {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(var(--tint), 0.06);
+  border-radius: 3px;
+  font-family: "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-x: auto;
+  max-height: 180px;
+  color: var(--text);
+  tab-size: 4;
+}
+
+/* Thread container */
+.review-comment-thread {
+  display: grid;
+  gap: 0;
+}
+
+/* Individual comment */
+.review-comment {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.review-comment--notification-focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background-color: color-mix(in srgb, var(--accent), transparent 88%);
+}
+
+.review-comment-focus-notice {
+  margin: 0 10px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.review-comment:first-child {
+  border-top: none;
+}
+
+.review-comment--reply {
+  padding-left: 24px;
+  background: rgba(var(--tint), 0.015);
+}
+
+.review-comment--draft {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-left: 2px solid var(--accent);
+  margin: 4px 0;
+  border-radius: 3px;
+  display: block;
+  padding: 10px 12px;
+}
+
+.review-comment--fix-summary {
+  background: rgba(76, 175, 80, 0.06);
+  border-left: 2px solid var(--success, #4caf50);
+  margin: 4px 0;
+  border-radius: 3px;
+  display: block;
+  padding: 10px 12px;
+}
+
+/* Avatar */
+.review-comment__avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+/* Comment header */
+.review-comment__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.review-comment__header strong {
+  font-weight: 600;
+}
+
+.review-comment__date {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Markdown body */
+.review-comment__body {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.review-toolbar-error__message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--danger, #e53935);
+}
+
+.review-comment__body code {
+  padding: 1px 5px;
+  background: rgba(var(--tint), 0.08);
+  border: 1px solid rgba(var(--tint), 0.06);
+  border-radius: 3px;
+  font-family: "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace;
+  font-size: 12px;
+}
+
+.review-comment__body strong {
+  font-weight: 700;
+}
+
+.review-comment__body em {
+  font-style: italic;
+  color: color-mix(in srgb, var(--text), var(--muted) 20%);
+}
+
+.review-comment__body pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  overflow-x: auto;
+  font-family: "Cascadia Mono", "JetBrains Mono", "Fira Code", "Consolas", monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.review-comment__body pre code {
+  padding: 0;
+  background: none;
+  border: none;
+  font-size: inherit;
+}
+
+/* Draft card visual marker */
+.review-draft-card {
+  border-left: 3px solid #e0a020;
+  background: rgba(255, 200, 0, 0.06);
+  padding: 8px 10px;
+  border-radius: 0 4px 4px 0;
+}
+
+.review-draft-card .eyebrow {
+  color: #e0a020;
+}
+
+/* Section divider */
+.review-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.review-section-divider::before,
+.review-section-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* Files tab — split layout like Git Changes */
+.review-files-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.review-files-split__panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: transparent !important;
+}
+
+.default-theme.review-files-split__panes.splitpanes > .splitpanes__pane {
+  min-width: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+.default-theme.review-files-split__panes.splitpanes > .splitpanes__splitter {
+  min-width: 3px;
+  min-height: 3px;
+  border: 0 !important;
+  background: var(--border) !important;
+}
+
+.default-theme.review-files-split__panes.splitpanes > .splitpanes__splitter:hover {
+  background: var(--accent) !important;
+}
+
+.review-files-split__left {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.review-files-split__right {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  overflow-y: auto;
+  min-height: 0;
+  /* Flex column so the diff body (MonacoDiffPanel / DiffViewer / hint) can
+     fill remaining height under the toolbar. With display:grid the rows
+     collapsed to their content height and Monaco rendered with h=0. */
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review-files-split__right .git-output--preview {
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+  font-size: 11.5px;
+}
+
+.review-files-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 8px;
+  opacity: 0.5;
+}
+
+/* File tree */
+.review-file-tree {
+  font-size: 13px;
+}
+
+.review-tree-dir {
+  margin: 0;
+}
+
+.review-tree-dir > summary {
+  list-style: none;
+}
+
+.review-tree-dir > summary::-webkit-details-marker {
+  display: none;
+}
+
+.review-tree-dir__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+  border-radius: 3px;
+  user-select: none;
+}
+
+.review-tree-dir__label:hover {
+  background: rgba(var(--tint), 0.04);
+}
+
+.review-tree-dir__icon::before {
+  content: "\25B6";
+  display: inline-block;
+  font-size: 8px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+  width: 10px;
+  text-align: center;
+}
+
+details[open] > .review-tree-dir__label .review-tree-dir__icon::before {
+  transform: rotate(90deg);
+}
+
+.review-tree-dir__label span:last-child {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.review-tree-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  width: 100%;
+}
+
+.review-tree-file:hover {
+  background: rgba(var(--tint), 0.04);
+}
+
+.review-tree-file--active {
+  background: color-mix(in srgb, var(--panel-elevated, rgba(var(--tint), 0.06)), var(--accent) 10%);
+}
+
+.review-tree-file__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.review-diff-output {
+  max-height: none;
+  font-size: 11.5px;
+}
+
+/* Conflicts */
+.review-conflict-status {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.02);
+}
+
+/* Summary tab meta */
+.review-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.review-meta__label {
+  font-weight: 600;
+  color: var(--text);
+  margin-right: 4px;
+}
+
+/* Conflict banner on Summary */
+.review-conflict-banner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 4px;
+  margin: 8px 0 4px;
+}
+
+.review-conflict-banner--danger {
+  background: rgba(255, 111, 141, 0.08);
+  border: 1px solid rgba(255, 111, 141, 0.25);
+}
+
+.review-conflict-banner--ok {
+  background: rgba(110, 223, 182, 0.06);
+  border: 1px solid rgba(110, 223, 182, 0.18);
+}
+
+.review-conflict-banner__icon {
+  font-size: 16px;
+  line-height: 20px;
+  flex-shrink: 0;
+}
+
+.review-conflict-banner--danger .review-conflict-banner__icon {
+  color: var(--danger);
+}
+
+.review-conflict-banner--ok .review-conflict-banner__icon {
+  color: var(--success-fg);
+}
+
+.review-conflict-banner strong {
+  font-size: 13px;
+}
+
+.review-conflict-banner__hint {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.review-conflict-banner__hint code {
+  font-size: 11px;
+  background: rgba(var(--tint), 0.06);
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+
+.review-conflict-files {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.review-conflict-files li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--danger);
+}
+
+/* Check row in sidebar */
+.review-check-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 0;
+}
+
+.review-check-icon {
+  font-size: 13px;
+  line-height: 18px;
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+}
+
+.review-check-icon--passed,
+.review-check-icon--approved {
+  color: var(--success-fg);
+}
+
+.review-check-icon--failed,
+.review-check-icon--rejected {
+  color: var(--danger);
+}
+
+.review-check-icon--pending {
+  color: var(--accent);
+}
+
+/* Vote badge */
+.review-vote-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.review-vote-badge--approved {
+  background: rgba(110, 223, 182, 0.15);
+  color: var(--success-fg);
+}
+
+.review-vote-badge--rejected {
+  background: rgba(255, 111, 141, 0.15);
+  color: var(--danger);
+}
+
+.review-vote-badge--none {
+  background: rgba(var(--tint), 0.06);
+  color: var(--muted);
+}
