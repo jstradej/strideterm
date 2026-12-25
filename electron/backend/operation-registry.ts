@@ -38,6 +38,8 @@ export interface OperationRecord {
   /** The workspace the request came from; idempotency keys are scoped to (profile, this). */
   originWorkspaceId: string;
   idempotencyKey: string;
+  /** Other requests coalesced into the same operation, scoped like the original key. */
+  replayKeys?: string[];
   inputHash: string;
   status: OperationStatus;
   step: string;
@@ -184,14 +186,58 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
 
   const fileOf = (operationId: string): string => path.join(dir, `${operationId}.json`);
 
-  async function persist(record: OperationRecord): Promise<void> {
+  // A second client can join while a step or the final outcome is being written.
+  // Serialize changes to that one file so each write includes the preceding changes.
+  const writes = new WeakMap<OperationRecord, Promise<unknown>>();
+  function serialize<T>(record: OperationRecord, change: () => Promise<T>): Promise<T> {
+    const previous = writes.get(record);
+    const result = previous ? previous.then(change, change) : change();
+    writes.set(record, result);
+    return result;
+  }
+
+  async function write(record: OperationRecord): Promise<void> {
     await fs.mkdir(dir, { recursive: true });
     await writeFileAtomic(fileOf(record.operationId), `${JSON.stringify(record, null, 2)}\n`);
   }
 
+  function persist(record: OperationRecord, patch?: Partial<OperationRecord>): Promise<void> {
+    return serialize(record, async () => {
+      await write(patch ? { ...record, ...patch } : record);
+      if (patch) Object.assign(record, patch);
+    });
+  }
+
   function index(record: OperationRecord): void {
     records.set(record.operationId, record);
-    byKey.set(keyOf(record.profileId, record.originWorkspaceId, record.idempotencyKey), record.operationId);
+    for (const key of [record.idempotencyKey, ...(record.replayKeys ?? [])])
+      byKey.set(keyOf(record.profileId, record.originWorkspaceId, key), record.operationId);
+  }
+
+  function rememberReplayKey(record: OperationRecord, idempotencyKey: string): Promise<void> {
+    if (records.get(record.operationId) !== record) throw new Error("The operation is no longer available.");
+    if (record.idempotencyKey === idempotencyKey || record.replayKeys?.includes(idempotencyKey))
+      return Promise.resolve();
+    const key = keyOf(record.profileId, record.originWorkspaceId, idempotencyKey);
+    const owner = byKey.get(key);
+    if (owner && owner !== record.operationId) throw new OperationIdempotencyConflictError(owner);
+    // Reserve immediately, but never acknowledge the retry before its key is durable.
+    byKey.set(key, record.operationId);
+    return serialize(record, async () => {
+      if (records.get(record.operationId) !== record || byKey.get(key) !== record.operationId) {
+        if (byKey.get(key) === record.operationId) byKey.delete(key);
+        throw new Error("The operation is no longer available.");
+      }
+      if (record.replayKeys?.includes(idempotencyKey)) return;
+      const replayKeys = [...(record.replayKeys ?? []), idempotencyKey];
+      try {
+        await write({ ...record, replayKeys });
+        record.replayKeys = replayKeys;
+      } catch (error) {
+        byKey.delete(key);
+        throw error;
+      }
+    });
   }
 
   function outcomeOf(record: OperationRecord): OperationFinished | null {
@@ -210,8 +256,7 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
 
   async function finish(record: OperationRecord, outcome: OperationOutcome): Promise<void> {
     const finishedAt = new Date(now()).toISOString();
-    const settled: OperationRecord = {
-      ...record,
+    const settled: Partial<OperationRecord> = {
       ...(outcome.workspaceId ? { workspaceId: outcome.workspaceId } : {}),
       status: outcome.status,
       step: outcome.status === "succeeded" ? "ready" : outcome.status,
@@ -224,14 +269,14 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
     // The terminal state is persisted from a copy and published to the record, the payload and the event
     // together, so nothing reads "succeeded" while the payload still lists the operation as running.
     try {
-      await persist(settled);
+      await persist(record, settled);
     } catch (err) {
+      Object.assign(record, settled);
       log.error("operation outcome could not be persisted", {
         operationId: record.operationId,
         err: errorOf(err).message,
       });
     }
-    Object.assign(record, settled);
     running.delete(record.operationId);
     onChange();
     const event = outcomeOf(record);
@@ -306,8 +351,7 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
     workspaceId?: string,
   ): Promise<void> {
     const { operationId } = record;
-    const accepted: OperationRecord = {
-      ...record,
+    const accepted: Partial<OperationRecord> = {
       status: "accepted",
       step,
       ...(workspaceId && { workspaceId }),
@@ -317,28 +361,34 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
     };
     running.add(operationId);
     try {
-      await persist(accepted);
+      await persist(record, accepted);
     } catch (error) {
       running.delete(operationId);
       throw error;
     }
-    Object.assign(record, accepted);
     begin(record, runner);
   }
 
-  async function dropRecord(record: OperationRecord): Promise<boolean> {
-    try {
-      await fs.rm(fileOf(record.operationId), { force: true });
-    } catch (err) {
-      log.warn("operation record could not be removed", { operationId: record.operationId, err: errorOf(err).message });
-      return false;
-    }
-    // A concurrent discard may have already removed this record and released its key.
-    if (!records.delete(record.operationId)) return true;
-    const key = keyOf(record.profileId, record.originWorkspaceId, record.idempotencyKey);
-    if (byKey.get(key) === record.operationId) byKey.delete(key);
-    onChange();
-    return true;
+  function dropRecord(record: OperationRecord): Promise<boolean> {
+    return serialize(record, async () => {
+      try {
+        await fs.rm(fileOf(record.operationId), { force: true });
+      } catch (err) {
+        log.warn("operation record could not be removed", {
+          operationId: record.operationId,
+          err: errorOf(err).message,
+        });
+        return false;
+      }
+      // A concurrent discard may have already removed this record and released its key.
+      if (!records.delete(record.operationId)) return true;
+      for (const value of [record.idempotencyKey, ...(record.replayKeys ?? [])]) {
+        const key = keyOf(record.profileId, record.originWorkspaceId, value);
+        if (byKey.get(key) === record.operationId) byKey.delete(key);
+      }
+      onChange();
+      return true;
+    });
   }
 
   function getRecord(operationId: string, profileId: string): OperationRecord | null {
@@ -390,6 +440,7 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
       if (existingId) {
         const existing = records.get(existingId)!;
         if (existing.inputHash !== input.inputHash) throw new OperationIdempotencyConflictError(existingId);
+        if (existing.idempotencyKey !== input.idempotencyKey) await rememberReplayKey(existing, input.idempotencyKey);
         return { record: existing, replayed: true };
       }
       const stamp = new Date(now()).toISOString();
@@ -424,6 +475,7 @@ export function createOperationRegistry(options: OperationRegistryOptions) {
     },
 
     get: getRecord,
+    rememberReplayKey,
 
     /** Any profile's record: for the runtime's own profile check, never for a client. */
     find(operationId: string): OperationRecord | null {

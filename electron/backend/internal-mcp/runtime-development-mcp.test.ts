@@ -119,6 +119,7 @@ function harness() {
   const api = createRuntimeDevelopmentMcp(
     {
       getState,
+      selectInstalledAgentTemplate: async () => ({ template: { command: "codex" } }),
       sessions: { sessions },
       sessionSignals: new Map([["development-workspace:agent", { activity: "busy", turnActive: true }]]),
       providerHandlers: { agentResolveDevelopmentTarget: resolveGitHub },
@@ -273,6 +274,19 @@ describe("runtime MCP issue development adapters", () => {
     h.getGiteaIssue.mockResolvedValueOnce({ number: 42, pull_request: {} });
     await expect(h.call("development_prepare", gitea)).rejects.toMatchObject({ code: "invalid_request" });
   });
+
+  it.each([false, true])(
+    "passes the caller's automation mode to a single agent (automation=%s)",
+    async (automation) => {
+      const h = harness();
+      if (automation) h.state.workspaces[0].automation = {} as WorkspaceState["automation"];
+      const { preparationId } = preparation.parse(
+        await h.call("development_prepare", { source, target, agent: "codex", mode: "implement" }),
+      );
+      await h.call("development_start", { preparationId, confirm: true, idempotencyKey: "launch-agent" });
+      expect(h.startIssue.mock.calls[0][2]).toMatchObject({ unattended: automation, suppressActivation: true });
+    },
+  );
 
   it("refuses a judged launch from an unattended automation", async () => {
     const h = harness();

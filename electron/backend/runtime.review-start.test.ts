@@ -988,12 +988,29 @@ describe("start development on a Jira issue", () => {
     expect(quickFixRequests).toHaveLength(0);
 
     const finished = watchOperation(fixture);
-    const accepted = await fixture.runtime.startJiraDevelopment(
-      { ...input, model: "opus", effort: "high", idempotencyKey: "click-1" },
-      "win-a",
-    );
+    const request = { ...input, model: "opus", effort: "high" as const, idempotencyKey: "click-1" };
+    const second = { ...request, idempotencyKey: "same-issue-from-phone" };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onJiraRead = () => gate;
+    const accepted = await fixture.runtime.startJiraDevelopment(request, "win-a");
     expect(accepted).toMatchObject({ started: true, replayed: false });
+    try {
+      expect(await fixture.runtime.startJiraDevelopment(second, "win-a")).toMatchObject({
+        operationId: accepted.operationId,
+        replayed: true,
+      });
+    } finally {
+      release();
+    }
     const outcome = await finished(accepted.operationId);
+    expect(await fixture.runtime.startJiraDevelopment(second, "win-a")).toMatchObject({
+      operationId: accepted.operationId,
+      replayed: true,
+      outcome,
+    });
     expect(outcome).toMatchObject({
       kind: "jira.start-development",
       result: {
@@ -1064,6 +1081,7 @@ describe("start development on a Jira issue", () => {
     ).toBeGreaterThan(firstRegistration);
     // The agent's first message points at TASK.md; the instructions themselves stay in the file.
     const launch = sessions.launches.filter((entry) => entry.sessionId === "jira-dev-ws-1:claude").at(-1)?.launch;
+    expect(launch?.args).not.toContain("-p");
     expect(launch?.args).toContain("Read .strideterm/jira/ABC-1/TASK.md and follow it for Jira issue ABC-1.");
 
     // Without an agent, the branch and the issue files are still prepared, and the user's own text is kept.
@@ -1124,6 +1142,21 @@ describe("start development on a Jira issue", () => {
     expect(orphanWorkspace?.workItems).toEqual([
       expect.objectContaining({ ref: expect.objectContaining({ issueKey: "ABC-1" }) }),
     ]);
+
+    // The common launcher must forward the automation mode, even for a short-lived CLI.
+    const restart = sessions.restartSession.bind(sessions);
+    vi.spyOn(sessions, "restartSession").mockImplementationOnce(async (getState, id) => {
+      const session = await restart(getState, id);
+      return session && { ...session, status: "exited" };
+    });
+    const unattended = await fixture.runtime.startJiraDevelopment(
+      { ...request, idempotencyKey: "automation-run" },
+      "agent-profile:profile-a",
+      { unattended: true, suppressActivation: true },
+    );
+    expect(await finished(unattended.operationId)).toMatchObject({ result: { launched: true } });
+    const automated = sessions.launches.find((entry) => entry.sessionId === "jira-dev-ws-5:claude");
+    expect(automated?.launch?.args).toContain("-p");
   });
 });
 

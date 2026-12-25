@@ -43,6 +43,7 @@ import type { createRuntimeReviewStart } from "./runtime-review-start.js";
 import {
   OperationIdempotencyConflictError,
   type AcceptInput,
+  type AcceptResult,
   type createOperationRegistry,
   type OperationHandle,
   type OperationRecord,
@@ -517,18 +518,24 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
     const sessionId = createSessionId(workspaceId, agentPanelId);
     await handle.update({ step: "agent", workspaceId, artifacts: { workspaceId, sessionId, agentName } });
     options?.assertGrant?.();
-    shared.pendingAgentInitialPrompt.set(sessionId, {
+    const pending = {
       prompt: kickoff,
       agentName,
       executable: selected.parsed.executable,
-    });
+      ...(options?.unattended ? { unattended: true } : {}),
+    };
+    shared.pendingAgentInitialPrompt.set(sessionId, pending);
     try {
       sessions.syncWithState(getState());
       late.syncSessionSignalsWithState();
       broadcastState();
       // The quick-fix workspace may already run this agent tab; only a fresh start reads the first message.
       const startedSession = await sessions.restartSession(getState, sessionId);
-      if (!startedSession || startedSession.status !== "running")
+      // An automation's one-shot process can exit before restartSession returns.
+      if (
+        !startedSession ||
+        (startedSession.status !== "running" && !(options?.unattended && startedSession.status === "exited"))
+      )
         throw new Error(
           `The ${agentName} session did not start. Check its CLI installation and sign-in state, then start it in the branch workspace and point it at ${written.relativeDir}/TASK.md.`,
         );
@@ -540,9 +547,9 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
         if (panel && !options?.unattended) panel.startup = APP_CONFIG.ui.defaultPanelStartup;
       });
       await showWorkspace();
-    } catch (error) {
-      shared.pendingAgentInitialPrompt.delete(sessionId);
-      throw error;
+    } finally {
+      if (shared.pendingAgentInitialPrompt.get(sessionId) === pending)
+        shared.pendingAgentInitialPrompt.delete(sessionId);
     }
     return { ...summary, agentName, sessionId, launched: true };
   }
@@ -551,7 +558,7 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
     string,
     {
       input: AcceptInput;
-      promise: Promise<StartJiraDevelopmentResult>;
+      promise: Promise<AcceptResult>;
     }
   >();
   async function acceptDevelopment(
@@ -559,25 +566,28 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
     request: AcceptInput,
     runner: OperationRunner,
   ): Promise<StartJiraDevelopmentResult> {
-    const replay = (record: OperationRecord): StartJiraDevelopmentResult => ({
-      started: true,
-      operationId: record.operationId,
-      replayed: true,
-      ...(record.finishedAt
-        ? {
-            outcome: {
-              operationId: record.operationId,
-              kind: record.kind,
-              profileId: record.profileId,
-              ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
-              finishedAt: record.finishedAt,
-              ...(record.status === "succeeded"
-                ? { result: record.result || {} }
-                : { error: record.error || { code: record.status, message: "Development could not be started." } }),
-            },
-          }
-        : {}),
-    });
+    const replay = async (record: OperationRecord): Promise<StartJiraDevelopmentResult> => {
+      await late.operations.rememberReplayKey(record, request.idempotencyKey);
+      return {
+        started: true,
+        operationId: record.operationId,
+        replayed: true,
+        ...(record.finishedAt
+          ? {
+              outcome: {
+                operationId: record.operationId,
+                kind: record.kind,
+                profileId: record.profileId,
+                ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
+                finishedAt: record.finishedAt,
+                ...(record.status === "succeeded"
+                  ? { result: record.result || {} }
+                  : { error: record.error || { code: record.status, message: "Development could not be started." } }),
+              },
+            }
+          : {}),
+      };
+    };
     const checkOrigin = ({ originWorkspaceId, intent }: Pick<AcceptInput, "originWorkspaceId" | "intent">) => {
       if (originWorkspaceId !== request.originWorkspaceId || intent.actor !== request.intent.actor) {
         throw new Error("Development is already starting for this issue.");
@@ -598,7 +608,7 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
       if (inFlight.input.inputHash !== request.inputHash) {
         throw new Error("Development is already starting for this issue with different settings.");
       }
-      return { ...(await inFlight.promise), replayed: true };
+      return replay((await inFlight.promise).record);
     }
     const running = late.operations
       .list(request.profileId)
@@ -615,16 +625,13 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
       }
       return replay(running);
     }
-    const flight = late.operations
-      .accept(request, runner)
-      .then((accepted) =>
-        accepted.replayed
-          ? replay(accepted.record)
-          : { started: true as const, operationId: accepted.record.operationId, replayed: false },
-      );
+    const flight = late.operations.accept(request, runner);
     developmentFlights.set(key, { input: request, promise: flight });
     try {
-      return await flight;
+      const accepted = await flight;
+      return accepted.replayed
+        ? replay(accepted.record)
+        : { started: true, operationId: accepted.record.operationId, replayed: false };
     } finally {
       if (developmentFlights.get(key)?.promise === flight) developmentFlights.delete(key);
     }

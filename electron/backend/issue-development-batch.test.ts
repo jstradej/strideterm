@@ -15,6 +15,7 @@ import type { AppState } from "../shared/types/state.js";
 import { createRuntimeOperations, type RuntimeOperationsCtx } from "./runtime-operations.js";
 import { createDevelopmentBatch, developmentOccupiesSlot } from "./issue-development-batch.js";
 import { createSessionId } from "./default-state.js";
+import { createRuntimeTerminalEvents } from "./runtime-terminal-events.js";
 
 const issue = (number: number) => ({
   source: {
@@ -143,6 +144,47 @@ describe("issue development on the desktop host", () => {
       workspace,
     };
   }
+  test("a cancellation from a simultaneous retry takes effect before the first launch", async () => {
+    const f = fixture();
+    const input = developmentBatchSchema.parse(batch);
+    const first = f.developmentBatch(input, "phone");
+    const { operationId, replayed } = await f.developmentBatch(input, "phone");
+    expect(replayed).toBe(true);
+    await f.developmentBatch({ action: "cancel", operationId }, "phone");
+    expect(await first).toMatchObject({ operationId });
+    if (f.start.mock.calls.length) await f.developmentBatch({ action: "cancel", operationId }, "phone");
+    await f.operations.waitForCompletion(operationId);
+    expect(f.start).not.toHaveBeenCalled();
+    expect(f.operations.find(operationId)?.result).toMatchObject({ cancelled: true, submitted: 0, skipped: 3 });
+  });
+  test("a completed turn still frees its slot after the terminal's activity indicator fades", async () => {
+    const f = fixture();
+    const op = await f.launch("completed-turn");
+    const terminal = createRuntimeTerminalEvents({
+      late: { sessionSignals: f.signals },
+      broadcastState: vi.fn(),
+    } as never);
+    const signal = {
+      sessionId: f.sessionId,
+      activity: "idle",
+      turnActive: false,
+      activeSubagents: 0,
+      lastCommandFinishedAt: Date.parse(op.createdAt) - 1,
+    };
+    f.signals.set(f.sessionId, signal);
+    expect(developmentOccupiesSlot(f.ctx, op)).toBe(true);
+    vi.useFakeTimers();
+    try {
+      terminal.setSessionActivity(signal, "done");
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(signal.activity).toBe("idle");
+      expect(developmentOccupiesSlot(f.ctx, op)).toBe(false);
+      signal.turnActive = true;
+      expect(developmentOccupiesSlot(f.ctx, op)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   test("a retry reuses the host queue, cancellation leaves existing work alone and stays in its own profile", async () => {
     const f = fixture();
     const input = developmentBatchSchema.parse(batch);

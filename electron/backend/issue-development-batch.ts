@@ -18,7 +18,10 @@ interface BatchContext {
   getState: () => AppState;
   start: (_item: DevelopmentRequest, _viewer: string) => Promise<StartIssueDevelopmentResult>;
   sessions: ReadonlyMap<string, { status: string }>;
-  signals: ReadonlyMap<string, { activity: string; activeSubagents: number; turnActive: boolean }>;
+  signals: ReadonlyMap<
+    string,
+    { activity: string; activeSubagents: number; turnActive: boolean; lastCommandFinishedAt?: number }
+  >;
 }
 const originWorkspaceId = "issue-batch";
 const terminal = new Set(["done", "completed", "failed", "stopped"]);
@@ -36,14 +39,17 @@ export function developmentOccupiesSlot(ctx: BatchContext, record: OperationReco
   const sessionId = String(record.result.sessionId || "");
   if (ctx.sessions.get(sessionId)?.status !== "running") return false;
   const signal = ctx.signals.get(sessionId);
-  return (
-    !signal || signal.turnActive || signal.activeSubagents > 0 || !["done", "failed", "error"].includes(signal.activity)
-  );
+  if (!signal || signal.turnActive || signal.activeSubagents > 0) return true;
+  // The terminal's "done" indicator fades after three seconds, possibly while another
+  // issue is starting. An idle tab alone is not evidence that this turn finished.
+  if (signal.activity === "idle" && (signal.lastCommandFinishedAt ?? 0) >= Date.parse(record.createdAt)) return false;
+  return !["done", "failed", "error"].includes(signal.activity);
 }
 
 export function createDevelopmentBatch(ctx: BatchContext) {
   const { operations } = ctx;
   const controllers = new Map<string, AbortController>();
+  const cancelledBeforeStart = new WeakSet<OperationRecord>();
   let stopped = false;
   async function developmentBatch(input: DevelopmentBatchInput, windowId?: string): Promise<DevelopmentBatchReceipt> {
     const profileId = ctx.getWindowProfileId(windowId);
@@ -51,7 +57,10 @@ export function createDevelopmentBatch(ctx: BatchContext) {
     if (input.action === "cancel") {
       const op = operations.get(input.operationId, profileId);
       if (op?.kind !== kind) throw new Error("This batch is unavailable in this profile.");
-      controllers.get(op.operationId)?.abort();
+      const controller = controllers.get(op.operationId);
+      if (controller) controller.abort();
+      // A retry can see the indexed operation while the registry is still persisting it.
+      else if (!op.finishedAt) cancelledBeforeStart.add(op);
       return { operationId: op.operationId, replayed: !!op.finishedAt };
     }
     const { items, concurrency, idempotencyKey } = input;
@@ -78,6 +87,7 @@ export function createDevelopmentBatch(ctx: BatchContext) {
       async (handle) => {
         const controller = new AbortController();
         controllers.set(handle.record.operationId, controller);
+        if (cancelledBeforeStart.has(handle.record)) controller.abort();
         const failures: string[] = [];
         const pending = new Map<string, string>();
         let next = 0;

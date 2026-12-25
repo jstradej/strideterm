@@ -55,6 +55,39 @@ describe("operation registry", () => {
     }
   }
 
+  test("coalesced keys survive concurrent updates and reload, and are released with their workspace", async () => {
+    const registry = create();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { record } = await registry.accept(input(), async (handle) => {
+      await handle.update({ step: "launching", workspaceId: "ws" });
+      await gate;
+      return { launched: true };
+    });
+    const keys = ["phone-retry", "desktop-retry", "phone-retry"];
+    const retries = keys.map((key) => registry.rememberReplayKey(record, key));
+    release();
+    await Promise.all([...retries, registry.waitForCompletion(record.operationId)]);
+    const restored = create();
+    await restored.load(vi.fn());
+    const run = vi.fn();
+    for (const idempotencyKey of keys) {
+      expect(await restored.accept(input({ idempotencyKey }), run)).toMatchObject({
+        replayed: true,
+        record: { operationId: record.operationId, workspaceId: "ws", status: "succeeded", result: { launched: true } },
+      });
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(restored.findByKey("other", "parent", keys[0])).toBeNull();
+    await expect(
+      restored.accept(input({ idempotencyKey: keys[0], inputHash: "b".repeat(64) }), run),
+    ).rejects.toBeInstanceOf(OperationIdempotencyConflictError);
+    await restored.removeForWorkspace("ws");
+    for (const key of keys) expect(restored.findByKey("default", "parent", key)).toBeNull();
+  });
+
   test("writes the intent before answering and persists steps, artifacts and the outcome", async () => {
     const registry = create();
     let release!: () => void;
