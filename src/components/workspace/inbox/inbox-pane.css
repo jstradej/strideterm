@@ -1,0 +1,307 @@
+/* GitHub-only parts of the inbox. Controls are sized like the filter bar's Sort select (28px, 12px text),
+   and every block keeps the 20px side inset of .azure-inbox__filters. */
+.github-pr-lookup {
+  display: grid;
+  gap: 8px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+/* The panel opens under the folder tabs, so it carries the same frame as the .subtabs-panel below it. */
+@media (min-width: 769px) and (min-height: 501px) {
+  .github-pr-lookup {
+    margin: 0 var(--subtabs-inset, 10px);
+    border: 1px solid var(--tab-line);
+    border-top: 0;
+    border-bottom-color: var(--border);
+    background: var(--panel);
+  }
+}
+.github-pr-lookup__form {
+  --cs-width: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.github-pr-lookup__form input,
+.github-inbox__query input {
+  flex: 1 1 180px;
+  min-width: min(180px, 100%);
+  max-width: 420px;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12px;
+}
+.github-pr-lookup__form :deep(.custom-select__button) {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12px;
+}
+.github-pr-lookup .button,
+.github-inbox__more,
+.github-inbox__views-panel .button {
+  padding: 5px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.github-pr-lookup .disclosure,
+.github-pr-lookup__result {
+  min-width: 0;
+}
+/* Disclosure bodies line up with the summary text, past the chevron. */
+.github-pr-lookup .disclosure > :not(summary) {
+  margin-left: 18px;
+}
+.github-pr-lookup__caption {
+  margin: 0 0 2px;
+  color: var(--inbox-mute, var(--muted));
+  font-size: 11px;
+}
+.github-pr-lookup__branch-filters {
+  flex-basis: 100%;
+}
+.github-pr-lookup__branch-filters[open] > summary {
+  margin-bottom: 8px;
+}
+.github-pr-lookup__submit {
+  display: flex;
+  flex-basis: 100%;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Saved searches, saved PRs, search results, stack layers and saved views: compact rows, no button chrome. */
+.github-pr-lookup__list {
+  gap: 0;
+  margin-bottom: 8px;
+  color: var(--text);
+}
+.github-pr-lookup__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border-radius: 4px;
+}
+.github-pr-lookup__list li:hover {
+  background: rgba(var(--tint), 0.05);
+}
+.github-pr-lookup__item {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.github-pr-lookup__item:hover,
+.github-pr-lookup__item[aria-current="true"] {
+  color: var(--accent);
+}
+.github-pr-lookup__item[aria-current="true"] {
+  font-weight: 600;
+}
+.github-pr-lookup__remove {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+}
+.github-pr-lookup__list li:hover .github-pr-lookup__remove,
+.github-pr-lookup__list li:focus-within .github-pr-lookup__remove {
+  opacity: 1;
+}
+.github-pr-lookup__remove:hover {
+  color: var(--danger-fg, var(--danger));
+}
+@media (hover: none) {
+  .github-pr-lookup__remove {
+    opacity: 1;
+  }
+}
+.github-pr-lookup__result {
+  gap: 8px;
+  font-size: 12px;
+}
+.github-pr-lookup__result h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.github-pr-lookup__result p {
+  margin: 0;
+}
+.github-pr-lookup__branches {
+  color: var(--muted);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+}
+.github-pr-lookup__body {
+  max-height: 14rem;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.03);
+  font-size: 13px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.github-pr-lookup__merge-scope .plain-list li {
+  display: block;
+}
+.github-pr-lookup__branches,
+.github-pr-lookup__merge-request code {
+  overflow-wrap: anywhere;
+}
+/* Minus the disclosure body's 18px indent, or the select runs past the panel edge on a phone. */
+.github-pr-lookup__files > .custom-select {
+  --cs-width: min(420px, calc(100% - 18px));
+}
+.github-pr-lookup__files :deep(.custom-select__button) {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12px;
+}
+/* Secondary actions first, the primary one last, right-aligned like a dialog footer. */
+.github-pr-lookup__actions {
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.github-pr-lookup__actions .git-card__hint {
+  margin: 0 auto 0 0;
+}
+.github-pr-lookup__actions .git-card__hint + .git-card__hint {
+  margin-left: 0;
+}
+.github-pr-lookup__link {
+  text-decoration: none;
+}
+.github-inbox__query .pr-icon {
+  position: absolute;
+  left: 8px;
+  width: 13px;
+  height: 13px;
+  color: var(--inbox-mute);
+  pointer-events: none;
+}
+.github-inbox__views-panel .github-pr-lookup__list {
+  max-height: 240px;
+  margin: 0;
+  overflow-y: auto;
+}
+.github-inbox__views-panel .git-card__hint {
+  margin: 0 6px;
+}
+.github-inbox__views-panel .github-pr-lookup__form {
+  flex-wrap: nowrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.github-inbox__views-panel .github-pr-lookup__form input {
+  min-width: 0;
+}
+.github-inbox__closed-row .button {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+/* Connection cards: the host line is meta text, not body text. */
+.azure-section--connections .docker-card__meta {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+.azure-inbox__more-select :deep(.custom-select__button) {
+  height: 100%;
+  padding: 0;
+  border: 0;
+}
+.azure-inbox__sort :deep(.custom-select__button) {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12px;
+}
+@media (max-width: 768px), (max-height: 500px) {
+  .github-pr-lookup {
+    padding: 8px 16px;
+  }
+  /* Every tap target here is at least 36px tall, links styled as buttons included. */
+  .github-pr-lookup .button,
+  .github-inbox__closed .button,
+  .github-inbox__views-panel .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 36px;
+  }
+  /* Look up: the reference takes the whole first row, the account and the button share the second. */
+  .github-pr-lookup > .github-pr-lookup__form > input {
+    order: -1;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .github-pr-lookup > .github-pr-lookup__form > .custom-select {
+    flex: 1 1 0;
+    --cs-width: 100%;
+  }
+  .github-pr-lookup__search-form > input:first-child,
+  .github-pr-lookup__search-form > .github-pr-lookup__branch-filters,
+  .github-pr-lookup__search-form > .github-pr-lookup__submit {
+    grid-column: 1 / -1;
+  }
+  .github-pr-lookup__branch-filters .github-pr-lookup__form {
+    flex-wrap: nowrap;
+  }
+  .github-pr-lookup__branch-filters input {
+    flex: 1 1 0;
+  }
+  .github-pr-lookup__submit .button {
+    flex: 1 1 0;
+  }
+  /* Result actions fill their rows instead of leaving the primary one alone at the right edge. */
+  .github-pr-lookup__actions .git-card__hint {
+    flex-basis: 100%;
+  }
+  .github-pr-lookup__actions .button {
+    flex: 1 1 auto;
+  }
+  .github-inbox__closed-row .button {
+    margin-left: auto;
+  }
+  .github-pr-lookup__item,
+  .github-pr-lookup__remove {
+    min-height: 36px;
+  }
+  /* The panel takes over the 36px strip the content reserves under the pinned tab and action triggers. */
+  .github-pr-lookup {
+    margin-top: 36px;
+  }
+  .github-pr-lookup__form input,
+  .github-inbox__query input,
+  .github-pr-lookup__form :deep(.custom-select__button) {
+    height: auto;
+    min-height: 36px;
+  }
+}

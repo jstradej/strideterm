@@ -1,4 +1,5 @@
 import { inject, type InjectionKey } from "vue";
+import type { useInboxConnectionFocus } from "../../../composables/useInboxConnectionFocus.js";
 import { useInboxPaneState } from "./useInboxPaneState.js";
 import { useGitLabLookup } from "./useGitLabLookup.js";
 import { useGitHubLookup } from "./useGitHubLookup.js";
@@ -60,7 +61,7 @@ export function createInboxContext(props: {
   return { shared, ...state, ...gitlab, ...github, ...saved, ...filters, ...grouping, ...actions };
 }
 
-export type InboxContext = ReturnType<typeof createInboxContext>;
+export type InboxContext = ReturnType<typeof createInboxContext> & ReturnType<typeof useInboxConnectionFocus>;
 
 export const inboxContextKey: InjectionKey<InboxContext> = Symbol("inboxContextKey");
 
