@@ -659,7 +659,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import DiffLoadingIndicator from "../../shared/DiffLoadingIndicator.vue";
 import { Splitpanes, Pane } from "splitpanes";
 import "splitpanes/dist/splitpanes.css";
@@ -668,7 +668,6 @@ import { useGitUiStore } from "../../../stores/git-ui.js";
 import { useIsNarrow } from "../../../composables/useIsNarrow.js";
 import { useCommitContextMenu } from "../../../composables/useCommitContextMenu.js";
 import { useMonacoDiffLoader } from "../../../composables/useMonacoDiffLoader.js";
-import { useContextMenu } from "../../../composables/useContextMenu.js";
 import GitOperationCard from "./GitOperationCard.vue";
 import GitTreeGraph from "./GitTreeGraph.vue";
 import GitCommitLog from "./GitCommitLog.vue";
@@ -680,12 +679,11 @@ import GitHistoryFilters from "./GitHistoryFilters.vue";
 import HistoryRangePicker from "./HistoryRangePicker.vue";
 import GitCommitContextMenu from "./GitCommitContextMenu.vue";
 import GitDiffStat from "./GitDiffStat.vue";
-import { isRemoteRef, resolveBaseRef } from "./base-ref.js";
-import { buildBranchForest, type BranchForestNode } from "./branch-forest.js";
-import { submitPullRequest } from "./pull-request-submit.js";
+import { isRemoteRef } from "./base-ref.js";
+import { useGitPaneLayout } from "./useGitPaneLayout.js";
+import { useBranchTree, type GraphCommit } from "./useBranchTree.js";
+import { useBranchTabActions } from "./useBranchActions.js";
 import { REVIEW_PROVIDERS, type ReviewProviderId } from "../../../../electron/shared/review-providers.js";
-import { useBranchActions } from "./branch-actions.js";
-import { clampGitPaneSizes, getGitPaneSizes } from "./git-pane-sizing.js";
 
 const MonacoDiffPanel = defineAsyncComponent({
   loader: () => import("../../shared/MonacoDiffPanel.vue"),
@@ -734,134 +732,8 @@ const prNoun = computed(() => (props.reviewProvider ? REVIEW_PROVIDERS[props.rev
 const prNounShort = computed(() => (props.reviewProvider ? REVIEW_PROVIDERS[props.reviewProvider].prNounShort : "PR"));
 const gitUiStore = useGitUiStore();
 const { isMobile } = useIsNarrow();
-const gitPanesRoot = ref<HTMLElement | null>(null);
-const paneSizes = ref<number[]>([24, 44, 32]);
-const paneMinSizes = ref<number[]>([18, 28, 20]);
-const paneWidth = ref(0);
-const treeIntrinsicWidth = ref(280);
-const treeIntrinsicWidths = new Map<string, number>();
-const manualPaneSizes = new Map<string, number[]>();
-let paneResizeObserver: ResizeObserver | null = null;
-let currentPaneKey = "";
-const paneMode = computed(() => (props.compactHistory ? "history" : "branches"));
-const paneStateKey = computed(
-  () =>
-    `${encodeURIComponent(props.profileId || "default")}:${encodeURIComponent(props.workspaceId)}:${encodeURIComponent(props.activeRootPath || "")}:${paneMode.value}`,
-);
-function applyDefaultPaneSizes() {
-  if (!paneWidth.value) {
-    paneSizes.value = paneMode.value === "branches" ? [24, 44, 32] : [55, 45];
-    paneMinSizes.value = paneMode.value === "branches" ? [18, 28, 20] : [30, 20];
-    return;
-  }
-  const layout = getGitPaneSizes(paneWidth.value, paneMode.value, treeIntrinsicWidth.value);
-  paneSizes.value = layout.sizes;
-  paneMinSizes.value = layout.minSizes;
-}
-function updatePaneConstraints(width: number) {
-  paneWidth.value = width;
-  if (!width) return;
-  const layout = getGitPaneSizes(width, paneMode.value, treeIntrinsicWidth.value);
-  paneMinSizes.value = layout.minSizes;
-  if (!manualPaneSizes.has(paneStateKey.value)) {
-    paneSizes.value = layout.sizes;
-    return;
-  }
-  const current = manualPaneSizes.get(paneStateKey.value) || paneSizes.value;
-  const clamped = clampGitPaneSizes(current, layout.minSizes);
-  paneSizes.value = clamped;
-  manualPaneSizes.set(paneStateKey.value, clamped);
-}
-function onGitPaneResize(event: {
-  panes?: Array<{ size: number }>;
-  index?: number;
-  prevPane?: { size: number };
-  nextPane?: { size: number };
-}) {
-  const sizes = event.panes?.map((pane) => pane.size);
-  if (!sizes?.length) return;
-  const clamped = clampGitPaneSizes(sizes, paneMinSizes.value);
-  // Splitpanes can leave a gap at its combined minimum. Its event exposes the
-  // active pane records; keep those in sync even when the corrected prop is
-  // unchanged and Vue therefore would not notify the pane's prop watcher.
-  if (event.index !== undefined && event.prevPane && event.nextPane) {
-    event.prevPane.size = clamped[event.index] ?? event.prevPane.size;
-    event.nextPane.size = clamped[event.index + 1] ?? event.nextPane.size;
-  }
-  paneSizes.value = clamped;
-  manualPaneSizes.set(paneStateKey.value, clamped);
-}
-function measureTreeIntrinsicWidth(): number {
-  const rows = gitPanesRoot.value?.querySelectorAll(".branch-node__row");
-  if (!rows?.length) return 0;
-  let widest = 0;
-  for (const row of rows) {
-    const style = getComputedStyle(row);
-    let contentWidth = 2 + parseFloat(style.paddingLeft || "0") + parseFloat(style.paddingRight || "0");
-    const children = Array.from(row.children) as HTMLElement[];
-    for (const child of children) {
-      if (child.classList.contains("branch-node__spacer")) continue;
-      if (child.classList.contains("branch-node__label")) {
-        const range = document.createRange();
-        range.selectNodeContents(child);
-        if (typeof range.getBoundingClientRect !== "function") return 0;
-        contentWidth += range.getBoundingClientRect().width;
-      } else {
-        contentWidth += child.getBoundingClientRect().width;
-      }
-    }
-    contentWidth += Math.max(0, children.length - 1) * (parseFloat(style.columnGap || style.gap || "0") || 0);
-    widest = Math.max(widest, contentWidth);
-  }
-  return widest ? Math.min(340, Math.max(220, widest)) : 0;
-}
-async function measureInitialTreeWidth() {
-  const key = paneStateKey.value;
-  if (paneMode.value !== "branches" || treeIntrinsicWidths.has(key) || manualPaneSizes.has(key)) return;
-  await nextTick();
-  const width = measureTreeIntrinsicWidth();
-  if (!width || paneStateKey.value !== key || manualPaneSizes.has(key)) return;
-  treeIntrinsicWidths.set(key, width);
-  treeIntrinsicWidth.value = width;
-  applyDefaultPaneSizes();
-}
-watch(
-  paneStateKey,
-  (key) => {
-    if (key === currentPaneKey) return;
-    currentPaneKey = key;
-    treeIntrinsicWidth.value = treeIntrinsicWidths.get(key) || 280;
-    const saved = manualPaneSizes.get(key);
-    if (saved) {
-      paneSizes.value = [...saved];
-      if (paneWidth.value) {
-        const layout = getGitPaneSizes(paneWidth.value, paneMode.value, treeIntrinsicWidth.value);
-        paneMinSizes.value = layout.minSizes;
-        paneSizes.value = clampGitPaneSizes(saved, layout.minSizes);
-      }
-    } else {
-      applyDefaultPaneSizes();
-    }
-    void measureInitialTreeWidth();
-  },
-  { immediate: true },
-);
-watch(
-  gitPanesRoot,
-  (root) => {
-    paneResizeObserver?.disconnect();
-    paneResizeObserver = null;
-    if (typeof ResizeObserver === "undefined" || !root) return;
-    paneResizeObserver = new ResizeObserver((entries) => {
-      updatePaneConstraints(entries[0]?.contentRect.width || root.clientWidth || 0);
-    });
-    paneResizeObserver.observe(root);
-    updatePaneConstraints(root.clientWidth);
-    void measureInitialTreeWidth();
-  },
-  { flush: "post" },
-);
-onBeforeUnmount(() => paneResizeObserver?.disconnect());
+const { gitPanesRoot, paneSizes, paneMinSizes, paneMode, onGitPaneResize, measureInitialTreeWidth } =
+  useGitPaneLayout(props);
 type GitHistorySelection = ReturnType<typeof gitUiStore.getGitHistorySelection>;
 const defaultHistorySelection: GitHistorySelection = {
   ref: "",
@@ -981,393 +853,37 @@ function onHistoryRefChange(value: string) {
   gitUiStore.recordGitHistoryRef(props.workspaceId, value, props.activeRootPath || "", props.profileId || "default");
 }
 
-// Ctrl/Cmd-click multi-selection of local branches for bulk delete.
-// A plain click clears this; Ctrl/Cmd-click toggles a ref in the set.
-// We keep the Set in a ref and replace it wholesale to ensure reactivity.
-const multiSelectedRefs = ref<Set<string>>(new Set());
-
-const branchesLoading = computed(() => props.gitUi?.branchesLoading === true);
-const branchesError = computed(() => String(props.gitUi?.branchesError || ""));
-
-// True while the first branch list AND first graph fetch are both pending —
-// we hide the (empty) panes behind a spinner instead of flashing "No commits
-// found" / "No branches" during the cold start.
-const isInitialLoading = computed(() => {
-  const haveBranches = !!props.gitUi?.branchList;
-  const haveGraph = (props.gitUi?.graph?.commits?.length ?? 0) > 0 || !!props.gitUi?.graphError;
-  return (branchesLoading.value && !haveBranches) || (props.gitUi?.graphLoading === true && !haveGraph);
-});
-
-interface LocalBranch {
-  name: string;
-  isCurrent: boolean;
-  upstream: string;
-  ahead: number;
-  behind: number;
-  lastCommit: string;
-  lastSubject: string;
-  lastAuthor: string;
-  lastRelativeDate: string;
-  lastCommitTimestamp: number;
-  merged: boolean;
-  worktreePath?: string;
-}
-interface RemoteBranch {
-  name: string;
-  remote: string;
-  shortName: string;
-  lastCommit: string;
-  lastSubject: string;
-  lastAuthor: string;
-  lastRelativeDate: string;
-  lastCommitTimestamp: number;
-  isDefault: boolean;
-}
-interface TagEntry {
-  name: string;
-  hash?: string;
-  shortHash?: string;
-  subject?: string;
-}
-
-const branchList = computed<{
-  current: string;
-  upstream: string;
-  local: LocalBranch[];
-  remotes: RemoteBranch[];
-  defaultBranch: string;
-  defaultRemote: string;
-}>(() => {
-  const bl = props.gitUi?.branchList || {};
-  return {
-    current: bl.current || "",
-    upstream: bl.upstream || "",
-    local: (bl.local as LocalBranch[]) || [],
-    remotes: (bl.remotes as RemoteBranch[]) || [],
-    defaultBranch: bl.defaultBranch || String(props.snapshot?.defaultBranch || ""),
-    defaultRemote: bl.defaultRemote || String(props.snapshot?.defaultRemote || ""),
-  };
-});
-
-const tags = computed<TagEntry[]>(() => (props.gitUi?.tags as TagEntry[]) || []);
-
-const isDirty = computed(() => !!props.snapshot?.dirty);
-
-const localShortNames = computed(() => new Set(branchList.value.local.map((b) => b.name)));
-
-// Names of all remotes for the local/remote distinction in BranchSelectPopover.
-// Always merge the parent's prop (from snapshot.remotes) with names observed
-// in branchList.remotes — `git remote -v` may list a subset (e.g. only
-// origin) while the user has tracking branches from other remotes (`vk/…`,
-// `jdoe/…`). Union covers both.
-const effectiveRemoteNames = computed<string[]>(() => {
-  const fromProps = props.remoteNames || [];
-  const fromBranchList = branchList.value.remotes.map((r) => r.remote);
-  return Array.from(new Set([...fromProps, ...fromBranchList].filter(Boolean)));
-});
-const branchTreeStateKey = computed(
-  () =>
-    `git-branches-expanded:${encodeURIComponent(props.profileId || "default")}:${encodeURIComponent(props.workspaceId)}:${encodeURIComponent(props.activeRootPath || "")}`,
-);
-
-// --- Build the hierarchical branch tree ----------------------------------
-//
-// Sections:
-//   HEAD          → single node pointing at the current branch
-//   Local         → tree of local branches, split by "/" so feature/foo
-//                   appears under a collapsible "feature" folder
-//   Remote/<r>    → one section per remote name (origin, upstream, …) with
-//                   the same `/`-split sub-tree
-//   Tags          → flat list of tag names
-//
-// `search` filters branch/tag names case-insensitively; folders are kept
-// when at least one descendant matches.
-
-// Epoch-seconds cutoff for the branch date filter. 0 means "no filter".
-// Custom mode reads the date input as local midnight; invalid input → no
-// filter rather than dropping every branch silently.
-function branchDateCutoff(): number {
-  const now = Math.floor(Date.now() / 1000);
-  switch (branchDateFilter.value) {
-    case "day":
-      return now - 86400;
-    case "week":
-      return now - 7 * 86400;
-    case "month":
-      return now - 30 * 86400;
-    case "custom": {
-      if (!branchCustomSince.value) return 0;
-      const t = Date.parse(branchCustomSince.value);
-      return Number.isNaN(t) ? 0 : Math.floor(t / 1000);
-    }
-    default:
-      return 0;
-  }
-}
-
-const branchTree = computed<BranchTreeNode[]>(() => {
-  const q = search.value.trim().toLowerCase();
-  const head = branchList.value.current;
-  const cutoff = branchDateCutoff();
-  const sortMode = branchSort.value;
-  const out: BranchTreeNode[] = [];
-
-  if (head) {
-    out.push({
-      key: "head",
-      kind: "section",
-      label: "HEAD (Current Branch)",
-      icon: "★",
-      children: [
-        {
-          key: `head:${head}`,
-          kind: "branch-local",
-          label: head,
-          ref: head,
-          isCurrent: true,
-          upstream: branchList.value.upstream,
-          children: [],
-        },
-      ],
-    });
-  }
-
-  // Build a `/`-split forest from a list of names, via the shared pure
-  // helper in ./branch-forest.ts (also used by BranchSelectPopover.vue).
-  type ForestEntry = { shortName: string; ref: string; meta: BranchTreeNode["meta"]; kind: BranchTreeNode["kind"] };
-
-  const localEntries: ForestEntry[] = branchList.value.local.map((branch) => ({
-    shortName: branch.name,
-    ref: branch.name,
-    kind: "branch-local",
-    meta: {
-      ahead: branch.ahead,
-      behind: branch.behind,
-      upstream: branch.upstream,
-      merged: branch.merged,
-      lastCommit: branch.lastCommit,
-      lastSubject: branch.lastSubject,
-      lastAuthor: branch.lastAuthor,
-      lastRelativeDate: branch.lastRelativeDate,
-      lastCommitTimestamp: branch.lastCommitTimestamp,
-      isCurrent: branch.isCurrent,
-      ...(branch.worktreePath ? { worktreePath: branch.worktreePath } : {}),
-    },
-  }));
-  const remoteEntries: ForestEntry[] = branchList.value.remotes.map((branch) => ({
-    shortName: branch.shortName,
-    ref: branch.name,
-    kind: "branch-remote",
-    meta: {
-      remote: branch.remote,
-      lastCommit: branch.lastCommit,
-      lastSubject: branch.lastSubject,
-      lastAuthor: branch.lastAuthor,
-      lastRelativeDate: branch.lastRelativeDate,
-      lastCommitTimestamp: branch.lastCommitTimestamp,
-      hasLocal: localShortNames.value.has(branch.shortName),
-      isDefault: branch.isDefault,
-    },
-  }));
-
-  function toBranchTreeNodes(nodes: BranchForestNode<ForestEntry>[]): BranchTreeNode[] {
-    return nodes.map((n) => {
-      if (n.kind === "folder") {
-        return { key: n.key, kind: "folder", label: n.label, ref: "", children: toBranchTreeNodes(n.children) };
-      }
-      return {
-        key: n.key,
-        kind: n.payload.kind,
-        label: n.label,
-        ref: n.ref,
-        isCurrent: n.payload.kind === "branch-local" && n.ref === head,
-        meta: n.payload.meta,
-        children: [],
-      };
-    });
-  }
-
-  function buildForest(entries: ForestEntry[], keyPrefix: string): BranchTreeNode[] {
-    const filtered = q ? entries.filter((e) => e.shortName.toLowerCase().includes(q)) : entries;
-    const forest = buildBranchForest(
-      filtered.map((entry) => ({ path: entry.shortName, ref: entry.ref, payload: entry })),
-      keyPrefix,
-      (a, b) => {
-        if (sortMode === "newest" || sortMode === "oldest") {
-          const ta = a.payload.meta?.lastCommitTimestamp || 0;
-          const tb = b.payload.meta?.lastCommitTimestamp || 0;
-          if (ta !== tb) return sortMode === "newest" ? tb - ta : ta - tb;
-          return a.label.localeCompare(b.label);
-        }
-        // "name" mode — current branch always floats to the top.
-        const aCurrent = a.payload.kind === "branch-local" && a.ref === head;
-        const bCurrent = b.payload.kind === "branch-local" && b.ref === head;
-        if (aCurrent && !bCurrent) return -1;
-        if (!aCurrent && bCurrent) return 1;
-        return a.label.localeCompare(b.label);
-      },
-    );
-    return toBranchTreeNodes(forest);
-  }
-
-  const important = new Map<string, { entry: ForestEntry; isDefault: boolean; isBase: boolean; isFavorite: boolean }>();
-  function passesImportantFilters(entry: ForestEntry): boolean {
-    if (entry.kind === "branch-local") {
-      if (!showLocal.value || (showMerged.value && !entry.meta?.merged && !entry.meta?.isCurrent)) return false;
-      return cutoff === 0 || !!entry.meta?.isCurrent || (entry.meta?.lastCommitTimestamp || 0) >= cutoff;
-    }
-    if (entry.kind === "branch-remote") {
-      return (
-        showRemotes.value &&
-        (cutoff === 0 ||
-          ((entry.meta?.lastCommitTimestamp || 0) > 0 && (entry.meta?.lastCommitTimestamp || 0) >= cutoff))
-      );
-    }
-    return false;
-  }
-  function addImportant(entry: ForestEntry | undefined, reason: "base" | "favorite" | "default") {
-    if (!entry || !passesImportantFilters(entry)) return;
-    const identity = `${entry.kind}:${entry.ref}`;
-    const current = important.get(identity) || { entry, isDefault: false, isBase: false, isFavorite: false };
-    if (reason === "default") current.isDefault = true;
-    if (reason === "base") current.isBase = true;
-    if (reason === "favorite") current.isFavorite = true;
-    important.set(identity, current);
-  }
-
-  const defaultRemoteRef =
-    branchList.value.defaultRemote && branchList.value.defaultBranch
-      ? `${branchList.value.defaultRemote}/${branchList.value.defaultBranch}`
-      : "";
-  const defaultRemote =
-    remoteEntries.find((entry) => entry.ref === defaultRemoteRef) ||
-    remoteEntries.find((entry) => entry.meta?.remote === branchList.value.defaultRemote && entry.meta?.isDefault) ||
-    remoteEntries.find((entry) => entry.meta?.isDefault);
-  if (defaultRemote) addImportant(defaultRemote, "default");
-  else
-    addImportant(
-      localEntries.find((entry) => entry.ref === branchList.value.defaultBranch),
-      "default",
-    );
-
-  const baseResolution = resolveBaseRef(
-    props.baseBranch,
-    [...localEntries.map((entry) => entry.ref), ...remoteEntries.map((entry) => entry.ref)],
-    effectiveRemoteNames.value,
-    branchList.value.defaultRemote,
-  );
-  const baseEntry = isRemoteRef(baseResolution.opRef, effectiveRemoteNames.value)
-    ? remoteEntries.find((entry) => entry.ref === baseResolution.opRef)
-    : localEntries.find((entry) => entry.ref === baseResolution.opRef);
-  addImportant(baseEntry, "base");
-
-  for (const favorite of historyPreferences.value.favorites) {
-    addImportant(
-      localEntries.find((entry) => entry.ref === favorite),
-      "favorite",
-    );
-    addImportant(
-      remoteEntries.find((entry) => entry.ref === favorite),
-      "favorite",
-    );
-  }
-
-  const importantNodes = Array.from(important.values())
-    .filter(({ entry }) => !q || entry.ref.toLowerCase().includes(q))
-    .map(
-      ({ entry, isDefault, isBase, isFavorite }) =>
-        ({
-          key: `important:${entry.kind}:${entry.ref}`,
-          kind: entry.kind,
-          label: entry.ref,
-          ref: entry.ref,
-          isCurrent: entry.kind === "branch-local" && entry.ref === head,
-          meta: { ...entry.meta, isDefault: isDefault || entry.meta?.isDefault, isBase, isFavorite },
-          children: [],
-        }) satisfies BranchTreeNode,
-    );
-  if (importantNodes.length) {
-    out.push({
-      key: "important",
-      kind: "section",
-      label: "Important",
-      icon: "★",
-      children: importantNodes,
-      meta: { count: importantNodes.length },
-    });
-  }
-
-  // ---- Local ----
-  if (showLocal.value) {
-    const locals = localEntries
-      .filter((entry) => !showMerged.value || entry.meta?.merged || entry.meta?.isCurrent)
-      // Date cutoff: drop branches older than the cutoff EXCEPT the current
-      // branch — hiding HEAD while it's still checked out is jarring. A
-      // timestamp of 0 means "unknown" (old git output); we drop those when
-      // the user has actively asked for a recent-activity filter.
-      .filter((entry) => cutoff === 0 || entry.meta?.isCurrent || (entry.meta?.lastCommitTimestamp || 0) >= cutoff);
-    const localTree = buildForest(locals, "local");
-    if (localTree.length) {
-      out.push({
-        key: "local",
-        kind: "section",
-        label: "Local",
-        icon: "⌥",
-        children: localTree,
-        meta: { count: locals.length },
-      });
-    }
-  }
-
-  // ---- Remotes ----
-  if (showRemotes.value) {
-    const byRemote = new Map<string, ForestEntry[]>();
-    for (const r of remoteEntries) {
-      // Same cutoff as locals. Remote tips don't have an "isCurrent"
-      // escape hatch, so they're filtered strictly.
-      if (cutoff !== 0 && !((r.meta?.lastCommitTimestamp || 0) > 0 && (r.meta?.lastCommitTimestamp || 0) >= cutoff))
-        continue;
-      const remote = String(r.meta?.remote || "");
-      const list = byRemote.get(remote) || [];
-      list.push(r);
-      byRemote.set(remote, list);
-    }
-    const remoteNames = Array.from(byRemote.keys()).sort();
-    for (const remoteName of remoteNames) {
-      const entries = byRemote.get(remoteName) || [];
-      const subTree = buildForest(entries, `remote:${remoteName}`);
-      if (!subTree.length) continue;
-      out.push({
-        key: `remote:${remoteName}`,
-        kind: "section",
-        label: `Remote · ${remoteName}`,
-        icon: "☁",
-        children: subTree,
-        meta: { count: entries.length },
-      });
-    }
-  }
-
-  // ---- Tags ----
-  const tagNames = showTags.value ? tags.value.map((t) => t.name).filter((n) => !q || n.toLowerCase().includes(q)) : [];
-  if (tagNames.length) {
-    const mapped = tagNames.map((name) => ({
-      shortName: name,
-      ref: name,
-      kind: "tag" as const,
-      meta: { tag: true },
-    }));
-    out.push({
-      key: "tags",
-      kind: "section",
-      label: "Tags",
-      icon: "🏷",
-      children: buildForest(mapped, "tag"),
-      meta: { count: tagNames.length },
-    });
-  }
-
-  return out;
+const graphRequested = ref(false);
+const {
+  multiSelectedRefs,
+  branchesLoading,
+  branchesError,
+  isInitialLoading,
+  branchList,
+  tags,
+  isDirty,
+  effectiveRemoteNames,
+  branchTreeStateKey,
+  branchTree,
+  graphLoading,
+  graphLoadingMore,
+  graphPending,
+  graphError,
+  rawCommits,
+  head,
+  refs,
+} = useBranchTree({
+  props,
+  search,
+  showLocal,
+  showRemotes,
+  showTags,
+  showMerged,
+  branchDateFilter,
+  branchCustomSince,
+  branchSort,
+  historyPreferences,
+  graphRequested,
 });
 
 watch(
@@ -1376,27 +892,6 @@ watch(
     if (props.gitUi?.branchList && !branchesLoading.value) void measureInitialTreeWidth();
   },
 );
-
-// --- Commit graph state (per-branch filter applied via gitLoadGraph) ----
-
-interface GraphCommit {
-  hash: string;
-  shortHash: string;
-  parents: string[];
-  subject: string;
-  author: string;
-  relativeDate: string;
-  isoDate: string;
-  refs: string[];
-}
-
-const graphLoading = computed(() => props.gitUi?.graphLoading === true);
-const graphLoadingMore = computed(() => props.gitUi?.graphLoadingMore === true);
-const graphPending = computed(() => !graphRequested.value && !props.gitUi?.branchList);
-const graphError = computed(() => String(props.gitUi?.graphError || ""));
-const rawCommits = computed<GraphCommit[]>(() => (props.gitUi?.graph?.commits as GraphCommit[]) || []);
-const head = computed(() => String(props.gitUi?.graph?.head || ""));
-const refs = computed<Record<string, string>>(() => (props.gitUi?.graph?.refs as Record<string, string>) || {});
 
 // --- Commit-list filters (JetBrains-style) ------------------------------
 // All four filters (User / Date / Paths / Sort) hit the backend so the lane
@@ -1472,7 +967,6 @@ const compareDiffStat = computed<Record<string, unknown> | null>(() => {
 // watch avoids the previous "fetch graph with empty branchSpec, then set
 // selectedRef = HEAD, then have a stale graph mislabeled" sequence.
 const selectedRefInitFor = ref<string>("");
-const graphRequested = ref(false);
 watch(
   () => [props.workspaceId, branchList.value.current] as const,
   ([workspaceId, current]) => {
@@ -1801,163 +1295,45 @@ function onMultiToggleRef(ref: string) {
   multiSelectedRefs.value = next;
 }
 
-// Flat, deduped list of deletable local refs in tree display order. Used as
-// the index space for shift-click range selection.
-function collectLocalFlat(nodes: BranchTreeNode[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  function walk(arr: BranchTreeNode[]) {
-    for (const n of arr) {
-      if (n.kind === "branch-local" && n.ref && !n.isCurrent && !seen.has(n.ref)) {
-        seen.add(n.ref);
-        out.push(n.ref);
-      }
-      if (n.children?.length) walk(n.children);
-    }
-  }
-  walk(nodes);
-  return out;
-}
-
-function onRangeSelectRef(ref: string) {
-  const flat = collectLocalFlat(branchTree.value);
-  const targetIdx = flat.indexOf(ref);
-  if (targetIdx < 0) return; // Target isn't a deletable local branch.
-  // Anchor: current single selection if it's a local non-current branch.
-  // No anchor (e.g. user shift-clicks first) → fall back to just selecting
-  // the clicked ref, so shift+click never silently does nothing.
-  const anchor = selectedRef.value;
-  const anchorIdx = anchor ? flat.indexOf(anchor) : -1;
-  if (anchorIdx < 0) {
-    multiSelectedRefs.value = new Set([ref]);
-    return;
-  }
-  const [lo, hi] = anchorIdx <= targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
-  multiSelectedRefs.value = new Set(flat.slice(lo, hi + 1));
-}
-
-function onMobileSelectRef(ref: string) {
-  onSelectRef(ref);
-  if (ref) mobileView.value = "commits";
-}
-
-const branchActions = useBranchActions(
-  () => props.workspaceId,
-  () => refreshAll(true),
-);
-
-function onNewBranchFrom(ref: string) {
-  startFrom.value = ref;
-  newBranchName.value = "";
-  newBranchVisible.value = true;
-}
-
-function cancelNewBranch() {
-  newBranchVisible.value = false;
-  newBranchName.value = "";
-  startFrom.value = "";
-}
-
-async function onCreateBranch() {
-  const name = newBranchName.value.trim();
-  if (!name) return;
-  await gitUiStore.gitCreateBranch(props.workspaceId, name, startFrom.value);
-  cancelNewBranch();
-  refreshAll(true);
-}
-
-async function onCheckout(ref: string) {
-  await gitUiStore.gitCheckoutBranch(props.workspaceId, ref);
-  refreshAll(true);
-}
-
-async function onCheckoutRemote(remoteRef: string) {
-  await gitUiStore.gitCheckoutRemoteBranch(props.workspaceId, remoteRef);
-  refreshAll(true);
-}
-
-function onDeleteLocal(ref: string) {
-  // Bulk path: Ctrl/Cmd-clicked one or more branches and the right-click
-  // target is in that set. Operate on the whole set instead of just `ref`.
-  if (multiSelectedRefs.value.size > 1 && multiSelectedRefs.value.has(ref)) {
-    onBulkDeleteLocal(Array.from(multiSelectedRefs.value));
-    return;
-  }
-  const entry = branchList.value.local.find((b) => b.name === ref);
-  if (entry) branchActions.deleteLocal(entry);
-}
-
-function onBulkDeleteLocal(refs: string[]) {
-  // Resolve each ref against the current branchList so we know which are
-  // checked out in a worktree (those go through `removeWorktree` instead
-  // of `branch -d`) and which have unmerged commits (those need -D / force).
-  const entries = refs
-    .map((r) => branchList.value.local.find((b) => b.name === r))
-    .filter((b): b is LocalBranch => !!b && !b.isCurrent);
-  if (!entries.length) return;
-  const worktreeEntries = entries.filter((b) => !!b.worktreePath);
-  const unmergedEntries = entries.filter((b) => !b.merged);
-
-  // One bulk confirm covers everything — no per-branch prompts during the
-  // loop. Mirrors how IDEA handles multi-branch delete.
-  const lines: string[] = entries.map((b) => {
-    const tags: string[] = [];
-    if (b.worktreePath) tags.push("worktree");
-    if (!b.merged) tags.push("unmerged");
-    return tags.length ? `• ${b.name} (${tags.join(", ")})` : `• ${b.name}`;
-  });
-  const extras: string[] = [];
-  if (worktreeEntries.length) {
-    extras.push(
-      `${worktreeEntries.length} worktree director${worktreeEntries.length === 1 ? "y" : "ies"} will also be removed.`,
-    );
-  }
-  if (unmergedEntries.length) {
-    extras.push(
-      `${unmergedEntries.length} branch${unmergedEntries.length === 1 ? " has" : "es have"} unmerged commits — they will be lost.`,
-    );
-  }
-  appStore.openDialog("ConfirmDialog", {
-    eyebrow: "Git",
-    title: `Delete ${entries.length} branches?`,
-    message: [...lines, ...(extras.length ? ["", ...extras] : [])].join("\n"),
-    confirmLabel: "Delete all",
-    danger: true,
-    onCancel: () => appStore.closeDialog(),
-    onConfirm: async () => {
-      appStore.closeDialog();
-      // Sequential — git on one repo serializes index writes anyway, and
-      // any per-branch failure leaves the rest in a known state.
-      for (const b of entries) {
-        if (b.worktreePath) {
-          await gitUiStore.gitRemoveWorktree(props.workspaceId, b.worktreePath, true);
-        } else {
-          await gitUiStore.gitDeleteBranch(props.workspaceId, b.name, !b.merged);
-        }
-      }
-      multiSelectedRefs.value = new Set();
-      refreshAll(true);
-    },
-  });
-}
-
-function onDeleteRemote(remoteRef: string) {
-  branchActions.deleteRemote(remoteRef);
-}
-
-function onRename(ref: string) {
-  branchActions.rename(ref);
-}
-
-// When the target is a remote-tracking ref (e.g. origin/develop), fetch first
-// so the rebase/merge runs against the latest — matches the Update card.
-function onMergeInto(ref: string) {
-  gitUiStore.gitMergeBase(props.workspaceId, ref, { fetchFirst: isRemoteRef(ref, effectiveRemoteNames.value) });
-}
-
-function onRebaseOnto(ref: string) {
-  gitUiStore.gitRebaseBase(props.workspaceId, ref, { fetchFirst: isRemoteRef(ref, effectiveRemoteNames.value) });
-}
+const {
+  onRangeSelectRef,
+  onMobileSelectRef,
+  onNewBranchFrom,
+  cancelNewBranch,
+  onCreateBranch,
+  onCheckout,
+  onCheckoutRemote,
+  onDeleteLocal,
+  onDeleteRemote,
+  onRename,
+  onMergeInto,
+  onRebaseOnto,
+  copyToClipboard,
+  fileMenu,
+  fileMenuRef,
+  onCommitFileContextMenu,
+  copyAbsolutePath,
+  copyRelativePath,
+  onCreatePrForBranch,
+  openCreatePullRequestDialog,
+} = useBranchTabActions({
+  props,
+  appStore,
+  gitUiStore,
+  prNoun,
+  prNounShort,
+  branchList,
+  branchTree,
+  effectiveRemoteNames,
+  multiSelectedRefs,
+  selectedRef,
+  mobileView,
+  newBranchVisible,
+  newBranchName,
+  startFrom,
+  onSelectRef,
+  refreshAll,
+});
 
 // --- Commit selection + file diff ---------------------------------------
 
@@ -2144,190 +1520,6 @@ const { ctxMenu, onCommitContextMenu, onMenuPick } = useCommitContextMenu({
   onOpenCommitDialog,
   openCreatePullRequestDialog,
 });
-
-async function copyToClipboard(text: string) {
-  if (typeof navigator === "undefined" || !navigator.clipboard) return;
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch (err) {
-    const notifStore = (await import("../../../stores/notifications.js")).useNotificationStore();
-    notifStore.showError("Copy failed", err || "The browser blocked clipboard access.", {
-      workspaceId: props.workspaceId,
-    });
-  }
-}
-
-// --- Commit file context menu (copy absolute / relative path) -----------
-const fileMenu = ref<{ x: number; y: number; path: string } | null>(null);
-const fileMenuRef = ref<HTMLElement | null>(null);
-
-function onCommitFileContextMenu(payload: { path: string; name: string; kind: "file" | "dir"; x: number; y: number }) {
-  fileMenu.value = { x: payload.x, y: payload.y, path: payload.path };
-}
-
-// Join the repo-relative path onto activeRootPath using the root's own
-// separator, so the absolute path reads natively on Windows and POSIX alike.
-function toAbsolutePath(relPath: string): string {
-  const root = props.activeRootPath || "";
-  if (!root) return relPath;
-  const sep = root.includes("\\") ? "\\" : "/";
-  const rel = sep === "\\" ? relPath.replace(/\//g, "\\") : relPath;
-  return `${root.replace(/[\\/]+$/, "")}${sep}${rel}`;
-}
-
-async function copyAbsolutePath() {
-  const target = fileMenu.value;
-  fileMenu.value = null;
-  if (target) await copyToClipboard(toAbsolutePath(target.path));
-}
-
-async function copyRelativePath() {
-  const target = fileMenu.value;
-  fileMenu.value = null;
-  if (target) await copyToClipboard(target.path);
-}
-
-useContextMenu({
-  isOpen: () => !!fileMenu.value,
-  menuRef: fileMenuRef,
-  onClose: () => {
-    fileMenu.value = null;
-  },
-});
-
-// Branch-tree context menu → "Create pull request…". Routes through the same
-// dialog as the commit menu, just with the chosen branch ref as source.
-// Strips the remote prefix only when the ref matches an actual remote-tracking
-// branch — "feature/login" must NOT be turned into "login".
-async function onCreatePrForBranch(branchRef: string) {
-  const remoteHit = branchList.value.remotes.find((r) => r.name === branchRef);
-  const sourceBranch = remoteHit ? remoteHit.shortName : branchRef;
-  await openCreatePullRequestDialog(sourceBranch);
-}
-
-// Build & open the CreatePullRequestDialog. Closes over the local notification
-// store so backend failures are surfaced both as inline dialog errors AND as a
-// top-level toast — the user can dismiss the dialog and still see what broke.
-async function openCreatePullRequestDialog(sourceBranchOverride = ""): Promise<void> {
-  const sourceBranch = sourceBranchOverride || String(props.snapshot?.branch || branchList.value.current || "");
-  if (!sourceBranch) {
-    await showToast(`Cannot create ${prNoun.value} — current branch is unknown.`, "error");
-    return;
-  }
-  // The provider opens the PR from the branch on the remote: refuse here instead of letting it answer with
-  // "the source branch no longer exists" (Azure TF401398) or silently leaving unpushed commits out.
-  const local = branchList.value.local.find((branch) => branch.name === sourceBranch);
-  if (local && !branchList.value.remotes.some((branch) => branch.shortName === sourceBranch)) {
-    await showToast(
-      `Publish ${sourceBranch} first — it is not on the remote yet, so no ${prNounShort.value} can be opened from it.`,
-      "error",
-    );
-    return;
-  }
-  if (local?.upstream && local.ahead > 0) {
-    await showToast(
-      `Push ${sourceBranch} first — ${local.ahead} commit${local.ahead === 1 ? " is" : "s are"} not on the remote yet and would be left out of the ${prNounShort.value}.`,
-      "error",
-    );
-    return;
-  }
-  const provider = props.reviewProvider;
-  if (!provider) {
-    await showToast("Cannot create a change request — no connection matches this repository's remote.", "error");
-    return;
-  }
-  // Target: prefer the symbolic default branch (origin/HEAD) — that's the
-  // remote's authoritative "where PRs go". Falls back to the heuristic
-  // baseBranch from inspectWorkspace when no symbolic default is configured.
-  const defaultTargetBranch = branchList.value.defaultBranch || props.baseBranch || "";
-  // The dialog's props are a snapshot taken here, so the branch list and the fork targets that arrive after the
-  // load are pushed into the open dialog by `loadDialogBranches`.
-  const needsLoad = !props.gitUi.remoteBranches?.length;
-  const loading = needsLoad ? loadDialogBranches(provider) : Promise.resolve();
-  appStore.openDialog("CreatePullRequestDialog", {
-    workspaceId: props.workspaceId,
-    sourceBranch,
-    defaultTargetBranch,
-    remoteBranches: props.gitUi.remoteBranches || [],
-    loadingBranches: !!props.gitUi.remoteBranchesLoading,
-    provider,
-    targetProjects: props.gitUi.remoteTargetProjects || [],
-    onCancel: () => appStore.closeDialog(),
-    onRefreshBranches: () => loadDialogBranches(provider),
-    onSubmit: async (payload: {
-      title: string;
-      description: string;
-      targetBranch: string;
-      isDraft: boolean;
-      targetProjectId?: string;
-    }) => {
-      const result = await submitPullRequest(
-        gitUiStore,
-        props.workspaceId,
-        provider,
-        {
-          title: payload.title,
-          description: payload.description,
-          sourceBranch,
-          targetBranch: payload.targetBranch,
-          isDraft: payload.isDraft,
-          connectionId: props.reviewConnectionId || props.activeConnectionId || "",
-          ...(payload.targetProjectId ? { targetProjectId: payload.targetProjectId } : {}),
-        },
-        props.gitUi,
-      );
-      if (!result.ok) {
-        // Throw so CreatePullRequestDialog's own try/catch shows the error
-        // inline and leaves the dialog open for the user to correct title /
-        // target and retry — the dialog owns its busy/error lifecycle now.
-        throw new Error(result.summary);
-      }
-      appStore.closeDialog();
-      await showToast(result.summary + (result.url ? " Open in browser:" : ""), "success", result.url);
-    },
-  });
-  await loading;
-}
-
-// Loads the remote branches (and GitLab fork targets), then hands them to the Create dialog when it is still the top
-// layer. A failed load is a toast (the store keeps the message in `remoteBranchesError`), not a silent empty list.
-async function loadDialogBranches(provider: ReviewProviderId): Promise<void> {
-  await gitUiStore.listRemoteBranches(props.workspaceId, provider);
-  if (appStore.dialogLayers.at(-1)?.name === "CreatePullRequestDialog") {
-    appStore.updateTopDialogProps({
-      remoteBranches: props.gitUi.remoteBranches || [],
-      loadingBranches: !!props.gitUi.remoteBranchesLoading,
-      targetProjects: props.gitUi.remoteTargetProjects || [],
-    });
-  }
-  if (props.gitUi.remoteBranchesError) await showToast(props.gitUi.remoteBranchesError, "error");
-}
-
-async function showToast(body: string, kind: "info" | "error" | "success" = "info", url = "") {
-  try {
-    const notifStore = (await import("../../../stores/notifications.js")).useNotificationStore();
-    const noun = prNoun.value.charAt(0).toUpperCase() + prNoun.value.slice(1);
-    const title = kind === "error" ? `${noun} failed` : kind === "success" ? `${noun} created` : "Git";
-    const bodyWithUrl = url ? `${body} ${url}` : body;
-    if (kind === "error") {
-      notifStore.showError(title, bodyWithUrl, { workspaceId: props.workspaceId });
-    } else {
-      // addEvent surfaces a transient toast + dock entry for success/info paths.
-      notifStore.addEvent({
-        title,
-        body: bodyWithUrl,
-        kind: kind === "success" ? "info" : kind,
-        tier: 1,
-        urgency: "normal",
-        workspaceId: props.workspaceId,
-        workspaceName: "",
-        category: "info",
-      });
-    }
-  } catch (err) {
-    console.warn("[branches] toast notification failed:", err);
-  }
-}
 
 watch(
   () => [selectedHash.value, props.activeRootPath] as const,
