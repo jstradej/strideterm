@@ -1,6 +1,5 @@
-import { type GiteaReviewRevision } from "../shared/gitea-requests.js";
-
-import { type GitHubDiffIdentity, type GitHubDiffSnapshot } from "./github-review-anchor.js";
+import type { GiteaReviewRevision } from "../shared/gitea-requests.js";
+import type { GitHubDiffIdentity, GitHubDiffSnapshot } from "./github-review-anchor.js";
 
 /**
  * A remote thread id: a number for Azure DevOps and GitHub, GitLab's opaque string discussion id
