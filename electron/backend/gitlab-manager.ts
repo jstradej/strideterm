@@ -11,7 +11,6 @@
  * text and comment bodies never reach the logger, the snapshot or an error message (see
  * `gitlab-logging-source-shape.test.ts`).
  */
-import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AutomationPrReference } from "./automations/automation-pr-closure.js";
 import type { GitLabMergeRequestSearchRequest } from "../shared/gitlab-merge-request-discovery.js";

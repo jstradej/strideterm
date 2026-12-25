@@ -1,4 +1,3 @@
-import path from "node:path";
 import { createHash } from "node:crypto";
 import { isGitLabRequestError } from "./gitlab-api.js";
 import { isAmbiguousSendError } from "./gitlab-publish.js";
@@ -26,8 +25,6 @@ import { parseGitLabIssueReference, parseGitLabIssueTarget } from "../shared/git
 import { matchesGitLabProjectFilters as matchesProjectFilters } from "../shared/gitlab-host.js";
 import { type GitLabManagerConnection, type Raw } from "./gitlab-manager-support.js";
 import type { GitLabManager } from "./gitlab-manager.js";
-
-/* eslint-disable @typescript-eslint/no-explicit-any -- GitLab responses are open-ended JSON decoded by the summary builders */
 
 export function gitLabIssue(this: GitLabManager, raw: Raw, connectionId: string, project: Raw): GitLabIssue {
   if (

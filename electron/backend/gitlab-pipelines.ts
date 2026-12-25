@@ -5,8 +5,6 @@ import { matchesGitLabProjectFilters as matchesProjectFilters } from "../shared/
 import { JOB_LOG_DEADLINE_MS, type Raw } from "./gitlab-manager-support.js";
 import type { GitLabManager } from "./gitlab-manager.js";
 
-/* eslint-disable @typescript-eslint/no-explicit-any -- GitLab responses are open-ended JSON decoded by the summary builders */
-
 export async function listProjectPipelineProjects(
   this: GitLabManager,
   input: { connectionId: string; search?: string },

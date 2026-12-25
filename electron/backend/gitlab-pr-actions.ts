@@ -1,4 +1,3 @@
-import path from "node:path";
 import { isGitLabRequestError } from "./gitlab-api.js";
 import { publishReviewDrafts, type GitLabPublishResult, type PublishReviewDraftsInput } from "./gitlab-publish.js";
 import type {
@@ -33,8 +32,6 @@ import {
   type GitLabCommentResult,
 } from "./gitlab-manager-support.js";
 import type { GitLabManager } from "./gitlab-manager.js";
-
-/* eslint-disable @typescript-eslint/no-explicit-any -- GitLab responses are open-ended JSON decoded by the summary builders */
 
 export async function addPullRequestComment(
   this: GitLabManager,

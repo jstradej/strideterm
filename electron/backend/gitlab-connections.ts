@@ -1,4 +1,3 @@
-import path from "node:path";
 import { createHash } from "node:crypto";
 import {
   pollGitLabIssueActivity,
@@ -30,8 +29,6 @@ import {
   type GitLabVerifyResult,
 } from "./gitlab-manager-support.js";
 import type { GitLabManager } from "./gitlab-manager.js";
-
-/* eslint-disable @typescript-eslint/no-explicit-any -- GitLab responses are open-ended JSON decoded by the summary builders */
 
 export function rememberProjectPath(
   this: GitLabManager,
