@@ -189,6 +189,10 @@ export function createRuntimeGitRefresh(ctx: RuntimeGitRefreshCtx) {
     } else if (options.force && !options.useCache) {
       git.invalidateSnapshotCache?.(projectId || null);
     }
+    // The Git manager drops a read for a workspace it does not know. One created since the last sync would then have
+    // no snapshot, and its Git tab would show "loading", until the next activation or poll about a minute later.
+    if (workspaces.some((workspace) => git.isWorkspaceRegistered?.(workspace.id) === false))
+      syncInterestedGitWorkspaces();
     return git.refreshWorkspaces(workspaces, {
       reason: options.force ? "manual" : "ensure",
       priority: options.force || projectId ? "foreground" : "background",

@@ -531,6 +531,11 @@ export class GitManager extends EventEmitter {
     return gitSnapshotCache.hydrateRegisteredWorkspaces.call(this, workspaces, generation);
   }
 
+  /** True before the first registration too: reads are not limited to registered workspaces until then. */
+  isWorkspaceRegistered(workspaceId: string): boolean {
+    return !this.registrationEnabled || this.registeredWorkspaces.has(workspaceId);
+  }
+
   registerWorkspaces(workspaces: WorkspaceRef[] = []): Promise<void> {
     return gitSnapshotCache.registerWorkspaces.call(this, workspaces);
   }
