@@ -327,7 +327,7 @@ describe("the runtime's passwordless sign-in wiring", () => {
     // A source check because the failure lives in a wiring decision rather than in a branch: what
     // went wrong was WHERE the client was constructed, and a behavioural test would need a live
     // emulator plus an owner session to reach the token at all.
-    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 63);
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 64);
     // One construction site, reachable without the transport.
     expect(source).toMatch(/const ensureInstallationRestClient = \(config: MobileFirebaseConfig\)/);
     expect(source.match(/createMobileFirebaseRestClient\(\{/g) ?? []).toHaveLength(1);
@@ -339,7 +339,7 @@ describe("the runtime's passwordless sign-in wiring", () => {
   });
 
   test("starts the claims listener when the shared installation client is first created", async () => {
-    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 63);
+    const source = readSourceFamily("electron/backend/runtime.ts", "runtime-", 64);
     // Text positions only mean something inside one file.
     const client = await fs.readFile("electron/backend/runtime-installation-client.ts", "utf8");
     const clientConstruction = client.indexOf("installationRestClient ??= createMobileFirebaseRestClient({");
@@ -348,9 +348,11 @@ describe("the runtime's passwordless sign-in wiring", () => {
     expect(listenerKick).toBeGreaterThan(clientConstruction);
     const runtime = await fs.readFile("electron/backend/runtime.ts", "utf8");
     const clientCreated = runtime.indexOf("createRuntimeInstallationClient({");
-    const listenerFactory = runtime.indexOf("startInstallationTokenRefresh = () => {");
+    const listenerCreated = runtime.indexOf("createRuntimeAccount({");
     expect(clientCreated).toBeGreaterThan(-1);
-    expect(listenerFactory).toBeGreaterThan(clientCreated);
+    expect(listenerCreated).toBeGreaterThan(clientCreated);
+    const account = await fs.readFile("electron/backend/runtime-account.ts", "utf8");
+    expect(account).toContain("startInstallationTokenRefresh = () => {");
     // The listener is not constructed at runtime startup, so an unused desktop does not sign in.
     expect(source).toContain(
       "let installationTokenRefresh: ReturnType<typeof createInstallationTokenRefreshListener> | null = null;",
