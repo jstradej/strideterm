@@ -630,5 +630,28 @@ describe("runtime integration", () => {
       send("SubagentStop", { agent_id: "second" });
       expect(signal()?.activity).toBe("done");
     });
+
+    test("a new prompt keeps the background subagents that still run", async () => {
+      const { send, signal } = await setupHooks();
+      for (const agent_id of ["first", "second"]) send("SubagentStart", { agent_id });
+      send("Stop");
+      // Claude also sends UserPromptSubmit when a background subagent reports back.
+      send("SubagentStop", { agent_id: "first" });
+      send("UserPromptSubmit");
+      send("Stop", { background_tasks: [{ id: "second", type: "subagent", status: "running" }] });
+      expect(signal()?.activity).toBe("running");
+      send("SubagentStop", { agent_id: "second" });
+      expect(signal()?.activity).toBe("done");
+    });
+
+    test("a subagent whose stop never arrived ends with the first turn that has no agent in flight", async () => {
+      const { send, signal } = await setupHooks();
+      send("SubagentStart", { agent_id: "lost" });
+      send("Stop");
+      send("UserPromptSubmit");
+      send("Stop", { background_tasks: [{ id: "tail", type: "shell", status: "running" }] });
+      expect(signal()?.activeSubagents).toBe(0);
+      expect(signal()?.activity).toBe("done");
+    });
   });
 });

@@ -23,6 +23,8 @@ import type { createAgentLivePrompts } from "./agent-live-prompt.js";
 import { getLogger } from "./logger.js";
 
 const log = getLogger("runtime");
+// Entries of a Stop hook's `background_tasks` that are agents; the rest are shells, monitors and the like.
+const IN_FLIGHT_AGENT_TASKS = new Set(["subagent", "teammate", "workflow"]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Untyped = any;
@@ -676,12 +678,11 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
       signal.busy = false;
       signal.outputBursts = 0;
       signal.waitingRaised = false;
-      // Fresh turn. Drop any leftover subagent count so a SubagentStop that
-      // never arrived (crashed agent, dropped hook) can't strand the session
-      // in "running" forever — the new turn re-counts its own subagents.
+      // Background subagents outlive the turn, and Claude also sends this hook
+      // when one of them reports back, so the identified ones stay counted.
+      // Anonymous legacy starts can't be matched to a stop and are dropped.
       signal.turnActive = true;
-      signal.activeSubagents = 0;
-      signal.subagentIds?.clear();
+      signal.activeSubagents = signal.subagentIds?.size || 0;
       // Any permission request from the previous turn is settled by now —
       // the user typed, so they saw (and answered) whatever dialog there was.
       signal.pendingPermissions = [];
@@ -704,6 +705,14 @@ export function createRuntimeAgentHooks(ctx: RuntimeAgentHooksCtx) {
       // background agents") — keep the "running" chip/dot until the last
       // SubagentStop instead of flashing "done" while work is still happening.
       signal.turnActive = false;
+      // Claude lists what is still in flight. With no agent there, a counted one
+      // lost its SubagentStop (crashed agent, dropped hook) and would keep the
+      // session "running" forever.
+      const tasks = payload?.background_tasks;
+      if (Array.isArray(tasks) && !tasks.some((task) => IN_FLIGHT_AGENT_TASKS.has(task?.type))) {
+        signal.activeSubagents = 0;
+        signal.subagentIds?.clear();
+      }
       if (!isTaskWorkspace && signal.activeSubagents > 0) {
         setSessionActivity(signal, "running");
       } else {
