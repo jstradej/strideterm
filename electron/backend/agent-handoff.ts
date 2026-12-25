@@ -443,8 +443,10 @@ export function createAgentHandoffs(deps: AgentHandoffDeps) {
         return { started: true, operationId: await active.operationId, replayed: true };
       }
 
+      // Without the mode: "Don't wait" repeats the request as a snapshot, and one that arrives after the handoff has
+      // ended must get its outcome, not start a second agent.
       const inputHash = createHash("sha256")
-        .update(JSON.stringify([input.sessionId, input.mode, input.target, input.note ?? ""]))
+        .update(JSON.stringify([input.sessionId, input.target, input.note ?? ""]))
         .digest("hex");
       // A retry of a finished request must answer even when its tabs are gone by now.
       const existing = deps.operations.findByKey(profileId, workspaceId, input.idempotencyKey);

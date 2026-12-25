@@ -228,6 +228,19 @@ describe("requests", () => {
     await expect(fixture.handoffs.start({ ...request, note: "other" })).rejects.toThrow();
   });
 
+  test('"Don\'t wait" that arrives after the end returns the outcome and starts no second agent', async () => {
+    const fixture = await setup();
+    const request = fixture.input();
+    const { operationId } = await fixture.handoffs.start(request);
+    await fixture.wait(operationId);
+    await expect(fixture.handoffs.start({ ...request, mode: "snapshot" })).resolves.toMatchObject({
+      operationId,
+      replayed: true,
+      outcome: { result: { target: "new-tab" } },
+    });
+    expect(fixture.startNewTab).toHaveBeenCalledOnce();
+  });
+
   test("a target that cannot start fails and names the folder with the files", async () => {
     const fixture = await setup();
     fixture.startNewTab.mockRejectedValue(new Error("spawn failed with details"));
