@@ -393,18 +393,10 @@ export class AzureDevOpsManager extends BaseProviderManager {
     };
   }
 
-  // --- Pipelines tab (Build definitions + Pipelines run API) ---
-
-  /** List pipelines (build definitions) with their latest run, honoring projectFilters. */
   listPipelines(options: { connectionId: string }): Promise<AzurePipelineSummary[]> {
     return azurePipelines.listPipelines.call(this, options);
   }
 
-  /**
-   * Recent runs for a single pipeline (for the expand view). Sourced from the
-   * Build API so each run carries who/branch/commit/timing — `state` is filled
-   * from the build `status` to keep the status-icon logic unchanged.
-   */
   listPipelineRuns(options: {
     connectionId: string;
     projectName: string;
@@ -413,11 +405,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.listPipelineRuns.call(this, options);
   }
 
-  /**
-   * On-demand detail for one run: its stages and surfaced errors, derived from a
-   * single build-timeline fetch. Best-effort — returns empties if the timeline
-   * is unavailable. buildId == run id.
-   */
   getPipelineRunDetail(options: {
     connectionId: string;
     projectName: string;
@@ -426,7 +413,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.getPipelineRunDetail.call(this, options);
   }
 
-  /** Seed the re-run dialog from a specific past run's branch, parameters and variables. */
   getPipelineRunSeed(options: {
     connectionId: string;
     projectName: string;
@@ -436,13 +422,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.getPipelineRunSeed.call(this, options);
   }
 
-  /**
-   * Runtime parameter schema for a pipeline (name/type/default/allowed values),
-   * used to render typed controls in the re-run dialog. Cached per
-   * connection:project:pipeline:branch with a short TTL so opening the dialog
-   * repeatedly doesn't re-hit Azure; a pipeline's YAML rarely changes mid-edit.
-   * Best-effort: returns [] (rather than throwing) when the schema can't be read.
-   */
   getPipelineRunParameterSchema(options: {
     connectionId: string;
     projectName: string;
@@ -452,12 +431,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.getPipelineRunParameterSchema.call(this, options);
   }
 
-  /**
-   * Branch + tag refs of a pipeline's repository, for the re-run dialog's branch
-   * picker. Best-effort: returns empty lists (the field stays free-text) when the
-   * definition can't be read or the repo isn't Azure Repos Git (e.g. GitHub),
-   * which the git refs API can't enumerate.
-   */
   listPipelineRefs(options: {
     connectionId: string;
     projectName: string;
@@ -466,11 +439,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.listPipelineRefs.call(this, options);
   }
 
-  /**
-   * Recent commits on a repo (Commits tab of the re-run branch picker). Takes
-   * the repositoryId from {@link listPipelineRefs}. Best-effort: returns [] when
-   * the repo id is missing or the request fails.
-   */
   listPipelineCommits(options: {
     connectionId: string;
     projectName: string;
@@ -480,7 +448,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.listPipelineCommits.call(this, options);
   }
 
-  /** Lightweight status poll of a single run (for completion watching). */
   getPipelineRunStatus(options: {
     connectionId: string;
     projectName: string;
@@ -490,7 +457,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.getPipelineRunStatus.call(this, options);
   }
 
-  /** Cancel an in-progress build/run (buildId == run id). Throws on 401/403 — surfaced to the UI. */
   cancelBuild(options: {
     connectionId: string;
     projectName: string;
@@ -499,11 +465,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.cancelBuild.call(this, options);
   }
 
-  /**
-   * Everything an agent needs about one finished run: the build (branch, commit, the repository it built) and the
-   * timeline records with their log ids and error messages. Throws when the build cannot be read — unlike
-   * getPipelineRunDetail, an agent started on a run it cannot see is useless.
-   */
   getPipelineRunForAgent(options: { connectionId: string; projectName: string; buildId: number }): Promise<{
     facts: PipelineRunFacts;
     status: string;
@@ -512,7 +473,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.getPipelineRunForAgent.call(this, options);
   }
 
-  /** Raw text of one step log of a build. */
   getBuildStepLog(options: {
     connectionId: string;
     projectName: string;
@@ -522,12 +482,10 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azurePipelines.getBuildStepLog.call(this, options);
   }
 
-  /** Concatenate a build's step/job logs into one raw text document for download. */
   getBuildLogText(options: { connectionId: string; projectName: string; buildId: number | string }): Promise<string> {
     return azurePipelines.getBuildLogText.call(this, options);
   }
 
-  /** Queue a new run. Throws on 401/403 (PAT lacks Build read & execute) — surfaced to the UI. */
   runPipeline(options: {
     connectionId: string;
     projectName: string;
@@ -543,13 +501,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azureSync.sync.call(this, options);
   }
 
-  /**
-   * Azure-specific per-connection PR walk: project → repository → PR, fetching
-   * each PR's threads to compute vote/comment state. This is the one part of
-   * sync() that's genuinely provider-specific (GitHub's equivalent runs 2
-   * search queries with dedup instead) — everything else lives in
-   * BaseProviderManager.syncCore.
-   */
   _fetchAzureConnectionPrs(
     connection: AzureConnection,
     token: string,
@@ -569,13 +520,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azureSync._fetchAzureConnectionPrs.call(this, connection, token, ctx);
   }
 
-  /**
-   * Fetch a single stale/inactive PR by id and return either its updated
-   * state or (on a confirmed 404/410) a terminal "completed" summary. Returns
-   * null on any other failure so BaseProviderManager.syncCore leaves the
-   * existing detailMap entry untouched and retries on the next poll instead
-   * of mislabeling a still-active PR.
-   */
   _resolveStaleAzurePr(
     ws: ReviewWorkspace,
     existing: AzurePrSummary | undefined,
@@ -585,16 +529,6 @@ export class AzureDevOpsManager extends BaseProviderManager {
     return azureSync._resolveStaleAzurePr.call(this, ws, existing, conn, token);
   }
 
-  /**
-   * Compare a PR summary against its tracked state and emit review-activity
-   * events for changes caused by people other than the current user.
-   *
-   * Returns `{ events, lastNotifiedActivityAt }`. The caller persists the new
-   * marker in the tracked store so the next poll starts from here.
-   *
-   * On the connection's first sync (seedingConnection=true) we silently seed
-   * every PR's marker to avoid a flood of "new" events at app startup.
-   */
   _detectAzureReviewActivityDeltas(options: {
     connection: AzureConnection;
     tracked: TrackedPullRequest;
