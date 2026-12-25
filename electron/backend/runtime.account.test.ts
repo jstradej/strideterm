@@ -110,7 +110,7 @@ describe("desktop installation identity (review 2 §Multiwindow)", () => {
     // and it has to be scoped per data directory. Electron keys the lock on `app.name`, so without
     // the rename a `--data-dir` relaunch would collide with the ordinary instance — two genuinely
     // independent desktops, one of which simply refuses to start.
-    const main = readSourceFamily("electron/main.ts", "main-", 1);
+    const main = readSourceFamily("electron/main.ts", "main-", 8);
 
     expect(main).toContain("app.requestSingleInstanceLock()");
     expect(main).toMatch(/if \(customDataDir\) \{[\s\S]*?app\.name = `strideterm-\$\{suffix\}`/);

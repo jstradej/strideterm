@@ -3,19 +3,14 @@ import { applicationMenu } from "./application-menu.js";
 import {
   app,
   BrowserWindow,
-  dialog,
-  ipcMain,
   globalShortcut,
   systemPreferences,
-  nativeImage,
   nativeTheme,
-  Notification,
   safeStorage,
   shell,
   Menu,
   screen,
   powerMonitor,
-  type IpcMainInvokeEvent,
 } from "electron";
 import os from "node:os";
 import path from "node:path";
@@ -23,56 +18,36 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { inspect } from "node:util";
 import { createRuntime } from "./backend/runtime.js";
-import { openPeerHostWindow, registerIpc, type JiraIssuePopoutTarget, type PeerWindowsAdapter } from "./backend/ipc.js";
+import { registerIpc } from "./backend/ipc.js";
 import { startRemoteServer } from "./backend/remote-server.js";
 import { loadUiPackageDescriptor } from "./backend/ui-package-descriptor.js";
 import { parseReviewBridgeMcpArgs, runReviewBridgeMcpServer } from "./backend/review-bridge-mcp.js";
 import { runSshMcpStdioServer } from "./backend/ssh-mcp-stdio.js";
 import { runInternalMcpStdioServer } from "./backend/internal-mcp/internal-mcp-stdio.js";
-import { registerDeferredSshIpcHandlers } from "./backend/ssh-bootstrap-ipc.js";
-import { createDefaultState, normalizeState, MIGRATION_WINDOW_SLOT_ID } from "./backend/default-state.js";
-import { summarizeAttentionForProfile } from "./backend/runtime-utils.js";
-import { shouldShowSystemNotification } from "./backend/notifications/system-notification-dedupe.js";
-import {
-  computeAppBadge,
-  peerAttentionBody,
-  pickPeerWindowToFocus,
-  shouldNotifyPeerAttention,
-  topAttentionProfile,
-} from "./peer-attention-native.js";
+import { normalizeState, MIGRATION_WINDOW_SLOT_ID } from "./backend/default-state.js";
 import { inheritShellPath } from "./backend/fix-path.js";
 import { startFreezeWatchdog } from "./backend/freeze-watchdog.js";
-import { armExitBackstop, EXIT_BACKSTOP_TIMEOUT_MS } from "./backend/exit-backstop.js";
-import { APP_CONFIG, getRendererDevUrl, resolveRemoteAccessPort } from "../config/app-config.js";
-import { getLogger, getLogDir, setLogDir, shutdownLogger } from "./backend/logger.js";
+import { APP_CONFIG, getRendererDevUrl } from "../config/app-config.js";
+import { getLogger, getLogDir, setLogDir } from "./backend/logger.js";
 import { applySystemCaTrust } from "./backend/net/system-ca.js";
 import { SMOKE_READY_MARKER } from "./shared/smoke-protocol.js";
 import { detectAppDistribution } from "./shared/app-distribution.js";
-import { AppUpdateFailure, createAppUpdateController, supportsAppUpdates } from "./backend/app-update-controller.js";
-import { createDesktopUpdater } from "./backend/desktop-updater.js";
-import { APP_UPDATE_RELEASES_URL, type AppUpdateStatus } from "./shared/app-update.js";
 import { createPerformanceSampler } from "./performance-metrics.js";
-import type { ConfirmCloseRequest, FilePopoutPayload } from "./shared/ipc-bridge.js";
-import type { AppState as StoredAppState, WindowSlot, WorkspaceState } from "./shared/types/state.js";
-import type { PeerWindowSlot, WindowBackend } from "./shared/peers.js";
-import {
-  notePopoutKey,
-  notePopoutTargetSchema,
-  sidebarNotesScopeSchema,
-  type NotePopoutTarget,
-} from "./shared/sidebar-notes.js";
-import { validateIpc } from "./backend/ipc-schemas.js";
+import type { FilePopoutPayload } from "./shared/ipc-bridge.js";
+import type { AppState as StoredAppState, WindowSlot } from "./shared/types/state.js";
+import type { PeerWindowSlot } from "./shared/peers.js";
+import { notePopoutTargetSchema } from "./shared/sidebar-notes.js";
 import { PEER_HOST_NOTE_CHANGED_CHANNEL } from "./shared/peer-host-note-events.js";
-import { answerWindowBackendDuringBoot } from "./shared/window-backend-bootstrap.js";
-import {
-  isChannelAllowedInPeerWindow,
-  isEventAllowedInPeerWindow,
-  PEER_WINDOW_REFUSED_MESSAGE,
-} from "./shared/peer-window-channels.js";
-import type { TaskExecutionState } from "./shared/types/task.js";
+import { isEventAllowedInPeerWindow } from "./shared/peer-window-channels.js";
 import type { CpuProfileCaptureResult, RevealResult } from "./shared/performance.js";
+import { createMainShutdown } from "./main-shutdown.js";
+import { createMainPopoutWindows, type DiffPopoutPayload } from "./main-popout-windows.js";
+import { createMainPeerServer } from "./main-peer-server.js";
+import { createMainNativeAttention } from "./main-native-attention.js";
+import { createMainAppUpdates, registerAppUpdateIpc } from "./main-app-updates.js";
+import { createMainBootstrapIpc, type AppState } from "./main-bootstrap-ipc.js";
+import { mainState, type RuntimeState } from "./main-state.js";
 
 // --- Custom data directory (--data-dir <path> or STRIDETERM_DATA_DIR env) ---
 function resolveDataDir(): string {
@@ -204,30 +179,6 @@ const appDistribution = detectAppDistribution({
   windowsStore: process.windowsStore === true,
   env: process.env,
 });
-let desktopUpdater: ReturnType<typeof createDesktopUpdater> | undefined;
-const appUpdates = createAppUpdateController({
-  enabled: supportsAppUpdates({
-    distribution: appDistribution,
-    version: packageVersion,
-    hasFeed:
-      app.isPackaged &&
-      !process.env.SNAP &&
-      (appDistribution !== "appimage" || !existsSync(path.join(resourcesDir, "package-type"))) &&
-      existsSync(path.join(resourcesDir, "app-update.yml")),
-  }),
-  currentVersion: packageVersion,
-  loadDriver: () => (desktopUpdater ??= createDesktopUpdater(appDistribution)),
-  publishStatus: (status) => {
-    for (const windowId of windowRegistry.keys()) {
-      try {
-        emitToWindow(windowId, "app:update-status-changed", status);
-      } catch (error) {
-        log.warn("Could not send update status to the renderer", { windowId, error });
-      }
-    }
-  },
-  logFailure: (phase, error) => log.error("Desktop update failed", { phase, error: inspect(error, { depth: 2 }) }),
-});
 const rendererUrl = getRendererDevUrl();
 const isSmokeTest = process.env.STRIDETERM_SMOKE_TEST === "1";
 const forceDist = process.env.STRIDETERM_FORCE_DIST === "1" || isSmokeTest;
@@ -235,6 +186,14 @@ const forceDist = process.env.STRIDETERM_FORCE_DIST === "1" || isSmokeTest;
 // --- Window registry ---
 // Maps stable windowId (UUID) → BrowserWindow
 const windowRegistry = new Map<string, BrowserWindow>();
+const appUpdates = createMainAppUpdates({
+  log,
+  windowRegistry,
+  packageVersion,
+  appDistribution,
+  resourcesDir,
+  emitToWindow,
+});
 // Maps webContents ID → windowId (for IPC source-window resolution)
 const webContentsToWindowId = new Map<number, string>();
 // Per-window focus timestamps (ms since epoch) for primary-window selection
@@ -255,311 +214,9 @@ const ipcRegistered = new Promise<void>((resolve, reject) => {
 });
 ipcRegistered.catch(() => undefined);
 
-// --- Close-confirmation flow ---
-// Global gate: once the user has approved closing/quitting via the in-app
-// ConfirmDialog, every subsequent close/quit path short-circuits to allow.
-// An update that fails before shutdown clears the confirmation so future quits ask again.
-let closeFlowConfirmed = false;
-// In-flight confirmation. Coalesces concurrent close paths (last-window close
-// races with Cmd+Q before-quit) onto a single dialog.
-let closeFlowConfirmation: Promise<boolean> | null = null;
-// Stops the freeze watchdog (heartbeat + worker thread) on shutdown.
-let stopFreezeWatchdog: (() => Promise<void>) | null = null;
-
 // Set once runShutdownCleanupOnce has settled (or timed out) — the re-entrant
 // before-quit then falls through and lets the quit proceed.
 let shutdownCleanupComplete = false;
-
-// Tracks the shutdown cleanup so it runs exactly once even if before-quit
-// fires multiple times (it does — the second re-entry after app.quit() from
-// the dialog callback would otherwise tear the runtime down twice).
-let shutdownCleanupPromise: Promise<void> | null = null;
-let shutdownFinalizationPromise: Promise<void> | null = null;
-let preparingUpdateInstall = false;
-// The installer may start while we are still exiting; a leftover backstop process from the install directory could block it.
-let installingUpdate = false;
-const SHUTDOWN_TIMEOUT_MS = 10000;
-// `closingWindows` tracks windows whose `close` event has already fired in
-// the current quit cascade. We need this because Electron's app.quit() loops
-// over BrowserWindow.getAllWindows() calling .close() on each, and the
-// `closed` cleanup (which removes from windowRegistry) is async — so a naive
-// "is this the last window" check would see the still-undestroyed siblings
-// and skip the dialog. Each close handler marks itself first so the genuine
-// last window finds no unmarked peers.
-const closingWindows = new Set<string>();
-// Pending confirm-close promises keyed by windowId. The renderer's response
-// IPC resolves the matching entry. Cleared on cancel, on resolve, or when
-// the window vanishes (defensive — the close handler creates one only when
-// it's about to await it).
-const pendingCloseConfirmations = new Map<string, (confirmed: boolean) => void>();
-
-// Task states that mean an agent is actively doing work and would be killed
-// by a runtime shutdown. Keep in sync with TaskExecutionState — the union is
-// open-ended so we enumerate the "live" states explicitly rather than
-// inverting a "finished" set.
-const RUNNING_TASK_STATES: ReadonlySet<TaskExecutionState> = new Set([
-  "running",
-  "evaluating",
-  "judge-evaluating",
-  "refreshing",
-  "showering",
-]);
-
-function summarizeCloseRisk(): ConfirmCloseRequest | null {
-  const payload = runtimeState.runtime?.getPayload?.() as Record<string, unknown> | undefined;
-  const appState = payload?.appState as AppState | undefined;
-  const workspaces = (appState?.workspaces ?? []) as WorkspaceState[];
-  const workspaceCount = workspaces.length;
-  const runningTaskWorkspaceNames = workspaces
-    .filter((ws) => ws.task && RUNNING_TASK_STATES.has(ws.task.state))
-    .map((ws) => ws.name || ws.id);
-  const runningTaskCount = runningTaskWorkspaceNames.length;
-  if (workspaceCount === 0 && runningTaskCount === 0) return null;
-  return { workspaceCount, runningTaskCount, runningTaskWorkspaceNames };
-}
-
-function requestConfirmClose(windowId: string, win: BrowserWindow, summary: ConfirmCloseRequest): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    // Defensive: if a stale resolver lingers, reject it as "cancel" so we
-    // never leak.
-    const stale = pendingCloseConfirmations.get(windowId);
-    if (stale) {
-      pendingCloseConfirmations.delete(windowId);
-      stale(false);
-    }
-    pendingCloseConfirmations.set(windowId, resolve);
-    try {
-      win.webContents.send("window:confirm-close-request", summary);
-    } catch (err) {
-      log.warn("requestConfirmClose: send failed", { windowId, err: (err as Error)?.message });
-      pendingCloseConfirmations.delete(windowId);
-      resolve(false);
-    }
-  });
-}
-
-/** Resolve windowId for a BrowserWindow by reverse-lookup in the registry. */
-function findWindowId(win: BrowserWindow): string | null {
-  for (const [wid, w] of windowRegistry) {
-    if (w === win) return wid;
-  }
-  return null;
-}
-
-/**
- * Single confirmation entry point for both "close last window" and
- * "before-quit". Returns true if it's safe to proceed with shutdown
- * (either no risky state, or the user approved the dialog). Idempotent:
- * once confirmed, future calls short-circuit to true; concurrent calls
- * share the same in-flight promise.
- */
-function confirmCloseFlow(reason?: "install-update", requestingWindow?: BrowserWindow): Promise<boolean> {
-  if (closeFlowConfirmed) return Promise.resolve(true);
-  if (closeFlowConfirmation) return closeFlowConfirmation;
-
-  // Playwright drives `app.close()` and has no path to respond to the
-  // renderer-side ConfirmDialog. Without this bypass, every e2e test
-  // that closes the app hangs until the 25 min job timeout.
-  if (process.env.STRIDETERM_E2E_SKIP_CLOSE_CONFIRM === "1") {
-    closeFlowConfirmed = true;
-    return Promise.resolve(true);
-  }
-
-  const summary = summarizeCloseRisk();
-  if (!summary) {
-    closeFlowConfirmed = true;
-    return Promise.resolve(true);
-  }
-  const win = requestingWindow && !requestingWindow.isDestroyed() ? requestingWindow : getPrimaryWindow();
-  const windowId = win ? findWindowId(win) : null;
-  if (!win || !windowId) {
-    // No window to host the dialog. Don't deadlock the app — let it close.
-    log.warn("confirmCloseFlow: no window available, allowing close", { summary });
-    closeFlowConfirmed = true;
-    return Promise.resolve(true);
-  }
-
-  closeFlowConfirmation = requestConfirmClose(windowId, win, { ...summary, reason }).then((confirmed) => {
-    closeFlowConfirmation = null;
-    if (confirmed) closeFlowConfirmed = true;
-    return confirmed;
-  });
-  return closeFlowConfirmation;
-}
-
-async function runShutdownCleanupOnce(): Promise<void> {
-  if (shutdownCleanupPromise) return shutdownCleanupPromise;
-  shutdownCleanupPromise = (async () => {
-    log.info("app quitting", { quitTrigger: new Error("trigger-trace").stack });
-    try {
-      runtimeState.unsubscribeStateUpdated?.();
-      runtimeState.unsubscribeRemoteConfig?.();
-      runtimeState.unsubscribePeerEvents?.();
-      runtimeState.disposeIpc?.();
-      await runtimeState.remoteServer?.close?.();
-      await runtimeState.peerServer?.close?.().catch(() => {});
-      (await runtimeState.runtime?.stop?.()) as Promise<void>;
-    } finally {
-      // Last, so a freeze during the cleanup above is still recorded; its worker must be gone before Node tears down.
-      await stopFreezeWatchdog?.().catch(() => undefined);
-      armQuitBackstop();
-    }
-  })();
-  return shutdownCleanupPromise;
-}
-
-// Both shutdown caps are main-thread timers; a main thread blocked in native teardown never fires them.
-function armQuitBackstop(): void {
-  if (installingUpdate || process.env.STRIDETERM_E2E_SKIP_CLOSE_CONFIRM === "1") return;
-  try {
-    const backstopPid = armExitBackstop();
-    if (backstopPid) log.info("exit backstop armed", { backstopPid, timeoutMs: EXIT_BACKSTOP_TIMEOUT_MS });
-  } catch (error) {
-    log.warn("exit backstop could not start", { error: (error as Error)?.message });
-  }
-}
-
-function finishShutdownOnce(): Promise<void> {
-  return (shutdownFinalizationPromise ??= runShutdownCleanupOnce().finally(shutdownLogger));
-}
-
-/** True for a window that shows a profile of another desktop. The runtime answers once it exists. */
-function isPeerWindowId(windowId: string | undefined): boolean {
-  if (!windowId) return false;
-  const runtime = runtimeState.runtime;
-  return runtime ? runtime.isPeerWindow?.(windowId) === true : bootPeerWindowIds.has(windowId);
-}
-
-const peerRefusalsLogged = new Set<string>();
-
-/** A window attached to another desktop must not reach this machine's data through a channel main.ts registers itself. */
-function refusedForPeerWindow(channel: string, event: { sender: { id: number } }): boolean {
-  if (isChannelAllowedInPeerWindow(channel)) return false;
-  const windowId = webContentsToWindowId.get(event.sender.id);
-  if (!isPeerWindowId(windowId)) return false;
-  const key = `${windowId}
-${channel}`;
-  if (!peerRefusalsLogged.has(key)) {
-    if (peerRefusalsLogged.size >= 500) peerRefusalsLogged.clear();
-    peerRefusalsLogged.add(key);
-    log.warn("refused a channel from a window attached to another desktop", { windowId, channel });
-  }
-  return true;
-}
-
-/** Every channel main.ts registers directly goes through here, so none of them skips the peer-window decision. */
-function handleIpc(channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void {
-  ipcMain.handle(channel, (event, ...args) => {
-    if (refusedForPeerWindow(channel, event)) throw new Error(PEER_WINDOW_REFUSED_MESSAGE);
-    return listener(event, ...args);
-  });
-}
-
-function registerAppUpdateIpc(): void {
-  function handle(channel: string, action: (win: BrowserWindow) => AppUpdateStatus | Promise<void>): void {
-    handleIpc(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
-      const windowId = webContentsToWindowId.get(event.sender.id);
-      const win = windowId ? windowRegistry.get(windowId) : undefined;
-      if (
-        args.length ||
-        !win ||
-        win.isDestroyed() ||
-        event.sender !== win.webContents ||
-        !event.senderFrame ||
-        event.senderFrame !== event.sender.mainFrame ||
-        (app.isPackaged
-          ? event.senderFrame.url.split(/[?#]/, 1)[0] !== distIndexUrl
-          : !isRendererOrigin(event.senderFrame.url))
-      ) {
-        log.warn("Rejected update IPC call outside the main desktop renderer", { channel, windowId });
-        throw new Error("Desktop update request is unavailable.");
-      }
-      return await action(win);
-    });
-  }
-
-  handle("app:update-status", () => appUpdates.getStatus());
-  handle("app:download-update", () => appUpdates.checkAndDownload());
-  handle("app:open-update-release", async () => {
-    try {
-      await shell.openExternal(APP_UPDATE_RELEASES_URL);
-    } catch (error) {
-      log.error("Could not open the update release page", { error: inspect(error) });
-      throw new Error("Could not open the GitHub release page.", { cause: error });
-    }
-  });
-  handle("app:restart-for-update", (win) =>
-    appUpdates.restart(async (downloadedFile) => {
-      if (shutdownCleanupPromise || !runtimeState.runtimeInteractive || !desktopUpdater) {
-        throw new Error("The desktop runtime is not ready to restart");
-      }
-      await desktopUpdater.preflight(downloadedFile);
-      if (!(await confirmCloseFlow("install-update", win))) return false;
-      preparingUpdateInstall = true;
-      installingUpdate = true;
-      try {
-        await desktopUpdater.prepareInstall();
-        // Squirrel can close windows before before-quit and the NSIS installer
-        // can terminate a still-running app. Flush slots and stop first.
-        // AppImage replaces the binary atomically and relaunches after quit.
-        if (appDistribution !== "appimage") {
-          for (const [id, window] of windowRegistry) flushPersistWindowSlot(id, window);
-          runtimeState.runtimeInteractive = false;
-          let timeout: NodeJS.Timeout | undefined;
-          try {
-            await Promise.race([
-              runShutdownCleanupOnce(),
-              new Promise<never>((_resolve, reject) => {
-                timeout = setTimeout(() => reject(new Error("Timed out stopping the runtime")), SHUTDOWN_TIMEOUT_MS);
-              }),
-            ]);
-          } finally {
-            clearTimeout(timeout);
-          }
-        }
-        preparingUpdateInstall = false;
-        await desktopUpdater.quitAndInstall();
-        return true;
-      } catch (error) {
-        if (shutdownCleanupPromise) {
-          throw new AppUpdateFailure(
-            "Could not finish the update. Close strIDEterm and download it from GitHub, or reopen strIDEterm and try again.",
-            false,
-            { cause: error },
-          );
-        }
-        closeFlowConfirmed = false;
-        installingUpdate = false;
-        throw error;
-      } finally {
-        preparingUpdateInstall = false;
-      }
-    }),
-  );
-}
-
-// --- Diff popout windows ---
-// Lightweight secondary windows that just render MonacoDiffPanel for a single
-// payload. Keyed by webContents.id so a reload (DevTools, accidental refresh)
-// can re-fetch its init payload without us having to round-trip the parent.
-interface DiffPopoutPayload {
-  title?: string;
-  filePath?: string;
-  oldLabel?: string;
-  newLabel?: string;
-  language?: string;
-  leftLabel?: string;
-  rightLabel?: string;
-  leftContent?: string;
-  rightContent?: string;
-  leftMissing?: boolean;
-  rightMissing?: boolean;
-  [key: string]: unknown;
-}
-const diffPopoutPayloads = new Map<number, DiffPopoutPayload>();
-const diffPopoutWindows = new Set<BrowserWindow>();
-
-const filePopoutPayloads = new Map<number, FilePopoutPayload>();
 
 function parseFilePopoutPayload(raw: unknown): FilePopoutPayload | string {
   if (!raw || typeof raw !== "object") return "payload required";
@@ -584,37 +241,6 @@ function applyNativeTheme(payload: Record<string, unknown> | undefined): void {
       ?.theme || "dark";
   nativeTheme.themeSource = (themeSetting === "system" ? "system" : themeSetting) as "system" | "dark" | "light";
 }
-
-// --- Jira issue popout windows ---
-// A popout is NOT in windowRegistry: it is not a restorable app window (no slot, no restore, never the primary
-// window, not counted by the last-window close flow). It borrows its opener's windowId only so that Jira IPC
-// resolves the same viewer profile and write journal as the window it was opened from; it closes with that window.
-interface JiraIssuePopout {
-  win: BrowserWindow;
-  target: JiraIssuePopoutTarget;
-  webContentsId: number;
-}
-const jiraIssuePopoutsByKey = new Map<string, JiraIssuePopout>();
-const jiraIssuePopoutsByWebContentsId = new Map<number, JiraIssuePopout>();
-
-// --- Note popout windows ---
-// Like the Jira popouts: not in windowRegistry, one per note, borrowing the opener's windowId so the notes IPC resolves
-// the same profile, and closed with that window. Local windows only: a window attached to another desktop never opens one.
-interface NotePopout {
-  win: BrowserWindow;
-  target: NotePopoutTarget;
-  openerWindowId: string;
-}
-const notePopoutsByKey = new Map<string, NotePopout>();
-const notePopoutsByWebContentsId = new Map<number, NotePopout>();
-
-// --- Usage history window ---
-// One for the whole app, borrowing the opener's windowId and closed with it. Local windows only.
-interface UsageHistoryWindow {
-  win: BrowserWindow;
-  openerWindowId: string;
-}
-let usageHistoryWindow: UsageHistoryWindow | null = null;
 
 /**
  * Return the window that had focus most recently (non-minimized preferred). `localOnly` skips windows attached to
@@ -641,28 +267,6 @@ function getPrimaryWindow(options: { localOnly?: boolean } = {}): BrowserWindow 
     }
   }
   return best;
-}
-
-interface RuntimeState {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  runtime: any;
-  runtimeReady: Promise<void>;
-  runtimeInteractive: boolean;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  bootstrapPayload: any;
-  desiredWorkspaceId: string;
-  desiredSessionId: string;
-  disposeIpc: (() => void) | null;
-  remoteServer: { close?: () => Promise<void> } | null;
-  remoteServerRestart: Promise<void>;
-  unsubscribeRemoteConfig: (() => void) | null;
-  peerServer: { close?: () => Promise<void>; revokePeerDevice?: (deviceId: string) => void } | null;
-  peerServerRestart: Promise<void>;
-  unsubscribePeerEvents: (() => void) | null;
-  unsubscribeStateUpdated: (() => void) | null;
-  lastAttentionCount: number;
-  /** Convenience getter – returns the last-focused non-minimized window. */
-  readonly window: BrowserWindow | null;
 }
 
 let desktopScreenLocked = false;
@@ -695,33 +299,11 @@ const runtimeState: RuntimeState = {
     return getPrimaryWindow();
   },
 };
-let disposeDeferredSshIpcHandlers: (() => void) | null = null;
 
 const mcpMode = parseReviewBridgeMcpArgs(process.argv.slice(1));
 const sshMcpMode = process.argv.slice(1).includes("--ssh-mcp");
 const internalMcpMode = process.argv.slice(1).includes("--internal-mcp");
 const gotSingleInstanceLock = !mcpMode && !sshMcpMode && !internalMcpMode && app.requestSingleInstanceLock();
-
-function createOverlayIcon(count: number, waitingCount: number): Electron.NativeImage {
-  const label = count > 9 ? "9+" : String(count);
-  const fill = waitingCount > 0 ? "#ff6f8d" : "#ffb347";
-  const fontSize = count > 9 ? 15 : 18;
-  const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-      <circle cx="16" cy="16" r="15" fill="${fill}" />
-      <text
-        x="16"
-        y="21"
-        text-anchor="middle"
-        font-family="Segoe UI, Arial, sans-serif"
-        font-size="${fontSize}"
-        font-weight="700"
-        fill="#09111b"
-      >${label}</text>
-    </svg>
-  `;
-  return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
-}
 
 /** The local profile a window shows; null for a window attached to another desktop, which shows none of ours. */
 function getWindowProfileId(windowId: string): string | null {
@@ -885,195 +467,6 @@ function peerWindowTitle(windowId: string): string {
     { kind?: string; hostLabel?: string } | undefined;
   const label = backend?.kind === "peer" && backend.hostLabel ? ` — ${backend.hostLabel}` : "";
   return APP_CONFIG.electron.title + label + dataDirTitleSuffix();
-}
-
-/** Title, overlay icon and taskbar flash of one window for `winCount` alerts. */
-function applyWindowAttention(
-  windowId: string,
-  win: BrowserWindow,
-  baseTitle: string,
-  winCount: number,
-  winWaitingCount: number,
-): void {
-  win.setTitle(winCount > 0 ? `(${winCount}) ${baseTitle}` : baseTitle);
-
-  if (process.platform === "win32") {
-    win.setOverlayIcon(
-      winCount > 0 ? createOverlayIcon(winCount, winWaitingCount) : null,
-      winCount > 0
-        ? `${winCount} workspace alert${winCount === 1 ? "" : "s"}${winWaitingCount ? `, ${winWaitingCount} waiting for input` : ""}`
-        : "",
-    );
-  }
-
-  const prevCount = windowAttentionCount.get(windowId) ?? 0;
-  const shouldFlash = winCount > prevCount && !win.isFocused();
-  if (shouldFlash) {
-    log.debug("flashing taskbar", { windowId, winCount, winWaitingCount, prevCount });
-    win.flashFrame(true);
-  } else if (winCount === 0 || win.isFocused()) {
-    win.flashFrame(false);
-  }
-  windowAttentionCount.set(windowId, winCount);
-}
-
-/** The app-wide badge: this machine's alerts plus those of every open window attached to another desktop. */
-function updateAppBadge(): void {
-  if (!app.setBadgeCount) return;
-  const windowCounts = new Map<string, number[]>();
-  for (const { id, hostId } of peerWindowsOfHost()) {
-    windowCounts.set(hostId, [...(windowCounts.get(hostId) ?? []), peerWindowAttention.get(id) ?? 0]);
-  }
-  const polled = new Map<string, number>();
-  for (const host of runtimeState.runtime?.getPeerHostAttention?.() ?? []) polled.set(host.hostId, host.total);
-  const hostIds = new Set([...windowCounts.keys(), ...polled.keys()]);
-  app.setBadgeCount(
-    computeAppBadge(
-      runtimeState.lastAttentionCount,
-      [...hostIds].map((hostId) => ({
-        polledTotal: polled.get(hostId) ?? null,
-        windowCounts: windowCounts.get(hostId) ?? [],
-      })),
-    ),
-  );
-}
-
-/** Open windows attached to another desktop, with the host and profile each one shows. */
-function peerWindowsOfHost(
-  hostId?: string,
-): Array<{ id: string; win: BrowserWindow; hostId: string; remoteProfileId: string }> {
-  const found: Array<{ id: string; win: BrowserWindow; hostId: string; remoteProfileId: string }> = [];
-  for (const [id, win] of windowRegistry) {
-    if (win.isDestroyed()) continue;
-    const backend = runtimeState.runtime?.getWindowBackend?.(id);
-    if (backend?.kind !== "peer" || (hostId !== undefined && backend.hostId !== hostId)) continue;
-    found.push({ id, win, hostId: backend.hostId, remoteProfileId: backend.remoteProfileId });
-  }
-  return found;
-}
-
-const peerAttentionNotifications = new Map<string, Notification>();
-
-function focusPeerHost(hostId: string): void {
-  const runtime = runtimeState.runtime;
-  const profiles =
-    runtime?.getPeerHostAttention?.().find((host: { hostId: string }) => host.hostId === hostId)?.profiles ?? [];
-  const windows = peerWindowsOfHost(hostId);
-  const targetId = pickPeerWindowToFocus(windows, profiles);
-  const target = windows.find((entry) => entry.id === targetId);
-  if (target) {
-    if (target.win.isMinimized()) target.win.restore();
-    target.win.show();
-    target.win.focus();
-    return;
-  }
-  const profileId =
-    topAttentionProfile(profiles) ??
-    runtime?.listPeerHosts?.().find((host: { id: string }) => host.id === hostId)?.profiles[0]?.id;
-  if (!profileId) {
-    log.warn("no profile to open for an attached desktop's alerts", { hostId });
-    return;
-  }
-  void openPeerHostWindow(runtime, peerWindowsAdapter, { hostId, profileId }).catch((error: Error) => {
-    log.warn("could not open a window for an attached desktop's alerts", { hostId, err: error.message });
-  });
-}
-
-function onPeerHostAttention(payload: { hostId?: string; total?: number; previousTotal?: number | null }): void {
-  updateAppBadge();
-  const hostId = String(payload?.hostId ?? "");
-  const total = Number(payload?.total ?? 0);
-  if (!hostId) return;
-  const windows = peerWindowsOfHost(hostId);
-  if (
-    !shouldNotifyPeerAttention({
-      previousTotal: payload.previousTotal ?? null,
-      total,
-      hostWindowFocused: windows.some((entry) => entry.win.isFocused()),
-    })
-  ) {
-    return;
-  }
-  for (const entry of windows) entry.win.flashFrame(true);
-  if (!Notification.isSupported() || !shouldShowSystemNotification(`peer-attention:${hostId}`)) return;
-  const label =
-    runtimeState.runtime?.listPeerHosts?.().find((host: { id: string }) => host.id === hostId)?.label || "strIDEterm";
-  peerAttentionNotifications.get(hostId)?.close();
-  const notification = new Notification({
-    title: label,
-    body: peerAttentionBody(total),
-    icon: path.join(app.getAppPath(), "assets", "icon.png"),
-  });
-  peerAttentionNotifications.set(hostId, notification);
-  notification.on("click", () => focusPeerHost(hostId));
-  notification.on("close", () => {
-    if (peerAttentionNotifications.get(hostId) === notification) peerAttentionNotifications.delete(hostId);
-  });
-  notification.show();
-}
-
-function setPeerWindowAttention(windowId: string, count: number): void {
-  peerWindowAttention.set(windowId, count);
-  const win = windowRegistry.get(windowId);
-  if (win && !win.isDestroyed()) applyWindowAttention(windowId, win, peerWindowTitle(windowId), count, 0);
-  updateAppBadge();
-}
-
-function updateNativeAttention(payload: Record<string, unknown> | null | undefined): void {
-  if (!payload) return;
-  const appState = payload.appState as StoredAppState | undefined;
-  const profiles = appState?.profiles || [];
-  const windowProfiles = new Map(appState?.windowSlots?.map((slot) => [slot.id, slot.profileId]));
-  const reportedCounts = new Map<string, number>();
-  for (const [windowId, report] of reportedInboxes) {
-    if (windowProfiles.get(windowId) === report.profileId) reportedCounts.set(report.profileId, report.count);
-  }
-  const profileIds = new Set(["default", ...profiles.map((profile) => profile.id)]);
-  const summaries = new Map(
-    [...profileIds].map((id) => [
-      id,
-      summarizeAttentionForProfile(
-        payload as Parameters<typeof summarizeAttentionForProfile>[0],
-        id,
-        reportedCounts.get(id),
-      ),
-    ]),
-  );
-  const count = [...summaries.values()].reduce((total, summary) => total + summary.count, 0);
-
-  if (count !== runtimeState.lastAttentionCount) {
-    log.trace("attention count changed", { prevCount: runtimeState.lastAttentionCount, newCount: count });
-  }
-  runtimeState.lastAttentionCount = count;
-  updateAppBadge();
-
-  // Per-window title + overlay icon + flash (§4.2: route to every window
-  // whose profile owns the alert — a profile may be open in several windows,
-  // and each of them gets the same badge/flash).
-  for (const [windowId, win] of windowRegistry) {
-    if (win.isDestroyed()) continue;
-    if (isPeerWindowId(windowId)) {
-      applyWindowAttention(windowId, win, peerWindowTitle(windowId), peerWindowAttention.get(windowId) ?? 0, 0);
-      continue;
-    }
-    const profileId = getWindowProfileId(windowId);
-    const activeProfile = profiles.find((p) => p.id === profileId);
-    const profileSuffix = activeProfile && profileId !== "default" ? ` [${activeProfile.name}]` : "";
-
-    // Alert count for this window = alerts in the window's profile.
-    const { count: winCount, waitingCount: winWaitingCount } = summaries.get(profileId ?? "default") ?? {
-      count: 0,
-      waitingCount: 0,
-    };
-
-    applyWindowAttention(
-      windowId,
-      win,
-      APP_CONFIG.electron.title + profileSuffix + dataDirTitleSuffix(),
-      winCount,
-      winWaitingCount,
-    );
-  }
 }
 
 function syncTitleBarTheme(): void {
@@ -1335,7 +728,7 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>, commander =
   // lost on app shutdown. Closing a non-last window is always safe (other
   // windows + the shared runtime stay alive), so we let those through.
   win.on("close", (event) => {
-    if (preparingUpdateInstall) {
+    if (mainState.preparingUpdateInstall) {
       event.preventDefault();
       return;
     }
@@ -1344,7 +737,7 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>, commander =
     // close ends up cancelled below.
     flushPersistWindowSlot(id, win);
     // Global flag short-circuits after the user has approved the flow.
-    if (closeFlowConfirmed) {
+    if (mainState.closeFlowConfirmed) {
       closingWindows.add(id);
       return;
     }
@@ -1407,7 +800,7 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>, commander =
     }
     // Remove slot from persistent state — but not for windows the app's own quit is closing: their
     // slots are what the next start restores, and the store stays writable after runtime.stop().
-    if (!shutdownCleanupPromise && runtimeState.runtimeInteractive && runtimeState.runtime) {
+    if (!mainState.shutdownCleanupPromise && runtimeState.runtimeInteractive && runtimeState.runtime) {
       const removal: Promise<void> = isPeerWindowId(id)
         ? runtimeState.runtime.removePeerWindowSlot?.(id)
         : runtimeState.runtime.removeWindowSlot?.(id);
@@ -1592,417 +985,6 @@ function createWindow(windowId?: string, slot?: Partial<WindowSlot>, commander =
   win.loadFile(distIndexPath);
 }
 
-/**
- * Lightweight secondary window that renders just the Monaco diff for a
- * single payload. It loads its own `popout.html` entry (Vue + Monaco only),
- * not the full app, so it opens without the splash screen. Useful for
- * parking a diff on a second monitor while you keep navigating in the main
- * window.
- */
-function createPopoutWindow<T>(opts: {
-  kind: "diff" | "file";
-  title: string;
-  payload: T;
-  payloads: Map<number, T>;
-}): BrowserWindow {
-  const { kind, payload, payloads } = opts;
-  const windowIconPath =
-    process.platform === "win32"
-      ? path.join(app.getAppPath(), "assets", "icon.ico")
-      : path.join(app.getAppPath(), "assets", "icon.png");
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 900,
-    minWidth: 640,
-    minHeight: 360,
-    title: opts.title,
-    icon: windowIconPath,
-    // nativeTheme.themeSource follows the app theme setting; the page itself applies it
-    // from prefers-color-scheme (popout-theme.js).
-    backgroundColor: nativeTheme.shouldUseDarkColors ? APP_CONFIG.electron.backgroundColor : "#f6f7f9",
-    show: false,
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(app.getAppPath(), "dist-electron", "electron", "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-      spellcheck: false,
-      additionalArguments: [...(webglDisabled ? ["--strideterm-disable-webgl"] : []), `--strideterm-popout=${kind}`],
-    },
-  });
-
-  const webContentsId = win.webContents.id;
-  payloads.set(webContentsId, payload);
-  win.once("ready-to-show", () => win.show());
-  win.on("closed", () => {
-    payloads.delete(webContentsId);
-  });
-
-  // Navigation safety: same guard as the main window — the popout must
-  // stay on the renderer origin.
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!isRendererOrigin(url)) {
-      log.warn("blocked popout navigation away from renderer origin", { url: url.slice(0, 200) });
-      event.preventDefault();
-    }
-  });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return { action: "deny" };
-    }
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      void import("electron").then(({ shell }) => shell.openExternal(parsed.toString()));
-    }
-    return { action: "deny" };
-  });
-
-  const distPopoutPath = path.join(app.getAppPath(), "dist", "popout.html");
-  const hash = kind === "file" ? "file" : "";
-  const popoutDevUrl = new URL("popout.html", rendererUrl).href + (hash ? `#${hash}` : "");
-  if (isDev) {
-    // Same fallback as createWindow: if the Vite dev URL refuses to load
-    // (process not running yet, port conflict, …) the popout window would
-    // sit on a blank page forever. Catch did-fail-load and recover with
-    // the prod dist build.
-    let fellBackToDist = false;
-    win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-      if (!isMainFrame || fellBackToDist || validatedUrl !== popoutDevUrl) return;
-      fellBackToDist = true;
-      log.warn("popout: dev renderer failed, falling back to dist", { kind, errorCode, errorDescription });
-      win.loadFile(distPopoutPath, hash ? { hash } : undefined);
-    });
-    win.loadURL(popoutDevUrl);
-  } else {
-    win.loadFile(distPopoutPath, hash ? { hash } : undefined);
-  }
-  log.info("popout window created", { kind, webContentsId, title: opts.title });
-  return win;
-}
-
-function createDiffPopoutWindow(payload: DiffPopoutPayload): BrowserWindow {
-  const win = createPopoutWindow({
-    kind: "diff",
-    title: payload.title || "Diff",
-    payload,
-    payloads: diffPopoutPayloads,
-  });
-  diffPopoutWindows.add(win);
-  win.on("closed", () => diffPopoutWindows.delete(win));
-  return win;
-}
-
-function createFilePopoutWindow(payload: FilePopoutPayload): BrowserWindow {
-  const win = createPopoutWindow({ kind: "file", title: payload.name, payload, payloads: filePopoutPayloads });
-  // The renderer's beforeunload sets returnValue while the buffer is dirty; Electron then
-  // emits will-prevent-unload instead of showing anything. preventDefault() lets the close go on.
-  win.webContents.on("will-prevent-unload", (event) => {
-    const choice = dialog.showMessageBoxSync(win, {
-      type: "warning",
-      buttons: ["Discard", "Cancel"],
-      defaultId: 1,
-      cancelId: 1,
-      title: "Unsaved changes",
-      message: `Discard unsaved changes to ${payload.name}?`,
-    });
-    if (choice === 0) event.preventDefault();
-  });
-  return win;
-}
-
-function jiraIssuePopoutKey(target: JiraIssuePopoutTarget): string {
-  return [target.profileId, target.ref.connectionId, target.ref.issueId].join("|");
-}
-
-function closeJiraIssuePopoutsOf(openerWindowId: string): void {
-  for (const popout of [...jiraIssuePopoutsByKey.values()]) {
-    if (popout.target.openerWindowId !== openerWindowId || popout.win.isDestroyed()) continue;
-    popout.win.close();
-  }
-}
-
-function broadcastToJiraIssuePopouts(channel: string, payload: unknown): void {
-  for (const { win } of jiraIssuePopoutsByKey.values()) {
-    if (win.isDestroyed()) continue;
-    try {
-      win.webContents.send(channel, payload);
-    } catch (error: unknown) {
-      const err = error as { code?: string; message?: string };
-      if (err?.code === "EPIPE" || err?.message?.includes("EPIPE")) continue;
-      throw error;
-    }
-  }
-}
-
-/** One window per issue: asking again for an open one brings it forward. */
-function openJiraIssuePopoutWindow(target: JiraIssuePopoutTarget): { focused: boolean } {
-  const key = jiraIssuePopoutKey(target);
-  const existing = jiraIssuePopoutsByKey.get(key);
-  if (existing && !existing.win.isDestroyed()) {
-    if (existing.win.isMinimized()) existing.win.restore();
-    existing.win.show();
-    existing.win.focus();
-    return { focused: true };
-  }
-  const windowIconPath =
-    process.platform === "win32"
-      ? path.join(app.getAppPath(), "assets", "icon.ico")
-      : path.join(app.getAppPath(), "assets", "icon.png");
-  const win = new BrowserWindow({
-    width: 1100,
-    height: 860,
-    minWidth: 520,
-    minHeight: 400,
-    title: target.summary ? `${target.ref.issueKey} · ${target.summary}` : target.ref.issueKey,
-    icon: windowIconPath,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? APP_CONFIG.electron.backgroundColor : "#f6f7f9",
-    show: false,
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(app.getAppPath(), "dist-electron", "electron", "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-      spellcheck: false,
-      additionalArguments: [
-        ...(webglDisabled ? ["--strideterm-disable-webgl"] : []),
-        "--strideterm-popout=jira-issue",
-        `--strideterm-window-id=${target.openerWindowId}`,
-      ],
-    },
-  });
-  const webContentsId = win.webContents.id;
-  const popout: JiraIssuePopout = { win, target, webContentsId };
-  jiraIssuePopoutsByKey.set(key, popout);
-  jiraIssuePopoutsByWebContentsId.set(webContentsId, popout);
-  webContentsToWindowId.set(webContentsId, target.openerWindowId);
-  win.once("ready-to-show", () => win.show());
-  win.on("closed", () => {
-    if (jiraIssuePopoutsByKey.get(key) === popout) jiraIssuePopoutsByKey.delete(key);
-    jiraIssuePopoutsByWebContentsId.delete(webContentsId);
-    webContentsToWindowId.delete(webContentsId);
-  });
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!isRendererOrigin(url)) {
-      log.warn("blocked jira-popout navigation away from renderer origin", { url: url.slice(0, 200) });
-      event.preventDefault();
-    }
-  });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return { action: "deny" };
-    }
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      void import("electron").then(({ shell }) => shell.openExternal(parsed.toString()));
-    } else {
-      log.warn("blocked openExternal for non-http(s) protocol", { protocol: parsed.protocol });
-    }
-    return { action: "deny" };
-  });
-
-  const distJiraPopoutPath = path.join(app.getAppPath(), "dist", "jira-popout.html");
-  const jiraPopoutDevUrl = new URL("jira-popout.html", rendererUrl).href;
-  if (isDev) {
-    let fellBackToDist = false;
-    win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-      if (!isMainFrame || fellBackToDist || validatedUrl !== jiraPopoutDevUrl) return;
-      fellBackToDist = true;
-      log.warn("jira-popout: dev renderer failed, falling back to dist", { errorCode, errorDescription });
-      win.loadFile(distJiraPopoutPath);
-    });
-    win.loadURL(jiraPopoutDevUrl);
-  } else {
-    win.loadFile(distJiraPopoutPath);
-  }
-  log.info("jira-popout window created", {
-    webContentsId,
-    openerWindowId: target.openerWindowId,
-    profileId: target.profileId,
-    issueKey: target.ref.issueKey,
-  });
-  return { focused: false };
-}
-
-function closeNotePopoutsOf(openerWindowId: string): void {
-  for (const popout of [...notePopoutsByKey.values()]) {
-    if (popout.openerWindowId !== openerWindowId || popout.win.isDestroyed()) continue;
-    popout.win.close();
-  }
-}
-
-function broadcastToNotePopouts(channel: string, payload: unknown): void {
-  for (const { win } of notePopoutsByKey.values()) {
-    if (win.isDestroyed()) continue;
-    try {
-      win.webContents.send(channel, payload);
-    } catch (error: unknown) {
-      const err = error as { code?: string; message?: string };
-      if (err?.code === "EPIPE" || err?.message?.includes("EPIPE")) continue;
-      throw error;
-    }
-  }
-}
-
-/** One window per note: asking again for an open one brings it forward. */
-function openNotePopoutWindow(target: NotePopoutTarget, openerWindowId: string): { focused: boolean } {
-  const key = notePopoutKey(target);
-  const existing = notePopoutsByKey.get(key);
-  if (existing && !existing.win.isDestroyed()) {
-    if (existing.win.isMinimized()) existing.win.restore();
-    existing.win.show();
-    existing.win.focus();
-    return { focused: true };
-  }
-  const windowIconPath =
-    process.platform === "win32"
-      ? path.join(app.getAppPath(), "assets", "icon.ico")
-      : path.join(app.getAppPath(), "assets", "icon.png");
-  const win = new BrowserWindow({
-    width: 560,
-    height: 520,
-    minWidth: 320,
-    minHeight: 240,
-    title: "Note",
-    icon: windowIconPath,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? APP_CONFIG.electron.backgroundColor : "#f6f7f9",
-    show: false,
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(app.getAppPath(), "dist-electron", "electron", "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-      spellcheck: false,
-      additionalArguments: [
-        ...(webglDisabled ? ["--strideterm-disable-webgl"] : []),
-        "--strideterm-popout=note",
-        `--strideterm-window-id=${openerWindowId}`,
-      ],
-    },
-  });
-  const webContentsId = win.webContents.id;
-  const popout: NotePopout = { win, target, openerWindowId };
-  notePopoutsByKey.set(key, popout);
-  notePopoutsByWebContentsId.set(webContentsId, popout);
-  webContentsToWindowId.set(webContentsId, openerWindowId);
-  win.once("ready-to-show", () => win.show());
-  win.on("closed", () => {
-    if (notePopoutsByKey.get(key) === popout) notePopoutsByKey.delete(key);
-    notePopoutsByWebContentsId.delete(webContentsId);
-    webContentsToWindowId.delete(webContentsId);
-  });
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!isRendererOrigin(url)) {
-      log.warn("blocked note-popout navigation away from renderer origin", { url: url.slice(0, 200) });
-      event.preventDefault();
-    }
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-
-  const distNotePopoutPath = path.join(app.getAppPath(), "dist", "note-popout.html");
-  const notePopoutDevUrl = new URL("note-popout.html", rendererUrl).href;
-  if (isDev) {
-    let fellBackToDist = false;
-    win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-      if (!isMainFrame || fellBackToDist || validatedUrl !== notePopoutDevUrl) return;
-      fellBackToDist = true;
-      log.warn("note-popout: dev renderer failed, falling back to dist", { errorCode, errorDescription });
-      win.loadFile(distNotePopoutPath);
-    });
-    win.loadURL(notePopoutDevUrl);
-  } else {
-    win.loadFile(distNotePopoutPath);
-  }
-  log.info("note-popout window created", { webContentsId, openerWindowId, kind: target.kind });
-  return { focused: false };
-}
-
-function closeUsageHistoryWindowOf(openerWindowId: string): void {
-  if (usageHistoryWindow?.openerWindowId !== openerWindowId || usageHistoryWindow.win.isDestroyed()) return;
-  usageHistoryWindow.win.close();
-}
-
-/** One window for the whole app: asking again brings it forward. */
-function openUsageHistoryWindow(openerWindowId: string): { focused: boolean } {
-  const existing = usageHistoryWindow;
-  if (existing && !existing.win.isDestroyed()) {
-    if (existing.win.isMinimized()) existing.win.restore();
-    existing.win.show();
-    existing.win.focus();
-    return { focused: true };
-  }
-  const windowIconPath =
-    process.platform === "win32"
-      ? path.join(app.getAppPath(), "assets", "icon.ico")
-      : path.join(app.getAppPath(), "assets", "icon.png");
-  const win = new BrowserWindow({
-    width: 1100,
-    height: 720,
-    minWidth: 640,
-    minHeight: 420,
-    title: "Usage history",
-    icon: windowIconPath,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? APP_CONFIG.electron.backgroundColor : "#f6f7f9",
-    show: false,
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(app.getAppPath(), "dist-electron", "electron", "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-      spellcheck: false,
-      additionalArguments: [
-        ...(webglDisabled ? ["--strideterm-disable-webgl"] : []),
-        "--strideterm-popout=usage-history",
-        `--strideterm-window-id=${openerWindowId}`,
-      ],
-    },
-  });
-  const webContentsId = win.webContents.id;
-  const entry: UsageHistoryWindow = { win, openerWindowId };
-  usageHistoryWindow = entry;
-  webContentsToWindowId.set(webContentsId, openerWindowId);
-  win.once("ready-to-show", () => win.show());
-  win.on("closed", () => {
-    if (usageHistoryWindow === entry) usageHistoryWindow = null;
-    webContentsToWindowId.delete(webContentsId);
-  });
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!isRendererOrigin(url)) {
-      log.warn("blocked usage-history navigation away from renderer origin", { url: url.slice(0, 200) });
-      event.preventDefault();
-    }
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-
-  const distUsageHistoryPath = path.join(app.getAppPath(), "dist", "usage-history.html");
-  const usageHistoryDevUrl = new URL("usage-history.html", rendererUrl).href;
-  if (isDev) {
-    let fellBackToDist = false;
-    win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-      if (!isMainFrame || fellBackToDist || validatedUrl !== usageHistoryDevUrl) return;
-      fellBackToDist = true;
-      log.warn("usage-history: dev renderer failed, falling back to dist", { errorCode, errorDescription });
-      win.loadFile(distUsageHistoryPath);
-    });
-    win.loadURL(usageHistoryDevUrl);
-  } else {
-    win.loadFile(distUsageHistoryPath);
-  }
-  log.info("usage-history window created", { webContentsId, openerWindowId });
-  return { focused: false };
-}
-
 function persistWindowSlot(windowId: string, win: BrowserWindow): void {
   if (!runtimeState.runtimeInteractive || !runtimeState.runtime || win.isDestroyed()) return;
   if (win.isMinimized() || win.isMaximized()) return;
@@ -2054,9 +1036,9 @@ function emitToRenderer(channel: string, payload: unknown): void {
   if (channel === "state:updated") broadcastToJiraIssuePopouts(channel, payload);
   if (channel === "state:updated" || channel === PEER_HOST_NOTE_CHANGED_CHANNEL)
     broadcastToNotePopouts(channel, payload);
-  if (channel === "state:updated" && usageHistoryWindow && !usageHistoryWindow.win.isDestroyed()) {
+  if (channel === "state:updated" && mainState.usageHistoryWindow && !mainState.usageHistoryWindow.win.isDestroyed()) {
     try {
-      usageHistoryWindow.win.webContents.send(channel, payload);
+      mainState.usageHistoryWindow.win.webContents.send(channel, payload);
     } catch (error: unknown) {
       const err = error as { code?: string; message?: string };
       if (err?.code !== "EPIPE" && !err?.message?.includes("EPIPE")) throw error;
@@ -2082,297 +1064,6 @@ function getWindowIdByWebContentsId(webContentsId: number): string | undefined {
   return webContentsToWindowId.get(webContentsId);
 }
 
-interface Panel {
-  id?: string;
-  title?: string;
-  command?: string;
-  launch?: unknown;
-  startup?: unknown;
-}
-
-interface Workspace {
-  id: string;
-  panels?: Panel[];
-  activePanelId?: string;
-}
-
-interface AppState {
-  workspaces?: Workspace[];
-  activeWorkspaceId?: string;
-  activeProjectId?: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  settings?: any;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  profiles?: any[];
-}
-
-function isBrowserPanel(panel: Panel = {}): boolean {
-  return /^https?:\/\//i.test(String(panel.command || "").trim());
-}
-
-function createBootstrapWorkspacePayload(appState: AppState): Record<string, unknown> | null {
-  const workspace = (appState.workspaces || []).find((entry) => entry.id === appState.activeWorkspaceId) || null;
-  if (!workspace) {
-    return null;
-  }
-
-  return {
-    workspace,
-    project: workspace,
-    sessions: (workspace.panels || [])
-      .filter((panel) => !isBrowserPanel(panel))
-      .map((panel) => ({
-        sessionId: `${workspace.id}:${panel.id}`,
-        panelId: panel.id,
-        title: panel.title,
-        command: panel.command,
-        launch: panel.launch,
-        startup: panel.startup,
-        status: "idle",
-      })),
-  };
-}
-
-function updateBootstrapWorkspaceSelection(
-  workspaceId: string,
-  { sessionId = "" }: { sessionId?: string } = {},
-): Record<string, unknown> | null {
-  if (!runtimeState.bootstrapPayload?.appState) {
-    return null;
-  }
-
-  const appState = runtimeState.bootstrapPayload.appState as AppState;
-  const workspace = (appState.workspaces || []).find((entry) => entry.id === workspaceId) || null;
-  if (!workspace) {
-    return null;
-  }
-
-  appState.activeWorkspaceId = workspaceId;
-  appState.activeProjectId = workspaceId;
-  runtimeState.desiredWorkspaceId = workspaceId;
-  runtimeState.desiredSessionId = sessionId || "";
-
-  if (sessionId) {
-    const panelId = String(sessionId).split(":").slice(1).join(":");
-    if (panelId && (workspace.panels || []).some((panel) => panel.id === panelId)) {
-      workspace.activePanelId = panelId;
-    }
-  }
-
-  runtimeState.bootstrapPayload = {
-    ...runtimeState.bootstrapPayload,
-    appState,
-    workspace: createBootstrapWorkspacePayload(appState),
-  };
-  return runtimeState.bootstrapPayload as Record<string, unknown>;
-}
-
-async function invokeRuntimeMethod(methodName: string, ...args: unknown[]): Promise<unknown> {
-  await runtimeState.runtimeReady;
-  if (!runtimeState.runtime || typeof runtimeState.runtime[methodName] !== "function") {
-    throw new Error(`Runtime method '${methodName}' is not available.`);
-  }
-  return runtimeState.runtime[methodName](...args);
-}
-
-function registerBootstrapIpcHandlers(): void {
-  handleIpc("state:get", async () => {
-    if (runtimeState.runtimeInteractive && runtimeState.runtime) {
-      return runtimeState.runtime.getInitialState();
-    }
-    return loadBootstrapPayload();
-  });
-  handleIpc("workspace:activate", async (_event, workspaceId: string) => {
-    if (runtimeState.runtimeInteractive && runtimeState.runtime) {
-      return invokeRuntimeMethod("activateWorkspace", workspaceId);
-    }
-    await loadBootstrapPayload();
-    const payload = updateBootstrapWorkspaceSelection(workspaceId);
-    if (payload) {
-      emitToRenderer("state:updated", payload);
-      return payload;
-    }
-    return runtimeState.bootstrapPayload;
-  });
-  handleIpc("project:activate", async (_event, projectId: string) => {
-    if (runtimeState.runtimeInteractive && runtimeState.runtime) {
-      return invokeRuntimeMethod("activateProject", projectId);
-    }
-    await loadBootstrapPayload();
-    const payload = updateBootstrapWorkspaceSelection(projectId);
-    if (payload) {
-      emitToRenderer("state:updated", payload);
-      return payload;
-    }
-    return runtimeState.bootstrapPayload;
-  });
-  handleIpc("session:activate", async (_event, sessionId: string) => {
-    if (runtimeState.runtimeInteractive && runtimeState.runtime) {
-      return invokeRuntimeMethod("activateSession", sessionId);
-    }
-    await loadBootstrapPayload();
-    const workspaceId = String(sessionId || "").split(":")[0] || "";
-    const payload = updateBootstrapWorkspaceSelection(workspaceId, { sessionId });
-    if (payload) {
-      emitToRenderer("state:updated", payload);
-      return payload;
-    }
-    return runtimeState.bootstrapPayload;
-  });
-  handleIpc("attention:sync", async (_event, payload) => {
-    if (runtimeState.runtimeInteractive && runtimeState.runtime) {
-      return invokeRuntimeMethod("syncAttentionContext", payload);
-    }
-    return runtimeState.bootstrapPayload || (await loadBootstrapPayload());
-  });
-  // SSH screens can trigger RPCs before createRuntime() finishes during a
-  // restored-window startup. Defer ordinary SSH requests until runtimeReady;
-  // owner-bound test, transfer, auth, and host-key handlers stay in registerIpc.
-  disposeDeferredSshIpcHandlers = registerDeferredSshIpcHandlers(
-    { handle: handleIpc, removeHandler: (channel) => ipcMain.removeHandler(channel) },
-    invokeRuntimeMethod,
-  );
-  // The renderer asks which isolated tabs are waiting for a network decision as soon as it mounts, which on a slow
-  // start is before createRuntime() has finished. Answer once the runtime is there instead of "No handler registered".
-  handleIpc("sandbox:requests", () => invokeRuntimeMethod("sandboxListPending"));
-  // The notes panel loads its notes on mount, so the same applies to it.
-  handleIpc("sidebar-notes:list", (event, scope) => {
-    const windowId = webContentsToWindowId.get(event.sender.id);
-    if (!windowId) throw new Error("Notes require an owning window.");
-    return invokeRuntimeMethod(
-      "listSidebarNotes",
-      validateIpc(sidebarNotesScopeSchema, scope, "sidebar-notes:list"),
-      windowId,
-    );
-  });
-  handleIpc("sidebar-notes:installation:get", () => invokeRuntimeMethod("getInstallationNote"));
-  handleIpc("window:get-backend", (event) =>
-    answerWindowBackendDuringBoot({
-      isBootPeerWindow: bootPeerWindowIds.has(webContentsToWindowId.get(event.sender.id) ?? ""),
-      ipcReady: ipcRegistered,
-      getBackend: () =>
-        runtimeState.runtime.getWindowBackend(webContentsToWindowId.get(event.sender.id) ?? "") as WindowBackend,
-    }),
-  );
-}
-
-function unregisterBootstrapIpcHandlers(): void {
-  ipcMain.removeHandler("state:get");
-  ipcMain.removeHandler("workspace:activate");
-  ipcMain.removeHandler("project:activate");
-  ipcMain.removeHandler("session:activate");
-  ipcMain.removeHandler("attention:sync");
-  ipcMain.removeHandler("sandbox:requests");
-  ipcMain.removeHandler("sidebar-notes:list");
-  ipcMain.removeHandler("sidebar-notes:installation:get");
-  ipcMain.removeHandler("window:get-backend");
-  disposeDeferredSshIpcHandlers?.();
-  disposeDeferredSshIpcHandlers = null;
-}
-
-async function loadBootstrapPayload(): Promise<Record<string, unknown>> {
-  if (runtimeState.bootstrapPayload) {
-    return runtimeState.bootstrapPayload as Promise<Record<string, unknown>>;
-  }
-
-  runtimeState.bootstrapPayload = (async () => {
-    // MUST use userDataPath — hardcoding ~/.strideterm here was the root cause
-    // of dev instances ("dev.ps1" / --data-dir) briefly showing prod workspaces
-    // in the renderer before the runtime came up.
-    const statePath = path.join(userDataPath, "strideterm-state.json");
-    let appState: AppState = createDefaultState() as AppState;
-
-    try {
-      const raw = await readFile(statePath, "utf8");
-      if (raw.trim()) {
-        appState = normalizeState(JSON.parse(raw)) as AppState;
-      }
-    } catch {
-      // Fall back to defaults when the state file is missing or temporarily unreadable.
-    }
-
-    const activeWorkspace = createBootstrapWorkspacePayload(appState);
-    return {
-      meta: {
-        appVersion: packageVersion,
-        repositoryUrl: APP_CONFIG.app.repositoryUrl,
-        distribution: appDistribution,
-        microsoftStoreUrl: APP_CONFIG.app.microsoftStoreUrl,
-        bootstrap: true,
-        platform: process.platform,
-      },
-      appState,
-      workspace: activeWorkspace,
-      attention: {
-        byWorkspace: {},
-        byProject: {},
-        activeWorkspace: null,
-        activeProject: null,
-      },
-      docker: {
-        containers: [],
-        projects: [],
-      },
-      git: {
-        workspaces: {},
-        activeWorkspace: null,
-      },
-      // Every review provider gets the same placeholder so the renderer never reads `undefined` before the first state:updated.
-      azureDevops: {
-        connections: [],
-        inbox: {
-          needsMyReview: [],
-          myPullRequests: [],
-          needsAttention: [],
-        },
-        pullRequests: {},
-      },
-      github: {
-        connections: [],
-        inbox: {
-          needsMyReview: [],
-          myPullRequests: [],
-          needsAttention: [],
-        },
-        pullRequests: {},
-      },
-      gitlab: {
-        connections: [],
-        inbox: {
-          needsMyReview: [],
-          myPullRequests: [],
-          needsAttention: [],
-        },
-        pullRequests: {},
-      },
-      gitea: {
-        connections: [],
-        inbox: { needsMyReview: [], myPullRequests: [], needsAttention: [] },
-        pullRequests: {},
-      },
-      reviewBridge: {
-        pullRequests: {},
-      },
-      plugins: [],
-      environment: {},
-      remoteAccess: {
-        enabled: Boolean(appState.settings?.remoteAccess?.enabled),
-        host: (appState.settings?.remoteAccess?.host as string | undefined) || "0.0.0.0",
-        // The EFFECTIVE port, so Settings shows what is bound rather than what is stored: with
-        // STRIDETERM_REMOTE_PORT set they are different numbers, and the one the user needs is this.
-        port: resolveRemoteAccessPort(appState.settings?.remoteAccess?.port as number | undefined),
-        urls: [],
-        tunnel: {
-          status: "idle",
-          publicUrl: "",
-        },
-      },
-    };
-  })();
-
-  return runtimeState.bootstrapPayload as Promise<Record<string, unknown>>;
-}
-
 async function restartRemoteServer(): Promise<void> {
   runtimeState.remoteServerRestart = runtimeState.remoteServerRestart
     .catch(() => {})
@@ -2385,90 +1076,6 @@ async function restartRemoteServer(): Promise<void> {
     });
 
   await runtimeState.remoteServerRestart;
-}
-
-async function restartPeerServer(): Promise<void> {
-  runtimeState.peerServerRestart = runtimeState.peerServerRestart
-    .catch(() => {})
-    .then(async () => {
-      const runtime = runtimeState.runtime;
-      await runtimeState.peerServer?.close?.();
-      runtimeState.peerServer = null;
-      const { enabled, port } = runtime.getPeerHostState().hosting;
-      if (!enabled) {
-        runtime.setPeerListenerInfo({ listening: false, port, addresses: [], error: "" });
-        return;
-      }
-      try {
-        const handle = await startRemoteServer({
-          runtime,
-          staticRoot: path.join(app.getAppPath(), "dist"),
-          peerOrigin: {
-            host: "0.0.0.0",
-            port,
-            peerHost: runtime.peerHost,
-            hello: () => runtime.peerHello(),
-            listDirectories: (requested: string) => runtime.peerListDirectories(requested),
-            attention: () => runtime.peerAttention(),
-            listAttachments: () => runtime.peerListAttachments(),
-            readAttachment: (request) => runtime.peerReadAttachment(request),
-            getGlobalNote: () => runtime.getInstallationNote(),
-            saveGlobalNote: (input) => runtime.saveInstallationNote(input),
-            undoGlobalNote: (input) => runtime.undoInstallationNote(input),
-          },
-        });
-        runtimeState.peerServer = handle;
-        const bound = handle.address?.port ?? port;
-        const addresses = Object.values(os.networkInterfaces())
-          .flatMap((entries) => entries ?? [])
-          .filter((entry) => entry.family === "IPv4" && !entry.internal)
-          .map((entry) => entry.address);
-        runtime.setPeerListenerInfo({ listening: true, port: bound, addresses, error: "" });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        log.warn("peer listener could not start", { port, err: message });
-        runtime.setPeerListenerInfo({
-          listening: false,
-          port,
-          addresses: [],
-          error: /EADDRINUSE/.test(message)
-            ? `Port ${port} is already in use by another program or another strIDEterm on this computer. Choose a different port, for example ${port + 1}.`
-            : `The listener could not start: ${message}`,
-        });
-      }
-    });
-
-  await runtimeState.peerServerRestart;
-}
-
-const peerWindowsAdapter: PeerWindowsAdapter = {
-  open(slot) {
-    createWindow(slot.id, slot);
-  },
-  reload(windowId) {
-    const win = windowRegistry.get(windowId);
-    if (!win || win.isDestroyed()) throw new Error("This window is no longer open.");
-    if (!isPeerWindowId(windowId)) peerWindowAttention.delete(windowId);
-    reportedInboxes.delete(windowId);
-    updateNativeAttention(runtimeState.runtime?.getPayload?.() as Record<string, unknown> | undefined);
-    win.webContents.reload();
-  },
-  setAttention: setPeerWindowAttention,
-};
-
-/** A host that was removed took its windows with it; keep the app alive when they were all there was. */
-async function closePeerWindowsOfRemovedHost(windowIds: string[]): Promise<void> {
-  const closing = new Set(windowIds);
-  const survivors = [...windowRegistry].some(([id, win]) => !win.isDestroyed() && !closing.has(id));
-  if (!survivors && windowRegistry.size > 0) {
-    const profileId = (runtimeState.runtime?.getPayload?.()?.appState as AppState | undefined)?.profiles?.[0]?.id;
-    const opened = profileId ? await createWindowForProfile(profileId) : { error: "no profile" };
-    if (opened.error) log.warn("could not open a local window before closing the removed host's windows", opened);
-  }
-  for (const windowId of windowIds) {
-    const win = windowRegistry.get(windowId);
-    if (win && !win.isDestroyed()) win.close();
-  }
 }
 
 async function startServices(): Promise<void> {
@@ -2609,6 +1216,78 @@ async function startServices(): Promise<void> {
   emitToRenderer("state:updated", runtimeState.runtime.getPayload());
 }
 
+// The main-*.ts modules. Each factory only defines; nothing starts until main.ts calls it.
+const {
+  SHUTDOWN_TIMEOUT_MS,
+  closingWindows,
+  pendingCloseConfirmations,
+  confirmCloseFlow,
+  runShutdownCleanupOnce,
+  armQuitBackstop,
+  finishShutdownOnce,
+  isPeerWindowId,
+  handleIpc,
+} = createMainShutdown({
+  log,
+  runtimeState,
+  windowRegistry,
+  webContentsToWindowId,
+  bootPeerWindowIds,
+  getPrimaryWindow,
+});
+const {
+  diffPopoutPayloads,
+  filePopoutPayloads,
+  jiraIssuePopoutsByWebContentsId,
+  notePopoutsByWebContentsId,
+  createDiffPopoutWindow,
+  createFilePopoutWindow,
+  closeJiraIssuePopoutsOf,
+  broadcastToJiraIssuePopouts,
+  openJiraIssuePopoutWindow,
+  closeNotePopoutsOf,
+  broadcastToNotePopouts,
+  openNotePopoutWindow,
+  closeUsageHistoryWindowOf,
+  openUsageHistoryWindow,
+} = createMainPopoutWindows({ log, webContentsToWindowId, webglDisabled, isDev, rendererUrl, isRendererOrigin });
+const { restartPeerServer, peerWindowsAdapter, closePeerWindowsOfRemovedHost } = createMainPeerServer({
+  log,
+  runtimeState,
+  windowRegistry,
+  createWindow,
+  createWindowForProfile,
+  isPeerWindowId,
+  reportedInboxes,
+  peerWindowAttention,
+  updateNativeAttention: (payload) => updateNativeAttention(payload),
+  setPeerWindowAttention: (windowId, count) => setPeerWindowAttention(windowId, count),
+});
+const { onPeerHostAttention, setPeerWindowAttention, updateNativeAttention } = createMainNativeAttention({
+  log,
+  runtimeState,
+  windowRegistry,
+  isPeerWindowId,
+  reportedInboxes,
+  peerWindowAttention,
+  windowAttentionCount,
+  peerWindowTitle,
+  dataDirTitleSuffix,
+  getWindowProfileId,
+  peerWindowsAdapter,
+});
+const { registerBootstrapIpcHandlers, unregisterBootstrapIpcHandlers } = createMainBootstrapIpc({
+  runtimeState,
+  webContentsToWindowId,
+  bootPeerWindowIds,
+  packageVersion,
+  appDistribution,
+  userDataPath,
+  emitToRenderer,
+  handleIpc,
+  ipcRegistered,
+});
+
 if (mcpMode) {
   runReviewBridgeMcpServer(mcpMode)
     .then(() => process.exit(0))
@@ -2638,10 +1317,24 @@ if (mcpMode) {
 } else {
   // Off-main-thread freeze detector — see freeze-watchdog.ts. Not started in
   // mcp mode (short-lived headless process, no UI to freeze).
-  stopFreezeWatchdog = startFreezeWatchdog();
+  mainState.stopFreezeWatchdog = startFreezeWatchdog();
 
   registerBootstrapIpcHandlers();
-  registerAppUpdateIpc();
+  registerAppUpdateIpc({
+    log,
+    runtimeState,
+    windowRegistry,
+    webContentsToWindowId,
+    isRendererOrigin,
+    distIndexUrl,
+    appDistribution,
+    handleIpc,
+    confirmCloseFlow,
+    runShutdownCleanupOnce,
+    flushPersistWindowSlot,
+    SHUTDOWN_TIMEOUT_MS,
+    appUpdates,
+  });
 
   // IPC: renderer requests its own windowId
   handleIpc("window:get-id", (event) => {
@@ -2970,7 +1663,7 @@ app.on("quit", (_event, exitCode) => {
 });
 
 app.on("before-quit", (event) => {
-  if (preparingUpdateInstall) {
+  if (mainState.preparingUpdateInstall) {
     event.preventDefault();
     return;
   }
@@ -2978,7 +1671,7 @@ app.on("before-quit", (event) => {
   // the user hasn't approved the close flow yet, gate cleanup behind the
   // ConfirmDialog so a "Keep open" reply doesn't leave the app with a
   // torn-down runtime while a window is still up.
-  if (!closeFlowConfirmed) {
+  if (!mainState.closeFlowConfirmed) {
     event.preventDefault();
     void confirmCloseFlow().then((confirmed) => {
       if (!confirmed) return;

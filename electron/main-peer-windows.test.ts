@@ -8,7 +8,7 @@ import { readSourceFamily } from "../test/helpers/source-family.js";
 // main.ts cannot be loaded without Electron, so its peer-window decisions are pinned by reading the source: every
 // channel it registers itself needs a decision, and the guard wrapper is the only way it registers one.
 
-const source = readSourceFamily("electron/main.ts", "main-", 1);
+const source = readSourceFamily("electron/main.ts", "main-", 8);
 
 /** Registered in main.ts and refused in a window attached to another desktop: each touches local state, files or windows keyed to the host's ids. */
 const REFUSED_IN_PEER_WINDOW = [
