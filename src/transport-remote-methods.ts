@@ -111,9 +111,10 @@ import type {
   CallableTransport,
   RemoteIssueOptions,
   RemoteError,
+  RemoteTransportShared,
+  EventHub,
 } from "./transport-types.js";
 import type { createRemoteFetch } from "./transport-remote-fetch.js";
-import type { RemoteTransportShared } from "./transport-types.js";
 import { detailEndpointFor } from "./transport-electron.js";
 import {
   type RemoteSocket,
@@ -122,7 +123,6 @@ import {
   SOCKET_OPEN,
   parsePeerDirectoryListing,
 } from "./transport-remote-io.js";
-import type { EventHub } from "./transport-types.js";
 
 /** What the remote transport's methods need from `createRemoteTransport`, which keeps the connection state. */
 export interface RemoteMethodsCtx extends ReturnType<typeof createRemoteFetch> {
