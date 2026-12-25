@@ -127,9 +127,7 @@ function pickEncoding(acceptEncoding: string | undefined, byteLength: number): "
   return "";
 }
 
-const MAX_BODY_SIZE = 5 * 1024 * 1024;
-
-// 5 MB
+const MAX_BODY_SIZE = 5 * 1024 * 1024; // 5 MB
 
 // A request stream can be read once. The mobile route policy reads the body before the
 // route it is guarding does, so the parse is cached per request and every later caller
