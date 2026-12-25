@@ -349,7 +349,8 @@ import FileCommanderQuickView from "./FileCommanderQuickView.vue";
 import FileCommanderEditor from "./FileCommanderEditor.vue";
 import FileCommanderCompare from "./FileCommanderCompare.vue";
 import FileCommanderTerminal from "./FileCommanderTerminal.vue";
-import { guessLanguageFromPath } from "./language-map.js";
+import { useCommanderCompare } from "./useCommanderCompare.js";
+import type { ComparisonFile } from "./useCommanderCompare.js";
 import { useCommanderTransfers } from "./useCommanderTransfers.js";
 import { useCommanderEditor } from "./useCommanderEditor.js";
 import { isPeerWindow } from "../../../window-backend.js";
@@ -497,7 +498,7 @@ const quickViewOpen = ref(false);
 const quickView = ref<QuickViewState>({ status: "none", name: "" });
 const compareOpen = ref(false);
 const compareView = ref<CompareViewState>({ status: "loading", title: "" });
-let compareToken = 0;
+
 const worktreeDialog = ref<HTMLDialogElement | null>(null);
 const worktreeSource = ref<ComparisonFile | null>(null);
 const worktreeTargetPath = ref("");
@@ -739,6 +740,49 @@ const {
   props,
   ownerWorkspace,
   selectHostedPanel,
+});
+
+const {
+  closeCompare,
+  openWorktreeChooser,
+  closeWorktreeChooser,
+  compareWorktree,
+  compareFiles,
+  swapPanels,
+  markMaskDialog,
+  markMaskInput,
+  markMask,
+  markMaskAction,
+  openMarkMask,
+  shared,
+  disposeCompare,
+} = useCommanderCompare({
+  compareOpen,
+  narrowShowsView,
+  store,
+  worktreeDialog,
+  ownerWorkspace,
+  platform,
+  worktreeTargets,
+  setActive,
+  cursorEntry,
+  source,
+  worktreeSource,
+  worktreeTargetPath,
+  focus,
+  other,
+  hiddenMarks,
+  hiddenWarning,
+  activeIndex,
+  panels,
+  rowsByPanel,
+  scope,
+  editorOpen,
+  closeEditor,
+  quickViewOpen,
+  hideTerminal,
+  compareView,
+  remember,
 });
 
 function remember(rootPath = store.rootPath) {
@@ -1349,163 +1393,8 @@ watch(
   { immediate: true },
 );
 
-function closeCompare() {
-  compareToken += 1;
-  if (!compareOpen.value) return;
-  compareOpen.value = false;
-  narrowShowsView.value = false;
-}
-
-function refuseCompare(message: string) {
-  void store.notifyOpError("Cannot compare", message);
-}
-
-type ComparisonFile = { rootPath: string; relativePath: string; label?: string };
-
-function openWorktreeChooser(index: number) {
-  const dialog = worktreeDialog.value;
-  const cwd = ownerWorkspace.value?.cwd;
-  const prefix = cwd ? rootRelativePath(store.rootPath, cwd, platform.value) : null;
-  if (!dialog || dialog.open || !cwd || prefix === null || !worktreeTargets.value.length) return;
-  setActive(index as 0 | 1);
-  const entry = cursorEntry.value;
-  const folder = prefix ? prefix + "/" : "";
-  if (source.value.remote || entry?.kind !== "file" || !entry.relativePath.startsWith(folder)) {
-    refuseCompare("Put the cursor on a file in this workspace.");
-    return;
-  }
-  const relativePath = entry.relativePath.slice(folder.length);
-  worktreeSource.value = {
-    rootPath: cwd,
-    relativePath,
-    label: `${ownerWorkspace.value?.name || cwd}/${relativePath}`,
-  };
-  worktreeTargetPath.value = "";
-  dialog.showModal();
-}
-
-function closeWorktreeChooser() {
-  worktreeSource.value = null;
-  worktreeDialog.value?.close();
-  focus();
-}
-
-function compareWorktree() {
-  const file = worktreeSource.value;
-  const path = worktreeTargetPath.value;
-  const target = worktreeTargets.value.find((candidate) => candidate.path === path);
-  closeWorktreeChooser();
-  if (!file || !target) return;
-  void openComparison(
-    file,
-    { rootPath: target.path, relativePath: file.relativePath, label: `${target.label}/${file.relativePath}` },
-    () =>
-      ownerWorkspace.value?.cwd === file.rootPath &&
-      worktreeTargets.value.some((candidate) => candidate.path === target.path),
-  );
-}
-
-async function compareFiles() {
-  if (source.value.remote || other.value.remote) return refuseCompare("Compare requires two local panels.");
-  if (hiddenMarks.value) return refuseCompare(hiddenWarning);
-  const index = activeIndex.value;
-  const panel = panels.value[index];
-  const marked = rowsByPanel.value[index].filter((row) => row.entry && panel.marked.has(row.key));
-  let pair: [CommanderEntry, CommanderEntry];
-  if (marked.length) {
-    if (marked.length !== 2 || marked.some((row) => row.entry!.kind !== "file")) {
-      refuseCompare("Mark exactly two files, or none to compare the cursor file with its namesake in the other panel.");
-      return;
-    }
-    pair = [marked[0].entry!, marked[1].entry!];
-  } else {
-    const entry = cursorEntry.value;
-    if (!entry || entry.kind !== "file") {
-      refuseCompare("Put the cursor on a file to compare.");
-      return;
-    }
-    const other = panels.value[index === 0 ? 1 : 0].entries.find(
-      (item) => item.kind === "file" && item.name === entry.name,
-    );
-    if (!other) {
-      refuseCompare(`The other panel's folder has no file named "${entry.name}".`);
-      return;
-    }
-    pair = index === 0 ? [entry, other] : [other, entry];
-  }
-  const rootPath = store.rootPath;
-  await openComparison(
-    { rootPath, relativePath: pair[0].relativePath },
-    { rootPath, relativePath: pair[1].relativePath },
-  );
-}
-
-async function openComparison(left: ComparisonFile, right: ComparisonFile, targetAvailable = () => true) {
-  const requestScope = scope.value;
-  const token = ++compareToken;
-  if (editorOpen.value && !(await closeEditor())) return;
-  if (token !== compareToken || requestScope !== scope.value || !targetAvailable()) return;
-  quickViewOpen.value = false;
-  hideTerminal();
-  const leftLabel = left.label ?? left.relativePath;
-  const rightLabel = right.label ?? right.relativePath;
-  const title = `Compare: ${leftLabel} ↔ ${rightLabel}`;
-  compareView.value = { status: "loading", title };
-  compareOpen.value = true;
-  narrowShowsView.value = true;
-  try {
-    const [leftContent, rightContent] = await Promise.all(
-      [left, right].map((item) => store.readFileText(item.relativePath, item.rootPath)),
-    );
-    if (token !== compareToken) return;
-    if (!targetAvailable()) {
-      closeCompare();
-      return;
-    }
-    compareView.value = {
-      status: "ready",
-      title,
-      payload: {
-        leftLabel,
-        rightLabel,
-        leftContent,
-        rightContent,
-        language: guessLanguageFromPath(right.relativePath),
-        ok: true,
-      },
-    };
-  } catch (err) {
-    if (token !== compareToken) return;
-    const message = (err as Error)?.message || String(err);
-    rlog("warn", "file-commander: compare failed", { files: [left.relativePath, right.relativePath], err: message });
-    closeCompare();
-    void store.notifyOpError("Could not compare the files", message);
-  }
-}
-
-function swapPanels() {
-  panels.value = [panels.value[1], panels.value[0]];
-  remember();
-  rememberCommanderSorts(panels.value);
-}
-
-const markMaskDialog = ref<HTMLDialogElement | null>(null);
-const markMaskInput = ref<HTMLInputElement | null>(null);
-const markMask = ref("*");
-const markMaskAction = ref<"select" | "deselect">("select");
-let markMaskTarget: { panel: PanelState; token: number } | null = null;
-
-function openMarkMask(action: "select" | "deselect", panel: PanelState) {
-  if (!markMaskDialog.value || markMaskDialog.value.open) return;
-  markMaskAction.value = action;
-  markMaskTarget = { panel, token: panel.loadToken };
-  markMaskDialog.value.showModal();
-  markMaskInput.value?.focus();
-  markMaskInput.value?.select();
-}
-
 function closeMarkMask() {
-  markMaskTarget = null;
+  shared.markMaskTarget = null;
   markMaskDialog.value?.close();
   focus();
 }
@@ -1514,7 +1403,12 @@ function applyMarkMask() {
   const panel = source.value;
   const mask = Array.from(markMask.value, (character) => character.toLowerCase());
   if (!mask.length) return;
-  if (markMaskTarget?.panel === panel && markMaskTarget.token === panel.loadToken && !panel.loading && !panel.error) {
+  if (
+    shared.markMaskTarget?.panel === panel &&
+    shared.markMaskTarget.token === panel.loadToken &&
+    !panel.loading &&
+    !panel.error
+  ) {
     for (const row of rowsByPanel.value[activeIndex.value]) {
       if (!row.entry || !matchesFilenameMask(row.entry.name, mask)) continue;
       if (markMaskAction.value === "select") panel.marked.add(row.key);
@@ -2021,7 +1915,7 @@ onBeforeUnmount(() => {
   if (quickViewTimer) clearTimeout(quickViewTimer);
   endSearch();
   quickViewToken += 1;
-  compareToken += 1;
+  disposeCompare();
 });
 
 defineExpose({
