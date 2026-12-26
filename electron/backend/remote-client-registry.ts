@@ -36,7 +36,10 @@ type WindowFocusTimestamp = (windowId: string) => number | undefined;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyState = any;
 
-/** Display fields only. An authenticated viewer may have no desktop window polling its profile. */
+/**
+ * An authenticated viewer may have no desktop window polling its profile. `github` and `gitlab` hold display fields
+ * only; `settings` keeps the stored connections whole, because the connection dialog edits and saves those.
+ */
 export function remoteIssueConnections(state: AppState, profileId: string) {
   const summary = (provider: "github" | "gitlab") => {
     const settings = state.settings.integrations[provider];
@@ -52,7 +55,15 @@ export function remoteIssueConnections(state: AppState, profileId: string) {
         enabled: true,
       }));
   };
-  return { github: summary("github"), gitlab: summary("gitlab") };
+  const stored = (provider: "github" | "gitlab") =>
+    (state.settings.integrations[provider]?.connections || []).filter(
+      (item) => (item.profileId || "default") === profileId,
+    );
+  return {
+    github: summary("github"),
+    gitlab: summary("gitlab"),
+    settings: { github: stored("github"), gitlab: stored("gitlab") },
+  };
 }
 
 export type ReadRemoteIssueConnections = (_profileId: string) => ReturnType<typeof remoteIssueConnections>;
@@ -426,9 +437,10 @@ export class RemoteClientRegistry {
       const settings = remoteAppState.settings as AppState["settings"] | undefined;
       const integrations = { ...settings?.integrations };
       for (const provider of ["github", "gitlab"] as const) {
-        const connections = accounts[provider];
-        summaries[provider] = { ...(payload[provider] as object), connections };
-        Object.assign(integrations, { [provider]: { ...integrations[provider], connections } });
+        summaries[provider] = { ...(payload[provider] as object), connections: accounts[provider] };
+        Object.assign(integrations, {
+          [provider]: { ...integrations[provider], connections: accounts.settings[provider] },
+        });
       }
       remoteAppState.settings = { ...settings, integrations };
     }

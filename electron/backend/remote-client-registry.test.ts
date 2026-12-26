@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { RemoteClientRegistry } from "./remote-client-registry.js";
+import { RemoteClientRegistry, remoteIssueConnections } from "./remote-client-registry.js";
 
 // Minimal AppState shape needed by the registry. Each profile gets a
 // matching windowSlot by default — but the registry no longer requires the
@@ -894,6 +894,36 @@ describe("RemoteClientRegistry", () => {
       const result = registry.composePayload("session1", basePayload) as Record<string, unknown>;
       const rc = result.remoteClient as Record<string, unknown>;
       expect(rc.activeWorkspaceId).toBe("ws1");
+    });
+
+    test("keeps stored connections whole for a profile no desktop window shows", () => {
+      const connection = { id: "gh", profileId: "p2", label: "Work", hostUrl: "https://github.com" };
+      const stored = { ...connection, repositoryFilters: ["acme/widgets"], pollSeconds: 300 };
+      const appState = {
+        ...makeState({
+          profiles: [{ id: "p1" }, { id: "p2" }],
+          workspaces: [],
+          windowSlots: [{ id: "desktop", profileId: "p1" }],
+        }),
+        settings: {
+          integrations: {
+            github: { enabled: true, connections: [stored, { ...stored, id: "other", profileId: "p1" }] },
+            gitlab: { enabled: true, connections: [] },
+          },
+        },
+      };
+      const registry = new RemoteClientRegistry(undefined, (profileId) =>
+        remoteIssueConnections(appState as never, profileId),
+      );
+      registry.getOrCreate("session1", appState);
+      registry.activateProfile("session1", "p2", appState);
+      const result = registry.composePayload("session1", { appState, github: {} }) as {
+        appState: { settings: { integrations: { github: { connections: unknown[] } } } };
+        github: { connections: unknown[] };
+      };
+      // The connection dialog edits this copy: a field missing here would be saved as empty.
+      expect(result.appState.settings.integrations.github.connections).toEqual([stored]);
+      expect(result.github.connections).toEqual([{ ...connection, currentUserLogin: undefined, enabled: true }]);
     });
 
     test("returns payload without remoteClient when session is not in registry", () => {

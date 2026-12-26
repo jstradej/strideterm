@@ -1261,87 +1261,101 @@ export class BaseProviderManager extends EventEmitter {
       throw new Error("The first commit of an empty repository goes on the branch it creates.");
     }
     const cacheRepoPath = await ensureCacheRepo();
-    const auth = { login, token, authUrl: remoteUrl };
+    // An issue batch prepares several checkouts of one repository at once, and two fetches of the same moved base
+    // branch fail on its ref lock.
+    return this.reviewGitLocks.withCommon(path.join(cacheRepoPath, ".git"), async () => {
+      const auth = { login, token, authUrl: remoteUrl };
 
-    if (initialCommit) {
-      // The dialog's empty branch list is only a hint (a scoped token sees no branches either): ask the remote.
-      const { stdout } = await this.runGit(cacheRepoPath, ["ls-remote", "--heads", "origin"], auth);
-      if (stdout.trim()) {
-        throw new Error("The repository is no longer empty. Reload its branches and choose one to start from.");
-      }
-    } else {
-      await this.runGit(
-        cacheRepoPath,
-        ["fetch", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
-        auth,
-      );
-    }
-
-    const normalPath = path.join(
-      normalizeReviewRoot(reviewRoot, this.getDefaultReviewRoot()),
-      "quickfix",
-      shortPathKey(connection.id, "connection"),
-      sanitizePathSegment(repoPathSegment),
-      sanitizePathSegment(newBranchName),
-    );
-    const worktreeExists = await exists(path.join(normalPath, ".git"));
-    if (worktreeExists && (refuseExistingWorktree || reserveCheckout)) {
-      throw new Error(
-        `A worktree already exists at the checkout path for "${newBranchName}". Choose another branch name.`,
-      );
-    }
-    // A reserved path cannot match a pre-existing checkout chosen by branch name.
-    const worktreePath = reserveCheckout ? path.join(path.dirname(normalPath), `checkout-${randomUUID()}`) : normalPath;
-    await mkdir(path.dirname(worktreePath), { recursive: true });
-    if (!worktreeExists && initialCommit) {
-      if (reserveCheckout) await reserveCheckout({ rootPath: worktreePath, cacheRepoPath, expectedHeadSha: "" });
-      try {
-        await this.runGit(cacheRepoPath, ["worktree", "add", "--force", "--orphan", "-b", newBranchName, worktreePath]);
-      } catch (err) {
-        const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err);
-        if (msg.includes("already exists")) {
-          throw new Error(`Branch "${newBranchName}" already exists in the local copy. Choose a different name.`, {
-            cause: err,
-          });
+      if (initialCommit) {
+        // The dialog's empty branch list is only a hint (a scoped token sees no branches either): ask the remote.
+        const { stdout } = await this.runGit(cacheRepoPath, ["ls-remote", "--heads", "origin"], auth);
+        if (stdout.trim()) {
+          throw new Error("The repository is no longer empty. Reload its branches and choose one to start from.");
         }
-        if (/unknown option/i.test(msg)) {
-          throw new Error("Starting in an empty repository needs Git 2.42 or newer. Update Git and try again.", {
-            cause: err,
-          });
-        }
-        throw err;
-      }
-      // Cloning an empty repository records tracking for its future default branch (branch.<name>.remote/merge).
-      // The config is shared with this worktree, so the new branch would claim an upstream that does not exist yet
-      // ("[gone]"). Publishing sets it again with --set-upstream.
-      for (const key of ["remote", "merge"]) {
-        await this.runGit(cacheRepoPath, ["config", "--unset-all", `branch.${newBranchName}.${key}`]).catch(() => {});
-      }
-    } else if (!worktreeExists) {
-      let startPoint = `refs/remotes/origin/${baseBranch}`;
-      if (reserveCheckout) {
-        const { stdout } = await this.runGit(cacheRepoPath, ["rev-parse", "--verify", `${startPoint}^{commit}`]);
-        startPoint = stdout.trim();
-        if (!isFullSha(startPoint)) throw new Error("Git could not resolve the starting commit.");
-        await reserveCheckout({ rootPath: worktreePath, cacheRepoPath, expectedHeadSha: startPoint });
-      }
-      try {
+      } else {
         await this.runGit(
           cacheRepoPath,
-          ["worktree", "add", "--force", "-b", newBranchName, worktreePath, startPoint],
+          ["fetch", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`],
           auth,
         );
-      } catch (err) {
-        const e = err as { stderr?: string; message?: string };
-        const msg = String(e?.stderr || e?.message || err);
-        if (msg.includes("already exists")) {
-          throw new Error(`Branch "${newBranchName}" already exists. Choose a different name.`, { cause: err });
-        }
-        throw err;
       }
-    }
 
-    return { rootPath: worktreePath, cacheRepoPath };
+      const normalPath = path.join(
+        normalizeReviewRoot(reviewRoot, this.getDefaultReviewRoot()),
+        "quickfix",
+        shortPathKey(connection.id, "connection"),
+        sanitizePathSegment(repoPathSegment),
+        sanitizePathSegment(newBranchName),
+      );
+      const worktreeExists = await exists(path.join(normalPath, ".git"));
+      if (worktreeExists && (refuseExistingWorktree || reserveCheckout)) {
+        throw new Error(
+          `A worktree already exists at the checkout path for "${newBranchName}". Choose another branch name.`,
+        );
+      }
+      // A reserved path cannot match a pre-existing checkout chosen by branch name.
+      const worktreePath = reserveCheckout
+        ? path.join(path.dirname(normalPath), `checkout-${randomUUID()}`)
+        : normalPath;
+      await mkdir(path.dirname(worktreePath), { recursive: true });
+      if (!worktreeExists && initialCommit) {
+        if (reserveCheckout) await reserveCheckout({ rootPath: worktreePath, cacheRepoPath, expectedHeadSha: "" });
+        try {
+          await this.runGit(cacheRepoPath, [
+            "worktree",
+            "add",
+            "--force",
+            "--orphan",
+            "-b",
+            newBranchName,
+            worktreePath,
+          ]);
+        } catch (err) {
+          const msg = String((err as { stderr?: string; message?: string })?.stderr || (err as Error)?.message || err);
+          if (msg.includes("already exists")) {
+            throw new Error(`Branch "${newBranchName}" already exists in the local copy. Choose a different name.`, {
+              cause: err,
+            });
+          }
+          if (/unknown option/i.test(msg)) {
+            throw new Error("Starting in an empty repository needs Git 2.42 or newer. Update Git and try again.", {
+              cause: err,
+            });
+          }
+          throw err;
+        }
+        // Cloning an empty repository records tracking for its future default branch (branch.<name>.remote/merge).
+        // The config is shared with this worktree, so the new branch would claim an upstream that does not exist yet
+        // ("[gone]"). Publishing sets it again with --set-upstream.
+        for (const key of ["remote", "merge"]) {
+          await this.runGit(cacheRepoPath, ["config", "--unset-all", `branch.${newBranchName}.${key}`]).catch(() => {});
+        }
+      } else if (!worktreeExists) {
+        let startPoint = `refs/remotes/origin/${baseBranch}`;
+        if (reserveCheckout) {
+          const { stdout } = await this.runGit(cacheRepoPath, ["rev-parse", "--verify", `${startPoint}^{commit}`]);
+          startPoint = stdout.trim();
+          if (!isFullSha(startPoint)) throw new Error("Git could not resolve the starting commit.");
+          await reserveCheckout({ rootPath: worktreePath, cacheRepoPath, expectedHeadSha: startPoint });
+        }
+        try {
+          await this.runGit(
+            cacheRepoPath,
+            ["worktree", "add", "--force", "-b", newBranchName, worktreePath, startPoint],
+            auth,
+          );
+        } catch (err) {
+          const e = err as { stderr?: string; message?: string };
+          const msg = String(e?.stderr || e?.message || err);
+          if (msg.includes("already exists")) {
+            throw new Error(`Branch "${newBranchName}" already exists. Choose a different name.`, { cause: err });
+          }
+          throw err;
+        }
+      }
+
+      return { rootPath: worktreePath, cacheRepoPath };
+    });
   }
 
   /**

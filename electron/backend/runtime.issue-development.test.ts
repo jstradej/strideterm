@@ -72,7 +72,8 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
       kind: "terminal",
       name: "issue-42",
       cwd: checkout,
-      panels: [],
+      // A tab copied from the inbox: the task must not continue that conversation.
+      panels: [{ id: "old", title: "Old", command: "claude --resume 0f5c", startup: "manual", cwd: checkout }],
       review: {
         provider: "github",
         prKey: "",
@@ -298,6 +299,7 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
     );
     // The first message starts with the issue and the branch, never with the issue's own title.
     const first = launches.find((launch) => launch?.args.some((arg) => arg.includes("TASK.md")));
+    expect(first?.args.join(" ")).not.toContain("--resume");
     expect(first?.args).toContain(
       "Issue 42 - login redirect. Read .strideterm/issues/github/42/TASK.md first and follow its instructions for this issue.",
     );

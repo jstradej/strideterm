@@ -10,7 +10,11 @@ import {
 } from "../shared/issue-development.js";
 import type { createOperationRegistry, OperationRecord } from "./operation-registry.js";
 import type { AppState } from "../shared/types/state.js";
+import { errorMessage } from "../shared/error-message.js";
+import { getLogger } from "./logger.js";
 import { agentProfileViewerId } from "./viewer-id.js";
+
+const log = getLogger("issue-development-batch");
 
 interface BatchContext {
   operations: Pick<ReturnType<typeof createOperationRegistry>, "get" | "list" | "accept" | "findByKey">;
@@ -110,7 +114,9 @@ export function createDevelopmentBatch(ctx: BatchContext) {
               try {
                 const { operationId } = await ctx.start(item, viewer);
                 pending.set(operationId, label);
-              } catch {
+              } catch (error) {
+                // The result is broadcast, so it names the issue only; the reason goes to the log.
+                log.warn("an issue of a batch could not be started", { issue: label, err: errorMessage(error) });
                 failures.push(label);
               }
               await handle.update({

@@ -527,6 +527,39 @@ describe("BaseProviderManager git credentials scope", () => {
     },
   );
 
+  test.skipIf(!GIT_AVAILABLE)("checkouts of one repository prepared at once do not collide on its refs", async () => {
+    const { root, remote } = await createRemote(tempPaths);
+    const cache = path.join(root, "cache");
+    rg(root, ["clone", "-q", "--no-checkout", remote, cache]);
+    const manager = realManager();
+    const running = { now: 0, max: 0 };
+    const runGit = manager.runGit.bind(manager);
+    manager.runGit = async (...args: Parameters<typeof runGit>) => {
+      running.max = Math.max(running.max, ++running.now);
+      try {
+        return await runGit(...args);
+      } finally {
+        running.now--;
+      }
+    };
+    const checkouts = await Promise.all(
+      ["fix-1", "fix-2", "fix-3"].map((newBranchName) =>
+        manager.prepareQuickFixCheckout({
+          connection: { id: "c1" },
+          token: "",
+          reviewRoot: path.join(root, "reviews"),
+          baseBranch: "main",
+          newBranchName,
+          repoPathSegment: "repo",
+          remoteUrl: remote,
+          ensureCacheRepo: async () => cache,
+        }),
+      ),
+    );
+    expect(new Set(checkouts.map((checkout) => checkout.rootPath)).size).toBe(3);
+    expect(running.max).toBe(1);
+  });
+
   test.skipIf(!GIT_AVAILABLE)("a quick-fix fetch from a repointed cache origin does not carry the token", async () => {
     const remote = await createRemote(tempPaths);
     const cache = path.join(remote.root, "cache");

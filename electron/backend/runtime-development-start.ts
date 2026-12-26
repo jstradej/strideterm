@@ -21,6 +21,7 @@ import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { parseAgentCommand } from "../shared/agent-ssh.js";
+import { startsFreshSession } from "../shared/worktree-agent.js";
 import { insertWorkspace } from "./workspace-order.js";
 import { markWorkspaceWorked } from "./runtime-utils.js";
 import {
@@ -435,7 +436,7 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
       if (!workspace) throw new Error("The branch workspace changed before the agent could be added.");
       if (selected && !input.judge) {
         let panel = workspace.panels.find(
-          (item) => !item.launch && parseAgentCommand(item.command)?.provider === selected.parsed.provider,
+          (item) => !item.launch && startsFreshSession(item.command, selected.parsed.provider as JiraDevelopmentAgent),
         );
         if (!panel) {
           panel = {
