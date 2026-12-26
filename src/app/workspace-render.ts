@@ -96,10 +96,10 @@ function mostRecentIso(...isos: Array<string | null | undefined>): string | null
 export interface CardBranchStatus {
   state: "unmerged" | "empty" | "merged" | "integrated";
   text: string;
-  /** "N uncommitted", shown on a line of its own so that a narrow sidebar does not cut it off. */
+  /** "N dirty", like on the repository's card; a narrow sidebar shortens the text before it. */
   uncommitted: string;
   title: string;
-  /** The card's summary without the dirty part, which the status already says. */
+  /** The card's summary without the dirty part and a bare branch name, which the status and its tooltip already say. */
   summary: string;
 }
 
@@ -125,7 +125,7 @@ function describeBranch(status: WorktreeBranchStatus, dirtyCount: number): Omit<
   return {
     state,
     text,
-    uncommitted: `${dirtyCount} uncommitted`,
+    uncommitted: `${dirtyCount} dirty`,
     title: `${title} ${dirtyCount} uncommitted ${dirtyCount === 1 ? "file" : "files"} in this worktree.`,
   };
 }
@@ -324,14 +324,12 @@ export function buildWorkspaceCards({
     const relativeAge = isTask ? formatRelativeAge(workspace.task?.createdAt) : "";
     const taskDescription = isTask ? truncateForTooltip(workspace.task?.description || "") : "";
 
+    const cleanSummary = summary
+      .split(" \u00B7 ")
+      .filter((part) => !/^\d+ dirty$/.test(part))
+      .join(" \u00B7 ");
     const branchStatus: CardBranchStatus | null = described
-      ? {
-          ...described,
-          summary: summary
-            .split(" \u00B7 ")
-            .filter((part) => !/^\d+ dirty$/.test(part))
-            .join(" \u00B7 "),
-        }
+      ? { ...described, summary: cleanSummary === worktree?.branch ? "" : cleanSummary }
       : null;
 
     const baseTitle = attention?.count ? attentionTooltip : displayName;

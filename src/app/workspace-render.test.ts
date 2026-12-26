@@ -491,7 +491,7 @@ describe("buildWorkspaceCards merged worktree", () => {
     [0, 0, "completed", ""],
     // The check runs once a minute: after a commit the card must not go on showing its old count.
     [0, 2, null, ""],
-    [2, 0, null, "2 uncommitted"],
+    [2, 0, null, "2 dirty"],
   ])("with %i files in the snapshot and %i in the check", (snapshotCount, checkedCount, prStatus, uncommitted) => {
     const [card] = buildWorkspaceCards({
       workspaces: [{ id: "w", name: "w", kind: "terminal", panels: [] } as unknown as WorkspaceState],

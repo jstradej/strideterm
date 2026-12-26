@@ -114,7 +114,10 @@
           🔔<span class="workspace-card__attention-count">{{ workspace.attentionCount }}</span>
         </span>
       </span>
-      <small class="workspace-card__subline" :class="{ 'workspace-card__subline--status': workspace.branchStatus }">
+      <small
+        class="workspace-card__subline"
+        :class="{ 'workspace-card__subline--status': workspace.branchStatus?.summary }"
+      >
         <span class="workspace-card__summary"
           >{{ workspace.branchStatus ? workspace.branchStatus.summary : workspace.summary
           }}<span

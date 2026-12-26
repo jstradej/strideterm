@@ -98,11 +98,11 @@ describe("SidebarPanel — worktree merge status", () => {
 
     const uncommitted = (id: string) => card(id).find(".workspace-card__uncommitted");
     expect(text("open")).toBe("↑ 2 not in master");
-    expect(uncommitted("open").text()).toBe("3 uncommitted");
+    expect(uncommitted("open").text()).toBe("3 dirty");
     expect(uncommitted("one").exists()).toBe(false);
     expect(text("one")).toBe("↑ 1 not in master");
     expect(text("empty")).toBe("○ No commits yet");
-    expect(uncommitted("empty").text()).toBe("1 uncommitted");
+    expect(uncommitted("empty").text()).toBe("1 dirty");
     expect(text("merged")).toBe("✓ In master");
     expect(text("integrated")).toBe("✓ In master");
     for (const id of ["unknown", "absent", "switched"])
@@ -110,8 +110,9 @@ describe("SidebarPanel — worktree merge status", () => {
     expect(card("open").get(".workspace-card__branch-status").attributes("title")).toBe(
       "2 commits on open are not in master yet. 3 uncommitted files in this worktree.",
     );
-    // The status says the dirty count, so the summary keeps the branch only.
-    expect(card("open").get(".workspace-card__summary").text()).toBe("open");
+    // The status and its tooltip say the rest, so the card keeps to one line like the others.
+    expect(card("open").get(".workspace-card__summary").text()).toBe("");
+    expect(card("open").find(".workspace-card__subline--status").exists()).toBe(false);
     expect(card("unknown").find(".workspace-card__worktree").exists()).toBe(true);
     expect(card("absent").find(".workspace-card__worktree").exists()).toBe(false);
     expect(card("ws-A").find(".workspace-card__branch-status").exists()).toBe(false);
