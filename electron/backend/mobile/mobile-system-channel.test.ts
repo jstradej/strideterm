@@ -203,6 +203,44 @@ function fixture(initial: MobileWorkspaceRow[], sendResult = true, supportedProf
 }
 
 describe("native mobile system channel", () => {
+  test("only opted-in phones receive finish times, including sparse removals and history", () => {
+    const row = { id: "job", name: "Job" };
+    const lastFinishedAt = "2026-12-26T15:00:00.000Z";
+    const f = fixture([{ ...row, lastFinishedAt }]);
+    const rich = f.additionalPeer("grant-finish-times");
+    const subscribe = { v: 1, type: "subscribe", profileId: PROFILE };
+    const ack = (part: TestMessage) => ({ ...subscribe, type: "ack", epoch: part.epoch, revision: part.revision });
+    f.phoneSend(subscribe);
+    const old = f.readSent()[0];
+    expect(old.changes[0].set).toEqual({ name: row.name });
+    f.phoneSend(ack(old));
+    rich.send({ v: 1, type: "ping", id: "catalog-finish-times-v1" });
+    rich.send({ ...subscribe, epoch: old.epoch, revision: old.revision });
+    const snapshot = rich.read()[1];
+    expect(snapshot.mode).toBe("snapshot");
+    expect(snapshot.epoch).not.toBe(old.epoch);
+    expect(snapshot.changes[0].set.lastFinishedAt).toBe(lastFinishedAt);
+    rich.send(ack(snapshot));
+    f.change([row]);
+    const removed = rich.read()[2];
+    expect(removed.changes[0].unset).toEqual(["lastFinishedAt"]);
+    expect(JSON.stringify(f.readSent())).not.toContain("lastFinishedAt");
+    f.phoneSend(ack(f.readSent()[1]));
+    rich.send(ack(removed));
+    f.change([{ ...row, lastFinishedAt }]);
+    expect(rich.read()[3].changes[0].set).toEqual({ lastFinishedAt });
+    expect(JSON.stringify(f.readSent())).not.toContain("lastFinishedAt");
+    const resumed = f.additionalPeer("grant-legacy-replay");
+    resumed.send({ ...subscribe, epoch: old.epoch, revision: old.revision });
+    expect(resumed.read()[0]).toMatchObject({ mode: "delta", revision: removed.revision });
+    resumed.send(ack(resumed.read()[0]));
+    expect(resumed.read()).toHaveLength(2);
+    expect(JSON.stringify(resumed.read())).not.toContain("lastFinishedAt");
+    expect(f.close).not.toHaveBeenCalled();
+    expect(rich.close).not.toHaveBeenCalled();
+    f.channel.stop();
+  });
+
   test("reads fresh payloads before subscribing and after source unsubscription", () => {
     let payload = { revision: 1 };
     // Assigned only inside the subscribe closure, so declare the widened type explicitly: a plain

@@ -17,6 +17,10 @@ const HISTORY_TOTAL_BYTES = 8 * 1024 * 1024;
 const MAX_TRACKED_PROFILES = 16;
 const RETAIN_MS = 5 * 60_000;
 const ACK_TIMEOUT_MS = 30_000;
+// v1 peers reject new message fields. A reserved, valid ping ID lets a
+// phone opt in before subscribing even when the desktop only echoes it.
+const FINISH_TIMES_PING = "catalog-finish-times-v1";
+const FINISH_EPOCH_PREFIX = "ft1-";
 
 function safeRef(value: string): string {
   let hash = 0x811c9dc5;
@@ -111,6 +115,7 @@ interface ProfileHistory {
 
 interface ConnectionState {
   id: string;
+  finishTimes: boolean;
   deviceId: string;
   pairId: string;
   /** The pairing session key, kept only to notice a re-key or a re-pair; never used to seal. */
@@ -458,12 +463,28 @@ export function createMobileSystemChannel(options: MobileSystemChannelOptions) {
     connection.ackTimer.unref?.();
   }
 
+  // Keep the shared history immutable. Legacy phones reject even an unknown
+  // unset field, and their cursors cannot resume a richer projection.
+  function compatiblePart(connection: ConnectionState, part: CatalogBatch): CatalogBatch {
+    if (connection.finishTimes) return part;
+    return {
+      ...part,
+      epoch: part.epoch.slice(FINISH_EPOCH_PREFIX.length),
+      changes: part.changes.map((change) => {
+        if (!("lastFinishedAt" in change.set) && !change.unset.includes("lastFinishedAt")) return change;
+        const set = { ...change.set };
+        delete set.lastFinishedAt;
+        return { ...change, set, unset: change.unset.filter((field) => field !== "lastFinishedAt") };
+      }),
+    };
+  }
+
   function transmitWindow(connection: ConnectionState): void {
     const batch = connection.inflightBatch;
     if (!batch) return;
     const limit = batch.length === 1 ? 1 : Math.min(batch.length, connection.acknowledgedParts + 4);
     while (connection.sentParts < limit) {
-      if (!send(connection, batch[connection.sentParts]!)) return;
+      if (!send(connection, compatiblePart(connection, batch[connection.sentParts]!))) return;
       connection.sentParts++;
     }
     if (batch.length > 1 && (connection.acknowledgedParts === 0 || connection.acknowledgedParts % 16 === 0)) {
@@ -646,7 +667,7 @@ export function createMobileSystemChannel(options: MobileSystemChannelOptions) {
     let profile = profiles.get(profileId);
     if (!profile) {
       profile = {
-        epoch: randomUUID(),
+        epoch: FINISH_EPOCH_PREFIX + randomUUID(),
         rows,
         stateBytes: rowsBytes,
         revision: 0,
@@ -700,7 +721,8 @@ export function createMobileSystemChannel(options: MobileSystemChannelOptions) {
         profileRef: safeRef(profileId),
         revision: profile.revision,
       });
-      send(connection, { v: 1, type: "catalog.synced", profileId, epoch: profile.epoch, revision: profile.revision });
+      const epoch = connection.finishTimes ? profile.epoch : profile.epoch.slice(FINISH_EPOCH_PREFIX.length);
+      send(connection, { v: 1, type: "catalog.synced", profileId, epoch, revision: profile.revision });
     } else if (canResume && cursor < profile.revision) {
       for (const batch of history) if (batch[0]!.revision > cursor) sendBatch(connection, batch);
     } else if (cursor !== profile.revision) {
@@ -732,6 +754,9 @@ export function createMobileSystemChannel(options: MobileSystemChannelOptions) {
       return;
     }
     connection.allowlist = readableProfiles(fresh);
+    if (!connection.finishTimes && typeof message.epoch === "string") {
+      message.epoch = FINISH_EPOCH_PREFIX + message.epoch;
+    }
     const hasOnlyKeys = (allowed: readonly string[]) => Object.keys(message).every((key) => allowed.includes(key));
     switch (message.type) {
       case "ping":
@@ -739,6 +764,7 @@ export function createMobileSystemChannel(options: MobileSystemChannelOptions) {
           connection.close("protocol-error");
           return;
         }
+        if (message.id === FINISH_TIMES_PING && connection.profileId === null) connection.finishTimes = true;
         log.debug("system channel liveness ping", { connectionRef: safeRef(connection.id) });
         send(connection, { v: 1, type: "pong", id: message.id });
         return;
@@ -919,6 +945,7 @@ export function createMobileSystemChannel(options: MobileSystemChannelOptions) {
     if (!device || !canReadCatalog(device)) return null;
     const connection: ConnectionState = {
       id: input.connectionId,
+      finishTimes: false,
       deviceId: device.deviceId,
       pairId: device.pairId,
       key: Buffer.from(device.sessionKey),

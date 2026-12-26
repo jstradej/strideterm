@@ -29,6 +29,7 @@ interface GitWorkspaceSummary {
 
 interface LiveTaskSummary {
   state?: string;
+  finishedAt?: number | string | null;
   currentRound?: number;
   maxRounds?: number;
 }
@@ -38,6 +39,21 @@ interface AttentionSession {
   agentLike?: boolean;
   hasUserInput?: boolean;
   activity?: string;
+  lastCommandFinishedAt?: number;
+}
+
+// Task snapshots can hold epoch milliseconds even though persisted tasks
+// declare ISO strings. Never turn a zero sentinel into a 1970 completion.
+function finishMillis(value: unknown): number {
+  const ms =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\d+$/.test(value)
+        ? Number(value)
+        : typeof value === "string"
+          ? Date.parse(value)
+          : 0;
+  return Number.isSafeInteger(ms) && ms > 0 && ms <= 8_640_000_000_000_000 ? ms : 0;
 }
 
 interface AttentionSummary {
@@ -76,7 +92,7 @@ export function projectMobileWorkspaces(
   const gitWorkspaces = runtimePayload.git?.workspaces ?? {};
   const taskRunner = runtimePayload.taskRunner ?? {};
   const attention = runtimePayload.attention;
-  const attentionActivity = new Map<string, { runningCount: number; doneCount: number }>();
+  const attentionActivity = new Map<string, { runningCount: number; doneCount: number; finishedAt: number }>();
   for (const session of Object.values(attention?.sessions ?? {})) {
     if (
       !session.workspaceId ||
@@ -85,9 +101,12 @@ export function projectMobileWorkspaces(
       (session.activity !== "running" && session.activity !== "done")
     )
       continue;
-    const counts = attentionActivity.get(session.workspaceId) ?? { runningCount: 0, doneCount: 0 };
+    const counts = attentionActivity.get(session.workspaceId) ?? { runningCount: 0, doneCount: 0, finishedAt: 0 };
     if (session.activity === "running") counts.runningCount++;
-    else counts.doneCount++;
+    else {
+      counts.doneCount++;
+      counts.finishedAt = Math.max(counts.finishedAt, finishMillis(session.lastCommandFinishedAt));
+    }
     attentionActivity.set(session.workspaceId, counts);
   }
   const tree = buildWorkspaceTree(workspaces);
@@ -114,6 +133,12 @@ export function projectMobileWorkspaces(
     const agentActivity = attentionActivity.get(workspaceId);
     const agentRunningCount = agentActivity?.runningCount ?? 0;
     const agentDoneCount = agentActivity?.doneCount ?? 0;
+    const taskState = liveTask?.state || task?.state;
+    const taskFinish =
+      workspace.kind === "task" && (taskState === "completed" || taskState === "done")
+        ? finishMillis(liveTask?.finishedAt === undefined ? task?.finishedAt : liveTask.finishedAt)
+        : 0;
+    const lastFinishedAt = Math.max(taskFinish, agentActivity?.finishedAt ?? 0);
     const agentActivityState = agentRunningCount > 0 ? "running" : agentDoneCount > 0 ? "done" : undefined;
     const review = workspace.review;
     const reviewProvider = review?.provider;
@@ -185,7 +210,8 @@ export function projectMobileWorkspaces(
       ...(workspace.starred ? { starred: true } : {}),
       ...(tree.parentOf(workspaceId) ? { parentWorkspaceId: tree.parentOf(workspaceId) } : {}),
       tabCount: workspace.panels?.length ?? 0,
-      ...(task?.state || liveTask?.state ? { taskState: liveTask?.state || task?.state } : {}),
+      ...(taskState ? { taskState } : {}),
+      ...(lastFinishedAt ? { lastFinishedAt: new Date(lastFinishedAt).toISOString() } : {}),
       ...(workspace.kind === "task"
         ? {
             taskCurrentRound: liveTask?.currentRound ?? task?.currentRound ?? 0,

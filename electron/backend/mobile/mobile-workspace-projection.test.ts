@@ -2,6 +2,58 @@ import { describe, expect, test } from "vitest";
 import type { WorkspaceState } from "../../shared/types/state.js";
 import { projectMobileWorkspaces } from "./mobile-workspace-projection.js";
 
+describe("mobile completion times", () => {
+  const at = "2026-12-26T14:00:00.000Z";
+  const ms = Date.parse(at);
+  const workspace = {
+    id: "job",
+    name: "Job",
+    kind: "task",
+    panels: [],
+    task: { state: "completed", finishedAt: at },
+  } as unknown as WorkspaceState;
+
+  test("normalizes persisted and live timestamps and forgets a previous run", () => {
+    expect(projectMobileWorkspaces([workspace], {})[0].lastFinishedAt).toBe(at);
+    for (const finishedAt of [ms + 5000, String(ms + 5000)]) {
+      const taskRunner = { job: { state: "completed", finishedAt } };
+      expect(projectMobileWorkspaces([workspace], { taskRunner })[0].lastFinishedAt).toBe(
+        new Date(ms + 5000).toISOString(),
+      );
+    }
+    for (const job of [
+      { state: "running" },
+      { state: "completed", finishedAt: null },
+      { state: "completed", finishedAt: 0 },
+      { state: "completed", finishedAt: "invalid" },
+    ]) {
+      expect(projectMobileWorkspaces([workspace], { taskRunner: { job } })[0]).not.toHaveProperty("lastFinishedAt");
+    }
+  });
+
+  test("uses the last qualifying completion even while another session is running", () => {
+    const done = {
+      workspaceId: "job",
+      agentLike: true,
+      hasUserInput: true,
+      activity: "done",
+      lastCommandFinishedAt: ms + 1000,
+    };
+    const sessions = {
+      newest: { ...done, lastCommandFinishedAt: ms + 2000 },
+      older: done,
+      ignored: { ...done, hasUserInput: false, lastCommandFinishedAt: ms + 3000 },
+      running: { ...done, activity: "running", lastCommandFinishedAt: ms + 4000 },
+      other: { ...done, workspaceId: "other", lastCommandFinishedAt: ms + 5000 },
+    };
+    expect(projectMobileWorkspaces([workspace], { attention: { sessions } })[0]).toMatchObject({
+      agentActivityState: "running",
+      agentDoneCount: 2,
+      lastFinishedAt: new Date(ms + 2000).toISOString(),
+    });
+  });
+});
+
 function reviewWorkspace(provider: string, prKey: string): WorkspaceState {
   return {
     id: "rev",
