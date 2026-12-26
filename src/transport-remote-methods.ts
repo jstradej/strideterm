@@ -699,6 +699,11 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
       fetchJson("/api/git/worktree-plan", payload) as Promise<
         import("../electron/shared/worktree-integration.js").WorktreePlan
       >,
+    // The list reports a failed read itself, and a host without the route is not a failure at all.
+    gitWorktreeStatuses: (payload) =>
+      fetchJson("/api/git/worktree-statuses", payload, { emitConnectionState: false }) as Promise<
+        import("../electron/shared/worktree-status.js").WorktreeStatusReport
+      >,
     gitWorktreeIntegrate: (payload) =>
       fetchJson("/api/git/worktree-integrate", payload) as Promise<{ started: boolean; operationId: string }>,
     gitTaskResult: (payload) =>

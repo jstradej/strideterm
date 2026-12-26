@@ -649,8 +649,7 @@
 .git-detail-list,
 .git-changes-grid,
 .git-change-section,
-.git-operation-actions,
-.git-sibling__badges {
+.git-operation-actions {
   display: grid;
   gap: 8px;
 }
@@ -661,8 +660,7 @@
 }
 
 .git-stat-row,
-.git-operation-actions,
-.git-sibling__badges {
+.git-operation-actions {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
@@ -764,7 +762,6 @@
 }
 
 .git-file-list,
-.git-sibling-list,
 .git-inline-list {
   list-style: none;
   padding: 0;
@@ -773,8 +770,7 @@
   gap: 1px;
 }
 
-.git-file,
-.git-sibling-list li {
+.git-file {
   width: 100%;
 }
 
@@ -847,107 +843,6 @@
 
 .git-file__dir {
   color: var(--muted);
-}
-
-.git-sibling-list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 6px 8px;
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.git-sibling-list {
-  gap: 0;
-}
-
-.git-sibling-list li + li {
-  border-top: 1px solid var(--border);
-}
-
-.git-sibling-list li:hover {
-  background: rgba(var(--tint), 0.05);
-}
-
-.git-sibling-list li.git-sibling--current {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-
-.git-sibling__meta {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.git-sibling__meta strong,
-.git-sibling__branch {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: inherit;
-  font-weight: 600;
-}
-
-.git-sibling__branch {
-  color: inherit;
-}
-
-.git-sibling__path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.git-sibling__branch,
-.git-sibling__path {
-  justify-self: start;
-  max-width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.git-sibling__branch:hover,
-.git-sibling__path:hover {
-  color: var(--text);
-  text-decoration: underline;
-}
-
-.git-sibling__branch:focus-visible,
-.git-sibling__path:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-
-.git-sibling__meta {
-  flex: 1 1 180px;
-}
-
-/* Worktree row actions: right-aligned cluster (1.2 — buttons right). */
-.git-sibling__actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: 100%;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-
-.git-sibling__badges {
-  flex: 0 1 auto;
-  min-width: 0;
 }
 
 .workspace-chip--muted {

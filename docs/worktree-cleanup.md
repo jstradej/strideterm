@@ -1,5 +1,18 @@
 # Clean up merged worktrees
 
+## See what is merged
+
+**Git → Worktrees** shows the main checkout at the top and groups the other worktrees by the state of their branch:
+
+- **Not merged**: the branch has commits the target branch does not have. A squash merge is recognised by its content, but if the target later changed the same lines, the branch can still show here.
+- **In progress**: no commits yet.
+- **In _target_**: the branch was merged, or its changes are already in the target (rebased, cherry-picked or squash-merged).
+- **Unknown**: a detached HEAD, or a branch without history to judge from.
+
+The target is the remote's default branch, or the main checkout's branch. Nothing is fetched. Uncommitted files are counted when the list opens and again when the window regains focus. _Ready to clean up_ counts only merged worktrees with no uncommitted files that are not active or locked; cleanup checks each one again and can still skip it, and it skips those whose changes are in the target without their commits (remove them with **Delete**). **Merge…** appears when the local target can be fast-forwarded to the branch. Each row has one main button (**Open**, **Open terminal**, or **Merge…**, which opens Integrate branches with the branch selected) and a **⋯** menu with the other actions. **Clean up…** on the _In target_ group opens the cleanup described below.
+
+## Remove merged worktrees
+
 After integrating branches, open **Review merged worktrees for cleanup** in the Integrate branches panel to review checkouts that can be removed. The same action is available whenever you want to check for merged worktrees.
 
 Only clean, inactive worktrees are selected initially. Active or dirty checkouts are listed with the reason they cannot be removed. The plan shows each checkout's last activity and estimated disk space. Review the selected paths and target branch before confirming. Local branches are kept unless **Delete local branches too** is selected.

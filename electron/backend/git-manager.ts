@@ -257,7 +257,7 @@ export class GitManager extends EventEmitter {
   execGit(
     cwd: string,
     args: string[],
-    opts: { extraEnv?: Record<string, string>; stdin?: string } = {},
+    opts: { extraEnv?: Record<string, string>; stdin?: string; timeoutMs?: number } = {},
   ): Promise<GitExecResult> {
     return gitExec.execGit.call(this, cwd, args, opts);
   }

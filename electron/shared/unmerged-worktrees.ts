@@ -1,3 +1,5 @@
+import type { WorktreeState } from "./worktree-status.js";
+
 /** One checkout whose work is not in the repository's default branch yet. */
 export interface UnmergedWorktree {
   /** Stable across reads, so a list can key on it. Not a path. */
@@ -17,8 +19,24 @@ export interface UnmergedWorktree {
   lastActivityMs: number | null;
 }
 
+/** Where the branch checked out in a workspace's directory stands, merged ones included. */
+export interface WorktreeBranchStatus {
+  workspaceId: string;
+  branch: string;
+  baseBranch: string;
+  /** As in Git > Worktrees. */
+  state: WorktreeState;
+  /** As `UnmergedWorktree.commits`; 0 once the work is in the default branch. */
+  commits: number;
+  dirtyCount: number;
+  /** A linked worktree, not the repository's main checkout. */
+  linked: boolean;
+}
+
 export interface UnmergedWorktreesResult {
   rows: UnmergedWorktree[];
+  /** One per workspace whose checkout was read; absent until a check has finished and on an older host. */
+  statuses?: WorktreeBranchStatus[];
   /** When `rows` were read; null when no check has finished yet. */
   checkedAt: number | null;
   /** A check is still running: `rows` are the previous result, ask again shortly. */

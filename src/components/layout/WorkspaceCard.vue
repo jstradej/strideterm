@@ -69,6 +69,13 @@
     <span class="workspace-card__meta" :class="{ 'workspace-card__meta--inline-items': workspace.inlineWorkItems }">
       <span class="workspace-card__title-row">
         <strong>{{ workspace.name }}</strong>
+        <GitBranch
+          v-if="workspace.worktree && !workspace.badgeGlyph"
+          class="workspace-card__worktree"
+          :size="11"
+          role="img"
+          aria-label="Git worktree"
+        />
         <svg
           v-if="workspace.isolated"
           class="workspace-card__isolated"
@@ -107,16 +114,51 @@
           🔔<span class="workspace-card__attention-count">{{ workspace.attentionCount }}</span>
         </span>
       </span>
-      <small class="workspace-card__subline">
+      <small
+        class="workspace-card__subline"
+        :class="{ 'workspace-card__subline--status': workspace.branchStatus || workspace.notMerged }"
+      >
         <span class="workspace-card__summary"
-          >{{ workspace.summary
+          >{{ workspace.branchStatus ? workspace.branchStatus.summary : workspace.summary
           }}<span
-            v-if="workspace.relativeAge"
+            v-if="workspace.relativeAge && !workspace.branchStatus"
             class="workspace-card__age"
             :title="`Created ${workspace.relativeAge} ago`"
             >· {{ workspace.relativeAge }}</span
           ></span
         >
+        <template v-if="workspace.branchStatus">
+          <span
+            class="workspace-card__branch-status"
+            :class="`workspace-card__branch-status--${workspace.branchStatus.state}`"
+            :title="workspace.branchStatus.title"
+            ><span aria-hidden="true">{{ BRANCH_MARKS[workspace.branchStatus.state] }}</span>
+            {{ workspace.branchStatus.text }}</span
+          >
+          <span
+            v-if="workspace.branchStatus.uncommitted"
+            class="workspace-card__uncommitted"
+            :title="workspace.branchStatus.title"
+            >{{ workspace.branchStatus.uncommitted }}</span
+          >
+          <span
+            v-if="workspace.relativeAge"
+            class="workspace-card__age"
+            :title="`Created ${workspace.relativeAge} ago`"
+            >{{ workspace.relativeAge }}</span
+          >
+        </template>
+        <button
+          v-if="workspace.notMerged"
+          type="button"
+          draggable="false"
+          class="workspace-card__not-merged"
+          :title="`${workspace.notMerged} ${workspace.notMerged === 1 ? 'branch is' : 'branches are'} not merged. Open Git > Worktrees.`"
+          @mousedown.stop
+          @click.stop="$emit('open-worktrees')"
+        >
+          {{ workspace.notMerged }} not merged
+        </button>
         <span v-if="rightTimestamp" class="workspace-card__last-activity" :title="rightTimestamp.title">{{
           rightTimestamp.relative
         }}</span>
@@ -264,7 +306,9 @@ import {
   type GitHubPullRequestIdentity,
 } from "../../../electron/shared/github-workspace-pr.js";
 import { computed } from "vue";
+import { GitBranch } from "@lucide/vue";
 import { vHeartbeat } from "../../app/heartbeat-directive.js";
+import type { CardBranchStatus } from "../../app/workspace-render.js";
 import { BADGE_GLYPHS, type WorkspaceBadgeGlyph } from "../../app/workspace-badge-glyphs.js";
 import { isTaskRunningState, resolveWorkspaceStatusCue } from "../../app/workspace-status.js";
 import { jiraIssueUrl, type JiraLinkRoute } from "../../lib/jira-issue-links.js";
@@ -277,6 +321,11 @@ interface WorkspaceCardData {
   depth: number;
   badgeGlyph?: WorkspaceBadgeGlyph | null;
   newBranch?: boolean;
+  /** A linked Git worktree. */
+  worktree?: boolean;
+  branchStatus?: CardBranchStatus | null;
+  /** Branches of this repository with commits outside the default branch. */
+  notMerged?: number;
   /** The linked issues share the summary line instead of taking a row of their own. */
   inlineWorkItems?: boolean;
   prStatus?: string;
@@ -318,6 +367,8 @@ interface WorkspaceCardData {
     status?: string;
   }>;
 }
+
+const BRANCH_MARKS = { unmerged: "\u2191", empty: "\u25CB", merged: "\u2713", integrated: "\u2713" };
 
 const props = defineProps<{
   workspace: WorkspaceCardData;
@@ -396,6 +447,7 @@ const rightTimestamp = computed((): { relative: string; title?: string } | null 
 const emit = defineEmits<{
   (e: "activate"): void;
   (e: "open-checks"): void;
+  (e: "open-worktrees"): void;
   (e: "open-jira-issue", ref: { connectionId: string; issueId: string; issueKey: string }): void;
   (e: "open-github-issue", item: GitHubWorkItem): void;
   (e: "open-menu", event: MouseEvent): void;

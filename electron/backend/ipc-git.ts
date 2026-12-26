@@ -8,6 +8,7 @@ import {
   gitWorktreeCleanupPlanSchema,
   gitWorktreeCleanupSchema,
   gitWorktreePlanSchema,
+  gitWorktreeStatusesSchema,
   gitWorktreeIntegrateSchema,
   gitTaskResultSchema,
   gitRefreshSchema,
@@ -176,6 +177,14 @@ export function registerGitIpc(ctx: GitIpcCtx): void {
     const p = validateIpc(gitWorktreePlanSchema, payload, "git:worktree-plan");
     return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-plan" }, () =>
       runtime.gitWorktreePlan(p, windowId),
+    );
+  });
+  handle("git:worktree-statuses", async (event, payload) => {
+    const windowId = getWindowIdByWebContentsId?.(event.sender.id);
+    if (!windowId) throw new Error("This Git operation requires an owning window.");
+    const p = validateIpc(gitWorktreeStatusesSchema, payload, "git:worktree-statuses");
+    return withOperationPromise({ workspaceId: p.workspaceId, opId: "git:worktree-statuses" }, () =>
+      runtime.gitWorktreeStatuses(p, windowId),
     );
   });
   handle("git:worktree-integrate", async (event, payload) => {

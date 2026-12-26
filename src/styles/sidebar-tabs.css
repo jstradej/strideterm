@@ -184,6 +184,63 @@
   white-space: nowrap;
 }
 
+/* The branch status leads the subline; what does not fit beside it wraps under it instead of clipping it. */
+.workspace-card__subline--status {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.workspace-card__subline--status .workspace-card__summary {
+  flex: 0 1 auto;
+}
+
+.workspace-card__subline--status .workspace-card__summary:empty {
+  display: none;
+}
+
+.workspace-card__branch-status {
+  order: -1;
+  flex: 1 0 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-card__branch-status--unmerged {
+  color: var(--warning, #d98b22);
+}
+
+.workspace-card__subline--status .workspace-card__age {
+  flex-shrink: 0;
+  margin-left: 0;
+}
+
+.workspace-card__subline--status .workspace-card__last-activity {
+  margin-left: auto;
+}
+
+.workspace-card__not-merged {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--warning, #d98b22);
+  font: inherit;
+  cursor: pointer;
+}
+
+.workspace-card__not-merged:hover {
+  border-color: var(--accent);
+}
+
+.workspace-card__worktree {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
 .workspace-card__meta--inline-items {
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: 6px;

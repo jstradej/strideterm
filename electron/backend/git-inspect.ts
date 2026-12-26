@@ -531,7 +531,7 @@ export async function _inspectRoot(
           dirtyCount: dirtyState.dirtyCount,
           dirtyKnown: isCurrent || Boolean(cachedDirty),
           dirtyStale:
-            !isCurrent && (!cachedDirty || this.now().getTime() - cachedDirty.at >= WORKTREE_DIRTY_CACHE_TTL_MS),
+            !isCurrent && !!cachedDirty && this.now().getTime() - cachedDirty.at >= WORKTREE_DIRTY_CACHE_TTL_MS,
           detached: entry.detached,
           bare: entry.bare,
           locked: entry.locked,

@@ -26,7 +26,7 @@ export async function execGit(
   this: GitManager,
   cwd: string,
   args: string[],
-  opts: { extraEnv?: Record<string, string>; stdin?: string } = {},
+  opts: { extraEnv?: Record<string, string>; stdin?: string; timeoutMs?: number } = {},
 ): Promise<GitExecResult> {
   return this.scheduleGit(cwd, args, async () => {
     if (this.execGitImpl) {
@@ -38,6 +38,7 @@ export async function execGit(
       cwd,
       env,
       ...(this.refreshReason.getStore() || this.gitReadPriority.getStore() === "background" ? { timeout: 15_000 } : {}),
+      ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
       ...(opts.stdin === undefined ? {} : { input: opts.stdin }),
     });
   });

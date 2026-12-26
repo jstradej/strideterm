@@ -86,6 +86,7 @@
         :data-workspace-id="entry.card.id"
         @activate="onActivate(entry.card.id)"
         @open-checks="onActivate(entry.card.id, true)"
+        @open-worktrees="onOpenWorktrees(entry.card.id)"
         @open-menu="onOpenMenu($event, entry.card)"
         @toggle-star="handleToggleStar(entry.card)"
         @task-toggle="handleTaskToggle(entry.card)"
@@ -175,6 +176,7 @@
       :class="{ 'workspace-card--receded': recededIds.has(ws.id) }"
       @activate="onActivate(ws.id)"
       @open-checks="onActivate(ws.id, true)"
+      @open-worktrees="onOpenWorktrees(ws.id)"
       @open-menu="onOpenMenu($event, ws)"
       @toggle-star="handleToggleStar(ws)"
       @task-toggle="handleTaskToggle(ws)"
@@ -294,6 +296,7 @@ import {
   projectPresentedForest,
 } from "../../app/sidebar-presented-rows.js";
 import { useWorkspaceCards, type WorkspaceCardData } from "../../composables/useWorkspaceCards.js";
+import { useUnmergedWorktrees } from "../../composables/useUnmergedWorktrees.js";
 import { useSidebarInteractionLock } from "../../composables/useSidebarInteractionLock.js";
 import WorkspaceCard from "./WorkspaceCard.vue";
 import SidebarWorkspaceMenu from "./SidebarWorkspaceMenu.vue";
@@ -337,6 +340,54 @@ const listRef = ref<HTMLElement | null>(null);
 const dragDrop = useWorkspaceDragDrop(listRef);
 const activatingWorkspaceId = ref<string | null>(null);
 const { githubHosts, workspaceCards, workspaceStatusCues } = useWorkspaceCards();
+
+// ── Worktree merge status ──
+const worktreeWorkspaces = computed(() =>
+  (store.filteredWorkspaces as WorkspaceState[]).filter(
+    (ws) =>
+      (ws.notes || "").startsWith("Worktree of ") ||
+      (ws.review?.checkout?.mode === "managed-worktree" && !ws.review.pullRequest) ||
+      /[\\/]\.strideterm[\\/]tree[\\/]/.test(ws.cwd || ""),
+  ),
+);
+const unmergedWorktrees = useUnmergedWorktrees(() => worktreeWorkspaces.value.length > 0);
+let gitRefresh: ReturnType<typeof setTimeout> | undefined;
+let gitFollowUp: ReturnType<typeof setTimeout> | undefined;
+// A commit shows in the worktree's git summary; ask again then instead of waiting for the next minute.
+watch(
+  () =>
+    worktreeWorkspaces.value
+      .map((ws) => {
+        const git = store.getGitSummary(ws.id);
+        return `${ws.id}:${git?.branch}:${git?.dirtyCount}:${git?.branchMerged}:${git?.lastChangeAt}`;
+      })
+      .join("|"),
+  () => {
+    clearTimeout(gitRefresh);
+    gitRefresh = setTimeout(() => {
+      void unmergedWorktrees.refresh();
+      // The host reuses an answer for 30 s, so the first one may predate the change.
+      clearTimeout(gitFollowUp);
+      gitFollowUp = setTimeout(() => void unmergedWorktrees.refresh(), 30_000);
+    }, 2_000);
+  },
+);
+onUnmounted(() => {
+  clearTimeout(gitRefresh);
+  clearTimeout(gitFollowUp);
+});
+
+async function onOpenWorktrees(workspaceId: string): Promise<void> {
+  try {
+    gitUiStore.gitSwitchTab(workspaceId, "worktrees");
+    emit("activate", workspaceId);
+    store.dashboardOpen = false;
+    if (store.myActiveWorkspaceId !== workspaceId) await store.activateWorkspaceInGrid(workspaceId);
+    await store.activateView(`git:${workspaceId}`);
+  } catch (error) {
+    notifications.showError("Could not open the worktrees", error, { workspaceId });
+  }
+}
 
 const hasAnyStarred = computed(() => store.filteredWorkspaces.some((ws) => ws.starred));
 

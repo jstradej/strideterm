@@ -718,6 +718,7 @@
 
 .frame--sidebar-collapsed .workspace-card__title-row strong,
 .frame--sidebar-collapsed .workspace-card__meta small,
+.frame--sidebar-collapsed .workspace-card__worktree,
 .frame--sidebar-collapsed .workspace-card__actions,
 .frame--sidebar-collapsed .workspace-suggestions__title,
 .frame--sidebar-collapsed .workspace-suggestion__meta,
@@ -1005,6 +1006,11 @@
 }
 
 @media (pointer: coarse) {
+  .workspace-card .workspace-card__not-merged {
+    min-height: 24px;
+    padding: 0 10px;
+  }
+
   .workspace--usage-status-bar {
     --composer-bottom-inset: 0px;
   }

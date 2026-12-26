@@ -64,8 +64,11 @@ for (const grid of [false, true]) {
         await expect(page.locator(".git-view")).toBeVisible();
         if (await trigger.isVisible()) await trigger.click();
         await page.locator('.git-tabs [role="tab"]', { hasText: /^Worktrees/ }).click();
-        const row = page.locator(".git-sibling-list li").filter({ hasText: target });
-        await row.getByRole("button", { name: "Files", exact: true }).click();
+        // The mock server has no status route, like a host on an older build.
+        await expect(page.locator(".worktree-rows")).toBeVisible();
+        await expect(page.locator(".worktree-rows__error")).toHaveCount(0);
+        await page.getByRole("button", { name: "More actions for fix" }).click();
+        await page.getByRole("menuitem", { name: "Files", exact: true }).click();
         await expect(page.locator(".workspace-pane__body--files")).toContainText("target-root.txt");
         if (grid) {
           await expect(page.locator(".workspace-grid__cell")).toHaveCount(2);

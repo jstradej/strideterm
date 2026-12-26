@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { AppState } from "../shared/types/state.js";
 import { GitManager } from "./git-manager.js";
 import { createUnmergedWorktrees } from "./unmerged-worktrees.js";
+import { readWorktreeStatuses } from "./worktree-status.js";
 
 function run(cwd: string, ...args: string[]) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -188,6 +189,103 @@ describe("unmerged worktrees against local Git", () => {
     const result = await service().read("win");
     expect(result.failed).toBe(1);
     expect(result.rows).toHaveLength(1);
+  });
+
+  test("gives every workspace's checkout the state Git > Worktrees gives it", async () => {
+    const picked = worktree("picked", ["p"]);
+    const squashed = worktree("squashed", ["s1", "s2"]);
+    const merged = worktree("merged", ["m"]);
+    const open = worktree("open", ["o1", "o2"]);
+    const empty = worktree("empty");
+    run(root, "merge", "-q", "--ff-only", "merged");
+    run(root, "cherry-pick", "picked");
+    // Only `git cherry` still recognises it: merging the branch would now conflict.
+    commit(root, "p", "changed after the cherry-pick");
+    run(root, "merge", "-q", "--squash", "squashed");
+    run(root, "commit", "-qm", "squash");
+    writeFileSync(path.join(empty, "untracked"), "x");
+    for (const [id, cwd] of Object.entries({ picked, squashed, merged, open, empty })) workspaces.push({ id, cwd });
+
+    const result = await service().read("win");
+    const statuses = Object.fromEntries(result.statuses!.map((status) => [status.workspaceId, status]));
+
+    expect(statuses).toMatchObject({
+      picked: { state: "integrated", commits: 0, dirtyCount: 0, baseBranch: "main", branch: "picked", linked: true },
+      squashed: { state: "integrated", commits: 0 },
+      merged: { state: "merged", commits: 0 },
+      open: { state: "unmerged", commits: 2 },
+      empty: { state: "empty", commits: 0, dirtyCount: 1 },
+    });
+    // The main checkout sits on the default branch, so it has nothing to report.
+    expect(statuses.parent).toBeUndefined();
+    // Integrated work is no longer listed; uncommitted files still are.
+    expect(result.rows.map((row) => [row.branch, row.commits]).sort()).toEqual([
+      ["empty", 0],
+      ["open", 2],
+    ]);
+    const tab = await readWorktreeStatuses(new GitManager(), root);
+    expect(Object.fromEntries(tab.rows.map((row) => [row.branch, row.state]))).toEqual(
+      Object.fromEntries(Object.values(statuses).map((status) => [status.branch, status.state])),
+    );
+  });
+
+  test("counts commits as Git > Worktrees does: no merge commits and nothing already picked", async () => {
+    const dir = worktree("feature", ["picked", "open"]);
+    commit(root, "elsewhere", "elsewhere");
+    const picked = run(dir, "rev-parse", "HEAD~1");
+    run(dir, "merge", "-q", "--no-ff", "-m", "merge main", "main");
+    run(root, "cherry-pick", picked);
+
+    const [row] = (await readWorktreeStatuses(new GitManager(), root)).rows;
+    expect(row).toMatchObject({ state: "unmerged", ahead: 1 });
+    expect((await byBranch()).feature.commits).toBe(row.ahead);
+  });
+
+  test.each([
+    ["main", "main"],
+    ["trunk", "trunk-work"],
+  ])("compares with the same branch as Git > Worktrees without origin/HEAD (%s)", async (base, checkedOut) => {
+    run(root, "remote", "remove", "origin");
+    if (base !== "main") run(root, "branch", "-qm", "main", checkedOut);
+    const work = worktree("work", ["a"]);
+    // The main checkout sits on a branch that already has the work.
+    if (base === "main") {
+      run(root, "switch", "-qc", "elsewhere");
+      run(root, "merge", "-q", "--ff-only", "work");
+    }
+    workspaces.push({ id: "work", cwd: work });
+
+    const result = await service().read("win");
+    const tab = await readWorktreeStatuses(new GitManager(), root);
+    const status = result.statuses!.find((item) => item.workspaceId === "work");
+
+    const expected = base === "main" ? "main" : checkedOut;
+    expect(tab.targetBranch).toBe(expected);
+    expect(status).toMatchObject({ baseBranch: expected, state: "unmerged" });
+    expect(tab.rows.find((row) => row.branch === "work")!.state).toBe("unmerged");
+  });
+
+  test("marks the main checkout on a feature branch as not linked", async () => {
+    run(root, "switch", "-qc", "feature");
+    commit(root, "f", "f");
+    expect((await service().read("win")).statuses).toMatchObject([
+      { workspaceId: "parent", state: "unmerged", commits: 1, linked: false },
+    ]);
+  });
+
+  test("never gives a status to another profile's workspace, also one moved after the read", async () => {
+    const mine = worktree("mine", ["a"]);
+    const theirs = worktree("theirs", ["b"]);
+    workspaces.push(
+      { id: "m", cwd: mine },
+      { id: "t", cwd: theirs, profileId: "p2" },
+      { id: "shared", cwd: mine, profileId: "p2" },
+    );
+    const checker = service();
+    const ids = async () => (await checker.read("win")).statuses!.map((status) => status.workspaceId);
+    expect(await ids()).toEqual(["m"]);
+    workspaces = workspaces.map((ws) => (ws.id === "m" ? { ...ws, profileId: "p2" } : ws));
+    expect(await ids()).toEqual([]);
   });
 
   test("answers pending while the check runs, then with the result, reused for a while", async () => {

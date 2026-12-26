@@ -3,6 +3,7 @@ import { useAppStore } from "../stores/app.js";
 import { useGitUiStore } from "../stores/git-ui.js";
 import { useNotificationInbox } from "./useNotificationInbox.js";
 import { buildWorkspaceCards } from "../app/workspace-render.js";
+import { lastUnmergedWorktrees } from "./useUnmergedWorktrees.js";
 import { resolveWorkspaceStatusCue, type WorkspaceStatusCue } from "../app/workspace-status.js";
 import { closedPrCleanupProvider } from "../components/layout/useSidebarWorkspaceMenu.js";
 import {
@@ -88,6 +89,8 @@ export function useWorkspaceCards() {
   const workspaceCards = computed((): WorkspaceCardData[] => {
     const payload = store.payload;
     if (!payload) return [];
+    const unmerged = lastUnmergedWorktrees(String(store.myActiveProfileId || "default"));
+    const branchStatuses = new Map(unmerged?.statuses?.map((status) => [status.workspaceId, status]));
     const prEntries = (provider: ReviewProviderId): Record<string, PrEntry> | undefined =>
       (payload[REVIEW_PROVIDERS[provider].payloadKey] as AzureDevopsWithPrs | undefined)?.pullRequests;
     const cards = buildWorkspaceCards({
@@ -113,6 +116,7 @@ export function useWorkspaceCards() {
       },
       taskRunnerSnapshot: (payload.taskRunner as Record<string, LiveTask>) || null,
       sessionActivities: payload.attention?.sessions ?? null,
+      getBranchStatus: (id) => branchStatuses.get(id),
       getChecks: (workspace) => {
         const prKey = workspace.review?.prKey;
         if (!prKey) return null;
@@ -170,6 +174,7 @@ export function useWorkspaceCards() {
           : undefined;
       return {
         ...card,
+        notMerged: unmerged?.rows?.filter((row) => row.commits > 0 && row.ownerWorkspaceId === card.id).length ?? 0,
         ...(automationSummary
           ? {
               summary: automationSummary,

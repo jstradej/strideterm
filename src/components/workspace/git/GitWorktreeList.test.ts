@@ -5,6 +5,7 @@ import type { StatePayload } from "../../../../electron/shared/types/state.js";
 import { useGitUiStore } from "../../../stores/git-ui.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
+import { createRemoteTransport } from "../../../transport.js";
 import GitWorktreeList from "./GitWorktreeList.vue";
 
 function makeSnapshot(siblings: Array<Record<string, unknown>>) {
@@ -15,9 +16,12 @@ function makeSnapshot(siblings: Array<Record<string, unknown>>) {
   };
 }
 
-function mountList(props: Record<string, unknown> = {}) {
+function mountList(props: Record<string, unknown> = {}, api?: Record<string, unknown>, teleport = true) {
   setActivePinia(createPinia());
+  if (api) vi.spyOn(useAppStore(), "getApi").mockReturnValue(api as never);
   return mount(GitWorktreeList, {
+    // The row menu is teleported to <body>.
+    global: { stubs: { teleport } },
     props: {
       snapshot: makeSnapshot([
         { path: "/wt/main", branch: "main", isMainWorktree: true, isCurrent: false, lastActivityMs: 1_000 },
@@ -33,6 +37,20 @@ function mountList(props: Record<string, unknown> = {}) {
     },
   });
 }
+
+type Wrapper = ReturnType<typeof mountList>;
+const buttons = (wrapper: Wrapper, text: string) =>
+  wrapper.findAll("button").filter((button) => button.text() === text);
+const openMenu = async (wrapper: Wrapper, branch: string) => {
+  await wrapper.get(`[aria-label="More actions for ${branch}"]`).trigger("click");
+  await flushPromises();
+  return wrapper.findAll('[role="menuitem"]');
+};
+// The teleport stub re-creates the menu on a re-render, so look an item up again after clicking it.
+const shownItem = (wrapper: Wrapper, text: string) =>
+  wrapper.findAll('[role="menuitem"]').some((entry) => entry.text() === text);
+const item = async (wrapper: Wrapper, branch: string, text: string) =>
+  (await openMenu(wrapper, branch)).find((entry) => entry.text() === text);
 
 describe("GitWorktreeList terminals", () => {
   const path = "/work/feature & test/změna";
@@ -62,8 +80,31 @@ describe("GitWorktreeList terminals", () => {
     const { wrapper, app, actions } = await mountActiveList();
     const open = vi.spyOn(app, "quickAddTab").mockResolvedValue(undefined);
     expect(actions()).toHaveLength(2);
-    await actions()[1].trigger("click");
+    await actions()[0].trigger("click");
     expect(open).toHaveBeenCalledExactlyOnceWith(path);
+    wrapper.unmount();
+  });
+
+  test("offers the main checkout a terminal from its menu, which has no button for it", async () => {
+    const wrapper = mountList({
+      workspaceId: "ws-1",
+      snapshot: makeSnapshot([
+        { path: "/work/main", branch: "main", isMainWorktree: true },
+        { path, branch: "feature", isCurrent: true },
+      ]),
+    });
+    const app = useAppStore();
+    const workspace = { id: "ws-1", kind: "terminal", cwd: path, panels: [] };
+    app.payload = {
+      appState: { workspaces: [workspace], activeWorkspaceId: workspace.id },
+      workspace: { workspace, sessions: [] },
+    } as unknown as StatePayload;
+    await flushPromises();
+    const open = vi.spyOn(app, "quickAddTab").mockResolvedValue(undefined);
+
+    await (await item(wrapper, "main", "Open terminal"))!.trigger("click");
+
+    expect(open).toHaveBeenCalledExactlyOnceWith("/work/main");
     wrapper.unmount();
   });
 
@@ -86,70 +127,466 @@ describe("GitWorktreeList terminals", () => {
   });
 });
 
-describe("GitWorktreeList ordering", () => {
-  test("active worktree appears first, then by lastActivity desc", () => {
+describe("GitWorktreeList rows", () => {
+  const names = (wrapper: Wrapper) => wrapper.findAll(".worktree-row__branch").map((name) => name.text());
+
+  test("shows the main checkout in the header and the other rows by last activity", () => {
     const wrapper = mountList();
-    const items = wrapper.findAll(".git-sibling-list > li");
-    expect(items.length).toBe(4);
-    const branches = items.map((li) => li.find(".git-sibling__branch").text());
-    // Active first regardless of activity, then recent > old > main by ts.
-    expect(branches[0]).toBe("active");
-    expect(branches[1]).toBe("recent");
-    expect(branches[2]).toBe("old");
-    expect(branches[3]).toBe("main");
+    expect(wrapper.get(".worktree-rows__main").text()).toContain("main");
+    expect(wrapper.findAll(".worktree-row__branch").map((name) => name.text())).toEqual([
+      "main",
+      "recent",
+      "active",
+      "old",
+    ]);
+    expect(wrapper.findAll(".worktree-row")).toHaveLength(3);
+    expect(wrapper.findAll(".worktree-row__age").map((age) => age.text())).toHaveLength(3);
+    expect(names(wrapper)).not.toContain("/wt/old");
+    expect(wrapper.get(".worktree-row__info").attributes("title")).toBe("/wt/main");
   });
 
-  test("delete button is disabled on the current worktree row", () => {
+  test("marks the current worktree and keeps its Delete disabled", async () => {
     const wrapper = mountList();
-    const items = wrapper.findAll(".git-sibling-list > li");
-    // Current row is first; an "(active)" placeholder button is shown and the
-    // Delete button is hidden because isMainWorktree=false but isCurrent=true.
-    const activeRow = items[0];
-    expect(activeRow.html()).toContain("(active)");
+    const current = wrapper.get(".worktree-row--current");
+    expect(current.text()).toContain("active");
+    expect((await item(wrapper, "active", "Delete"))!.attributes("disabled")).toBeDefined();
+    expect((await item(wrapper, "old", "Delete"))!.attributes("disabled")).toBeUndefined();
   });
 
-  test("renders relative-time chip from lastActivityMs", () => {
-    const wrapper = mountList();
-    // The chip is rendered as `<strong>X ago</strong>` inside .workspace-chip--muted.
-    const muted = wrapper.findAll(".workspace-chip--muted");
-    // 4 worktrees, all have lastActivityMs > 0, so 4 chips.
-    expect(muted.length).toBe(4);
-    for (const el of muted) {
-      expect(el.text()).toMatch(/ago|just now/);
-    }
+  test("shows the main checkout's changes when the list is open from another worktree", async () => {
+    const snapshot = makeSnapshot([
+      { path: "/wt/main", branch: "main", isMainWorktree: true, dirtyKnown: false },
+      { path: "/wt/old", branch: "old", isCurrent: true },
+    ]);
+    const wrapper = mountList(
+      { snapshot },
+      { gitWorktreeStatuses: vi.fn().mockResolvedValue({ targetBranch: "main", mainDirtyCount: 4, rows: [] }) },
+    );
+    await flushPromises();
+    expect(wrapper.get(".worktree-rows__main").text()).toContain("4 dirty");
   });
 
-  test("does not label an unscanned sleeping worktree as clean", () => {
+  test("never offers Delete for the main checkout", async () => {
+    expect(await item(mountList(), "main", "Delete")).toBeUndefined();
+  });
+
+  test("asks to remove a worktree and keeps the earlier merged flag without a status", async () => {
+    const wrapper = mountList({
+      snapshot: makeSnapshot([{ path: "/wt/old", branch: "old", branchMerged: true }]),
+    });
+    const remove = vi.spyOn(useGitUiStore(), "confirmRemoveWorktree");
+    await (await item(wrapper, "old", "Delete"))!.trigger("click");
+    expect(remove).toHaveBeenCalledWith("ws-1", { worktreePath: "/wt/old", branch: "old", branchMerged: true });
+  });
+
+  test("does not call an unscanned worktree clean", () => {
     const wrapper = mountList({
       snapshot: makeSnapshot([
-        {
-          path: "/wt/sleeping",
-          branch: "sleeping",
-          isMainWorktree: false,
-          isCurrent: false,
-          dirty: false,
-          dirtyCount: 0,
-          dirtyKnown: false,
-          dirtyStale: false,
-        },
-        {
-          path: "/wt/last-known",
-          branch: "last-known",
-          isMainWorktree: true,
-          isCurrent: false,
-          dirty: true,
-          dirtyCount: 2,
-          dirtyKnown: false,
-          dirtyStale: true,
-        },
+        { path: "/wt/sleeping", branch: "sleeping", dirty: false, dirtyKnown: false, dirtyStale: true },
+        { path: "/wt/last-known", branch: "last-known", dirty: true, dirtyKnown: false, dirtyStale: true },
+        { path: "/wt/dirty", branch: "dirty", dirty: true, dirtyCount: 3, dirtyKnown: true },
       ]),
     });
-    const rows = wrapper.findAll(".git-sibling-list > li").map((row) => row.text());
-    const unknown = rows.find((text) => text.includes("sleeping")) || "";
-    const stale = rows.find((text) => text.includes("last-known")) || "";
-    expect(unknown).toContain("Unknown status");
-    expect(unknown).not.toContain("0 clean");
-    expect(stale).toContain("Last known dirty · stale");
+    const text = (branch: string) =>
+      wrapper
+        .findAll(".worktree-row")
+        .find((row) => row.get(".worktree-row__branch").text() === branch)!
+        .text();
+    expect(text("sleeping")).toContain("changes not checked");
+    expect(text("sleeping")).not.toContain("clean");
+    expect(text("last-known")).toContain("Last known dirty · stale");
+    expect(text("dirty")).toContain("3 dirty");
+  });
+
+  test("moves focus into the menu and back on Escape, and closes on an outside click", async () => {
+    // The real teleport: the stub would re-create the focused item.
+    const wrapper = mountList({}, {}, false);
+    document.body.appendChild(wrapper.element);
+    const menu = () => document.body.querySelector('[role="menu"]');
+    const press = async (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      await flushPromises();
+    };
+    const trigger = wrapper.get('[aria-label="More actions for old"]');
+    await trigger.trigger("click");
+    await flushPromises();
+    const items = [...menu()!.querySelectorAll('[role="menuitem"]')];
+    expect(trigger.attributes("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(items[0]);
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(items[1]);
+    await press("Escape");
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(trigger.element);
+    await trigger.trigger("click");
+    await flushPromises();
+    document.body.click();
+    await flushPromises();
+    expect(menu()).toBeNull();
+    wrapper.unmount();
+  });
+});
+
+describe("GitWorktreeList merge status", () => {
+  const row = (branch: string, extra: Record<string, unknown> = {}) => ({
+    path: `/wt/${branch}`,
+    branch,
+    head: "a".repeat(40),
+    state: "unmerged",
+    ahead: 2,
+    behind: 0,
+    lastCommitAt: 1_000,
+    dirtyCount: 0,
+    fastForward: false,
+    ...extra,
+  });
+  const report = {
+    targetBranch: "main",
+    rows: [
+      row("ready", { ahead: 1, fastForward: true }),
+      row("behind", { behind: 560, lastCommitAt: 2_000 }),
+      row("fresh", { state: "empty", ahead: 0 }),
+      row("done", { state: "merged", ahead: 0 }),
+      row("picked", { state: "integrated" }),
+      row("messy", { state: "merged", ahead: 0, dirtyCount: 4 }),
+      row("unread", { state: "merged", ahead: 0, dirtyCount: null }),
+      row("", { path: "/wt/loose", state: "unknown", reason: "detached" }),
+    ],
+  };
+  const sibling = (branch: string, extra: Record<string, unknown> = {}) => ({
+    path: `/wt/${branch}`,
+    branch,
+    dirtyKnown: true,
+    ...extra,
+  });
+  const snapshot = {
+    ...makeSnapshot([
+      sibling("main", { isMainWorktree: true, isCurrent: true }),
+      sibling("ready"),
+      sibling("behind"),
+      sibling("fresh"),
+      sibling("done"),
+      sibling("picked"),
+      sibling("messy", { dirtyKnown: false }),
+      sibling("unread", { dirtyKnown: false }),
+      { path: "/wt/loose", branch: "detached", detached: true },
+    ]),
+    stateToken: "one",
+  };
+  const groups = (wrapper: Wrapper) => wrapper.findAll(".worktree-rows__heading h4").map((head) => head.text());
+  const mountStatuses = async (api: Record<string, unknown> = {}, props: Record<string, unknown> = {}) => {
+    const wrapper = mountList(
+      { snapshot, activeRootPath: "/repo", ...props },
+      { gitWorktreeStatuses: vi.fn().mockResolvedValue(report), ...api },
+    );
+    await flushPromises();
+    return wrapper;
+  };
+
+  test("groups the rows and summarises what is left", async () => {
+    const wrapper = await mountStatuses();
+    expect(groups(wrapper)).toEqual(["Not merged (2)", "In progress (1)", "In main (4)", "Unknown (1)"]);
+    expect(wrapper.text()).toContain("Compared with main");
+    // Only "done": "picked" is not an ancestor, "messy" is dirty and "unread" was not checked.
+    expect(wrapper.text()).toContain("2 not merged · 1 ready to clean up");
+    expect(wrapper.text()).toContain("2 commits not in main · 560 behind");
+    expect(wrapper.text()).toContain("1 commit not in main");
+    expect(wrapper.text()).toContain("No commits yet");
+    expect(wrapper.get('[title^="Clean up skips this worktree"]').text()).toBe("Changes already in main");
+    expect(wrapper.text()).toContain("Detached HEAD");
+    expect(wrapper.get('[data-group="done"]').text()).toContain("4 dirty");
+    expect(wrapper.get('[data-group="unmerged"] .worktree-row__branch').text()).toBe("behind");
+  });
+
+  test("labels a linked worktree on the target branch and does not count it", async () => {
+    const onTarget = row("main", { state: "unknown", reason: "target" });
+    const wrapper = await mountStatuses(
+      { gitWorktreeStatuses: vi.fn().mockResolvedValue({ targetBranch: "main", rows: [onTarget] }) },
+      { snapshot: makeSnapshot([sibling("trunk", { isMainWorktree: true }), sibling("main")]) },
+    );
+    expect(wrapper.get('[data-group="done"]').text()).toContain("Target branch");
+    expect(wrapper.text()).toContain("0 ready to clean up");
+  });
+
+  test("lists at once and fills the statuses in later", async () => {
+    let resolve!: (value: unknown) => void;
+    const wrapper = await mountStatuses({
+      gitWorktreeStatuses: vi.fn().mockReturnValue(new Promise((done) => (resolve = done))),
+    });
+    expect(wrapper.findAll(".worktree-row")).toHaveLength(8);
+    expect(groups(wrapper)).toEqual([]);
+    expect(wrapper.text()).toContain("Checking merge status");
+    resolve(report);
+    await flushPromises();
+    expect(groups(wrapper)).toHaveLength(4);
+  });
+
+  test("ignores an outdated response and keeps old statuses while reloading", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    const read = vi.fn().mockImplementation(() => new Promise((done) => pending.push(done)));
+    const wrapper = await mountStatuses({ gitWorktreeStatuses: read });
+    await wrapper.setProps({ snapshot: { ...snapshot, stateToken: "two" } } as never);
+    await flushPromises();
+    pending[1](report);
+    await flushPromises();
+    pending[0]({ targetBranch: "stale", rows: [] });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Compared with main");
+    await wrapper.setProps({ snapshot: { ...snapshot, stateToken: "three" } } as never);
+    expect(groups(wrapper)).toHaveLength(4);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  test("reports a failed read and retries", async () => {
+    const error = new Error("git broke");
+    const read = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(report);
+    const wrapper = await mountStatuses({ gitWorktreeStatuses: read });
+    const notify = vi.spyOn(useNotificationStore(), "showError");
+    expect(wrapper.get('[role="alert"]').text()).toContain("git broke");
+    expect(wrapper.findAll(".worktree-row")).toHaveLength(8);
+    await buttons(wrapper, "Retry")[0].trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(groups(wrapper)).toHaveLength(4);
+    read.mockRejectedValue(error);
+    await wrapper.setProps({ snapshot: { ...snapshot, stateToken: "two" } } as never);
+    await flushPromises();
+    expect(notify).toHaveBeenCalledExactlyOnceWith("Could not read worktree merge status", error, {
+      workspaceId: "ws-1",
+    });
+  });
+
+  // The real transport, answered as a host without the route answers, so the error has its real shape.
+  const olderHost = () =>
+    createRemoteTransport(
+      {
+        clientId: "peer",
+        getToken: () => "",
+        setToken: () => {},
+        reload: () => {},
+        openSocket: () => ({ readyState: 0, send: () => {}, close: () => {}, addEventListener: () => {} }),
+        request: async () => ({
+          status: 404,
+          ok: false,
+          headers: { get: () => null },
+          text: async () => '{"error":"Not found"}',
+          json: async () => ({}),
+        }),
+      },
+      { nativeShell: true },
+    ) as unknown as Record<string, unknown>;
+
+  test.each([
+    ["has no such method", () => ({})],
+    ["has no such route", olderHost],
+  ])("shows a plain list when the host %s", async (_label, makeApi) => {
+    const api = makeApi();
+    const wrapper = mountList({ snapshot }, api);
+    const notify = vi.spyOn(useNotificationStore(), "showError");
+    await flushPromises();
+    expect(wrapper.findAll(".worktree-row")).toHaveLength(8);
+    expect(groups(wrapper)).toEqual([]);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  test("Merge… opens integration with the branch selected and does not merge", async () => {
+    const gitWorktreePlan = vi.fn().mockResolvedValue({
+      targetBranch: "main",
+      targetPath: "/wt/main",
+      targetHead: "b".repeat(40),
+      targetBlocked: "",
+      rows: ["ready", "behind"].map((branch) => ({
+        ...row(branch),
+        files: [],
+        overlap: [],
+        merged: false,
+        blocked: "",
+      })),
+    });
+    const gitWorktreeIntegrate = vi.fn();
+    const wrapper = await mountStatuses(
+      { gitWorktreePlan, gitWorktreeIntegrate },
+      { workspaces: [{ id: "ws-ready", cwd: "/wt/ready" }] },
+    );
+    expect(buttons(wrapper, "Merge…")).toHaveLength(1);
+    expect(await item(wrapper, "ready", "Open")).toBeDefined();
+    await buttons(wrapper, "Merge…")[0].trigger("click");
+    await flushPromises();
+    expect(gitWorktreePlan).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: "ws-1",
+      rootPath: "/repo",
+      targetBranch: "main",
+    });
+    const boxes = wrapper.findAll<HTMLInputElement>('.worktree-integrate__rows input[type="checkbox"]');
+    expect(boxes.map((box) => box.element.checked)).toEqual([true, false]);
+    expect(wrapper.text()).not.toContain("Confirm integration");
+    expect(gitWorktreeIntegrate).not.toHaveBeenCalled();
+  });
+
+  test("Clean up… opens the cleanup review only where cleanup exists", async () => {
+    const plan = { targetBranch: "main", targetPath: "/wt/main", targetHead: "b".repeat(40), rows: [] };
+    const gitWorktreePlan = vi.fn().mockResolvedValue(plan);
+    const remote = await mountStatuses({ gitWorktreePlan });
+    expect(buttons(remote, "Clean up…")).toHaveLength(0);
+    const wrapper = await mountStatuses({
+      gitWorktreePlan,
+      gitWorktreeCleanupPlan: vi.fn(),
+      gitWorktreeCleanup: vi.fn(),
+    });
+    await buttons(wrapper, "Clean up…")[0].trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".worktree-cleanup").exists()).toBe(true);
+  });
+
+  test("shows the dirty count from the report, except for the current worktree", async () => {
+    const wrapper = await mountStatuses(
+      {
+        gitWorktreeStatuses: vi.fn().mockResolvedValue({
+          targetBranch: "main",
+          rows: [row("here", { dirtyCount: 9 }), row("there", { dirtyCount: 2 }), row("failed", { dirtyCount: null })],
+        }),
+      },
+      {
+        snapshot: makeSnapshot([
+          sibling("here", { isCurrent: true, dirty: true, dirtyCount: 1 }),
+          sibling("there", { dirtyKnown: false }),
+          sibling("failed", { dirtyKnown: false }),
+        ]),
+      },
+    );
+    const chips = Object.fromEntries(
+      wrapper.findAll(".worktree-row").map((item) => [item.get(".worktree-row__branch").text(), item.text()]),
+    );
+    expect(chips.here).toContain("1 dirty");
+    expect(chips.there).toContain("2 dirty");
+    expect(chips.failed).toContain("changes not checked");
+  });
+
+  test("says nothing about unchecked changes while the report is loading", async () => {
+    const wrapper = await mountStatuses(
+      { gitWorktreeStatuses: vi.fn().mockReturnValue(new Promise(() => {})) },
+      { snapshot: makeSnapshot([sibling("there", { dirtyKnown: false })]) },
+    );
+    expect(wrapper.text()).not.toContain("changes not checked");
+  });
+
+  test("says why a branch cannot be judged, and offers no cleanup for it", async () => {
+    const wrapper = await mountStatuses({
+      gitWorktreeStatuses: vi.fn().mockResolvedValue({
+        targetBranch: "main",
+        rows: [
+          row("done", { state: "unknown", reason: "undone" }),
+          row("picked", { state: "unknown", reason: "no-own-commits" }),
+        ],
+      }),
+    });
+    expect(wrapper.text()).toContain("Its commits were undone or rewritten");
+    expect(wrapper.text()).toContain("No commits of its own");
+    expect(wrapper.text()).toContain("0 ready to clean up");
+  });
+
+  test("reads again when the window regains focus and ignores the older answer", async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    const read = vi.fn().mockImplementation(() => new Promise((done) => pending.push(done)));
+    const wrapper = await mountStatuses({ gitWorktreeStatuses: read });
+    // A focus while the first read is on its way asks nothing new.
+    window.dispatchEvent(new Event("focus"));
+    expect(read).toHaveBeenCalledTimes(1);
+    pending[0](report);
+    await flushPromises();
+
+    window.dispatchEvent(new Event("focus"));
+    await wrapper.setProps({ snapshot: { ...makeSnapshot([sibling("done")]), stateToken: "moved" } } as never);
+    await flushPromises();
+    pending[2](report);
+    pending[1]({ targetBranch: "stale", rows: [] });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Compared with main");
+    wrapper.unmount();
+    window.dispatchEvent(new Event("focus"));
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  test("offers Merge… by the local target, not by how far behind the branch is", async () => {
+    const wrapper = await mountStatuses(
+      {
+        gitWorktreePlan: vi.fn(),
+        gitWorktreeStatuses: vi.fn().mockResolvedValue({
+          targetBranch: "main",
+          rows: [row("ready", { behind: 0 }), row("behind", { behind: 5, fastForward: true })],
+        }),
+      },
+      { snapshot: makeSnapshot([sibling("main", { isMainWorktree: true }), sibling("ready"), sibling("behind")]) },
+    );
+    expect(buttons(wrapper, "Merge…")).toHaveLength(1);
+    expect(buttons(wrapper, "Merge…")[0].attributes("title")).toContain("behind into main");
+  });
+
+  test("hides Clean up… when cleanup would offer nothing", async () => {
+    const wrapper = await mountStatuses({
+      gitWorktreePlan: vi.fn(),
+      gitWorktreeCleanupPlan: vi.fn(),
+      gitWorktreeCleanup: vi.fn(),
+      gitWorktreeStatuses: vi.fn().mockResolvedValue({
+        targetBranch: "main",
+        rows: report.rows.filter((item) => item.branch !== "done"),
+      }),
+    });
+    expect(groups(wrapper)).toContain("In main (3)");
+    expect(buttons(wrapper, "Clean up…")).toHaveLength(0);
+  });
+
+  test.each([
+    ["done", true],
+    ["picked", false],
+  ])("tells Delete whether %s is an ancestor of the target", async (branch, branchMerged) => {
+    const wrapper = await mountStatuses();
+    const remove = vi.spyOn(useGitUiStore(), "confirmRemoveWorktree");
+    await (await item(wrapper, branch, "Delete"))!.trigger("click");
+    expect(remove).toHaveBeenCalledWith("ws-1", { worktreePath: `/wt/${branch}`, branch, branchMerged });
+  });
+});
+
+describe("GitWorktreeList open and push failures", () => {
+  const props = { workspaces: [{ id: "ws-old", cwd: "/wt/old" }] };
+
+  test("opens the worktree's workspace from the row", async () => {
+    const wrapper = mountList(props);
+    const open = vi.spyOn(useAppStore(), "activateWorkspaceInGrid").mockResolvedValue(undefined);
+    expect(buttons(wrapper, "Open")).toHaveLength(1);
+    await buttons(wrapper, "Open")[0].trigger("click");
+    expect(open).toHaveBeenCalledExactlyOnceWith("ws-old");
+  });
+
+  test("reports a failed Open", async () => {
+    const wrapper = mountList(props);
+    const error = new Error("gone");
+    vi.spyOn(useAppStore(), "activateWorkspaceInGrid").mockRejectedValue(error);
+    const report = vi.spyOn(useNotificationStore(), "showError");
+    await buttons(wrapper, "Open")[0].trigger("click");
+    await flushPromises();
+    expect(report).toHaveBeenCalledWith("Could not open the worktree workspace", error, { workspaceId: "ws-old" });
+  });
+
+  test("reports a failed Push", async () => {
+    const wrapper = mountList(props);
+    const error = new Error("rejected");
+    vi.spyOn(useGitUiStore(), "gitPush").mockRejectedValue(error);
+    const report = vi.spyOn(useNotificationStore(), "showError");
+    await (await item(wrapper, "old", "Push"))!.trigger("click");
+    await flushPromises();
+    expect(report).toHaveBeenCalledWith("Could not push the worktree branch", error, { workspaceId: "ws-old" });
+  });
+});
+
+describe("GitWorktreeList push", () => {
+  test("offers Push only for a worktree that has a workspace", async () => {
+    const wrapper = mountList({ workspaces: [{ id: "ws-old", cwd: "/wt/old" }] });
+    const gitPush = vi.spyOn(useGitUiStore(), "gitPush").mockResolvedValue(undefined);
+    expect(await item(wrapper, "recent", "Push")).toBeUndefined();
+    await (await item(wrapper, "old", "Push"))!.trigger("click");
+    expect(gitPush).toHaveBeenCalledExactlyOnceWith("ws-old");
   });
 });
 
@@ -376,14 +813,16 @@ describe("GitWorktreeList clipboard", () => {
         { path, branch: "feature", isCurrent: false },
       ]),
     });
-    const [active, sibling] = wrapper.findAll(".git-sibling__path");
-    await sibling.trigger("click");
+    const copy = (await item(wrapper, "feature", "Copy path"))!;
+    await copy.trigger("click");
     await flushPromises();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(path);
-    expect(sibling.text()).toBe("Copied!");
-    expect(active.text()).toBe("/wt/active");
+    expect(shownItem(wrapper, "Copied!")).toBe(true);
+    expect(await item(wrapper, "active", "Copy path")).toBeDefined();
+    expect(shownItem(wrapper, "Copied!")).toBe(false);
+    expect(await item(wrapper, "feature", "Copied!")).toBeDefined();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(sibling.text()).toBe(path);
+    expect(shownItem(wrapper, "Copied!")).toBe(false);
     wrapper.unmount();
   });
 
@@ -392,14 +831,14 @@ describe("GitWorktreeList clipboard", () => {
     vi.stubGlobal("navigator", { clipboard });
     const wrapper = mountList();
     const showError = vi.spyOn(useNotificationStore(), "showError");
-    await wrapper.get(".git-sibling__path").trigger("click");
+    await (await item(wrapper, "old", "Copy path"))!.trigger("click");
     await flushPromises();
     expect(showError).toHaveBeenCalledOnce();
     expect(wrapper.text()).not.toContain("Copied!");
     wrapper.unmount();
   });
 
-  test("copies the exact branch name and keeps detached labels as text", async () => {
+  test("copies the exact branch name and offers none for a detached checkout", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     const branch = "feature/žluťoučký-fix";
@@ -409,20 +848,18 @@ describe("GitWorktreeList clipboard", () => {
         { path: "/wt/detached", branch: "detached", detached: true },
       ]),
     });
-    const button = wrapper.get("button.git-sibling__branch");
-    expect(button.attributes("aria-label")).toBe(`Copy branch name: ${branch}`);
-    await button.trigger("click");
+    const copy = (await item(wrapper, branch, "Copy branch name"))!;
+    await copy.trigger("click");
     await flushPromises();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(branch);
-    expect(button.text()).toBe("Copied!");
-    expect(wrapper.findAll("button.git-sibling__branch")).toHaveLength(1);
-    expect(wrapper.text()).toContain("detached");
+    expect(shownItem(wrapper, "Copied!")).toBe(true);
+    expect(await item(wrapper, "detached", "Copy branch name")).toBeUndefined();
     wrapper.unmount();
   });
 });
 
 describe("GitWorktreeList Files", () => {
-  test("offers Files for the current and linked workspaces, including a workspace without a Files tab", () => {
+  test("offers Files for the current and linked workspaces, including a workspace without a Files tab", async () => {
     const wrapper = mountList({
       snapshot: makeSnapshot([
         { path: "/wt/active", isCurrent: true },
@@ -441,10 +878,13 @@ describe("GitWorktreeList Files", () => {
         { id: "ws-5", cwd: "/wt/docker", kind: "docker" },
       ],
     });
-    const files = wrapper.findAll("button").filter((button) => button.text() === "Files");
-    expect(files.map((button) => button.attributes("title"))).toEqual([
-      "Open the Files tab at /wt/active.",
-      "Open the Files tab at C:/wt/fix.",
-    ]);
+    const titles: string[] = [];
+    for (const more of wrapper.findAll(".worktree-row__more")) {
+      await more.trigger("click");
+      await flushPromises();
+      const files = wrapper.findAll('[role="menuitem"]').find((entry) => entry.text() === "Files");
+      if (files) titles.push(files.attributes("title")!);
+    }
+    expect(titles.sort()).toEqual(["Open the Files tab at /wt/active.", "Open the Files tab at C:/wt/fix."]);
   });
 });

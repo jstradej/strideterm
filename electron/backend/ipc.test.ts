@@ -734,6 +734,7 @@ describe("agent usage profile IPC", () => {
     const plan = { workspaceId: "ws", targetBranch: "main" };
     const operations = [
       ["git:worktree-plan", "gitWorktreePlan", plan],
+      ["git:worktree-statuses", "gitWorktreeStatuses", { workspaceId: "ws" }],
       [
         "git:worktree-integrate",
         "gitWorktreeIntegrate",

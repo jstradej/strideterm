@@ -70,6 +70,7 @@ import {
   gitCherryPickSchema,
   gitSquashSchema,
   gitWorktreePlanSchema,
+  gitWorktreeStatusesSchema,
   gitWorktreeIntegrateSchema,
   gitTaskResultSchema,
   gitCommitSchema,
@@ -1113,6 +1114,11 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
     "/api/git/unmerged-worktrees": (_body, windowId) => runtime.gitUnmergedWorktrees(windowId),
     "/api/git/worktree-plan": (body, windowId) =>
       runtime.gitWorktreePlan(validateIpc(gitWorktreePlanSchema, body, "POST /api/git/worktree-plan"), windowId),
+    "/api/git/worktree-statuses": (body, windowId) =>
+      runtime.gitWorktreeStatuses(
+        validateIpc(gitWorktreeStatusesSchema, body, "POST /api/git/worktree-statuses"),
+        windowId,
+      ),
     "/api/git/worktree-integrate": (body, windowId) =>
       runtime.gitWorktreeIntegrate(
         validateIpc(gitWorktreeIntegrateSchema, body, "POST /api/git/worktree-integrate"),

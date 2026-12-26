@@ -25,6 +25,7 @@ export const gitWorktreePlanSchema = z.strictObject({
   rootPath: z.string().optional(),
   targetBranch: worktreeBranch.optional(),
 });
+export const gitWorktreeStatusesSchema = gitWorktreePlanSchema.omit({ targetBranch: true });
 export const gitWorktreeCleanupPlanSchema = gitWorktreePlanSchema.extend({ targetBranch: worktreeBranch });
 export const gitWorktreeCleanupSchema = z.strictObject({
   workspaceId: nonEmptyString,
@@ -50,6 +51,7 @@ export const gitWorktreeIntegrateSchema = gitWorktreePlanSchema.extend({
 export const gitTaskResultSchema = z.strictObject({ workspaceId: nonEmptyString, taskId: nonEmptyString });
 export type GitWorktreeIntegratePayload = z.infer<typeof gitWorktreeIntegrateSchema>;
 export type GitWorktreePlanPayload = z.infer<typeof gitWorktreePlanSchema>;
+export type GitWorktreeStatusesPayload = z.infer<typeof gitWorktreeStatusesSchema>;
 export type GitTaskResultPayload = z.infer<typeof gitTaskResultSchema>;
 
 export const gitRefreshSchema = z.object({

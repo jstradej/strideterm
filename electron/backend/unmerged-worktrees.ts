@@ -3,11 +3,12 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { isProviderInboxKind } from "../shared/review-providers.js";
 import type { AppState, WorkspaceState } from "../shared/types/state.js";
-import type { UnmergedWorktree, UnmergedWorktreesResult } from "../shared/unmerged-worktrees.js";
+import type { UnmergedWorktree, UnmergedWorktreesResult, WorktreeBranchStatus } from "../shared/unmerged-worktrees.js";
 import { errorMessage } from "../shared/error-message.js";
 import type { GitManager } from "./git-manager.js";
 import { checkouts, repository, type Checkout } from "./worktree-integration.js";
 import { cleanupPathKey } from "./worktree-cleanup.js";
+import { containedState, findIntegration, pickTarget, readRefs } from "./worktree-status.js";
 import { getLogger } from "./logger.js";
 
 const log = getLogger("git");
@@ -16,11 +17,9 @@ const log = getLogger("git");
 const WAIT_MS = 6_000;
 const REUSE_MS = 30_000;
 const CONCURRENCY = 4;
-const VERDICT_LIMIT = 500;
-const FALLBACK_BRANCHES = ["main", "master", "develop"];
 
 interface Dependencies {
-  git: Pick<GitManager, "execGit" | "getWorktreeLastActivity" | "readSymbolicDefaultRemoteBranch" | "gitReadPriority">;
+  git: Pick<GitManager, "execGit" | "getWorktreeLastActivity" | "gitReadPriority">;
   getState: () => AppState;
   resolveProfileId: (_windowId: string | undefined) => string | null;
   now?: () => number;
@@ -33,6 +32,9 @@ interface Found {
   /** Every workspace that could open the row, best first: one may be gone by the time the row is returned. */
   owners: string[];
   own: string[];
+  /** Workspaces whose directory is in this checkout, which the row's status describes. */
+  inside: string[];
+  status: Omit<WorktreeBranchStatus, "workspaceId">;
 }
 interface Snapshot {
   found: Found[];
@@ -50,16 +52,14 @@ interface Repo {
   dir: string;
   sources: Placed[];
 }
-interface Base {
-  oid: string;
-  tree: string;
-}
 interface Candidate {
   repo: Repo;
-  bases: Base[];
+  targets: string[];
+  targetRefs: string[];
   baseBranch: string;
   entry: Checkout;
   own: string[];
+  inside: string[];
   owners: string[];
 }
 
@@ -116,70 +116,7 @@ export function createUnmergedWorktrees({
   reuseMs = REUSE_MS,
 }: Dependencies) {
   const profiles = new Map<string, { last?: Snapshot; running?: Promise<Snapshot> }>();
-  const verdicts = new Map<string, boolean>();
   const run = async (cwd: string, ...args: string[]) => (await git.execGit(cwd, args)).stdout;
-  const resolveRef = async (cwd: string, ref: string): Promise<Base | null> => {
-    try {
-      const oid = (await run(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`)).trim();
-      const tree = (await run(cwd, "rev-parse", "--verify", "--quiet", `${oid}^{tree}`)).trim();
-      return { oid, tree };
-    } catch {
-      return null;
-    }
-  };
-
-  async function defaultBranch(cwd: string): Promise<{ name: string; bases: Base[] } | null> {
-    const remotes = (await run(cwd, "remote")).split("\n").filter(Boolean);
-    const symbolic = await git.readSymbolicDefaultRemoteBranch(
-      cwd,
-      Object.fromEntries(remotes.map((name) => [name, ""])),
-    );
-    let remote = remotes.find((name) => symbolic.startsWith(`${name}/`));
-    let name = remote ? symbolic.slice(remote.length + 1) : "";
-    let remoteBase = name ? await resolveRef(cwd, `refs/remotes/${remote}/${name}`) : null;
-    let localBase: Base | null = null;
-    if (remoteBase) {
-      localBase = await resolveRef(cwd, `refs/heads/${name}`);
-    } else {
-      name = "";
-      for (const candidate of FALLBACK_BRANCHES) {
-        localBase = await resolveRef(cwd, `refs/heads/${candidate}`);
-        if (!localBase) continue;
-        name = candidate;
-        break;
-      }
-      if (!name) return null;
-      remote = remotes.includes("origin") ? "origin" : remotes[0];
-      if (remote) remoteBase = await resolveRef(cwd, `refs/remotes/${remote}/${name}`);
-    }
-    const bases = [localBase, remoteBase].filter((base): base is Base => !!base);
-    return { name, bases: bases.filter((base, index) => bases.findIndex((b) => b.oid === base.oid) === index) };
-  }
-
-  /** A squash (or rebase) merge leaves the commits behind but nothing for a merge to add. */
-  async function contentMerged(cwd: string, base: Base, head: string): Promise<boolean> {
-    const key = `${base.oid}:${head}`;
-    const known = verdicts.get(key);
-    if (known !== undefined) return known;
-    let merged = false;
-    try {
-      // Never let a partial clone fetch blobs from the network for this.
-      const result = await git.execGit(cwd, ["merge-tree", "--write-tree", base.oid, head], {
-        extraEnv: { GIT_NO_LAZY_FETCH: "1" },
-      });
-      merged = result.stdout.split("\n")[0] === base.tree;
-    } catch (error) {
-      // Exit 1 is a conflict and stays one; anything else (old Git, timeout) is worth another try.
-      if ((error as { exitCode?: number }).exitCode !== 1) {
-        log.debug("Unmerged worktree content check unavailable", { err: errorMessage(error) });
-        return false;
-      }
-    }
-    if (verdicts.size >= VERDICT_LIMIT) verdicts.delete(verdicts.keys().next().value!);
-    verdicts.set(key, merged);
-    return merged;
-  }
-
   async function place(workspaces: WorkspaceState[]): Promise<Array<Placed & { dir: string; inCheckout: boolean }>> {
     const placed: Array<Placed & { dir: string; inCheckout: boolean }> = [];
     for (const workspace of workspaces) {
@@ -232,10 +169,12 @@ export function createUnmergedWorktrees({
       try {
         const entries = await checkouts(git, repo.dir);
         if (!entries.length) return;
-        const base = await defaultBranch(repo.dir);
-        if (!base) return;
-        const reachedByNonReview = repo.sources.some((source) => !source.workspace.review);
         const mainKey = await pathKey(path.basename(repo.common) === ".git" ? path.dirname(repo.common) : repo.common);
+        let mainBranch = "";
+        for (const entry of entries) if ((await pathKey(entry.path)) === mainKey) mainBranch = entry.branch;
+        const base = await pickTarget(git, repo.dir, await readRefs(git, repo.dir), mainBranch);
+        if (!base.name) return;
+        const reachedByNonReview = repo.sources.some((source) => !source.workspace.review);
         const rank = (source: Placed) => (source.workspace.review ? 2 : 0) + (source.key === mainKey ? 0 : 1);
         const owners = [...new Set([...repo.sources].sort((a, b) => rank(a) - rank(b)).map((s) => s.workspace.id))];
         for (const entry of entries) {
@@ -249,7 +188,19 @@ export function createUnmergedWorktrees({
             .filter((item) => openable(item.workspace))
             .sort((a, b) => Number(b.atRoot) - Number(a.atRoot))
             .map((item) => item.workspace.id);
-          candidates.push({ repo, bases: base.bases, baseBranch: base.name, entry, owners, own: [...new Set(own)] });
+          const inside = mine
+            .filter((item) => openable(item.workspace) && item.dir === item.workspace.cwd)
+            .map((item) => item.workspace.id);
+          candidates.push({
+            repo,
+            targets: base.oids,
+            targetRefs: base.refs,
+            baseBranch: base.name,
+            entry,
+            owners,
+            own: [...new Set(own)],
+            inside,
+          });
         }
       } catch (error) {
         fail(path.basename(repo.dir), error);
@@ -257,19 +208,36 @@ export function createUnmergedWorktrees({
     });
 
     const read: Found[] = [];
-    await mapLimit(candidates, async ({ repo, bases, baseBranch, entry, owners, own }) => {
+    await mapLimit(candidates, async ({ repo, targets, targetRefs, baseBranch, entry, owners, own, inside }) => {
       const { common } = repo;
       const name =
         path.basename(common) === ".git"
           ? path.basename(path.dirname(common))
           : path.basename(common).replace(/\.git$/u, "");
       try {
-        let commits = Number(
-          (await run(entry.path, "rev-list", "--count", entry.head, "--not", ...bases.map((b) => b.oid))).trim(),
-        );
-        for (const base of bases) {
-          if (!commits) break;
-          if (await contentMerged(entry.path, base, entry.head)) commits = 0;
+        let commits = Number((await run(entry.path, "rev-list", "--count", entry.head, "--not", ...targets)).trim());
+        let state: WorktreeBranchStatus["state"];
+        if (!commits) {
+          state = await containedState(
+            git,
+            entry.path,
+            `refs/heads/${entry.branch}`,
+            entry.head,
+            targets,
+            targetRefs,
+          ).then(
+            (found) => found.state,
+            () => "unknown" as const,
+          );
+        } else {
+          try {
+            const found = await findIntegration(git, entry.path, targets, entry.head);
+            state = "index" in found ? "integrated" : "unmerged";
+            // As Git > Worktrees counts them: without merge commits and patches a target already has.
+            commits = "index" in found ? 0 : Math.min(commits, ...found.missing.filter(Boolean));
+          } catch {
+            state = "unknown";
+          }
         }
         const dirtyCount = countStatus(
           await run(entry.path, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal"),
@@ -283,6 +251,8 @@ export function createUnmergedWorktrees({
         read.push({
           owners,
           own,
+          inside,
+          status: { branch: entry.branch, baseBranch, state, commits, dirtyCount, linked: !isMain },
           row: {
             id,
             workspaceId: own[0] || "",
@@ -300,28 +270,31 @@ export function createUnmergedWorktrees({
       }
     });
 
-    const found = read
-      .filter((item) => item.row.commits > 0 || item.row.dirtyCount > 0)
-      .sort(
-        (a, b) =>
-          (b.row.lastActivityMs ?? -1) - (a.row.lastActivityMs ?? -1) ||
-          a.row.repository.localeCompare(b.row.repository) ||
-          a.row.branch.localeCompare(b.row.branch),
-      );
+    const found = read.sort(
+      (a, b) =>
+        (b.row.lastActivityMs ?? -1) - (a.row.lastActivityMs ?? -1) ||
+        a.row.repository.localeCompare(b.row.repository) ||
+        a.row.branch.localeCompare(b.row.branch),
+    );
     return { found, failed, checkedAt: now() };
   }
 
   /** Rows were read a while ago: name only workspaces the profile still has. */
-  function current(profileId: string, found: Found[]): UnmergedWorktree[] {
+  function current(profileId: string, found: Found[]) {
     const owner = new Map(getState().workspaces.map((ws) => [ws.id, profileOf(ws)]));
     const mine = (id: string) => owner.get(id) === profileId;
-    return found.flatMap(({ row, owners, own }) => {
+    const statuses: WorktreeBranchStatus[] = found.flatMap(({ inside, status }) =>
+      inside.filter(mine).map((workspaceId) => ({ workspaceId, ...status })),
+    );
+    const rows: UnmergedWorktree[] = found.flatMap(({ row, owners, own }) => {
+      if (!row.commits && !row.dirtyCount) return [];
       const ownerWorkspaceId = owners.find(mine);
       const workspaceId = own.find(mine) || "";
       // A checkout whose workspace moved to another profile is that profile's now.
       if (!ownerWorkspaceId || (!workspaceId && own.some((id) => owner.has(id)))) return [];
       return [{ ...row, workspaceId, ownerWorkspaceId }];
     });
+    return { rows, statuses };
   }
 
   async function read(windowId?: string): Promise<UnmergedWorktreesResult> {
@@ -351,8 +324,10 @@ export function createUnmergedWorktrees({
       ]).finally(() => clearTimeout(timer));
       if (resolveProfileId(windowId) !== profileId) throw new Error("The calling profile changed.");
     }
+    const { rows, statuses } = current(profileId, slot.last?.found || []);
     return {
-      rows: current(profileId, slot.last?.found || []),
+      rows,
+      ...(slot.last ? { statuses } : {}),
       checkedAt: slot.last?.checkedAt ?? null,
       pending,
       failed: slot.last?.failed || 0,

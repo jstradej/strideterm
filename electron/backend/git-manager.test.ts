@@ -116,6 +116,7 @@ describe("GitManager", () => {
       branch: "feature-y",
       dirty: false,
       dirtyKnown: false,
+      dirtyStale: false,
     });
     expect(snapshot.lastFetchAt).toBeTruthy();
   });

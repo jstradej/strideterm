@@ -539,6 +539,7 @@ contextBridge.exposeInMainWorld("strideterm", {
   gitWorktreeCleanup: (payload) => ipcRenderer.invoke("git:worktree-cleanup", payload),
   gitUnmergedWorktrees: () => ipcRenderer.invoke("git:unmerged-worktrees"),
   gitWorktreePlan: (payload) => ipcRenderer.invoke("git:worktree-plan", payload),
+  gitWorktreeStatuses: (payload) => ipcRenderer.invoke("git:worktree-statuses", payload),
   gitWorktreeIntegrate: (payload) => ipcRenderer.invoke("git:worktree-integrate", payload),
   gitTaskResult: (payload) => ipcRenderer.invoke("git:task-result", payload),
   gitCompareBranch: (payload) => ipcRenderer.invoke("git:compare-branch", payload),

@@ -496,20 +496,6 @@ select option:checked {
     grid-template-columns: 1fr;
   }
 
-  .git-sibling-list li {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .git-sibling__meta {
-    flex-basis: auto;
-  }
-
-  .git-sibling__branch,
-  .git-sibling__path {
-    min-height: 32px;
-  }
-
   .project,
   .workspace-card {
     padding: 4px 6px;

@@ -9,6 +9,7 @@ import {
   reviewProviderInfo,
 } from "../../electron/shared/review-providers.js";
 import { joinTabTitle, type TabTitleParts } from "../../electron/shared/agent-topic.js";
+import type { WorktreeBranchStatus } from "../../electron/shared/unmerged-worktrees.js";
 
 // ---------------------------------------------------------------------------
 // Local structural types
@@ -91,6 +92,44 @@ function mostRecentIso(...isos: Array<string | null | undefined>): string | null
   return bestIso;
 }
 
+/** A linked worktree's branch as its card words it. */
+export interface CardBranchStatus {
+  state: "unmerged" | "empty" | "merged" | "integrated";
+  text: string;
+  /** "N uncommitted", shown on a line of its own so that a narrow sidebar does not cut it off. */
+  uncommitted: string;
+  title: string;
+  /** The card's summary without the dirty part, which the status already says. */
+  summary: string;
+}
+
+function describeBranch(status: WorktreeBranchStatus, dirtyCount: number): Omit<CardBranchStatus, "summary"> | null {
+  const { state, branch, baseBranch, commits } = status;
+  if (state === "unknown") return null;
+  const count = `${commits} ${commits === 1 ? "commit" : "commits"}`;
+  const [text, title] =
+    state === "unmerged"
+      ? [
+          `${commits} not in ${baseBranch}`,
+          `${count} on ${branch} ${commits === 1 ? "is" : "are"} not in ${baseBranch} yet.`,
+        ]
+      : state === "empty"
+        ? ["No commits yet", `${branch} has no commits of its own yet.`]
+        : [
+            `In ${baseBranch}`,
+            state === "merged"
+              ? `${branch} was merged into ${baseBranch}.`
+              : `The changes of ${branch} are already in ${baseBranch}.`,
+          ];
+  if (!dirtyCount) return { state, text, title, uncommitted: "" };
+  return {
+    state,
+    text,
+    uncommitted: `${dirtyCount} uncommitted`,
+    title: `${title} ${dirtyCount} uncommitted ${dirtyCount === 1 ? "file" : "files"} in this worktree.`,
+  };
+}
+
 // ---------------------------------------------------------------------------
 
 function computeDepth(workspace: WorkspaceState, byId: Map<string, WorkspaceState>, seen = new Set<string>()): number {
@@ -116,6 +155,7 @@ export function buildWorkspaceCards({
   getWorkspaceAttention,
   getChecks,
   getPrStatus,
+  getBranchStatus,
   taskRunnerSnapshot,
   sessionActivities,
 }: {
@@ -125,6 +165,7 @@ export function buildWorkspaceCards({
   getWorkspaceAttention: (id: string) => AttentionLike | null | undefined;
   getChecks?: ((workspace: WorkspaceState) => ChecksLike | null | undefined) | null;
   getPrStatus?: ((workspace: WorkspaceState) => PrStatusInfo | null | undefined) | null;
+  getBranchStatus?: ((workspaceId: string) => WorktreeBranchStatus | null | undefined) | null;
   taskRunnerSnapshot?: Record<string, LiveTask> | null;
   sessionActivities?: Record<string, SessionActivityLike> | null;
 }): Array<Record<string, unknown>> {
@@ -199,7 +240,18 @@ export function buildWorkspaceCards({
           ? "passed"
           : null;
     const prStatusInfo = isReviewChild && typeof getPrStatus === "function" ? getPrStatus(workspace) : null;
-    const worktreeMerged = !isReviewChild && gitSnapshot?.branchMerged;
+    const found = getBranchStatus?.(workspace.id);
+    // A status read before a branch switch says nothing about what is checked out now.
+    const worktree = found?.linked && (!gitSnapshot?.branch || gitSnapshot.branch === found.branch) ? found : null;
+    const uncommitted = gitSnapshot?.available ? gitSnapshot.dirtyCount || 0 : (worktree?.dirtyCount ?? 0);
+    const described = worktree && describeBranch(worktree, uncommitted);
+    // The status wins over the older `branchMerged` heuristic, which calls a fresh worktree merged once the base moves.
+    // Any status, an unknown one too, means the heuristic has no say.
+    const worktreeMerged =
+      !isReviewChild &&
+      (found
+        ? (described?.state === "merged" || described?.state === "integrated") && !uncommitted
+        : gitSnapshot?.branchMerged);
     const prStatus = prStatusInfo?.status || (worktreeMerged ? "completed" : null);
     const reviewProviderLabel = `${reviewProviderInfo(workspace.review?.provider)?.shortLabel ?? "Provider"} review`;
     const inboxProvider = providerFromWorkspaceKind(workspace.kind);
@@ -271,6 +323,16 @@ export function buildWorkspaceCards({
     const relativeAge = isTask ? formatRelativeAge(workspace.task?.createdAt) : "";
     const taskDescription = isTask ? truncateForTooltip(workspace.task?.description || "") : "";
 
+    const branchStatus: CardBranchStatus | null = described
+      ? {
+          ...described,
+          summary: summary
+            .split(" \u00B7 ")
+            .filter((part) => !/^\d+ dirty$/.test(part))
+            .join(" \u00B7 "),
+        }
+      : null;
+
     const baseTitle = attention?.count ? attentionTooltip : displayName;
     const mergeOrPrSegment = worktreeMerged
       ? "\nBranch merged"
@@ -312,6 +374,8 @@ export function buildWorkspaceCards({
       icon: workspace.icon,
       badgeGlyph,
       newBranch,
+      worktree: !!worktree,
+      branchStatus,
       name: displayName,
       active,
       color: safeColor(workspace.color),

@@ -1,5 +1,11 @@
-import type { GitWorktreeIntegratePayload, GitWorktreePlanPayload, GitTaskResultPayload } from "./ipc-schemas.js";
+import type {
+  GitWorktreeIntegratePayload,
+  GitWorktreePlanPayload,
+  GitWorktreeStatusesPayload,
+  GitTaskResultPayload,
+} from "./ipc-schemas.js";
 import { planWorktrees } from "./worktree-integration.js";
+import { readWorktreeStatuses } from "./worktree-status.js";
 import { readTaskGitResult } from "./task-git-result.js";
 import { resolveRootPath as resolveRootPathShared } from "./shared/runtime-provider-guards.js";
 import type { WorkspaceState } from "../shared/types/state.js";
@@ -522,6 +528,12 @@ export function createGitHandlers(ctx: GitHandlerCtx) {
       const root = resolveRootPath(workspace, payload.rootPath || "") || workspace.cwd;
       if (!root) throw new Error("Missing Git directory.");
       return planWorktrees(git, root, payload.targetBranch);
+    },
+    async gitWorktreeStatuses(payload: GitWorktreeStatusesPayload, windowId?: string) {
+      const workspace = resolveGitWorkspace(payload.workspaceId, undefined, windowId);
+      const root = resolveRootPath(workspace, payload.rootPath || "") || workspace.cwd;
+      if (!root) throw new Error("Missing Git directory.");
+      return readWorktreeStatuses(git, root);
     },
     async gitWorktreeIntegrate(payload: GitWorktreeIntegratePayload, windowId?: string) {
       const workspace = resolveGitWorkspace(payload.workspaceId, undefined, windowId);
