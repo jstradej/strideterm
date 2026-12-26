@@ -517,15 +517,27 @@ watch(
 // Opening a terminal (including the first pane and hosted-agent reveals) puts
 // keyboard input in it after mount. The controller protects overlays and mobile
 // composers and rechecks the target when its animation frame runs.
+let focusAfterDialog = false;
 watch(
   () => [store.activeSessionId, store.activeViewId, store.hostedTerminalReveal?.nonce],
-  async () => {
-    await nextTick();
-    const sessionId = store.activeSessionId;
-    if (!sessionId || !visibleTabs.value.some((tab) => tab.type === "terminal" && sessionIdOf(tab) === sessionId))
-      return;
-    termStore.focusActiveTerminal();
-  },
+  () => focusOpenedTerminal(),
   { immediate: true, flush: "post" },
 );
+// New worktree and similar dialogs open the terminal behind themselves and close a moment later.
+watch(
+  () => store.overlay,
+  (overlay) => {
+    if (!overlay && focusAfterDialog) void focusOpenedTerminal();
+  },
+  { flush: "post" },
+);
+
+async function focusOpenedTerminal() {
+  await nextTick();
+  focusAfterDialog = Boolean(store.overlay);
+  if (focusAfterDialog) return;
+  const sessionId = store.activeSessionId;
+  if (!sessionId || !visibleTabs.value.some((tab) => tab.type === "terminal" && sessionIdOf(tab) === sessionId)) return;
+  termStore.focusActiveTerminal();
+}
 </script>

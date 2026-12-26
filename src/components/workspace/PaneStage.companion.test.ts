@@ -5,10 +5,11 @@
  * of rendering a bare "no active terminal".
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { setActivePinia, createPinia } from "pinia";
 import PaneStage from "./PaneStage.vue";
 import { useAppStore } from "../../stores/app.js";
+import { useTerminalStore } from "../../stores/terminal.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyApi = any;
@@ -128,5 +129,42 @@ describe("PaneStage — relocated Companion Primary", () => {
 
     const wrapper = mountStage();
     expect(wrapper.text()).toContain("No active terminal");
+  });
+});
+
+describe("PaneStage — keyboard focus after a dialog", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    (window as AnyApi).strideterm = { startupFlags: { windowId: "" } };
+  });
+
+  async function openBehindDialog(opensTerminal: boolean) {
+    const store = useAppStore();
+    store.payload = makePayload("running", "ws-task", [{ id: "panel-primary", title: "Claude", command: "claude" }]);
+    store.activeViewId = "attached-primary:ws-task";
+    store.activeSessionId = "ws-source:panel-primary";
+    const wrapper = mountStage();
+    await flushPromises();
+    const focus = vi.spyOn(useTerminalStore(), "focusActiveTerminal").mockImplementation(() => {});
+    store.openDialog("WorktreeDialog", {});
+    await flushPromises();
+    if (opensTerminal) {
+      store.activeViewId = "ws-task:panel-judge";
+      store.activeSessionId = "ws-task:panel-judge";
+      await flushPromises();
+    }
+    expect(focus).not.toHaveBeenCalled();
+    store.closeDialog();
+    await flushPromises();
+    wrapper.unmount();
+    return focus;
+  }
+
+  it("focuses a terminal that opened behind the dialog once the dialog closes", async () => {
+    expect(await openBehindDialog(true)).toHaveBeenCalledOnce();
+  });
+
+  it("does not take the focus when the dialog opened no terminal", async () => {
+    expect(await openBehindDialog(false)).not.toHaveBeenCalled();
   });
 });
