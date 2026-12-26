@@ -593,7 +593,7 @@
   color: var(--text);
 }
 /* GitHub rows: the title on top, repository#number, age and author below, and the state as a coloured pill. */
-.jira-header-search__result--github {
+.jira-header-search__result.jira-header-search__result--github {
   align-items: flex-start;
   padding-block: 7px;
 }

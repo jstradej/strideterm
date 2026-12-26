@@ -809,10 +809,6 @@ const {
   margin-left: auto;
 }
 
-.jira-header-search__issue-tools {
-  justify-content: flex-start;
-}
-
 /* A fixed gutter for the check, so every status name starts at the same place. */
 .jira-header-search__menu-check {
   display: inline-block;

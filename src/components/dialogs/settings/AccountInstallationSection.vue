@@ -77,7 +77,7 @@ const {
       </template>
     </dl>
 
-    <p v-if="cancellationCountdown" class="account-note account-note--warn cancellation-countdown" role="status">
+    <p v-if="cancellationCountdown" class="account-note account-note--warn" role="status">
       <strong v-if="cancellationCountdown.amount"
         >{{ cancellationCountdown.amount }} {{ cancellationCountdown.unit }}.</strong
       >
@@ -165,16 +165,13 @@ const {
 <style scoped src="./settings-account-tab.css"></style>
 
 <style scoped>
-.cancellation-countdown {
-  margin-top: 10px;
-}
 .account-state--warn {
   color: var(--warn, #d08a34);
 }
 .account-state--muted {
   color: var(--muted);
 }
-.account-section--plan {
+.account-section.account-section--plan {
   border-color: color-mix(in srgb, var(--accent, #f2a63b) 24%, var(--border, #333));
 }
 .account-section__eyebrow {
