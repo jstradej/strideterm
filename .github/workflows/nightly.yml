@@ -50,6 +50,10 @@ jobs:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
       - run: npm run build
 
+      # Same step as in release.yml, which explains why.
+      - name: Drop cpu-features (NaN/V8 incompat with Electron 42)
+        run: node -e "require('node:fs').rmSync('node_modules/cpu-features',{recursive:true,force:true})"
+
       - name: Build distributables
         run: npx electron-builder ${{ matrix.args }} --publish never
 
