@@ -488,10 +488,11 @@ describe("buildWorkspaceCards GitLab", () => {
 
 describe("buildWorkspaceCards merged worktree", () => {
   test.each([
-    [0, 0, "completed"],
-    [0, 2, null],
-    [2, 0, null],
-  ])("with %i files in the snapshot and %i in the later check", (snapshotCount, checkedCount, prStatus) => {
+    [0, 0, "completed", ""],
+    // The check runs once a minute: after a commit the card must not go on showing its old count.
+    [0, 2, null, ""],
+    [2, 0, null, "2 uncommitted"],
+  ])("with %i files in the snapshot and %i in the check", (snapshotCount, checkedCount, prStatus, uncommitted) => {
     const [card] = buildWorkspaceCards({
       workspaces: [{ id: "w", name: "w", kind: "terminal", panels: [] } as unknown as WorkspaceState],
       activeWorkspaceId: "",
@@ -508,6 +509,7 @@ describe("buildWorkspaceCards merged worktree", () => {
       }),
     });
     expect(card.prStatus).toBe(prStatus);
+    expect(card.branchStatus).toMatchObject({ uncommitted });
   });
 });
 

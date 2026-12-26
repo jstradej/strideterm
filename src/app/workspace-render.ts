@@ -243,15 +243,15 @@ export function buildWorkspaceCards({
     const found = getBranchStatus?.(workspace.id);
     // A status read before a branch switch says nothing about what is checked out now.
     const worktree = found?.linked && (!gitSnapshot?.branch || gitSnapshot.branch === found.branch) ? found : null;
-    // Either reading may be the older one. Work that is only in the working tree must not be called merged.
-    const uncommitted = Math.max(gitSnapshot?.available ? gitSnapshot.dirtyCount || 0 : 0, worktree?.dirtyCount ?? 0);
+    const uncommitted = gitSnapshot?.available ? gitSnapshot.dirtyCount || 0 : (worktree?.dirtyCount ?? 0);
     const described = worktree && describeBranch(worktree, uncommitted);
     // The status wins over the older `branchMerged` heuristic, which calls a fresh worktree merged once the base moves.
-    // Any status, an unknown one too, means the heuristic has no say.
+    // Any status, an unknown one too, means the heuristic has no say. Either reading may be the older one, so both must
+    // be clean: work that is only in the working tree is not merged.
     const worktreeMerged =
       !isReviewChild &&
       (found
-        ? (described?.state === "merged" || described?.state === "integrated") && !uncommitted
+        ? (described?.state === "merged" || described?.state === "integrated") && !uncommitted && !worktree?.dirtyCount
         : gitSnapshot?.branchMerged);
     const prStatus = prStatusInfo?.status || (worktreeMerged ? "completed" : null);
     const reviewProviderLabel = `${reviewProviderInfo(workspace.review?.provider)?.shortLabel ?? "Provider"} review`;
