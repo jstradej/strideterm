@@ -846,7 +846,7 @@ label.field > span {
 .advanced-content {
   padding: 6px 0 2px;
 }
-.checkbox-label {
+label.checkbox-label {
   display: flex;
   align-items: center;
   gap: 8px;

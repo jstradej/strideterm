@@ -12,10 +12,11 @@
       <label
         >Key type
         <HelpTooltip
-          text="Ed25519 is a modern, compact key and the recommended choice for most servers. Choose ECDSA or RSA only when a server or older system requires it."
+          text="All three types are considered secure today, and none of them resists a future quantum computer. They differ in how easily something can go wrong and in which servers accept them. Use Ed25519 unless a server refuses it."
           label="Key type help"
       /></label>
-      <CustomSelect v-model="form.kind" :options="kindOptions" />
+      <CustomSelect v-model="form.kind" :options="kindOptions" aria-label="Key type" />
+      <p class="key-type-hint" data-testid="key-type-hint" aria-live="polite">{{ kindHint }}</p>
 
       <label
         >Comment / label
@@ -53,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from "vue";
+import { computed, ref, reactive } from "vue";
 import { useSshStore } from "../../stores/ssh.js";
 import { useAppStore } from "../../stores/app.js";
 import CustomSelect from "../common/CustomSelect.vue";
@@ -103,11 +104,25 @@ async function requestClose() {
 }
 defineExpose({ requestClose });
 
+// Safest first.
 const kindOptions = [
-  { value: "ed25519", label: "ed25519 (Recommended)" },
-  { value: "ecdsa", label: "ECDSA" },
-  { value: "rsa", label: "RSA" },
+  {
+    value: "ed25519",
+    label: "Ed25519 – safest, recommended",
+    hint: "About 128-bit security with small, fast keys. Signing needs no random numbers, so a weak generator cannot leak the key. Works with OpenSSH 6.5 (2014) and newer.",
+  },
+  {
+    value: "ecdsa",
+    label: "ECDSA – secure, second choice",
+    hint: "About 128-bit security (P-256), like Ed25519. Many implementations need a fresh random number for every signature, and a faulty generator can reveal the private key. Use it when a server does not accept Ed25519.",
+  },
+  {
+    value: "rsa",
+    label: "RSA – secure, for older servers",
+    hint: "Secure at the key lengths used today, but the keys are much larger and signing is slower. Almost every server accepts it, so use it when the other two do not work.",
+  },
 ];
+const kindHint = computed(() => kindOptions.find((option) => option.value === form.kind)?.hint);
 
 async function generate() {
   busy.value = true;
@@ -161,9 +176,17 @@ async function generate() {
   border-top: 1px solid var(--border);
 }
 label {
+  /* The global label is a grid, which would put the help button on a line of its own. */
+  display: block;
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
+}
+.key-type-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 .input {
   background: rgba(var(--tint), 0.05);

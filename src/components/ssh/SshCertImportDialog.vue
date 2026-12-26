@@ -180,6 +180,8 @@ async function submit() {
   gap: 6px;
 }
 label {
+  /* The global label is a grid, which would put the help button on a line of its own. */
+  display: block;
   font-size: 13px;
   font-weight: 600;
   color: var(--text);

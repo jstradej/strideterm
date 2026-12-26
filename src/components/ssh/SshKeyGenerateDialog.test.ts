@@ -25,6 +25,19 @@ describe("SshKeyGenerateDialog", () => {
     wrapper.unmount();
   });
 
+  test("lists the key types from the safest and explains the chosen one", async () => {
+    const wrapper = mount(SshKeyGenerateDialog, { attachTo: document.body });
+    const hint = () => wrapper.get('[data-testid="key-type-hint"]').text();
+    expect(hint()).toContain("a weak generator cannot leak the key");
+    await wrapper.get(".custom-select__button").trigger("click");
+    const options = [...document.querySelectorAll(".custom-select__option")];
+    expect(options.map((option) => option.textContent?.trim().split(" ")[0])).toEqual(["Ed25519", "ECDSA", "RSA"]);
+    options[2].dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await wrapper.vm.$nextTick();
+    expect(hint()).toContain("Almost every server accepts it");
+    wrapper.unmount();
+  });
+
   test.each([
     [undefined, "Back to keys"],
     ["Back to host", "Back to host"],
