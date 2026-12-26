@@ -48,6 +48,8 @@ test("creates and recovers a reserved GitHub Quick Fix worktree from a local fix
   const seed = path.join(root, "seed");
   const cache = path.join(root, "cache");
   await git(root, ["init", "-b", "main", seed]);
+  // No background maintenance: its short-lived lock file can fail a clone of this folder.
+  await git(seed, ["config", "maintenance.auto", "false"]);
   await fs.writeFile(path.join(seed, "tracked.txt"), "issue checkout base\n");
   await git(seed, ["add", "tracked.txt"]);
   await git(seed, ["commit", "-m", "Seed issue checkout"]);
@@ -132,6 +134,8 @@ test.each(["github", "azure-devops"] as const)(
     const seed = path.join(root, "seed");
     const cache = path.join(root, "cache");
     await git(root, ["init", "-b", "main", seed]);
+    // No background maintenance: its short-lived lock file can fail a clone of this folder.
+    await git(seed, ["config", "maintenance.auto", "false"]);
     await fs.writeFile(path.join(seed, "tracked.txt"), "base\n");
     await git(seed, ["add", "."]);
     await git(seed, ["commit", "-m", "base"]);

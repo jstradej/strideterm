@@ -67,6 +67,8 @@ describe("GitHub fork PR review checkout", () => {
     const upstream = path.join(temp, "upstream");
     const cache = path.join(temp, "cache");
     await git(temp, ["init", "-q", "-b", "main", upstream]);
+    // No background maintenance: its short-lived lock file can fail a clone of this folder.
+    await git(upstream, ["config", "maintenance.auto", "false"]);
     await writeFile(path.join(upstream, "file.txt"), "upstream\n");
     await git(upstream, ["add", "."]);
     await git(upstream, ["commit", "-qm", "upstream"]);

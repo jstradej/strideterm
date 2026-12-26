@@ -15,6 +15,8 @@ function identity(repo: string) {
   run(repo, "config", "user.name", "Test");
   run(repo, "config", "user.email", "test@example.invalid");
   run(repo, "config", "commit.gpgsign", "false");
+  // A commit starts maintenance in the background, and a clone of this folder can trip over its short-lived lock file.
+  run(repo, "config", "maintenance.auto", "false");
 }
 function commit(cwd: string, name: string, value: string) {
   writeFileSync(path.join(cwd, name), value);

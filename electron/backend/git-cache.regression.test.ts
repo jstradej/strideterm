@@ -37,6 +37,8 @@ async function repoFixture() {
   await git(root, ["config", "user.name", "Regression fixture"]);
   await git(root, ["config", "user.email", "regression@example.invalid"]);
   await git(root, ["config", "core.autocrlf", "false"]);
+  // No background maintenance: its short-lived lock file can fail a clone of this folder.
+  await git(root, ["config", "maintenance.auto", "false"]);
   await fs.writeFile(path.join(root, "tracked.txt"), "base\n");
   await git(root, ["add", "."]);
   await git(root, ["commit", "-m", "initial"]);
