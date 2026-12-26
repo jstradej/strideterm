@@ -2,6 +2,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { APP_CONFIG } from "../../config/app-config.js";
 import type { AppState, WorkspaceState, Profile, TabTemplate, WindowSlot } from "../shared/types/state.js";
+import { DEFAULT_JUDGE_PROVIDER, DEFAULT_WORKER_PROVIDER } from "../shared/agent-provider-catalog.js";
 import { defaultPeerSettings } from "../shared/peers.js";
 import { DEFAULT_JIRA_COMMENT_ATTRIBUTION } from "../shared/jira-comment-attribution.js";
 import { DEFAULT_JIRA_AGENT_ATTACHMENT_LIMITS } from "../shared/jira-agent-attachments.js";
@@ -70,8 +71,8 @@ export function createDefaultState(): AppState & { activeProjectId: string; proj
       },
       automations: { paused: false },
       taskDefaults: {
-        workerProvider: { providerId: "claude", model: "sonnet" },
-        judgeProvider: { providerId: "claude", model: "opus" },
+        workerProvider: { ...DEFAULT_WORKER_PROVIDER },
+        judgeProvider: { ...DEFAULT_JUDGE_PROVIDER },
       },
       integrations: {
         azureDevops: {

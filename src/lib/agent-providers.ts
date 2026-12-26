@@ -9,7 +9,10 @@
 // pre-existing, intentionally separate copy and out of scope here.
 
 import {
+  DEFAULT_JUDGE_PROVIDER,
+  DEFAULT_WORKER_PROVIDER,
   PROVIDER_CHOICES,
+  commandFallbackModel,
   effortArgs,
   isValidModelId,
   MODEL_ID_RULE,
@@ -24,7 +27,15 @@ export interface ProviderConfig {
   skipPermissions?: boolean;
 }
 
-export { PROVIDER_CHOICES, isValidModelId, MODEL_ID_RULE, MODEL_ID_MAX_LENGTH };
+export {
+  DEFAULT_JUDGE_PROVIDER,
+  DEFAULT_WORKER_PROVIDER,
+  PROVIDER_CHOICES,
+  commandFallbackModel,
+  isValidModelId,
+  MODEL_ID_RULE,
+  MODEL_ID_MAX_LENGTH,
+};
 export type { ProviderChoice, ProviderModelChoice };
 
 export function buildProviderCommand({ providerId, model, effort, skipPermissions }: ProviderConfig): string {

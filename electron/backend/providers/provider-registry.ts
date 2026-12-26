@@ -1,5 +1,6 @@
 import { BaseProvider } from "./base-provider.js";
 import type { ModelDescriptor } from "./base-provider.js";
+import { DEFAULT_WORKER_PROVIDER, commandFallbackModel } from "../../shared/agent-provider-catalog.js";
 import { ClaudeProvider } from "./claude-provider.js";
 import { CodexProvider } from "./codex-provider.js";
 import { GeminiProvider } from "./gemini-provider.js";
@@ -69,26 +70,26 @@ export function getProviderChoices(): ProviderChoice[] {
  * Used to migrate task workspaces that predate multi-provider support.
  */
 export function parseProviderFromCommand(cmd: string | null | undefined): ParsedProviderConfig {
-  if (!cmd) return { providerId: "claude", model: "sonnet" };
+  if (!cmd) return { ...DEFAULT_WORKER_PROVIDER };
   const trimmed = cmd.trim();
   if (trimmed.startsWith("opencode")) {
     const m = trimmed.match(/--model\s+(\S+)/);
-    return { providerId: "opencode", model: m?.[1] || "default" };
+    return { providerId: "opencode", model: m?.[1] || commandFallbackModel("opencode") };
   }
   if (trimmed.startsWith("copilot")) {
     const m = trimmed.match(/--model\s+(\S+)/);
-    return { providerId: "copilot", model: m?.[1] || "claude-sonnet-5.5" };
+    return { providerId: "copilot", model: m?.[1] || commandFallbackModel("copilot") };
   }
   if (trimmed.startsWith("codex")) {
     const m = trimmed.match(/(?:--model|-m)\s+(\S+)/);
-    return { providerId: "codex", model: m?.[1] || "gpt-6-luna" };
+    return { providerId: "codex", model: m?.[1] || commandFallbackModel("codex") };
   }
   if (trimmed.startsWith("gemini")) {
     const m = trimmed.match(/(?:--model|-m)\s+(\S+)/);
-    return { providerId: "gemini", model: m?.[1] || "gemini-3.8-flash" };
+    return { providerId: "gemini", model: m?.[1] || commandFallbackModel("gemini") };
   }
   const modelMatch = trimmed.match(/--model\s+(\S+)/);
-  return { providerId: "claude", model: modelMatch?.[1] || "sonnet" };
+  return { providerId: "claude", model: modelMatch?.[1] || commandFallbackModel("claude") };
 }
 
 // Auto-register built-in providers

@@ -503,7 +503,7 @@ import { useDirectoryPicker } from "../../composables/useDirectoryPicker.js";
 import { rlog } from "../../lib/renderer-log.js";
 import { BADGE_ICONS } from "../../lib/badge-icons.js";
 import HelpTooltip from "../common/HelpTooltip.vue";
-import { PROVIDER_CHOICES } from "../../lib/agent-providers.js";
+import { DEFAULT_JUDGE_PROVIDER, DEFAULT_WORKER_PROVIDER, PROVIDER_CHOICES } from "../../lib/agent-providers.js";
 import {
   REVIEW_PROVIDERS,
   isProviderInboxKind,
@@ -570,8 +570,8 @@ rawDraft.color = safeColor(rawDraft.color);
 if ((rawDraft.kind === "task" || props.creating) && !rawDraft.task) {
   rawDraft.task = { description: "", maxRounds: 10 };
 }
-if (!rawDraft.workerProvider) rawDraft.workerProvider = { providerId: "claude", model: "sonnet" };
-if (!rawDraft.judgeProvider) rawDraft.judgeProvider = { providerId: "claude", model: "opus" };
+if (!rawDraft.workerProvider) rawDraft.workerProvider = { ...DEFAULT_WORKER_PROVIDER };
+if (!rawDraft.judgeProvider) rawDraft.judgeProvider = { ...DEFAULT_JUDGE_PROVIDER };
 // Backward compat with old workspaces: ensure skipPermissions default
 if (rawDraft.kind === "task" || props.creating) {
   for (const key of ["workerProvider", "judgeProvider"] as const) {

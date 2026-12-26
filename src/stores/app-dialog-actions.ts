@@ -38,7 +38,11 @@ import {
 } from "../../electron/shared/review-providers.js";
 import { adoptRestoredSession } from "./app-session-restore.js";
 import { ref, watch } from "vue";
-import { effortArgs } from "../../electron/shared/agent-provider-catalog.js";
+import {
+  DEFAULT_JUDGE_PROVIDER,
+  DEFAULT_WORKER_PROVIDER,
+  effortArgs,
+} from "../../electron/shared/agent-provider-catalog.js";
 import type { SshTmuxTarget } from "../../electron/shared/ssh-tmux.js";
 import { worktreeAgentSupported, type WorktreeAgentInput } from "../../electron/shared/worktree-agent.js";
 
@@ -1477,8 +1481,8 @@ export function createDialogActions(ctx: DialogActionsCtx) {
 
     // Use per-user taskDefaults from settings for the initial provider selection
     const taskDefaults = (ctx.payload.value?.appState?.settings as AnyApi)?.taskDefaults || {};
-    const defaultWorkerProvider = (taskDefaults as AnyApi).workerProvider || { providerId: "claude", model: "sonnet" };
-    const defaultJudgeProvider = (taskDefaults as AnyApi).judgeProvider || { providerId: "claude", model: "opus" };
+    const defaultWorkerProvider = (taskDefaults as AnyApi).workerProvider || { ...DEFAULT_WORKER_PROVIDER };
+    const defaultJudgeProvider = (taskDefaults as AnyApi).judgeProvider || { ...DEFAULT_JUDGE_PROVIDER };
 
     // The panel command needs to reflect the active provider default, otherwise
     // a user with defaultWorkerProvider !== "claude" briefly sees a stale

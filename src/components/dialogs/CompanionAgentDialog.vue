@@ -116,7 +116,12 @@ import { computed, reactive, ref, useAttrs } from "vue";
 import { useAppStore } from "../../stores/app.js";
 import CustomSelect from "../common/CustomSelect.vue";
 import AgentProviderConfig from "./AgentProviderConfig.vue";
-import { PROVIDER_CHOICES, isValidModelId, type ProviderConfig } from "../../lib/agent-providers.js";
+import {
+  PROVIDER_CHOICES,
+  commandFallbackModel,
+  isValidModelId,
+  type ProviderConfig,
+} from "../../lib/agent-providers.js";
 
 interface Props {
   sourceSessionId: string;
@@ -204,17 +209,9 @@ function extractModelFromCommand(cmd: string): string {
 function detectProviderFromCommand(command: string): ProviderConfig | null {
   const trimmed = (command || "").trim();
   if (!trimmed) return null;
-  if (/^claude(\s|$)/.test(trimmed))
-    return { providerId: "claude", model: extractModelFromCommand(trimmed) || "sonnet" };
-  if (/^codex(\s|$)/.test(trimmed))
-    return { providerId: "codex", model: extractModelFromCommand(trimmed) || "gpt-6-luna" };
-  if (/^gemini(\s|$)/.test(trimmed))
-    return { providerId: "gemini", model: extractModelFromCommand(trimmed) || "gemini-3.8-flash" };
-  if (/^copilot(\s|$)/.test(trimmed))
-    return { providerId: "copilot", model: extractModelFromCommand(trimmed) || "claude-sonnet-5.5" };
-  if (/^opencode(\s|$)/.test(trimmed))
-    return { providerId: "opencode", model: extractModelFromCommand(trimmed) || "default" };
-  return null;
+  const providerId = /^(claude|codex|gemini|copilot|opencode)(\s|$)/.exec(trimmed)?.[1];
+  if (!providerId) return null;
+  return { providerId, model: extractModelFromCommand(trimmed) || commandFallbackModel(providerId) };
 }
 
 const detectedPrimaryProvider = computed(() => detectProviderFromCommand(sourcePanel.value?.command || ""));

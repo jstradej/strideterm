@@ -12,7 +12,11 @@ import { getProvider, getProviderChoices } from "../providers/provider-registry.
 import { TASK_BRIEF_MAX_CHARS, taskWorkspaceCreateSchema } from "../ipc-schemas.js";
 import { taskDirRel, TASK_LOG_FILE, TASK_ROOT } from "../agent-task-utils.js";
 import { TASK_ACTIVE_STATES } from "../../shared/task-states.js";
-import { PROVIDER_CHOICES } from "../../shared/agent-provider-catalog.js";
+import {
+  DEFAULT_JUDGE_PROVIDER,
+  DEFAULT_WORKER_PROVIDER,
+  PROVIDER_CHOICES,
+} from "../../shared/agent-provider-catalog.js";
 import { OPERATION_KIND_TASK_PROVISION } from "../../shared/operation-events.js";
 import {
   INTERNAL_MCP_LOG_MAX_ENTRIES,
@@ -137,9 +141,6 @@ interface Preparation {
   /** The start this preparation was claimed by; a failed one releases it. */
   start: { key: string; promise: Promise<Record<string, unknown>> } | null;
 }
-
-const FALLBACK_WORKER: RoleConfig = { providerId: "claude", model: "sonnet" };
-const FALLBACK_JUDGE: RoleConfig = { providerId: "claude", model: "opus" };
 
 function effortLevelsOf(providerId: string): string[] {
   return PROVIDER_CHOICES.find((choice) => choice.id === providerId)?.effortLevels ?? [];
@@ -274,8 +275,8 @@ export function createTaskService(deps: TaskServiceDeps) {
         ? { providerId: value.providerId, model: value.model ?? "", ...(value.effort ? { effort: value.effort } : {}) }
         : fallback;
     return {
-      worker: pick(configured?.workerProvider, FALLBACK_WORKER),
-      judge: pick(configured?.judgeProvider, FALLBACK_JUDGE),
+      worker: pick(configured?.workerProvider, DEFAULT_WORKER_PROVIDER),
+      judge: pick(configured?.judgeProvider, DEFAULT_JUDGE_PROVIDER),
     };
   }
 

@@ -16,6 +16,8 @@ export interface ProviderChoice {
   name: string;
   defaultSkipPermissions: boolean;
   models: ProviderModelChoice[];
+  /** The model recorded for a launch command that names none (legacy task commands, a Companion's Primary). */
+  commandFallbackModel: string;
   /** Reasoning-effort levels the CLI's interactive launch accepts; empty when it has no such flag. */
   effortLevels: string[];
   /** Attached-mode Companion capability level (plan §3.2) — how strongly this
@@ -35,11 +37,12 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     name: "Claude Code",
     defaultSkipPermissions: true,
     inspectionIsolation: "permission-gated",
+    commandFallbackModel: "sonnet",
     effortLevels: ["low", "medium", "high", "xhigh", "max"],
     models: [
       // Aliases follow Claude Code's own latest per tier (code.claude.com/docs/en/model-config,
-      // checked 2026-11-29: fable = Fable 5.2, opus = Opus 5.5, sonnet = Sonnet 5.5, haiku = Haiku 5.5;
-      // the alias table says best "uses the same model as opus").
+      // checked 2026-12-26: fable = Fable 5.2, opus = Opus 5.6, sonnet = Sonnet 5.6, haiku = Haiku 5.5;
+      // the alias table says best "uses the same model as opus"). A new version needs no entry here.
       { id: "", name: "Default", suggestedRole: null },
       { id: "sonnet", name: "Sonnet", suggestedRole: "worker" },
       { id: "opus", name: "Opus", suggestedRole: "judge" },
@@ -53,16 +56,20 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     name: "Codex CLI",
     defaultSkipPermissions: true,
     inspectionIsolation: "permission-gated",
-    // The levels current models list in Codex 0.172's model catalog; `ultra` runs the turn with subagents
-    // (not on GPT-6 Luna). The CLI still parses `minimal`, but no current model offers it.
+    commandFallbackModel: "gpt-6-luna",
+    // The levels current models list in Codex 0.180's model catalog; `ultra` runs the turn with subagents
+    // (not on GPT-6 Luna). The CLI still parses `minimal`, but no current model offers it. Left out:
+    // `persistent` (GPT-6.3 Astra only) keeps one turn open while it waits for new input, and the task runner
+    // hands over between Worker and Judge when a turn ends.
     effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
-    // Catalog per `codex debug models` of Codex 0.172 (visibility "list") and learn.chatgpt.com/docs/models,
-    // which recommends GPT-6.2 Astra for demanding work (checked 2026-11-29). Dropped: the GPT-5.6 family
-    // (Codex itself upgrades 5.6 Sol / Terra to 6.2 Sol / 6.1 Terra). The worker keeps "Default": Codex then
+    // Catalog per `codex debug models` of Codex 0.180 (visibility "list") and learn.chatgpt.com/docs/models,
+    // which recommends GPT-6.3 Astra for demanding work (checked 2026-12-26). Dropped: the GPT-5.6 family
+    // (5.6 Sol / Terra are hidden, 5.6 Luna is listed as legacy). The worker keeps "Default": Codex then
     // runs its own recommended model.
     models: [
       { id: "", name: "Default", suggestedRole: null },
-      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", suggestedRole: "judge", suggestedEffort: "xhigh" },
+      { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", suggestedRole: "judge", suggestedEffort: "xhigh" },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", suggestedRole: null },
       { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", suggestedRole: null },
       { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", suggestedRole: null },
@@ -76,10 +83,11 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     name: "Gemini CLI",
     defaultSkipPermissions: false,
     inspectionIsolation: "permission-gated",
+    commandFallbackModel: "gemini-3.8-flash",
     effortLevels: [],
-    // Per ai.google.dev/gemini-api/docs/models (checked 2026-11-29). Gemini 4 is
-    // left out: Gemini CLI says it is not optimized for Gemini 4 and points to
-    // Antigravity CLI; no gemini-4 id in its model list up to 0.73.0 (checked 2026-12-03).
+    // Per ai.google.dev/gemini-api/docs/models (checked 2026-12-26). Gemini 4 and Gemini Helium are
+    // left out: Gemini CLI says it is not optimized for Gemini 4 or later and points to
+    // Antigravity CLI; neither is in its model list up to 0.74.1 (checked 2026-12-26).
     // Dropped: 2.5 Pro (deprecated; routed to 3.8 Flash from 2026-12-01).
     models: [
       { id: "", name: "Default", suggestedRole: null },
@@ -94,25 +102,29 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     name: "GitHub Copilot",
     defaultSkipPermissions: true,
     inspectionIsolation: "permission-gated",
+    commandFallbackModel: "claude-sonnet-5.6",
     effortLevels: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
-    // Per GitHub's supported-models reference and `copilot help config` (checked 2026-11-05). Fable needs an
-    // enterprise administrator to enable it. Fable 5.2 (checked 2026-11-11): GitHub names no CLI id; this one
-    // is models.dev's github-copilot entry, in the same form as the others. GPT-6.2 Astra / Sol: GitHub's
-    // reference lists them, ids per models.dev's github-copilot entry (checked 2026-11-29). Gemini 4 Argon:
-    // GitHub's changelog of 2026-10-13 lists it for Copilot CLI, id per models.dev (checked 2026-12-03).
+    // Models per GitHub's supported-models reference, ids per models.dev's github-copilot entry (checked
+    // 2026-12-26). Fable needs an enterprise administrator to enable it. Dropped: Gemini 4 Argon and
+    // Gemini 3.8 Flash (GitHub retired both on 2026-12-14).
     models: [
       { id: "", name: "Default", suggestedRole: null },
-      { id: "claude-opus-5.5", name: "Claude Opus 5.5", suggestedRole: "judge" },
-      { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", suggestedRole: "worker" },
+      { id: "claude-opus-5.6", name: "Claude Opus 5.6", suggestedRole: "judge" },
+      { id: "claude-sonnet-5.6", name: "Claude Sonnet 5.6", suggestedRole: "worker" },
+      { id: "claude-opus-5.5", name: "Claude Opus 5.5", suggestedRole: null },
+      { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", suggestedRole: null },
       { id: "claude-fable-5.2", name: "Claude Fable 5.2", suggestedRole: null },
       { id: "claude-fable-5.1", name: "Claude Fable 5.1", suggestedRole: null },
+      { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", suggestedRole: null },
       { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", suggestedRole: null },
       { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", suggestedRole: null },
       { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "gpt-6-astra", name: "GPT-6 Astra", suggestedRole: null },
       { id: "gpt-6-luna", name: "GPT-6 Luna", suggestedRole: null },
-      { id: "gemini-4-argon", name: "Gemini 4 Argon", suggestedRole: null },
-      { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", suggestedRole: null },
+      { id: "gemini-4-carbon", name: "Gemini 4 Carbon", suggestedRole: null },
+      { id: "gemini-4-neon", name: "Gemini 4 Neon", suggestedRole: null },
+      { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", suggestedRole: null },
+      { id: "gemini-helium", name: "Gemini Helium", suggestedRole: null },
     ],
   },
   {
@@ -120,25 +132,41 @@ export const PROVIDER_CHOICES: ProviderChoice[] = [
     name: "OpenCode",
     defaultSkipPermissions: true,
     inspectionIsolation: "permission-gated",
+    commandFallbackModel: "default",
     // `--variant` exists on `opencode run` only, not on the TUI a task launches.
     effortLevels: [],
     models: [
       { id: "default", name: "Default", suggestedRole: null },
-      // Ids per models.dev, the catalog OpenCode reads (checked 2026-11-29; Gemini 4 Argon 2026-12-03).
-      { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", suggestedRole: "judge" },
-      { id: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5", suggestedRole: "worker" },
+      // Ids per models.dev, the catalog OpenCode reads (checked 2026-12-26). Dropped: Gemini 4 Argon (deprecated;
+      // Google routes it to Gemini 4 Carbon).
+      { id: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6", suggestedRole: "judge" },
+      { id: "anthropic/claude-sonnet-5-6", name: "Claude Sonnet 5.6", suggestedRole: "worker" },
+      { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", suggestedRole: null },
+      { id: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5", suggestedRole: null },
       { id: "anthropic/claude-fable-5-2", name: "Claude Fable 5.2", suggestedRole: null },
       { id: "anthropic/claude-fable-5-1", name: "Claude Fable 5.1", suggestedRole: null },
+      { id: "openai/gpt-6.3-astra", name: "GPT-6.3 Astra", suggestedRole: null },
       { id: "openai/gpt-6.2-astra", name: "GPT-6.2 Astra", suggestedRole: null },
       { id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol", suggestedRole: null },
       { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", suggestedRole: null },
       { id: "openai/gpt-6.1-terra", name: "GPT-6.1 Terra", suggestedRole: null },
       { id: "openai/gpt-6-astra", name: "GPT-6 Astra", suggestedRole: null },
-      { id: "google/gemini-4-argon", name: "Gemini 4 Argon", suggestedRole: null },
+      { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", suggestedRole: null },
+      { id: "google/gemini-4-neon", name: "Gemini 4 Neon", suggestedRole: null },
+      { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", suggestedRole: null },
+      { id: "google/gemini-helium", name: "Gemini Helium", suggestedRole: null },
       { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", suggestedRole: null },
     ],
   },
 ];
+
+/** What a task runs with until the user picks something else. */
+export const DEFAULT_WORKER_PROVIDER = Object.freeze({ providerId: "claude", model: "sonnet" });
+export const DEFAULT_JUDGE_PROVIDER = Object.freeze({ providerId: "claude", model: "opus" });
+
+export function commandFallbackModel(providerId: string): string {
+  return PROVIDER_CHOICES.find((choice) => choice.id === providerId)?.commandFallbackModel ?? "";
+}
 
 export const EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
 

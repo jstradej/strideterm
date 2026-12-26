@@ -123,7 +123,7 @@ describe("provider-registry", () => {
     test("parses copilot command without model uses default", () => {
       const result = parseProviderFromCommand("copilot --allow-all-tools");
       expect(result.providerId).toBe("copilot");
-      expect(result.model).toBe("claude-sonnet-5.5");
+      expect(result.model).toBe("claude-sonnet-5.6");
     });
 
     test("parses opencode command without model uses default", () => {

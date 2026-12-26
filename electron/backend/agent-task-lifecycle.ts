@@ -4,6 +4,7 @@ import { runEffect } from "./effect/runtime.js";
 import { TaskFileError } from "./effect/errors/task-errors.js";
 import { getProvider, parseProviderFromCommand } from "./providers/provider-registry.js";
 import type { ParsedProviderConfig } from "./providers/provider-registry.js";
+import { DEFAULT_JUDGE_PROVIDER, DEFAULT_WORKER_PROVIDER } from "../shared/agent-provider-catalog.js";
 import { DEFAULT_SHOWER_INTERVAL } from "./agent-task-utils.js";
 import { buildInitialWorkerPrompt, buildRecoveryPrompt } from "./agent-task-prompts.js";
 import { execCommand } from "./agent-task-exec.js";
@@ -119,10 +120,9 @@ export function createTaskWorkspace(
 
   // Resolve worker provider config: explicit workerProvider > parse workerCommand > Claude default
   const workerProviderConfig: ParsedProviderConfig =
-    workerProvider ||
-    (workerCommand ? parseProviderFromCommand(workerCommand) : { providerId: "claude", model: "sonnet" });
+    workerProvider || (workerCommand ? parseProviderFromCommand(workerCommand) : { ...DEFAULT_WORKER_PROVIDER });
   const judgeProviderConfig: ParsedProviderConfig =
-    judgeProvider || (judgeCommand ? parseProviderFromCommand(judgeCommand) : { providerId: "claude", model: "opus" });
+    judgeProvider || (judgeCommand ? parseProviderFromCommand(judgeCommand) : { ...DEFAULT_JUDGE_PROVIDER });
 
   // Build panel commands from provider config, or use explicit command override
   const wp = getProvider(workerProviderConfig.providerId);
@@ -360,8 +360,8 @@ export async function _startTask(this: AgentTaskRunner, workspaceId: string): Pr
 
   // Provider-specific setup (e.g. Gemini writes yolo policy file)
   try {
-    const workerProviderConfig = task.workerProviderConfig || { providerId: "claude", model: "sonnet" };
-    const judgeProviderConfig = task.judgeProviderConfig || { providerId: "claude", model: "opus" };
+    const workerProviderConfig = task.workerProviderConfig || { ...DEFAULT_WORKER_PROVIDER };
+    const judgeProviderConfig = task.judgeProviderConfig || { ...DEFAULT_JUDGE_PROVIDER };
     const workerProv = getProvider(workerProviderConfig.providerId);
     await workerProv.beforeStart(workspace.cwd);
     if (!refresh()) return false;

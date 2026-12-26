@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { PROVIDER_CHOICES, effortArgs } from "../../shared/agent-provider-catalog.js";
+import {
+  DEFAULT_JUDGE_PROVIDER,
+  DEFAULT_WORKER_PROVIDER,
+  PROVIDER_CHOICES,
+  effortArgs,
+} from "../../shared/agent-provider-catalog.js";
 import { getAllProviders, getProvider, getProviderChoices } from "./provider-registry.js";
 
 describe("provider catalog", () => {
@@ -10,6 +15,15 @@ describe("provider catalog", () => {
       expect(backend[entry.id].name).toBe(entry.name);
       expect(backend[entry.id].models).toEqual(entry.models);
       expect(backend[entry.id].inspectionIsolation).toBe(entry.inspectionIsolation);
+    }
+  });
+
+  test("every preselected or assumed model is one the catalog offers", () => {
+    for (const choice of PROVIDER_CHOICES) {
+      expect(choice.models.map((model) => model.id)).toContain(choice.commandFallbackModel);
+    }
+    for (const { providerId, model } of [DEFAULT_WORKER_PROVIDER, DEFAULT_JUDGE_PROVIDER]) {
+      expect(PROVIDER_CHOICES.find((choice) => choice.id === providerId)?.models.map((m) => m.id)).toContain(model);
     }
   });
 
