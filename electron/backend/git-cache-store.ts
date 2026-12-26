@@ -133,7 +133,10 @@ export class GitCacheStore {
         }
         this.worker = new Worker(workerUrl, {
           workerData: { dbPath: path.join(dir, "git-cache.sqlite") },
-          execArgv: workerUrl.pathname.endsWith(".ts") ? ["--import", "tsx"] : undefined,
+          // Tests run the .ts file, and Node strips its types itself. A loader such as tsx would start esbuild from
+          // this thread: on Windows it can inherit the output pipes of a Git process that the main thread starts at
+          // the same moment, and that Git call then never ends.
+          execArgv: workerUrl.pathname.endsWith(".ts") ? [] : undefined,
         });
         if (this.closeDeadlineExpired) {
           const worker = this.worker;

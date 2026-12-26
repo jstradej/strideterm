@@ -21,6 +21,11 @@ const largeStatus = (prefix: string) =>
     credential: "must not persist",
   }));
 describe("GitCacheStore", () => {
+  it("runs its worker without a loader, which would start a process from the worker thread", async () => {
+    const source = await fs.readFile(new URL("./git-cache-store.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/--(?:import|loader|require)\b/u);
+  });
+
   it("persists across store restart and coalesces concurrent reads", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "git-cache-"));
     const first = new GitCacheStore(dir);
