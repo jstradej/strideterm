@@ -31,7 +31,7 @@ export const TICKET_CONTEXT = {
   origins: ["https://example.trycloudflare.com", "https://tunnel.example.com"],
 };
 
-export const MASTER_TOKEN = "SUPER-SECRET-MASTER-REMOTE-TOKEN";
+export const MASTER_TOKEN = "SUPER-SECRET-MASTER-REMOTE-TOKEN"; // pragma: allowlist secret
 
 export const tempDirs: string[] = [];
 export const openStores: Array<{ close(): void }> = [];

@@ -33,7 +33,7 @@ import {
   type RelayFrameHeader,
 } from "../../electron/backend/mobile/mobile-relay-protocol.js";
 
-export const GUARD_TOKEN = "guard-token-for-this-test-only";
+export const GUARD_TOKEN = "guard-token-for-this-test-only"; // pragma: allowlist secret
 export const INSTALLATION_ID = "installation-under-test";
 
 export async function freePort(): Promise<number> {
