@@ -1631,6 +1631,8 @@ export async function createRuntime({
   const { syncJiraPolling, loadJiraPollingStateFile, saveJiraPollingStateFile } = jiraPollingModule;
   const internalMcp = createRuntimeInternalMcp({
     getState,
+    execFileTextImpl,
+    platform: dependencies.agentPromptPlatform,
     sessionSignals,
     jiraManagerForMcp: jiraPollingModule.jiraManagerForMcp,
     jiraConnections: jiraPollingModule.jiraConnections,

@@ -1452,6 +1452,8 @@ export interface MetaState {
     mobileGitLabProjectJobLogs?: boolean;
     mobileGitLabIssueNotes?: boolean;
     issueDevelopment?: boolean;
+    /** createWorktree takes `agent`; an older host would ignore it and start nothing. */
+    worktreeAgent?: boolean;
     mobileGitHubIssueComments?: boolean;
     mobileJiraInboxCreation?: boolean;
   };

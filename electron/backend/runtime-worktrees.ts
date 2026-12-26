@@ -11,6 +11,26 @@ import { InternalMcpError } from "./internal-mcp/errors.js";
 import { errorMessage } from "../shared/error-message.js";
 import { findWorkspace, markWorkspaceWorked } from "./runtime-utils.js";
 import { worktreeBaseSchema } from "./ipc-schemas.js";
+import { agentCommandWithModel, holdAgentTabs } from "../shared/jira-development.js";
+import {
+  OPERATION_KIND_WORKTREE_AGENT,
+  startsFreshSession,
+  worktreeAgentSchema,
+  worktreeAgentSupported,
+  type WorktreeAgentInput,
+} from "../shared/worktree-agent.js";
+import { OPERATION_FINISHED_CHANNEL } from "../shared/operation-events.js";
+import { APP_CONFIG } from "../../config/app-config.js";
+import { createSessionId } from "./default-state.js";
+import type { createOperationRegistry } from "./operation-registry.js";
+import type { createRuntimeReviewStart } from "./runtime-review-start.js";
+import { excludeLocalDir } from "./pipeline-agent-files.js";
+import {
+  WORKTREE_TASK_DIR,
+  newWorktreeTaskPath,
+  worktreeTaskMessage,
+  writeWorktreeTask,
+} from "./worktree-task-file.js";
 import { sharedReviewGitLocks } from "./review-git/locks.js";
 import { cloneSandboxHostCommands } from "../shared/sandbox.js";
 import type { RuntimeSharedState } from "./runtime-shared-state.js";
@@ -28,6 +48,8 @@ export interface RuntimeWorktreesLate {
   readonly reportAutomationError: (workspaceId: string, error: unknown) => void;
   readonly ensureVisibleSession: (workspaceId?: string) => string | null;
   readonly refreshAzure: () => Promise<unknown>;
+  readonly operations: ReturnType<typeof createOperationRegistry>;
+  readonly selectInstalledAgentTemplate: ReturnType<typeof createRuntimeReviewStart>["selectInstalledAgentTemplate"];
 }
 
 export interface RuntimeWorktreesCtx {
@@ -53,6 +75,8 @@ export interface RuntimeWorktreesCtx {
   mirrorRemoteViewerWorkspace: (viewerId: string | undefined, workspaceId: string) => void;
   getPayload: ReturnType<typeof createRuntimePayload>["getPayload"];
 }
+
+type PendingPrompt = NonNullable<ReturnType<RuntimeSharedState["pendingAgentInitialPrompt"]["get"]>>;
 
 export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
   const {
@@ -509,6 +533,53 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
     return treePath;
   }
 
+  /**
+   * Start the one agent New worktree asked for, in the tab createWorktree held for it. The first message is already
+   * pending, so a start that got there first (the window activating the tab) has delivered it: ensureSession joins
+   * that process, where a restart would kill it and lose the message.
+   */
+  async function startWorktreeAgent(
+    target: { workspaceId: string; profileId: string; panelId: string; agentName: string },
+    pending: PendingPrompt | null,
+  ): Promise<void> {
+    const { workspaceId, profileId, panelId, agentName } = target;
+    const sessionId = createSessionId(workspaceId, panelId);
+    const findPanel = (state: AppState) =>
+      state.workspaces
+        .find((item) => item.id === workspaceId && (item.profileId || "default") === profileId)
+        ?.panels.find((item) => item.id === panelId);
+    try {
+      if (!findPanel(getState())) throw new Error("The worktree workspace changed before its agent could start.");
+      const session = await sessions.ensureSession(getState(), sessionId);
+      if (session?.status !== "running") {
+        throw new Error(
+          `The ${agentName} session did not start. Check its CLI installation and sign-in state, then start its tab.`,
+        );
+      }
+    } catch (error) {
+      if (!pending || !findPanel(getState())) throw error;
+      // The dialog is gone, so this is the only copy of what the user wrote: the tab's next start delivers it.
+      shared.pendingAgentInitialPrompt.set(sessionId, pending);
+      throw new Error(
+        `${errorMessage(error, "The agent could not be started.")} Your message is kept until the app closes and is sent when you start the agent's tab.`,
+        { cause: error },
+      );
+    }
+    if (pending && shared.pendingAgentInitialPrompt.get(sessionId) === pending)
+      shared.pendingAgentInitialPrompt.delete(sessionId);
+    // The agent runs from here on: a failure to save must not report it as not started, or send the task again.
+    try {
+      // Held until now; from here the tab starts with the workspace like any other.
+      await store.mutate((draft: AppState) => {
+        const panel = findPanel(draft);
+        if (panel) panel.startup = APP_CONFIG.ui.defaultPanelStartup;
+      });
+      broadcastState();
+    } catch (error) {
+      log.warn("createWorktree: the started agent tab was not saved", { workspaceId, err: errorMessage(error, "") });
+    }
+  }
+
   return {
     syncWorktrees,
     worktreeTreePath,
@@ -537,6 +608,7 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
           rootPath,
           baseCommit,
           baseRef,
+          agent,
         }: {
           workspaceId?: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
           projectId: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
@@ -544,6 +616,8 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
           rootPath?: any; // eslint-disable-line @typescript-eslint/no-explicit-any -- MIGRATION-EXEMPT: IPC payload, typed migration pending
           baseCommit?: string;
           baseRef?: string;
+          /** Validated here: the remote route passes its body through as it came. */
+          agent?: unknown;
         },
         windowId?: string,
       ) {
@@ -567,6 +641,29 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
 
           const repoPath = resolveWorktreeRepoPath(project, rootPath);
 
+          // Everything about the agent that can be refused is refused before anything is created.
+          let agentInput: WorktreeAgentInput | undefined;
+          let selected: Awaited<ReturnType<typeof late.selectInstalledAgentTemplate>> = null;
+          if (agent !== undefined) {
+            const parsed = worktreeAgentSchema.safeParse(agent);
+            if (!parsed.success) {
+              const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+              throw new Error(`Invalid agent settings: ${issues.join("; ")}`);
+            }
+            agentInput = parsed.data;
+            if (!worktreeAgentSupported(project.kind)) {
+              throw new Error("This kind of workspace cannot start an agent in a new worktree.");
+            }
+            selected = await late.selectInstalledAgentTemplate(getState(), agentInput.agent);
+            if (!selected) {
+              throw new Error(
+                `The ${agentInput.agent} tab template or executable is unavailable. Nothing was created.`,
+              );
+            }
+          }
+          let agentPanelId = "";
+          let pending: PendingPrompt | null = null;
+
           const newProject = await withWorktreeMutationLock(async () => {
             const liveProject = findWorkspace(getState(), targetWorkspaceId);
             if (!liveProject?.cwd || liveProject.profileId !== project.profileId || liveProject.cwd !== project.cwd) {
@@ -574,6 +671,19 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
             }
             assertWorkspaceInViewerProfile(targetWorkspaceId, windowId);
             resolveWorktreeRepoPath(liveProject, repoPath);
+            // The parent's own tab for this agent when it has one, else the template's.
+            let agentPanelIndex = -1;
+            let agentCommand = "";
+            if (agentInput && selected) {
+              agentPanelIndex = liveProject.panels.findIndex(
+                (panel: WorkspaceState["panels"][number]) =>
+                  !panel.launch && startsFreshSession(panel.command, agentInput.agent),
+              );
+              const base = liveProject.panels[agentPanelIndex]?.command ?? selected.template.command;
+              agentCommand = agentCommandWithModel(base, agentInput.agent, agentInput) || "";
+              if (!agentCommand)
+                throw new Error(`The ${agentInput.agent} tab command could not take the chosen model.`);
+            }
             const auditStartedAt = Date.now();
             let treePath: string;
             try {
@@ -581,7 +691,22 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
               if (!worktreeBaseSchema.safeParse({ baseRef, baseCommit }).success)
                 throw new Error("Invalid starting branch or commit.");
               treePath = await sharedReviewGitLocks.withWorktree(repoPath, async () => {
-                if (!baseRef || !baseCommit) return ensureWorktree(repoPath, name);
+                if (agentInput) {
+                  // git itself accepts a name only a remote has, and the agent's push would then meet that branch.
+                  const refs = await execFileTextImpl("git", ["for-each-ref", "--format=%(refname)", "refs/remotes"], {
+                    cwd: repoPath,
+                  });
+                  const remote = String(refs?.stdout || "")
+                    .split("\n")
+                    .find((ref) => ref.trim().split("/").slice(3).join("/") === name);
+                  if (remote) {
+                    throw new Error(
+                      `A remote branch named ${name} already exists (${remote.trim()}). Choose another branch name.`,
+                    );
+                  }
+                }
+                if (!baseRef || !baseCommit)
+                  return ensureWorktree(repoPath, name, agentInput ? { requireNewBranch: true } : {});
                 // Verify the exact ref, then pass the immutable commit to git even if the ref moves again.
                 const tip = await execFileTextImpl("git", ["show-ref", "--verify", "--hash", baseRef], {
                   cwd: repoPath,
@@ -644,22 +769,118 @@ export function createRuntimeWorktrees(ctx: RuntimeWorktreesCtx) {
                 })) || [],
             });
 
-            await store.mutate((draft: AppState) => {
-              insertWorkspace(draft.workspaces, newProject, getViewerActiveWorkspaceId(windowId));
-              draft.activeWorkspaceId = newProject.id;
-              markWorkspaceWorked(draft, newProject.id);
-              if (windowId) {
-                const slot = (draft.windowSlots || []).find((s) => s.id === windowId);
-                if (slot) slot.activeWorkspaceId = newProject.id;
+            if (agentInput && selected) {
+              // The copied agent tabs would all start here; only the chosen one does, and in the worktree.
+              newProject.panels = holdAgentTabs(newProject.panels);
+              let panel = newProject.panels[agentPanelIndex];
+              if (!panel) {
+                panel = {
+                  id: `panel-${randomUUID()}`,
+                  title: selected.template.title,
+                  command: agentCommand,
+                  startup: "manual",
+                };
+                newProject.panels.push(panel);
               }
-            });
+              panel.command = agentCommand;
+              panel.cwd = treePath;
+              agentPanelId = panel.id;
+              newProject.activePanelId = panel.id;
+              newProject.activeViewId = createSessionId(newProject.id, panel.id);
+              const text = agentInput.prompt;
+              if (text) {
+                const taskPath = newWorktreeTaskPath();
+                pending = {
+                  prompt: worktreeTaskMessage(taskPath, text),
+                  agentName: selected.parsed.provider,
+                  executable: selected.parsed.executable,
+                  prepare: () => writeWorktreeTask(treePath, taskPath, text),
+                };
+                const runGit = async (args: string[]) =>
+                  String((await execFileTextImpl("git", args, { cwd: treePath }))?.stdout || "");
+                await excludeLocalDir(treePath, runGit, WORKTREE_TASK_DIR).catch((error) => {
+                  log.warn("createWorktree: task folder not excluded", { err: errorMessage(error, "") });
+                });
+                // Set before the workspace exists: whichever start comes first then delivers it.
+                shared.pendingAgentInitialPrompt.set(createSessionId(newProject.id, panel.id), pending);
+              }
+            }
+
+            try {
+              await store.mutate((draft: AppState) => {
+                insertWorkspace(draft.workspaces, newProject, getViewerActiveWorkspaceId(windowId));
+                draft.activeWorkspaceId = newProject.id;
+                markWorkspaceWorked(draft, newProject.id);
+                if (windowId) {
+                  const slot = (draft.windowSlots || []).find((s) => s.id === windowId);
+                  if (slot) slot.activeWorkspaceId = newProject.id;
+                }
+              });
+            } catch (error) {
+              if (agentPanelId) shared.pendingAgentInitialPrompt.delete(createSessionId(newProject.id, agentPanelId));
+              throw error;
+            }
             return newProject;
           });
           // Remote viewer: show the new worktree in the caller's remote context.
           mirrorRemoteViewerWorkspace(windowId, newProject.id);
 
           sessions.syncWithState(getState());
-          await refreshGit(newProject.id);
+          if (agentInput && selected) {
+            const profileId = String(newProject.profileId || "default");
+            const target = {
+              workspaceId: newProject.id,
+              profileId,
+              panelId: agentPanelId,
+              agentName: selected.parsed.provider,
+            };
+            const sessionId = createSessionId(newProject.id, agentPanelId);
+            try {
+              // Answered at once (the relay gives a request 30 s); the outcome arrives as operation:finished.
+              await late.operations.accept(
+                {
+                  kind: OPERATION_KIND_WORKTREE_AGENT,
+                  profileId,
+                  originWorkspaceId: targetWorkspaceId,
+                  idempotencyKey: randomUUID(),
+                  inputHash: "",
+                  initialStep: "agent",
+                  intent: { workspaceId: newProject.id, agentName: target.agentName },
+                },
+                async (handle) => {
+                  const artifacts = { workspaceId: newProject.id, sessionId, agentName: target.agentName };
+                  await handle.update({ workspaceId: newProject.id, artifacts });
+                  await startWorktreeAgent(target, pending);
+                  return { ...artifacts, launched: true };
+                },
+              );
+            } catch (error) {
+              // No record could be written (a full disk, say). The agent is started all the same, without one and
+              // without holding this request; only a failed start is then reported, the way any failed start is.
+              log.warn("createWorktree: agent start not recorded", {
+                workspaceId: newProject.id,
+                err: errorMessage(error, ""),
+              });
+              void startWorktreeAgent(target, pending).catch((startError: unknown) => {
+                const message = errorMessage(startError, "The agent could not be started.");
+                log.error("createWorktree: agent did not start", { workspaceId: newProject.id, err: message });
+                shared.events.emit(OPERATION_FINISHED_CHANNEL, {
+                  operationId: randomUUID(),
+                  kind: OPERATION_KIND_WORKTREE_AGENT,
+                  profileId,
+                  workspaceId: newProject.id,
+                  finishedAt: new Date().toISOString(),
+                  error: { code: "internal_error", message },
+                });
+              });
+            }
+          }
+          try {
+            await refreshGit(newProject.id);
+          } catch (error) {
+            if (!agentInput) throw error;
+            log.warn("createWorktree: refreshGit failed", { workspaceId: newProject.id, err: errorMessage(error, "") });
+          }
           late.ensureVisibleSession();
           broadcastState();
           late.refreshAzure().catch((err: unknown) => {

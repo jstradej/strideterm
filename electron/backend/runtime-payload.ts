@@ -126,6 +126,7 @@ export function createRuntimePayload(ctx: RuntimePayloadCtx) {
           mobileGitLabProjectJobLogs: true,
           mobileGitLabIssueNotes: true,
           issueDevelopment: true,
+          worktreeAgent: true,
           mobileGitHubIssueComments: true,
           mobileJiraInboxCreation: true,
         },

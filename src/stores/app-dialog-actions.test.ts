@@ -1697,3 +1697,44 @@ describe("createDialogActions GitLab", () => {
     expect((current.overlayProps.value as AnyApi).workspace).toMatchObject({ kind: "gitlab" });
   });
 });
+describe("New worktree agent", () => {
+  const appState = {
+    workspaces: [
+      { id: "ws-1", kind: "terminal", cwd: "/repo" },
+      { id: "ws-inbox", kind: "github", cwd: "/repo" },
+    ],
+    tabTemplates: [{ title: "Claude Code", command: "claude" }],
+  };
+  const templatesFor = (isRemote: boolean, meta: AnyApi = {}, workspaceId = "ws-1") => {
+    const ctx = makeCtx({ appState, meta });
+    const api = ctx.getApi();
+    ctx.getApi = () => ({ ...api, isRemote });
+    createDialogActions(ctx).createWorktreeWithDialog(workspaceId);
+    return ctx.overlayProps.value.templates;
+  };
+
+  it("is offered locally and by a host that announces it, never by an older host", () => {
+    expect(templatesFor(false)).toEqual(appState.tabTemplates);
+    expect(templatesFor(true, { capabilities: { worktreeAgent: true } })).toEqual(appState.tabTemplates);
+    expect(templatesFor(true, { capabilities: {} })).toEqual([]);
+  });
+
+  it("is not offered for an inbox workspace", () => {
+    expect(templatesFor(false, {}, "ws-inbox")).toEqual([]);
+  });
+
+  it("passes the agent on to the create", async () => {
+    const ctx = makeCtx({ appState });
+    ctx.createWorktree = vi.fn(async () => undefined);
+    createDialogActions(ctx).createWorktreeWithDialog("ws-1");
+    const agent = { agent: "claude", prompt: "Do it" };
+    const base = { baseCommit: "a".repeat(40), baseRef: "refs/heads/main" };
+    await (ctx.overlayProps.value.onSubmit as (p: AnyApi) => Promise<void>)({
+      name: "x",
+      rootPath: "",
+      ...base,
+      agent,
+    });
+    expect(ctx.createWorktree).toHaveBeenCalledWith("ws-1", "x", "", base.baseCommit, base.baseRef, agent);
+  });
+});

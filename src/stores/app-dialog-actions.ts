@@ -40,6 +40,7 @@ import { adoptRestoredSession } from "./app-session-restore.js";
 import { ref, watch } from "vue";
 import { effortArgs } from "../../electron/shared/agent-provider-catalog.js";
 import type { SshTmuxTarget } from "../../electron/shared/ssh-tmux.js";
+import { worktreeAgentSupported, type WorktreeAgentInput } from "../../electron/shared/worktree-agent.js";
 
 type ReviewAgentPreparationSelection = StartReviewAgentPreparation extends infer Request
   ? Request extends object
@@ -78,6 +79,7 @@ interface DialogActionsCtx {
     rootPath?: string,
     baseCommit?: string,
     baseRef?: string,
+    agent?: WorktreeAgentInput,
   ) => Promise<void>;
   activateWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspaceGroup: (input: { name: string; icon: string; color: string }) => Promise<string>;
@@ -1399,6 +1401,13 @@ export function createDialogActions(ctx: DialogActionsCtx) {
         ? gitRoots.map((root) => ({ value: root, label: formatRootBasename(root, gitRoots) }))
         : [],
       preselectedRootPath: preselectedRootPath || gitRoots[0] || "",
+      // An older host would ignore `agent` and create a worktree nobody works in.
+      templates:
+        (!ctx.getApi().isRemote || ctx.payload.value?.meta?.capabilities?.worktreeAgent === true) &&
+        worktreeAgentSupported(target?.kind)
+          ? ctx.payload.value?.appState?.tabTemplates || []
+          : [],
+      choicesKey: `worktree.${currentProfileId()}`,
       onCancel: closeDialog,
       onPreview: async ({ name, rootPath }: { name: string; rootPath: string }) =>
         (await (ctx.getApi() as CallableTransport).previewWorktreePath({ workspaceId, name, rootPath })) as string,
@@ -1409,13 +1418,16 @@ export function createDialogActions(ctx: DialogActionsCtx) {
         rootPath,
         baseCommit,
         baseRef,
+        agent,
       }: {
         name: string;
         rootPath: string;
         baseCommit?: string;
         baseRef?: string;
+        agent?: WorktreeAgentInput;
       }) => {
-        if (baseRef) await ctx.createWorktree(workspaceId, name, rootPath, baseCommit, baseRef);
+        if (agent) await ctx.createWorktree(workspaceId, name, rootPath, baseCommit, baseRef, agent);
+        else if (baseRef) await ctx.createWorktree(workspaceId, name, rootPath, baseCommit, baseRef);
         else await ctx.createWorktree(workspaceId, name, rootPath);
         closeDialog();
       },

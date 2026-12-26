@@ -25,6 +25,7 @@ import { isCompanionPrimaryViewId } from "../../electron/shared/companion-primar
 import type { Transport, CallableTransport } from "../transport.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { userFacingMessage } from "../lib/error-message.js";
+import type { WorktreeAgentInput } from "../../electron/shared/worktree-agent.js";
 
 import { isMobileNotificationClient, useNotificationStore } from "./notifications.js";
 import { createOperationReports } from "./app-operation-reports.js";
@@ -1236,6 +1237,7 @@ Its workspaces are kept and become ungrouped.`
     rootPath = "",
     baseCommit = "",
     baseRef = "",
+    agent?: WorktreeAgentInput,
   ): Promise<void> {
     if (!workspaceId || !name) return;
     ctx.adoptPayload(
@@ -1245,6 +1247,7 @@ Its workspaces are kept and become ungrouped.`
         rootPath,
         ...(baseCommit ? { baseCommit } : {}),
         ...(baseRef ? { baseRef } : {}),
+        ...(agent ? { agent } : {}),
       })) as StatePayload,
     );
     ctx.splitGroup.value = null;

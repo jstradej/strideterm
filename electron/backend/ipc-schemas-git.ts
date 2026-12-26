@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { worktreeAgentSchema } from "../shared/worktree-agent.js";
 import {
   nonEmptyString,
   safeGitRef,
@@ -261,6 +262,7 @@ export const worktreeSchema = z
     workspaceId: nonEmptyString,
     name: nonEmptyString,
     rootPath: z.string().optional(),
+    agent: worktreeAgentSchema.optional(),
   })
   .and(worktreeBaseSchema);
 export type WorktreePayload = z.infer<typeof worktreeSchema>;

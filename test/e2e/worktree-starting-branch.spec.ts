@@ -186,3 +186,45 @@ test("stale starting branch keeps the dialog open, then refresh and retry succee
     await mock.close();
   }
 });
+
+test("a task is handed to an agent: derived name, one request, Ctrl+Enter", async ({ page }) => {
+  let state: unknown;
+  const mock = await startMockServer({
+    fixture: "mobile-git",
+    patchState(payload) {
+      payload.workspace.workspace = payload.appState.workspaces[0];
+      payload.git.workspaces["ws-app"].commitCount = 2;
+      payload.appState.tabTemplates = [{ id: "claude", title: "Claude Code", command: "claude", icon: "terminal" }];
+      payload.meta.capabilities = { ...payload.meta.capabilities, worktreeAgent: true };
+      state = payload;
+    },
+  });
+  try {
+    await page.route("**/api/git/list-branches", (route) =>
+      route.fulfill({ json: { ok: true, current: "main", local: [], remotes: [] } }),
+    );
+    await page.route("**/api/git/preview-worktree-path", (route) =>
+      route.fulfill({ json: "/repo/.strideterm/tree/oprav-nacitani" }),
+    );
+    await page.route("**/api/git/create-worktree", (route) => route.fulfill({ json: state }));
+    await openWorktreeDialog(page, mock);
+
+    const task = page.getByLabel("What should be done?");
+    await expect(task).toBeFocused();
+    await task.fill("Oprav načítání");
+    await expect(page.locator('.dialog input[name="name"]')).toHaveValue("oprav-nacitani");
+    await expect(page.getByRole("button", { name: "Starting branch" })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Create and start" })).toBeEnabled();
+    const request = page.waitForRequest("**/api/git/create-worktree");
+    await task.press("Control+Enter");
+    expect((await request).postDataJSON()).toMatchObject({
+      name: "oprav-nacitani",
+      agent: { agent: "claude", prompt: "Oprav načítání" },
+    });
+    await expect(page.getByRole("heading", { name: "New worktree" })).toBeHidden();
+    assertNoErrors(page);
+  } finally {
+    await page.close();
+    await mock.close();
+  }
+});

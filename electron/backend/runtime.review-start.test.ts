@@ -1082,7 +1082,9 @@ describe("start development on a Jira issue", () => {
     // The agent's first message points at TASK.md; the instructions themselves stay in the file.
     const launch = sessions.launches.filter((entry) => entry.sessionId === "jira-dev-ws-1:claude").at(-1)?.launch;
     expect(launch?.args).not.toContain("-p");
-    expect(launch?.args).toContain("Read .strideterm/jira/ABC-1/TASK.md and follow it for Jira issue ABC-1.");
+    expect(launch?.args).toContain(
+      "ABC-1 - kafka workload identity. Read .strideterm/jira/ABC-1/TASK.md first and follow it for Jira issue ABC-1.",
+    );
 
     // Without an agent, the branch and the issue files are still prepared, and the user's own text is kept.
     const plain = await fixture.runtime.startJiraDevelopment(

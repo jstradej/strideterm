@@ -472,6 +472,8 @@ export function createRuntimeSessions(ctx: RuntimeSessionsCtx) {
                 },
               }
             : promptProcessInfo;
+          // A worktree promoted to a review workspace may still hold a first message that points to a file.
+          if (!pendingReview) pendingPrompt?.prepare?.();
           reviewLaunch = buildReviewAgentLaunch({
             workspace: workspace as WorkspaceState,
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -507,11 +509,14 @@ export function createRuntimeSessions(ctx: RuntimeSessionsCtx) {
         const launchEnv = pendingReview
           ? {}
           : { ...(sshMcpEnv || {}), ...(reviewGitEnv || {}), ...(internalMcpEnv || {}) };
-        return Object.keys(launchEnv).length
-          ? { ...reviewLaunch, env: { ...(reviewLaunch.env || {}), ...launchEnv } }
-          : reviewLaunch;
+        return {
+          ...reviewLaunch,
+          ...(Object.keys(launchEnv).length ? { env: { ...(reviewLaunch.env || {}), ...launchEnv } } : {}),
+          ...(pendingPrompt && !pendingReview ? { privateArgs: true } : {}),
+        };
       }
       if (sshMcpSpec || internalMcpSpec || (pendingPrompt && !panelState.launch)) {
+        pendingPrompt?.prepare?.();
         const launch = buildAgentMcpLaunch({
           workspace: workspace || undefined,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -534,7 +539,11 @@ export function createRuntimeSessions(ctx: RuntimeSessionsCtx) {
           );
         if (pendingPrompt) shared.pendingAgentInitialPrompt.delete(sessionId);
         writeLaunchFiles(launch);
-        return { ...launch, env: { ...(launch.env || {}), ...sshMcpEnv, ...internalMcpEnv } };
+        return {
+          ...launch,
+          env: { ...(launch.env || {}), ...sshMcpEnv, ...internalMcpEnv },
+          ...(pendingPrompt ? { privateArgs: true } : {}),
+        };
       }
       if (!panelState.launch && codexNoDaemonFor(panelState.command, sessionId)) {
         return { command: insertCodexNoDaemon(panelState.command) };

@@ -61,6 +61,8 @@ interface SessionLaunchOverride {
   env?: Record<string, string>;
   command?: string;
   skipCommandInjection?: boolean;
+  /** The arguments carry the agent's first message, which is never written to the log. */
+  privateArgs?: boolean;
 }
 
 /**
@@ -770,7 +772,7 @@ export class SessionManager extends EventEmitter {
       sessionId: key,
       file: launcher.file,
       ...(shellWrapped ? { program: launchedProgram } : {}),
-      args: launcher.args,
+      args: launchOverride?.privateArgs ? "[not logged: carries a first message]" : launcher.args,
       cwd: effectiveCwd,
       cols: initialCols,
       rows: initialRows,

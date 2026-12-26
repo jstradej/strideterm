@@ -25,6 +25,7 @@ import {
 import { OPERATION_KIND_JIRA_DEVELOPMENT } from "../../electron/shared/jira-development.js";
 import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../../electron/shared/github-issue-attachments.js";
 import { OPERATION_KIND_AGENT_HANDOFF, type AgentHandoffOutcome } from "../../electron/shared/agent-handoff.js";
+import { OPERATION_KIND_WORKTREE_AGENT } from "../../electron/shared/worktree-agent.js";
 import { describeAgentHandoff } from "../lib/agent-handoff-text.js";
 import { useAgentHandoffStore } from "./agent-handoffs.js";
 import type { isMobileNotificationClient, useNotificationStore } from "./notifications.js";
@@ -119,6 +120,15 @@ function describeOperationFinished(operation: OperationFinished): { title: strin
       body: `${files.failed ? `${files.failed} failed. ` : ""}${files.uncertain ? `${files.uncertain} may already be on ${where}: check the issue before retrying.` : `See ${where}.`}`,
       failed: true,
     };
+  }
+  if (operation.kind === OPERATION_KIND_WORKTREE_AGENT) {
+    if ("error" in operation)
+      return {
+        title: "Worktree ready, agent not started",
+        body: `The worktree was created, but the agent did not start: ${operation.error.message}`,
+        failed: true,
+      };
+    return { title: "Agent started", body: "", failed: false };
   }
   if (operation.kind === OPERATION_KIND_AUTOMATION_PROVISION) {
     if ("error" in operation)
@@ -549,6 +559,8 @@ export function createOperationReports(ctx: OperationReportsCtx) {
     ) {
       return;
     }
+    // The started agent is on screen; only a failed start is news.
+    if (operation.kind === OPERATION_KIND_WORKTREE_AGENT && !("error" in operation)) return;
     // The upload form shows its own per-file results; only a problem is worth a notification.
     if (
       operation.kind === OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS &&

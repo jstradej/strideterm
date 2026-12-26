@@ -7,6 +7,43 @@
       </div>
     </div>
     <form class="form" @submit.prevent="handleSubmit">
+      <template v-if="agentOptions.length">
+        <label v-if="agent">
+          <span>What should be done?</span>
+          <textarea
+            ref="promptRef"
+            v-model="prompt"
+            name="prompt"
+            rows="5"
+            maxlength="32000"
+            placeholder="The agent gets this as its first message. Leave empty to just open it."
+            :disabled="submitting"
+            @keydown.ctrl.enter.prevent="handleSubmit"
+            @keydown.meta.enter.prevent="handleSubmit"
+          />
+        </label>
+        <label>
+          <span>Agent</span>
+          <CustomSelect
+            :model-value="agent"
+            :options="[{ value: '', label: 'No agent' }, ...agentOptions]"
+            :disabled="submitting"
+            aria-label="Agent"
+            @update:model-value="selectAgent"
+          />
+        </label>
+        <label v-if="agent">
+          <span>Model</span>
+          <ModelCombobox
+            v-model="model"
+            :options="modelOptions"
+            :disabled="submitting"
+            empty-label="Template default"
+            aria-label="Model"
+          />
+        </label>
+      </template>
+      <!-- A multi-root workspace has to show which repository the task goes to. -->
       <label v-if="repoChoices.length > 1">
         <span>Repository</span>
         <CustomSelect v-model="selectedRoot" :options="repoOptions" :disabled="submitting" />
@@ -14,48 +51,93 @@
           The worktree is created inside the selected repository. Each repo has its own branches.
         </small>
       </label>
-      <label>
-        <span>Starting branch</span>
-        <div class="branch-row">
-          <CustomSelect
-            v-model="startingRef"
-            :options="branchOptions"
-            :loading="branchesLoading"
-            :disabled="submitting"
-            aria-label="Starting branch"
-            searchable
-          />
-          <button
-            type="button"
-            class="button button--ghost"
-            :disabled="branchesLoading || submitting"
-            title="Refresh branches"
-            aria-label="Refresh branches"
-            @click="loadBranches"
-          >
-            <RefreshCw :size="14" aria-hidden="true" />
-          </button>
-        </div>
-        <small v-if="branchError" class="form__hint form__hint--error">{{ branchError }}</small>
-        <small v-else-if="selectedBranch" class="form__hint worktree-commit" aria-live="polite">
-          {{ selectedBranch.lastCommit }} · {{ selectedBranch.lastSubject || "No commit subject" }}
-        </small>
-      </label>
+      <template v-if="!agentOptions.length">
+        <label>
+          <span>Starting branch</span>
+          <div class="branch-row">
+            <CustomSelect
+              v-model="startingRef"
+              :options="branchOptions"
+              :loading="branchesLoading"
+              :disabled="submitting"
+              aria-label="Starting branch"
+              searchable
+            />
+            <button
+              type="button"
+              class="button button--ghost"
+              :disabled="branchesLoading || submitting"
+              title="Refresh branches"
+              aria-label="Refresh branches"
+              @click="loadBranches"
+            >
+              <RefreshCw :size="14" aria-hidden="true" />
+            </button>
+          </div>
+          <small v-if="branchError" class="form__hint form__hint--error">{{ branchError }}</small>
+          <small v-else-if="selectedBranch" class="form__hint worktree-commit" aria-live="polite">
+            {{ selectedBranch.lastCommit }} · {{ selectedBranch.lastSubject || "No commit subject" }}
+          </small>
+        </label>
+      </template>
       <label>
         <span>Branch name</span>
         <input
           ref="inputRef"
-          v-model="branchName"
+          :value="branchName"
           name="name"
           placeholder="feature/my-branch"
           required
           data-validation-required="Enter a name for the new branch."
+          @input="typeBranchName(($event.target as HTMLInputElement).value)"
+          @blur="deriveBranchName"
         />
       </label>
       <p v-if="destinationPath" class="worktree-destination" aria-live="polite">
         <span>{{ branchName.trim() ? "Creates in" : "Worktrees directory" }}</span>
         <code>{{ destinationPath }}</code>
       </p>
+      <details v-if="agentOptions.length" class="worktree-more">
+        <summary>More options</summary>
+        <div class="worktree-more__body">
+          <label>
+            <span>Starting branch</span>
+            <div class="branch-row">
+              <CustomSelect
+                v-model="startingRef"
+                :options="branchOptions"
+                :loading="branchesLoading"
+                :disabled="submitting"
+                aria-label="Starting branch"
+                searchable
+              />
+              <button
+                type="button"
+                class="button button--ghost"
+                :disabled="branchesLoading || submitting"
+                title="Refresh branches"
+                aria-label="Refresh branches"
+                @click="loadBranches"
+              >
+                <RefreshCw :size="14" aria-hidden="true" />
+              </button>
+            </div>
+            <small v-if="branchError" class="form__hint form__hint--error">{{ branchError }}</small>
+            <small v-else-if="selectedBranch" class="form__hint worktree-commit" aria-live="polite">
+              {{ selectedBranch.lastCommit }} · {{ selectedBranch.lastSubject || "No commit subject" }}
+            </small>
+          </label>
+          <label v-if="agent && effortOptions.length">
+            <span>Effort</span>
+            <CustomSelect
+              v-model="effort"
+              :options="[{ value: '', label: 'Template default' }, ...effortOptions]"
+              :disabled="submitting"
+              aria-label="Effort"
+            />
+          </label>
+        </div>
+      </details>
       <div v-if="errorMessage" class="dialog__error" role="alert">
         <span class="dialog__error-icon" aria-hidden="true">⚠</span>
         <span class="dialog__error-text">{{ errorMessage }}</span>
@@ -65,7 +147,7 @@
           Cancel
         </button>
         <button type="submit" class="button" :disabled="!canSubmit || submitting">
-          {{ submitting ? "Creating…" : "Create" }}
+          {{ submitting ? "Creating…" : agent ? "Create and start" : "Create" }}
         </button>
       </footer>
     </form>
@@ -73,9 +155,22 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, useAttrs, watch } from "vue";
+import { ref, computed, nextTick, onMounted, useAttrs, watch } from "vue";
 import { RefreshCw } from "@lucide/vue";
 import CustomSelect from "../common/CustomSelect.vue";
+import ModelCombobox from "../common/ModelCombobox.vue";
+import { PROVIDER_CHOICES } from "../../../electron/shared/agent-provider-catalog.js";
+import type { JiraDevelopmentAgent } from "../../../electron/shared/jira-development.js";
+import type { WorktreeAgentInput } from "../../../electron/shared/worktree-agent.js";
+import {
+  issueDevelopmentAgentOptions,
+  loadIssueDevelopmentChoices,
+  saveIssueDevelopmentChoices,
+  type IssueDevelopmentChoices,
+  type IssueDevelopmentTemplate,
+} from "../../lib/issue-development.js";
+import { isValidModelId } from "../../lib/agent-providers.js";
+import { branchNameFromPrompt } from "../../lib/worktree-branch-name.js";
 
 interface RepoChoice {
   value: string;
@@ -85,6 +180,10 @@ interface RepoChoice {
 interface Props {
   repoChoices?: RepoChoice[];
   preselectedRootPath?: string;
+  /** Tab templates the agent is picked from; none (old host, unsupported workspace) hides the agent part. */
+  templates?: readonly IssueDevelopmentTemplate[];
+  /** Where the last agent, model and effort are remembered. */
+  choicesKey?: string;
 }
 
 interface Branch {
@@ -105,6 +204,8 @@ interface BranchList {
 const props = withDefaults(defineProps<Props>(), {
   repoChoices: () => [],
   preselectedRootPath: "",
+  templates: () => [],
+  choicesKey: "",
 });
 
 // "submit" is deliberately NOT a declared emit: emit is fire-and-forget, so a
@@ -120,6 +221,18 @@ defineOptions({ inheritAttrs: false });
 
 const inputRef = ref<HTMLInputElement | null>(null);
 const branchName = ref("");
+/** False while the name follows the prompt. */
+const branchNameTyped = ref(false);
+const agentOptions = computed(() => issueDevelopmentAgentOptions(props.templates));
+const saved = loadIssueDevelopmentChoices(props.choicesKey, props.templates);
+const agent = ref<JiraDevelopmentAgent | "">(saved.agent);
+const model = ref(saved.model);
+const effort = ref<IssueDevelopmentChoices["effort"]>(saved.effort);
+const prompt = ref("");
+const promptRef = ref<HTMLTextAreaElement | null>(null);
+const provider = computed(() => PROVIDER_CHOICES.find(({ id }) => id === agent.value));
+const modelOptions = computed(() => (provider.value?.models ?? []).filter(({ id }) => id && id !== "default"));
+const effortOptions = computed(() => (provider.value?.effortLevels ?? []).map((value) => ({ value, label: value })));
 const selectedRoot = ref(props.preselectedRootPath || props.repoChoices[0]?.value || "");
 const submitting = ref(false);
 const errorMessage = ref("");
@@ -155,12 +268,42 @@ const repoOptions = computed(() => props.repoChoices.map((r) => ({ value: r.valu
 const canSubmit = computed(() => {
   if (!branchName.value.trim() || (startingRef.value !== "current" && !selectedBranch.value?.fullCommit)) return false;
   if (props.repoChoices.length > 1 && !selectedRoot.value) return false;
+  if (agent.value && !isValidModelId(model.value.trim())) return false;
   return true;
 });
 
+const derivedBranchName = computed(() => {
+  if (!agent.value) return "";
+  const taken = [
+    ...(branches.value?.local || []).map((branch) => branch.name),
+    // Without the remote's own name: origin/fix takes "fix".
+    ...(branches.value?.remotes || []).map((branch) => branch.name.slice(branch.name.indexOf("/") + 1)),
+  ];
+  return branchNameFromPrompt(prompt.value, taken);
+});
+watch(derivedBranchName, deriveBranchName);
+
+function deriveBranchName() {
+  if (!branchNameTyped.value) branchName.value = derivedBranchName.value;
+}
+
+function typeBranchName(value: string) {
+  branchName.value = value;
+  branchNameTyped.value = value !== "";
+}
+
+function selectAgent(value: unknown) {
+  const next = agentOptions.value.find((option) => option.value === value)?.value || "";
+  if (next === agent.value) return;
+  agent.value = next;
+  model.value = "";
+  effort.value = "";
+  if (!next) void nextTick(() => inputRef.value?.focus());
+}
+
 onMounted(() =>
   requestAnimationFrame(() => {
-    inputRef.value?.focus();
+    (promptRef.value ?? inputRef.value)?.focus();
   }),
 );
 
@@ -212,7 +355,13 @@ async function handleSubmit() {
   try {
     await (
       attrs.onSubmit as
-        | ((payload: { name: string; rootPath: string; baseCommit?: string; baseRef?: string }) => Promise<void>)
+        | ((payload: {
+            name: string;
+            rootPath: string;
+            baseCommit?: string;
+            baseRef?: string;
+            agent?: WorktreeAgentInput;
+          }) => Promise<void>)
         | undefined
     )?.({
       name,
@@ -220,7 +369,25 @@ async function handleSubmit() {
       ...(startingRef.value !== "current"
         ? { baseCommit: selectedBranch.value?.fullCommit, baseRef: startingRef.value }
         : {}),
+      ...(agent.value
+        ? {
+            agent: {
+              agent: agent.value,
+              ...(model.value.trim() && { model: model.value.trim() }),
+              ...(effort.value && { effort: effort.value }),
+              ...(prompt.value.trim() && { prompt: prompt.value.trim() }),
+            },
+          }
+        : {}),
     });
+    if (agentOptions.value.length) {
+      saveIssueDevelopmentChoices(props.choicesKey, {
+        ...saved,
+        agent: agent.value,
+        model: model.value.trim(),
+        effort: effort.value,
+      });
+    }
   } catch (err) {
     errorMessage.value = extractErrorMessage(err);
   } finally {
@@ -249,6 +416,20 @@ function extractErrorMessage(err: unknown): string {
 
 .form__hint--error {
   color: var(--danger, #d55);
+}
+.worktree-more summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.worktree-more__body {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+.form textarea {
+  min-width: 0;
+  resize: vertical;
 }
 .worktree-commit {
   overflow-wrap: anywhere;

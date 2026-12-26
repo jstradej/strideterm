@@ -558,6 +558,12 @@ export function createRuntimeModules(ctx: RuntimeModulesCtx) {
       get refreshAzure() {
         return late.refreshAzure;
       },
+      get operations() {
+        return late.operations;
+      },
+      get selectInstalledAgentTemplate() {
+        return selectInstalledAgentTemplate;
+      },
     },
   });
   const {

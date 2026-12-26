@@ -38,6 +38,14 @@ import type { createRuntimeReviewStart } from "./runtime-review-start.js";
 import type { createRuntimeProviderManagers } from "./runtime-provider-managers.js";
 import type { RuntimeSharedState } from "./runtime-shared-state.js";
 import type { createOperationRegistry } from "./operation-registry.js";
+import { excludeLocalDir } from "./pipeline-agent-files.js";
+import {
+  WORKTREE_TASK_DIR,
+  branchTopic,
+  newWorktreeTaskPath,
+  worktreeTaskMessage,
+  writeWorktreeTask,
+} from "./worktree-task-file.js";
 import { getLogger } from "./logger.js";
 
 const log = getLogger("runtime");
@@ -77,6 +85,9 @@ export interface RuntimeInternalMcpCtx {
   automationAgentChanges: AutomationAgentChanges;
   automationCreateKeys: AutomationCreateKeys;
   automationDefinitionsFor: ReturnType<typeof createRuntimeAutomations>["automationDefinitionsFor"];
+  execFileTextImpl: (...args: Untyped[]) => Untyped;
+  /** The OS whose command line an agent's first message has to survive. */
+  platform?: NodeJS.Platform;
 }
 
 export function createRuntimeInternalMcp(ctx: RuntimeInternalMcpCtx) {
@@ -106,6 +117,8 @@ export function createRuntimeInternalMcp(ctx: RuntimeInternalMcpCtx) {
     automationAgentChanges,
     automationCreateKeys,
     automationDefinitionsFor,
+    execFileTextImpl,
+    platform = process.platform,
   } = ctx;
   const findGrantWorkspace = (scope: { profileId: string; workspaceId: string }) => {
     const workspace = getState().workspaces.find((item) => item.id === scope.workspaceId);
@@ -231,6 +244,20 @@ export function createRuntimeInternalMcp(ctx: RuntimeInternalMcpCtx) {
     if (!selected) {
       throw new Error(`The ${input.agent} tab template or executable is unavailable. The workspace is ready.`);
     }
+    let prompt = input.prompt;
+    // Gemini refuses to read a file the repository ignores, so it gets the text itself where no cmd.exe reads it.
+    if (input.agent !== "gemini" || platform === "win32") {
+      const taskPath = newWorktreeTaskPath();
+      const runGit = async (args: string[]) =>
+        String((await execFileTextImpl("git", args, { cwd, timeout: 60_000 }))?.stdout || "");
+      await excludeLocalDir(cwd, runGit, WORKTREE_TASK_DIR);
+      writeWorktreeTask(cwd, taskPath, prompt);
+      prompt = worktreeTaskMessage(
+        taskPath,
+        input.taskText ?? branchTopic(input.branch, input.issueNumber),
+        input.issueNumber,
+      );
+    }
     const panelId = `panel-${randomUUID()}`;
     const sessionId = createSessionId(input.workspaceId, panelId);
     await store.mutate((draft: AppState) => {
@@ -249,7 +276,7 @@ export function createRuntimeInternalMcp(ctx: RuntimeInternalMcpCtx) {
       workspace.activeViewId = sessionId;
     });
     const pending = {
-      prompt: input.prompt,
+      prompt,
       agentName: selected.parsed.provider,
       executable: selected.parsed.executable,
       ...(input.unattended ? { unattended: true } : {}),

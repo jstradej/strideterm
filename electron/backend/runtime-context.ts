@@ -101,6 +101,9 @@ export interface RuntimeDependencies {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   safeStorage?: any;
 
+  /** Test seam: the OS whose command line an agent's first message has to survive. */
+  agentPromptPlatform?: NodeJS.Platform;
+
   /** Enables local desktop-only, per-panel Built-in SSH MCP launches. */
   enableAgentSshMcp?: boolean;
   /** Test seams for the agent sandbox: the OS to probe, how commands run, how a registry is fetched, where the gateway socket goes. */

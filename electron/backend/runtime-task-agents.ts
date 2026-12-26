@@ -5,6 +5,7 @@ import type { AppState } from "../shared/types/state.js";
 import type { JiraDevelopmentAgent } from "../shared/jira-development.js";
 import { randomUUID } from "node:crypto";
 import { gitHubIssueDevelopmentPrompt } from "../shared/github-issue.js";
+import { issueTopic } from "./worktree-task-file.js";
 import { APP_CONFIG } from "../../config/app-config.js";
 import { createTaskService } from "./internal-mcp/task-service.js";
 import { parseAgentCommand } from "../shared/agent-ssh.js";
@@ -320,6 +321,7 @@ export function createRuntimeTaskAgents(ctx: RuntimeTaskAgentsCtx) {
     }
     const panelId = `panel-${randomUUID()}`;
     const sessionId = createSessionId(workspaceId, panelId);
+    let topic = "";
     await store.mutate((draft: AppState) => {
       const workspace = draft.workspaces.find(
         (item) => item.id === workspaceId && (item.profileId || "default") === profileId,
@@ -327,6 +329,10 @@ export function createRuntimeTaskAgents(ctx: RuntimeTaskAgentsCtx) {
       if (!workspace?.quickfix?.hasGitHubIssueContext || workspace.review?.provider !== "github") {
         throw new Error("The GitHub issue workspace changed before its agent could start.");
       }
+      topic = issueTopic(
+        workspace.githubWorkItems?.[0]?.ref.number ?? "GitHub issue",
+        workspace.quickfix.branchName ?? "",
+      );
       workspace.panels.push({
         id: panelId,
         title: selected.template.title,
@@ -338,7 +344,8 @@ export function createRuntimeTaskAgents(ctx: RuntimeTaskAgentsCtx) {
       workspace.activeViewId = sessionId;
     });
     const pending = {
-      prompt: gitHubIssueDevelopmentPrompt(),
+      // The agent names its tab after the topic. One line: on Windows cmd.exe would drop the rest.
+      prompt: `${topic}. ${gitHubIssueDevelopmentPrompt().replaceAll("\n", " ")}`,
       agentName: selected.parsed.provider,
       executable: selected.parsed.executable,
     };

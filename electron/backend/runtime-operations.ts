@@ -17,6 +17,7 @@ import { createSessionId } from "./default-state.js";
 import { OPERATION_KIND_GITHUB_MCP_DEVELOPMENT } from "../shared/internal-mcp.js";
 import { OPERATION_KIND_GITHUB_ISSUE_ATTACHMENTS } from "../shared/github-issue-attachments.js";
 import { OPERATION_KIND_PIPELINE_AGENT } from "../shared/pipeline-agent.js";
+import { OPERATION_KIND_WORKTREE_AGENT } from "../shared/worktree-agent.js";
 import { existsSync } from "node:fs";
 import type { createRuntimeSharedState } from "./runtime-shared-state.js";
 import type { createRuntimePayload } from "./runtime-payload.js";
@@ -137,6 +138,27 @@ export function createRuntimeOperations(ctx: RuntimeOperationsCtx) {
         );
         return;
       }
+      // Only a failure reaches the phone: the worktree is there, but nobody is working in it.
+      if (event.kind === OPERATION_KIND_WORKTREE_AGENT && "error" in event) {
+        const workspace = getState().workspaces.find(
+          (w) => w.id === event.workspaceId && (w.profileId || "default") === event.profileId,
+        );
+        if (!workspace) return;
+        shared.externalNotificationEvents.emit(
+          "event",
+          buildExternalNotificationEvent({
+            eventId: `worktree-agent:${event.operationId}`,
+            dedupeKey: `worktree-agent:${event.operationId}`,
+            profileId: event.profileId,
+            workspaceId: workspace.id,
+            workspaceName: workspace.name,
+            kind: "error",
+            title: "Agent did not start · " + workspace.name,
+            detail: "The worktree is ready. Open the workspace to start the agent.",
+          }),
+        );
+        return;
+      }
       if (event.kind !== OPERATION_KIND_REVIEW_START) return;
       const record = operations.find(event.operationId);
       const provider = isReviewProviderId(record?.intent.provider) ? record.intent.provider : undefined;
@@ -199,6 +221,16 @@ export function createRuntimeOperations(ctx: RuntimeOperationsCtx) {
         },
       };
     }
+    if (record.kind === OPERATION_KIND_WORKTREE_AGENT)
+      return {
+        status: "interrupted" as const,
+        workspaceId: String(record.intent.workspaceId || "") || undefined,
+        error: {
+          code: "interrupted",
+          classification: "interrupted" as const,
+          message: "The app stopped before the agent started. Start it in the worktree's workspace.",
+        },
+      };
     if (record.kind === OPERATION_KIND_GITHUB_MCP_DEVELOPMENT)
       return {
         status: "interrupted" as const,

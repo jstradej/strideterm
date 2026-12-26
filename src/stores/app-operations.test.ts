@@ -313,6 +313,36 @@ describe("operation:finished reporting", () => {
   });
 });
 
+describe("New worktree agent outcome", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.localStorage.clear();
+  });
+  const base = {
+    kind: "worktree.agent-start",
+    profileId: "profile-a",
+    workspaceId: "ws-task",
+    finishedAt: "2026-10-17T10:00:00.000Z",
+  };
+
+  it("says the worktree is ready when its agent did not start, and nothing when it did", () => {
+    const { actions } = makeActions();
+    const notifications = useNotificationStore();
+    actions.reportOperationFinished({ ...base, operationId: "op-ok", result: { launched: true } });
+    expect(notifications.sessions).toHaveLength(0);
+    actions.reportOperationFinished({
+      ...base,
+      operationId: "op-bad",
+      error: { code: "internal_error", message: "CLI is signed out" },
+    });
+    expect(notifications.latestToast).toMatchObject({
+      kind: "error",
+      title: "Worktree ready, agent not started",
+      body: expect.stringContaining("CLI is signed out"),
+    });
+  });
+});
+
 describe("agent handoff outcome", () => {
   beforeEach(() => {
     setActivePinia(createPinia());

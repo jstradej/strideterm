@@ -99,6 +99,9 @@ export interface GitHubDevelopmentFinish {
   branch: string;
   agent?: string;
   prompt?: string;
+  /** What the agent's tab is named after: the issue and the caller's own text, if it gave one. */
+  issueNumber?: number;
+  taskText?: string;
   /** The caller is an automation run (or a task of one): the agent runs non-interactively. */
   unattended: boolean;
   githubMcpEnabled: boolean;
@@ -534,6 +537,8 @@ export function createGitHubInternalMcpApi(options: GitHubMcpApiOptions): GitHub
             branch: input.branch,
             ...(input.agent ? { agent: input.agent } : {}),
             ...(prompt ? { prompt } : {}),
+            ...(input.issue ? { issueNumber: input.issue.number } : {}),
+            ...(input.prompt ? { taskText: input.prompt } : {}),
             unattended: caller.unattended,
             ...(isolation() ? { isolation: isolation()! } : {}),
             githubMcpEnabled: githubMcpEnabled && now.githubMcpEnabled,

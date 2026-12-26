@@ -34,6 +34,7 @@ import {
   jiraDevelopmentKickoff,
 } from "../shared/jira-development.js";
 import { providerFromWorkspaceKind, REVIEW_PROVIDERS, assertNever } from "../shared/review-providers.js";
+import { issueTopic } from "./worktree-task-file.js";
 import { writeJiraIssueFiles, JIRA_ATTACHMENT_MAX_BYTES } from "./jira/jira-development-files.js";
 import { mirrorActivationIntoSlot } from "./shared/runtime-provider-guards.js";
 import { APP_CONFIG } from "../../config/app-config.js";
@@ -809,7 +810,10 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
         handle,
         options,
         pinAgentCwd: Boolean(options?.originWorkspaceId),
-        kickoff: jiraDevelopmentKickoff(source.issue.ref.issueKey),
+        kickoff: jiraDevelopmentKickoff(
+          source.issue.ref.issueKey,
+          issueTopic(source.issue.ref.issueKey, target.newBranchName),
+        ),
       });
     };
 
@@ -993,7 +997,7 @@ export function createRuntimeDevelopmentStart(ctx: RuntimeDevelopmentStartCtx) {
           attachments: written.attachments,
           comments: written.comments,
         },
-        kickoff: `Read ${written.relativeDir}/TASK.md first and follow its instructions for this issue.`,
+        kickoff: `${issueTopic(snapshot.number, target.newBranchName)}. Read ${written.relativeDir}/TASK.md first and follow its instructions for this issue.`,
       });
     };
     const { idempotencyKey, ...settings } = input;

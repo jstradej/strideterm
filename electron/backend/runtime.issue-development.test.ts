@@ -6,7 +6,9 @@ import { expect, test, vi } from "vitest";
 import { startRemoteServer } from "./remote-server.js";
 import { createCredentialStore } from "./shared/credential-store.js";
 import type { StartIssueDevelopmentInput } from "../shared/issue-development.js";
+import type { AppState } from "../shared/types/state.js";
 import {
+  FakeSessionManager,
   createFixture,
   fixtures,
   getFreePort,
@@ -78,7 +80,7 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
         repository: { fullName: "acme/widgets", owner: "acme", name: "widgets" },
         checkout: { mode: "managed-worktree", rootPath: checkout, cacheRepoPath: checkout },
       },
-      quickfix: { connectionId: "gh", branchName: "issue-42", baseBranch: "main" },
+      quickfix: { connectionId: "gh", branchName: "fix/42-login-redirect", baseBranch: "main" },
     },
   }));
   class GitHubManagerStub extends EventEmitter {
@@ -107,6 +109,16 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
     listQuickFixBranches = vi.fn(async () => ["main"]);
     fetchIssueAttachment = download;
     openQuickFixWorkspace = checkoutWorkspace;
+  }
+  const launches: Array<{ args: string[] } | null> = [];
+  class LaunchCaptureSessionManager extends FakeSessionManager {
+    override async ensureSession(state: AppState, sessionId: string) {
+      const [workspaceId, panelId] = sessionId.split(":");
+      const workspace = state.workspaces.find((item) => item.id === workspaceId);
+      const panel = workspace?.panels.find((item) => item.id === panelId);
+      launches.push(this.getSessionLaunch?.({ workspace, panel, sessionId }) as (typeof launches)[number]);
+      return super.ensureSession({ projects: state.workspaces }, sessionId);
+    }
   }
   const fixture = await createFixture({
     initialState: {
@@ -138,6 +150,7 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
     },
     dependencies: {
       GitHubManager: GitHubManagerStub,
+      SessionManager: LaunchCaptureSessionManager,
       createCredentialStore: async (filePath: string, options: Parameters<typeof createCredentialStore>[1]) => {
         const real = await createCredentialStore(filePath, options);
         return { ...real, getSecret: (ref: string) => (ref === "gh-token" ? "pat" : real.getSecret(ref)) };
@@ -164,10 +177,10 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
       owner: "acme",
       repo: "widgets",
       baseBranch: "main",
-      newBranchName: "issue-42",
+      newBranchName: "fix/42-login-redirect",
     },
     mode: "analyze",
-    agent: null,
+    agent: "claude",
     task: "Ask about the proposed scope",
     idempotencyKey: "test-issue-start",
   } satisfies StartIssueDevelopmentInput;
@@ -262,7 +275,7 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
       result: {
         workspaceId: "issue-workspace",
         issueKey: "acme/widgets#42",
-        launched: false,
+        launched: true,
         filesDir: ".strideterm/issues/github/42",
         comments: 1,
         attachments: 1,
@@ -282,6 +295,11 @@ test("starts a verified GitHub issue from mobile, saves the bounded snapshot, an
         owner: "acme",
         repo: "widgets",
       }),
+    );
+    // The first message starts with the issue and the branch, never with the issue's own title.
+    const first = launches.find((launch) => launch?.args.some((arg) => arg.includes("TASK.md")));
+    expect(first?.args).toContain(
+      "Issue 42 - login redirect. Read .strideterm/issues/github/42/TASK.md first and follow its instructions for this issue.",
     );
     expect(download).toHaveBeenCalledOnce();
     const { workspaces, windowSlots, activeWorkspaceId } = fixture.store.getState();

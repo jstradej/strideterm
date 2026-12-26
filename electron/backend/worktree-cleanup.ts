@@ -7,6 +7,7 @@ import type { GitWorktreeCleanupPayload, GitWorktreeCleanupPlanPayload } from ".
 import type { WorktreeCleanupPlan, WorktreeCleanupResult } from "../shared/worktree-integration.js";
 import { checkouts, inspect, repository, uniqueBranch, type Checkout } from "./worktree-integration.js";
 import { canonicalLockKey, sharedReviewGitLocks } from "./review-git/locks.js";
+import { holdsOnlyWorktreeTask } from "./worktree-task-file.js";
 
 // Git lists the long path even when a workspace was opened through an 8.3
 // alias. Expand those aliases for the live workspace check before removal.
@@ -103,7 +104,9 @@ export function createWorktreeCleanup({ git, resolve, blocked, pending, refresh 
       "--untracked-files=normal",
       "--ignore-submodules=none",
     ]);
-    if (ignored.stdout) return "Ignored files or local changes";
+    const runGit = async (args: string[]) => (await git.execGit(entry.path, args)).stdout;
+    if (ignored.stdout && !(await holdsOnlyWorktreeTask(entry.path, ignored.stdout, runGit)))
+      return "Ignored files or local changes";
     const tracked = await git.execGit(entry.path, ["ls-files", "-v", "-z"]);
     if (tracked.stdout.split("\0").some((row) => row && !row.startsWith("H ")))
       return "Index contains skipped or hidden changes";

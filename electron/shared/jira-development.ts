@@ -149,9 +149,12 @@ export function jiraSpecFilePath(issueKey: string): string {
   return `${jiraDevelopmentRelativeDir(issueKey)}/SPEC.md`;
 }
 
-/** The agent's first message. The full instructions live in TASK.md, so they survive a restarted or cleared session. */
-export function jiraDevelopmentKickoff(issueKey: string): string {
-  return `Read ${jiraTaskFilePath(issueKey)} and follow it for Jira issue ${issueKey}.`;
+/**
+ * The agent's first message; it names its tab after `topic`. The full instructions live in TASK.md, so they survive a
+ * restarted or cleared session.
+ */
+export function jiraDevelopmentKickoff(issueKey: string, topic: string): string {
+  return `${topic}. Read ${jiraTaskFilePath(issueKey)} first and follow it for Jira issue ${issueKey}.`;
 }
 
 export type JiraDevelopmentMode = NonNullable<StartJiraDevelopmentInput["mode"]>;

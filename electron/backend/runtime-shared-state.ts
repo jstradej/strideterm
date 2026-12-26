@@ -103,7 +103,14 @@ export interface RuntimeSharedState {
   // the session — the agent stays an ordinary interactive one.
   pendingAgentInitialPrompt: Map<
     string,
-    { prompt: string; agentName: string; executable: string; unattended?: boolean }
+    {
+      prompt: string;
+      agentName: string;
+      executable: string;
+      unattended?: boolean;
+      /** Runs before a launch that carries `prompt`; a throw stops the launch and the entry stays. */
+      prepare?: () => void;
+    }
   >;
   automationSandboxRequests: Map<string, Set<string>>;
   deliverAutomationClosure: (event: AutomationEvent) => Promise<void>;
@@ -259,7 +266,14 @@ export function createRuntimeSharedState(): RuntimeSharedState {
     >(),
     pendingAgentInitialPrompt: new Map<
       string,
-      { prompt: string; agentName: string; executable: string; unattended?: boolean }
+      {
+        prompt: string;
+        agentName: string;
+        executable: string;
+        unattended?: boolean;
+        /** Runs before a launch that carries `prompt`; a throw stops the launch and the entry stays. */
+        prepare?: () => void;
+      }
     >(),
     automationSandboxRequests: new Map<string, Set<string>>(),
     deliverAutomationClosure: async () => {
