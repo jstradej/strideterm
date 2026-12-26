@@ -35,7 +35,7 @@
             Open the {{ row.target.agent }} tab
           </button>
           <div v-if="row.files" class="agent-handoff__files">
-            <button type="button" class="button agent-handoff__copy" @click="copyMessage(row)">
+            <button ref="copyButtons" type="button" class="button agent-handoff__copy" @click="copyMessage(row)">
               {{ copied === row.sessionId ? "Copied" : "Copy message for an agent" }}
             </button>
             <button
@@ -244,6 +244,8 @@ interface Source {
   title: string;
   /** The tab's folder; "" when it is not known as a full path here (`~`, a closed tab). */
   folder: string;
+  /** The Files tab shows only what is under the workspace's folder; a tab may have its own elsewhere. */
+  inFilesTab: boolean;
   checked: boolean;
   started: boolean;
   options?: AgentHandoffOptions;
@@ -265,6 +267,11 @@ function fullPath(folder: string | undefined): string {
   return /^(?:\/|[a-z]:[\\/]|\\\\)\P{Cc}*$/iu.test(folder ?? "") ? folder!.replace(/[\\/]+$/u, "") : "";
 }
 
+function isInside(folder: string, root: string): boolean {
+  const slashes = (value: string) => `${value.replace(/\\/gu, "/")}/`;
+  return Boolean(folder && root) && slashes(folder).startsWith(slashes(root));
+}
+
 function runningStep(operationId: string): string | undefined {
   return app.payload?.operations?.running?.find((operation) => operation.operationId === operationId)?.step;
 }
@@ -278,6 +285,7 @@ const sources = reactive<Source[]>(
       sessionId,
       workspaceId,
       folder: fullPath(panel?.cwd || workspace?.cwd),
+      inFilesTab: isInside(fullPath(panel?.cwd || workspace?.cwd), fullPath(workspace?.cwd)),
       title: panel ? `${panel.title} · ${workspace?.name || workspaceId}` : "A closed tab",
       checked: true,
       started,
@@ -533,7 +541,7 @@ const progress = computed(() =>
           const directory = source.folder ? `${source.folder}/${outcome.directory}` : "";
           files = {
             name,
-            path: directory && `${directory}/${name}`,
+            path: directory && source.inFilesTab ? `${directory}/${name}` : "",
             // The full path also works for an agent in another folder.
             message: handoffPrompt(directory ? `"${directory}"` : outcome.directory, outcome.summary),
           };
@@ -575,6 +583,12 @@ const opening = ref(false);
 const openButton = ref<HTMLButtonElement>();
 // Going to the new tab is what usually comes next, so Enter does it.
 watch(openButton, (button) => button?.focus({ preventScroll: true }));
+const copyButtons = ref<HTMLButtonElement[]>([]);
+watch(
+  () => progress.value.length === 1 && Boolean(progress.value[0]!.files),
+  (saved) => saved && copyButtons.value[0]?.focus({ preventScroll: true }),
+  { flush: "post" },
+);
 
 // Closing the dialog earlier ends this too, so nobody is moved after they went on elsewhere.
 const follow = ref(false);

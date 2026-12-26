@@ -332,10 +332,11 @@ describe("AgentHandoffDialog", () => {
     expect(wrapper.emitted("cancel")).toHaveLength(1);
   });
 
-  async function savedFiles(summary: boolean) {
+  async function savedFiles(summary: boolean, tabFolder?: string) {
     const store = useAppStore();
     const state = payload(["a"]);
     state.appState.workspaces[0]!.cwd = "/work/my web/";
+    if (tabFolder) state.appState.workspaces[0]!.panels[0]!.cwd = tabFolder;
     store.payload = state;
     const wrapper = await open();
     await wrapper.get('input[value="files"]').setValue();
@@ -366,6 +367,7 @@ describe("AgentHandoffDialog", () => {
       const wrapper = await savedFiles(true);
       expect(wrapper.text()).toContain("The files are ready.");
       const copy = wrapper.get(".agent-handoff__copy");
+      expect(document.activeElement).toBe(copy.element);
       await copy.trigger("click");
       await flushPromises();
       expect(wrapper.get('[role="alert"]').text()).toBe("The message could not be copied.");
@@ -380,6 +382,17 @@ describe("AgentHandoffDialog", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it.each([
+    ["/work/my web/packages/api", true],
+    ["/work/my web-other", false],
+    ["~/elsewhere", false],
+  ])("offers to open the file of a tab in %s: %s", async (folder, offered) => {
+    const wrapper = await savedFiles(true, folder);
+    expect(wrapper.find(".agent-handoff__file").exists()).toBe(offered);
+    expect(wrapper.find(".agent-handoff__copy").exists()).toBe(true);
+    wrapper.unmount();
   });
 
   it("opens the saved file in the Files tab and stays open when that fails", async () => {
