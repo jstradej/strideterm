@@ -17,6 +17,7 @@ const hostKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.e
   format: "pem",
 });
 const cleanups: (() => Promise<void>)[] = [];
+let lastConnection: Connection | undefined;
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -33,12 +34,14 @@ async function listen(
     onResize: (size: { cols: number; rows: number }) => void;
   },
   classicalOnly = false,
+  hostKeys: (string | Buffer)[] = [hostKey],
 ) {
   const connections = new Set<Connection>();
   const server = new Server(
-    { hostKeys: [hostKey], algorithms: classicalOnly ? { kex: ["curve25519-sha256"] } : undefined },
+    { hostKeys, algorithms: classicalOnly ? { kex: ["curve25519-sha256"] } : undefined },
     (connection) => {
       connections.add(connection);
+      lastConnection = connection;
       connection.on("error", () => {});
       connection.on("close", () => connections.delete(connection));
       connection.on("authentication", authenticate);
@@ -238,6 +241,50 @@ describe("Built-in SSH over a real loopback connection", () => {
     await instance.acceptHostKey(event.sessionId, "once", event.promptId);
     expect((await connecting).ready).toBe(true);
     expect(instance.store.getState().ssh!.knownHosts).toEqual({});
+  });
+
+  test("a key accepted once is not asked about again when the same connection renews its keys", async () => {
+    const port = await listen((context) => context.accept());
+    const instance = manager();
+    const prompts: string[] = [];
+    instance.on("ssh:host-key-change", (event: { sessionId: string; promptId: string }) => {
+      prompts.push(event.promptId);
+      void instance.acceptHostKey(event.sessionId, "once", event.promptId);
+    });
+    await connect(instance, port, { methods: ["password"] }, "loopback", "warn");
+    expect(prompts).toHaveLength(1);
+    await new Promise<void>((resolve) => lastConnection!.rekey(() => resolve()));
+    expect(prompts).toHaveLength(1);
+    expect(instance.store.getState().ssh!.knownHosts).toEqual({});
+  });
+
+  test("a server with several keys presents the saved one", async () => {
+    const ed25519 = utils.generateKeyPairSync("ed25519").private;
+    const ecdsa = utils.generateKeyPairSync("ecdsa", { bits: 256 }).private;
+    for (const [saved, keyType] of [
+      [ecdsa, "ecdsa-sha2-nistp256"],
+      [hostKey as string, "ssh-rsa"],
+    ]) {
+      const port = await listen(
+        (context) => context.accept(),
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        [ed25519, ecdsa, hostKey as string],
+      );
+      const instance = manager();
+      const parsed = utils.parseKey(saved);
+      if (parsed instanceof Error || Array.isArray(parsed)) throw new Error("bad key");
+      const fingerprint = `SHA256:${crypto.createHash("sha256").update(parsed.getPublicSSH()).digest("base64").replace(/=+$/, "")}`;
+      await instance.store.mutate((state) => {
+        state.ssh!.knownHosts![`127.0.0.1:${port}`] = { fingerprint, keyType, addedAt: "now" };
+      });
+      const session = await connect(instance, port, { methods: ["password"] }, "loopback", "strict");
+      expect(session.security.hops?.[0]).toMatchObject({ verification: "known", fingerprint });
+    }
   });
 
   test.each(["strict", "accept-new"])("%s explains a changed key without prompting or replacing it", async (policy) => {

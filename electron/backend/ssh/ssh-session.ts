@@ -15,6 +15,15 @@ import type { HostKeyVerdict } from "./ssh-known-hosts.js";
 
 const { Client } = ssh2;
 
+/** Signature algorithms that make a server present a host key of the saved type. */
+const HOST_KEY_ALGORITHMS: Record<string, string[]> = {
+  "ssh-ed25519": ["ssh-ed25519"],
+  "ecdsa-sha2-nistp256": ["ecdsa-sha2-nistp256"],
+  "ecdsa-sha2-nistp384": ["ecdsa-sha2-nistp384"],
+  "ecdsa-sha2-nistp521": ["ecdsa-sha2-nistp521"],
+  "ssh-rsa": ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"],
+};
+
 const KEEPALIVE_INTERVAL = 30000;
 const KEEPALIVE_MAX = 3;
 const READY_TIMEOUT = 20000;
@@ -79,6 +88,7 @@ interface JumpEntry {
   host: HostLike;
   auth: AuthConfig;
   verify?: (args: { key: Buffer }) => HostKeyVerdict;
+  savedKeyType?: string;
   onAccepted?: (info: HostKeyInfo) => void;
   onAuthPrompt?: (info: AuthPromptInfo) => void;
   onPasswordPrompt?: (finish: (password: string | null) => void) => void;
@@ -104,6 +114,8 @@ interface SshSessionOpts {
   jumps?: JumpEntry[];
   dimensions?: { cols: number; rows: number };
   verify?: (args: { key: Buffer }) => HostKeyVerdict;
+  /** Type of the host key saved for this host, which the server is asked to present first. */
+  savedKeyType?: string;
   onData?: (data: string) => void;
   onExit?: (exit: ExitInfo) => void;
   onAuthPrompt?: (info: AuthPromptInfo) => void;
@@ -170,6 +182,7 @@ export class SshSession {
   jumps: JumpEntry[];
   dimensions: { cols: number; rows: number };
   verify?: (args: { key: Buffer }) => HostKeyVerdict;
+  private readonly savedKeyType?: string;
   onData?: (data: string) => void;
   onExit?: (exit: ExitInfo) => void;
   onAuthPrompt?: (info: AuthPromptInfo) => void;
@@ -203,6 +216,7 @@ export class SshSession {
     );
     this.dimensions = opts.dimensions || { cols: 80, rows: 24 };
     this.verify = opts.verify;
+    this.savedKeyType = opts.savedKeyType;
     this.onData = opts.onData;
     this.onExit = opts.onExit;
     this.onAuthPrompt = opts.onAuthPrompt;
@@ -263,8 +277,14 @@ export class SshSession {
     if (this.ready && !this.ended) this.onSecurityChange?.();
   }
 
-  private algorithmsFor(host: HostLike): ConnectConfig["algorithms"] {
-    const defaults = host.advanced?.algorithms;
+  private algorithmsFor(host: HostLike, savedKeyType?: string): ConnectConfig["algorithms"] {
+    // A server with several keys must present the saved one, or its other key looks like a changed key. This only
+    // reorders the list: a server that no longer has the saved type still reaches the changed-key check.
+    const preferred = Object.hasOwn(HOST_KEY_ALGORITHMS, savedKeyType || "") && HOST_KEY_ALGORITHMS[savedKeyType!];
+    const defaults =
+      preferred && !host.advanced?.algorithms?.serverHostKey
+        ? { ...host.advanced?.algorithms, serverHostKey: { remove: preferred, prepend: preferred } }
+        : host.advanced?.algorithms;
     if (!this.host.advanced?.requireHybridKex && !host.advanced?.requireHybridKex) return defaults;
     // ssh2 2.x validates this exact allowlist against runtime capabilities.
     // @types/ssh2 still describes 1.x, before the hybrid was added.
@@ -511,7 +531,7 @@ export class SshSession {
             port: jump.host.port || 22,
             username: jump.host.username,
             ...jumpAuth,
-            algorithms: this.algorithmsFor(jump.host),
+            algorithms: this.algorithmsFor(jump.host, jump.savedKeyType),
             readyTimeout: 0,
             hostVerifier: this._makeHostVerifier(
               jump.host,
@@ -614,7 +634,7 @@ export class SshSession {
       keepaliveCountMax: this.host.advanced?.keepaliveCountMax ?? KEEPALIVE_MAX,
       compress: this.host.advanced?.compression !== false,
       agentForward: this.host.advanced?.agentForward === true,
-      algorithms: this.algorithmsFor(this.host),
+      algorithms: this.algorithmsFor(this.host, this.savedKeyType),
       hostVerifier: this._makeHostVerifier(
         this.host,
         this.trackVerification(this.jumps.length, this.verify),
@@ -875,6 +895,9 @@ export class SshSession {
     onAccepted?: (info: HostKeyInfo) => void,
     onDecision?: (info: HostKeyDecisionInfo, callback: (accept: boolean) => void) => void,
   ): (keyOrHash: Buffer, callback: (valid: boolean) => void) => boolean | undefined {
+    // ssh2 asks again at every key renewal. A key accepted once is saved nowhere, and a second question in the middle
+    // of a session would break the connection.
+    let approved = "";
     return (keyOrHash: Buffer, callback: (valid: boolean) => void): boolean | undefined => {
       try {
         const result: HostKeyVerdict | { ok: true } = verify ? verify({ key: keyOrHash }) : { ok: true };
@@ -896,6 +919,10 @@ export class SshSession {
             keyType?: string;
             previous?: { fingerprint: string; keyType: string; addedAt: string } | null;
           };
+          if (approved && mismatch.fingerprint === approved) {
+            if (typeof callback === "function") callback(true);
+            return true;
+          }
           const decision = onDecision || this.onHostKeyDecision;
           // warn asks before trusting first contact and allows an explicit
           // replacement after a key change. accept-new and strict reject
@@ -910,6 +937,7 @@ export class SshSession {
                 previous: mismatch.previous || null,
               },
               (accept) => {
+                if (accept) approved = mismatch.fingerprint || "";
                 if (accept && typeof onAccepted === "function") {
                   onAccepted({
                     fingerprint: mismatch.fingerprint || "",

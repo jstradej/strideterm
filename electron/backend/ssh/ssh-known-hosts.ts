@@ -53,6 +53,12 @@ function hostKey(host: HostLike, known?: Record<string, unknown>): string {
   return `${host.host.toLowerCase()}:${port}`;
 }
 
+/** Host key type saved for the endpoint; empty for a host without a saved key. */
+export function savedHostKeyType(store: Store, host: HostLike): string {
+  const known = store.getState().ssh?.knownHosts;
+  return String((known?.[hostKey(host, known)] as Partial<KnownHostEntry> | undefined)?.keyType || "");
+}
+
 /**
  * Inspect a presented host key against the known-hosts store.
  * Returns a structured verdict:

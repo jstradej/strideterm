@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
 import ssh2 from "ssh2";
 import { SshSession } from "./ssh-session.js";
-import { verifyHostKey, recordHostKey } from "./ssh-known-hosts.js";
+import { verifyHostKey, recordHostKey, savedHostKeyType } from "./ssh-known-hosts.js";
 import type { Store as KnownHostsStore } from "./ssh-known-hosts.js";
 import { buildAuth } from "./ssh-auth.js";
 import type { SshHostUpdate } from "../ipc-schemas.js";
@@ -372,6 +372,7 @@ export class SshManager extends EventEmitter {
       host: HostRecord;
       auth: typeof auth;
       verify: (args: { key: Buffer }) => ReturnType<typeof verifyHostKey>;
+      savedKeyType: string;
       onAccepted: (info: { fingerprint: string; keyType: string; first?: boolean }) => void;
       onAuthPrompt: (info: {
         name: string;
@@ -412,6 +413,7 @@ export class SshManager extends EventEmitter {
           host: jHost,
           auth: jAuth,
           verify: ({ key }) => verifyHostKey(this.store as KnownHostsStore, jHost, { key }),
+          savedKeyType: savedHostKeyType(this.store as KnownHostsStore, jHost),
           onAccepted: (info) => {
             if (!info.first || this.pendingPrompts.get(sessionId) !== pending) return;
             recordHostKey(
@@ -481,6 +483,7 @@ export class SshManager extends EventEmitter {
       jumps,
       dimensions: { cols, rows },
       verify: ({ key }) => verifyHostKey(this.store as KnownHostsStore, host, { key }),
+      savedKeyType: savedHostKeyType(this.store as KnownHostsStore, host),
       onData,
       onExit: (exit) => {
         // Generation guard: a late stream/client close from a SUPERSEDED
