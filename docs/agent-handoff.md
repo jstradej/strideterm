@@ -26,6 +26,8 @@ With **Ask the agent for a summary first**, strIDEterm sends one message to the 
 
 While the handoff waits, you can close the dialog; opening it again from the same tab shows the step, until the page or window is reloaded. **Don't wait** goes on without the summary. The handoff also goes on without it if the agent is interrupted, hits its limit, does not write the file in time or its tab is closed. The notification says which happened.
 
+When the handoff is done, the dialog offers a button that takes you to the tab that carries on. **Close** leaves you where you are.
+
 If you do not ask for a summary while the agent is working, it keeps working in the same folder as the new one.
 
 ## What is in the files

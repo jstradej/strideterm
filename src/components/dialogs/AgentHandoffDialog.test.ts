@@ -163,11 +163,11 @@ describe("AgentHandoffDialog", () => {
     expect(wrapper.text()).toContain("Tab a · Web");
     expect(wrapper.text()).toContain("The agent asks for permission.");
 
-    await wrapper.get(".agent-handoff__run button").trigger("click");
+    await wrapper.get(".agent-handoff__skip").trigger("click");
     await flushPromises();
     expect(sent()[1]).toMatchObject({ mode: "snapshot", target: sent()[0]!.target, note: "Finish it" });
     expect(sent()[1]!.idempotencyKey).toBe(sent()[0]!.idempotencyKey);
-    expect(wrapper.find(".agent-handoff__run button").exists()).toBe(false);
+    expect(wrapper.find(".agent-handoff__skip").exists()).toBe(false);
 
     useAppStore().reportOperationFinished({
       operationId: "op-1",
@@ -178,6 +178,65 @@ describe("AgentHandoffDialog", () => {
     });
     await nextTick();
     expect(wrapper.text()).toContain("The new tab could not be started.");
+  });
+
+  async function finishedHandoff() {
+    const wrapper = await open();
+    await submit(wrapper);
+    expect(wrapper.find('[data-testid="handoff-running-note"]').exists()).toBe(true);
+    expect(wrapper.find(".agent-handoff__open").exists()).toBe(false);
+    useAppStore().reportOperationFinished({
+      operationId: "op-1",
+      kind: "agent.handoff",
+      profileId: "default",
+      finishedAt: "2026-11-20T10:05:00.000Z",
+      result: {
+        sourceSessionId: "ws:a",
+        sourceProvider: "claude",
+        directory: ".strideterm/handoffs/one",
+        summary: true,
+        target: "new-tab",
+        targetSessionId: "ws:b",
+        targetProvider: "codex",
+      },
+    });
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("leads to the new tab once the handoff is done", async () => {
+    const store = useAppStore();
+    const workspace = vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue(undefined);
+    const activate = vi.spyOn(store, "activateView").mockResolvedValue(undefined);
+    const wrapper = await finishedHandoff();
+    expect(wrapper.get("h2").text()).toBe("Handed over to Codex CLI");
+    expect(wrapper.find('[data-testid="handoff-running-note"]').exists()).toBe(false);
+    const button = wrapper.get(".agent-handoff__open");
+    expect(document.activeElement).toBe(button.element);
+    await button.trigger("click");
+    await flushPromises();
+    expect(workspace).toHaveBeenCalledWith("ws");
+    expect(activate).toHaveBeenCalledWith("ws:b");
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("says why the new tab could not be opened, and hides the button once that tab is closed", async () => {
+    const store = useAppStore();
+    vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue(undefined);
+    vi.spyOn(store, "activateView").mockRejectedValue(new Error("The tab is gone."));
+    const wrapper = await finishedHandoff();
+    await wrapper.get(".agent-handoff__open").trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toBe("The tab is gone.");
+    expect(showError).toHaveBeenCalledWith("Could not open the Codex CLI tab", expect.any(Error), {
+      workspaceId: "ws",
+    });
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    store.payload = payload(["a"]);
+    await nextTick();
+    expect(wrapper.find(".agent-handoff__open").exists()).toBe(false);
+    wrapper.unmount();
   });
 
   it("opens on the running step when it is reopened", async () => {

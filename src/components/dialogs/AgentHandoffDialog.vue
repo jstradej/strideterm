@@ -1,32 +1,58 @@
 <template>
-  <div class="dialog agent-handoff" role="dialog" aria-modal="true" aria-label="Hand over to another agent">
+  <div class="dialog agent-handoff" role="dialog" aria-modal="true" :aria-label="headline">
     <div class="dialog__header">
       <div>
         <p class="eyebrow">Agent handoff</p>
-        <h2>Hand over to another agent</h2>
+        <h2>{{ headline }}</h2>
       </div>
-      <button type="button" class="button button--ghost" @click="emit('cancel')">Close</button>
+      <button v-if="view === 'form'" type="button" class="button button--ghost" @click="emit('cancel')">Close</button>
     </div>
 
     <div v-if="view === 'progress'" class="form">
       <ul class="agent-handoff__list" aria-live="polite">
         <li v-for="row in progress" :key="row.sessionId" class="agent-handoff__run">
-          <strong>{{ row.title }}</strong>
-          <span :class="{ 'agent-handoff__error': row.failed }">{{ row.text }}</span>
+          <p v-if="progress.length === 1" class="agent-handoff__note">From {{ row.title }}</p>
+          <strong v-else>{{ row.title }}</strong>
+          <p class="agent-handoff__result" :class="{ 'agent-handoff__error': row.failed }">{{ row.text }}</p>
+          <p v-for="detail in row.details" :key="detail" class="agent-handoff__note">{{ detail }}</p>
           <button
             v-if="row.canSkip"
             type="button"
-            class="button button--ghost"
+            class="button button--ghost agent-handoff__skip"
             :disabled="skipping === row.sessionId"
             title="Go on with the saved state only, without the agent's summary."
             @click="skip(row.sessionId)"
           >
             Don't wait
           </button>
-          <span v-if="row.error" class="agent-handoff__error" role="alert">{{ row.error }}</span>
+          <button
+            v-if="row.target && progress.length > 1"
+            type="button"
+            class="button button--ghost agent-handoff__open"
+            :disabled="opening"
+            @click="openTarget(row)"
+          >
+            Open the {{ row.target.agent }} tab
+          </button>
+          <p v-if="row.error" class="agent-handoff__error" role="alert">{{ row.error }}</p>
         </li>
       </ul>
-      <p class="form__hint">You can close this dialog. The handoff goes on, and Alerts say how it ended.</p>
+      <p v-if="progress.some((row) => !row.done)" class="agent-handoff__note" data-testid="handoff-running-note">
+        You can close this dialog. The handoff goes on, and Alerts say how it ended.
+      </p>
+      <footer class="dialog__footer dialog__footer--end">
+        <button type="button" class="button button--ghost" @click="emit('cancel')">Close</button>
+        <button
+          v-if="onlyTarget?.target"
+          ref="openButton"
+          type="button"
+          class="button agent-handoff__open"
+          :disabled="opening"
+          @click="openTarget(onlyTarget)"
+        >
+          Open the {{ onlyTarget.target.agent }} tab
+        </button>
+      </footer>
     </div>
 
     <form v-else class="form" @submit.prevent="submit">
@@ -137,7 +163,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   AGENT_HANDOFF_STEPS,
   type AgentHandoffOptions,
@@ -420,23 +446,72 @@ const progress = computed(() =>
       const run = handoffs.runs[source.sessionId]!;
       const done = outcomeOf(run.operationId);
       const step = runningStep(run.operationId);
+      let title = "Handing over";
       let text = step ? (AGENT_HANDOFF_STEPS[step as AgentHandoffStep] ?? "Working…") : "Starting…";
-      if (done) {
-        text =
-          "error" in done
-            ? done.error.message
-            : describeAgentHandoff(done.result as unknown as AgentHandoffOutcome).body;
+      let details: string[] = [];
+      let target: { sessionId: string; agent: string } | undefined;
+      if (done && "error" in done) {
+        title = "Handoff failed";
+        text = done.error.message;
+      } else if (done) {
+        const outcome = done.result as unknown as AgentHandoffOutcome;
+        const description = describeAgentHandoff(outcome);
+        title = description.title;
+        [text = "", ...details] = description.body.split("\n");
+        if (outcome.targetSessionId && canOpen(outcome.targetSessionId))
+          target = { sessionId: outcome.targetSessionId, agent: agentName(outcome.targetProvider) };
       }
       return {
         sessionId: source.sessionId,
+        workspaceId: source.workspaceId,
         title: source.title,
+        headline: title,
         text,
+        details,
+        target,
+        done: Boolean(done),
         failed: Boolean(done && "error" in done),
         canSkip: !done && run.input.mode === "ask" && step !== "starting-target",
         error: source.error,
       };
     }),
 );
+
+const headline = computed(() =>
+  view.value === "progress" && progress.value.length === 1 ? progress.value[0]!.headline : "Hand over to another agent",
+);
+const onlyTarget = computed(() =>
+  progress.value.length === 1 && progress.value[0]!.target ? progress.value[0] : undefined,
+);
+
+/** The tab may have been closed meanwhile, or belong to a profile that is not on screen. */
+function canOpen(sessionId: string): boolean {
+  const { workspaceId, panel } = findPanel(sessionId);
+  return Boolean(panel) && app.filteredWorkspaces.some((workspace) => workspace.id === workspaceId);
+}
+
+const opening = ref(false);
+const openButton = ref<HTMLButtonElement>();
+// Going to the new tab is what usually comes next, so Enter does it.
+watch(openButton, (button) => button?.focus({ preventScroll: true }));
+
+async function openTarget(row: (typeof progress.value)[number]): Promise<void> {
+  const source = sources.find((item) => item.sessionId === row.sessionId);
+  if (!row.target || !source || opening.value) return;
+  opening.value = true;
+  source.error = undefined;
+  try {
+    const { workspaceId } = findPanel(row.target.sessionId);
+    if (workspaceId !== app.myActiveWorkspaceId) await app.activateWorkspaceInGrid(workspaceId);
+    await app.activateView(row.target.sessionId);
+    if (mounted) emit("cancel");
+  } catch (cause) {
+    source.error = userFacingMessage(cause, "The tab could not be opened.");
+    notifications.showError(`Could not open the ${row.target.agent} tab`, cause, { workspaceId: row.workspaceId });
+  } finally {
+    opening.value = false;
+  }
+}
 
 async function skip(sessionId: string): Promise<void> {
   const run = handoffs.runs[sessionId];
@@ -531,9 +606,11 @@ async function skip(sessionId: string): Promise<void> {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.agent-handoff__run > span {
-  font-size: 13px;
-  white-space: pre-line;
+.agent-handoff__run > strong,
+.agent-handoff__result {
+  margin: 0;
+  font-size: var(--font-size-body);
+  line-height: 1.4;
 }
 @media (pointer: coarse) {
   .agent-handoff button,
