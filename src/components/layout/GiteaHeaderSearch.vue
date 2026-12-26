@@ -404,6 +404,8 @@ onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer);
   searchGeneration++;
   repositoryGeneration++;
+  // A creation still running reports its failure as a toast once its form is gone.
+  draft.value = undefined;
 });
 
 defineExpose({ searchNow });

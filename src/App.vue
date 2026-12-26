@@ -972,7 +972,10 @@ function updateMobileKeyboardVisible(): void {
 }
 
 function onMobileKeyboardFocusOut(event: FocusEvent): void {
-  if (event.relatedTarget instanceof Element && event.relatedTarget.matches(".mobile-keyboard-btn")) return;
+  // Moving to another field keeps the keyboard up; focusin follows. Measuring in between, with nothing focused,
+  // would take the height above the keyboard for the idle one.
+  if (event.relatedTarget instanceof Element && event.relatedTarget.matches(`.mobile-keyboard-btn, ${textField}`))
+    return;
   updateMobileKeyboardVisible();
 }
 

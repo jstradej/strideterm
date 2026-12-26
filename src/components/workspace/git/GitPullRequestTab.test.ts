@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi, onTestFinished } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
 import { reactive } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 
@@ -139,6 +140,8 @@ async function fillAndSubmit(wrapper: ReturnType<typeof mountTab>) {
   await wrapper.find(".git-operation-actions button").trigger("click");
   await flushPromises();
 }
+
+beforeEach(() => setActivePinia(createPinia()));
 
 test("finds open GitHub PR candidates on demand for the local and target branches", async () => {
   const valid = {

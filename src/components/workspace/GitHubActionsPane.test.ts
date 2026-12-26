@@ -641,3 +641,25 @@ test("says a rerun may have started when the phone lost the answer", async () =>
   expect(wrapper.findAll("button").some((button) => button.text() === "Rerun failed jobs")).toBe(false);
   wrapper.unmount();
 });
+
+test("follows a command whose first answer arrives after the user left the view", async () => {
+  Object.assign(client, { remote: true, mobile: true, capable: true });
+  const wrapper = await openFailedRun();
+  let answer: (result: unknown) => void = () => {};
+  api.runGitHubActionsCommand
+    .mockResolvedValueOnce(rerunPreview)
+    .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  const showError = vi.spyOn(useNotificationStore(), "showError");
+  await press(wrapper, "Rerun failed jobs");
+  await press(wrapper, "Confirm rerun");
+  wrapper.unmount();
+  answer({ kind: "pending", operationId: "op-1" });
+  await flushPromises();
+  expect(showError).not.toHaveBeenCalled();
+  operations.lastResults.value = [{ operationId: "op-1", result: { kind: "rejected" } }];
+  await flushPromises();
+  expect(showError).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("Rerun failed jobs failed"),
+    expect.stringContaining("GitHub rejected"),
+  );
+});

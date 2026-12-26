@@ -782,7 +782,10 @@ async function runCommand(action: GitHubActionsCommand, jobId?: number, confirma
     if (generation !== current) {
       // The view moved on (account change, unmount). A preview changed nothing, but a write's outcome must still
       // reach the user.
-      if (result.kind !== "preview") reportHiddenCommandOutcome(action, targetRepository, attempt.run.id, result.kind);
+      if (result.kind === "pending" && result.operationId)
+        awaitOutcome(result.operationId, action, targetRepository, attempt.run.id, current);
+      else if (result.kind !== "preview")
+        reportHiddenCommandOutcome(action, targetRepository, attempt.run.id, result.kind);
       return;
     }
     if (result.kind === "preview") {

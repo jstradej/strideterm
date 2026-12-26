@@ -56,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, ref } from "vue";
 import type {
   GitHubPullRequestLabelsRequest,
   GitHubPullRequestAssigneesRequest,
@@ -68,6 +68,7 @@ import type {
 import { userFacingMessage } from "../../../lib/error-message.js";
 import { mayHaveBeenCreated } from "../../../lib/new-issue.js";
 import { rlog } from "../../../lib/renderer-log.js";
+import { useNotificationStore } from "../../../stores/notifications.js";
 
 const props = defineProps<{
   target: Omit<GitHubPullRequestLabelsRequest, "labels" | "confirmation">;
@@ -76,6 +77,9 @@ const props = defineProps<{
   updateAssignees?: (request: GitHubPullRequestAssigneesRequest) => Promise<GitHubPullRequestAssigneesResult>;
   requestReviewer?: (request: GitHubPullRequestReviewerRequest) => Promise<GitHubPullRequestReviewerResult>;
 }>();
+const notifications = useNotificationStore();
+let unmounted = false;
+onBeforeUnmount(() => (unmounted = true));
 const text = ref("");
 const message = ref("");
 const failed = ref(false);
@@ -128,6 +132,8 @@ async function submit() {
         ? "The change may have reached GitHub. Check the pull request before trying again."
         : userFacingMessage(error, `Could not update GitHub ${props.field}.`);
     rlog("warn", "[github-pr] metadata change failed", { field: props.field, err: error });
+    // The user may have left the pull request before the answer.
+    if (unmounted) notifications.showError(`Could not update GitHub ${props.field}`, message.value);
   } finally {
     busy.value = false;
   }

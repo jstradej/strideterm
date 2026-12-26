@@ -74,6 +74,17 @@ describe("operation:finished reporting", () => {
     }
   });
 
+  it("leaves the outcome of a GitHub Actions command to its view", () => {
+    const { actions } = makeActions();
+    actions.reportOperationFinished({
+      ...started,
+      operationId: "op-actions",
+      kind: "github-actions-command",
+      result: { kind: "rejected" },
+    });
+    expect(useNotificationStore().sessions).toHaveLength(0);
+  });
+
   it("reports automation worktree creation as a navigable operation", () => {
     const { actions } = makeActions();
     actions.reportOperationFinished({

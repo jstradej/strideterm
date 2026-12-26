@@ -559,6 +559,9 @@ export function createOperationReports(ctx: OperationReportsCtx) {
     ) {
       return;
     }
+    // The Actions view reports the outcome, also after the user left it. A rejected command is a result here,
+    // not an error, so the generic text below would call it finished.
+    if (operation.kind === "github-actions-command" && !("error" in operation)) return;
     // The started agent is on screen; only a failed start is news.
     if (operation.kind === OPERATION_KIND_WORKTREE_AGENT && !("error" in operation)) return;
     // The upload form shows its own per-file results; only a problem is worth a notification.

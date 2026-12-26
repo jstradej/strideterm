@@ -95,3 +95,18 @@ test.each([
   expect(wrapper.find('form [type="submit"]').attributes("disabled") !== undefined).toBe(uncertain);
   wrapper.unmount();
 });
+
+test("reports a creation that fails after the search was closed", async () => {
+  const showError = vi.spyOn(useNotificationStore(), "showError");
+  let fail: (cause: Error) => void = () => {};
+  const { wrapper } = await open("Login fails", () => new Promise((_, reject) => (fail = reject)));
+  await button(wrapper, "New issue")!.trigger("click");
+  await wrapper.find("form").trigger("submit");
+  wrapper.unmount();
+  fail(new Error("Gitea request failed (422)"));
+  await flushPromises();
+  expect(showError).toHaveBeenCalledExactlyOnceWith(
+    "Could not create the Gitea issue",
+    expect.stringContaining("Gitea request failed (422)"),
+  );
+});

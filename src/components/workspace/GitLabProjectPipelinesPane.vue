@@ -253,9 +253,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import CustomSelect from "../common/CustomSelect.vue";
 import { useAppStore } from "../../stores/app.js";
+import { useNotificationStore } from "../../stores/notifications.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { rlog } from "../../lib/renderer-log.js";
 import { canRunRepositoryActions, isLocalDesktop } from "../../lib/repository-actions.js";
@@ -529,6 +530,18 @@ function clearProjectData() {
   error.value = "";
   logError.value = "";
 }
+const notifications = useNotificationStore();
+let unmounted = false;
+onBeforeUnmount(() => {
+  unmounted = true;
+  generation++;
+});
+/** A retry, cancel or start whose view was left, or moved to another project, before it failed. */
+function reportHiddenFailure(title: string, message: string, requestGeneration: number): boolean {
+  if (!unmounted && requestGeneration === generation) return false;
+  notifications.showError(title, message);
+  return true;
+}
 function onError(context: string, value: unknown) {
   const message = userFacingMessage(value);
   rlog("error", `GitLab project pipelines: ${context}`, { error: message });
@@ -689,6 +702,8 @@ async function confirmAction() {
     let message = onError(`${action.kind} failed`, value);
     const lost = mayHaveBeenCreated(value);
     if (lost) message = "The request may have reached GitLab. Check the pipeline before trying again.";
+    if (reportHiddenFailure(`GitLab pipeline #${action.pipeline.id} ${action.kind} failed`, message, requestGeneration))
+      return;
     if (lost || message.startsWith("GitLab did not confirm")) {
       pendingAction.value = undefined;
       await loadPipelines(true);
@@ -731,6 +746,7 @@ async function confirmRun() {
     await loadPipelines(true);
   } catch (value) {
     const message = onError("pipeline start failed", value);
+    if (reportHiddenFailure("GitLab pipeline start failed", message, requestGeneration)) return;
     if (message.startsWith("GitLab did not confirm")) {
       pendingRun.value = undefined;
       await loadPipelines(true);
