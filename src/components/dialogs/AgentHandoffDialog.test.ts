@@ -4,6 +4,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import AgentHandoffDialog from "./AgentHandoffDialog.vue";
 import CustomSelect from "../common/CustomSelect.vue";
+import ModelCombobox from "../common/ModelCombobox.vue";
 import { useAppStore } from "../../stores/app.js";
 import { useNotificationStore } from "../../stores/notifications.js";
 import { apiKey } from "../../types/keys.js";
@@ -98,6 +99,34 @@ describe("AgentHandoffDialog", () => {
     expect(select.options[0]!.label).toBe("Claude Code (same limit, 94% used)");
     expect(wrapper.get('[data-testid="handoff-snapshot-note"]').text()).toContain(".strideterm/handoffs/snap");
     expect(wrapper.text()).toContain("strIDEterm sends one message to the agent");
+  });
+
+  it("sends the chosen model and effort, and drops them with another agent", async () => {
+    const wrapper = await open();
+    const select = (label: string) =>
+      wrapper
+        .findAllComponents(CustomSelect)
+        .find((item) => (item.props() as { ariaLabel?: string }).ariaLabel === label);
+    const model = wrapper.getComponent(ModelCombobox);
+    model.vm.$emit("update:modelValue", "gpt-6.1-sol");
+    select("Effort")!.vm.$emit("update:modelValue", "ultra");
+    await nextTick();
+    select("Agent for the new tab")!.vm.$emit("update:modelValue", "gemini");
+    await nextTick();
+    expect(model.props()).toMatchObject({ modelValue: "" });
+    expect(select("Effort")).toBeUndefined();
+
+    select("Agent for the new tab")!.vm.$emit("update:modelValue", "codex");
+    await nextTick();
+    model.vm.$emit("update:modelValue", "not a model");
+    await nextTick();
+    expect(wrapper.get('button[type="submit"]').attributes("disabled")).toBeDefined();
+    model.vm.$emit("update:modelValue", "gpt-6.1-sol");
+    select("Effort")!.vm.$emit("update:modelValue", "high");
+    await nextTick();
+    await submit(wrapper);
+    expect(() => startAgentHandoffSchema.parse(sent()[0])).not.toThrow();
+    expect(sent()[0]!.target).toEqual({ kind: "new-tab", provider: "codex", model: "gpt-6.1-sol", effort: "high" });
   });
 
   it("offers another account of the same agent without the limit of the default one", async () => {

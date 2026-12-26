@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  EFFORT_LEVELS,
+  MODEL_ID_MAX_LENGTH,
+  MODEL_ID_RULE,
+  PROVIDER_CHOICES,
+  isValidModelId,
+} from "./agent-provider-catalog.js";
 import { parseAgentCommand, type AgentCliProvider } from "./agent-ssh.js";
 import type { OperationFinished } from "./operation-events.js";
 
@@ -22,7 +29,20 @@ export const startAgentHandoffSchema = z
     mode: z.enum(["ask", "snapshot"]),
     target: z.discriminatedUnion("kind", [
       /** A new tab in the same workspace, started on the handoff files. */
-      z.object({ kind: z.literal("new-tab"), provider: z.enum(HANDOFF_PROVIDERS) }).strict(),
+      z
+        .object({
+          kind: z.literal("new-tab"),
+          provider: z.enum(HANDOFF_PROVIDERS),
+          /** Absent keeps what the agent's tab template sets. */
+          model: z.string().trim().min(1).max(MODEL_ID_MAX_LENGTH).refine(isValidModelId, MODEL_ID_RULE).optional(),
+          effort: z.enum(EFFORT_LEVELS).optional(),
+        })
+        .strict()
+        .refine(
+          ({ provider, effort }) =>
+            !effort || Boolean(PROVIDER_CHOICES.find(({ id }) => id === provider)?.effortLevels.includes(effort)),
+          { path: ["effort"], message: "This agent does not offer that effort level." },
+        ),
       /** An agent tab already open in the same workspace: the message is put in its input line, the user sends it. */
       z.object({ kind: z.literal("open-tab"), sessionId: id }).strict(),
       /** Only write the files. */
@@ -37,6 +57,7 @@ export const startAgentHandoffSchema = z
 
 export type StartAgentHandoffInput = z.infer<typeof startAgentHandoffSchema>;
 export type AgentHandoffTarget = StartAgentHandoffInput["target"];
+export type AgentHandoffNewTab = Extract<AgentHandoffTarget, { kind: "new-tab" }>;
 
 export const agentHandoffOptionsSchema = z.object({ sessionId: id }).strict();
 export type AgentHandoffOptionsInput = z.infer<typeof agentHandoffOptionsSchema>;

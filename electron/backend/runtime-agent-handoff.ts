@@ -1,5 +1,7 @@
 import { createAgentHandoffs, type HandoffTab } from "./agent-handoff.js";
 import type { AgentCliProvider } from "../shared/agent-ssh.js";
+import type { AgentHandoffNewTab } from "../shared/agent-handoff.js";
+import { agentCommandWithModel } from "../shared/jira-development.js";
 import { getProvider } from "./providers/provider-registry.js";
 import { isAgentSessionId, agentResumeCommand } from "../shared/agent-conversations.js";
 import { renderAutomationTerminalOutput } from "./automations/automation-terminal-output.js";
@@ -141,9 +143,15 @@ export function createRuntimeAgentHandoff(ctx: RuntimeAgentHandoffCtx) {
   }
 
   /** The new agent of a handoff: a tab next to the source, in the same folder, with a fixed first prompt. */
-  async function startHandoffAgent(source: HandoffTab, provider: AgentCliProvider, prompt: string): Promise<string> {
+  async function startHandoffAgent(
+    source: HandoffTab,
+    { provider, model, effort }: AgentHandoffNewTab,
+    prompt: string,
+  ): Promise<string> {
     const selected = await late.selectInstalledAgentTemplate(getState(), provider);
     if (!selected) throw new ClientRequestError(`The ${provider} tab template or executable is unavailable.`);
+    const command = agentCommandWithModel(selected.template.command, provider, { model, effort });
+    if (!command) throw new ClientRequestError(`The ${provider} tab command could not take the chosen model.`);
     const panelId = `panel-${randomUUID()}`;
     const sessionId = createSessionId(source.workspaceId, panelId);
     await store.mutate((draft: AppState) => {
@@ -154,7 +162,7 @@ export function createRuntimeAgentHandoff(ctx: RuntimeAgentHandoffCtx) {
       workspace.panels.push({
         id: panelId,
         title: selected.template.title,
-        command: selected.template.command,
+        command,
         startup: "manual",
         cwd: source.root,
       });

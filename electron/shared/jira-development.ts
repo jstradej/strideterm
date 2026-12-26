@@ -8,7 +8,7 @@ import {
   effortArgs,
   isValidModelId,
 } from "./agent-provider-catalog.js";
-import { parseAgentCommand, tokenizeCommand } from "./agent-ssh.js";
+import { parseAgentCommand, tokenizeCommand, type AgentCliProvider } from "./agent-ssh.js";
 
 const id = z.string().trim().min(1).max(500);
 const branch = z.string().trim().min(1).max(250);
@@ -221,17 +221,19 @@ ${sources} If \`${spec}\` exists, it is the assignment agreed with me and wins o
 ${rules}`;
 }
 
-const MODEL_FLAGS: Record<JiraDevelopmentAgent, string[]> = {
+const MODEL_FLAGS: Record<AgentCliProvider, string[]> = {
   claude: ["--model"],
   codex: ["--model", "-m"],
   copilot: ["--model"],
   opencode: ["--model", "-m"],
+  gemini: ["--model", "-m"],
 };
-const EFFORT_FLAGS: Record<JiraDevelopmentAgent, string[]> = {
+const EFFORT_FLAGS: Record<AgentCliProvider, string[]> = {
   claude: ["--effort"],
   codex: [],
   copilot: ["--reasoning-effort"],
   opencode: [],
+  gemini: [],
 };
 
 /** Task runner commands are rebuilt by the provider. Carry over just the template's
@@ -265,7 +267,7 @@ function quoteArg(arg: string): string {
  */
 export function agentCommandWithModel(
   command: string,
-  agent: JiraDevelopmentAgent,
+  agent: AgentCliProvider,
   choice: { model?: string; effort?: string },
 ): string | null {
   const tokens = tokenizeCommand(command.trim());

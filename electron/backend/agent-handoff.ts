@@ -12,6 +12,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { AgentCliProvider } from "../shared/agent-ssh.js";
 import {
+  type AgentHandoffNewTab,
   HANDOFF_REQUEST_FILE,
   HANDOFF_SNAPSHOT_FILE,
   HANDOFF_SUMMARY_FILE,
@@ -167,7 +168,7 @@ export interface AgentHandoffDeps {
   describe: (tab: HandoffTab) => Promise<Pick<HandoffSnapshot, "topic" | "resumeCommand" | "terminal">>;
   git: (cwd: string) => HandoffGit;
   /** Adds an agent tab in the source workspace, starts it with `prompt` and returns its session id. */
-  startNewTab: (source: HandoffTab, provider: AgentCliProvider, prompt: string) => Promise<string>;
+  startNewTab: (source: HandoffTab, target: AgentHandoffNewTab, prompt: string) => Promise<string>;
   /** Puts text into the tab's input line without Enter. */
   paste: (sessionId: string, text: string) => void;
   log: Logger;
@@ -366,7 +367,7 @@ export function createAgentHandoffs(deps: AgentHandoffDeps) {
         if (input.target.kind === "new-tab") {
           target.targetSessionId = await deps.startNewTab(
             source,
-            input.target.provider,
+            input.target,
             handoffPrompt(directory.relativeDir, summary),
           );
           target.targetProvider = input.target.provider;

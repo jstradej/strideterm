@@ -2,7 +2,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { handoffAgent, type StartAgentHandoffInput } from "../shared/agent-handoff.js";
+import { handoffAgent, startAgentHandoffSchema, type StartAgentHandoffInput } from "../shared/agent-handoff.js";
 import type { AppState } from "../shared/types/state.js";
 import { checkHandoffTab, createAgentHandoffs, type AgentHandoffDeps } from "./agent-handoff.js";
 import type { AgentLivePrompts, LivePromptFacts } from "./agent-live-prompt.js";
@@ -183,6 +183,15 @@ describe("every way to miss the summary still starts the next agent", () => {
 });
 
 describe("requests", () => {
+  test("an effort the agent does not offer and a model that is not an id are refused", async () => {
+    const fixture = await setup();
+    const valid = (target: object) => startAgentHandoffSchema.safeParse({ ...fixture.input(), target }).success;
+    expect(valid({ kind: "new-tab", provider: "codex", model: "gpt-6.1-sol", effort: "ultra" })).toBe(true);
+    expect(valid({ kind: "new-tab", provider: "claude", effort: "ultra" })).toBe(false);
+    expect(valid({ kind: "new-tab", provider: "claude", model: "opus; rm" })).toBe(false);
+    expect(valid({ kind: "files", model: "opus" })).toBe(false);
+  });
+
   test("a second request joins the running handoff, and snapshot mode ends its wait", async () => {
     const fixture = await setup();
     let release!: () => void;

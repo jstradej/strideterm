@@ -98,6 +98,27 @@
           :options="providerOptions"
           @update:model-value="chosenProvider = String($event) as AgentCliProvider"
         />
+        <div v-if="targetKind === 'new-tab' && provider" class="agent-handoff__launch">
+          <label>
+            <span>Model</span>
+            <ModelCombobox
+              v-model="model"
+              :options="modelOptions"
+              :disabled="busy"
+              empty-label="Template default"
+              aria-label="Model"
+            />
+          </label>
+          <label v-if="effortOptions.length">
+            <span>Effort</span>
+            <CustomSelect
+              v-model="effort"
+              :options="[{ value: '', label: 'Template default' }, ...effortOptions]"
+              :disabled="busy"
+              aria-label="Effort"
+            />
+          </label>
+        </div>
         <template v-if="sources.length === 1">
           <label class="agent-handoff__choice">
             <input v-model="targetKind" type="radio" value="open-tab" :disabled="!openTabs.length" />
@@ -172,11 +193,13 @@ import {
   type AgentHandoffTarget,
   type StartAgentHandoffInput,
 } from "../../../electron/shared/agent-handoff.js";
+import { EFFORT_LEVELS, PROVIDER_CHOICES, isValidModelId } from "../../../electron/shared/agent-provider-catalog.js";
 import type { AgentCliProvider } from "../../../electron/shared/agent-ssh.js";
 import { formatQuotaPercent } from "../../../electron/shared/usage-pace.js";
 import type { OperationFinished } from "../../../electron/shared/operation-events.js";
 import type { PanelState } from "../../../electron/shared/types/state.js";
 import CustomSelect from "../common/CustomSelect.vue";
+import ModelCombobox from "../common/ModelCombobox.vue";
 import { agentName, describeAgentHandoff } from "../../lib/agent-handoff-text.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { limitHeadline, limitTimes } from "../../lib/usage-warning-text.js";
@@ -326,6 +349,17 @@ const provider = computed(() =>
     : suggestedProvider.value,
 );
 
+const model = ref("");
+const effort = ref<(typeof EFFORT_LEVELS)[number] | "">("");
+const catalog = computed(() => PROVIDER_CHOICES.find(({ id }) => id === provider.value));
+const modelOptions = computed(() => (catalog.value?.models ?? []).filter(({ id }) => id && id !== "default"));
+const effortOptions = computed(() => (catalog.value?.effortLevels ?? []).map((value) => ({ value, label: value })));
+// Models and effort levels belong to one agent.
+watch(provider, () => {
+  model.value = "";
+  effort.value = "";
+});
+
 const openTabs = computed(() =>
   selected.value.length === 1
     ? selected.value[0]!.options!.openTabs.filter((tab) => findPanel(tab.sessionId).panel)
@@ -363,7 +397,7 @@ const canSubmit = computed(
     !busy.value &&
     !loading.value &&
     selected.value.length > 0 &&
-    (targetKind.value !== "new-tab" || Boolean(provider.value)) &&
+    (targetKind.value !== "new-tab" || (Boolean(provider.value) && isValidModelId(model.value.trim()))) &&
     (targetKind.value !== "open-tab" || Boolean(openTabId.value)),
 );
 
@@ -376,7 +410,13 @@ function snapshotOf(sessionId: string): string {
 }
 
 function target(): AgentHandoffTarget {
-  if (targetKind.value === "new-tab") return { kind: "new-tab", provider: provider.value as AgentCliProvider };
+  if (targetKind.value === "new-tab")
+    return {
+      kind: "new-tab",
+      provider: provider.value as AgentCliProvider,
+      ...(model.value.trim() ? { model: model.value.trim() } : {}),
+      ...(effort.value ? { effort: effort.value } : {}),
+    };
   if (targetKind.value === "open-tab") return { kind: "open-tab", sessionId: openTabId.value };
   return { kind: "files" };
 }
@@ -572,6 +612,15 @@ async function skip(sessionId: string): Promise<void> {
   letter-spacing: normal;
   overflow-wrap: anywhere;
   text-transform: none;
+}
+.agent-handoff__launch {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.agent-handoff__launch > label {
+  min-width: 0;
 }
 .agent-handoff__note,
 .agent-handoff__error,

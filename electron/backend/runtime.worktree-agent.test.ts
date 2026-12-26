@@ -633,3 +633,32 @@ test("the GitHub issue dialog's agent gets one line that starts with the issue a
   expect(calls.map((call) => call.message)).toContain("spawning session");
   expect(JSON.stringify(calls)).not.toContain("login redirect");
 });
+
+describe("agent handoff to a new tab", () => {
+  test.each([
+    [{ provider: "codex", model: "gpt-6.1-sol", effort: "high" }, "codex --yolo", "--model gpt-6.1-sol", "effort=high"],
+    [{ provider: "gemini", model: "gemini-4-carbon" }, "gemini -m old-model", "--model gemini-4-carbon", ""],
+    [{ provider: "claude" }, "claude --model opus", "--model opus", ""],
+  ] as const)("starts %o with the chosen model and effort", async (target, command, model, effort) => {
+    const { fixture, projectRoot } = await setup({
+      templates: [{ id: target.provider, title: "Next", command }],
+    });
+    const finished = watchOperation(fixture);
+    await fixture.runtime.activateSession("frontend:claude");
+    await vi.waitFor(() => expect(spawned().length).toBeGreaterThan(0));
+    const before = agentSpawns().length;
+    const { operationId } = await fixture.runtime.startAgentHandoff({
+      sessionId: "frontend:claude",
+      mode: "snapshot",
+      target: { kind: "new-tab", ...target },
+      idempotencyKey: "handoff-model",
+    });
+    expect(await finished(operationId)).toMatchObject({ result: { targetProvider: target.provider } });
+    const agent = agentSpawns().slice(before).at(-1)!;
+    expect(await fs.realpath(agent.cwd)).toBe(await fs.realpath(projectRoot));
+    expect(agent.line).toContain(model);
+    expect(agent.line).toContain(effort);
+    expect(agent.line).not.toContain("old-model");
+    expect(agent.line).toContain("handed over to you");
+  });
+});
