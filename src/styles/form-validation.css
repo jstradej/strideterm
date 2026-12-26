@@ -1,7 +1,7 @@
 .app-form-validation-error {
   margin: 5px 0 0;
   color: var(--danger-fg, var(--danger));
-  font-size: 0.82em;
+  font-size: var(--font-size-caption);
   line-height: 1.4;
 }
 

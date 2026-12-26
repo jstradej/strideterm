@@ -79,8 +79,8 @@
 }
 
 /* Text without a rule of its own would take the browser's 16px and outgrow everything around it.
-   `:where` adds no specificity, so any rule of a dialog still wins. */
-:where(.dialog) {
+   `:where` adds no specificity, so any rule of a dialog or a pane still wins. */
+:where(.dialog, .workspace-main) {
   font-size: var(--font-size-body);
 }
 
@@ -88,7 +88,7 @@
   font-size: 24px;
 }
 
-:where(.dialog small) {
+:where(.dialog, .workspace-main) :where(small) {
   font-size: var(--font-size-caption);
 }
 
