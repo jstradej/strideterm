@@ -170,7 +170,10 @@ describe("SidebarPanel — worktree merge status", () => {
     );
     expect(card("ws-B").find(".workspace-card__not-merged").exists()).toBe(false);
     const button = card("ws-A").get("button.workspace-card__not-merged");
-    expect(button.text()).toBe("2 not merged");
+    expect(button.text()).toBe("↑2");
+    expect(button.attributes("aria-label")).toBe("2 not merged");
+    // One line, so the card stays as tall as the others.
+    expect(card("ws-A").find(".workspace-card__subline--status").exists()).toBe(false);
 
     const activate = vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue(undefined);
     const view = vi.spyOn(store, "activateView").mockResolvedValue(undefined);

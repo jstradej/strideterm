@@ -114,10 +114,7 @@
           🔔<span class="workspace-card__attention-count">{{ workspace.attentionCount }}</span>
         </span>
       </span>
-      <small
-        class="workspace-card__subline"
-        :class="{ 'workspace-card__subline--status': workspace.branchStatus || workspace.notMerged }"
-      >
+      <small class="workspace-card__subline" :class="{ 'workspace-card__subline--status': workspace.branchStatus }">
         <span class="workspace-card__summary"
           >{{ workspace.branchStatus ? workspace.branchStatus.summary : workspace.summary
           }}<span
@@ -153,11 +150,12 @@
           type="button"
           draggable="false"
           class="workspace-card__not-merged"
+          :aria-label="`${workspace.notMerged} not merged`"
           :title="`${workspace.notMerged} ${workspace.notMerged === 1 ? 'branch is' : 'branches are'} not merged. Open Git > Worktrees.`"
           @mousedown.stop
           @click.stop="$emit('open-worktrees')"
         >
-          {{ workspace.notMerged }} not merged
+          {{ BRANCH_MARKS.unmerged }}{{ workspace.notMerged }}
         </button>
         <span v-if="rightTimestamp" class="workspace-card__last-activity" :title="rightTimestamp.title">{{
           rightTimestamp.relative
