@@ -1,5 +1,11 @@
 <template>
   <section class="gitlab-issues" aria-label="GitLab issues">
+    <!-- In the central search the button stays above the collapsed filters, so a phone reaches it at once. -->
+    <div v-if="headerSearch && showCreate && !createDraft && !detail" class="gitlab-issues__new">
+      <button class="button button--ghost" type="button" :disabled="writingIssue" @click="beginCreate">
+        New issue
+      </button>
+    </div>
     <component
       :is="headerSearch ? 'details' : 'div'"
       v-if="!detail"
@@ -118,7 +124,13 @@
           :disabled="locked"
         />
         <button class="button" type="submit" :disabled="locked || !searchAvailable">Search issues</button>
-        <button v-if="canWrite" class="button button--ghost" type="button" :disabled="locked" @click="beginCreate">
+        <button
+          v-if="!headerSearch && showCreate"
+          class="button button--ghost"
+          type="button"
+          :disabled="locked"
+          @click="beginCreate"
+        >
           New issue
         </button>
       </form>
@@ -129,7 +141,7 @@
         loadingDetail ? "Loading issue details…" : loadingIssues ? "Loading GitLab issues…" : "Loading GitLab projects…"
       }}
     </p>
-    <p v-if="error" class="gitlab-issues__error" role="alert">{{ error }}</p>
+    <p v-if="error && !createDraft" class="gitlab-issues__error" role="alert">{{ error }}</p>
     <p v-if="notice" class="git-card__hint" role="status">{{ notice }}</p>
     <p v-if="!headerSearch && !selectedProject && !error" class="git-card__hint">
       Choose a GitLab connection and find a project to browse its issues.
@@ -147,7 +159,11 @@
       This GitLab connection has read-only access to the project. You can browse issue details and notes.
     </p>
 
-    <section v-if="issues && !detail" class="gitlab-issues__results" aria-label="GitLab issue results">
+    <section
+      v-if="issues && !detail && !(headerSearch && createDraft)"
+      class="gitlab-issues__results"
+      aria-label="GitLab issue results"
+    >
       <div class="gitlab-issues__summary">
         <strong v-if="selectedProject">{{ selectedProject.fullName }}</strong>
         <span>{{ issues.length }} {{ issues.length === 1 ? "issue" : "issues" }}</span>
@@ -161,7 +177,18 @@
           >Open project</a
         >
       </div>
-      <p v-if="!issues.length" class="git-card__hint">No issues match these filters.</p>
+      <p v-if="!issues.length" class="git-card__hint">
+        No issues match these filters.
+        <button
+          v-if="headerSearch && showCreate && !createDraft"
+          class="button button--ghost button--small"
+          type="button"
+          :disabled="writingIssue"
+          @click="beginCreate"
+        >
+          Create a new issue
+        </button>
+      </p>
       <article
         v-for="issue in issues"
         :key="issue.id"
@@ -211,9 +238,26 @@
       </button>
     </section>
 
-    <section v-if="createDraft" class="git-card gitlab-issues__editor" aria-label="Create GitLab issue">
-      <h3>New issue in {{ selectedProject?.fullName }}</h3>
+    <section
+      v-if="createDraft"
+      ref="createCard"
+      class="git-card gitlab-issues__editor"
+      aria-label="Create GitLab issue"
+    >
+      <h3>{{ headerSearch ? "New GitLab issue" : `New issue in ${selectedProject?.fullName}` }}</h3>
+      <p class="gitlab-issues__meta">GitLab connection · {{ selectedConnection?.label || selectedConnection?.id }}</p>
       <form class="gitlab-issues__form" @submit.prevent="createIssue">
+        <div v-if="headerSearch" class="gitlab-issues__field">
+          <span>Project</span>
+          <CustomSelect
+            :model-value="String(createDraft.project?.id ?? '')"
+            aria-label="Project for the new issue"
+            :placeholder="loadingProjects ? 'Loading projects…' : 'Choose a project'"
+            :options="createProjectOptions"
+            :disabled="busy"
+            @update:model-value="setCreateProject"
+          />
+        </div>
         <label
           ><span>Title</span
           ><input v-model.trim="createDraft.title" class="input" maxlength="256" required :disabled="busy"
@@ -258,11 +302,16 @@
         <label class="check-label"
           ><input v-model="createDraft.confidential" type="checkbox" :disabled="busy" /> Confidential</label
         >
+        <p v-if="createError || error" class="gitlab-issues__error" role="alert">{{ createError || error }}</p>
         <footer class="dialog__footer dialog__footer--end">
-          <button type="button" class="button button--ghost" :disabled="busy" @click="createDraft = undefined">
-            Cancel
+          <button type="button" class="button button--ghost" :disabled="busy" @click="cancelCreate">
+            {{ createUncertain ? "Close" : "Cancel" }}
           </button>
-          <button type="submit" class="button" :disabled="busy || !createDraft.title.trim()">
+          <button
+            type="submit"
+            class="button"
+            :disabled="busy || createUncertain || !createDraft.project || !createDraft.title.trim()"
+          >
             {{ busy ? "Creating…" : "Create issue" }}
           </button>
         </footer>
@@ -554,6 +603,7 @@ import { useAppStore } from "../../stores/app.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { canStartProviderIssueDevelopment } from "../../lib/issue-development.js";
 import { rlog } from "../../lib/renderer-log.js";
+import { issueTitleFromQuery, mayHaveBeenCreated } from "../../lib/new-issue.js";
 import { isPeerWindow } from "../../window-backend.js";
 import "./pipeline-catalogue.css";
 
@@ -728,14 +778,17 @@ const locked = computed(
   () =>
     loadingProjects.value || loadingIssues.value || loadingDetail.value || loadingAssignees.value || writingIssue.value,
 );
-const canWrite = computed(() =>
-  Boolean(
-    localCommandApi.value &&
-    selectedProject.value?.canWrite &&
-    api().createGitLabIssue &&
-    api().updateGitLabIssue &&
-    api().setGitLabIssueStatus,
-  ),
+// Creation alone is open to a paired phone; editing and state changes stay on the desktop.
+const canCreate = computed(
+  () =>
+    Boolean(api().createGitLabIssue) &&
+    (localCommandApi.value || (store.isMobileSession() && store.payload?.meta?.capabilities?.mobileGitLabIssueCreate)),
+);
+const showCreate = computed(
+  () =>
+    canCreate.value &&
+    Boolean(connectionId.value) &&
+    (selectedProject.value ? selectedProject.value.canWrite : headerSearch.value),
 );
 const canEditIssue = computed(() => localCommandApi.value && Boolean(api().updateGitLabIssue));
 const canComment = computed(
@@ -832,7 +885,18 @@ const canStartDevelopment = computed(
 );
 const error = ref("");
 const notice = ref("");
-const createDraft = ref<IssueDraft>();
+const createDraft = ref<IssueDraft & { project?: GitLabIssueProject }>();
+const createError = ref("");
+const createCard = ref<HTMLElement>();
+const createUncertain = ref(false);
+const createProjectOptions = computed(() => {
+  const chosen = createDraft.value?.project;
+  const listed = projects.value.filter((project) => project.canWrite);
+  return (chosen && !listed.some(({ id }) => id === chosen.id) ? [chosen, ...listed] : listed).map((project) => ({
+    value: String(project.id),
+    label: project.fullName,
+  }));
+});
 const editDraft = ref<IssueDraft>();
 const noteBody = ref("");
 const noteInternal = ref(false);
@@ -1038,7 +1102,7 @@ watch(
     nextPage.value = undefined;
     selectedIssue.value = undefined;
     detail.value = undefined;
-    createDraft.value = undefined;
+    if (!headerSearch.value) createDraft.value = undefined;
     editDraft.value = undefined;
     pendingState.value = undefined;
   },
@@ -1073,7 +1137,8 @@ function clearProject() {
   nextPage.value = undefined;
   selectedIssue.value = undefined;
   detail.value = undefined;
-  createDraft.value = undefined;
+  // A draft belongs to its account; in the central search it outlives a change of filters.
+  if (!headerSearch.value || changingAccount) createDraft.value = undefined;
   editDraft.value = undefined;
   pendingState.value = undefined;
   noteBody.value = "";
@@ -1129,7 +1194,7 @@ async function searchIssues(page?: number, force = false) {
   if (!page) {
     selectedIssue.value = undefined;
     detail.value = undefined;
-    createDraft.value = undefined;
+    if (!headerSearch.value) createDraft.value = undefined;
     notice.value = "";
   }
   loadingIssues.value = true;
@@ -1264,10 +1329,59 @@ async function unlinkWorkspace(workspaceId: string) {
     busy.value = false;
   }
 }
-function beginCreate() {
-  if (!canWrite.value) return;
+/** The project the user most likely means: the active workspace's, or the only one there is. */
+function knownProject(): GitLabIssueProject | undefined {
+  const writable = projects.value.filter((project) => project.canWrite);
+  const workspace = profileWorkspaces.value.find((item) => item.id === store.activeWorkspace?.id);
+  const source = workspace && workspaceIssueSource(workspace);
+  const review = workspace?.review;
+  const active = writable.find((project) =>
+    source?.connectionId === connectionId.value
+      ? project.id === source.projectId
+      : review?.provider === "gitlab" &&
+        review.connectionId === connectionId.value &&
+        project.fullName === review.repository?.fullName,
+  );
+  const only = writable.length === 1 && !projectsPartial.value ? writable[0] : undefined;
+  return active || only;
+}
+async function beginCreate() {
+  if (!showCreate.value) return;
+  // A pending header search would discard the form.
+  if (headerTimer) clearTimeout(headerTimer);
   editDraft.value = undefined;
-  createDraft.value = { title: "", description: "", labels: "", assigneeIds: [], confidential: false };
+  error.value = "";
+  createError.value = "";
+  createUncertain.value = false;
+  assignees.value = [];
+  assigneeQuery.value = "";
+  createDraft.value = {
+    project: selectedProject.value,
+    title: headerSearch.value ? issueTitleFromQuery(headerQuery.value) : "",
+    description: "",
+    labels: "",
+    assigneeIds: [],
+    confidential: false,
+  };
+  const draft = createDraft.value;
+  if (headerSearch.value && !projects.value.length) await loadProjects(true);
+  if (createDraft.value !== draft) return;
+  // `createDraft.value` is the reactive proxy of `draft`.
+  createDraft.value.project ??= knownProject();
+  await nextTick();
+  createCard.value?.scrollIntoView?.({ block: "nearest" });
+}
+function setCreateProject(value: string | number) {
+  if (!createDraft.value) return;
+  createDraft.value.project = projects.value.find((project) => String(project.id) === String(value));
+  createDraft.value.assigneeIds = [];
+  assignees.value = [];
+}
+function cancelCreate() {
+  createDraft.value = undefined;
+  createError.value = "";
+  error.value = "";
+  if (headerSearch.value && !issues.value) void searchFromHeader();
 }
 function beginEdit() {
   if (
@@ -1306,7 +1420,7 @@ function loadAssigneesForFilter() {
   void loadAssignees();
 }
 async function loadAssignees() {
-  const projectId = detail.value?.issue.projectId ?? selectedProject.value?.id;
+  const projectId = detail.value?.issue.projectId ?? createDraft.value?.project?.id ?? selectedProject.value?.id;
   const connection = selectedConnection.value;
   if (
     !projectId ||
@@ -1336,12 +1450,13 @@ async function loadAssignees() {
   }
 }
 async function createIssue() {
-  const project = selectedProject.value;
   const connection = selectedConnection.value;
   const draft = createDraft.value;
-  if (!project || !connection || !draft || !canWrite.value || busy.value || !api().createGitLabIssue) return;
+  const project = draft?.project;
+  if (!project?.canWrite || !connection || !draft || !canCreate.value || busy.value || createUncertain.value) return;
   busy.value = true;
   error.value = "";
+  createError.value = "";
   notice.value = "";
   try {
     const result = await api().createGitLabIssue!({
@@ -1354,11 +1469,17 @@ async function createIssue() {
       confidential: draft.confidential,
     });
     createDraft.value = undefined;
-    notice.value = result.warning || `Created ${project.fullName}#${result.issue.iid}.`;
     await searchIssues(undefined, true);
     await loadDetail(result.issue, true);
+    // Set last: a new search clears the notice.
+    notice.value = result.warning || `Created ${project.fullName}#${result.issue.iid}.`;
   } catch (value) {
-    error.value = report("issue creation failed", value);
+    const message = report("issue creation failed", value);
+    createUncertain.value = mayHaveBeenCreated(value);
+    createError.value =
+      createUncertain.value && !message.includes("may have accepted")
+        ? `${message} The issue may have been created. Check ${project.fullName} on GitLab before creating another.`
+        : message;
   } finally {
     busy.value = false;
   }
@@ -1483,6 +1604,10 @@ function safeGitLabUrl(value: unknown): string {
   min-width: 0;
   padding: 10px 12px;
 }
+.gitlab-issues__new {
+  display: flex;
+  justify-content: flex-end;
+}
 .gitlab-issues__filters form + form {
   margin-top: 10px;
 }
@@ -1576,12 +1701,20 @@ function safeGitLabUrl(value: unknown): string {
   min-width: 0;
   margin-top: 10px;
 }
-.gitlab-issues__form > label:not(.check-label) {
+.gitlab-issues__form > label:not(.check-label),
+.gitlab-issues__field {
   display: grid;
   gap: 4px;
   min-width: 0;
   color: var(--text-muted);
   font-size: 12px;
+}
+/* Reads like the captions of the labels around it. */
+.gitlab-issues__field > span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
 }
 .gitlab-issues__form .input {
   width: 100%;
@@ -1613,6 +1746,12 @@ function safeGitLabUrl(value: unknown): string {
   border-radius: var(--radius, 6px);
   color: var(--danger);
   overflow-wrap: anywhere;
+}
+/* 16px keeps iOS from zooming into the focused field. */
+@media (max-width: 768px), (max-height: 500px) {
+  .gitlab-issues__editor .input {
+    font-size: 16px;
+  }
 }
 @media (max-width: 560px) {
   .gitlab-issues__row {

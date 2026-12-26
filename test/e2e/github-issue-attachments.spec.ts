@@ -72,6 +72,8 @@ async function patchApi(page: Page, answer: unknown) {
     const api = store.getApi();
     const w = window as any;
     w.__gh = { status: initial, calls: [], handlers: [] as Array<(o: unknown) => void>, create: [] as unknown[] };
+    // Stands for the desktop: a remote client offers "New issue" to a paired phone only.
+    api.isRemote = false;
     api.getGitHubCliStatus = async (payload: unknown) => {
       w.__gh.calls.push(["status", payload]);
       await new Promise((r) => setTimeout(r, 150));

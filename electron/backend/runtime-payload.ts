@@ -125,6 +125,8 @@ export function createRuntimePayload(ctx: RuntimePayloadCtx) {
           telegramPreferencesAutosave: true,
           mobileGitLabProjectJobLogs: true,
           mobileGitLabIssueNotes: true,
+          mobileGitLabIssueCreate: true,
+          mobileGitHubIssueCreate: true,
           issueDevelopment: true,
           worktreeAgent: true,
           mobileGitHubIssueComments: true,

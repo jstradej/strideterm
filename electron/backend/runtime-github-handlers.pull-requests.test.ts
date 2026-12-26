@@ -1450,3 +1450,30 @@ test("retries an issue checkout after persistence without creating or replacing 
   await persistedHandlers.githubQuickFixCreateWorkspace(persistedAgent, "local");
   expect(startGitHubIssueAgent).toHaveBeenCalledTimes(3);
 });
+
+test("a paired phone creates issues only for its own profile and inside the configured scope", async () => {
+  const account = { id: "gh", profileId: "p1", tokenRef: "ref", repositoryFilters: ["Acme/Widgets"] };
+  const createIssue = vi.fn().mockResolvedValue({ state: "uncertain" });
+  let profileId: string | null = null;
+  const handlers = createGitHubHandlers({
+    github: { createIssue },
+    getState: () => ({}),
+    getViewerProfileId: () => profileId,
+    getGitHubConnections: () => [account],
+    credentialStore: { getSecret: () => "mock-token" },
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+  const request = { connectionId: "gh", repository: "acme/widgets", title: "A new issue", body: "" };
+  await expect(handlers.createGitHubIssue(request, "remote:one", "mobile")).rejects.toThrow("bound to a profile");
+  profileId = "p2";
+  await expect(handlers.createGitHubIssue(request, "remote:one", "mobile")).rejects.toThrow(
+    "belongs to another profile",
+  );
+  profileId = "p1";
+  await expect(
+    handlers.createGitHubIssue({ ...request, repository: "acme/other" }, "remote:one", "mobile"),
+  ).resolves.toMatchObject({ state: "rejected" });
+  expect(createIssue).not.toHaveBeenCalled();
+  await expect(handlers.createGitHubIssue(request, "remote:one", "mobile")).resolves.toEqual({ state: "uncertain" });
+  expect(createIssue).toHaveBeenCalledExactlyOnceWith(account, "mock-token", request, expect.any(Function));
+});

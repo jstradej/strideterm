@@ -535,6 +535,31 @@ test("GitHub issue comments are scoped to a paired phone and cannot edit or clos
   expect(f.called("updateGitHubIssue").map((call) => call.args)).toEqual([[request, viewerId, "mobile"]]);
 });
 
+test.each([
+  ["/api/github/issues/create", "createGitHubIssue", "gh", { connectionId: "gh-home", repository: "acme/widgets" }],
+  ["/api/gitlab/issues/create", "createGitLabIssue", "gl", { connectionId: "gl-home", projectId: 42 }],
+])("%s is open to a paired phone only, for its own profile", async (route, method, prefix, target) => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const request = { ...target, title: "A new issue", ...(prefix === "gh" ? { body: "" } : {}) };
+  expect((await post(f, route, "", request, tokenClient("new-issue-browser", "home"))).status).toBe(403);
+  expect((await post(f, route, cookie, { ...request, connectionId: `${prefix}-work` })).status).toBe(403);
+  expect(f.called(method)).toEqual([]);
+  expect((await post(f, route, cookie, request)).status).toBe(200);
+  const viewerId = `remote:${cookie.split("=")[1]}`;
+  expect(f.called(method).map((call) => call.args)).toEqual([[request, viewerId, "mobile"]]);
+});
+
+test("a phone creates a Gitea issue only on its own profile's connection", async () => {
+  const f = await startFixture();
+  const cookie = await f.mobileCookie();
+  const request = { operation: "create-issue", repository: "acme/widgets", title: "A new issue", body: "" };
+  const route = "/api/gitea/request";
+  expect((await post(f, route, cookie, { ...request, connectionId: "gt-work" })).status).toBe(403);
+  expect((await post(f, route, cookie, { ...request, connectionId: "gt-home" })).status).toBe(200);
+  expect(f.called("giteaRequest")).toHaveLength(1);
+});
+
 test("review setup requires review.start and a parent and connection in the phone's profile", async () => {
   const f = await startFixture();
   const cookie = await f.mobileCookie();

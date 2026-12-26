@@ -22,6 +22,7 @@ import {
   gitlabMergeRequestSearchSchema,
   gitlabMergeRequestLookupSchema,
   githubIssueCommentSchema,
+  githubIssueCreateSchema,
   type GitHubFileViewed,
   type GitHubReviewThreadResolution,
   type GitHubCheckDetailRequest,
@@ -36,6 +37,7 @@ import {
   gitLabIssueSearchSchema,
   gitLabIssueRefSchema,
   gitLabIssueCommentSchema,
+  gitLabIssueCreateSchema,
   gitlabAuditLogQuerySchema,
   gitlabAuditLogStatsSchema,
   gitPayloadSchema,
@@ -343,7 +345,7 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
       !profileId ||
       !runtime.isMobileSessionStillAuthorized?.(session.deviceId, profileId)
     ) {
-      throw new ClientRequestError("Posting issue comments here requires a paired mobile session.", 403);
+      throw new ClientRequestError("Writing to issues here requires a paired mobile session.", 403);
     }
   }
 
@@ -519,6 +521,14 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
         "mobile",
       );
     },
+    "/api/github/issues/create": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.createGitHubIssue(
+        validateIpc(githubIssueCreateSchema, body, "POST /api/github/issues/create"),
+        windowId,
+        "mobile",
+      );
+    },
     // This read uses the connection's token. Attachment uploads and the host's `gh` login stay on the desktop.
     "/api/github/issue-attachment": (body, windowId) => runtime.getGitHubIssueAttachment(body, windowId),
     "/api/github/file-viewed": (body: GitHubFileViewed, windowId) => runtime.setGitHubFileViewed(body, windowId),
@@ -590,6 +600,14 @@ export function createRemoteSlotRoutes(ctx: RemoteSlotRoutesCtx) {
       ),
     "/api/gitlab/issues/detail": (body, windowId) =>
       runtime.getGitLabIssueDetail(validateIpc(gitLabIssueRefSchema, body, "POST /api/gitlab/issues/detail"), windowId),
+    "/api/gitlab/issues/create": (body, windowId) => {
+      requirePairedMobileViewer(windowId);
+      return runtime.createGitLabIssue(
+        validateIpc(gitLabIssueCreateSchema, body, "POST /api/gitlab/issues/create"),
+        windowId,
+        "mobile",
+      );
+    },
     "/api/gitlab/issues/comment": (body, windowId) => {
       requirePairedMobileViewer(windowId);
       return runtime.commentGitLabIssue(

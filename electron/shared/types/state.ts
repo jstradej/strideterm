@@ -1451,6 +1451,8 @@ export interface MetaState {
     telegramPreferencesAutosave?: boolean;
     mobileGitLabProjectJobLogs?: boolean;
     mobileGitLabIssueNotes?: boolean;
+    mobileGitLabIssueCreate?: boolean;
+    mobileGitHubIssueCreate?: boolean;
     issueDevelopment?: boolean;
     /** createWorktree takes `agent`; an older host would ignore it and start nothing. */
     worktreeAgent?: boolean;

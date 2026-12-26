@@ -54,7 +54,7 @@
         Search
       </button>
       <button
-        v-if="store.getApi()?.createGitHubIssue && githubAccountId && !issueCreation"
+        v-if="canCreateGitHubIssue && githubAccountId && !issueCreation"
         type="button"
         class="button button--ghost jira-header-search__icon-button"
         :disabled="savingIssueCreation || savingIssueState"
@@ -284,6 +284,7 @@ const {
   store,
   savingIssueCreation,
   startGitHubIssueCreation,
+  canCreateGitHubIssue,
   isMobile,
   closeSearchFromButton,
   githubConnections,

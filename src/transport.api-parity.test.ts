@@ -39,7 +39,6 @@ describe("remote transport API parity — no method silently missing its remote 
   // documents WHY the remote transport doesn't (or doesn't yet) implement it.
   const KNOWN_DESKTOP_ONLY_METHODS = new Set([
     // GitLab issue creation and edits affect the remote project account, like GitHub issue writes.
-    "createGitLabIssue",
     "updateGitLabIssue",
     "setGitLabIssueStatus",
     // Project Markdown uploads are desktop-only and bind to the local viewer's connection.
@@ -317,7 +316,6 @@ describe("remote transport API parity — no method silently missing its remote 
     "setGitHubIssueState",
     "updateGitHubIssue",
     "setGitHubIssueStatus",
-    "createGitHubIssue",
     // Attachments go through the host's own `gh` login, so adding them and asking about that login stay desktop only.
     "getGitHubCliStatus",
     "addGitHubIssueAttachments",

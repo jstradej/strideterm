@@ -456,13 +456,24 @@ export function createGiteaHandlers(ctx: Context) {
         assertCurrent();
         return result;
       }
-      case "create-issue":
-        return repository(request.repository).createIssue({
-          title: request.title,
-          body: request.body,
-          labels: request.labels,
-          assignees: request.assignees,
-        });
+      case "create-issue": {
+        const repo = repository(request.repository);
+        try {
+          return await repo.createIssue({
+            title: request.title,
+            body: request.body,
+            labels: request.labels,
+            assignees: request.assignees,
+          });
+        } catch (error) {
+          if (error instanceof GiteaHttpError && error.status < 500 && error.status !== 408) throw error;
+          // No answer, or a server failure after the request was sent: the issue may exist.
+          throw new Error(
+            "Gitea may have accepted the issue creation. Check the repository before creating another issue.",
+            { cause: error },
+          );
+        }
+      }
       case "edit-issue":
       case "issue-comment":
       case "issue-attachment":

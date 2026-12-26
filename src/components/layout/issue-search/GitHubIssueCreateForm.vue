@@ -37,7 +37,7 @@
     </template>
     <form
       v-else
-      class="jira-header-search__github-edit"
+      class="jira-header-search__github-edit jira-header-search__new-issue"
       @submit.prevent="submitGitHubIssueCreation"
       @paste="onCreateFormPaste"
     >

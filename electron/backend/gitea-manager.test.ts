@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { GiteaManager } from "./gitea-manager.js";
+import { createGiteaHandlers } from "./runtime-gitea-handlers.js";
 
 const key = "c1:team/repo:7";
 const pr = {
@@ -13,7 +14,7 @@ const pr = {
   head: { ref: "fix", sha: "b".repeat(40) },
 };
 
-function harness(fetchImpl: typeof fetch) {
+function harness(fetchImpl: typeof fetch, repositoryFilters: string[] = []) {
   const syncPullRequest = vi.fn(async () => {});
   const manager = new GiteaManager({
     credentialStore: {
@@ -36,7 +37,7 @@ function harness(fetchImpl: typeof fetch) {
         currentUserName: "Lee",
         currentUserId: "42",
         version: "",
-        repositoryFilters: [],
+        repositoryFilters,
         pollSeconds: 60,
         reviewRoot: "",
       },
@@ -93,4 +94,46 @@ it("a late Gitea detail cannot overwrite a newer snapshot or sync old threads", 
   await first;
   expect(manager.getSnapshot().pullRequests[key]).toMatchObject({ pullRequest: { title: "Current" } });
   expect(syncPullRequest).toHaveBeenCalledTimes(1);
+});
+
+function issueHandlers(fetchImpl: typeof fetch, viewerProfile: string, repositoryFilters: string[] = []) {
+  const { manager } = harness(fetchImpl, repositoryFilters);
+  return createGiteaHandlers({
+    gitea: manager,
+    getViewerProfileId: () => viewerProfile,
+  } as unknown as Parameters<typeof createGiteaHandlers>[0]);
+}
+const createIssue = {
+  operation: "create-issue" as const,
+  connectionId: "c1",
+  repository: "team/repo",
+  title: "A new issue",
+  body: "",
+};
+
+it("creates a Gitea issue only for the viewer's profile and inside the repository filters", async () => {
+  const fetchImpl = vi.fn(async () => Response.json({ number: 9 }, { status: 201 }));
+  await expect(issueHandlers(fetchImpl, "work").giteaRequest(createIssue, "remote:phone")).rejects.toThrow(
+    "another profile",
+  );
+  await expect(
+    issueHandlers(fetchImpl, "default", ["team/other"]).giteaRequest(createIssue, "remote:phone"),
+  ).rejects.toThrow("outside the Gitea connection's filters");
+  expect(fetchImpl).not.toHaveBeenCalled();
+  await expect(issueHandlers(fetchImpl, "default").giteaRequest(createIssue, "remote:phone")).resolves.toMatchObject({
+    number: 9,
+  });
+});
+
+it("says a Gitea issue may exist when the answer to its creation was lost, but not when Gitea refused it", async () => {
+  for (const fetchImpl of [
+    async () => Response.json({ message: "bad gateway" }, { status: 502 }),
+    async () => Promise.reject(new TypeError("fetch failed")),
+  ]) {
+    await expect(issueHandlers(fetchImpl, "default").giteaRequest(createIssue)).rejects.toThrow(
+      "may have accepted the issue creation",
+    );
+  }
+  const refused = issueHandlers(async () => Response.json({ message: "nope" }, { status: 422 }), "default");
+  await expect(refused.giteaRequest(createIssue)).rejects.toThrow(/^Gitea request failed \(422\)/);
 });

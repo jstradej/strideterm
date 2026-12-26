@@ -732,3 +732,14 @@
   width: 36px;
   height: 36px;
 }
+
+/* 16px keeps iOS from zooming into the focused field, like the search box above it. */
+@media (max-width: 768px), (max-height: 500px) {
+  .jira-header-search__new-issue .input {
+    font-size: 16px;
+  }
+
+  .jira-header-search__new-issue {
+    --combobox-font-size: 16px;
+  }
+}

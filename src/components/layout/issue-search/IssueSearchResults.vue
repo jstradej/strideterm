@@ -43,6 +43,15 @@
       </p>
       <p v-else-if="(searchedText || searchedWithoutText) && !results.length" class="jira-header-search__status">
         {{ githubPane ? "No issues match these filters" : "No issues found." }}
+        <button
+          v-if="issueProvider === 'github' && githubAccountId && canCreateGitHubIssue"
+          type="button"
+          class="button button--ghost button--small"
+          title="Write a new GitHub issue with this search as its title"
+          @click="startGitHubIssueCreation"
+        >
+          Create a new issue
+        </button>
       </p>
       <p v-else-if="githubPane && githubAccountId && !results.length" class="jira-header-search__status">
         {{
@@ -356,6 +365,8 @@ import { formatRelative } from "../../workspace/azure/azurePipelineFormat.js";
 import { useIssueSearchContext } from "./issue-search-context.js";
 
 const {
+  canCreateGitHubIssue,
+  startGitHubIssueCreation,
   showMine,
   isMobile,
   listTitle,

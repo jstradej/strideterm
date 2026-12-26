@@ -1,6 +1,8 @@
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { type GitHubIssueCreateResult, type GitHubIssue } from "../../../../electron/shared/github-issue.js";
 import { userFacingMessage } from "../../../lib/error-message.js";
+import { issueTitleFromQuery, mayHaveBeenCreated } from "../../../lib/new-issue.js";
+import { isPeerWindow } from "../../../window-backend.js";
 import { readableGitHubFailure } from "../../../lib/github-failure.js";
 import { rlog } from "../../../lib/renderer-log.js";
 import type { useIssueSearchState } from "./useIssueSearchState.js";
@@ -20,6 +22,7 @@ export interface GitHubIssueCreateDeps
       | "issueCreationNotice"
       | "issueCreation"
       | "store"
+      | "text"
       | "failIssueCreationNotice"
       | "notifications"
     >,
@@ -48,6 +51,7 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
     githubRepositoryScope,
     gitHubWorkspaceRepo,
     store,
+    text,
     failIssueCreationNotice,
     notifications,
     uploadCreatedIssueAttachments,
@@ -57,9 +61,17 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
   const issueCreationNeedsReview = ref(false);
   const savingIssueCreation = ref(false);
 
+  // Over a remote connection only a paired phone may create, and only when its desktop has the route.
+  const canCreateGitHubIssue = computed(() => {
+    const api = store.getApi();
+    if (!api?.createGitHubIssue) return false;
+    if (!api.isRemote && !isPeerWindow()) return true;
+    return store.isMobileSession() && store.payload?.meta?.capabilities?.mobileGitHubIssueCreate === true;
+  });
+
   function startGitHubIssueCreation(): void {
     const account = githubConnections.value.find(({ id }) => id === githubAccountId.value);
-    if (!account || savingIssueCreation.value) return;
+    if (!account || savingIssueCreation.value || !canCreateGitHubIssue.value) return;
     shared.generation++;
     if (shared.debounceTimer) clearTimeout(shared.debounceTimer);
     busy.value = false;
@@ -77,7 +89,7 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
         githubRepositoryScope.value ||
         gitHubWorkspaceRepo.value ||
         (account.repositoryFilters?.length === 1 ? account.repositoryFilters[0] : ""),
-      title: "",
+      title: issueTitleFromQuery(text.value),
       body: "",
     };
   }
@@ -92,6 +104,7 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
     if (
       !draft ||
       !api?.createGitHubIssue ||
+      !canCreateGitHubIssue.value ||
       savingIssueCreation.value ||
       issueCreationNeedsReview.value ||
       issueCreationResult.value?.state === "created"
@@ -145,14 +158,9 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
           repository,
           message: userFacingMessage(cause, "unknown error"),
         });
-        failIssueCreationNotice(
-          readableGitHubFailure(userFacingMessage(cause, "Check GitHub before creating another issue.")),
-        );
+        failIssueCreationNotice(failureText(cause, repository));
       } else {
-        notifications.showError(
-          "Could not create the GitHub issue",
-          readableGitHubFailure(userFacingMessage(cause, "Check GitHub before creating another issue.")),
-        );
+        notifications.showError("Could not create the GitHub issue", failureText(cause, repository));
       }
     } finally {
       savingIssueCreation.value = false;
@@ -175,6 +183,13 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
       body: `${created.issue.repository}#${created.issue.number}`,
     });
     await viewCreatedGitHubIssue();
+  }
+
+  function failureText(cause: unknown, repository: string): string {
+    const reason = readableGitHubFailure(userFacingMessage(cause, "Check GitHub before creating another issue."));
+    return mayHaveBeenCreated(cause)
+      ? `${reason} The issue may have been created. Check ${repository} on GitHub before creating another.`
+      : reason;
   }
 
   // The view moved on while the create request was in flight. The outcome still reaches the user: a success as a
@@ -205,6 +220,7 @@ export function useGitHubIssueCreate(ctx: GitHubIssueCreateDeps) {
   return {
     issueCreationNeedsReview,
     savingIssueCreation,
+    canCreateGitHubIssue,
     startGitHubIssueCreation,
     closeGitHubIssueCreation,
     submitGitHubIssueCreation,

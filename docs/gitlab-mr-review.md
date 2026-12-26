@@ -62,7 +62,7 @@ In a workspace header, focus the search field or tap the issue search chip on a 
 
 **Recent filters** restores the project, state, labels, assignee and confidentiality from a previous search. The list is saved on this device for the current profile and GitLab account.
 
-On desktop, **New issue** creates an issue in the selected project. Open an issue to edit its title, description, labels, assignees or confidentiality, post a comment, or confirm a close or reopen. You can post an internal note when your GitLab role allows it. Write actions depend on the connection's token and project permissions. The remote browser can search and read issues. If GitLab does not confirm a write, check the issue on GitLab before retrying.
+**New issue** creates an issue in the selected project on desktop or a paired phone. In the central search you can choose the project in the form, and the text you searched for becomes the title. A phone needs an up-to-date desktop app and can create issues only; editing and closing stay on the desktop. Open an issue to edit its title, description, labels, assignees or confidentiality, post a comment, or confirm a close or reopen. You can post an internal note when your GitLab role allows it. Write actions depend on the connection's token and project permissions. The remote browser can search and read issues. If GitLab does not confirm a write, check the issue on GitLab before retrying.
 
 ### Start work from an issue
 

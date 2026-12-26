@@ -561,6 +561,8 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
       fetchJson("/api/github/issue-filter-options", payload) as Promise<GitHubIssueFilterOptions>,
     getGitHubIssueAttachment: (payload) =>
       fetchJson("/api/github/issue-attachment", payload) as Promise<GitHubIssueAttachmentResult>,
+    createGitHubIssue: (payload) =>
+      fetchJson("/api/github/issues/create", payload) as ReturnType<NonNullable<StridetermAPI["createGitHubIssue"]>>,
     commentGitHubIssue: (payload) =>
       fetchJson("/api/github/issues/comment", payload) as ReturnType<NonNullable<StridetermAPI["commentGitHubIssue"]>>,
     setGitHubCommentReaction: (payload) => fetchJson("/api/github/comment-reaction", payload),
@@ -629,6 +631,7 @@ export function createRemoteMethods(ctx: RemoteMethodsCtx): Transport {
     listGitLabIssueAssignees: (payload) => fetchJson("/api/gitlab/issues/assignees", payload),
     searchGitLabIssues: (payload) => fetchJson("/api/gitlab/issues/search", payload),
     getGitLabIssueDetail: (payload) => fetchJson("/api/gitlab/issues/detail", payload),
+    createGitLabIssue: (payload) => fetchJson("/api/gitlab/issues/create", payload),
     commentGitLabIssue: (payload) => fetchJson("/api/gitlab/issues/comment", payload),
     gitProviderForRemote: (payload) => fetchJson("/api/git/provider-for-remote", payload),
     verifyTelegramConnection: (connection) => fetchJson("/api/telegram/verify-connection", { connection }),

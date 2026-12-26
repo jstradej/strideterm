@@ -161,10 +161,10 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
 
   function getCurrentGitHubIssueConnection(connectionId: string, windowId: string | undefined, source?: "mobile") {
     const remote = windowId?.startsWith("remote:") === true;
-    if (remote && source !== "mobile") throw new Error("Update GitHub issues from the desktop.");
+    if (remote && source !== "mobile") throw new Error("Create or change GitHub issues from the desktop.");
     const viewerProfile = getViewerProfileId(windowId);
     if (source === "mobile" && (!remote || !viewerProfile)) {
-      throw new Error("Posting GitHub issue comments requires a mobile session bound to a profile.");
+      throw new Error("Writing to GitHub issues from a phone requires a mobile session bound to a profile.");
     }
     const profileId = viewerProfile || "default";
     const { connection, token } = getViewerGitHubConnection(connectionId, windowId, profileId);
@@ -564,9 +564,13 @@ export function createGitHubIssueHandlers(ctx: GitHubIssueCtx) {
       return result;
     },
 
-    async createGitHubIssue(payload: GitHubIssueCreateRequest, windowId?: string) {
+    async createGitHubIssue(payload: GitHubIssueCreateRequest, windowId?: string, source?: "mobile") {
       const request = githubIssueCreateSchema.parse(payload);
-      const { connection, token, assertCurrent } = getCurrentGitHubIssueConnection(request.connectionId, windowId);
+      const { connection, token, assertCurrent } = getCurrentGitHubIssueConnection(
+        request.connectionId,
+        windowId,
+        source,
+      );
       if (!isGitHubRepositoryInScope(connection, request.repository)) {
         return { state: "rejected" as const, message: "The repository is outside the configured GitHub scope." };
       }

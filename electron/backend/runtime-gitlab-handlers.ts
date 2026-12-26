@@ -1307,9 +1307,14 @@ export function createGitLabHandlers(ctx: GitLabHandlerCtx) {
       broadcastState();
       return { ok: true as const };
     },
-    async createGitLabIssue(payload: GitLabIssueCreate, windowId?: string) {
-      if (windowId?.startsWith("remote:") || windowId?.startsWith("peer:"))
+    async createGitLabIssue(payload: GitLabIssueCreate, windowId?: string, source?: "mobile") {
+      if (source === "mobile") {
+        if (!windowId?.startsWith("remote:") || !callerProfileOf(windowId)) {
+          throw new Error("Creating GitLab issues from a phone requires a mobile session bound to a profile.");
+        }
+      } else if (windowId?.startsWith("remote:") || windowId?.startsWith("peer:")) {
         throw new Error("Create GitLab issues from the desktop.");
+      }
       return gitLabIssueCall(payload.connectionId, windowId, false, (options) =>
         gitlab.createGitLabIssue(payload, options),
       );

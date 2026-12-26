@@ -1,3 +1,4 @@
+import { rlog } from "../../../lib/renderer-log.js";
 import { computed, ref } from "vue";
 import { useGitHubAttachmentDraft, type GitHubTextFile } from "../../../composables/useGitHubAttachmentDraft.js";
 import { formatGitHubTextFileBlock } from "../../../../electron/shared/github-issue-attachments.js";
@@ -18,6 +19,7 @@ export interface GitHubIssueAttachmentsDeps
       | "store"
       | "githubConnections"
       | "issueCreationNotice"
+      | "failIssueCreationNotice"
     >,
     Pick<ReturnType<typeof useGitHubIssueEdit>, "canEditGitHubIssue" | "issueEditDraft" | "startGitHubIssueEdit"> {}
 
@@ -35,6 +37,7 @@ export function useGitHubIssueAttachments(ctx: GitHubIssueAttachmentsDeps) {
     startGitHubIssueEdit,
     githubConnections,
     issueCreationNotice,
+    failIssueCreationNotice,
   } = ctx;
 
   // Attachments go through the user's own `gh` login, after the issue exists: see GitHubAttachmentsCard.
@@ -146,6 +149,12 @@ export function useGitHubIssueAttachments(ctx: GitHubIssueAttachmentsDeps) {
 
   function onCreateFormPaste(event: ClipboardEvent): void {
     if (![...(event.clipboardData?.files ?? [])].length) return;
+    if (!createAttachments.supported.value) {
+      // No attachments card here (phone): say so instead of dropping the file in silence.
+      rlog("warn", "[github-issue] pasted file cannot be attached from this device", { action: "paste" });
+      failIssueCreationNotice("Files cannot be attached from this device. Add them to the issue from the desktop.");
+      return;
+    }
     createAttachmentsOpen.value = true;
     createAttachments.handlePaste(event);
   }

@@ -8,7 +8,7 @@ import GitLabIssueAttachmentUpload from "./GitLabIssueAttachmentUpload.vue";
 import CustomSelect from "../common/CustomSelect.vue";
 
 const peer = vi.hoisted(() => ({ value: false }));
-const mobile = vi.hoisted(() => ({ active: false, issueNotes: false }));
+const mobile = vi.hoisted(() => ({ active: false, issueNotes: false, issueCreate: false }));
 type TestWorkspace = Pick<
   WorkspaceState,
   "id" | "name" | "kind" | "profileId" | "gitRoots" | "quickfix" | "review" | "gitlabIssueSource"
@@ -37,7 +37,9 @@ vi.mock("../../stores/app.js", () => ({
     isMobileSession: () => mobile.active,
     myActiveProfileId: "profile-1",
     payload: {
-      meta: { capabilities: { mobileGitLabIssueNotes: mobile.issueNotes } },
+      meta: {
+        capabilities: { mobileGitLabIssueNotes: mobile.issueNotes, mobileGitLabIssueCreate: mobile.issueCreate },
+      },
       appState: {
         get workspaces() {
           return workspaceState.value;
@@ -107,6 +109,7 @@ beforeEach(() => {
   peer.value = false;
   mobile.active = false;
   mobile.issueNotes = false;
+  mobile.issueCreate = false;
   openGitLabIssueDevelopment.mockReset();
   activateWorkspace.mockReset();
   workspaceState.value = [];
@@ -467,4 +470,113 @@ test.each([false, true])("shows the mobile issue note form only when the host su
   } finally {
     wrapper.unmount();
   }
+});
+
+async function openHeaderPane(query: string) {
+  const headerQuery = ref(query);
+  const wrapper = mount(
+    defineComponent({
+      setup: () => () => h(GitLabIssuesPane, { connections: [connection], headerQuery: headerQuery.value }),
+    }),
+  );
+  await flushPromises();
+  return wrapper;
+}
+
+const newIssueTitle = (wrapper: ReturnType<typeof mount>) =>
+  (wrapper.find('[aria-label="Create GitLab issue"] input').element as HTMLInputElement).value;
+
+test.each([
+  ["a phone whose desktop supports it", true, true, true],
+  ["a phone of an older desktop", true, false, false],
+  ["a paired desktop", false, true, false],
+])("offers New issue from the header search on %s", async (_name, phone, capability, offered) => {
+  mobile.active = phone;
+  mobile.issueCreate = capability;
+  peer.value = !phone;
+  const wrapper = await openHeaderPane("Login fails");
+  expect(Boolean(buttonByText(wrapper, "New issue"))).toBe(offered);
+  wrapper.unmount();
+});
+
+test("lets a phone create an issue from a search with a chosen project, without edit or state actions", async () => {
+  mobile.active = true;
+  mobile.issueCreate = true;
+  api.getGitLabIssueDetail.mockResolvedValue({ ...detail, issue: { ...issue, iid: 2, id: 9002 } });
+  const wrapper = await openHeaderPane("Login fails");
+  await buttonByText(wrapper, "New issue").trigger("click");
+  await flushPromises();
+  expect(newIssueTitle(wrapper)).toBe("Login fails");
+  await wrapper.find('[aria-label="Create GitLab issue"] form').trigger("submit");
+  await flushPromises();
+  expect(api.createGitLabIssue).toHaveBeenCalledWith(
+    expect.objectContaining({ connectionId: "gl-1", projectId: 42, title: "Login fails" }),
+  );
+  // The created issue opens, still read only apart from creation.
+  expect(wrapper.find('[aria-label="GitLab issue detail"]').exists()).toBe(true);
+  expect(wrapper.text()).toContain("Created acme/payments#2.");
+  expect(buttonByText(wrapper, "Edit issue")).toBeUndefined();
+  expect(buttonByText(wrapper, "Close issue…")).toBeUndefined();
+  wrapper.unmount();
+});
+
+test("does not put an issue reference into the title", async () => {
+  const wrapper = await openHeaderPane("acme/payments#1");
+  await buttonByText(wrapper, "New issue").trigger("click");
+  await flushPromises();
+  expect(newIssueTitle(wrapper)).toBe("");
+  wrapper.unmount();
+});
+
+test("keeps the typed issue and blocks a retry when the answer to its creation was lost", async () => {
+  api.createGitLabIssue.mockRejectedValue(
+    Object.assign(new Error("Cannot reach the desktop right now."), {
+      isRemoteTransport: true,
+      kind: "network",
+      statusCode: 0,
+    }),
+  );
+  mobile.active = true;
+  mobile.issueCreate = true;
+  const wrapper = await openHeaderPane("Login fails");
+  await buttonByText(wrapper, "New issue").trigger("click");
+  await flushPromises();
+  await wrapper.find('[aria-label="Create GitLab issue"] form').trigger("submit");
+  await flushPromises();
+  expect(wrapper.find('[aria-label="Create GitLab issue"] [role="alert"]').text()).toContain(
+    "The issue may have been created. Check acme/payments on GitLab before creating another.",
+  );
+  expect(newIssueTitle(wrapper)).toBe("Login fails");
+  expect(wrapper.find('[aria-label="Create GitLab issue"] [type="submit"]').attributes("disabled")).toBeDefined();
+  wrapper.unmount();
+});
+
+test("keeps the typed issue while the search text and the project search change", async () => {
+  mobile.active = true;
+  mobile.issueCreate = true;
+  api.getGitLabIssueDetail.mockResolvedValue({ ...detail, issue: { ...issue, iid: 2, id: 9002 } });
+  const headerQuery = ref("Login fails");
+  const wrapper = mount(
+    defineComponent({
+      setup: () => () => h(GitLabIssuesPane, { connections: [connection], headerQuery: headerQuery.value }),
+    }),
+  );
+  await flushPromises();
+  await buttonByText(wrapper, "New issue").trigger("click");
+  await flushPromises();
+  await wrapper.find('[aria-label="Create GitLab issue"] textarea').setValue("Steps to reproduce");
+  headerQuery.value = "something else";
+  await nextTick();
+  await (
+    wrapper.getComponent(GitLabIssuesPane).vm as unknown as { searchFromHeader(): Promise<void> }
+  ).searchFromHeader();
+  await wrapper.find('[aria-label="Search GitLab projects for issues"]').setValue("other");
+  await flushPromises();
+  expect(newIssueTitle(wrapper)).toBe("Login fails");
+  await wrapper.find('[aria-label="Create GitLab issue"] form').trigger("submit");
+  await flushPromises();
+  expect(api.createGitLabIssue).toHaveBeenCalledWith(
+    expect.objectContaining({ projectId: 42, title: "Login fails", description: "Steps to reproduce" }),
+  );
+  wrapper.unmount();
 });

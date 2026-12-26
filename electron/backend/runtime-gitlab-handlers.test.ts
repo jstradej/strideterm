@@ -150,6 +150,36 @@ describe("GitLab issue handlers", () => {
     expect(withAuditConnection).toHaveBeenCalledExactlyOnceWith(connection.id, true, expect.any(Function));
   });
 
+  test("a paired phone creates an issue for its profile but cannot edit or close one", async () => {
+    let profile: string | null = null;
+    const createGitLabIssue = vi.fn(async () => ({ issue: { iid: 8 } }));
+    const withAuditConnection = vi.fn((_id: string, _userInitiated: boolean, write: () => unknown) => write());
+    const handlers = createGitLabHandlers({
+      gitlab: { createGitLabIssue, withAuditConnection },
+      getGitLabSettings: () => ({ connections: [connection] }),
+      getGitLabConnections: () => [connection],
+      getViewerProfileId: () => profile,
+      credentialStore: { getSecret: () => "test-pat" },
+    } as unknown as Parameters<typeof createGitLabHandlers>[0]);
+    const input = { ...issueRef, title: "Fix test" };
+    await expect(handlers.createGitLabIssue(input, "remote:p1", "mobile")).rejects.toThrow(/bound to a profile/);
+    profile = "p2";
+    await expect(handlers.createGitLabIssue(input, "remote:p1", "mobile")).rejects.toThrow(/Cross-profile/);
+    expect(createGitLabIssue).not.toHaveBeenCalled();
+
+    profile = "p1";
+    await expect(handlers.createGitLabIssue(input, "remote:p1", "mobile")).resolves.toEqual({ issue: { iid: 8 } });
+    expect(createGitLabIssue).toHaveBeenCalledExactlyOnceWith(input, {
+      callerProfileId: "p1",
+      assertCurrent: expect.any(Function),
+    });
+    const current = { ...issueRef, expectedUpdatedAt: "2026-03-17T10:00:00Z" };
+    await expect(handlers.updateGitLabIssue(current, "remote:p1")).rejects.toThrow(/desktop/);
+    await expect(handlers.setGitLabIssueStatus({ ...current, action: "close" }, "remote:p1")).rejects.toThrow(
+      /desktop/,
+    );
+  });
+
   test("links and unlinks an issue only on an eligible workspace in the caller profile", async () => {
     const linkedSource = {
       connectionId: connection.id,
