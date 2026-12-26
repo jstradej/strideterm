@@ -290,7 +290,7 @@ describe("GitWorktreeList merge status", () => {
 
   test("groups the rows and summarises what is left", async () => {
     const wrapper = await mountStatuses();
-    expect(groups(wrapper)).toEqual(["Not merged (2)", "In progress (1)", "In main (4)", "Unknown (1)"]);
+    expect(groups(wrapper)).toEqual(["Not merged 2", "In progress 1", "In main 4", "Unknown 1"]);
     expect(wrapper.text()).toContain("Compared with main");
     // Only "done": "picked" is not an ancestor, "messy" is dirty and "unread" was not checked.
     expect(wrapper.text()).toContain("2 not merged · 1 ready to clean up");
@@ -403,53 +403,162 @@ describe("GitWorktreeList merge status", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  test("Merge… opens integration with the branch selected and does not merge", async () => {
-    const gitWorktreePlan = vi.fn().mockResolvedValue({
-      targetBranch: "main",
-      targetPath: "/wt/main",
-      targetHead: "b".repeat(40),
-      targetBlocked: "",
-      rows: ["ready", "behind"].map((branch) => ({
-        ...row(branch),
-        files: [],
-        overlap: [],
-        merged: false,
-        blocked: "",
-      })),
-    });
-    const gitWorktreeIntegrate = vi.fn();
+  const mergePlan = (extra: Record<string, unknown> = {}) => ({
+    targetBranch: "main",
+    targetPath: "/wt/main",
+    targetHead: "b".repeat(40),
+    targetBlocked: "",
+    rows: ["ready", "behind"].map((branch) => ({
+      ...row(branch, { ahead: 1 }),
+      files: ["a.ts"],
+      overlap: [],
+      merged: false,
+      blocked: "",
+      ...extra,
+    })),
+  });
+  const cleanupApi = () => ({ gitWorktreeCleanupPlan: vi.fn(), gitWorktreeCleanup: vi.fn() });
+  const click = async (wrapper: Wrapper, text: string) => {
+    await buttons(wrapper, text)[0].trigger("click");
+    await flushPromises();
+  };
+
+  test("Merge… opens a check under its row and merges that branch only after the confirm click", async () => {
+    const gitWorktreePlan = vi.fn().mockResolvedValue(mergePlan());
+    const gitWorktreeIntegrate = vi.fn().mockResolvedValue({ result: { ok: true, summary: "Fast-forwarded." } });
     const wrapper = await mountStatuses(
       { gitWorktreePlan, gitWorktreeIntegrate },
       { workspaces: [{ id: "ws-ready", cwd: "/wt/ready" }] },
     );
     expect(buttons(wrapper, "Merge…")).toHaveLength(1);
     expect(await item(wrapper, "ready", "Open")).toBeDefined();
-    await buttons(wrapper, "Merge…")[0].trigger("click");
-    await flushPromises();
+    await click(wrapper, "Merge…");
     expect(gitWorktreePlan).toHaveBeenCalledExactlyOnceWith({
       workspaceId: "ws-1",
       rootPath: "/repo",
       targetBranch: "main",
     });
-    const boxes = wrapper.findAll<HTMLInputElement>('.worktree-integrate__rows input[type="checkbox"]');
-    expect(boxes.map((box) => box.element.checked)).toEqual([true, false]);
-    expect(wrapper.text()).not.toContain("Confirm integration");
+    expect(buttons(wrapper, "Merge…")[0].attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get(".worktree-row .worktree-merge").text()).toContain(
+      "Fast-forward main to ready: 1 commit, 1 changed file.",
+    );
     expect(gitWorktreeIntegrate).not.toHaveBeenCalled();
+    await click(wrapper, "Merge into main");
+    expect(gitWorktreeIntegrate).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: "ws-1",
+      rootPath: "/repo",
+      targetBranch: "main",
+      targetHead: "b".repeat(40),
+      sources: [{ branch: "ready", head: "a".repeat(40) }],
+    });
+    expect(wrapper.find(".worktree-merge").exists()).toBe(false);
   });
 
-  test("Clean up… opens the cleanup review only where cleanup exists", async () => {
-    const plan = { targetBranch: "main", targetPath: "/wt/main", targetHead: "b".repeat(40), rows: [] };
-    const gitWorktreePlan = vi.fn().mockResolvedValue(plan);
-    const remote = await mountStatuses({ gitWorktreePlan });
+  test.each([
+    ["the row is blocked", mergePlan({ blocked: "Working tree is dirty" }), "Working tree is dirty"],
+    ["the target is blocked", { ...mergePlan(), targetBlocked: "Target is dirty" }, "Target is dirty"],
+    ["it is already merged", mergePlan({ merged: true }), "ready is already in main."],
+    ["the branch is missing", { ...mergePlan(), rows: [] }, "ready is not in the integration plan."],
+  ])("offers no merge when %s", async (_label, plan, reason) => {
+    const wrapper = await mountStatuses({ gitWorktreePlan: vi.fn().mockResolvedValue(plan) });
+    await click(wrapper, "Merge…");
+    expect(wrapper.get(".worktree-merge").text()).toContain(reason);
+    expect(buttons(wrapper, "Merge into main")).toHaveLength(0);
+    await click(wrapper, "Cancel");
+    expect(wrapper.find(".worktree-merge").exists()).toBe(false);
+  });
+
+  test("keeps a failed merge open with its error after the plan reload", async () => {
+    const gitWorktreePlan = vi.fn().mockResolvedValue(mergePlan());
+    const gitWorktreeIntegrate = vi.fn().mockRejectedValue(new Error("main moved"));
+    const wrapper = await mountStatuses({ gitWorktreePlan, gitWorktreeIntegrate });
+    const notify = vi.spyOn(useNotificationStore(), "showError");
+    await click(wrapper, "Merge…");
+    await click(wrapper, "Merge into main");
+    expect(gitWorktreePlan).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('.worktree-merge [role="alert"]').text()).toBe("main moved");
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  test("Clean up… loads the review in its group, only where cleanup exists", async () => {
+    const remote = await mountStatuses({ gitWorktreePlan: vi.fn() });
     expect(buttons(remote, "Clean up…")).toHaveLength(0);
-    const wrapper = await mountStatuses({
-      gitWorktreePlan,
-      gitWorktreeCleanupPlan: vi.fn(),
-      gitWorktreeCleanup: vi.fn(),
+    const api = cleanupApi();
+    api.gitWorktreeCleanupPlan.mockResolvedValue({ targetBranch: "main", token: "t", rows: [] });
+    const wrapper = await mountStatuses(api);
+    await click(wrapper, "Clean up…");
+    expect(wrapper.find('[data-group="done"] .worktree-cleanup').exists()).toBe(true);
+    expect(api.gitWorktreeCleanupPlan).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: "ws-1",
+      rootPath: "/repo",
+      targetBranch: "main",
     });
-    await buttons(wrapper, "Clean up…")[0].trigger("click");
+    await click(wrapper, "Close");
+    expect(wrapper.find(".worktree-cleanup").exists()).toBe(false);
+  });
+
+  test("keeps the cleanup results after the group becomes empty", async () => {
+    const api = cleanupApi();
+    api.gitWorktreeCleanupPlan.mockResolvedValue({
+      targetBranch: "main",
+      token: "t",
+      rows: [{ branch: "done", path: "/wt/done", head: "h", blocked: "", bytes: 1, lastActivityMs: null }],
+    });
+    api.gitWorktreeCleanup.mockResolvedValue({
+      results: [{ branch: "done", removed: true, branchDeleted: false, error: "" }],
+    });
+    const rows = [row("done", { state: "merged", ahead: 0 })];
+    const wrapper = await mountStatuses({
+      ...api,
+      gitWorktreeStatuses: vi.fn().mockResolvedValue({ targetBranch: "main", rows }),
+    });
+    await click(wrapper, "Clean up…");
+    await click(wrapper, "Review 1 selected");
+    await click(wrapper, "Confirm cleanup");
+    await wrapper.setProps({
+      snapshot: { ...makeSnapshot([sibling("main", { isMainWorktree: true })]), stateToken: "two" },
+    } as never);
     await flushPromises();
-    expect(wrapper.find(".worktree-cleanup").exists()).toBe(true);
+    expect(groups(wrapper)).toEqual(["In main 0"]);
+    expect(wrapper.get('[aria-label="Cleanup results"]').text()).toContain("done: removed");
+    expect(buttons(wrapper, "Close")).toHaveLength(1);
+  });
+
+  test("keeps only one of merge, cleanup and the several-branch panel open", async () => {
+    const api = cleanupApi();
+    api.gitWorktreeCleanupPlan.mockResolvedValue({ targetBranch: "main", token: "t", rows: [] });
+    const gitWorktreeIntegrate = vi.fn().mockReturnValue(new Promise(() => {}));
+    const wrapper = await mountStatuses({
+      ...api,
+      gitWorktreePlan: vi.fn().mockResolvedValue(mergePlan()),
+      gitWorktreeIntegrate,
+    });
+    const shown = () =>
+      [".worktree-merge", ".worktree-cleanup--inline", ".worktree-integrate__body"].map((selector) =>
+        wrapper.find(selector).exists(),
+      );
+    await click(wrapper, "Merge…");
+    expect(shown()).toEqual([true, false, false]);
+    await click(wrapper, "Clean up…");
+    expect(shown()).toEqual([false, true, false]);
+    await wrapper.get(".worktree-integrate__toggle").trigger("click");
+    await flushPromises();
+    expect(shown()).toEqual([false, false, true]);
+    await click(wrapper, "Merge…");
+    expect(shown()).toEqual([true, false, false]);
+
+    await click(wrapper, "Merge into main");
+    for (const button of [
+      buttons(wrapper, "Merge…")[0],
+      buttons(wrapper, "Clean up…")[0],
+      wrapper.get(".worktree-integrate__toggle"),
+    ]) {
+      expect(button.attributes("disabled")).toBeDefined();
+    }
+    await wrapper.setProps({ activeRootPath: "/other" } as never);
+    await flushPromises();
+    expect(shown()).toEqual([false, false, false]);
+    expect(buttons(wrapper, "Merge…")[0].attributes("disabled")).toBeUndefined();
   });
 
   test("shows the dirty count from the report, except for the current worktree", async () => {
@@ -546,7 +655,7 @@ describe("GitWorktreeList merge status", () => {
         rows: report.rows.filter((item) => item.branch !== "done"),
       }),
     });
-    expect(groups(wrapper)).toContain("In main (3)");
+    expect(groups(wrapper)).toContain("In main 3");
     expect(buttons(wrapper, "Clean up…")).toHaveLength(0);
   });
 

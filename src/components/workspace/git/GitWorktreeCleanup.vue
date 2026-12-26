@@ -23,8 +23,10 @@
               :value="row.branch"
               :disabled="running || confirming || (!selected.includes(row.branch) && selected.length >= 100)"
             />
-            <strong>{{ row.branch }}</strong> · {{ row.path }} · {{ formatBytes(row.bytes) }} ·
-            {{ activity(row.lastActivityMs) }}
+            <span
+              ><strong>{{ row.branch }}</strong> · {{ row.path }} · {{ formatBytes(row.bytes) }} ·
+              {{ activity(row.lastActivityMs) }}</span
+            >
           </label>
           <div v-else>
             <strong>{{ row.branch }}</strong> · {{ row.path }} · skipped: {{ row.blocked }}
@@ -32,8 +34,9 @@
         </li>
       </ul>
       <label
-        ><input v-model="deleteBranches" type="checkbox" :disabled="running || confirming" /> Delete local branches
-        too</label
+        ><input v-model="deleteBranches" type="checkbox" :disabled="running || confirming" /><span
+          >Delete local branches too</span
+        ></label
       >
       <div v-if="confirming" role="group" aria-label="Confirm worktree cleanup">
         <p>
@@ -74,13 +77,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import type { WorktreeCleanupPlan, WorktreeCleanupResult } from "../../../../electron/shared/worktree-integration.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useNotificationStore } from "../../../stores/notifications.js";
 import { isPeerWindow } from "../../../window-backend.js";
 
-const props = defineProps<{ workspaceId: string; rootPath: string; targetBranch: string }>();
+const props = defineProps<{ workspaceId: string; rootPath: string; targetBranch: string; autoload?: boolean }>();
 const app = useAppStore();
 const notifications = useNotificationStore();
 const emit = defineEmits<{ finished: [] }>();
@@ -154,6 +157,9 @@ async function loadPlan() {
     if (request === generation) loading.value = false;
   }
 }
+onMounted(() => {
+  if (props.autoload) void loadPlan();
+});
 async function cleanup() {
   if (!plan.value || !confirming.value || !selected.value.length || running.value) return;
   const request = generation;
@@ -212,10 +218,17 @@ function activity(ms: number | null) {
   margin-top: 0.75rem;
   padding-top: 0.5rem;
   overflow-wrap: anywhere;
+  font-size: 12px;
 }
 .worktree-cleanup__intro {
-  color: var(--text-muted, inherit);
+  color: var(--muted);
   margin: 0.25rem 0 0.5rem;
+}
+.worktree-cleanup p {
+  margin: 0.5rem 0;
+}
+.worktree-cleanup > label {
+  margin-bottom: 0.5rem;
 }
 .worktree-cleanup ul {
   list-style: none;
@@ -224,5 +237,25 @@ function activity(ms: number | null) {
 }
 .worktree-cleanup li {
   margin: 0.35rem 0;
+}
+.worktree-cleanup label {
+  align-items: flex-start;
+  display: flex;
+  gap: 8px;
+}
+.worktree-cleanup input[type="checkbox"] {
+  flex: 0 0 auto;
+  height: 14px;
+  margin: 1px 0 0;
+  padding: 0;
+  width: 14px;
+}
+/* Undoes the global field-caption style (overlay.css). */
+.worktree-cleanup label span {
+  color: inherit;
+  font-size: inherit;
+  letter-spacing: normal;
+  min-width: 0;
+  text-transform: none;
 }
 </style>

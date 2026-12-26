@@ -58,19 +58,29 @@
       No linked worktrees. Create one to work on multiple branches in parallel.
     </p>
 
-    <section v-for="group in groups" :key="group.id" class="worktree-rows__group" :data-group="group.id">
+    <section
+      v-for="group in groups"
+      :key="group.id"
+      class="azure-repo-group worktree-rows__group"
+      :data-group="group.id"
+    >
       <div v-if="group.label" class="worktree-rows__heading">
-        <h4 :title="group.title">{{ group.label }} ({{ group.rows.length }})</h4>
+        <h4 :title="group.title">
+          {{ group.label }} <span class="azure-repo-group__count">{{ group.rows.length }}</span>
+        </h4>
         <button
-          v-if="group.id === 'done' && readyToCleanUp && canCleanUp()"
+          v-if="group.id === 'done' && (cleanupOpen || (readyToCleanUp && canCleanUp()))"
           type="button"
           class="button button--ghost button--small"
-          title="Review which merged worktrees can be removed."
+          :title="cleanupOpen ? 'Close the cleanup review.' : 'Review which merged worktrees can be removed.'"
+          :aria-expanded="cleanupOpen"
+          :disabled="busy"
           @click="emit('cleanup', report!.targetBranch)"
         >
-          Clean up…
+          {{ cleanupOpen ? "Close" : "Clean up…" }}
         </button>
       </div>
+      <slot v-if="group.id === 'done' && cleanupOpen" name="cleanup" />
       <ul class="worktree-rows__list" :aria-label="group.label || 'Linked worktrees'">
         <li
           v-for="row in group.rows"
@@ -78,55 +88,62 @@
           class="worktree-row"
           :class="{ 'worktree-row--current': row.entry.isCurrent }"
         >
-          <div class="worktree-row__info" :title="row.entry.path">
-            <strong class="worktree-row__branch">{{ row.branch }}</strong>
-            <span v-if="row.stateText" class="worktree-row__state" :title="row.stateTitle">{{ row.stateText }}</span>
-            <span v-if="row.dirtyText" class="workspace-chip" :title="row.dirtyTitle">{{ row.dirtyText }}</span>
-            <span v-if="row.activityMs" class="worktree-row__age" :title="row.activityTitle">{{
-              formatRelative(row.activityMs)
-            }}</span>
-            <span v-if="row.entry.isCurrent" class="workspace-chip workspace-chip--alert"><strong>active</strong></span>
+          <div class="worktree-row__line">
+            <div class="worktree-row__info" :title="row.entry.path">
+              <strong class="worktree-row__branch">{{ row.branch }}</strong>
+              <span v-if="row.stateText" class="worktree-row__state" :title="row.stateTitle">{{ row.stateText }}</span>
+              <span v-if="row.dirtyText" class="workspace-chip" :title="row.dirtyTitle">{{ row.dirtyText }}</span>
+              <span v-if="row.activityMs" class="worktree-row__age" :title="row.activityTitle">{{
+                formatRelative(row.activityMs)
+              }}</span>
+              <span v-if="row.entry.isCurrent" class="workspace-chip workspace-chip--alert"
+                ><strong>active</strong></span
+              >
+            </div>
+            <div class="worktree-row__actions">
+              <button
+                v-if="mainAction(row) === 'merge'"
+                type="button"
+                class="button button--ghost button--small"
+                :title="`Review merging ${row.branch} into ${report!.targetBranch}. Nothing is merged yet.`"
+                :aria-expanded="mergeBranch === row.branch"
+                :disabled="busy"
+                @click="emit('merge', report!.targetBranch, row.branch)"
+              >
+                Merge…
+              </button>
+              <button
+                v-else-if="mainAction(row) === 'open'"
+                type="button"
+                class="button button--ghost button--small"
+                :title="`Switch focus to the workspace at ${row.entry.path}.`"
+                @click="onOpen(row)"
+              >
+                Open
+              </button>
+              <button
+                v-else-if="mainAction(row) === 'terminal'"
+                type="button"
+                class="button button--ghost button--small"
+                :disabled="openingTerminal"
+                :title="`Open a new terminal tab in this workspace at ${row.entry.path}`"
+                @click="onOpenTerminal(row.entry.path)"
+              >
+                Open terminal
+              </button>
+              <button
+                type="button"
+                class="button button--ghost button--small worktree-row__more"
+                aria-haspopup="menu"
+                :aria-expanded="menuPath === row.entry.path"
+                :aria-label="`More actions for ${row.branch}`"
+                @click="toggleMenu(row, $event)"
+              >
+                ⋯
+              </button>
+            </div>
           </div>
-          <div class="worktree-row__actions">
-            <button
-              v-if="mainAction(row) === 'merge'"
-              type="button"
-              class="button button--ghost button--small"
-              :title="`Review merging ${row.branch} into ${report!.targetBranch}. Nothing is merged yet.`"
-              @click="emit('merge', report!.targetBranch, row.branch)"
-            >
-              Merge…
-            </button>
-            <button
-              v-else-if="mainAction(row) === 'open'"
-              type="button"
-              class="button button--ghost button--small"
-              :title="`Switch focus to the workspace at ${row.entry.path}.`"
-              @click="onOpen(row)"
-            >
-              Open
-            </button>
-            <button
-              v-else-if="mainAction(row) === 'terminal'"
-              type="button"
-              class="button button--ghost button--small"
-              :disabled="openingTerminal"
-              :title="`Open a new terminal tab in this workspace at ${row.entry.path}`"
-              @click="onOpenTerminal(row.entry.path)"
-            >
-              Open terminal
-            </button>
-            <button
-              type="button"
-              class="button button--ghost button--small worktree-row__more"
-              aria-haspopup="menu"
-              :aria-expanded="menuPath === row.entry.path"
-              :aria-label="`More actions for ${row.branch}`"
-              @click="toggleMenu(row, $event)"
-            >
-              ⋯
-            </button>
-          </div>
+          <slot v-if="mergeBranch && mergeBranch === row.branch" name="detail" />
         </li>
       </ul>
     </section>
@@ -262,6 +279,12 @@ const props = defineProps<{
   activeRootPath: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   gitUi: Record<string, any>;
+  /** The branch whose row shows the `detail` slot. */
+  mergeBranch: string;
+  /** Shows the `cleanup` slot in the "done" group, which then stays even without rows. */
+  cleanupOpen: boolean;
+  /** A merge is running, so nothing else may be opened. */
+  busy: boolean;
 }>();
 const emit = defineEmits<{
   merge: [target: string, branch: string];
@@ -439,7 +462,7 @@ const groups = computed(() => {
   ];
   return all
     .map((group) => ({ ...group, rows: rows.value.filter((row) => row.group === group.id) }))
-    .filter((group) => group.rows.length);
+    .filter((group) => group.rows.length || (group.id === "done" && props.cleanupOpen));
 });
 
 const notMerged = computed(() => rows.value.filter((row) => row.group === "unmerged").length);
@@ -687,11 +710,14 @@ function formatAbsolute(ms: number): string {
 }
 .worktree-rows__main,
 .worktree-row {
+  padding: 6px 8px 6px 12px;
+}
+.worktree-rows__main,
+.worktree-row__line {
   align-items: center;
   display: flex;
   gap: 8px;
   justify-content: space-between;
-  padding: 6px 8px;
 }
 .worktree-rows__main {
   border: 1px solid var(--border);
@@ -713,18 +739,28 @@ function formatAbsolute(ms: number): string {
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* The review inbox's group card. Its colours are defined only inside .azure-inbox. */
+.worktree-rows__group {
+  --inbox-soft: color-mix(in srgb, var(--text) 68%, var(--muted));
+  --inbox-pill-bg: rgba(var(--tint), 0.08);
+  --inbox-head-bg: color-mix(in srgb, var(--panel), var(--text) 6%);
+}
 .worktree-rows__heading {
   align-items: center;
+  background: var(--inbox-head-bg);
+  border-bottom: 1px solid var(--border);
   display: flex;
   gap: 8px;
   justify-content: space-between;
   min-height: 28px;
+  padding: 5px 8px 5px 12px;
 }
 .worktree-rows__heading h4 {
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  align-items: center;
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
   margin: 0;
-  text-transform: uppercase;
 }
 .worktree-rows__list {
   list-style: none;

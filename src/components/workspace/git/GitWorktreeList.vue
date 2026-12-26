@@ -6,29 +6,99 @@
       :workspace-id="workspaceId"
       :active-root-path="activeRootPath"
       :git-ui="gitUi"
-      @merge="(target, branch) => openIntegration(target, branch)"
-      @cleanup="(target) => openIntegration(target)"
+      :merge-branch="mode === 'merge' ? mergeBranch : ''"
+      :cleanup-open="mode === 'cleanup'"
+      :busy="integrating"
+      @merge="toggleMerge"
+      @cleanup="toggleCleanup"
       @remove="onDeleteWorktree"
-    />
+    >
+      <template #detail>
+        <div class="worktree-merge">
+          <p v-if="planLoading" role="status">Checking {{ mergeBranch }}…</p>
+          <div v-else-if="planError" class="worktree-integrate__error" role="alert">
+            {{ planError }}
+            <button type="button" class="button button--ghost button--small" @click="loadPlan(mergeTarget)">
+              Retry
+            </button>
+          </div>
+          <p v-else-if="mergeCheck.reason" class="worktree-integrate__warning">{{ mergeCheck.reason }}</p>
+          <template v-else-if="mergeCheck.row">
+            <p>
+              Fast-forward <strong>{{ mergeTarget }}</strong> to <strong>{{ mergeBranch }}</strong>:
+              {{ mergeCheck.row.ahead }} {{ mergeCheck.row.ahead === 1 ? "commit" : "commits" }},
+              {{ mergeCheck.row.files.length }} changed {{ mergeCheck.row.files.length === 1 ? "file" : "files" }}.
+            </p>
+            <details v-if="mergeCheck.row.files.length" class="worktree-integrate__files">
+              <summary>Changed files</summary>
+              <div v-for="file in mergeCheck.row.files" :key="file">
+                <code>{{ file }}</code>
+              </div>
+            </details>
+            <p v-if="mergeCheck.row.overlap.length" class="worktree-integrate__overlap">
+              {{ mergeCheck.row.overlap.length }} overlapping
+              {{ mergeCheck.row.overlap.length === 1 ? "file" : "files" }}: {{ mergeCheck.row.overlap.join(", ") }}
+            </p>
+            <p
+              v-for="task in taskHeads.get(pathKey(mergeCheck.row.path))"
+              :key="task.id"
+              :class="{ 'worktree-integrate__warning': task.head !== mergeCheck.row.head }"
+            >
+              {{ task.name }} ·
+              {{
+                task.head === mergeCheck.row.head
+                  ? "Matches evaluated commit"
+                  : "Changed since evaluation at " + task.head.slice(0, 8)
+              }}
+            </p>
+          </template>
+          <p v-if="integrationError" class="worktree-integrate__error" role="alert">{{ integrationError }}</p>
+          <div class="worktree-merge__actions">
+            <button
+              v-if="!planLoading && !planError && mergeCheck.row && !mergeCheck.reason"
+              type="button"
+              class="button button--primary button--small"
+              :disabled="integrating"
+              @click="mergeOne"
+            >
+              {{ integrating ? "Merging…" : `Merge into ${mergeTarget}` }}
+            </button>
+            <button type="button" class="button button--ghost button--small" :disabled="integrating" @click="mode = ''">
+              Cancel
+            </button>
+          </div>
+        </div>
+      </template>
+      <template #cleanup>
+        <GitWorktreeCleanup
+          class="worktree-cleanup--inline"
+          autoload
+          :workspace-id="workspaceId"
+          :root-path="activeRootPath"
+          :target-branch="cleanupTarget"
+        />
+      </template>
+    </GitWorktreeRows>
 
     <section
-      v-if="workspaceId && (siblings.length > 1 || integrationOpen)"
-      ref="integrationSection"
-      class="worktree-integrate"
+      v-if="workspaceId && (siblings.length > 1 || mode === 'panel')"
+      class="azure-repo-group worktree-integrate"
       aria-label="Integrate worktree branches"
     >
       <button
         class="worktree-integrate__toggle"
         type="button"
-        :aria-expanded="integrationOpen"
-        @click="toggleIntegration"
+        :aria-expanded="mode === 'panel'"
+        :disabled="integrating && mode === 'merge'"
+        @click="togglePanel"
       >
         <span
-          ><strong>Integrate branches</strong><small>Fast-forward checked-out branches into a local target</small></span
+          ><strong>Merge several branches</strong
+          ><small>Fast-forward a local target through several checked-out branches, in order</small></span
         >
-        <span aria-hidden="true">{{ integrationOpen ? "−" : "+" }}</span>
+        <span aria-hidden="true">{{ mode === "panel" ? "−" : "+" }}</span>
       </button>
-      <div v-if="integrationOpen" class="worktree-integrate__body">
+      <div v-if="mode === 'panel'" class="worktree-integrate__body">
         <p class="worktree-integrate__intro">
           Review branch changes and merge selected branches in order. No remote fetch or rebase is performed.
         </p>
@@ -168,7 +238,7 @@ import CustomSelect from "../../common/CustomSelect.vue";
 import GitWorktreeCleanup from "./GitWorktreeCleanup.vue";
 import GitWorktreeRows from "./GitWorktreeRows.vue";
 import { pathKey } from "./worktree-path.js";
-import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import type { WorktreePlan, WorktreeRow } from "../../../../electron/shared/worktree-integration.js";
 import { useAppStore } from "../../../stores/app.js";
 import { useGitUiStore } from "../../../stores/git-ui.js";
@@ -192,7 +262,11 @@ const props = withDefaults(
 const appStore = useAppStore();
 const gitUiStore = useGitUiStore();
 const notifications = useNotificationStore();
-const integrationOpen = ref(false);
+// The three places share the plan and its messages, so only one is open at a time.
+const mode = ref<"" | "merge" | "cleanup" | "panel">("");
+const mergeBranch = ref("");
+const mergeTarget = ref("");
+const cleanupTarget = ref("");
 const plan = ref<WorktreePlan | null>(null);
 const integrationSummary = ref("");
 let generation = 0;
@@ -222,38 +296,73 @@ function canRemove(row: WorktreeRow) {
 
 watch(
   () => [props.workspaceId, props.activeRootPath],
-  async () => {
+  () => {
     generation++;
+    mode.value = "";
     plan.value = null;
     targetBranch.value = "";
     integrating.value = false;
     planLoading.value = false;
     integrationError.value = "";
     integrationSummary.value = "";
-    if (integrationOpen.value) await loadPlan();
+    planError.value = "";
   },
 );
 onUnmounted(() => {
   generation++;
 });
 
-async function toggleIntegration() {
-  integrationOpen.value = !integrationOpen.value;
-  if (integrationOpen.value && !integrating.value) await loadPlan();
+function open(next: typeof mode.value) {
+  mode.value = next;
+  if (integrating.value) return;
+  integrationError.value = "";
+  integrationSummary.value = "";
 }
 
-const integrationSection = ref<HTMLElement | null>(null);
-
-/** "Merge…" and "Clean up…" on the list: show this panel for the target the statuses were compared with. */
-async function openIntegration(target: string, preselect = "") {
-  integrationOpen.value = true;
-  if (!integrating.value) await loadPlan(target, preselect);
-  await nextTick();
-  const selector = preselect ? ".worktree-integrate__body" : ".worktree-cleanup";
-  integrationSection.value?.querySelector(selector)?.scrollIntoView?.({ block: "nearest" });
+async function togglePanel() {
+  if (mode.value === "panel") {
+    mode.value = "";
+    return;
+  }
+  open("panel");
+  if (!integrating.value) await loadPlan();
 }
 
-async function loadPlan(target = targetBranch.value, preselect = "") {
+async function toggleMerge(target: string, branch: string) {
+  if (mode.value === "merge" && mergeBranch.value === branch) {
+    mode.value = "";
+    return;
+  }
+  mergeTarget.value = target;
+  mergeBranch.value = branch;
+  open("merge");
+  await loadPlan(target);
+}
+
+function toggleCleanup(target: string) {
+  if (mode.value === "cleanup") {
+    mode.value = "";
+    return;
+  }
+  cleanupTarget.value = target;
+  open("cleanup");
+}
+
+/** What the inline merge may offer. Anything but a clean row of the asked target gives a reason instead. */
+const mergeCheck = computed(() => {
+  const current = plan.value;
+  const row = current?.rows.find((item) => item.branch === mergeBranch.value);
+  const refusal = () => {
+    if (!current || current.targetBranch !== mergeTarget.value) return `No plan for ${mergeTarget.value}.`;
+    if (current.targetBlocked) return current.targetBlocked;
+    if (!row) return `${mergeBranch.value} is not in the integration plan.`;
+    if (row.merged) return `${mergeBranch.value} is already in ${mergeTarget.value}.`;
+    return row.blocked;
+  };
+  return { row, reason: refusal() };
+});
+
+async function loadPlan(target = targetBranch.value) {
   const request = ++generation;
   planLoading.value = true;
   planError.value = "";
@@ -270,9 +379,6 @@ async function loadPlan(target = targetBranch.value, preselect = "") {
     if (generation !== request) return;
     plan.value = result;
     targetBranch.value = result.targetBranch;
-    selectedBranches.value = result.rows
-      .filter((row) => row.branch === preselect && eligible(row))
-      .map((r) => r.branch);
   } catch (error) {
     if (generation !== request) return;
     planError.value = error instanceof Error ? error.message : String(error);
@@ -284,7 +390,7 @@ async function loadPlan(target = targetBranch.value, preselect = "") {
 }
 
 watch(targetBranch, async (value) => {
-  if (value && value !== plan.value?.targetBranch && integrationOpen.value) {
+  if (value && value !== plan.value?.targetBranch && mode.value === "panel") {
     integrationSummary.value = "";
     integrationError.value = "";
     await loadPlan();
@@ -292,14 +398,18 @@ watch(targetBranch, async (value) => {
 });
 
 async function integrateSelected() {
-  if (
-    !plan.value ||
-    plan.value.targetBlocked ||
-    !confirming.value ||
-    !orderedSelection.value.length ||
-    integrating.value
-  )
-    return;
+  if (confirming.value) await integrate(orderedSelection.value);
+}
+
+async function mergeOne() {
+  const { row, reason } = mergeCheck.value;
+  if (row && !reason && !planLoading.value && !planError.value) await integrate([row]);
+}
+
+async function integrate(sources: WorktreeRow[]) {
+  if (!plan.value || plan.value.targetBlocked || !sources.length || integrating.value) return;
+  const inline = mode.value === "merge";
+  let merged = false;
   const request = generation;
   integrating.value = true;
   integrationError.value = "";
@@ -313,18 +423,23 @@ async function integrateSelected() {
       rootPath: props.activeRootPath,
       targetBranch: targetBranch.value,
       targetHead: plan.value.targetHead,
-      sources: orderedSelection.value.map((row) => ({ branch: row.branch, head: row.head })),
+      sources: sources.map((row) => ({ branch: row.branch, head: row.head })),
     });
     const result = (await gitUiStore.resolveLongGitAction(appStore, start))?.result;
     if (!result?.ok) throw new Error(result?.summary || "Could not verify integration result.");
-    if (generation === request) integrationSummary.value = result.summary || "Integration complete.";
+    if (generation === request) {
+      merged = true;
+      integrationSummary.value = result.summary || "Integration complete.";
+    }
   } catch (error) {
     if (generation === request) integrationError.value = error instanceof Error ? error.message : String(error);
     notifications.showError("Could not integrate worktree branches", error, { workspaceId });
   } finally {
     if (generation === request) {
       integrating.value = false;
-      await loadPlan();
+      // The finished operation reports itself (app-operation-reports.ts).
+      if (inline && merged) mode.value = "";
+      else await loadPlan();
     }
   }
 }
@@ -359,38 +474,77 @@ function onDeleteWorktree(entry: any) {
 </script>
 
 <style scoped>
-.worktree-integrate {
+.worktree-merge {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  min-width: 0;
   overflow-wrap: anywhere;
-  border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
-  margin-top: 0.75rem;
+}
+.worktree-merge p {
+  margin: 0;
+}
+.worktree-merge__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.worktree-merge code,
+.worktree-integrate code {
+  font-size: 11px;
+}
+.worktree-cleanup.worktree-cleanup--inline {
+  border-bottom: 1px solid var(--border);
+  border-top: 0;
+  margin: 0;
+  padding: 6px 12px 8px;
+}
+/* The group cards above, whose colours are defined only inside .azure-inbox. */
+.worktree-integrate {
+  --inbox-head-bg: color-mix(in srgb, var(--panel), var(--text) 6%);
+  font-size: 12px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
 }
 .worktree-integrate__toggle {
   align-items: center;
-  background: transparent;
+  background: var(--inbox-head-bg);
   border: 0;
   color: inherit;
   cursor: pointer;
   display: flex;
   font: inherit;
+  gap: 8px;
   justify-content: space-between;
-  padding: 0.8rem 0.25rem;
+  padding: 6px 12px;
   text-align: left;
   width: 100%;
 }
+.worktree-integrate__toggle:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .worktree-integrate__toggle span:first-child {
   display: grid;
-  gap: 0.15rem;
+  gap: 2px;
+}
+.worktree-integrate__toggle strong {
+  font-size: 13px;
 }
 .worktree-integrate__toggle small,
 .worktree-integrate__intro,
 .worktree-integrate__target-path {
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 12px;
 }
 .worktree-integrate__body {
+  border-top: 1px solid var(--border);
   display: grid;
-  gap: 0.65rem;
-  padding: 0 0.25rem 0.75rem;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.worktree-integrate__body > .button {
+  justify-self: start;
 }
 .worktree-integrate__intro,
 .worktree-integrate__target-path {
@@ -400,10 +554,11 @@ function onDeleteWorktree(entry: any) {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 8px;
 }
 .worktree-integrate__target .custom-select {
   --cs-width: min(16rem, 100%);
+  --font-size-body: 12px;
 }
 .worktree-integrate__rows {
   list-style: none;
@@ -411,51 +566,65 @@ function onDeleteWorktree(entry: any) {
   padding: 0;
 }
 .worktree-integrate__rows li {
-  border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
-  padding: 0.55rem 0;
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
 }
 .worktree-integrate__row-head {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 4px 8px;
+}
+.worktree-integrate__row-head input[type="checkbox"] {
+  flex: 0 0 auto;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  width: 14px;
+}
+.worktree-integrate__row-head strong {
+  max-width: calc(100% - 22px);
+}
+/* Undoes the global field-caption style (overlay.css). */
+.worktree-integrate__row-head span {
+  font-size: inherit;
+  letter-spacing: normal;
+  text-transform: none;
 }
 .worktree-integrate__counts,
 .worktree-integrate__files {
   color: var(--muted);
-  font-size: 0.82rem;
 }
 .worktree-integrate__checkbox-space {
-  width: 1rem;
+  flex: 0 0 auto;
+  width: 14px;
 }
-.worktree-integrate__rows p {
-  font-size: 0.82rem;
-  margin: 0.25rem 0 0 1.5rem;
-  overflow-wrap: anywhere;
+/* 22px: the checkbox and the gap, so these line up with the branch name. */
+.worktree-integrate__rows p,
+.worktree-integrate__rows details,
+.worktree-integrate__rows li > .button {
+  margin: 4px 0 0 22px;
 }
 .worktree-integrate__warning,
-.worktree-integrate__error {
-  color: var(--warning, #d98b22);
-}
+.worktree-integrate__error,
 .worktree-integrate__overlap {
   color: var(--warning, #d98b22);
 }
 .worktree-integrate__confirm {
-  background: var(--surface-raised, rgba(128, 128, 128, 0.1));
+  background: rgba(var(--tint), 0.06);
   border-radius: 6px;
-  padding: 0.65rem;
+  padding: 8px;
 }
 .worktree-integrate__confirm p {
-  margin: 0 0 0.55rem;
-  overflow-wrap: anywhere;
+  margin: 0 0 8px;
 }
 @media (max-width: 560px) {
-  .worktree-integrate__row-head {
-    align-items: flex-start;
-  }
   .worktree-integrate__counts {
-    flex-basis: calc(100% - 1.5rem);
-    margin-left: 1.5rem;
+    flex-basis: calc(100% - 22px);
+    margin-left: 22px;
+  }
+  .worktree-integrate__counts + .workspace-chip {
+    margin-left: 22px;
   }
 }
 </style>

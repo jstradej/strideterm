@@ -56,7 +56,7 @@ For a completed task, expand **Review changes** in Alerts. Check the assignment,
 
 ### Fast-forward worktree branches
 
-1. Select **Open Worktrees** in the result or go to **Git → Worktrees → Integrate branches**.
+1. Select **Open Worktrees** in the result or go to **Git → Worktrees → Merge several branches**.
 2. Check the target branch and checkout path. Inspect the changed files, shared paths and any warning that a branch has moved since evaluation. Two branches touching the same file can still be part of a valid chain.
 3. Select clean branches and review their order. Each commit must contain the preceding one. Branches developed independently from the same starting commit usually need manual preparation.
 4. Choose **Confirm integration**. The app checks the selected commits again and runs local fast-forwards only. If a step fails, the earlier fast-forwards stay in place and the remaining branches are skipped.

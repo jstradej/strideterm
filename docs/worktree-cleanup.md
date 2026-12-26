@@ -9,11 +9,15 @@
 - **In _target_**: the branch was merged, or its changes are already in the target (rebased, cherry-picked or squash-merged).
 - **Unknown**: there is not enough to judge by: a detached HEAD, a branch without history, one whose own commits were undone or rewritten, or one that only holds commits made elsewhere. Nothing here counts as merged.
 
-The target is the remote's default branch, else `main`, `master` or `develop`, else the main checkout's branch. Nothing is fetched. Uncommitted files are counted when the list opens and again when the window regains focus. _Ready to clean up_ counts only merged worktrees with no uncommitted files that are not active or locked; cleanup checks each one again and can still skip it, and it skips those whose changes are in the target without their commits (remove them with **Delete**). **Merge…** appears when the local target can be fast-forwarded to the branch. Each row has one main button (**Open**, **Open terminal**, or **Merge…**, which opens Integrate branches with the branch selected) and a **⋯** menu with the other actions. **Clean up…** on the _In target_ group opens the cleanup described below.
+The target is the remote's default branch, else `main`, `master` or `develop`, else the main checkout's branch. Nothing is fetched. Uncommitted files are counted when the list opens and again when the window regains focus. _Ready to clean up_ counts only merged worktrees with no uncommitted files that are not active or locked; cleanup checks each one again and can still skip it, and it skips those whose changes are in the target without their commits (remove them with **Delete**). **Merge…** appears when the local target can be fast-forwarded to the branch. Each row has one main button (**Open**, **Open terminal**, or **Merge…**) and a **⋯** menu with the other actions.
+
+**Merge…** checks the branch under its row and shows the commits, changed files and warnings. Nothing is merged until you select **Merge into _target_**. To merge several branches in order or choose another target, use **Merge several branches** below the list.
+
+**Clean up…** on the _In target_ group opens the cleanup described below, inside that group.
 
 ## Remove merged worktrees
 
-After integrating branches, open **Review merged worktrees for cleanup** in the Integrate branches panel to review checkouts that can be removed. The same action is available whenever you want to check for merged worktrees.
+Select **Clean up…** on the _In target_ group to review checkouts that can be removed. The same review is at the end of the **Merge several branches** panel, as **Review merged worktrees for cleanup**.
 
 Only clean, inactive worktrees are selected initially. Active or dirty checkouts are listed with the reason they cannot be removed. The plan shows each checkout's last activity and estimated disk space. Review the selected paths and target branch before confirming. Local branches are kept unless **Delete local branches too** is selected.
 
