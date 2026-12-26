@@ -242,8 +242,10 @@ const BLOCKED = ["permission", "question", "auth", "blocked", "error"];
 const found = computed<Row[]>(() => {
   if (!props.open) return [];
   const words = query.value.trim().toLowerCase().split(/\s+/);
-  const matches = (text: string) => words.every((word) => text.includes(word));
-  const results: Row[] = [];
+  const includesAll = (text: string) => words.every((word) => text.includes(word));
+  const text = (parts: unknown[]) => parts.join(" ").toLowerCase();
+  const byName: Row[] = [];
+  const byFolder: Row[] = [];
   const payload = store.payload;
   const pending = new Map(
     notifications.sessions
@@ -256,8 +258,15 @@ const found = computed<Row[]>(() => {
     if (ws.kind === "group") continue;
     const branch = store.getGitSummary(ws.id)?.branch || ws.task?.worktreeBranch || "";
     const title = ws.name || ws.cwd || "Workspace";
-    const base = [title, ws.cwd, branch].join(" ").toLowerCase();
-    if (matches(base))
+    const results: Row[] = [];
+    let named = false;
+    // Many workspaces can share a folder, and a tab row does not show it: the folder only helps to narrow a match.
+    const matches = (own: string) => {
+      named ||= includesAll(own);
+      return includesAll(own + " " + text([ws.cwd])) && words.some((word) => own.includes(word));
+    };
+    const base = text([title, branch]);
+    if (matches(base) || includesAll(base + " " + text([ws.cwd])))
       results.push({
         key: "ws:" + ws.id,
         workspaceId: ws.id,
@@ -267,7 +276,7 @@ const found = computed<Row[]>(() => {
         activity: activityTime(ws.lastWorkedAt),
       });
     const alert = pending.get(ws.id);
-    if (alert && matches([base, alert.tabName, "review task result", alert.events[0].body].join(" ").toLowerCase())) {
+    if (alert && matches(text([base, alert.tabName, "review task result", alert.events[0].body]))) {
       results.push({
         key: "result:" + alert.id,
         workspaceId: ws.id,
@@ -326,7 +335,8 @@ const found = computed<Row[]>(() => {
               ? "finished"
               : "waiting";
       const status = reason || signal?.programStatus || signal?.activity || tab.status || tab.type;
-      if (!matches([base, tab.title, agent, status, tab.type, panel?.cwd].join(" ").toLowerCase())) continue;
+      const folder = panel?.cwd?.startsWith(ws.cwd || "") ? panel.cwd.slice((ws.cwd || "").length) : panel?.cwd;
+      if (!matches(text([base, tab.title, agent, status, tab.type, folder]))) continue;
       results.push({
         key: `tab:${ws.id}:${tab.id}`,
         workspaceId: ws.id,
@@ -340,8 +350,9 @@ const found = computed<Row[]>(() => {
         action,
       });
     }
+    (named ? byName : byFolder).push(...results);
   }
-  return results;
+  return [...byName, ...byFolder];
 });
 watch(
   () => [props.open, store.myActiveProfileId] as const,

@@ -162,6 +162,36 @@ describe("SessionNavigator", () => {
     wrapper.unmount();
   });
 
+  it("lists a workspace found only by its folder last and without its tabs", async () => {
+    const store = useAppStore();
+    seedWorkspace(store);
+    const payload = store.payload!;
+    const workspace = (id: string, name: string) => ({
+      ...payload.appState.workspaces[0],
+      id,
+      name,
+      cwd: "/tmp/demo",
+      panels: [{ id: "agent", title: "Agent", command: "claude", cwd: "/tmp/demo" }],
+    });
+    store.payload = {
+      ...payload,
+      appState: { ...payload.appState, workspaces: [workspace("here", "Second"), workspace("named", "Demo")] },
+    } as unknown as NonNullable<typeof store.payload>;
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
+    const rows = () =>
+      wrapper
+        .findAll('[role="option"]')
+        .map((row) => `${row.get(".navigator__title").text()} | ${row.get(".navigator__detail").text()}`);
+    await wrapper.get("input").setValue("demo");
+    expect(rows()[0]).toMatch(/^Demo \| /u);
+    expect(rows()).toContain("Agent | Demo · claude");
+    expect(rows().filter((row) => row.includes("Second"))).toEqual([rows().at(-1)]);
+    // With a word that names the tab, the folder still narrows the search.
+    await wrapper.get("input").setValue("tmp/demo claude");
+    expect(rows()).toEqual(["Agent | Second · claude", "Agent | Demo · claude"]);
+    wrapper.unmount();
+  });
+
   it("updates relative activity while open and keeps the exact time in the tooltip", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(conversation.updatedAt));
