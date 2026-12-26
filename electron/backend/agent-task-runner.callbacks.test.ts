@@ -68,7 +68,7 @@ afterEach(async () => {
   syncBuiltinESMExports();
   for (const runner of runners) runner.dispose();
   runners = [];
-  for (const dir of tempDirs) await fs.rm(dir, { recursive: true, force: true });
+  for (const dir of tempDirs) await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   tempDirs = [];
 });
 

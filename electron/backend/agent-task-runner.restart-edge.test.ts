@@ -48,7 +48,8 @@ async function waitFor(predicate: () => boolean, timeoutMs = 5_000): Promise<voi
 
 afterEach(async () => {
   for (const runner of runners.splice(0)) runner.dispose();
-  for (const dir of tempDirs.splice(0)) await fs.rm(dir, { recursive: true, force: true });
+  for (const dir of tempDirs.splice(0))
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe("AgentTaskRunner managed restart exit", () => {

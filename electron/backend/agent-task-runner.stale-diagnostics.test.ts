@@ -110,7 +110,7 @@ function holdRead(filePath: string) {
 /** A standard task started the way the UI starts one, its Worker prompt sent. */
 async function startedTask() {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "strideterm-stale-diagnostics-"));
-  cleanups.push(() => fs.rm(cwd, { recursive: true, force: true }));
+  cleanups.push(() => fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   await fs.mkdir(path.join(cwd, ".git"), { recursive: true });
   const builder = new AgentTaskRunner();
   const created = builder.createTaskWorkspace({

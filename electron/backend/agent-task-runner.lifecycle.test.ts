@@ -158,7 +158,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseBeforeStart.resolve();
       liveRunner?.dispose();
       beforeStart.mockRestore();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -205,7 +205,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       ).toHaveLength(1);
     } finally {
       liveRunner?.dispose();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -251,7 +251,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       ).toBe(true);
     } finally {
       activeRunner?.dispose();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -316,7 +316,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseRead.resolve();
       readSpy.mockRestore();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -385,7 +385,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseRead.resolve();
       readSpy.mockRestore();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -436,7 +436,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       expect(roundAction(live())).toBe("user-answered");
     } finally {
       liveRunner?.dispose();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -486,7 +486,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
     } finally {
       liveRunner?.dispose();
       releaseWrite.resolve();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -539,7 +539,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
     } finally {
       liveRunner?.dispose();
       releaseWrite.resolve();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -600,7 +600,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       release.resolve();
       readSpy.mockRestore();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -682,7 +682,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseRead.resolve();
       readSpy.mockRestore();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -775,7 +775,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseRead.resolve();
       readSpy.mockRestore();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -864,7 +864,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseRead.resolve();
       readSpy.mockRestore();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -940,7 +940,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
         releaseTemplateWrite.resolve();
         restoreWriteSpy?.();
         syncBuiltinESMExports();
-        await fs.rm(cwd, { recursive: true, force: true });
+        await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     },
   );
@@ -1034,7 +1034,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseLockWrite.resolve();
       restoreWriteSpy?.();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1084,7 +1084,7 @@ describe("AgentTaskRunner lifecycle freshness", () => {
       releaseLockWrite.resolve();
       writeSpy.mockRestore();
       syncBuiltinESMExports();
-      await fs.rm(cwd, { recursive: true, force: true });
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

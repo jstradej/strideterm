@@ -174,7 +174,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(deps.alerts.some((alert: any) => alert.kind === "completed")).toBe(true);
     } finally {
       restoreReadFile?.();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   }, 15_000);
 
@@ -211,7 +211,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(deps.workspaces[0].task.state).toBe("paused");
       expect(pendingWrites.some((w) => w.sessionId === judgeSessionId && w.data !== "/clear")).toBe(false);
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -273,7 +273,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       restoreReadFile?.();
       syncBuiltinESMExports();
       runner?.dispose();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -314,7 +314,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(deps.workspaces[0].task.rounds).toEqual([]);
       expect(pendingWrites.some((w) => w.sessionId === judgeSessionId && w.data !== "/clear")).toBe(false);
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -366,7 +366,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       restoreReadFile?.();
       syncBuiltinESMExports();
       runner?.dispose();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -438,7 +438,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       restoreReadFile?.();
       syncBuiltinESMExports();
       runner?.dispose();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   }, 15_000);
 
@@ -479,7 +479,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
     expect(ws.task.judgeNudged).toBe(false);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(deps.written.filter((w: any) => w.sessionId === judgeSessionId).length).toBe(0);
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   test("judge rate-limit with a verdict already on disk processes it immediately", async () => {
@@ -516,7 +516,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
     // A verdict is on disk — the next Stop processes it regardless of the hold.
     runner.onAgentIdle(judgeSessionId, "hook:stop");
     await waitFor(() => ws.task.state === "completed");
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   // Krok 1 — the missing-confirmation → retry path (complements the confirm test above).
@@ -561,7 +561,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(ws.task.promptSent).toBe(true);
     } finally {
       AgentTaskRunner.SUBMIT_CONFIRM_TIMEOUT_MS = prevTimeout;
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -621,7 +621,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       // Let the judge phase settle so teardown doesn't race the eval flow.
       await waitFor(() => ws.task.state === "judge-evaluating", { timeoutMs: 8000 });
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -673,7 +673,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(events.some((e: any) => e.event === "watcher-verdict")).toBe(true);
     } finally {
       AgentTaskRunner.WATCH_VERDICT_GRACE_MS = prevGrace;
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -730,7 +730,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(events.some((e: any) => e.event === "watcher-verdict")).toBe(false);
     } finally {
       AgentTaskRunner.WATCH_VERDICT_GRACE_MS = prevGrace;
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -801,7 +801,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
         { timeoutMs: 20000 },
       );
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   }, 25000);
 
@@ -852,7 +852,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
         .join("");
       expect(reprompt).not.toContain("SHOWER_REQUEST");
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -911,7 +911,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(ws.task.rounds.length).toBe(1);
       expect(ws.task.rounds[0].round).toBe(1);
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -942,7 +942,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       await new Promise((resolve) => setTimeout(resolve, 80));
       expect(ws.task.state).toBe("judge-evaluating"); // not paused
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1001,7 +1001,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       expect(deps.written.some((w: any) => w.sessionId === workerSessionId)).toBe(false);
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1049,7 +1049,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(ws.task.state).toBe("judge-evaluating");
     } finally {
       AgentTaskRunner.RATE_LIMIT_RESUME_MARGIN_MS = prevMargin;
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1100,7 +1100,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(failed).toBeDefined();
     } finally {
       AgentTaskRunner.RATE_LIMIT_RESUME_MARGIN_MS = prevMargin;
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1179,7 +1179,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(ws.task.pausedFromState).toBe("judge-evaluating");
     } finally {
       AgentTaskRunner.RATE_LIMIT_RESUME_MARGIN_MS = prevMargin;
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1232,7 +1232,7 @@ describe("Plan 3 — reliability (verified inject, judge cycle, judge rate-limit
       expect(events.some((e: any) => e.event === "worker-short-turns")).toBe(true);
     } finally {
       AgentTaskRunner.SHORT_WORKER_TURN_MS = prevMs;
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   }, 20000);
 });
@@ -1273,7 +1273,7 @@ describe("attached capture readiness", () => {
       );
     } finally {
       runner.dispose();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });
@@ -1314,7 +1314,7 @@ describe("resetTask", () => {
         "Work remains",
       );
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1347,7 +1347,7 @@ describe("resetTask", () => {
       expect(result).toBe(true);
       expect(ws.task.needsContextClear).toBe(true);
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1381,7 +1381,7 @@ describe("resetTask", () => {
       expect(ws.task.state).toBe("idle");
       expect(ws.task.rounds).toEqual([]);
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });
@@ -1664,7 +1664,7 @@ Brand new task — implement feature Y instead.
       expect(result).toBe(true);
       expect(ws.task.description).toBe("Brand new task — implement feature Y instead.");
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1686,7 +1686,7 @@ Brand new task — implement feature Y instead.
       // Stale description preserved — better than wiping it to empty.
       expect(ws.task.description).toBe("Original task description");
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });
@@ -1745,7 +1745,7 @@ describe("WORK_LOCK lifecycle across rounds", () => {
       expect(ws.task.currentRound).toBe(2);
       expect(ws.task.state).toBe("running");
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1786,7 +1786,7 @@ describe("WORK_LOCK lifecycle across rounds", () => {
       expect(lockExists).toBe(false);
       expect(ws.task.state).toBe("completed");
     } finally {
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

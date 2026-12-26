@@ -403,7 +403,7 @@ describe("AgentTaskRunner", () => {
         // Flag drives format-aware prompt building. Must be true for new tasks.
         expect(ws.task.useWorkerFile).toBe(true);
       } finally {
-        await fs.rm(tmp, { recursive: true, force: true });
+        await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     });
   });
@@ -593,7 +593,7 @@ describe("AgentTaskRunner", () => {
         // Override fired: hold cleared.
         expect(ws.task.rateLimitedUntil).toBeNull();
       } finally {
-        await fs.rm(tmp, { recursive: true, force: true });
+        await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     });
 
@@ -629,7 +629,7 @@ describe("AgentTaskRunner", () => {
         // Hold preserved — worker is still working (lock file still present).
         expect(ws.task.rateLimitedUntil).toBe(heldUntil);
       } finally {
-        await fs.rm(tmp, { recursive: true, force: true });
+        await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     });
   });
@@ -1456,7 +1456,7 @@ describe("resumeTask - late prompt delivery", () => {
     } finally {
       runner.dispose();
       vi.useRealTimers();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1490,7 +1490,7 @@ describe("resumeTask - late prompt delivery", () => {
       runner.dispose();
       AgentTaskRunner.SUBMIT_CONFIRM_TIMEOUT_MS = prevTimeout;
       vi.useRealTimers();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1569,7 +1569,7 @@ describe("resumeTask - late prompt delivery", () => {
     } finally {
       runner.dispose();
       vi.useRealTimers();
-      await fs.rm(tmp, { recursive: true, force: true });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -1671,7 +1671,7 @@ describe("resumeTask - late prompt delivery", () => {
     const lastEnterIdx = dataSeq.lastIndexOf("\r");
     expect(lastEnterIdx).toBe(dataSeq.length - 1);
 
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   test("uses paste style with single bulk write for Claude (no char-by-char overhead)", async () => {
@@ -1756,7 +1756,7 @@ describe("resumeTask - late prompt delivery", () => {
     const workerSessionId = `${ws.id}:${ws.task.workerPanelId}`;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await waitFor(() => deps.written.some((w: any) => w.sessionId === workerSessionId));
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   test("resume (running, WORK_LOCK present, worker busy) does NOT inject", async () => {
@@ -1786,7 +1786,7 @@ describe("resumeTask - late prompt delivery", () => {
     const written = deps.written // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .filter((w: any) => w.sessionId === workerSessionId);
     expect(written.length).toBe(0);
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   test("resume processes an unread verdict on disk regardless of pausedFromState", async () => {
@@ -1820,7 +1820,7 @@ describe("resumeTask - late prompt delivery", () => {
 
     runner.resumeTask(ws.id);
     await waitFor(() => ws.task.state === "completed");
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   // Test 6 — resume(running) with the WORK_LOCK gone means the worker signalled
@@ -1856,6 +1856,6 @@ describe("resumeTask - late prompt delivery", () => {
         events.some((e) => e.event === "evaluation-complete")
       );
     });
-    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 });
