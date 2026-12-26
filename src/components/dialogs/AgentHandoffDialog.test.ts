@@ -214,6 +214,11 @@ describe("AgentHandoffDialog", () => {
     await submit(wrapper);
     expect(wrapper.find('[data-testid="handoff-running-note"]').exists()).toBe(true);
     expect(wrapper.find(".agent-handoff__open").exists()).toBe(false);
+    await finish();
+    return wrapper;
+  }
+
+  async function finish() {
     useAppStore().reportOperationFinished({
       operationId: "op-1",
       kind: "agent.handoff",
@@ -230,8 +235,39 @@ describe("AgentHandoffDialog", () => {
       },
     });
     await flushPromises();
-    return wrapper;
   }
+
+  it("follows the work to the new tab by itself when no summary was asked for", async () => {
+    const store = useAppStore();
+    vi.spyOn(store, "activateWorkspaceInGrid").mockResolvedValue(undefined);
+    const activate = vi.spyOn(store, "activateView").mockResolvedValue(undefined);
+    const wrapper = await open();
+    await wrapper.get(".agent-handoff__ask").setValue(false);
+    await submit(wrapper);
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    await finish();
+    expect(activate).toHaveBeenCalledExactlyOnceWith("ws:b");
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("does not move a user who closed the dialog before the new tab started", async () => {
+    const activate = vi.spyOn(useAppStore(), "activateView").mockResolvedValue(undefined);
+    const wrapper = await open();
+    await wrapper.get(".agent-handoff__ask").setValue(false);
+    await submit(wrapper);
+    wrapper.unmount();
+    await finish();
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  it("does not move the user by itself after a summary", async () => {
+    const activate = vi.spyOn(useAppStore(), "activateView").mockResolvedValue(undefined);
+    const wrapper = await finishedHandoff();
+    expect(activate).not.toHaveBeenCalled();
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    wrapper.unmount();
+  });
 
   it("leads to the new tab once the handoff is done", async () => {
     const store = useAppStore();

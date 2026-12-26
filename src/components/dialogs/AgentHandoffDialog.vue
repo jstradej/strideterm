@@ -466,9 +466,11 @@ async function submit(): Promise<void> {
         : `Not started: ${failed.join(", ")}.`;
     return;
   }
-  // Only a handoff that waits for the agent has something left to watch or to decide.
+  // A handoff that waits for the agent may take minutes, so the user is only offered the tab. One that asks nobody
+  // starts the next agent at once: follow it there. With more tabs there is no single one to follow.
   const waits = sources.some((source) => source.started && handoffs.runs[source.sessionId]?.input.mode === "ask");
-  if (waits) view.value = "progress";
+  follow.value = !waits && sources.length === 1 && targetKind.value !== "files";
+  if (waits || follow.value) view.value = "progress";
   else if (mounted) emit("cancel");
 }
 
@@ -534,6 +536,14 @@ const opening = ref(false);
 const openButton = ref<HTMLButtonElement>();
 // Going to the new tab is what usually comes next, so Enter does it.
 watch(openButton, (button) => button?.focus({ preventScroll: true }));
+
+// Closing the dialog earlier ends this too, so nobody is moved after they went on elsewhere.
+const follow = ref(false);
+watch([follow, onlyTarget], async ([following, row]) => {
+  if (!following || !row) return;
+  follow.value = false;
+  await openTarget(row);
+});
 
 async function openTarget(row: (typeof progress.value)[number]): Promise<void> {
   const source = sources.find((item) => item.sessionId === row.sessionId);
