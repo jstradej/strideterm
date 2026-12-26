@@ -9,7 +9,7 @@
         :title="collapsed ? 'Show the profiles of this desktop' : 'Hide the profiles of this desktop'"
         @click="peers.setCollapsed(host.id, !collapsed)"
       >
-        <span class="peer-group__chevron" aria-hidden="true">{{ collapsed ? "▸" : "▾" }}</span>
+        <span :class="['disclosure-chevron', !collapsed && 'disclosure-chevron--open']" aria-hidden="true" />
         <span class="peer-group__network" title="Another strIDEterm on your network">Network</span>
         <strong class="peer-group__label">{{ host.label }}</strong>
         <span class="peer-group__address">{{ host.address }}:{{ host.port }}</span>

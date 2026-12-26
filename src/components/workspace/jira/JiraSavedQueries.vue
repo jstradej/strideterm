@@ -1,5 +1,5 @@
 <template>
-  <details v-if="connectionId && connectionId !== '__all__'" class="jira-saved-query-details">
+  <details v-if="connectionId && connectionId !== '__all__'" class="disclosure jira-saved-query-details">
     <summary
       title="Rename or delete the saved JQL queries of this connection, and choose which are checked for changes in the background."
     >

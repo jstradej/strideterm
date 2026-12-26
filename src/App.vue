@@ -106,7 +106,10 @@
             :aria-label="sidebarCollapseLabel"
             @click="toggleSidebarCollapse"
           >
-            {{ store.sidebarCollapsed ? "▶" : "◀" }}
+            <span
+              :class="['disclosure-chevron', !store.sidebarCollapsed && 'disclosure-chevron--left']"
+              aria-hidden="true"
+            />
           </button>
           <button
             type="button"

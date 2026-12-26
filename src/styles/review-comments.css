@@ -520,17 +520,13 @@
   background: rgba(var(--tint), 0.04);
 }
 
-.review-tree-dir__icon::before {
-  content: "\25B6";
-  display: inline-block;
-  font-size: 8px;
+.review-tree-dir__icon {
+  width: 12px;
+  height: 12px;
   color: var(--muted);
-  transition: transform 0.15s ease;
-  width: 10px;
-  text-align: center;
 }
 
-details[open] > .review-tree-dir__label .review-tree-dir__icon::before {
+details[open] > .review-tree-dir__label .review-tree-dir__icon {
   transform: rotate(90deg);
 }
 

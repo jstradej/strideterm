@@ -79,7 +79,7 @@
         <p class="git-card__hint">
           No commits ahead of {{ resolvedBaseBranch }} yet. Use the <strong>Changes</strong> tab to commit your changes.
         </p>
-        <details v-if="dirtyConflicts.length" class="git-details">
+        <details v-if="dirtyConflicts.length" class="disclosure git-details">
           <summary class="git-card__hint git-card__hint--warning">
             Conflict risk: {{ dirtyConflicts.length }} overlapping dirty file{{
               dirtyConflicts.length === 1 ? "" : "s"
@@ -88,7 +88,7 @@
           <p class="git-card__hint git-card__hint--warning">
             Some dirty files were also changed on {{ resolvedBaseBranch }}. Resolve or stash them before merging back.
           </p>
-          <details class="git-details">
+          <details class="disclosure git-details">
             <summary>Show overlapping files</summary>
             <ul class="git-file-list">
               <li v-for="(filePath, i) in dirtyConflicts.slice(0, 30)" :key="i">
@@ -127,7 +127,7 @@
         to reduce conflict risk.
       </p>
 
-      <details v-if="compare.files?.length" class="git-details">
+      <details v-if="compare.files?.length" class="disclosure git-details">
         <summary>Changed files ({{ compare.files.length }})</summary>
         <ul class="git-file-list">
           <li v-for="(entry, i) in compare.files.slice(0, 30)" :key="i">
@@ -142,7 +142,7 @@
         </ul>
       </details>
 
-      <details v-if="potentialConflicts.length" class="git-details">
+      <details v-if="potentialConflicts.length" class="disclosure git-details">
         <summary class="git-card__hint--warning">Potential conflicts ({{ potentialConflicts.length }})</summary>
         <p class="git-card__hint git-card__hint--warning">
           These files were modified on both your branch and {{ resolvedBaseBranch }}.
@@ -182,7 +182,7 @@
         </button>
       </div>
 
-      <details v-if="snapshot.worktreePath && !snapshot.isMainWorktree" class="git-details">
+      <details v-if="snapshot.worktreePath && !snapshot.isMainWorktree" class="disclosure git-details">
         <summary>After merge: clean up worktree</summary>
         <p class="git-card__hint">Once merged, you can remove this worktree and delete the branch.</p>
         <div class="git-operation-actions">

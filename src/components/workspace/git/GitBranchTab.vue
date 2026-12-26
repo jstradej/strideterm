@@ -142,7 +142,7 @@
               >No remote fetch; updating from local <code>{{ opRef }}</code>.</template
             >
           </p>
-          <details v-if="hasLocalAndRemote" class="git-overview__advanced">
+          <details v-if="hasLocalAndRemote" class="disclosure git-overview__advanced">
             <summary>Advanced: use local base</summary>
             <label class="git-base-local-toggle">
               <input type="checkbox" :checked="preferLocalBase" @change="preferLocalBase = !preferLocalBase" />

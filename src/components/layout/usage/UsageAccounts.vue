@@ -1,5 +1,5 @@
 <template>
-  <details v-if="showDisclosure" class="agent-usage__accounts usage-accounts">
+  <details v-if="showDisclosure" class="disclosure agent-usage__accounts usage-accounts">
     <summary>
       Other logins and profiles<span v-if="entry.otherAccounts?.length" class="usage-accounts__count">
         &nbsp;· {{ entry.otherAccounts.length }}
@@ -212,7 +212,6 @@ async function removeAccount(id: string): Promise<void> {
   padding-top: 7px;
 }
 .usage-accounts summary {
-  display: list-item;
   color: var(--muted);
   font-size: 10.5px;
   cursor: pointer;

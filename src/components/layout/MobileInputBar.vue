@@ -33,7 +33,12 @@
       title="Expand the terminal input bar — a plain text field where mobile autocorrect works correctly, plus Esc / Tab / arrow / Ctrl+C keys. Lines you type are sent to the active terminal on ⏎ or the send button."
       @click="expand"
     >
-      {{ landscape ? "⌨" : "⌨ Input bar ▴" }}
+      {{ landscape ? "⌨" : "⌨ Input bar" }}
+      <span
+        v-if="!landscape"
+        class="disclosure-chevron disclosure-chevron--down disclosure-chevron--open"
+        aria-hidden="true"
+      />
     </button>
     <template v-else>
       <CompactTerminalKeyboard v-if="compactKeyboard" @insert="insertCompact" @backspace="insertCompact('', true)" />
@@ -110,7 +115,7 @@
           @mousedown.prevent
           @click="collapse"
         >
-          {{ landscape ? "×" : "▾" }}
+          <span class="disclosure-chevron disclosure-chevron--down" aria-hidden="true" />
         </button>
       </div>
       <template v-if="menuOpen">

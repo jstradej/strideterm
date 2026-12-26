@@ -165,7 +165,7 @@
     <details
       v-if="activeView === 'issues' && connectionId && (!compactBoardLayout || searchToolsOpen)"
       ref="searchDetailsRef"
-      class="jira-search-details"
+      class="disclosure jira-search-details"
       :class="{ 'jira-search-details--requested': searchToolsOpen }"
       @toggle="onSearchDetailsToggle"
     >

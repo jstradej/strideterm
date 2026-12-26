@@ -121,7 +121,7 @@
             >last seen {{ formatLastSeen(device.lastSeenAt) }}</span
           >
         </div>
-        <details v-if="!device.revoked" class="mobile-device-card__details">
+        <details v-if="!device.revoked" class="disclosure mobile-device-card__details">
           <summary>Access and security details</summary>
           <div class="mobile-device-card__details-content">
             <span :title="profileAccessTitle"

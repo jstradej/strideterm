@@ -29,7 +29,7 @@
               {{ mergeCheck.row.ahead }} {{ mergeCheck.row.ahead === 1 ? "commit" : "commits" }},
               {{ mergeCheck.row.files.length }} changed {{ mergeCheck.row.files.length === 1 ? "file" : "files" }}.
             </p>
-            <details v-if="mergeCheck.row.files.length" class="worktree-integrate__files">
+            <details v-if="mergeCheck.row.files.length" class="disclosure worktree-integrate__files">
               <summary>Changed files</summary>
               <div v-for="file in mergeCheck.row.files" :key="file">
                 <code>{{ file }}</code>
@@ -161,7 +161,7 @@
                 {{ row.overlap.length }} overlapping {{ row.overlap.length === 1 ? "file" : "files" }}:
                 {{ row.overlap.join(", ") }}
               </p>
-              <details v-if="row.files.length" class="worktree-integrate__files">
+              <details v-if="row.files.length" class="disclosure worktree-integrate__files">
                 <summary>{{ row.files.length }} changed {{ row.files.length === 1 ? "file" : "files" }}</summary>
                 <div v-for="file in row.files" :key="file">
                   <code>{{ file }}</code>

@@ -360,6 +360,10 @@ html.native-keyboard-viewport #app {
   transform: rotate(-90deg);
 }
 
+.disclosure-chevron--left {
+  transform: rotate(180deg);
+}
+
 /* Opt-in <details class="disclosure">: the shared chevron in place of the
    browser's triangle, in the muted 13px of a secondary control. Opt-in, not a
    bare `details` rule, because trees (.review-tree-dir) draw their own

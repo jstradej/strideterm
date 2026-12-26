@@ -1,5 +1,10 @@
 <template>
-  <details class="notification-item__details notification-item__task-result" @toggle="toggle" @click.stop @keydown.stop>
+  <details
+    class="disclosure notification-item__details notification-item__task-result"
+    @toggle="toggle"
+    @click.stop
+    @keydown.stop
+  >
     <summary>Review changes</summary>
     <p><strong>Assignment</strong></p>
     <p>{{ task.description || task.companionFocus || "See TASK.md in the task dashboard." }}</p>
@@ -11,7 +16,7 @@
         <li v-for="(check, i) in round?.checks" :key="i">
           {{ check.passed ? "Passed" : "Failed" }} · {{ check.label }}
           <span v-if="check.exitCode != null"> (exit {{ check.exitCode }})</span>
-          <details v-if="check.outputTail">
+          <details v-if="check.outputTail" class="disclosure">
             <summary>Output</summary>
             <pre>{{ check.outputTail }}</pre>
           </details>
@@ -34,14 +39,14 @@
       <p v-if="result.dirty" class="stale" role="status">
         Uncommitted changes may be outside the verified result. Untracked files are listed without contents.
       </p>
-      <details v-if="result.files.length" open>
+      <details v-if="result.files.length" class="disclosure" open>
         <summary>Changed files ({{ result.files.length }})</summary>
         <ul class="paths">
           <li v-for="file in result.files" :key="file.path">{{ file.status }} · {{ file.path }}</li>
         </ul>
       </details>
       <p v-else>No changed files.</p>
-      <details v-if="result.diff">
+      <details v-if="result.diff" class="disclosure">
         <summary>Show diff{{ result.truncated ? " (truncated)" : "" }}</summary>
         <pre tabindex="0">{{ result.diff }}</pre>
       </details>

@@ -122,7 +122,7 @@
         <p class="notification-item__body notification-item__prompt-preview">
           {{ sessionBody(row.session) }}
         </p>
-        <details class="notification-item__details" @click.stop>
+        <details class="disclosure notification-item__details" @click.stop>
           <summary>Full prompt</summary>
           <p>{{ sessionBody(row.session) }}</p>
         </details>
@@ -154,7 +154,12 @@
       <span v-else-if="row.session.category === 'jira'" class="notification-item__jira-unavailable">
         Jira connection unavailable in this profile.
       </span>
-      <details v-if="sessionDetails(row.session)" class="notification-item__details" @click.stop @keydown.stop>
+      <details
+        v-if="sessionDetails(row.session)"
+        class="disclosure notification-item__details"
+        @click.stop
+        @keydown.stop
+      >
         <summary>Details</summary>
         <p v-if="sessionDetails(row.session)?.workspaceTitle">
           Workspace: {{ sessionDetails(row.session)?.workspaceTitle }}

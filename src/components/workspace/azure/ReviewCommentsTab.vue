@@ -698,7 +698,7 @@
 
       <!-- GitLab system notes ("added 2 commits", "changed the description"): a secondary, collapsed activity list.
            They are never threads, so they carry no reply, resolve or draft actions. -->
-      <details v-if="timeline?.length" class="review-system-notes" data-testid="gitlab-system-notes">
+      <details v-if="timeline?.length" class="disclosure review-system-notes" data-testid="gitlab-system-notes">
         <summary class="review-system-notes__summary">System activity ({{ timeline.length }})</summary>
         <ul class="review-system-notes__list">
           <li v-for="entry in timeline" :key="entry.id" class="review-system-notes__item">

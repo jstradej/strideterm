@@ -14,7 +14,7 @@
   <template v-for="node in displayNodes" :key="node.key">
     <details v-if="node.children" class="review-tree-dir" open>
       <summary class="review-tree-dir__label" :style="indentStyle(depth)">
-        <span class="review-tree-dir__icon"></span><span>{{ node.name }}</span>
+        <span class="disclosure-chevron review-tree-dir__icon" aria-hidden="true"></span><span>{{ node.name }}</span>
       </summary>
       <ReviewFileTree
         :nodes="node.children"

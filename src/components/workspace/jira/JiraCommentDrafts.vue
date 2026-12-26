@@ -2,7 +2,7 @@
   <p v-if="commentDraftsError && !connectionsOnly" class="jira-error jira-inline-error" role="alert">
     {{ commentDraftsError }}
   </p>
-  <details v-if="!connectionsOnly && jiraCommentDrafts.length" class="jira-mcp-drafts">
+  <details v-if="!connectionsOnly && jiraCommentDrafts.length" class="disclosure jira-mcp-drafts">
     <summary
       title="Comments that agents proposed for Jira issues. None has been posted; each is previewed for you to confirm."
     >

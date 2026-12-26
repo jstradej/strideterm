@@ -121,7 +121,7 @@
         />
         Include parent directory as a repository
       </label>
-      <details class="multi-repo-edit">
+      <details class="disclosure multi-repo-edit">
         <summary title="Choose which repositories the Git pane's switcher offers.">
           Edit list ({{ gitRoots?.length || 0 }} selected)
         </summary>

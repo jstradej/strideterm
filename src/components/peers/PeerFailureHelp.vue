@@ -5,7 +5,7 @@
         On this Mac, also check System Settings → Privacy &amp; Security → Local Network: strIDEterm must be allowed to
         reach devices on the local network.
       </p>
-      <details class="peer-failure-help__details" data-testid="peer-failure-firewall">
+      <details class="disclosure peer-failure-help__details" data-testid="peer-failure-firewall">
         <summary>How to allow the connection on the other desktop</summary>
         <PeerFirewallHelp :port="target.port" />
       </details>

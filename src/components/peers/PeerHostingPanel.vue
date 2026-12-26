@@ -67,7 +67,7 @@
           <p v-if="!portValid" class="inline-error" data-testid="peer-hosting-port-error">
             Enter a port between 1 and 65535.
           </p>
-          <details class="peer-hosting__help" data-testid="peer-hosting-firewall">
+          <details class="disclosure peer-hosting__help" data-testid="peer-hosting-firewall">
             <summary>If another desktop cannot connect</summary>
             <PeerFirewallHelp :port="firewallPort" :os="localOs" />
           </details>

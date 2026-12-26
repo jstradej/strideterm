@@ -615,7 +615,6 @@
   .jira-inbox.jira-inbox--compact .jira-connection-status > summary,
   .jira-inbox.jira-inbox--compact .jira-board-status-details > summary,
   .jira-inbox.jira-inbox--compact .jira-sprints-details > summary {
-    display: list-item;
     min-height: 40px;
     padding: 10px 0;
   }

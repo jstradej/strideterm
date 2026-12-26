@@ -65,7 +65,7 @@
       <!-- Badge / accent / notes rarely need editing during creation, so
            they're tucked behind a collapsed disclosure to keep the primary
            fields (cwd, name, task) above the fold. -->
-      <details class="appearance-details">
+      <details class="disclosure appearance-details">
         <summary class="appearance-summary">Appearance & notes</summary>
         <div class="appearance-content">
           <div class="grid">

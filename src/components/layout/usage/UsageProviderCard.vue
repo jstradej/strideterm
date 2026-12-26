@@ -103,7 +103,7 @@
         :now="now"
       />
 
-      <details v-if="secondary.length" class="usage-card__more" open>
+      <details v-if="secondary.length" class="disclosure usage-card__more" open>
         <summary>Other windows ({{ secondary.length }})</summary>
         <UsageStatusTooltip
           v-for="item in secondary"

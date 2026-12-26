@@ -41,7 +41,7 @@
       </div>
     </section>
 
-    <details v-if="activeTab === 'default'" class="ssh-advanced">
+    <details v-if="activeTab === 'default'" class="disclosure ssh-advanced">
       <summary>Advanced settings</summary>
       <div class="form-group">
         <div class="form-row">

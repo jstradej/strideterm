@@ -86,7 +86,7 @@
         >
       </label>
 
-      <details class="companion-dialog__advanced">
+      <details class="disclosure companion-dialog__advanced">
         <summary>Advanced</summary>
         <label class="companion-dialog__max-rounds">
           <span>Max rounds</span>

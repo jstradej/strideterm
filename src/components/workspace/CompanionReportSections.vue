@@ -17,7 +17,7 @@
       </div>
     </section>
 
-    <details v-if="verdict?.advisories?.length" class="crs__section crs__advisories">
+    <details v-if="verdict?.advisories?.length" class="disclosure crs__section crs__advisories">
       <summary class="crs__heading">Advisories ({{ verdict.advisories.length }}) — optional, not required</summary>
       <div v-for="a in verdict.advisories" :key="a.id" class="crs__advisory">
         <p class="crs__finding-title">
@@ -39,7 +39,7 @@
     </section>
 
     <!-- Role-specific summary -->
-    <details v-if="analysis?.type === 'reviewer'" class="crs__section crs__role-summary" open>
+    <details v-if="analysis?.type === 'reviewer'" class="disclosure crs__section crs__role-summary" open>
       <summary class="crs__heading">Requirement checklist</summary>
       <ul class="crs__checklist">
         <li v-for="(item, i) in analysis.requirementAudit" :key="i" :class="`crs__checklist-item--${item.status}`">
@@ -48,7 +48,7 @@
       </ul>
     </details>
 
-    <details v-else-if="analysis?.type === 'critic'" class="crs__section crs__role-summary" open>
+    <details v-else-if="analysis?.type === 'critic'" class="disclosure crs__section crs__role-summary" open>
       <summary class="crs__heading">Steelman &amp; hypotheses</summary>
       <p class="crs__steelman">{{ analysis.steelman }}</p>
       <ul class="crs__checklist">
@@ -58,7 +58,7 @@
       </ul>
     </details>
 
-    <details v-else-if="analysis?.type === 'consultant'" class="crs__section crs__role-summary" open>
+    <details v-else-if="analysis?.type === 'consultant'" class="disclosure crs__section crs__role-summary" open>
       <summary class="crs__heading">Recommendation</summary>
       <p class="crs__recommended-next"><strong>Next step:</strong> {{ analysis.recommendedNextStep }}</p>
       <div v-for="(d, i) in analysis.decisions" :key="i" class="crs__decision">
@@ -73,7 +73,7 @@
       </div>
     </details>
 
-    <details v-else-if="analysis?.type === 'planner'" class="crs__section crs__role-summary" open>
+    <details v-else-if="analysis?.type === 'planner'" class="disclosure crs__section crs__role-summary" open>
       <summary class="crs__heading">Plan coverage &amp; decisions</summary>
       <ul class="crs__checklist">
         <li v-for="(c, i) in analysis.coverageAudit" :key="i" :class="`crs__checklist-item--${c.status}`">

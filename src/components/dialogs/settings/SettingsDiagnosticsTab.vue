@@ -29,7 +29,7 @@
         </small>
       </div>
 
-      <details v-if="hookSettings.metricsSnapshot" class="metrics-details">
+      <details v-if="hookSettings.metricsSnapshot" class="disclosure metrics-details">
         <summary class="metrics-summary">Notification metrics</summary>
         <div class="metrics-grid">
           <div class="metrics-cell">

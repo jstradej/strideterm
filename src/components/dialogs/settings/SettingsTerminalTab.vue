@@ -86,7 +86,7 @@ working tree clean</pre>
           Use <code>${path}</code>, <code>${line}</code> and <code>${column}</code> for the clicked location. Quote
           arguments that contain spaces.
         </small>
-        <details class="settings-hint">
+        <details class="disclosure settings-hint">
           <summary>Command examples</summary>
           <p>VS Code <code>code -g ${path}:${line}:${column}</code></p>
           <p>Neovim <code>nvim +${line} ${path}</code></p>

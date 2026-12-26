@@ -39,7 +39,7 @@
         </div>
       </div>
 
-      <details class="setup-guide">
+      <details class="disclosure setup-guide">
         <summary>How to use a key</summary>
         <div class="setup-guide__content">
           <strong>App-managed keys can be reused by multiple Built-in SSH hosts.</strong>
@@ -161,7 +161,7 @@
             <span class="muted">Added {{ formatAddedDate(key.createdAt) }}</span>
             <span class="muted">Used by: {{ keyHosts.get(key.id)?.join(", ") || "No saved hosts" }}</span>
             <span v-if="key.fingerprint" class="muted fingerprint">{{ key.fingerprint }}</span>
-            <details v-if="key.publicKey" class="public-key-details">
+            <details v-if="key.publicKey" class="disclosure public-key-details">
               <summary>Public key</summary>
               <code class="public-key">{{ key.publicKey }}</code>
             </details>
@@ -179,7 +179,7 @@
       </div>
     </section>
 
-    <details class="manager-section certificates-section">
+    <details class="disclosure manager-section certificates-section">
       <summary class="certificates-summary">
         <h3>
           Advanced: certificates <span v-if="certificates.length" class="muted">({{ certificates.length }})</span>
@@ -589,18 +589,12 @@ async function deleteCertificate(cert: SshCert): Promise<void> {
   padding-top: 12px;
 }
 .certificates-section > .certificates-summary {
-  display: list-item;
-  list-style: disclosure-closed;
-  list-style-position: inside;
-  cursor: pointer;
+  color: var(--text);
 }
 .certificates-summary > h3 {
   display: inline;
   margin: 0;
   font-size: 14px;
-}
-.certificates-section[open] > .certificates-summary {
-  list-style: disclosure-open;
 }
 .certificate-help {
   margin: 0 0 10px;

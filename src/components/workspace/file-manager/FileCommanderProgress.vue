@@ -7,9 +7,8 @@
         title="Show or hide destination names, skipped items and errors"
         @click="expanded = !expanded"
       >
-        {{ expanded ? "▾" : "▸" }} {{ batch.op === "copy" ? "Copy" : "Move" }} {{ batch.completed }}/{{
-          batch.items.length
-        }}
+        <span :class="['disclosure-chevron', expanded && 'disclosure-chevron--open']" aria-hidden="true" />
+        {{ batch.op === "copy" ? "Copy" : "Move" }} {{ batch.completed }}/{{ batch.items.length }}
       </button>
       <span role="status" class="fc-progress__message">{{ summary }}</span>
       <button

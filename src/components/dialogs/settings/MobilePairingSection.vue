@@ -106,7 +106,7 @@
           Close setup
         </button>
         <p v-if="pairingError" class="mobile-tab__error">{{ pairingError }}</p>
-        <details class="pairing-limits">
+        <details class="disclosure pairing-limits">
           <summary class="pairing-limits__summary">Limit what this phone may use</summary>
           <p class="pairing-section__label">
             All current and future profiles are included. Exclude individual profiles with Edit access after pairing.

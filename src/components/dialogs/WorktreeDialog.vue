@@ -97,7 +97,7 @@
         <span>{{ branchName.trim() ? "Creates in" : "Worktrees directory" }}</span>
         <code>{{ destinationPath }}</code>
       </p>
-      <details v-if="agentOptions.length" class="worktree-more">
+      <details v-if="agentOptions.length" class="disclosure worktree-more">
         <summary>More options</summary>
         <div class="worktree-more__body">
           <label>

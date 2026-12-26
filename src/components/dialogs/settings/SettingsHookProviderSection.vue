@@ -75,7 +75,7 @@
     }}</pre>
     <p v-if="provider.error && provider.status !== 'error'" class="hook-error">{{ provider.error }}</p>
 
-    <details class="hook-setup-details">
+    <details class="disclosure hook-setup-details">
       <summary class="hook-setup-summary">Manual setup (advanced)</summary>
       <div class="hook-setup-content">
         <p v-if="provider.manual.type === 'claude-doc'">

@@ -80,17 +80,17 @@
           from evidence first — this does not block starting the loop.
         </p>
 
-        <details class="tdc__accordion" open>
+        <details class="disclosure tdc__accordion" open>
           <summary>Your focus <span class="tdc__accordion-file">TASK.md</span></summary>
           <MarkdownContent v-if="taskFocusPreview" class="tdc__preview" :text="taskFocusPreview" />
           <p v-else class="tdc__preview">No additional focus specified.</p>
         </details>
-        <details class="tdc__accordion" open>
+        <details class="disclosure tdc__accordion" open>
           <summary>Captured context <span class="tdc__accordion-file">CONTEXT.md</span></summary>
           <MarkdownContent v-if="contextPreview" class="tdc__preview" :text="contextPreview" />
           <p v-else class="tdc__preview">(not available)</p>
         </details>
-        <details class="tdc__accordion">
+        <details class="disclosure tdc__accordion">
           <summary>Current progress <span class="tdc__accordion-file">HANDOFF.md</span></summary>
           <MarkdownContent v-if="handoffPreview" class="tdc__preview" :text="handoffPreview" />
           <p v-else class="tdc__preview">(not available)</p>

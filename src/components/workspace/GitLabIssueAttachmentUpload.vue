@@ -1,5 +1,5 @@
 <template>
-  <details v-if="available" class="gitlab-issue-attachments git-card" aria-label="Issue attachments">
+  <details v-if="available" class="disclosure gitlab-issue-attachments git-card" aria-label="Issue attachments">
     <summary>Attachments</summary>
     <p class="git-card__hint">
       Uploads go to this project. Successful files add a Markdown link to the comment draft below; post the note to

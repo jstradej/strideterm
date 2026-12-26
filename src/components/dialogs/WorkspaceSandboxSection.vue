@@ -39,7 +39,7 @@
         output. Recommended for tools that keep their own passwords.
         <template v-if="locked"> Desktop only — change it in the desktop app.</template>
       </p>
-      <details class="sandbox-section__how">
+      <details class="disclosure sandbox-section__how">
         <summary>How host commands work</summary>
         <p class="sandbox-section__muted">
           Commands listed here run outside isolation, on this machine, with your full rights and your environment (your
@@ -144,7 +144,7 @@
       </span>
     </label>
 
-    <details v-if="enabled" class="sandbox-section__details" :open="status?.ready === false">
+    <details v-if="enabled" class="disclosure sandbox-section__details" :open="status?.ready === false">
       <summary class="sandbox-section__summary">
         Isolation details
         <span

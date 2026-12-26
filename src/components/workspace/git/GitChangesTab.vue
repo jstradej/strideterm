@@ -381,7 +381,7 @@
             />
             <details
               v-if="compactChanges && mobileMode === 'list' && snapshot.dirty"
-              class="git-changes__mobile-actions"
+              class="disclosure git-changes__mobile-actions"
             >
               <summary>More actions</summary>
               <div class="git-stash-form">

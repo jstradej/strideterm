@@ -235,7 +235,7 @@
                 @cancel="transferOpen = false"
               />
 
-              <details class="quick-advanced">
+              <details class="disclosure quick-advanced">
                 <summary title="Set an SSH port override or choose a WSL distribution.">
                   Advanced connection options
                 </summary>
