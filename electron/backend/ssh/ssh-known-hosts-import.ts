@@ -17,6 +17,36 @@ export interface ImportedKnownHost {
   line: number;
 }
 
+/** One address to import: the suggested key and, when the file lists several types, every key to choose from. */
+export interface KnownHostCandidate extends ImportedKnownHost {
+  options?: ImportedKnownHost[];
+}
+
+/** The order Built-in SSH asks servers for a key in, so the first one is what a server normally presents. */
+const KEY_TYPE_ORDER = [
+  "ssh-ed25519",
+  "ecdsa-sha2-nistp256",
+  "ecdsa-sha2-nistp384",
+  "ecdsa-sha2-nistp521",
+  "ssh-rsa",
+  "ssh-dss",
+];
+
+/**
+ * What an address with these lines would import; null when two different keys of one type contradict each other, as
+ * nothing says which one is current.
+ */
+export function knownHostCandidate(lines: ImportedKnownHost[]): KnownHostCandidate | null {
+  const options = lines.filter(
+    (entry, index) => lines.findIndex((other) => other.fingerprint === entry.fingerprint) === index,
+  );
+  if (new Set(options.map((entry) => entry.keyType)).size < options.length) return null;
+  const rank = ({ keyType }: ImportedKnownHost) =>
+    KEY_TYPE_ORDER.includes(keyType) ? KEY_TYPE_ORDER.indexOf(keyType) : KEY_TYPE_ORDER.length;
+  options.sort((a, b) => rank(a) - rank(b));
+  return options.length > 1 ? { ...options[0], options } : options[0];
+}
+
 export interface KnownHostsPreview {
   path: string;
   digest: string;

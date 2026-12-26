@@ -80,6 +80,42 @@ describe("SshHostsDialog", () => {
     wrapper.unmount();
   });
 
+  test("lets the user choose the key of a server listed with several types", async () => {
+    const options = [
+      { keyType: "ssh-ed25519", fingerprint: "SHA256:new", line: 2 },
+      { keyType: "ssh-rsa", fingerprint: "SHA256:old", line: 1 },
+    ];
+    const counts = { path: "/known", digest: "reviewed", skipped: 0, conflicts: 0, alreadyTrusted: 0 };
+    const read = vi
+      .spyOn(useSshStore(), "importKnownHosts")
+      .mockResolvedValueOnce({
+        ...counts,
+        entries: [
+          { host: "many.example", port: 22, ...options[0], options },
+          { host: "one.example", port: 22, keyType: "ssh-rsa", fingerprint: "SHA256:only", line: 3 },
+        ],
+      })
+      .mockResolvedValueOnce({ ...counts, imported: 2 });
+    const wrapper = mount(SshHostsDialog);
+    const button = (text: string) => wrapper.findAll("button").find((b) => b.text() === text);
+    await button("Import known_hosts…")!.trigger("click");
+    await button("Preview")!.trigger("click");
+    await flushPromises();
+    const select = wrapper.get<HTMLSelectElement>('[aria-label="Key to save for many.example:22"]');
+    expect(select.element.value).toBe("SHA256:new");
+    expect(wrapper.findAll(".ssh-known-hosts-import__list select")).toHaveLength(1);
+    await select.setValue("SHA256:old");
+    await button("Import 2 reviewed entries")!.trigger("click");
+    await flushPromises();
+    expect(read).toHaveBeenLastCalledWith({
+      path: "/known",
+      digest: "reviewed",
+      action: "confirm",
+      choices: [{ host: "many.example", port: 22, fingerprint: "SHA256:old" }],
+    });
+    wrapper.unmount();
+  });
+
   test("editing the path invalidates approval before import", async () => {
     const read = vi.spyOn(useSshStore(), "importKnownHosts").mockResolvedValueOnce({
       path: "/known",

@@ -53,7 +53,7 @@ Choose how to check the server's host key under **Advanced → Server identity**
 - **Only allow saved keys** rejects both new and changed keys. For unattended connections, verify and save the key first, then select this option.
 - **Automatically trust new keys** accepts the first key without verification and rejects later changes.
 
-On the desktop, open **Settings → SSH → Hosts → Import known_hosts…** to preview a trusted OpenSSH file. Leave the path blank to use `~/.ssh/known_hosts`, or select a regular file up to 5 MiB. Review the fingerprints before importing. Built-in SSH stores one key per address and port. The importer skips hashed names, patterns, certificate authorities, revoked keys and conflicting entries. It never replaces a saved key or changes OpenSSH's files.
+On the desktop, open **Settings → SSH → Hosts → Import known_hosts…** to preview a trusted OpenSSH file. Leave the path blank to use `~/.ssh/known_hosts`, or select a regular file up to 5 MiB. Review the fingerprints before importing. Built-in SSH stores one key per address and port. When the file lists several key types for a server, the preview selects the type a server normally presents, and you can choose another. Choose another if you know the server no longer uses that key; otherwise the next connection reports a changed key. The importer skips hashed names, patterns, certificate authorities, revoked keys, and addresses with two different keys of the same type. It never replaces a saved key or changes OpenSSH's files.
 
 ### Choose connection protection
 

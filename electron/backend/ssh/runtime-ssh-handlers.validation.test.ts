@@ -103,6 +103,79 @@ describe("SSH management boundaries", () => {
     }
   });
 
+  test("a server listed with several key types offers each one and saves only the chosen key", async () => {
+    const { handlers, state } = fixture();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "strideterm-known-hosts-"));
+    const file = path.join(dir, "known_hosts");
+    const makeKey = (type: "ed25519" | "ecdsa") => {
+      const parsed = utils.parseKey(
+        type === "ecdsa"
+          ? utils.generateKeyPairSync("ecdsa", { bits: 256 }).private
+          : utils.generateKeyPairSync("ed25519").private,
+      );
+      if (parsed instanceof Error || Array.isArray(parsed)) throw new Error("Invalid test key");
+      const blob = parsed.getPublicSSH();
+      return {
+        text: `${parsed.type} ${blob.toString("base64")}`,
+        fingerprint: `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}`,
+      };
+    };
+    const [ecdsa, ed25519, otherEd25519] = [makeKey("ecdsa"), makeKey("ed25519"), makeKey("ed25519")];
+    const run = (payload: object) =>
+      handlers["ssh:known-hosts:import"]({ path: file, ...payload }) as Promise<{
+        digest: string;
+        entries: { host: string; fingerprint: string; options?: { fingerprint: string }[] }[];
+      }>;
+    try {
+      state.ssh.knownHosts["saved.example:22"] = {
+        fingerprint: ecdsa.fingerprint,
+        keyType: "ecdsa-sha2-nistp256",
+        addedAt: "now",
+      };
+      await writeFile(
+        file,
+        [
+          ...["suggested.example", "chosen.example", "saved.example"].flatMap((host) => [
+            `${host} ${ecdsa.text}`,
+            `${host} ${ed25519.text}`,
+          ]),
+          // Nothing says which of the two is current, so the third key is not taken either.
+          `unclear.example ${ed25519.text}`,
+          `unclear.example ${otherEd25519.text}`,
+          `unclear.example ${ecdsa.text}`,
+        ].join("\n"),
+      );
+      const preview = await run({ action: "preview" });
+      expect(preview).toMatchObject({ conflicts: 3, alreadyTrusted: 1 });
+      expect(preview.entries.map((entry) => [entry.host, entry.fingerprint])).toEqual([
+        ["suggested.example", ed25519.fingerprint],
+        ["chosen.example", ed25519.fingerprint],
+      ]);
+      expect(preview.entries[1].options?.map((option) => option.fingerprint)).toEqual([
+        ed25519.fingerprint,
+        ecdsa.fingerprint,
+      ]);
+
+      const confirm = (fingerprint: string) =>
+        run({
+          action: "confirm",
+          digest: preview.digest,
+          choices: [{ host: "chosen.example", port: 22, fingerprint }],
+        });
+      await expect(confirm(otherEd25519.fingerprint)).rejects.toThrow("not in the preview");
+      expect(Object.keys(state.ssh.knownHosts)).toEqual(["saved.example:22"]);
+      await expect(confirm(ecdsa.fingerprint)).resolves.toMatchObject({ imported: 2 });
+      expect(state.ssh.knownHosts["suggested.example:22"].fingerprint).toBe(ed25519.fingerprint);
+      expect(state.ssh.knownHosts["chosen.example:22"]).toMatchObject({
+        fingerprint: ecdsa.fingerprint,
+        keyType: "ecdsa-sha2-nistp256",
+      });
+      expect(state.ssh.knownHosts["unclear.example:22"]).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("known_hosts confirmation rejects a changed file and changed preview trust set", async () => {
     const { handlers, state } = fixture();
     const dir = await mkdtemp(path.join(os.tmpdir(), "strideterm-known-hosts-"));

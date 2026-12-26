@@ -101,12 +101,32 @@
         {{ knownHostsPreview.entries.length }} ready to import · {{ importSummary(knownHostsPreview) }}
       </p>
       <p v-if="knownHostsPreview?.conflicts" class="ssh-known-hosts-import__summary">
-        Built-in SSH saves one key per address and port. Conflicting keys in the file or in your saved keys are skipped.
+        Built-in SSH saves one key per address and port. An address is skipped when the file has two different keys of
+        one type for it, or when you already saved a different key.
+      </p>
+      <p v-if="knownHostsPreview?.entries.some((entry) => entry.options)" class="ssh-known-hosts-import__summary">
+        Some servers are listed with several key types, and Built-in SSH saves one. The type a server normally presents
+        is selected. Choose another if you know the server no longer uses that key.
       </p>
       <ul v-if="knownHostsPreview" class="ssh-known-hosts-import__list">
         <li v-for="entry in knownHostsPreview.entries" :key="`${entry.host}:${entry.port}:${entry.line}`">
-          <code>{{ entry.host }}:{{ entry.port }}</code> · {{ entry.keyType }} · {{ entry.fingerprint }}
-          <span class="ssh-known-hosts-import__line">(line {{ entry.line }})</span>
+          <template v-if="entry.options">
+            <code>{{ entry.host }}:{{ entry.port }}</code>
+            <select
+              v-model="entry.fingerprint"
+              class="input ssh-known-hosts-import__key"
+              :disabled="knownHostsBusy"
+              :aria-label="`Key to save for ${entry.host}:${entry.port}`"
+            >
+              <option v-for="option in entry.options" :key="option.fingerprint" :value="option.fingerprint">
+                {{ option.keyType }} · {{ option.fingerprint }} (line {{ option.line }})
+              </option>
+            </select>
+          </template>
+          <template v-else>
+            <code>{{ entry.host }}:{{ entry.port }}</code> · {{ entry.keyType }} · {{ entry.fingerprint }}
+            <span class="ssh-known-hosts-import__line">(line {{ entry.line }})</span>
+          </template>
         </li>
       </ul>
       <p v-if="knownHostsPreview && !knownHostsPreview.entries.length" class="ssh-known-hosts-import__summary">
@@ -292,7 +312,15 @@ const knownHostsMessage = ref("");
 const knownHostsPreview = ref<{
   path: string;
   digest: string;
-  entries: { host: string; port: number; keyType: string; fingerprint: string; line: number }[];
+  entries: {
+    host: string;
+    port: number;
+    keyType: string;
+    /** For an entry with `options`, the one selected for import. */
+    fingerprint: string;
+    line: number;
+    options?: { keyType: string; fingerprint: string; line: number }[];
+  }[];
   skipped: number;
   conflicts: number;
   alreadyTrusted: number;
@@ -352,6 +380,9 @@ async function confirmKnownHostsImport(): Promise<void> {
       path: knownHostsPreview.value.path,
       digest: knownHostsPreview.value.digest,
       action: "confirm",
+      choices: knownHostsPreview.value.entries
+        .filter((entry) => entry.options)
+        .map(({ host, port, fingerprint }) => ({ host, port, fingerprint })),
     });
     const imported = result.imported || 0;
     knownHostsMessage.value = `${imported} ${imported === 1 ? "entry" : "entries"} added to Built-in SSH · ${importSummary(result)}`;
@@ -691,6 +722,12 @@ defineExpose({ requestClose });
   overflow: auto;
   margin: 0;
   padding-left: 20px;
+  font-size: 12px;
+}
+.ssh-known-hosts-import__key {
+  display: block;
+  width: 100%;
+  margin: 2px 0 6px;
   font-size: 12px;
 }
 .ssh-known-hosts-import__line {

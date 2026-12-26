@@ -21,7 +21,7 @@ import {
 import { generateKey } from "./ssh-keygen.js";
 import { parseCertificate } from "./ssh-cert.js";
 import { runPlatformPreflight, type PlatformCapabilities } from "./ssh-platform.js";
-import { readKnownHosts } from "./ssh-known-hosts-import.js";
+import { knownHostCandidate, readKnownHosts, type KnownHostCandidate } from "./ssh-known-hosts-import.js";
 
 const { utils } = ssh2;
 
@@ -423,7 +423,7 @@ export function createSshHandlers({
       const source = await readKnownHosts(parsed.path);
       const state = store.getState();
       const known = state.ssh?.knownHosts || {};
-      const entries: typeof source.entries = [];
+      const entries: KnownHostCandidate[] = [];
       let conflicts = 0;
       let alreadyTrusted = 0;
       const byEndpoint = new Map<string, (typeof source.entries)[number][]>();
@@ -433,18 +433,16 @@ export function createSshHandlers({
         if (group) group.push(entry);
         else byEndpoint.set(key, [entry]);
       }
-      const unambiguous: typeof source.entries = [];
-      for (const grouped of byEndpoint.values()) {
-        if (new Set(grouped.map((entry) => entry.fingerprint)).size > 1) {
+      for (const [key, grouped] of byEndpoint) {
+        const entry = knownHostCandidate(grouped);
+        if (!entry) {
           conflicts += grouped.length;
           continue;
         }
-        unambiguous.push(grouped[0]);
-      }
-      for (const entry of unambiguous) {
-        const existing = known[`${entry.host}:${entry.port}`];
+        const existing = known[key];
         if (!existing) entries.push(entry);
-        else if (typeof existing === "object" && existing.fingerprint === entry.fingerprint) alreadyTrusted++;
+        else if (typeof existing === "object" && grouped.some((line) => line.fingerprint === existing.fingerprint))
+          alreadyTrusted++;
         else conflicts++;
       }
       // Bind confirmation to both the exact source bytes and the exact set of new keys
@@ -453,7 +451,9 @@ export function createSshHandlers({
         .update(
           JSON.stringify([
             source.digest,
-            entries.map((entry) => [entry.host, entry.port, entry.fingerprint, entry.keyType, entry.line]),
+            entries.flatMap((entry) =>
+              (entry.options || [entry]).map((key) => [key.host, key.port, key.fingerprint, key.keyType, key.line]),
+            ),
           ]),
         )
         .digest("hex");
@@ -465,12 +465,21 @@ export function createSshHandlers({
       if (parsed.action === "preview") {
         return { path: source.path, digest: reviewDigest, entries, skipped: source.skipped, conflicts, alreadyTrusted };
       }
+      const chosen = new Map((parsed.choices || []).map((item) => [`${item.host}:${item.port}`, item.fingerprint]));
+      const selected = entries.map((entry) => {
+        const fingerprint = chosen.get(`${entry.host}:${entry.port}`);
+        if (!fingerprint) return entry;
+        // Only a key the preview offered for this very address.
+        const option = (entry.options || [entry]).find((item) => item.fingerprint === fingerprint);
+        if (!option) throw new Error(`The chosen key is not in the preview for ${entry.host}. Preview it again.`);
+        return option;
+      });
       let imported = 0;
       let concurrentConflicts = 0;
       await store.mutate((current: typeof state) => {
         if (!current.ssh) current.ssh = { hosts: [], keys: [], certificates: [], knownHosts: {}, settings: {} };
         if (!current.ssh.knownHosts) current.ssh.knownHosts = {};
-        for (const entry of entries) {
+        for (const entry of selected) {
           const key = `${entry.host}:${entry.port}`;
           const existing = current.ssh.knownHosts[key];
           if (existing) {

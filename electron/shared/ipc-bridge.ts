@@ -1612,7 +1612,14 @@ export interface StridetermAPI {
   sshKnownHostsImport: (payload: SshKnownHostsImport) => Promise<{
     path: string;
     digest: string;
-    entries?: { host: string; port: number; keyType: string; fingerprint: string; line: number }[];
+    entries?: {
+      host: string;
+      port: number;
+      keyType: string;
+      fingerprint: string;
+      line: number;
+      options?: { keyType: string; fingerprint: string; line: number }[];
+    }[];
     skipped: number;
     conflicts: number;
     alreadyTrusted?: number;

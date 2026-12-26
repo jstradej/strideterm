@@ -332,5 +332,7 @@ export const sshKnownHostsImportSchema = z.object({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  /** Confirm only: the key picked for an address the file lists with several; the suggested one when left out. */
+  choices: z.array(z.object({ host: z.string(), port: z.number().int(), fingerprint: z.string() }).strict()).optional(),
 });
 export type SshKnownHostsImport = z.infer<typeof sshKnownHostsImportSchema>;

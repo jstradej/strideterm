@@ -101,7 +101,12 @@ export const useSshStore = defineStore("ssh", {
       _api = api;
     },
 
-    importKnownHosts(payload: { path?: string; action: "preview" | "confirm"; digest?: string }) {
+    importKnownHosts(payload: {
+      path?: string;
+      action: "preview" | "confirm";
+      digest?: string;
+      choices?: { host: string; port: number; fingerprint: string }[];
+    }) {
       return t().sshKnownHostsImport(payload);
     },
 
