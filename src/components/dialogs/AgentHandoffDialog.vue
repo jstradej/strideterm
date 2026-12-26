@@ -34,6 +34,20 @@
           >
             Open the {{ row.target.agent }} tab
           </button>
+          <div v-if="row.files" class="agent-handoff__files">
+            <button type="button" class="button agent-handoff__copy" @click="copyMessage(row)">
+              {{ copied === row.sessionId ? "Copied" : "Copy message for an agent" }}
+            </button>
+            <button
+              v-if="row.files.path"
+              type="button"
+              class="button button--ghost agent-handoff__file"
+              :disabled="opening"
+              @click="openFile(row)"
+            >
+              Open {{ row.files.name }}
+            </button>
+          </div>
           <p v-if="row.error" class="agent-handoff__error" role="alert">{{ row.error }}</p>
         </li>
       </ul>
@@ -187,6 +201,9 @@
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   AGENT_HANDOFF_STEPS,
+  HANDOFF_SNAPSHOT_FILE,
+  HANDOFF_SUMMARY_FILE,
+  handoffPrompt,
   type AgentHandoffOptions,
   type AgentHandoffOutcome,
   type AgentHandoffStep,
@@ -201,6 +218,8 @@ import type { PanelState } from "../../../electron/shared/types/state.js";
 import CustomSelect from "../common/CustomSelect.vue";
 import ModelCombobox from "../common/ModelCombobox.vue";
 import { agentName, describeAgentHandoff } from "../../lib/agent-handoff-text.js";
+import { ensureFilesTab } from "../../app/ensure-files-tab.js";
+import { openPathInFilesTab } from "../../app/open-in-files-tab.js";
 import { userFacingMessage } from "../../lib/error-message.js";
 import { limitHeadline, limitTimes } from "../../lib/usage-warning-text.js";
 import { useAgentHandoffStore } from "../../stores/agent-handoffs.js";
@@ -223,6 +242,8 @@ interface Source {
   workspaceId: string;
   /** Captured at open: the tab may close while the dialog is up. */
   title: string;
+  /** The tab's folder; "" when it is not known as a full path here (`~`, a closed tab). */
+  folder: string;
   checked: boolean;
   started: boolean;
   options?: AgentHandoffOptions;
@@ -240,6 +261,10 @@ function findPanel(sessionId: string) {
   return { workspaceId, workspace, panel };
 }
 
+function fullPath(folder: string | undefined): string {
+  return /^(?:\/|[a-z]:[\\/]|\\\\)\P{Cc}*$/iu.test(folder ?? "") ? folder!.replace(/[\\/]+$/u, "") : "";
+}
+
 function runningStep(operationId: string): string | undefined {
   return app.payload?.operations?.running?.find((operation) => operation.operationId === operationId)?.step;
 }
@@ -252,6 +277,7 @@ const sources = reactive<Source[]>(
     return {
       sessionId,
       workspaceId,
+      folder: fullPath(panel?.cwd || workspace?.cwd),
       title: panel ? `${panel.title} · ${workspace?.name || workspaceId}` : "A closed tab",
       checked: true,
       started,
@@ -470,7 +496,8 @@ async function submit(): Promise<void> {
   // starts the next agent at once: follow it there. With more tabs there is no single one to follow.
   const waits = sources.some((source) => source.started && handoffs.runs[source.sessionId]?.input.mode === "ask");
   follow.value = !waits && sources.length === 1 && targetKind.value !== "files";
-  if (waits || follow.value) view.value = "progress";
+  // Saved files are of use only with what the result offers: the message for the next agent and the file itself.
+  if (waits || follow.value || targetKind.value === "files") view.value = "progress";
   else if (mounted) emit("cancel");
 }
 
@@ -492,6 +519,7 @@ const progress = computed(() =>
       let text = step ? (AGENT_HANDOFF_STEPS[step as AgentHandoffStep] ?? "Working…") : "Starting…";
       let details: string[] = [];
       let target: { sessionId: string; agent: string } | undefined;
+      let files: { name: string; path: string; message: string } | undefined;
       if (done && "error" in done) {
         title = "Handoff failed";
         text = done.error.message;
@@ -500,6 +528,16 @@ const progress = computed(() =>
         const description = describeAgentHandoff(outcome);
         title = description.title;
         [text = "", ...details] = description.body.split("\n");
+        if (outcome.target === "files") {
+          const name = outcome.summary ? HANDOFF_SUMMARY_FILE : HANDOFF_SNAPSHOT_FILE;
+          const directory = source.folder ? `${source.folder}/${outcome.directory}` : "";
+          files = {
+            name,
+            path: directory && `${directory}/${name}`,
+            // The full path also works for an agent in another folder.
+            message: handoffPrompt(directory ? `"${directory}"` : outcome.directory, outcome.summary),
+          };
+        }
         if (outcome.targetSessionId && canOpen(outcome.targetSessionId))
           target = { sessionId: outcome.targetSessionId, agent: agentName(outcome.targetProvider) };
       }
@@ -511,6 +549,7 @@ const progress = computed(() =>
         text,
         details,
         target,
+        files,
         done: Boolean(done),
         failed: Boolean(done && "error" in done),
         canSkip: !done && run.input.mode === "ask" && step !== "starting-target",
@@ -558,6 +597,40 @@ async function openTarget(row: (typeof progress.value)[number]): Promise<void> {
   } catch (cause) {
     source.error = userFacingMessage(cause, "The tab could not be opened.");
     notifications.showError(`Could not open the ${row.target.agent} tab`, cause, { workspaceId: row.workspaceId });
+  } finally {
+    opening.value = false;
+  }
+}
+
+const copied = ref("");
+async function copyMessage(row: (typeof progress.value)[number]): Promise<void> {
+  const source = sources.find((item) => item.sessionId === row.sessionId);
+  if (!row.files || !source) return;
+  source.error = undefined;
+  try {
+    await navigator.clipboard.writeText(row.files.message);
+    copied.value = row.sessionId;
+  } catch (cause) {
+    copied.value = "";
+    source.error = "The message could not be copied.";
+    notifications.showError("Could not copy the handoff message", cause, { workspaceId: row.workspaceId });
+  }
+}
+
+async function openFile(row: (typeof progress.value)[number]): Promise<void> {
+  const source = sources.find((item) => item.sessionId === row.sessionId);
+  if (!row.files?.path || !source || opening.value) return;
+  opening.value = true;
+  source.error = undefined;
+  try {
+    if (row.workspaceId !== app.myActiveWorkspaceId) await app.activateWorkspaceInGrid(row.workspaceId);
+    await ensureFilesTab(row.workspaceId);
+    const result = await openPathInFilesTab(row.workspaceId, row.files.path, { line: 1 });
+    if (result !== "opened") throw new Error(`The Files tab cannot show ${row.files.path}.`);
+    if (mounted) emit("cancel");
+  } catch (cause) {
+    source.error = userFacingMessage(cause, "The file could not be opened.");
+    notifications.showError(`Could not open ${row.files?.name}`, cause, { workspaceId: row.workspaceId });
   } finally {
     opening.value = false;
   }
@@ -664,6 +737,12 @@ async function skip(sessionId: string): Promise<void> {
   justify-items: start;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.agent-handoff__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
 }
 .agent-handoff__run > strong,
 .agent-handoff__result {

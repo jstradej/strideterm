@@ -16,6 +16,13 @@ import {
 import type { UsageLimitWarning } from "../../../electron/shared/usage-limit-warning.js";
 import type { StatePayload } from "../../../electron/shared/types/state.js";
 
+const { ensureFilesTab, openPathInFilesTab } = vi.hoisted(() => ({
+  ensureFilesTab: vi.fn(),
+  openPathInFilesTab: vi.fn(),
+}));
+vi.mock("../../app/ensure-files-tab.js", () => ({ ensureFilesTab }));
+vi.mock("../../app/open-in-files-tab.js", () => ({ openPathInFilesTab }));
+
 const getAgentHandoffOptions = vi.fn();
 const startAgentHandoff = vi.fn();
 let showError: ReturnType<typeof vi.spyOn>;
@@ -317,13 +324,82 @@ describe("AgentHandoffDialog", () => {
     expect(getAgentHandoffOptions).not.toHaveBeenCalled();
   });
 
-  it("closes once a handoff that asks nobody has started", async () => {
-    const wrapper = await open();
-    await wrapper.get('input[value="files"]').setValue();
+  it("closes at once when several tabs are handed over without a summary", async () => {
+    const wrapper = await open(["ws:a", "ws:b"]);
     await wrapper.get(".agent-handoff__ask").setValue(false);
     await submit(wrapper);
-    expect(sent()[0]).toMatchObject({ mode: "snapshot", target: { kind: "files" } });
+    expect(sent()).toHaveLength(2);
     expect(wrapper.emitted("cancel")).toHaveLength(1);
+  });
+
+  async function savedFiles(summary: boolean) {
+    const store = useAppStore();
+    const state = payload(["a"]);
+    state.appState.workspaces[0]!.cwd = "/work/my web/";
+    store.payload = state;
+    const wrapper = await open();
+    await wrapper.get('input[value="files"]').setValue();
+    await wrapper.get(".agent-handoff__ask").setValue(summary);
+    await submit(wrapper);
+    expect(sent()[0]).toMatchObject({ mode: summary ? "ask" : "snapshot", target: { kind: "files" } });
+    store.reportOperationFinished({
+      operationId: "op-1",
+      kind: "agent.handoff",
+      profileId: "default",
+      finishedAt: "2026-11-20T10:05:00.000Z",
+      result: {
+        sourceSessionId: "ws:a",
+        sourceProvider: "claude",
+        directory: ".strideterm/handoffs/one",
+        summary,
+        target: "files",
+      },
+    });
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("offers the message for the next agent once the files are saved", async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    try {
+      const wrapper = await savedFiles(true);
+      expect(wrapper.text()).toContain("The files are ready.");
+      const copy = wrapper.get(".agent-handoff__copy");
+      await copy.trigger("click");
+      await flushPromises();
+      expect(wrapper.get('[role="alert"]').text()).toBe("The message could not be copied.");
+      expect(showError).toHaveBeenCalled();
+      await copy.trigger("click");
+      await flushPromises();
+      expect(copy.text()).toBe("Copied");
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+      const directory = '"/work/my web/.strideterm/handoffs/one"';
+      expect(writeText.mock.lastCall![0]).toContain(`Read ${directory}/SNAPSHOT.md and ${directory}/HANDOFF.md first.`);
+      wrapper.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens the saved file in the Files tab and stays open when that fails", async () => {
+    vi.spyOn(useAppStore(), "activateWorkspaceInGrid").mockResolvedValue(undefined);
+    ensureFilesTab.mockResolvedValue(undefined);
+    openPathInFilesTab.mockResolvedValueOnce("outside").mockResolvedValue("opened");
+    const wrapper = await savedFiles(false);
+    const button = wrapper.get(".agent-handoff__file");
+    expect(button.text()).toBe("Open SNAPSHOT.md");
+    await button.trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain("cannot show");
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    await button.trigger("click");
+    await flushPromises();
+    expect(openPathInFilesTab).toHaveBeenLastCalledWith("ws", "/work/my web/.strideterm/handoffs/one/SNAPSHOT.md", {
+      line: 1,
+    });
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    wrapper.unmount();
   });
 
   it("keeps the dialog open for the failed ones and does not restart the others", async () => {

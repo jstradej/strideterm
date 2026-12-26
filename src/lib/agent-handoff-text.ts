@@ -19,7 +19,7 @@ export function describeAgentHandoff(outcome: AgentHandoffOutcome): { title: str
       ? `${agent} was started in a new tab on the handoff files.`
       : outcome.target === "open-tab"
         ? "The message waits in that tab's input line. Press Enter there to send it."
-        : "No agent was started.",
+        : "The files are ready. Give them to any agent when you want to continue.",
     `The files are in ${outcome.directory}, in the folder of the tab you handed over.`,
   ];
   if (outcome.noSummary) {

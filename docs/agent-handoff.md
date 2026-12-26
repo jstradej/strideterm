@@ -18,7 +18,7 @@ Right-click an agent tab (in the mobile app, open the tab list and tap **⋯**) 
 
 - **A new tab** starts the agent you pick in the same folder and tells it to read the handoff files. You can also choose its **Model** and **Effort**; **Template default** keeps what the agent's tab template sets. Gemini CLI and OpenCode have no effort setting.
 - **An open agent tab** gets the message in its input line. Nothing is sent: press Enter in that tab yourself.
-- **Only the files** writes them and starts nothing.
+- **Only write the files** starts nothing. When they are saved, the dialog can open the summary and copy the message for whichever agent you want to continue with.
 
 To continue on another account of the same agent, first open a tab that starts the agent with that account's configuration folder, for example `CLAUDE_CONFIG_DIR=~/.claude-work claude`. Then choose it under **An open agent tab**, where it is marked as having its own account.
 
