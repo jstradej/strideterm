@@ -50,7 +50,7 @@ When using a Git worktree, the task has its own branch and checkout so it can ru
 
 ### Find a session and check its result
 
-Press **Ctrl twice** (or use the search button in the header) and choose **Sessions**. Search by workspace, branch, folder, tab title or agent in the current profile. Use ↑ and ↓ to choose a result, Enter to open it and Escape to return. **Review task result** opens an outstanding result directly in Alerts.
+Press **Ctrl twice** (or use the search button in the header) and choose **Sessions**. Search by workspace, branch, folder, tab title or agent in the current profile. Use ↑ and ↓ to choose a result, Enter to open it and Escape to return. **Running** shows only terminals that are working now, and **Needs action** only tabs that ask you something, stopped on an error, or finished and wait for your review. Press **Tab** to switch between the filters. **Review task result** opens an outstanding result directly in Alerts.
 
 For a completed task, expand **Review changes** in Alerts. Check the assignment, verdict and recorded checks. An older task may have no recorded starting commit. When available, the diff compares the starting commit with the checkout now, so it can include unrelated changes. Untracked files appear by name. Use **Refresh** to check for edits or a new commit since evaluation.
 

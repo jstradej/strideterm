@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ref, type DefineComponent } from "vue";
 import { quickOpenKey, searchSourcesKey } from "../../app/quick-open.js";
 import { useAppStore } from "../../stores/app.js";
+import { useNotificationStore } from "../../stores/notifications.js";
 import SessionNavigator from "./SessionNavigator.vue";
 
 describe("SessionNavigator", () => {
@@ -99,6 +100,67 @@ describe("SessionNavigator", () => {
     cwd: "/repo",
     updatedAt: "2026-12-22T12:00:00.000Z",
   };
+
+  it("filters to running terminals and to tabs that need the user", async () => {
+    const store = useAppStore();
+    seedWorkspace(store);
+    const payload = store.payload!;
+    const panel = (id: string) => ({ id, title: id, command: "claude" });
+    const signal = (extra: object) => ({ workspaceId: "here", agentLike: true, ...extra });
+    store.payload = {
+      ...payload,
+      appState: {
+        ...payload.appState,
+        workspaces: [
+          {
+            ...payload.appState.workspaces[0],
+            panels: ["Busy", "Asking", "Finished", "Restarted", "Quiet"].map(panel),
+          },
+        ],
+      },
+      attention: {
+        alerts: [],
+        sessions: {
+          "here:Busy": signal({ activity: "running" }),
+          "here:Asking": signal({ activity: "running", alertKind: "question" }),
+          "here:Finished": signal({ activity: "idle" }),
+          "here:Restarted": signal({ activity: "running" }),
+          "here:Quiet": signal({ activity: "idle" }),
+        },
+      },
+    } as unknown as NonNullable<typeof store.payload>;
+    const finished = (id: string) => ({
+      id,
+      workspaceId: "here",
+      viewId: `here:${id}`,
+      tabName: id,
+      state: "finished",
+      category: "terminal",
+      meta: null,
+      latestAt: "2026-12-22T12:00:00.000Z",
+      snoozedUntil: 0,
+      events: [{ id, reviewable: true, reviewed: false, body: "" }],
+    });
+    useNotificationStore().sessions = [finished("Finished"), finished("Restarted")] as never;
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
+    const rows = () =>
+      wrapper
+        .findAll('[role="option"]')
+        .map((row) => `${row.get(".navigator__title").text()} ${row.get(".navigator__status").text()}`);
+    const filter = () => wrapper.get('.navigator__filters [aria-pressed="true"]').text();
+    expect(filter()).toBe("All");
+    await wrapper.get("input").trigger("keydown", { key: "Tab" });
+    expect(filter()).toBe("Running 2");
+    expect(rows()).toEqual(["Busy running", "Restarted running"]);
+    await wrapper.get("input").trigger("keydown", { key: "Tab" });
+    expect(filter()).toBe("Needs action 2");
+    expect(rows()).toEqual(["Asking question", "Finished finished"]);
+    await wrapper.get("input").setValue("nothing like this");
+    expect(wrapper.text()).toContain("No matching session needs your action");
+    await wrapper.get("input").trigger("keydown", { key: "Tab" });
+    expect(filter()).toBe("All");
+    wrapper.unmount();
+  });
 
   it("updates relative activity while open and keeps the exact time in the tooltip", async () => {
     vi.useFakeTimers();

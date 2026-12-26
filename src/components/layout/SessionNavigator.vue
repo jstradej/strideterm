@@ -26,6 +26,20 @@
         />
         <button type="button" aria-label="Close" @click="close"><X :size="16" aria-hidden="true" /></button>
       </header>
+      <div class="navigator__filters" role="group" aria-label="Show sessions">
+        <button
+          v-for="option in FILTERS"
+          :key="option.value"
+          type="button"
+          tabindex="-1"
+          :title="option.title"
+          :aria-pressed="filter === option.value"
+          @mousedown.prevent
+          @click="filter = option.value"
+        >
+          {{ option.value === "all" ? option.label : `${option.label} ${counts[option.value]}` }}
+        </button>
+      </div>
       <div
         id="session-navigator-results"
         ref="resultsEl"
@@ -63,11 +77,12 @@
           </button>
         </template>
         <p v-if="!allRows.length">
-          {{ agentLoading ? "Loading recent agent conversations…" : "No matching sessions" }}
+          {{ emptyText }}
         </p>
       </div>
       <footer>
         <span v-if="hasOtherSources" class="source-hint">Shift+Tab Next source</span>
+        <span>Tab Filter</span>
         <span v-if="allRows.length">↑ ↓ Navigate</span>
         <span v-if="allRows.length">↵ Open</span>
         <span>Esc Close</span>
@@ -84,7 +99,12 @@ import { quickOpenKey, searchSourcesKey } from "../../app/quick-open.js";
 import { isPeerWindow } from "../../window-backend.js";
 import { useAppStore } from "../../stores/app.js";
 import { completedTaskForAlert } from "../../app/completed-task.js";
-import { needsNotificationReview, useNotificationStore } from "../../stores/notifications.js";
+import {
+  isPendingNotificationQuestion,
+  needsNotificationReview,
+  useNotificationStore,
+} from "../../stores/notifications.js";
+import { useNotificationInbox } from "../../composables/useNotificationInbox.js";
 import type { WorkspaceState } from "../../../electron/shared/types/state.js";
 import { detectSandboxAgent } from "../../../electron/shared/sandbox-eligibility.js";
 import { formatRelativeAge } from "../../app/relative-age.js";
@@ -105,6 +125,17 @@ function switchSource(source: string) {
   else openSearch?.(source);
 }
 const query = ref("");
+type Filter = "all" | "running" | "action";
+const FILTERS: { value: Filter; label: string; title: string }[] = [
+  { value: "all", label: "All", title: "Workspaces, tabs and recent agent conversations" },
+  { value: "running", label: "Running", title: "Terminals where an agent or a command is working now" },
+  {
+    value: "action",
+    label: "Needs action",
+    title: "Tabs that ask you something, stopped on an error, or finished and wait for your review",
+  },
+];
+const filter = ref<Filter>("all");
 const selected = ref(0);
 type Row = {
   key: string;
@@ -118,11 +149,14 @@ type Row = {
   status?: string;
   tone?: string;
   activity?: { iso: string; exact: string };
+  running?: boolean;
+  action?: boolean;
 };
 const resultsEl = ref<HTMLElement | null>(null);
 const opening = ref(false);
 const confirming = ref(false);
 const notifications = useNotificationStore();
+const { pendingSessions } = useNotificationInbox();
 const agentConversations = ref<AgentConversation[]>([]);
 const agentLoading = ref(false);
 let generation = 0;
@@ -160,7 +194,20 @@ const agentRows = computed<Row[]>(() => {
       };
     });
 });
-const allRows = computed(() => [...rows.value, ...agentRows.value]);
+const rows = computed(() =>
+  filter.value === "all" ? found.value : found.value.filter((row) => row[filter.value as "running" | "action"]),
+);
+const allRows = computed(() => (filter.value === "all" ? [...rows.value, ...agentRows.value] : rows.value));
+const counts = computed(() => ({
+  running: found.value.filter((row) => row.running).length,
+  action: found.value.filter((row) => row.action).length,
+}));
+const emptyText = computed(() => {
+  if (filter.value === "all")
+    return agentLoading.value ? "Loading recent agent conversations…" : "No matching sessions";
+  const what = filter.value === "running" ? "is running" : "needs your action";
+  return query.value.trim() ? `No matching session ${what}` : `Nothing ${what}`;
+});
 
 async function loadAgentConversations() {
   const current = ++generation;
@@ -189,7 +236,10 @@ function activityTime(iso?: string) {
   if (Number.isFinite(timestamp)) return { iso, exact: exactTime.format(timestamp) };
 }
 
-const rows = computed<Row[]>(() => {
+/** Program states that stop a terminal until the user does something. */
+const BLOCKED = ["permission", "question", "auth", "blocked", "error"];
+
+const found = computed<Row[]>(() => {
   if (!props.open) return [];
   const words = query.value.trim().toLowerCase().split(/\s+/);
   const matches = (text: string) => words.every((word) => text.includes(word));
@@ -200,6 +250,8 @@ const rows = computed<Row[]>(() => {
       .filter((session) => needsNotificationReview(session) && completedTaskForAlert(session, payload?.taskRunner))
       .map((session) => [session.workspaceId, session]),
   );
+  // The same threads as the count on a workspace card.
+  const waiting = new Map(pendingSessions.value.map((session) => [session.viewId, session]));
   for (const ws of store.filteredWorkspaces as WorkspaceState[]) {
     if (ws.kind === "group") continue;
     const branch = store.getGitSummary(ws.id)?.branch || ws.task?.worktreeBranch || "";
@@ -223,6 +275,7 @@ const rows = computed<Row[]>(() => {
         title: "Review task result",
         detail: [title, branch, alert.tabName].filter(Boolean).join(" · "),
         activity: activityTime(alert.latestAt),
+        action: true,
       });
     }
     const panels = ws.panels || [];
@@ -252,7 +305,27 @@ const rows = computed<Row[]>(() => {
         detectSandboxAgent(panel?.launch?.command) ||
         detectSandboxAgent(panel?.command) ||
         "";
-      const status = signal?.programStatus || signal?.activity || tab.status || tab.type;
+      // A borrowed tab shows a terminal that is listed under its own workspace.
+      const terminal = !tab.borrowed && (tab.type === "terminal" || tab.type === "headless-judge");
+      const running = terminal && tab.busy === true;
+      const blocked =
+        terminal && (BLOCKED.includes(signal?.programStatus || "") || (!running && signal?.alertKind === "question"));
+      const pendingThread = tab.borrowed ? undefined : waiting.get(tab.id);
+      // A task result already has the "Review task result" row.
+      const thread = pendingThread?.id === alert?.id ? undefined : pendingThread;
+      // A new turn is already running, so the previous result no longer waits.
+      const review = !!thread && needsNotificationReview(thread);
+      const action = blocked || (!!thread && !(running && review));
+      const reason = !action
+        ? ""
+        : BLOCKED.includes(signal?.programStatus || "")
+          ? ""
+          : blocked || (thread && isPendingNotificationQuestion(thread))
+            ? "question"
+            : review
+              ? "finished"
+              : "waiting";
+      const status = reason || signal?.programStatus || signal?.activity || tab.status || tab.type;
       if (!matches([base, tab.title, agent, status, tab.type, panel?.cwd].join(" ").toLowerCase())) continue;
       results.push({
         key: `tab:${ws.id}:${tab.id}`,
@@ -261,8 +334,10 @@ const rows = computed<Row[]>(() => {
         title: tab.title,
         detail: [title, agent, branch].filter(Boolean).join(" · "),
         status,
-        tone: tab.tone,
+        tone: reason ? "warning" : tab.tone,
         activity: activityTime(signal?.lastActivity || ws.lastWorkedAt),
+        running,
+        action,
       });
     }
   }
@@ -277,6 +352,7 @@ watch(
       const timer = setInterval(() => (now.value = Date.now()), 30_000);
       onCleanup(() => clearInterval(timer));
       query.value = "";
+      filter.value = "all";
       selected.value = 0;
       void loadAgentConversations();
       await nextTick();
@@ -285,7 +361,7 @@ watch(
   },
   { immediate: true },
 );
-watch(query, () => {
+watch([query, filter], () => {
   selected.value = 0;
   if (resultsEl.value) resultsEl.value.scrollTop = 0;
 });
@@ -373,6 +449,11 @@ async function choose(row: Row) {
 }
 async function onKeydown(event: KeyboardEvent) {
   if (searchSources.value?.cycle(event)) return;
+  if (event.key === "Tab" && !event.shiftKey && !event.isComposing) {
+    const index = FILTERS.findIndex((option) => option.value === filter.value);
+    filter.value = FILTERS[(index + 1) % FILTERS.length].value;
+    return;
+  }
   if (event.isComposing || !allRows.value.length) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
@@ -446,6 +527,32 @@ async function onKeydown(event: KeyboardEvent) {
   font: inherit;
   font-size: 15px;
   outline: none;
+}
+.navigator__filters {
+  display: flex;
+  flex-shrink: 0;
+  gap: 3px;
+  padding: 6px 10px 2px;
+}
+.navigator__filters button {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.navigator__filters button:hover {
+  background: rgba(var(--tint), 0.07);
+  color: var(--text);
+}
+.navigator__filters button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--text);
+  font-weight: 600;
 }
 .navigator__results {
   min-height: 0;
@@ -578,6 +685,7 @@ async function onKeydown(event: KeyboardEvent) {
     font-size: 16px;
   }
   .navigator header button,
+  .navigator__filters button,
   .navigator__results button {
     min-height: 40px;
   }
