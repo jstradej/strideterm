@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PIPELINE_RUN_DIR, pipelineRunBriefPath, pipelineRunRelativeDir } from "../shared/pipeline-agent.js";
 
@@ -236,5 +236,6 @@ export async function excludeLocalDir(
   }
   if (text.split(/\r?\n/u).some((line) => line.trim() === rule)) return;
   await mkdir(path.dirname(excludePath), { recursive: true });
-  await writeFile(excludePath, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${rule}\n`);
+  // Appended, so two agents prepared at once cannot overwrite each other's rule or the user's.
+  await appendFile(excludePath, `${text && !text.endsWith("\n") ? "\n" : ""}${rule}\n`);
 }

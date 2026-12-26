@@ -221,7 +221,7 @@ export function createRuntimeProviderManagers(ctx: RuntimeProviderManagersCtx) {
     execFileTextImpl,
     connections: () => (getGiteaSettings().enabled ? getGiteaSettings().connections : []),
     wantsAutomationClosure,
-    onAutomationClosure: shared.deliverAutomationClosure,
+    onAutomationClosure: (event) => shared.deliverAutomationClosure(event),
     wantsChecks: (summary) => wantsAutomationChecks("gitea", summary),
     onChecks: (summary, detectedAt) => automationCheckTracker.observe("gitea", summary, detectedAt),
     onReviewActivity: (events, detectedAt) => automationEventBus.publishReviewActivity(events, detectedAt),

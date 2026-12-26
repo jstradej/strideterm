@@ -404,7 +404,10 @@ export async function createRuntime({
     shared,
     getWindowProfileId: (...args) => windows.getWindowProfileId(...args),
     cleanupReviewAgentPreparation: (...args) => reviewStart.cleanupReviewAgentPreparation(...args),
-    syncJiraPolling: (...args) => jiraPollingModule.syncJiraPolling(...args),
+    // A state broadcast during startup comes here before the polling module exists.
+    syncJiraPolling: async () => {
+      if (shared.jiraPolling) await jiraPollingModule.syncJiraPolling();
+    },
     late: {
       get sessions() {
         return sessions;
@@ -1805,6 +1808,8 @@ export async function createRuntime({
       giteaIssuePoller.stop();
       shared.automationRunner?.dispose();
       reviewTrust.dispose();
+      // Before the sessions stop: a handoff waiting for a closing tab would go on and start its target agent.
+      agentHandoffs.dispose();
       ++shared.mobileReconfigureGeneration;
       cancelOnlineBootstrap();
       shared.signInOwnerWindowId = null;
@@ -1874,7 +1879,6 @@ export async function createRuntime({
       mobileAuditFileLogger.close();
       mobileIdempotencyStore.close?.();
       stopHistoryTimers();
-      agentHandoffs.dispose();
       stopLimitTimers();
       await conversationHistory.flush();
       usageHistory.close();
