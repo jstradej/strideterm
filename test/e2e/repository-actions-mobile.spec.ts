@@ -122,7 +122,8 @@ async function reachableOverKeyboard(page: Page, button: Locator, name: string) 
   const full = page.viewportSize()!;
   await page.setViewportSize({ width: full.width, height: keyboardHeight });
   await button.scrollIntoViewIfNeeded();
-  await expect(button).toBeInViewport({ ratio: 1 });
+  // Scrolling stops on whole pixels, so a button of fractional height can miss a part of one.
+  await expect(button).toBeInViewport({ ratio: 0.98 });
   await screenshot(page, `${name}-keyboard`);
   await page.setViewportSize(full);
 }
@@ -332,9 +333,10 @@ for (const size of sizes) {
         const store = app.config.globalProperties.$pinia._s.get("app")!;
         const outcome = { operationId: "op-1", kind: "github-actions-command", result: { kind: "accepted" } };
         const profileId = store.payload.appState.activeProfileId || "default";
-        store.payload.operations = {
-          running: [],
-          lastResults: [{ ...outcome, profileId, finishedAt: new Date().toISOString() }],
+        // The store tracks the payload as a whole, as a broadcast replaces it.
+        store.payload = {
+          ...store.payload,
+          operations: { running: [], lastResults: [{ ...outcome, profileId, finishedAt: new Date().toISOString() }] },
         };
       });
       await expect(accepted).toBeVisible();

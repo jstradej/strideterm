@@ -13,6 +13,10 @@ import { assertNoErrors, openApp, pickOption } from "./helpers.js";
 const instance = process.env.STRIDETERM_TEST_GITEA_URL;
 const token = process.env.STRIDETERM_TEST_GITEA_AUTHOR_TOKEN;
 
+// The page comes from page.route, so Chromium does not count it as local and would block its WebSocket to the runtime,
+// which reports the created workspace.
+test.use({ permissions: ["local-network-access"] });
+
 async function findLoopbackPort() {
   const listener = net.createServer();
   try {
@@ -151,6 +155,7 @@ test("searches private issues, uploads files and starts a branch through the rea
     expect((await repo.issue(issue.number)).title).toBe("Changed from the real browser");
     await page.getByRole("button", { name: "Start development", exact: true }).click();
     await page.getByPlaceholder("my-branch-name", { exact: true }).fill("browser-issue");
+    await pickOption(page.getByRole("button", { name: "Agent", exact: true }), "Create without an agent");
     const create = page.getByRole("button", { name: "Create workspace", exact: true });
     await expect(create).toBeEnabled({ timeout: 15_000 });
     await create.click();

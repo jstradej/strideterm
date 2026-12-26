@@ -115,7 +115,7 @@ test("navigate to an agent, inspect its result and review an integration plan", 
     await expect(details).toContainText("changed since");
     await details.getByRole("button", { name: "Open Worktrees" }).click();
     const panel = page.locator(".worktree-integrate");
-    await panel.getByRole("button", { name: /Integrate branches/ }).click();
+    await panel.getByRole("button", { name: /Merge several branches/ }).click();
     await panel.getByRole("checkbox").check();
     await panel.getByRole("button", { name: "Review 1 selected" }).click();
     await expect(panel.getByRole("button", { name: "Confirm integration" })).toBeVisible();

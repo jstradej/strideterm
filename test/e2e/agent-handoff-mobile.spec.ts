@@ -77,7 +77,9 @@ test.describe("Mobile WebView at 360 px", () => {
       .toBeLessThanOrEqual(400);
     await submit.tap();
 
-    await expect(dialog.getByRole("button", { name: "Don't wait" })).toBeVisible();
+    // The dialog is named after the state of the handoff from here on.
+    const progress = page.locator(".agent-handoff");
+    await expect(progress.getByRole("button", { name: "Don't wait" })).toBeVisible();
     expect(mock.agentHandoffStarts[0]).toMatchObject({
       sessionId: SESSION,
       mode: "ask",
@@ -97,11 +99,11 @@ test.describe("Mobile WebView at 360 px", () => {
       ],
       lastResults: [],
     });
-    await expect(dialog).toContainText("The agent is writing its summary…");
+    await expect(progress).toContainText("The agent is writing its summary…");
     await page.evaluate(() => {
       window.__stridetermViewport!.update({ width: window.innerWidth, height: window.innerHeight, bottom: 0 });
     });
-    const skip = dialog.getByRole("button", { name: "Don't wait" });
+    const skip = progress.getByRole("button", { name: "Don't wait" });
     await expectTouchTarget(skip);
     await skip.tap();
     await expect.poll(() => mock.agentHandoffStarts.length).toBe(2);
@@ -109,7 +111,7 @@ test.describe("Mobile WebView at 360 px", () => {
     expect(mock.agentHandoffStarts[1]!.idempotencyKey).toBe(mock.agentHandoffStarts[0]!.idempotencyKey);
 
     // The mock numbers every start; the runtime answers a skip with the first operation's id instead.
-    await expect(dialog).toContainText("Starting…");
+    await expect(progress).toContainText("Starting…");
     const finished = {
       operationId: "mock-handoff-2",
       kind: "agent.handoff",
@@ -129,8 +131,8 @@ test.describe("Mobile WebView at 360 px", () => {
     };
     mock.publishOperations({ running: [], lastResults: [] });
     mock.publishOperationFinished(finished);
-    await expect(dialog).toContainText("You chose not to wait for the agent.");
-    await dialog.getByRole("button", { name: "Close" }).tap();
+    await expect(progress).toContainText("You chose not to wait for the agent.");
+    await progress.getByRole("button", { name: "Close" }).tap();
     await page.locator('[data-role="notification-bell"]:visible').tap();
     const center = page.locator(".notification-center");
     await center.getByRole("button", { name: /Show activity/ }).tap();
