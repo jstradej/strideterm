@@ -112,16 +112,13 @@
         <li v-for="entry in knownHostsPreview.entries" :key="`${entry.host}:${entry.port}:${entry.line}`">
           <template v-if="entry.options">
             <code>{{ entry.host }}:{{ entry.port }}</code>
-            <select
+            <CustomSelect
               v-model="entry.fingerprint"
-              class="input ssh-known-hosts-import__key"
+              class="ssh-known-hosts-import__key"
+              :options="keyOptions(entry.options)"
               :disabled="knownHostsBusy"
               :aria-label="`Key to save for ${entry.host}:${entry.port}`"
-            >
-              <option v-for="option in entry.options" :key="option.fingerprint" :value="option.fingerprint">
-                {{ option.keyType }} · {{ option.fingerprint }} (line {{ option.line }})
-              </option>
-            </select>
+            />
           </template>
           <template v-else>
             <code>{{ entry.host }}:{{ entry.port }}</code> · {{ entry.keyType }} · {{ entry.fingerprint }}
@@ -260,6 +257,7 @@ import type { SshHost as BaseSshHost } from "../../../electron/shared/types/ssh.
 import SshConnectionTestDialog from "./SshConnectionTestDialog.vue";
 import SshKeyTransferDialog from "./SshKeyTransferDialog.vue";
 import type { SshTestStatePayload } from "../../transport.js";
+import CustomSelect from "../common/CustomSelect.vue";
 import Spinner from "../common/Spinner.vue";
 import HelpTooltip from "../common/HelpTooltip.vue";
 import { createSshHostDraft } from "./ssh-host-draft.js";
@@ -325,6 +323,13 @@ const knownHostsPreview = ref<{
   conflicts: number;
   alreadyTrusted: number;
 } | null>(null);
+
+function keyOptions(options: { keyType: string; fingerprint: string; line: number }[]) {
+  return options.map(({ keyType, fingerprint, line }) => ({
+    value: fingerprint,
+    label: `${keyType} · ${fingerprint} (line ${line})`,
+  }));
+}
 
 function importSummary({
   skipped,

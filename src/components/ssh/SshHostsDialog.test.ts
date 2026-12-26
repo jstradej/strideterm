@@ -101,10 +101,15 @@ describe("SshHostsDialog", () => {
     await button("Import known_hosts…")!.trigger("click");
     await button("Preview")!.trigger("click");
     await flushPromises();
-    const select = wrapper.get<HTMLSelectElement>('[aria-label="Key to save for many.example:22"]');
-    expect(select.element.value).toBe("SHA256:new");
-    expect(wrapper.findAll(".ssh-known-hosts-import__list select")).toHaveLength(1);
-    await select.setValue("SHA256:old");
+    const select = wrapper.get('[aria-label="Key to save for many.example:22"]');
+    expect(select.text()).toContain("SHA256:new");
+    expect(wrapper.findAll(".ssh-known-hosts-import__list .custom-select")).toHaveLength(1);
+    await select.trigger("click");
+    const old = [...document.querySelectorAll(".custom-select__option")].find((o) =>
+      o.textContent?.includes("SHA256:old"),
+    );
+    old!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await flushPromises();
     await button("Import 2 reviewed entries")!.trigger("click");
     await flushPromises();
     expect(read).toHaveBeenLastCalledWith({
