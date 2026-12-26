@@ -63,6 +63,10 @@ export type LivePromptDelivery =
 interface TabState {
   pending: boolean;
   uncertain: boolean;
+  /** `pending` is strIDEterm's own unconfirmed Enter, which a late UserPromptSubmit still confirms. */
+  ownEnter: boolean;
+  /** The user pressed Enter after whatever made the tab uncertain, so a prompt hook may be theirs. */
+  userEntered: boolean;
   lastInputAt: number;
   lastChar: string;
   escRun: number;
@@ -111,6 +115,8 @@ export function createAgentLivePrompts(options: {
       state = {
         pending: false,
         uncertain: false,
+        ownEnter: false,
+        userEntered: false,
         lastInputAt: 0,
         lastChar: "",
         escRun: 0,
@@ -198,12 +204,17 @@ export function createAgentLivePrompts(options: {
       state.lastChar = next.lastChar;
       state.escRun = next.escRun;
       // A slash command or a double Esc may have opened a picker that an Enter would answer.
-      if (next.entered || next.doubleEscaped) state.uncertain = true;
+      if (next.entered || next.doubleEscaped) {
+        state.uncertain = true;
+        state.userEntered = !next.doubleEscaped;
+      }
+      state.ownEnter = false;
       // One Ctrl+C empties the input line; a second one quits the agent. (Ctrl+D stays in `pending` like any key.)
       const interrupt = data.includes("\x03");
       if (interrupt) {
         state.pending = false;
         state.uncertain = state.interruptKey || data.indexOf("\x03") !== data.lastIndexOf("\x03");
+        state.userEntered = false;
       }
       state.interruptKey = interrupt;
     },
@@ -215,7 +226,12 @@ export function createAgentLivePrompts(options: {
       if (hook === "Notification" || hook === "UserPromptSubmit" || hook === "Stop") state.dialogAnswered = false;
       if (hook === "UserPromptSubmit") {
         state.turnActive = true;
-        state.pending = state.uncertain = state.shellReturned = state.interruptKey = false;
+        state.shellReturned = state.interruptKey = false;
+        // Claude sends this hook also when a background subagent reports back. Then nobody pressed Enter: a draft is
+        // still in the input line and a menu is still open.
+        if (state.ownEnter) state.pending = false;
+        if (state.userEntered) state.uncertain = false;
+        state.ownEnter = state.userEntered = false;
         settle(state, true);
       } else if (hook === "Stop") {
         // It does not clear `uncertain`: a slash command queued during the turn may open a picker now.
@@ -227,6 +243,7 @@ export function createAgentLivePrompts(options: {
         state.aborts += 1;
         // A usage-limit menu may be open now, or the interrupted prompt may be back in the input line.
         state.uncertain = true;
+        state.userEntered = false;
       }
     },
 
@@ -323,7 +340,7 @@ export function createAgentLivePrompts(options: {
       if (signal.aborted) return { result: "aborted" };
       if (gone()) return { result: "closed" };
       // No second Enter: the first one may still arrive.
-      state.pending = true;
+      state.pending = state.ownEnter = true;
       return { result: "not-confirmed" };
     },
   };

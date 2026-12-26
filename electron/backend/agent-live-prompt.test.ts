@@ -117,6 +117,49 @@ describe("readiness", () => {
     expect(fixture.prompts.readiness(ID)).toBe("ready");
   });
 
+  test("a prompt the user did not send leaves their draft and an unclear screen alone", async () => {
+    // Claude also sends UserPromptSubmit when a background subagent reports back.
+    const reportBack = (fixture: ReturnType<typeof setup>) => {
+      fixture.prompts.onHook(ID, "UserPromptSubmit");
+      fixture.prompts.onHook(ID, "Stop");
+      fixture.clock.now += 60_000;
+    };
+    const draft = setup();
+    draft.prompts.onUserInput(ID, "half a sent");
+    reportBack(draft);
+    await expectNothingWritten(draft);
+
+    const interrupted = setup();
+    interrupted.prompts.onHook(ID, "Interrupt");
+    reportBack(interrupted);
+    await expectNothingWritten(interrupted);
+    interrupted.prompts.onUserInput(ID, "go on\r");
+    reportBack(interrupted);
+    expect(interrupted.prompts.readiness(ID)).toBe("ready");
+
+    const afterCommand = setup();
+    afterCommand.prompts.onUserInput(ID, "/model\r");
+    afterCommand.prompts.onUserInput(ID, "draft");
+    reportBack(afterCommand);
+    await expectNothingWritten(afterCommand);
+  });
+
+  test("a late confirmation of strIDEterm's own Enter frees the tab, unless the user typed meanwhile", async () => {
+    for (const [typed, readiness] of [
+      ["", "ready"],
+      ["draft", "waiting-user"],
+    ] as const) {
+      const fixture = setup();
+      fixture.hooks.confirm = false;
+      await expect(fixture.deliver()).resolves.toEqual({ result: "not-confirmed" });
+      if (typed) fixture.prompts.onUserInput(ID, typed);
+      fixture.prompts.onHook(ID, "UserPromptSubmit");
+      fixture.prompts.onHook(ID, "Stop");
+      fixture.clock.now += 60_000;
+      expect(fixture.prompts.readiness(ID)).toBe(readiness);
+    }
+  });
+
   test("without a foreground program the shell's marks say who has the terminal", () => {
     const fixture = setup();
     fixture.facts.shellHosted = true;
