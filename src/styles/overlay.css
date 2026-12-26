@@ -79,8 +79,8 @@
 }
 
 /* Text without a rule of its own would take the browser's 16px and outgrow everything around it.
-   `:where` adds no specificity, so any rule of a dialog or a pane still wins. */
-:where(.dialog, .workspace-main) {
+   `:where` adds no specificity, so any rule of a dialog, a pane or a Settings page still wins. */
+:where(.dialog, .workspace-main, .settings-dialog) {
   font-size: var(--font-size-body);
 }
 
@@ -88,8 +88,17 @@
   font-size: 24px;
 }
 
-:where(.dialog, .workspace-main) :where(small) {
+:where(.dialog, .workspace-main, .settings-dialog) :where(small) {
   font-size: var(--font-size-caption);
+}
+
+/* As large as a section heading there; the browser's h5 would end up smaller than the text under it. */
+:where(.settings-dialog h4) {
+  font-size: 14px;
+}
+
+:where(.settings-dialog h5) {
+  font-size: var(--font-size-body);
 }
 
 .form__hint {

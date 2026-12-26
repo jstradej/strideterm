@@ -432,6 +432,10 @@ async function toast(body: string, kind: "info" | "error" = "info") {
 }
 
 .stash-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   margin-top: 12px;
 }
 
