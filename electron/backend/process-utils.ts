@@ -70,6 +70,15 @@ export function execFileText(
           return;
         }
 
+        // On a timeout Node closes the pipes, yet reports success if the process itself had already exited with 0 and
+        // only another process kept a pipe open. That output may be incomplete, and an empty `git status` means
+        // "nothing to lose" to the cleanup, so it must not pass for a result.
+        if (child.stdout?.readableEnded === false || child.stderr?.readableEnded === false) {
+          const cutOff = new Error(`Command timed out before its output was complete: ${file} ${args.join(" ")}`);
+          reject(new ProcessCommandError(cutOff.message, "", "", null, null, cutOff));
+          return;
+        }
+
         resolve({
           stdout: stdout?.toString?.() || "",
           stderr: stderr?.toString?.() || "",

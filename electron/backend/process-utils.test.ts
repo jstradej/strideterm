@@ -62,6 +62,17 @@ describe("spawnTextStreaming", () => {
     });
   });
 
+  test("execFileText never returns output cut off by the timeout as a success", async () => {
+    // The child exits with 0 at once; a process it started keeps the output pipe open past the timeout.
+    const holdPipe = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"],
+      { detached: true, windowsHide: true, stdio: ["ignore", "inherit", "ignore"] }).unref();
+      process.stdout.write("part");`;
+    await expect(execFileText(NODE, ["-e", holdPipe], { timeout: 2000 })).rejects.toMatchObject({
+      _tag: "ProcessCommandError",
+      exitCode: null,
+    });
+  });
+
   test("exports a real Error subtype", () => {
     expect(new ProcessCommandError("failure", "", "", null, null, new Error("cause"))).toBeInstanceOf(Error);
   });
