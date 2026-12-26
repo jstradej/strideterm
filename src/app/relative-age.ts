@@ -17,20 +17,30 @@ export function formatSyncAge(fetchedAt: number, now = Date.now()): string {
   return `${elapsedMinutes}m`;
 }
 
-export function formatRelativeAge(iso: string | undefined | null, now = Date.now()): string {
+/** The "ago" style keeps older items relative too, e.g. "3mo ago". */
+export function formatRelativeAge(
+  iso: string | undefined | null,
+  now = Date.now(),
+  style: "chip" | "ago" = "chip",
+): string {
   if (!iso) return "";
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return "";
   const seconds = Math.max(0, Math.round((now - then) / 1000));
-  if (seconds < 45) return "now";
+  const suffix = style === "ago" ? " ago" : "";
+  if (seconds < 45) return style === "ago" ? "just now" : "now";
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return `${minutes}m${suffix}`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h`;
+  if (hours < 24) return `${hours}h${suffix}`;
   const days = Math.round(hours / 24);
-  if (days < 7) return `${days}d`;
+  if (days < 7) return `${days}d${suffix}`;
   const weeks = Math.round(days / 7);
-  if (weeks < 8) return `${weeks}w`;
+  if (weeks < 8) return `${weeks}w${suffix}`;
+  if (style === "ago") {
+    const months = Math.round(days / 30.44);
+    return months < 12 ? `${months}mo ago` : `${Math.round(days / 365.25)}y ago`;
+  }
   // Beyond ~2 months, fall back to a short locale date — at that point
   // "10w" / "20w" stops being meaningful and a concrete date is clearer.
   try {

@@ -64,7 +64,10 @@ describe("SessionNavigator", () => {
     expect(result).toBeDefined();
     expect(result!.text()).toContain("There");
     expect(result!.text()).toContain("codex");
-    expect(result!.text()).toContain("question");
+    expect(result!.get(".navigator__status").text()).toBe("question");
+    expect(result!.get(".navigator__detail").text()).toBe("There · codex · feature/azure-provider");
+    expect(result!.get("time").attributes("datetime")).toBe("2026-12-23T09:00:00.000Z");
+    expect(wrapper.get("time").attributes("datetime")).toBe("2026-12-22T12:00:00.000Z");
     expect(wrapper.text()).not.toContain("Outside");
     await wrapper.get("input").trigger("keydown", { key: "ArrowDown" });
     await wrapper.get("input").trigger("keydown", { key: "Enter" });
@@ -97,6 +100,36 @@ describe("SessionNavigator", () => {
     updatedAt: "2026-12-22T12:00:00.000Z",
   };
 
+  it("updates relative activity while open and keeps the exact time in the tooltip", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(conversation.updatedAt));
+    const store = useAppStore();
+    seedWorkspace(store);
+    const workspace = store.payload!.appState.workspaces[0];
+    workspace.lastWorkedAt = conversation.updatedAt;
+    const wrapper = mount(SessionNavigator as DefineComponent<{ open: boolean }>, { props: { open: true } });
+    try {
+      expect(wrapper.get("time").text()).toBe("just now");
+      expect(wrapper.get("time").attributes("title")).toContain("2026");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(wrapper.get("time").text()).toBe("2m ago");
+      await wrapper.setProps({ open: false });
+      await vi.advanceTimersByTimeAsync(180_000);
+      await wrapper.setProps({ open: true });
+      expect(wrapper.get("time").text()).toBe("5m ago");
+      const payload = store.payload!;
+      store.payload = {
+        ...payload,
+        appState: { ...payload.appState, workspaces: [{ ...workspace, lastWorkedAt: "invalid" }] },
+      };
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find("time").exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("loads recent conversations on open and supports searchable keyboard navigation", async () => {
     const store = useAppStore();
     seedWorkspace(store);
@@ -107,6 +140,7 @@ describe("SessionNavigator", () => {
     await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
     await wrapper.get("input").setValue("12345678");
     expect(wrapper.text()).toContain("Recent agent conversations");
+    expect(wrapper.get("time").attributes("datetime")).toBe(conversation.updatedAt);
     expect(wrapper.text()).toContain("codex");
     await wrapper.get("input").trigger("keydown", { key: "ArrowDown" });
     expect(wrapper.findAll('[role="option"]')[0].attributes("aria-selected")).toBe("true");

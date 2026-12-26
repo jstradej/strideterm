@@ -2,22 +2,22 @@
   <div v-if="open" v-show="!confirming" class="navigator-backdrop project-search" @mousedown.self.prevent="close">
     <section
       class="navigator"
-      @keydown.esc.stop.prevent="close"
-      @keydown.tab.prevent="input?.focus()"
       role="dialog"
       aria-modal="true"
       aria-label="Session navigator"
+      @keydown.esc.stop.prevent="close"
+      @keydown.tab.prevent="input?.focus()"
     >
       <SearchSources ref="searchSources" active="sessions" :disabled="opening" @choose="switchSource" />
       <header>
         <Search :size="17" aria-hidden="true" />
         <input
           ref="input"
+          v-model="query"
           role="combobox"
           aria-controls="session-navigator-results"
           aria-expanded="true"
           :aria-activedescendant="allRows.length ? 'session-option-' + selected : undefined"
-          v-model="query"
           aria-label="Search workspaces and tabs"
           placeholder="Workspace, tab, branch, agent…"
           autocomplete="off"
@@ -33,35 +33,33 @@
         role="listbox"
         aria-label="Search results"
       >
-        <button
-          v-for="(row, index) in rows"
-          :key="row.key"
-          :id="'session-option-' + index"
-          tabindex="-1"
-          type="button"
-          role="option"
-          :aria-selected="index === selected"
-          :class="{ 'navigator__row--selected': index === selected }"
-          @mouseenter="selected = index"
-          @click="choose(row)"
-        >
-          <span>{{ row.title }}</span><small>{{ row.detail }}</small>
-        </button>
-        <template v-if="agentRows.length">
-          <strong class="navigator__section">Recent agent conversations</strong>
+        <template v-for="(row, index) in allRows" :key="row.key">
+          <strong v-if="index === rows.length" class="navigator__section">Recent agent conversations</strong>
           <button
-            v-for="(row, index) in agentRows"
-            :key="row.key"
-            :id="'session-option-' + (rows.length + index)"
+            :id="'session-option-' + index"
             tabindex="-1"
             type="button"
             role="option"
-            :aria-selected="rows.length + index === selected"
-            :class="{ 'navigator__row--selected': rows.length + index === selected }"
-            @mouseenter="selected = rows.length + index"
+            :aria-selected="index === selected"
+            :class="{ 'navigator__row--selected': index === selected, 'navigator__row--no-status': !row.status }"
+            @mouseenter="selected = index"
             @click="choose(row)"
           >
-            <span>{{ row.title }}</span><small>{{ row.detail }}</small>
+            <Folder v-if="row.isWorkspace" class="navigator__folder" :size="16" aria-hidden="true" />
+            <span class="navigator__title" :title="row.title">{{ row.title }}</span>
+            <small class="navigator__detail" :title="row.detail">{{ row.detail }}</small>
+            <span
+              v-if="row.status"
+              class="navigator__status"
+              :data-tone="row.tone"
+              :data-status="row.status"
+              :title="row.status"
+            >
+              {{ row.status }}
+            </span>
+            <time v-if="row.activity" :datetime="row.activity.iso" :title="row.activity.exact">
+              {{ formatRelativeAge(row.activity.iso, now, "ago") }}
+            </time>
           </button>
         </template>
         <p v-if="!allRows.length">
@@ -80,7 +78,7 @@
 
 <script setup lang="ts">
 import { computed, inject, nextTick, ref, watch } from "vue";
-import { Search, X } from "@lucide/vue";
+import { Folder, Search, X } from "@lucide/vue";
 import SearchSources from "../common/SearchSources.vue";
 import { quickOpenKey, searchSourcesKey } from "../../app/quick-open.js";
 import { isPeerWindow } from "../../window-backend.js";
@@ -89,6 +87,7 @@ import { completedTaskForAlert } from "../../app/completed-task.js";
 import { needsNotificationReview, useNotificationStore } from "../../stores/notifications.js";
 import type { WorkspaceState } from "../../../electron/shared/types/state.js";
 import { detectSandboxAgent } from "../../../electron/shared/sandbox-eligibility.js";
+import { formatRelativeAge } from "../../app/relative-age.js";
 import { getWorkspaceTabs } from "../../app/selectors.js";
 import { agentResumeCommand, type AgentConversation } from "../../../electron/shared/agent-conversations.js";
 
@@ -115,6 +114,10 @@ type Row = {
   conversation?: AgentConversation;
   title: string;
   detail: string;
+  isWorkspace?: boolean;
+  status?: string;
+  tone?: string;
+  activity?: { iso: string; exact: string };
 };
 const resultsEl = ref<HTMLElement | null>(null);
 const opening = ref(false);
@@ -152,7 +155,8 @@ const agentRows = computed<Row[]>(() => {
         workspaceId: item.workspaceId,
         conversation: item,
         title: `${item.liveViewId ? "Switch to open" : "Resume"} ${item.provider} · ${workspace?.name || item.cwd}`,
-        detail: `${item.cwd} · ${activityLabel(item.updatedAt)} · ${item.sessionId}`,
+        detail: `${item.cwd} · ${item.sessionId}`,
+        activity: activityTime(item.updatedAt),
       };
     });
 });
@@ -177,9 +181,12 @@ async function loadAgentConversations() {
   }
 }
 
-function activityLabel(value?: string) {
-  if (!value || !Number.isFinite(Date.parse(value))) return "";
-  return `Active ${new Date(value).toLocaleString()}`;
+const now = ref(Date.now());
+const exactTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+function activityTime(iso?: string) {
+  if (!iso) return;
+  const timestamp = Date.parse(iso);
+  if (Number.isFinite(timestamp)) return { iso, exact: exactTime.format(timestamp) };
 }
 
 const rows = computed<Row[]>(() => {
@@ -203,7 +210,9 @@ const rows = computed<Row[]>(() => {
         key: "ws:" + ws.id,
         workspaceId: ws.id,
         title,
-        detail: [ws.cwd, branch, activityLabel(ws.lastWorkedAt)].filter(Boolean).join(" · ") || "Workspace",
+        isWorkspace: true,
+        detail: [ws.cwd, branch].filter(Boolean).join(" · ") || "Workspace",
+        activity: activityTime(ws.lastWorkedAt),
       });
     const alert = pending.get(ws.id);
     if (alert && matches([base, alert.tabName, "review task result", alert.events[0].body].join(" ").toLowerCase())) {
@@ -212,7 +221,8 @@ const rows = computed<Row[]>(() => {
         workspaceId: ws.id,
         resultId: alert.id,
         title: "Review task result",
-        detail: [title, branch, alert.tabName, activityLabel(alert.latestAt)].filter(Boolean).join(" · "),
+        detail: [title, branch, alert.tabName].filter(Boolean).join(" · "),
+        activity: activityTime(alert.latestAt),
       });
     }
     const panels = ws.panels || [];
@@ -244,13 +254,15 @@ const rows = computed<Row[]>(() => {
         "";
       const status = signal?.programStatus || signal?.activity || tab.status || tab.type;
       if (!matches([base, tab.title, agent, status, tab.type, panel?.cwd].join(" ").toLowerCase())) continue;
-      const activity = activityLabel(signal?.lastActivity || ws.lastWorkedAt);
       results.push({
         key: `tab:${ws.id}:${tab.id}`,
         workspaceId: ws.id,
         viewId: tab.id,
         title: tab.title,
-        detail: [title, branch, agent, status, activity].filter(Boolean).join(" · "),
+        detail: [title, agent, branch].filter(Boolean).join(" · "),
+        status,
+        tone: tab.tone,
+        activity: activityTime(signal?.lastActivity || ws.lastWorkedAt),
       });
     }
   }
@@ -258,9 +270,12 @@ const rows = computed<Row[]>(() => {
 });
 watch(
   () => [props.open, store.myActiveProfileId] as const,
-  async ([open]) => {
+  async ([open], _, onCleanup) => {
     generation++;
     if (open) {
+      now.value = Date.now();
+      const timer = setInterval(() => (now.value = Date.now()), 30_000);
+      onCleanup(() => clearInterval(timer));
       query.value = "";
       selected.value = 0;
       void loadAgentConversations();
@@ -436,39 +451,110 @@ async function onKeydown(event: KeyboardEvent) {
   min-height: 0;
   max-height: 52dvh;
   overflow: auto;
-  padding: 0 6px;
+  padding: 5px 6px 0;
+  --secondary: color-mix(in srgb, var(--muted) 75%, var(--text));
 }
 .navigator__results button {
-  display: flex;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 116px 70px;
+  grid-template-areas:
+    "icon title status time"
+    "icon detail status time";
+  align-items: center;
+  gap: 1px 9px;
   width: 100%;
-  min-height: 34px;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 6px 9px;
+  padding: 6px 11px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   color: inherit;
   background: transparent;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--font-size-caption);
+  line-height: 16px;
   text-align: left;
-  overflow-wrap: anywhere;
   cursor: pointer;
+}
+@media (min-width: 481px) {
+  .navigator__results button.navigator__row--no-status {
+    grid-template-areas:
+      "icon title title time"
+      "icon detail detail time";
+  }
+}
+.navigator__results button:nth-of-type(even) {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
 }
 .navigator__results button.navigator__row--selected {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: inset 2px 0 var(--accent);
+  box-shadow: inset 3px 0 var(--accent);
 }
-.navigator__results small {
-  color: var(--muted);
-  font-size: 12px;
+.navigator__folder {
+  grid-area: icon;
+  color: var(--accent);
+}
+.navigator__title,
+.navigator__detail,
+.navigator__status {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.navigator__title {
+  grid-area: title;
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  line-height: 18px;
+}
+.navigator__folder + .navigator__title {
+  font-weight: 650;
+}
+.navigator__detail {
+  grid-area: detail;
+  font-size: inherit;
+  color: var(--secondary);
+}
+.navigator__status {
+  grid-area: status;
+  color: var(--secondary);
+  font-weight: 500;
+}
+.navigator__status::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 1px;
+  margin-right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dot, color-mix(in srgb, var(--muted) 60%, transparent));
+}
+.navigator__status[data-status="running"],
+.navigator__status[data-status="working"] {
+  --dot: var(--status-running);
+  color: var(--text);
+}
+.navigator__status[data-status="done"],
+.navigator__status[data-status="clean"] {
+  --dot: var(--status-success);
+}
+.navigator__status[data-tone="warning"] {
+  --dot: var(--status-paused);
+}
+.navigator__status[data-tone="error"] {
+  --dot: var(--status-failed);
+}
+.navigator__results time {
+  grid-area: time;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--secondary);
+  white-space: nowrap;
 }
 .navigator__section {
   display: block;
   padding: 8px 9px 2px;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--secondary);
 }
 .navigator__results p {
   padding: 10px 10px;
@@ -494,6 +580,19 @@ async function onKeydown(event: KeyboardEvent) {
   .navigator header button,
   .navigator__results button {
     min-height: 40px;
+  }
+}
+@media (max-width: 480px) {
+  .navigator__results button {
+    grid-template-columns: 14px minmax(0, 1fr) 92px;
+    grid-template-areas:
+      "icon title status"
+      "icon detail time";
+    gap: 1px 7px;
+    padding-inline: 8px;
+  }
+  .navigator__status {
+    text-align: right;
   }
 }
 @media (pointer: coarse), (max-height: 440px) {
