@@ -1075,7 +1075,8 @@ function onKeydownPane(event: KeyboardEvent) {
 // The active Files tab can retain focus on a toolbar button after a click,
 // or lose it to the document when a picker closes. Keep function keys local.
 function onCommanderFunctionKey(event: KeyboardEvent) {
-  if (event.defaultPrevented || !isActiveFiles.value || !commanderRef.value) return;
+  // Under the dashboard the pane stays mounted and active, only hidden.
+  if (event.defaultPrevented || appStore.dashboardOpen || !isActiveFiles.value || !commanderRef.value) return;
   const action = commanderActionKey(event);
   if (!action && !/^F[2-8]$/.test(event.key)) return;
   const target = event.target;
